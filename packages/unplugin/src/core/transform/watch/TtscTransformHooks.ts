@@ -88,7 +88,8 @@ export interface TtscTransformHooks {
    * successful result, so replacing hosts should retain those spellings until
    * the next successful delivery. The third argument carries the generation's
    * environment reads for hosts that include non-file inputs in their
-   * persistent keys.
+   * persistent keys. The fourth argument is the compiler environment digest
+   * when a plugin did not declare all of its reads.
    */
   addWatchFiles?: TtscAddWatchFiles;
 
@@ -237,7 +238,9 @@ export type TtscAddWatchFile = (
 ) => void;
 
 /**
- * Receive a readonly input batch and its recorded environment reads.
+ * Receive a readonly input batch and its recorded environment reads. When a
+ * plugin leaves reads undeclared, persistent caches must also compare the
+ * fourth argument with the current compiler environment digest.
  *
  * @evidence contracts/common.md#principled-implementation The batch and optional failure flag express replacement versus recovery delivery; optional environment reads retain non-file inputs for persistent keys.
  * @evidence contracts/common.md#clear-and-simple-design A single named function signature preserves the optional flag and original function-property assignability.
@@ -258,6 +261,7 @@ export type TtscAddWatchFiles = (
   inputs: readonly TtscWatchInput[],
   failed?: boolean,
   environmentInputs?: Readonly<Record<string, string | null>>,
+  wholeEnvironment?: string,
 ) => void;
 
 /**

@@ -22,31 +22,37 @@ import { crowdDirectory } from "../../internal/crowdDirectory";
  * 1. Under a recursive backend, create a source or only an unreadable file below
  *    subdirectories older than the read: assert only the source needs a
  *    listing.
- * 2. Under a recursive backend, put more older readable files there than the walk
- *    visits, or as many unreadable ones: assert only the readable crowd needs a
- *    listing, as a doubt.
+ * 2. Exceed the walk limit for one of two observers of the same directory. Only
+ *    the first needs a listing, and only for readable files (#3179).
  * 3. Under a per-directory backend, put the older readable crowd and a new source
  *    below unchanged subdirectories: assert no listing; install a package
  *    beside them after the read: assert a listing.
  * 4. Register a directory holding an older link to a directory of sources: assert
  *    no listing under either backend; add a link after the read: assert one.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual inspection walks real temporary trees with native directory reads and entry times; its boolean answer is the observed behavior.
+ * @evidence contracts/testing.md#behavioral-verification The inspection walks temporary trees with observer-owned directory listings and native entry times. Its boolean answer is the observed behavior.
  * @evidence contracts/testing.md#independent-expectations Which entries were created after the read, which names are readable, how many entries lie below each subdirectory and which backend is asked are authored, so each answer follows from the fixture alone.
  * @evidence contracts/testing.md#distinguishing-cases The same unchanged tree answers differently by backend reach; a readable versus an unreadable file and an over-cap readable versus unreadable crowd separate a needed listing from none; an older versus a newer link separates a link read as it is from one that may name anything.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary trees and supplies the membership, readability, settledness and backend reach the topology would; no watcher or compiler starts.
  */
 export function test_registered_directories_may_hold_inputs_walks_what_its_backend_hears(): void {
-  const inspect = (root: string, since: number, recursive: boolean): boolean =>
+  const view = crowdDirectory();
+  const inspect = (
+    root: string,
+    since: number,
+    recursive: boolean,
+    observer = view,
+  ): boolean =>
     registeredDirectoriesMayHoldInputs({
       changedAt: (location) => {
         try {
-          return fs.lstatSync(location).mtimeMs;
+          return fs.lstatSync(observer.standIn(location)).mtimeMs;
         } catch {
           return undefined;
         }
       },
       directories: [root],
+      readEntries: observer.readEntries,
       known: () => false,
       readable: (file) => file.endsWith(".ts"),
       recursive,
@@ -77,12 +83,8 @@ export function test_registered_directories_may_hold_inputs_walks_what_its_backe
     fs.writeFileSync(file, "");
     fs.utimesSync(file, old, old);
     fs.utimesSync(created.deepest, old, old);
-    const release = crowdDirectory(file, 1_099);
-    try {
-      verify(created);
-    } finally {
-      release();
-    }
+    view.add(file, 1_099);
+    verify(created);
   };
 
   // 1. A deep source or an unreadable file under a recursive backend.
@@ -103,13 +105,16 @@ export function test_registered_directories_may_hold_inputs_walks_what_its_backe
   assert.equal(inspect(unreadable.root, before, true), false);
 
   // 2. More older files than the walk visits, under a recursive backend.
-  crowded("ttsc-registered-crowded-", ".ts", ({ root }) =>
+  crowded("ttsc-registered-crowded-", ".ts", ({ deepest, root }) => {
+    const read = Date.now();
     assert.equal(
-      inspect(root, Date.now(), true),
+      inspect(root, read, true),
       true,
       "a walk that cannot see every readable file answers that a listing is needed",
-    ),
-  );
+    );
+    assert.equal(inspect(root, read, true, crowdDirectory()), false);
+    assert.deepEqual(fs.readdirSync(deepest), ["older.ts"]);
+  });
   crowded("ttsc-registered-unselected-", ".md", ({ root }) =>
     assert.equal(
       inspect(root, Date.now(), true),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { shouldRefreshProjectInputTopology } from "../../../../../packages/ttsc/src/compiler/internal/build/shouldRefreshProjectInputTopology";
+import { PendingResidentCheckWatchChanges } from "../../../../../packages/ttsc/src/launcher/internal/PendingResidentCheckWatchChanges";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 
 /**
@@ -15,8 +16,8 @@ import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/s
  *
  * 1. Check that selections without a `projectInputs`-capable check plugin never
  *    refresh regardless of snapshot or change state.
- * 2. Check that pure Program source edits skip refresh once a baseline snapshot is
- *    held.
+ * 2. Mix a source edit with an unnamed event in either order. Check that only the
+ *    next complete source batch can reuse the baseline.
  * 3. Check that missing snapshots, external project inputs, membership
  *    invalidation, reloads and unclassified empty changes all force refresh.
  * 4. Check that a delegated project's change alone skips it once a baseline is
@@ -24,7 +25,7 @@ import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/s
  *
  * @evidence contracts/testing.md#behavioral-verification Invokes shouldRefreshProjectInputTopology directly over authored plugin capability lists and watch change payloads, verifying every true/false branch.
  * @evidence contracts/testing.md#independent-expectations Expected booleans are authored literals derived from the pre-Program `ProjectInputs` contract without reading session internals.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts no plugins, transform-only plugins, check plugins without capability, capable check plugins with and without baseline, pure source edits, external edits, membership invalidation, reload, empty changes and a delegated-only change with and without a baseline.
+ * @evidence contracts/testing.md#distinguishing-cases The same named source edit needs discovery alongside an unnamed event in either order and skips it in the next batch. Other cases isolate capabilities, snapshot presence, external edits, invalidation, reload and delegation.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export directly with no process or filesystem side effects.
  */
 export function test_should_refresh_project_input_topology_skips_pure_source_edits(): void {
@@ -54,7 +55,7 @@ export function test_should_refresh_project_input_topology_skips_pure_source_edi
     shouldRefreshProjectInputTopology({
       plugins: [inputCheckPlugin],
       hasSnapshot: false,
-      change: { changed: ["/proj/src/a.ts"] },
+      change: { changed: ["/proj/src/a.ts"], complete: true },
     }),
     true,
   );
@@ -64,10 +65,30 @@ export function test_should_refresh_project_input_topology_skips_pure_source_edi
     shouldRefreshProjectInputTopology({
       plugins: [inputCheckPlugin, transformPlugin],
       hasSnapshot: true,
-      change: { changed: ["/proj/src/a.ts", "/proj/src/b.ts"] },
+      change: { changed: ["/proj/src/a.ts", "/proj/src/b.ts"], complete: true },
     }),
     false,
   );
+
+  const edit = { kind: "compiler", path: "/proj/src/a.ts" } as const;
+  for (const unnamed of [{ kind: "project" }, undefined] as const) {
+    for (const events of [
+      [edit, unnamed],
+      [unnamed, edit],
+    ]) {
+      const pending = new PendingResidentCheckWatchChanges();
+      const refresh = () =>
+        shouldRefreshProjectInputTopology({
+          plugins: [inputCheckPlugin],
+          hasSnapshot: true,
+          change: pending.take(),
+        });
+      for (const event of events) pending.push(event);
+      assert.equal(refresh(), true, "a named edit hid an unnamed event");
+      pending.push(edit);
+      assert.equal(refresh(), false, "a complete source edit ran discovery");
+    }
+  }
 
   // External rule inputs, membership invalidation, reload and empty wakeups refresh.
   assert.equal(
@@ -76,6 +97,7 @@ export function test_should_refresh_project_input_topology_skips_pure_source_edi
       hasSnapshot: true,
       change: {
         changed: ["/proj/docs/spec.md"],
+        complete: true,
         external: ["/proj/docs/spec.md"],
       },
     }),
@@ -85,7 +107,11 @@ export function test_should_refresh_project_input_topology_skips_pure_source_edi
     shouldRefreshProjectInputTopology({
       plugins: [inputCheckPlugin],
       hasSnapshot: true,
-      change: { changed: ["/proj/src/added.ts"], invalidate: true },
+      change: {
+        changed: ["/proj/src/added.ts"],
+        complete: true,
+        invalidate: true,
+      },
     }),
     true,
   );

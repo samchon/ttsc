@@ -12,6 +12,7 @@ import { readCompilerOptionValues } from "../../../flags/readCompilerOptionValue
 import { type ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createCaseSensitivityObservations } from "../../../internal/pathIdentity/createCaseSensitivityObservations";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
+import { filesystemPathIdentityKey } from "../../../internal/pathIdentity/filesystemPathIdentityKey";
 import { isProjectInputPathIdentityWithin } from "../../../internal/pathIdentity/isProjectInputPathIdentityWithin";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFilesystemPath";
@@ -43,13 +44,18 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import { SilentImportScan } from "./SilentImportScan";
 import { UnresolvedImportWatch } from "./UnresolvedImportWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
+import { WatchIdle } from "./WatchIdle";
 import type { WatchInputChange } from "./WatchInputChange";
 import { WatchLinkIndex } from "./WatchLinkIndex";
+import { WatchListingOwners } from "./WatchListingOwners";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import { WatchPaths } from "./WatchPaths";
+import { closeWatchers } from "./closeWatchers";
+import { collectTopologyDirectories } from "./collectTopologyDirectories";
 import { compilerMayReadName } from "./compilerMayReadName";
 import { directoryIdentity } from "./directoryIdentity";
 import { foldReloadDirectoryEntries } from "./foldReloadDirectoryEntries";
+import { hasWatchMemberAliases } from "./hasWatchMemberAliases";
 import { inspectCreatedDirectory } from "./inspectCreatedDirectory";
 import { listCompilerInputs } from "./listCompilerInputs";
 import { listCompilerInputsInWorker } from "./listCompilerInputsInWorker";
@@ -64,6 +70,7 @@ import { projectInputActiveWatchDirectories } from "./projectInputActiveWatchDir
 import { projectInputAvailableWatchDirectory } from "./projectInputAvailableWatchDirectory";
 import { projectInputCompilerOutputContains } from "./projectInputCompilerOutputContains";
 import { projectInputEventShouldNotify } from "./projectInputEventShouldNotify";
+import { projectInputMatchHolders } from "./projectInputMatchHolders";
 import { projectInputMembershipInvalidatesProgram } from "./projectInputMembershipInvalidatesProgram";
 import { projectInputReloadEventShouldNotify } from "./projectInputReloadEventShouldNotify";
 import { projectInputReplacementStrandsWatchers } from "./projectInputReplacementStrandsWatchers";
@@ -77,11 +84,14 @@ import { registeredDirectoriesMayHoldInputs } from "./registeredDirectoriesMayHo
 import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
 import { reloadInputsForFailedTopologyRefresh } from "./reloadInputsForFailedTopologyRefresh";
 import { reportedLookups } from "./reportedLookups";
+import { retainWatchRetries } from "./retainWatchRetries";
 import { secondSourceMembers } from "./secondSourceMembers";
 import { syncWatchers } from "./syncWatchers";
 import { unresolvedImportPlaces } from "./unresolvedImportPlaces";
 import { watchDirectory } from "./watchDirectory";
 import { watchFilesystem } from "./watchFilesystem";
+import { watchMembershipReadCovers } from "./watchMembershipReadCovers";
+import { watchMembershipReadStart } from "./watchMembershipReadStart";
 
 /**
  * Keeps the launcher watch set aligned with the compiler's current program.
@@ -117,18 +127,15 @@ import { watchFilesystem } from "./watchFilesystem";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain membership authority, plugin fingerprinting, publication races, physical registration and public lifecycle operations following the documentation skill. Parameters identify each supplied operation and native default beside the constructor. Project-input attribution: Native paragraphs explain stale attention, directory causality, accompanying resolution digests and unselected immediate entries.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths use Node APIs and registration uses realpath; compiler/plugin maps preserve lexical aliases and fold only measured insensitive ASCII components. Project inputs use physical identities, while unknown/native Unicode relations remain conservative event candidates rather than identity proof. Registration paths and read options are passed unchanged; compiler-input readers supply absolute membership paths without replacing the topology's native identity policy. Project-input attribution: The supplied filesystem identity transaction establishes selected names and ancestry without an OS-wide case assumption or lexical alias guess.
  *
- * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Matching rooted reports compare ordered names and share native paths and ownership sets. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. A watch that lost its names compares metadata on 32 lanes and reads only moved files on four (#2147). Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction.
+ * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Matching rooted reports compare ordered names and share native paths and ownership sets. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. A watch that lost its names compares metadata on 32 lanes and reads only moved files on four (#2147). Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction. A scan indexes glob roots by parent once and sorts the counted entries in two disjoint groups only at those parents. Each group retains one digest.
  * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files, including the root project's first membership. Notifications delivered in one poll iteration share reconciliation in the check phase. Consecutive unrelated project events share one matcher and identity transaction until a scan, callback, compiler event or batch boundary. A resident host's answer about the named paths replaces a listing, and a listing no host can replace runs on another thread (#2145).
- * @evidence contracts/performance.md#bound-retention-and-release-resources Current and pending maps and live subscriptions remain topology-owned without a population cap; compiler listings are replaced by each resolution and hold only its projects; reconciliation attempts obsolete handle retirement. Constructor acquires no handle; directory arrays and attribution deltas are call-local. close invokes supplied close methods but does not await backend closure, and a thrown close can interrupt later map cleanup; retained snapshots remain until the facade is released.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The topology owns its current and pending maps and live subscriptions. Each registration checks its handle against the live map after setup, even when retirement interrupts a refresh. Each resolution replaces the compiler listing. Each failed replacement close queues one report until the next microtask or shutdown. Shutdown attempts every handle without awaiting backend closure. Retained snapshots remain until the facade is released.
  */
 export class WatchTopology {
   private analysisOnly = false;
   private closed = false;
-  private announceClose!: () => void;
-  /** Settles on close, so an idle barrier does not outlive an unanswered wait. */
-  private readonly closing = new Promise<void>((resolve) => {
-    this.announceClose = resolve;
-  });
+  private readonly retirementFailures = new Set<() => void>();
+  private readonly idle = new WatchIdle();
   /**
    * Directories a registration newly covered, by key, whose entries the next
    * post-registration reconciliation inspects (#2016).
@@ -173,13 +180,11 @@ export class WatchTopology {
 
   /**
    * The directory each compiler and plugin watcher was opened on, to tell when
-   * another one took its place (`retireReplacedWatchers`). A compiler watcher's
-   * `name` is the one the system tells of the directory itself, which behind a
-   * link is the target's (`losesItsDirectory`).
+   * another one took its place (`retireReplacedWatchers`).
    */
   private readonly watchedDirectories = new WeakMap<
     DirectoryWatcher,
-    { identity: string | undefined; location: string; name?: string }
+    { identity: string | undefined; location: string }
   >();
 
   /**
@@ -212,7 +217,7 @@ export class WatchTopology {
    * plugin build keys it on (`pluginInputState`). A notification about an input
    * whose state did not move is not a plugin change.
    */
-  private pluginInputStates = new Map<string, string>();
+  private pluginInputStates = new Map<string, PluginInputState>();
 
   /**
    * The record store of the latest plugin load that reported the inputs, which
@@ -242,6 +247,10 @@ export class WatchTopology {
    * change of plugin inputs reuses it (samchon/ttsc#1741).
    */
   private compilerListings = new Map<string, CompilerListing>();
+  private readonly listingOwners = new WatchListingOwners();
+  private compilerMembershipReadSince = watchMembershipReadStart(
+    this.compilerListings,
+  );
   /** The last resolved topology, with the selection and membership behind it. */
   private resolved: ResolvedWatchTopology | undefined;
 
@@ -261,9 +270,14 @@ export class WatchTopology {
 
   /**
    * The watches the system ended and this topology opened again, by lane and
-   * location, until one brings an event or a build reports (`reopensEnded`).
+   * location, until an event, a build or withdrawal (`reopensEnded`).
    */
-  private readonly endedWatches = new Set<string>();
+  private readonly endedWatches = {
+    compiler: new Set<string>(),
+    file: new Set<string>(),
+    plugin: new Set<string>(),
+    "project-input": new Set<string>(),
+  };
 
   /**
    * Directory events whose effect on membership is still to be settled, with
@@ -399,14 +413,7 @@ export class WatchTopology {
       }
     | undefined;
   private outputFiles = new Map<string, string>();
-  private ownWrites:
-    | {
-        all: readonly string[];
-        lexical: string[];
-        physical: Map<string, string>;
-        root: string;
-      }
-    | undefined;
+  private ownWrites: { lexical: readonly string[]; root: string } | undefined;
   private outputs = new Map<string, string>();
   private memberAncestorKeys:
     | { files: ReadonlyMap<string, string>; keys: ReadonlySet<string> }
@@ -424,7 +431,7 @@ export class WatchTopology {
         index: CompilerTrackedFilesIndex.Index;
       }
     | undefined;
-  private projectInputFingerprints = new Map<string, string>();
+  private projectInputFingerprints = new Map<string, ProjectInputFingerprint>();
 
   /**
    * When each matched project-input file's fingerprint was last known current,
@@ -493,15 +500,15 @@ export class WatchTopology {
   private reloadFiles = new Map<string, string>();
 
   /**
-   * The file each named selection reload was reported for, by path key: its
-   * physical owner and bytes, or absence. A reload naming a directory records
-   * nothing, since it stands for its entries. A config that is also a project
-   * input is watched by both lanes, and one write reaches each; macOS delivers
-   * the recursive project-input notification later than the file's own, often
-   * after the reload it announced has started. A lane reporting the file the
-   * last reload already named adds nothing that reload does not read.
+   * One delivery awaiting the other watch lane per compiler reload file. On
+   * macOS the recursive project notification can arrive after the reload
+   * started by the file watcher. Project-only inputs have no such counterpart
+   * and their paths can turn over without bound.
    */
-  private announcedConfigStates = new Map<string, string>();
+  private readonly announcedConfigStates = new Map<
+    string,
+    { lane: "compiler" | "project"; state: string }
+  >();
 
   /** The places where the last build's unresolved imports would appear. */
   private readonly unresolvedImports: UnresolvedImportWatch;
@@ -523,6 +530,7 @@ export class WatchTopology {
 
   /** The links the Program's members were found through. */
   private readonly memberLinks: MemberLinkWatch;
+  private readonly inspectDirectory: typeof inspectCreatedDirectory;
 
   /**
    * A report whose members' links wait to be followed
@@ -551,8 +559,8 @@ export class WatchTopology {
    *   topology does not mutate.
    * @param observeCaseSensitivity Create one decision's directory case-policy
    *   observations; the default asks the native filesystem.
-   * @param snapshots The reads of tracked files' metadata and bytes; the
-   *   default asks the native filesystem.
+   * @param snapshots Reads of tracked files and compiler directory entries
+   *   during registration, arrival and recovery. Defaults to native reads.
    * @param getCompilerInputsInBackground The listing a directory event needs
    *   when `onMembershipCandidates` cannot answer it; the default runs the
    *   native compiler on a thread of its own.
@@ -581,6 +589,12 @@ export class WatchTopology {
     private readonly scheduleMetadataPoll: ScheduleMetadataPoll = pollMetadataLater,
   ) {
     this.beginLexicalTransaction();
+    const read = snapshots.readEntries;
+    this.inspectDirectory =
+      read === undefined
+        ? inspectCreatedDirectory
+        : (directory, extensions, mapped) =>
+            inspectCreatedDirectory(directory, extensions, mapped, read);
     this.memberLinks = new MemberLinkWatch({
       hears: () => this.heardBy(this.directoryWatchers),
       // Decided as an event of the package's own directory, which it may be.
@@ -691,7 +705,7 @@ export class WatchTopology {
         };
       },
       inspect: (directory) =>
-        inspectCreatedDirectory(
+        this.inspectDirectory(
           directory,
           this.trackedFilesIndex().extensions,
           this.resolved?.mapped,
@@ -791,7 +805,7 @@ export class WatchTopology {
           ? ""
           : [
               imports,
-              silent,
+              this.silentImports.lookupKey,
               this.compilerListings.values().next().value?.selection ?? "",
             ].join("\0"),
       );
@@ -918,7 +932,12 @@ export class WatchTopology {
     const mapped = this.resolved?.mapped ?? [];
     const ownWrites = this.ownWriteDirectories();
     const hears = this.heardBy(this.directoryWatchers);
-    const declared = compilerIncludeDirectories(project.configPaths, []);
+    const declared = compilerIncludeDirectories(
+      project.configPaths,
+      [],
+      undefined,
+      project.rootSelection,
+    );
     const awaited = [...(declared?.files ?? [])];
     const flat = new Set<string>();
     let level = this.backend.platform === "win32" ? [] : [project.root];
@@ -1187,8 +1206,7 @@ export class WatchTopology {
       kept.delete(key);
       this.observedDirectories.delete(key);
       if (this.directories.has(key)) continue;
-      this.directoryWatchers.get(key)?.close();
-      this.directoryWatchers.delete(key);
+      this.retireWatch(this.directoryWatchers, key, directory);
     }
     this.includedDirectories = kept;
   }
@@ -1291,19 +1309,16 @@ export class WatchTopology {
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes delivered work from later mutations and explains the post-build queued-decision race.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The barrier observes owned JavaScript queues without a separate native operation.
    * @evidence contracts/performance.md#efficient-algorithms Each check turn joins a running metadata scan and membership question, then inspects the scheduling flags, one optional retry and two map sizes; notification processing retains its owning traversal and native-operation costs.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes current work rather than reusing an earlier completion.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One immediate callback and promise remain live per waiting call; continuous new work can prevent completion and no deadline is imposed.
+   * @evidence contracts/performance.md#reuse-equivalent-work Each turn takes current work from the queue owners. WatchIdle shares one subscription to each outstanding operation across callers.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Completed operations leave the idle map and close releases remaining waits. Continuous work can still prevent completion while open.
    */
   public async whenIdle(): Promise<void> {
     do {
       await new Promise<void>((resolve) => setImmediate(resolve));
-      await Promise.race([
-        this.closing,
-        Promise.all([
-          this.lostNamesScan,
-          this.membershipSettlement,
-          this.unresolvedImports.pending,
-        ]),
+      await this.idle.wait([
+        this.lostNamesScan,
+        this.membershipSettlement,
+        this.unresolvedImports.pending,
       ]);
     } while (
       !this.closed &&
@@ -1362,8 +1377,8 @@ export class WatchTopology {
     this.readings = readings;
     const listings = new Map<string, CompilerListing>();
     // The host can report slash paths where --listFilesOnly and native
-    // notifications use backslashes. Compare the same spelling for topology
-    // reuse and listing ownership without folding case (#2118).
+    // notifications use backslashes. Keep the spelling for topology reuse.
+    // Ownership follows the registered key of that spelling (#3186).
     let reported =
       programFiles === undefined || programFiles.length === 0
         ? undefined
@@ -1493,7 +1508,6 @@ export class WatchTopology {
         listings.set(project.path, {
           inputs,
           spellings,
-          inputSet: inputs === last?.inputs ? last.inputSet : undefined,
           question,
           selection,
           ...(since === undefined ? {} : { since }),
@@ -1513,10 +1527,13 @@ export class WatchTopology {
     this.resolved = next;
     this.rekeyTopology = false;
     this.compilerListings = listings;
+    this.listingOwners.publish(listings, next.members.keys, rekeyed);
+    this.compilerMembershipReadSince = watchMembershipReadStart(listings);
     // Every project was just listed or answered by a report read after the
     // registration, so no re-resolution waits any longer, unless the root
     // project still waits for its first report.
-    const rootPending = [...listings.values()][0]?.pending === true;
+    const first = listings.values().next().value;
+    const rootPending = first?.pending === true;
     if (!rootPending) {
       this.heardWhilePending = false;
       this.pendingStates.clear();
@@ -1574,7 +1591,7 @@ export class WatchTopology {
       selectionChanged ||
       filesChanged ||
       !WatchPaths.mapsEqual(this.directories, next.directories) ||
-      !WatchPaths.mapsEqual(this.outputFiles, next.outputFiles);
+      !WatchPaths.mapsEqual(this.outputFiles, next.products.files);
     if (notify && changed && process.env.TTSC_WATCH_DEBUG_INPUTS) {
       const added = [...next.files.keys()].filter(
         (key) => !this.files.has(key),
@@ -1625,8 +1642,11 @@ export class WatchTopology {
     const heardDirectories = this.directories;
     this.directories = next.directories;
     this.fixedOutputFiles = next.fixedOutputFiles;
-    this.outputFiles = next.outputFiles;
+    this.outputFiles = next.products.files;
     this.outputs = next.outputs;
+    if (this.reloadFiles !== next.reloadFiles)
+      for (const key of this.announcedConfigStates.keys())
+        if (!next.reloadFiles.has(key)) this.announcedConfigStates.delete(key);
     this.reloadFiles = next.reloadFiles;
     const projectInputProgramReload =
       projectInputProgramOverlap.length === 0
@@ -1638,9 +1658,9 @@ export class WatchTopology {
     // follow from its end, and would open it again without a pause. A place that
     // is gone was told already, though this build may have read it before.
     if (built)
-      for (const key of this.endedWatches)
-        if (fs.existsSync(key.slice(key.indexOf("\0") + 1)))
-          this.endedWatches.delete(key);
+      for (const ended of Object.values(this.endedWatches))
+        for (const location of ended)
+          if (fs.existsSync(location)) ended.delete(location);
     const watchedBefore = new Map(this.directoryWatchers);
     const registeredFiles = this.syncFileWatchers();
     // A report of the same Program finds every watch as the last sync left it
@@ -1678,7 +1698,7 @@ export class WatchTopology {
     } else if (this.ownWrites === undefined)
       // Known before the report asks for it, while the build runs.
       setImmediate(() => {
-        if (!this.closed) this.ownWriteDirectories();
+        if (!this.closed) this.ownWriteDirectories(false);
       });
     this.readings = undefined;
     // Only a matching Program report can reuse the resolved topology.
@@ -1746,7 +1766,11 @@ export class WatchTopology {
       const key = this.pathKey(file);
       return (
         next.files.has(key) &&
-        (editedOutside.has(key) ||
+        (editedOutside.has(
+          key,
+          report.startedAt,
+          this.compilerFileSnapshots.get(key),
+        ) ||
           (heard?.(path.dirname(file)) !== true &&
             !this.projectLaneHeardSince(file, reportSince)))
       );
@@ -1875,7 +1899,7 @@ export class WatchTopology {
     };
     const index = this.declaredInputIndex();
     return (
-      differs(this.outputFiles, next.outputFiles, (location) =>
+      differs(this.outputFiles, next.products.files, (location) =>
         index.declares(location),
       ) ||
       (next.outputs.size !== 0 &&
@@ -1914,7 +1938,7 @@ export class WatchTopology {
    * `readAt`.
    */
   private adoptProjectInputFingerprints(
-    fingerprints: Map<string, string>,
+    fingerprints: Map<string, ProjectInputFingerprint>,
     readAt: number,
   ): void {
     this.projectInputFingerprints = fingerprints;
@@ -1973,7 +1997,7 @@ export class WatchTopology {
       this.projectInputReadAt.set(key, Date.now());
       this.projectInputFileSnapshots.set(key, stamp);
       if (reload) {
-        this.reportConfigChange(file);
+        this.reportConfigChange(file, "project");
         return;
       }
     }
@@ -2003,7 +2027,7 @@ export class WatchTopology {
       this.matchedDirectoryEntries(globKeys),
     );
     const readAt = Date.now();
-    const { changedInputs } = projectInputDelta({
+    const { changedInputs, selectionChanged } = projectInputDelta({
       next: matches,
       nextFingerprints: fingerprints,
       previous: this.projectInputMatches,
@@ -2019,6 +2043,7 @@ export class WatchTopology {
       causedBy,
       changed: causedBy.length === 1 ? causedBy[0] : undefined,
       changedInputs,
+      selectionChanged,
       globs: population.globs,
       reloadDirectories: population.reloadDirectories,
       reloadDirectoryEntries: population.reloadDirectoryEntries,
@@ -2041,6 +2066,7 @@ export class WatchTopology {
     this.projectInputGlobKeys = globKeys;
     this.adoptProjectInputFingerprints(fingerprints, readAt);
     this.projectInputFileSnapshots = snapshots;
+    this.reconcileConfigAnnouncements();
     return reload;
   }
 
@@ -2071,7 +2097,7 @@ export class WatchTopology {
    * @evidence contracts/portability.md#os-neutral-implementation Native path resolution and canonical backend registration govern source trees; lexical keys preserve declarations and unknown names, folding ASCII only under measured insensitive parents rather than an OS-derived rule.
    * @evidence contracts/performance.md#efficient-algorithms Source reconciliation pays native path and watcher costs and reuses available compiler listings. A final workspace publication traverses its entries once; its settled timer validates at most 256 metadata entries per turn without rehashing SDK contents or opening SDK file watchers.
    * @evidence contracts/performance.md#reuse-equivalent-work Unchanged ordered input sets return immediately; a changed set reuses each project's last compiler listing under the same arguments, since plugin inputs cannot move Program membership; existing inputs reuse their recorded digest until actual notification processing establishes changed consumed state; a new input's digest is the one the load recorded while its metadata holds.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Publications replace input/digest populations and case observations without a population cap. The workspace lane retains one exact metadata list and one unreferenced timer, replaced on final publication and cleared on close. Source watcher shutdown retains its backend's closure semantics.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Publications replace input/digest populations and case observations without a population cap. The workspace lane retains one exact metadata list and one unreferenced timer. Equivalent publications keep the pending turn and its progress. Closing releases both.
    */
   public setExtraInputs(
     inputs: readonly string[],
@@ -2097,13 +2123,17 @@ export class WatchTopology {
     // recorded here precedes every read, and an edit after it moves the state.
     // An input already tracked keeps its baseline: restamping it would absorb
     // a change nobody reported.
-    const states = new Map<string, string>();
+    const states = new Map<string, PluginInputState>();
     for (const input of next) {
       const key = this.pathKey(input);
       states.set(
         key,
         this.pluginInputStates.get(key) ??
-          pluginInputState(input, this.pluginInputIdentities),
+          pluginInputState(
+            input,
+            this.pluginInputIdentities,
+            this.lexicalIdentities,
+          ),
       );
     }
     this.pluginInputStates = states;
@@ -2121,10 +2151,11 @@ export class WatchTopology {
       ITtscCompilerTransformation.ISuccess["workspaceInputs"]
     >,
   ): void {
-    this.cancelWorkspacePoll?.();
-    this.cancelWorkspacePoll = undefined;
-    this.workspaceCursor = 0;
-    const entries: typeof this.workspaceEntries = [];
+    // A steady stream of the same reports must not postpone the next poll
+    // or keep it reading only the first 256 entries (#3230).
+    const previous = this.workspaceEntries;
+    let matched = 0;
+    let entries: typeof previous | undefined;
     const seen = new Map<string, string>();
     for (const [anchor, group] of Object.entries(workspace)) {
       for (const [key, signature] of group.entries) {
@@ -2133,11 +2164,26 @@ export class WatchTopology {
           seen.get(key) === signature
         )
           continue;
-        entries.push({ anchor, witness: [key, signature] });
         seen.set(key, signature);
+        const prior = previous[matched];
+        if (
+          entries === undefined &&
+          prior?.anchor === anchor &&
+          prior.witness[0] === key &&
+          prior.witness[1] === signature
+        ) {
+          ++matched;
+          continue;
+        }
+        entries ??= previous.slice(0, matched);
+        entries.push({ anchor, witness: [key, signature] });
       }
     }
-    this.workspaceEntries = entries;
+    if (entries === undefined && matched === previous.length) return;
+    this.cancelWorkspacePoll?.();
+    this.cancelWorkspacePoll = undefined;
+    this.workspaceCursor = 0;
+    this.workspaceEntries = entries ?? previous.slice(0, matched);
     this.scheduleWorkspacePoll();
   }
 
@@ -2167,16 +2213,17 @@ export class WatchTopology {
 
   /**
    * Reconcile project-rule dependencies, retaining absent files and empty glob
-   * populations as live topology.
+   * populations as live topology. Reuse recursive root choices only while the
+   * project's physical root stays the same.
    *
    * @evidence contracts/common.md#principled-implementation Both lexical declarations and current physical identities remain observable, including missing members and empty globs; republication can update aliased watcher ownership without requiring population movement.
-   * @evidence contracts/common.md#clear-and-simple-design Publication normalization, baseline population capture and root synchronization are separate stages, with one retained declaration-owner map.
+   * @evidence contracts/common.md#clear-and-simple-design Publication and registration handoff share one snapshot comparison. It retires the declaration-owner map when the normalized project root changes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing inputs are not dropped from observation, and an unavailable safe root is reported rather than widened over a system ancestor.
    * @evidence contracts/common.md#meaningful-documentation Native prose and helper paragraphs explain absent populations, aliases, handoff reconciliation and root ceilings following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Transaction-owned native case observations and physical identities distinguish resolved aliases; unknown case routes both glob interpretations without merging keys, while canonical registration and separate link-entry observation preserve retargets.
    * @evidence contracts/performance.md#efficient-algorithms Publication normalizes native identities and sorts distinct path lists, then compares snapshots and reconciles alias/watch roots. Changed publications enumerate deduplicated physical glob roots, test applicable patterns with pattern/path/native identity costs and fingerprint selected file bytes or sorted immediate directory entries. Parent/case probes, repeated declaration/root admission and backend work add costs beyond file-pattern visits; payloads and traversal depth are uncapped.
    * @evidence contracts/performance.md#reuse-equivalent-work The watch merges declaration spellings once per kind and indexes their components on the first named event, which then matches only the declarations it can have moved (#2148). Ambiguous spellings, links and glob candidates match the whole population again. Publication discards the index when it replaces declarations. Equal normalized publications reuse content baselines but still reconcile lexical aliases; registration microtasks coalesce equivalent handoff work, and transaction indexes reuse identity and output-overlap decisions within one scan.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The index stores one reference per exact declaration component until the next publication. Publication prunes retired declaration-owner choices and replaces uncapped match/fingerprint populations. Watcher retirement invokes close without awaiting backend completion, and supplied errors can interrupt cleanup. Weak output-overlap keys do not retain old identity transactions; the current declaration snapshot can borrow caller arrays until replaced or the facade is released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The index stores one reference per exact declaration component until the next publication. Publication prunes retired declaration-owner choices and replaces uncapped match/fingerprint populations. A new baseline retires compiler announcements in one pass over pending deliveries, bounded by current compiler reload files. Watcher retirement invokes close without awaiting backend completion, and supplied errors can interrupt cleanup. Weak output-overlap keys do not retain old identity transactions; the current declaration snapshot can borrow caller arrays until replaced or the facade is released.
    */
   public setProjectInputs(inputs: ITtscProjectInputSnapshot): void {
     this.beginLexicalTransaction();
@@ -2188,28 +2235,23 @@ export class WatchTopology {
     // not move, because a republication can carry a new alias for identities
     // that already matched, and anchoring the spelling that was retired would
     // leave the live one unwatched.
+    const previous = this.declaredProjectInputs;
     this.declaredProjectInputs =
       inputs.declared === undefined
         ? inputs
         : { ...inputs.declared, root: inputs.root };
     this.resetProjectInputDeclarations();
-    if (
-      projectInputSnapshotsEqual(
-        this.projectInputs,
-        next,
-        this.projectInputIdentities(),
-      )
-    ) {
+    if (this.replaceProjectInputSnapshot(next) === "same") {
+      // An alias can leave without moving a normalized input or opening a
+      // watcher. No handoff scan will retire its claim in that case (#3203).
+      // Keep the fingerprints from before any event still awaiting delivery.
+      if (!projectInputPathsEqual(previous, this.declaredProjectInputs))
+        this.reconcileProjectInputDeclarations(true);
       this.syncProjectInputWatchers();
       return;
     }
-    this.projectInputs = next;
     this.projectInputRejectedWatchRoots.clear();
-    this.pruneProjectInputWatchRoots([
-      next,
-      inputs,
-      { ...(inputs.declared ?? inputs), root: inputs.root },
-    ]);
+    this.reconcileProjectInputDeclarations(false);
     // Directory owners recorded before the scan below can only select a
     // declaration once too often.
     this.declaredInputIndex();
@@ -2227,6 +2269,7 @@ export class WatchTopology {
     );
     this.adoptProjectInputFingerprints(baseline.fingerprints, Date.now());
     this.projectInputFileSnapshots = baseline.snapshots;
+    this.reconcileConfigAnnouncements();
     this.syncProjectInputWatchers();
     // An observed directory can be one of them now.
     this.syncDirectoryWatchers();
@@ -2235,9 +2278,8 @@ export class WatchTopology {
   /**
    * Invoke close on owned watchers so their backends can retire. Scheduled
    * reconciliation callbacks observe the closed state and retire without
-   * creating replacement subscriptions. A thrown close propagates and
-   * interrupts remaining cleanup; this void method does not await
-   * native/backend shutdown or guarantee event-loop drain.
+   * creating replacement subscriptions. Failures propagate after all owners
+   * have attempted cleanup. This method does not await backend shutdown.
    *
    * @evidence contracts/common.md#principled-implementation Marking the owner closed before retiring subscriptions prevents queued reconciliations from reopening native handles.
    * @evidence contracts/common.md#clear-and-simple-design One shutdown operation closes and clears each distinct watcher population through a shared helper.
@@ -2248,30 +2290,67 @@ export class WatchTopology {
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Shutdown decides no equivalence of compilation or fingerprint work.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Close cancels the alias retry before releasing watchers. On successful completion every watcher map clears and the lexical transaction is replaced; other queued tasks observe the closed guard. A thrown close can leave later maps retained, and backend closure is not joined. Snapshot/declaration/pending byte state remains until replaced or the facade is released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Shutdown clears all watcher maps even when a close throws. Queued tasks observe the closed guard. Snapshots remain until the facade is released.
    */
   public close(): void {
+    if (this.closed) return;
     this.closed = true;
-    this.announceClose();
-    this.cancelWorkspacePoll?.();
+    this.announcedConfigStates.clear();
+    this.idle.close();
+    const cancel = this.cancelWorkspacePoll;
     this.cancelWorkspacePoll = undefined;
     this.workspaceEntries = [];
-    this.endedWatches.clear();
+    for (const ended of Object.values(this.endedWatches)) ended.clear();
     if (this.pluginAliasRetry !== undefined) {
       clearImmediate(this.pluginAliasRetry.immediate);
       this.pluginAliasRetry = undefined;
     }
-    closeWatchers(this.earlyWatchers);
-    closeWatchers(this.fileWatchers);
-    closeWatchers(this.directoryWatchers);
-    closeWatchers(this.extraWatchers);
-    closeWatchers(this.projectInputWatchers);
-    closeWatchers(this.projectInputLinkWatchers);
-    closeWatchers(this.projectInputEntryWatchers);
-    this.unresolvedImports.close();
-    this.memberLinks.close();
-    this.pendingRoots.close();
-    this.beginLexicalTransaction();
+    closeWatchers(
+      [
+        this.earlyWatchers,
+        this.fileWatchers,
+        this.directoryWatchers,
+        this.extraWatchers,
+        this.projectInputWatchers,
+        this.projectInputLinkWatchers,
+        this.projectInputEntryWatchers,
+      ],
+      [
+        ...this.retirementFailures,
+        () => cancel?.(),
+        () => this.unresolvedImports.close(),
+        () => this.memberLinks.close(),
+        () => this.pendingRoots.close(),
+        () => this.beginLexicalTransaction(),
+      ],
+    );
+  }
+
+  /**
+   * Remove the handle before calling the backend. A failed close must leave the
+   * current decision free to register a replacement and report the edit whose
+   * bytes it already acknowledged (#3397). Deliver each failure after that
+   * decision, or join it to shutdown if the owner closes first.
+   */
+  private retireWatch(
+    watchers: Map<string, DirectoryWatcher>,
+    key: string,
+    location: string,
+  ): void {
+    const watcher = watchers.get(key);
+    if (watcher === undefined) return;
+    watchers.delete(key);
+    try {
+      watcher.close();
+    } catch (error) {
+      const report = (): void => {
+        if (!this.retirementFailures.delete(report)) return;
+        if (this.closed) throw error;
+        this.callbacks.onError(location, error);
+      };
+      this.retirementFailures.add(report);
+      queueMicrotask(report);
+    }
   }
 
   /** Start fresh native case observations for one synchronous watch decision. */
@@ -2358,14 +2437,16 @@ export class WatchTopology {
       const index = this.trackedFilesIndex();
       if (
         CompilerTrackedFilesIndex.isAscii(resolved) &&
-        index.nonAscii.length === 0
+        index.nonAscii.size === 0
       ) {
         const lower = resolved.toLowerCase();
-        // The last entry of a directory can leave and return, so the policy of
-        // a renamed member's own directory is asked again.
-        if (index.byLower.has(lower))
-          this.heldCases.delete(path.dirname(resolved));
-        else if (index.ancestorLowers.has(lower)) this.forgetHeldDirectories();
+        if (!index.ancestorLowers.has(lower)) return;
+        const leaf = CompilerTrackedFilesIndex.singleLeaf(index, lower);
+        if (leaf === undefined) return this.forgetHeldDirectories();
+        // The last entry can leave and return. Its event can spell the
+        // directory differently from the registered member (#3217).
+        this.heldCases.delete(path.dirname(resolved));
+        if (leaf[0] !== resolved) this.heldCases.delete(path.dirname(leaf[0]!));
         return;
       }
     }
@@ -2426,14 +2507,20 @@ export class WatchTopology {
     const keys = new Set(
       directories.map((directory) => this.pathKey(directory)),
     );
+    return this.atOrBelow((location) => keys.has(this.pathKey(location)));
+  }
+
+  /** Share ancestor answers across one query over paths or identity keys. */
+  private atOrBelow(
+    matches: (location: string) => boolean,
+  ): (location: string) => boolean {
     const answers = new Map<string, boolean>();
     const below = (location: string): boolean => {
       const known = answers.get(location);
       if (known !== undefined) return known;
       const parent = path.dirname(location);
       const answer =
-        keys.has(this.pathKey(location)) ||
-        (parent !== location && below(parent));
+        matches(location) || (parent !== location && below(parent));
       answers.set(location, answer);
       return answer;
     };
@@ -2465,8 +2552,7 @@ export class WatchTopology {
       if (opened === undefined || !within(opened.location)) continue;
       const identity = directoryIdentity(opened.location);
       if (identity === undefined || identity === opened.identity) continue;
-      watcher.close();
-      watchers.delete(key);
+      this.retireWatch(watchers, key, opened.location);
       retired = true;
     }
     return retired;
@@ -2520,43 +2606,17 @@ export class WatchTopology {
   }
 
   /**
-   * Whether a notification tells that the watched directory itself was removed
-   * or moved. Inotify and `FseventsStreams` report it as an entry that carries
-   * the directory's own name, and no such entry exists.
-   */
-  private losesItsDirectory(notification: PendingNotification): boolean {
-    const { changed, location, rename } = notification;
-    if (changed === undefined || !rename || this.backend.platform === "win32")
-      return false;
-    const watcher = this.directoryWatchers.get(this.pathKey(location));
-    const own = watcher && this.watchedDirectories.get(watcher)?.name;
-    const name = path.basename(changed);
-    return (
-      (name === path.basename(location) || name === own) &&
-      !fs.existsSync(changed)
-    );
-  }
-
-  /**
    * The watched directories a notification says may have been replaced: the
    * entry a rename names, or the watched directory itself.
-   *
-   * @param lost Whether it tells the loss of that directory
-   *   (`losesItsDirectory`).
    */
-  private directoriesNamed(
-    { changed, location, rename }: PendingNotification,
-    lost: boolean,
-  ): string[] {
+  private directoriesNamed({ changed, rename }: PendingNotification): string[] {
     if (changed === undefined || !rename) return [];
-    return [lost ? location : changed].filter((directory) => {
-      const key = this.pathKey(directory);
-      return (
-        this.directories.has(key) ||
-        this.observedDirectories.has(key) ||
-        this.includedDirectories.has(key)
-      );
-    });
+    const key = this.pathKey(changed);
+    return this.directories.has(key) ||
+      this.observedDirectories.has(key) ||
+      this.includedDirectories.has(key)
+      ? [changed]
+      : [];
   }
 
   /**
@@ -2649,6 +2709,7 @@ export class WatchTopology {
   private syncFileWatchers(rearm?: ReadonlyMap<string, string>): string[] {
     const created: string[] = [];
     let files = this.watchedFiles();
+    retainWatchRetries(this.endedWatches.file, files);
     if (files.size === 0 && this.fileWatchers.size === 0) return created;
     if (rearm !== undefined) {
       // A rearm opens the watchers of the files it names and leaves every
@@ -2660,7 +2721,6 @@ export class WatchTopology {
       }
       files = kept;
     }
-    let opening = true;
     const opened: OpenedDirectories = new Map();
     // A file that is no link lies in its directory's physical one, and a
     // Program holds few directories for its many files (samchon/ttsc#2894).
@@ -2677,7 +2737,7 @@ export class WatchTopology {
     syncWatchers(
       this.fileWatchers,
       files,
-      (location, key) => {
+      (location, key, current) => {
         const registration = registrationPath(location, key);
         // Windows watches a file through its directory, which can go or move.
         if (this.backend.platform === "win32")
@@ -2686,7 +2746,8 @@ export class WatchTopology {
           registration,
           { persistent: true },
           () => {
-            this.endedWatches.delete(endedWatchKey("file", location));
+            if (!current()) return;
+            this.endedWatches.file.delete(location);
             this.beginLexicalTransaction();
             // A per-file watcher fires on any filesystem attention its target
             // receives, and it carries no filename to distinguish an edit from
@@ -2698,11 +2759,12 @@ export class WatchTopology {
         created.push(key);
         return watcher;
       },
-      (location, error) => {
-        if (opening) {
+      (location, error, missing, ended) => {
+        if (!ended) {
           // Still wanted until a build reports the members without it.
           if (
-            this.endedWatches.has(endedWatchKey("file", location)) &&
+            missing === undefined &&
+            this.endedWatches.file.has(location) &&
             !fs.existsSync(location)
           )
             return;
@@ -2717,11 +2779,16 @@ export class WatchTopology {
           }
           if (gone) return;
         }
+        if (missing !== undefined) {
+          for (const key of this.reloadFiles.keys())
+            if (missing(key))
+              return this.callbacks.onError(location, error, true);
+        } else if (this.reloadFiles.has(this.pathKey(location)))
+          return this.callbacks.onError(location, error, true);
         this.callbacks.onError(location, error);
       },
       () => this.closed === false,
     );
-    opening = false;
     return created.filter((key) => this.fileWatchers.has(key));
   }
 
@@ -2770,12 +2837,12 @@ export class WatchTopology {
     syncWatchers(
       this.earlyWatchers,
       this.earlyDirectories.directories,
-      (location) =>
+      (location, _key, current) =>
         open(
           watcherRegistrationPath(location),
           { persistent: true, recursive: true },
           (_event, filename) => {
-            if (filename !== null)
+            if (filename !== null && current())
               this.hearEarly(path.resolve(location, filename));
           },
         ),
@@ -2795,9 +2862,13 @@ export class WatchTopology {
     if (this.closed || this.rootListingPending()) return;
     const index = this.trackedFilesIndex();
     const resolved = resolveFilesystemPath(named);
-    const files = CompilerTrackedFilesIndex.isAscii(resolved)
-      ? index.byLower.get(resolved.toLowerCase())
-      : index.nonAscii.filter((file) => file === named);
+    if (!CompilerTrackedFilesIndex.isAscii(resolved)) {
+      if (!index.nonAscii.has(named)) return;
+      this.beginLexicalTransaction();
+      this.decideFile(named, false);
+      return;
+    }
+    const files = index.byLower.get(resolved.toLowerCase());
     if (files === undefined || files.length === 0) return;
     this.beginLexicalTransaction();
     for (const file of [...files]) this.decideFile(file, false);
@@ -2829,7 +2900,10 @@ export class WatchTopology {
     const read = this.snapshots.read(location);
     const snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
     this.compilerFileSnapshots.set(key, snapshot);
-    this.announceRewrite(location, previous, snapshot, read.stats);
+    this.announceRewrite(
+      location,
+      this.rewriteTime(previous, snapshot, read.stats),
+    );
     return {
       content:
         previous === undefined
@@ -2840,16 +2914,15 @@ export class WatchTopology {
   }
 
   /**
-   * Tell the caller that a file was written again with the bytes last observed.
-   * Only the caller knows whether a build could have read the bytes between
+   * When a file was written again with the bytes last observed. Only the caller
+   * knows whether a build could have read the bytes between
    * (samchon/ttsc#2306).
    */
-  private announceRewrite(
-    location: string,
+  private rewriteTime(
     previous: WatchFileSnapshot.Stamp | undefined,
     current: WatchFileSnapshot.Stamp,
     stats: fs.BigIntStats | undefined,
-  ): void {
+  ): number | undefined {
     if (
       this.callbacks.onRewrite === undefined ||
       previous === undefined ||
@@ -2857,10 +2930,16 @@ export class WatchTopology {
       previous.fingerprint !== current.fingerprint ||
       (previous.content === current.content && previous.owner === current.owner)
     )
-      return;
-    const changedAt = WatchFileSnapshot.changedAt(stats);
+      return undefined;
+    return WatchFileSnapshot.changedAt(stats);
+  }
+
+  private announceRewrite(
+    location: string,
+    changedAt: number | undefined,
+  ): void {
     if (changedAt !== undefined)
-      this.callbacks.onRewrite(
+      this.callbacks.onRewrite?.(
         { kind: this.classifyCompilerInput(location), path: location },
         changedAt,
       );
@@ -2943,12 +3022,19 @@ export class WatchTopology {
       }
       desired = next;
     }
+    retainWatchRetries(this.endedWatches.compiler, desired);
     return this.syncInputDirectories(
       this.directoryWatchers,
       desired,
       "compiler",
       this.backend.platform === "win32",
-      (location, error) => this.callbacks.onError(location, error),
+      (location, error, lost) => {
+        // A lost config or response file can change execution selection.
+        for (const file of this.reloadFiles.keys())
+          if (lost(path.dirname(file)))
+            return this.callbacks.onError(location, error, true);
+        this.callbacks.onError(location, error);
+      },
       // Decided as lost names: opened again, then searched for what it missed.
       (location) =>
         this.deferNotification({
@@ -2975,9 +3061,9 @@ export class WatchTopology {
     lane: "file" | "plugin" | PendingNotification["lane"],
     location: string,
   ): boolean {
-    const key = endedWatchKey(lane, location);
-    if (this.closed || this.endedWatches.has(key)) return false;
-    this.endedWatches.add(key);
+    const ended = this.endedWatches[lane];
+    if (this.closed || ended.has(location)) return false;
+    ended.add(location);
     return true;
   }
 
@@ -3014,16 +3100,20 @@ export class WatchTopology {
     desired: ReadonlyMap<string, string>,
     lane: PendingNotification["lane"],
     recursive: boolean,
-    onError: (location: string, error: unknown) => void,
+    onError: (
+      location: string,
+      error: unknown,
+      lost: (key: string) => boolean,
+      exhausted: boolean,
+    ) => void,
     reopen?: (location: string) => void,
   ): { complete: boolean; registered: boolean } {
-    let opening = true;
     const created: string[] = [];
     const opened: OpenedDirectories = new Map();
     const complete = syncWatchers(
       watchers,
       desired,
-      (location, key) => {
+      (location, key, active) => {
         // Read before the watch opens: a directory replaced in between then
         // differs from the recorded one, and its watcher is renewed.
         const identity = recordOpened(opened, location, location);
@@ -3032,7 +3122,32 @@ export class WatchTopology {
           registration,
           recursive,
           (event, filename, gap) => {
-            this.endedWatches.delete(endedWatchKey(lane, location));
+            if (!active()) return;
+            this.endedWatches[lane].delete(location);
+            // Inotify and FSEvents can report loss of the directory itself
+            // by its own name, or its target's name behind a link. A real
+            // child can have that name too. Compare the opened directory
+            // before routing the event to any cache or member (#2906, #3226).
+            if (
+              lane === "compiler" &&
+              event === "rename" &&
+              this.backend.platform !== "win32" &&
+              (filename === path.basename(location) ||
+                filename === path.basename(registration))
+            ) {
+              const current = directoryIdentity(location);
+              if (identity === undefined || current !== identity) {
+                this.deferNotification({
+                  changed: location,
+                  gap: gap === true,
+                  lane,
+                  location,
+                  rename: true,
+                });
+                // Without both identities keep both interpretations.
+                if (identity !== undefined && current !== undefined) return;
+              }
+            }
             this.deferNotification({
               gap: gap === true,
               lane,
@@ -3046,25 +3161,22 @@ export class WatchTopology {
           },
         );
         if (lane === "compiler")
-          this.watchedDirectories.set(watcher, {
-            identity,
-            location,
-            name: path.basename(registration),
-          });
+          this.watchedDirectories.set(watcher, { identity, location });
         created.push(key);
         return watcher;
       },
-      (location, error) => {
+      (location, error, missing, ended) => {
         if (lane === "project-input") this.projectInputWatchersReady = false;
         // A watched directory that was replaced can end its watch instead of
         // naming the replacement.
         this.forgetHeldDirectories();
         this.links.forget();
-        if (opening) {
+        if (!ended) {
           // Still wanted until a build reports the members without it.
           if (
+            missing === undefined &&
             lane === "compiler" &&
-            this.endedWatches.has(endedWatchKey(lane, location)) &&
+            this.endedWatches[lane].has(location) &&
             !WatchPaths.isDirectory(location)
           )
             return;
@@ -3081,13 +3193,32 @@ export class WatchTopology {
           if (this.reopensEnded(lane, location) || gone) reopen(location);
           if (gone) return;
         }
-        onError(location, error);
+        // A limit leaves every skipped registration uncovered. Query only
+        // reload declarations and their distinct recursive ancestors (#3325).
+        if (missing !== undefined)
+          return onError(
+            location,
+            error,
+            recursive ? this.atOrBelow(missing) : missing,
+            true,
+          );
+        const key =
+          lane === "compiler"
+            ? this.pathKey(location)
+            : this.projectInputIdentities().resolve(location).key;
+        onError(
+          location,
+          error,
+          recursive
+            ? (candidate) => isProjectInputPathIdentityWithin(key, candidate)
+            : (candidate) => candidate === key,
+          false,
+        );
       },
       () => !this.closed,
       // Only a recursive watch hears what lies deeper.
       recursive ? isProjectInputPathIdentityWithin : undefined,
     );
-    opening = false;
     return { complete, registered: created.some((key) => watchers.has(key)) };
   }
 
@@ -3103,9 +3234,8 @@ export class WatchTopology {
    * refresh therefore starts after every notification it absorbs, and one
    * delivered later schedules another batch.
    *
-   * A repeated notification ends here. A write in ttsc's own cache is passed
-   * over where a known spelling of the cache names it; a spelling not known yet
-   * is looked up once for the batch (#2308).
+   * Configured cache paths can reject writes here. Resolve their physical
+   * targets once per batch because an unwatched link may move (#2308, #3110).
    */
   private deferNotification(notification: PendingNotification): void {
     if (this.closed) return;
@@ -3163,23 +3293,24 @@ export class WatchTopology {
       this.isPluginInput(changed)
     )
       return false;
-    // Lowercase prefixes only narrow the exact containment test.
-    const resolved = resolveFilesystemPath(changed);
-    const folded = resolved.toLowerCase();
+    if (
+      CompilerTrackedFilesIndex.holdsCompilerInput(
+        this.trackedFilesIndex(),
+        this.files,
+        changed,
+        identities,
+      )
+    )
+      return false;
+    if (
+      this.projectInputs.files.length === 0 &&
+      !this.projectInputs.reloadFiles?.length
+    )
+      return true;
+    const folded = resolveFilesystemPath(changed).toLowerCase();
     const holds = (file: string): boolean =>
       resolveFilesystemPath(file).toLowerCase().startsWith(folded) &&
       WatchPaths.isPathWithin(changed, file, identities);
-    if (CompilerTrackedFilesIndex.isAscii(resolved)) {
-      const index = this.trackedFilesIndex();
-      if (index.ancestorLowers.has(folded)) {
-        for (const file of this.files.values()) if (holds(file)) return false;
-      } else {
-        for (const file of index.nonAscii)
-          if (WatchPaths.isPathWithin(changed, file, identities)) return false;
-      }
-    } else {
-      for (const file of this.files.values()) if (holds(file)) return false;
-    }
     for (const file of this.projectInputs.files) if (holds(file)) return false;
     for (const file of this.projectInputs.reloadFiles ?? [])
       if (holds(file)) return false;
@@ -3190,11 +3321,10 @@ export class WatchTopology {
    * The directories ttsc owns in this project's build cache, in each spelling
    * an event can name them by: the cache root and a ttsc-dedicated Go build
    * cache. They are resolved for the root the build reports
-   * (`setProjectInputs`), or the configured one before that. A cache that
-   * cannot be resolved names nothing and is asked again; one that does not
-   * exist yet gains its physical spelling once it does.
+   * (`setProjectInputs`), or the configured one before that. A link can move
+   * even when the project root stays the same.
    *
-   * @param lookUp Whether to ask the disk for the spellings not known yet.
+   * @param lookUp Whether to include the current physical targets.
    */
   private ownWriteDirectories(lookUp: boolean = true): readonly string[] {
     const root =
@@ -3218,36 +3348,28 @@ export class WatchTopology {
       const lexical = [path.resolve(paths.root)];
       if (paths.goBuildRootSource !== "GOCACHE")
         lexical.push(path.resolve(paths.goBuildRoot));
-      owned = {
-        all: [...new Set(lexical)],
-        lexical,
-        physical: new Map(),
-        root,
-      };
+      owned = { lexical: [...new Set(lexical)], root };
       this.ownWrites = owned;
     }
-    if (!lookUp) return owned.all;
-    let resolvedNew = false;
+    if (!lookUp) return owned.lexical;
+    let all: string[] | undefined;
     for (const directory of owned.lexical) {
-      if (owned.physical.has(directory)) continue;
       try {
-        owned.physical.set(directory, fs.realpathSync.native(directory));
-        resolvedNew = true;
+        const target = fs.realpathSync.native(directory);
+        if (!(all ?? owned.lexical).includes(target))
+          (all ??= [...owned.lexical]).push(target);
       } catch {
-        // Not created yet, so no event names it under another spelling.
+        // An unavailable target cannot claim events under its old spelling.
       }
     }
-    if (resolvedNew) {
-      owned.all = [...new Set([...owned.lexical, ...owned.physical.values()])];
-    }
-    return owned.all;
+    return all ?? owned.lexical;
   }
 
   private decideNotifications(): void {
     const arrived = [...this.pendingNotifications.values()];
     this.pendingNotifications.clear();
     if (this.closed) return;
-    // A cache created since can have gained its physical spelling only now.
+    // Every path in the batch sees the same cache targets.
     const ownWrites = this.ownWriteDirectories();
     const pending = arrived.filter(
       ({ changed }) =>
@@ -3259,18 +3381,28 @@ export class WatchTopology {
     // The transaction just begun observes the disk after every notification of
     // the batch arrived, so it stands for each of them until one acts.
     const batch: ProjectInputBatch = { admission: {} };
-    for (const notification of pending) {
-      if (notification.lane === "project-input") {
-        this.refreshProjectInputs(
-          notification.location,
-          notification.changed,
-          false,
+    const finish = this.callbacks.beginNotificationBatch?.();
+    try {
+      for (const notification of pending) {
+        if (notification.lane === "project-input") {
+          this.refreshProjectInputs(
+            notification.location,
+            notification.changed,
+            false,
+            batch,
+            !notification.rename && !notification.gap,
+          );
+          continue;
+        }
+        this.decideCompilerDirectoryNotification(
+          notification,
+          refreshes,
           batch,
-          !notification.rename && !notification.gap,
         );
-        continue;
       }
-      this.decideCompilerDirectoryNotification(notification, refreshes, batch);
+    } finally {
+      // Finish before membership questions or a delivery barrier (#3304).
+      finish?.();
     }
     if (refreshes.length === 0 || this.closed) return;
     this.requestMembership(refreshes);
@@ -3325,7 +3457,7 @@ export class WatchTopology {
       this.syncDirectoryWatchers();
       observed = [];
       for (const directory of added) {
-        const current = inspectCreatedDirectory(
+        const current = this.inspectDirectory(
           directory,
           extensions,
           this.resolved?.mapped,
@@ -3408,7 +3540,8 @@ export class WatchTopology {
       heardBefore === undefined ? undefined : this.heardBy(heardBefore);
     const ownWrites = this.ownWriteDirectories();
     return registeredDirectoriesMayHoldInputs({
-      changedAt: compilerEntryChangedAt,
+      changedAt: this.snapshots.entryChangedAt ?? compilerEntryChangedAt,
+      readEntries: this.snapshots.readEntries,
       directories: directories.values(),
       recursive: this.backend.platform === "win32",
       // Outputs and ttsc's own build cache hold nothing the compiler reads,
@@ -3439,27 +3572,6 @@ export class WatchTopology {
   }
 
   /**
-   * When the earliest compiler read behind the current membership started, or
-   * undefined when some project's membership has no read of a known start
-   * behind it (#2018).
-   *
-   * @param skipPending Leave out a root project whose first membership waits
-   *   for a report, which answers it anyway.
-   */
-  private compilerMembershipReadSince(
-    skipPending: boolean = false,
-  ): number | undefined {
-    let since: number | undefined;
-    for (const listing of this.compilerListings.values()) {
-      if (skipPending && listing.pending === true) continue;
-      if (listing.since === undefined) return undefined;
-      since =
-        since === undefined ? listing.since : Math.min(since, listing.since);
-    }
-    return since;
-  }
-
-  /**
    * Decide one merged directory notification of the compiler lane. One that
    * renews no watcher and reports nothing leaves the batch's observations
    * standing for the next, as a rejected project input does (#2308).
@@ -3476,12 +3588,17 @@ export class WatchTopology {
     // Opened before the search below, so an edit is either found or announced.
     if (
       changed === undefined &&
-      this.endedWatches.has(endedWatchKey("compiler", location)) &&
+      this.endedWatches.compiler.has(location) &&
       WatchPaths.isDirectory(location)
     )
       this.syncDirectoryWatchers();
-    const lost = this.losesItsDirectory(notification);
-    const replaced = this.directoriesNamed(notification, lost);
+    const replaced = this.directoriesNamed(notification);
+    if (
+      changed === undefined ||
+      replaced.length !== 0 ||
+      isPackageManifest(changed)
+    )
+      this.silentImports.manifestChanged();
     this.forgetVanishedDirectories(replaced);
     this.renewReplacedDirectories(replaced);
     const pluginInput = changed ?? location;
@@ -3500,9 +3617,6 @@ export class WatchTopology {
       this.recoverLostNames(location);
       return;
     }
-    // macOS names nothing below a directory that goes, so the places in it are
-    // asked by the directory's own path (samchon/ttsc#2906).
-    if (lost) this.unresolvedImports.hear(location);
     // No member stands there, so the place alone decides the build.
     if (this.unresolvedImports.hear(changed)) {
       if (replaced.length === 0) batch.admission = admission ?? {};
@@ -3522,7 +3636,8 @@ export class WatchTopology {
       contentChangedAt: compilerContentChangedAt,
       event: notification.rename ? "rename" : "change",
       exists: fs.existsSync,
-      inspectDirectory: inspectCreatedDirectory,
+      isFile: (file) => this.snapshots.stat(file)?.isFile() === true,
+      inspectDirectory: this.inspectDirectory,
       mapped: this.resolved?.mapped ?? [],
       isDirectory: WatchPaths.isDirectory,
       location,
@@ -3530,7 +3645,7 @@ export class WatchTopology {
       outputFiles: this.outputFiles,
       outputs: this.outputs.values(),
       platform: this.backend.platform,
-      readSince: this.compilerMembershipReadSince(),
+      readSince: this.compilerMembershipReadSince,
       trackedFiles: this.files,
       trackedIndex: this.trackedFilesIndex(),
     });
@@ -3543,16 +3658,13 @@ export class WatchTopology {
       batch.admission = admission ?? {};
       return;
     }
-    // A file watcher stays with the file it was opened on, and a rename may
-    // have put another one there.
-    if (notification.rename) this.rearmFileWatchers(plan.changes);
-    for (const file of this.compilerChangesToReport(plan.changes)) {
+    for (const file of this.compilerChangesToReport(
+      plan.changes,
+      notification.rename,
+    )) {
       this.reportCompilerFileChange(file);
     }
-    if (plan.refresh && this.editsOutsideProgram(notification)) {
-      this.editedOutside.add(this.pathKey(changed));
-      return;
-    }
+    if (plan.refresh && this.recordOutsideEdit(notification)) return;
     if (plan.refresh || this.observeCreatedDirectories(plan.observe ?? [])) {
       if (process.env.TTSC_WATCH_DEBUG_INPUTS)
         this.writeDebug(
@@ -3573,7 +3685,7 @@ export class WatchTopology {
       ) {
         this.announcedCandidates.set(
           this.pathKey(changed),
-          this.candidateState(changed),
+          candidateState(this.snapshots.stat(changed)),
         );
         this.callbacks.onInputChange({
           invalidate: true,
@@ -3585,27 +3697,40 @@ export class WatchTopology {
   }
 
   /**
-   * Whether a notification is an edit in place of an ordinary file outside the
-   * Program, which cannot select it (#2145).
+   * An edit in place cannot add an ordinary file to the Program (#2145).
+   *
+   * Save its metadata to distinguish creation from a later edit (#3045).
    *
    * Only the Windows and Linux backends separate content from appearance
    * (`planCompilerDirectoryWatchEvent`). A manifest decides resolution by its
    * content, and after a build that never reported its membership the file may
    * be one that build read, so both keep the membership decision.
    */
-  private editsOutsideProgram(notification: PendingNotification): boolean {
+  private recordOutsideEdit(notification: PendingNotification): boolean {
     const { changed } = notification;
-    return (
-      changed !== undefined &&
-      !notification.rename &&
-      !notification.gap &&
-      (this.backend.platform === "win32" ||
-        this.backend.platform === "linux") &&
-      !this.unreportedBuild &&
-      !this.rootListingPending() &&
-      !isPackageManifest(changed) &&
-      isExistingRegularFile(changed)
+    const { platform } = this.backend;
+    if (
+      changed === undefined ||
+      notification.rename ||
+      notification.gap ||
+      (platform !== "win32" && platform !== "linux") ||
+      this.unreportedBuild ||
+      this.rootListingPending() ||
+      isPackageManifest(changed)
+    )
+      return false;
+    let stats: fs.BigIntStats | undefined;
+    try {
+      stats = fs.lstatSync(changed, { bigint: true, throwIfNoEntry: false });
+    } catch {
+      return false;
+    }
+    if (!stats?.isFile()) return false;
+    this.editedOutside.add(
+      this.pathKey(changed),
+      stats.ctimeNs > 0n ? WatchFileSnapshot.stamp(stats, "") : undefined,
     );
+    return true;
   }
 
   /**
@@ -3637,6 +3762,24 @@ export class WatchTopology {
     this.lostNamesScan = undefined;
   }
 
+  /** Finish in-flight work on close without starting the next item (#3170). */
+  private async scanEach<T>(
+    items: readonly T[],
+    lanes: number,
+    work: (item: T) => Promise<void>,
+    pending: () => boolean = () => !this.closed,
+  ): Promise<void> {
+    let cursor = 0;
+    const lane = async (): Promise<void> => {
+      while (cursor < items.length && pending()) {
+        await work(items[cursor++]!);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(lanes, items.length) }, lane),
+    );
+  }
+
   private async scanLocations(locations: readonly string[]): Promise<void> {
     const since = this.compilerMembershipReadSince();
     // A backend that lost its queue reports every directory it watched, so
@@ -3644,63 +3787,103 @@ export class WatchTopology {
     const below = this.belowAny(locations);
     const suspects: {
       before: WatchFileSnapshot.Stamp | undefined;
+      after?: WatchFileSnapshot.Stamp;
+      rewrittenAt?: number;
+      readable: boolean;
       file: string;
       key: string;
     }[] = [];
-    const names: string[] = [];
-    await eachOf(
+    const names = new Set<string>();
+    await this.scanEach(
       [...this.files].filter(([, file]) => below(path.dirname(file))),
       SCAN_LANES,
       async ([key, file]) => {
         const before = this.compilerFileSnapshots.get(key);
         const stats = await this.snapshots.statAsync(file);
-        if (stats === undefined) names.push(file);
-        else if (!WatchFileSnapshot.holds(before, stats))
-          suspects.push({ before, file, key });
+        if (this.closed) return;
+        const readable = stats?.isFile() === true;
+        if (!readable || !WatchFileSnapshot.holds(before, stats))
+          suspects.push({ before, file, key, readable });
       },
     );
-    const moved: (CompilerFileMovement & { file: string })[] = [];
-    await eachOf(suspects, READ_LANES, async ({ before, file, key }) => {
-      const read = await this.snapshots.readAsync(file);
-      // A named event that arrived meanwhile decided newer bytes.
+    if (this.closed) return;
+    await this.scanEach(suspects, READ_LANES, async (suspect) => {
+      const { before, file, key } = suspect;
       if (
+        !suspect.readable ||
         this.files.get(key) !== file ||
         this.compilerFileSnapshots.get(key) !== before
       )
         return;
-      const snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
-      this.compilerFileSnapshots.set(key, snapshot);
-      this.announceRewrite(file, before, snapshot, read.stats);
-      moved.push({
-        content: (before?.fingerprint ?? "") !== snapshot.fingerprint,
-        file,
-        owner: before?.owner !== snapshot.owner,
-      });
+      const read = await this.snapshots.readAsync(file);
+      if (this.closed) return;
+      // Leave a replacement between stat and open to membership (#3165).
+      if (!read.stats?.isFile()) return;
+      suspect.after = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
+      suspect.rewrittenAt = this.rewriteTime(before, suspect.after, read.stats);
     });
+    if (this.closed) return;
     // Without the start of the read behind membership, nothing tells an entry
     // that read never saw.
     let named = since !== undefined;
     if (since !== undefined) {
       const entries = await this.scanEntries(locations, since);
-      if (entries.length > MAX_LOST_NAMES) named = false;
-      else names.push(...entries);
+      if (entries === undefined) named = false;
+      else {
+        for (const entry of entries) names.add(entry);
+      }
     }
     if (this.closed) return;
     this.beginLexicalTransaction();
     // The lost names may include a watched directory's replacement.
     this.renewReplacedDirectories(locations, true);
-    this.rearmFileWatchers(
-      moved.filter(({ owner }) => owner).map(({ file }) => file),
-      true,
-    );
-    for (const movement of moved)
-      if (this.compilerMovementReports(movement.file, movement))
-        this.reportCompilerFileChange(movement.file);
+    // A file can move behind a link without changing its owner or bytes.
+    // An early hint can also consume the new stamp before this scan (#3226).
+    // Compare the sparse registrations even for files with no suspect stamp.
+    const rearm: string[] = [];
+    for (const [key, file] of this.linkedFiles)
+      if (!this.fileWatchers.has(key) && below(path.dirname(file)))
+        rearm.push(file);
+    for (const key of this.fileWatchers.keys()) {
+      if (this.wantsFileWatcher(key)) continue;
+      const file = this.files.get(key);
+      if (file !== undefined && below(path.dirname(file))) rearm.push(file);
+    }
+    // Publish the stamp with its edit. A named event or a new membership
+    // report can supersede either while other reads finish (#3171).
+    const edits: string[] = [];
+    for (const { before, after, file, key, rewrittenAt } of suspects) {
+      if (this.closed) return;
+      if (
+        this.files.get(key) !== file ||
+        this.compilerFileSnapshots.get(key) !== before
+      )
+        continue;
+      if (after === undefined) {
+        names.add(file);
+        continue;
+      }
+      this.compilerFileSnapshots.set(key, after);
+      this.announceRewrite(file, rewrittenAt);
+      const content = (before?.fingerprint ?? "") !== after.fingerprint;
+      const owner = before?.owner !== after.owner;
+      if (owner) rearm.push(file);
+      if (this.compilerMovementReports(file, { content, owner })) {
+        edits.push(file);
+      }
+    }
+    if (this.closed) return;
+    this.rearmFileWatchers(rearm, true);
+    for (const file of edits) {
+      if (this.closed) return;
+      this.reportCompilerFileChange(file);
+    }
     const refreshes: DirectoryRefresh[] = named
       ? []
       : [{ changed: undefined, location: locations[0]! }];
     const batch: ProjectInputBatch = {};
     for (const changed of names) {
+      if (this.closed) return;
       // Nothing recorded whether this manifest was there before, so its absence
       // is a question about membership rather than a change of its content.
       if (
@@ -3734,13 +3917,22 @@ export class WatchTopology {
    * An entry that appears, leaves or is renamed moves its directory's time, so
    * the files of a directory older than `since` are passed over, except a
    * manifest, which decides resolution by its content. A directory above a
-   * member whose entries moved names its manifest even when it is gone.
+   * member whose entries moved names its manifest even when it is gone. Return
+   * undefined as soon as the names exceed the limit or an I/O error leaves them
+   * incomplete. Either requires a whole listing (#3174, #3175).
    */
   private async scanEntries(
     locations: readonly string[],
     since: number,
-  ): Promise<string[]> {
+  ): Promise<string[] | undefined> {
     const found: string[] = [];
+    let complete = true;
+    const pending = () => complete && !this.closed;
+    const record = (file: string): void => {
+      if (found.length === MAX_LOST_NAMES) complete = false;
+      else found.push(file);
+    };
+    const reader = this.snapshots.entries ?? fs.promises;
     const recursive = this.backend.platform === "win32";
     const { extensions } = this.trackedFilesIndex();
     const mapped = this.resolved?.mapped ?? [];
@@ -3749,8 +3941,9 @@ export class WatchTopology {
     const movedSince = async (location: string): Promise<boolean> => {
       let stats: fs.BigIntStats;
       try {
-        stats = await fs.promises.lstat(location, { bigint: true });
-      } catch {
+        stats = await reader.lstat(location, { bigint: true });
+      } catch (error) {
+        if (!WatchFileSnapshot.vanished(error)) complete = false;
         return false;
       }
       return (
@@ -3759,20 +3952,23 @@ export class WatchTopology {
       );
     };
     let level = [...locations];
-    while (level.length !== 0 && !this.closed) {
+    while (level.length !== 0 && pending()) {
       const next: string[] = [];
-      await eachOf(level, SCAN_LANES, async (directory) => {
+      const scan = async (directory: string): Promise<void> => {
         let entries: fs.Dirent[];
         try {
-          entries = await fs.promises.readdir(directory, {
+          entries = await reader.readdir(directory, {
             withFileTypes: true,
           });
-        } catch {
+        } catch (error) {
+          if (!WatchFileSnapshot.vanished(error)) complete = false;
           return;
         }
+        if (!pending()) return;
         const moved = await movedSince(directory);
         let manifest = false;
         for (const entry of entries) {
+          if (!pending()) return;
           const location = path.join(directory, entry.name);
           if (entry.isDirectory()) {
             if (
@@ -3792,7 +3988,7 @@ export class WatchTopology {
               !ancestors.has(this.pathKey(location)) &&
               (await movedSince(location))
             )
-              found.push(location);
+              record(location);
             else if (recursive) next.push(location);
             continue;
           }
@@ -3810,14 +4006,16 @@ export class WatchTopology {
             continue;
           const key = this.pathKey(location);
           if (this.files.has(key) || this.outputFiles.has(key)) continue;
-          if (await movedSince(location)) found.push(location);
+          if (await movedSince(location)) record(location);
         }
+        if (!pending()) return;
         if (moved && !manifest && ancestors.has(this.pathKey(directory)))
-          found.push(path.join(directory, "package.json"));
-      });
+          record(path.join(directory, "package.json"));
+      };
+      await this.scanEach(level, SCAN_LANES, scan, pending);
       level = next;
     }
-    return found;
+    return complete ? found : undefined;
   }
 
   /**
@@ -3965,22 +4163,28 @@ export class WatchTopology {
     let asked = true;
     for (const location of arrived) {
       const { complete, files } = WatchPaths.isDirectory(location)
-        ? readCreatedDirectory(
-            location,
-            this.trackedFilesIndex().extensions,
-            this.resolved?.mapped,
-          )
+        ? this.readArrival(location)
         : { complete: true, files: [location] };
       if (!complete || files.length === 0) asked = false;
       for (const file of files) {
         const key = this.pathKey(file);
-        const state = this.candidateState(file);
+        const state = candidateState(this.snapshots.stat(file));
         if (this.announcedCandidates.get(key) === state) continue;
         asked = false;
         if (!this.files.has(key)) this.announcedCandidates.set(key, state);
       }
     }
     return asked;
+  }
+
+  /** Read an arrival and its registration window through the same observer. */
+  private readArrival(directory: string): CreatedDirectory {
+    return readCreatedDirectory(
+      directory,
+      this.trackedFilesIndex().extensions,
+      this.resolved?.mapped,
+      this.snapshots.readEntries,
+    );
   }
 
   /** What a batch of directory events asks about Program membership. */
@@ -3993,9 +4197,9 @@ export class WatchTopology {
       moved: false,
       named: true,
     };
-    const ask = (file: string): void => {
+    const ask = (file: string, stats: fs.BigIntStats | undefined): void => {
       const key = this.pathKey(file);
-      const state = this.candidateState(file);
+      const state = candidateState(stats);
       if (this.announcedCandidates.get(key) === state) return;
       question.candidates.set(key, { path: file, state });
       // A member that is gone needs no question.
@@ -4007,46 +4211,38 @@ export class WatchTopology {
         continue;
       }
       const tracked = this.files.get(this.pathKey(changed));
-      if (WatchPaths.isDirectory(changed)) {
-        const arrival = readCreatedDirectory(
-          changed,
-          this.trackedFilesIndex().extensions,
-          this.resolved?.mapped,
-        );
+      const stats = this.snapshots.stat(changed);
+      if (stats?.isDirectory()) {
+        // An empty replacement still removed the file at this path (#3112).
+        if (tracked !== undefined) ask(tracked, stats);
+        const arrival = this.readArrival(changed);
         question.arrivals.push(arrival);
         question.named &&= arrival.complete;
         for (const file of arrival.files)
-          if (!this.files.has(this.pathKey(file))) ask(file);
-      } else if (tracked !== undefined && fs.existsSync(tracked)) {
+          if (!this.files.has(this.pathKey(file)))
+            ask(file, this.snapshots.stat(file));
+      } else if (tracked !== undefined && stats?.isFile()) {
         // It left and returned before this question.
         this.decideFile(tracked, true);
         continue;
-      } else ask(changed);
-      for (const member of this.membersWithin(changed))
-        if (!fs.existsSync(member)) ask(member);
+      } else ask(changed, stats);
+      for (const member of this.membersWithin(changed)) {
+        if (member === tracked) continue;
+        const current = this.snapshots.stat(member);
+        if (!current?.isFile()) ask(member, current);
+      }
     }
     return question;
   }
 
   /** The tracked files below `directory`; most paths hold none. */
   private membersWithin(directory: string): string[] {
-    const resolved = resolveFilesystemPath(directory);
-    const index = this.trackedFilesIndex();
-    return (
-      CompilerTrackedFilesIndex.isAscii(resolved) &&
-      !index.ancestorLowers.has(resolved.toLowerCase())
-        ? index.nonAscii
-        : [...this.files.values()]
-    ).filter((file) => this.lexicalIdentities.lexicalIsWithin(directory, file));
-  }
-
-  /** A candidate's metadata and owner, or its absence. */
-  private candidateState(location: string): string {
-    const { content, owner } = WatchFileSnapshot.stamp(
-      this.snapshots.stat(location),
-      "",
+    return CompilerTrackedFilesIndex.membersWithin(
+      this.trackedFilesIndex(),
+      this.files,
+      directory,
+      this.lexicalIdentities,
     );
-    return `${content}/${owner}`;
   }
 
   /** No build of the root project reports what a referenced project holds. */
@@ -4062,11 +4258,7 @@ export class WatchTopology {
   private observeArrivals(arrivals: readonly CreatedDirectory[]): void {
     if (!this.watchArrivals(arrivals)) return;
     for (const arrival of arrivals) {
-      const now = readCreatedDirectory(
-        arrival.root,
-        this.trackedFilesIndex().extensions,
-        this.resolved?.mapped,
-      );
+      const now = this.readArrival(arrival.root);
       const known = new Set(arrival.files);
       if (
         now.directories.length !== arrival.directories.length ||
@@ -4112,16 +4304,15 @@ export class WatchTopology {
 
   /**
    * List the Program for a batch no host answered, without holding this thread,
-   * and reconcile with the answer. A membership that moved meanwhile supersedes
-   * it: one read after every event answers them all, and an older one is listed
-   * again.
+   * and reconcile with the answer. An intervening publication supersedes it
+   * even if the members match. A read after every event answers them all.
+   * Otherwise list again against the current selection.
    */
   private async listInBackground(
     batch: readonly (DirectoryRefresh & { at: number })[],
   ): Promise<void> {
-    const arrived = Math.max(...batch.map(({ at }) => at));
     for (;;) {
-      const before = [...this.compilerListings.values()];
+      const before = this.compilerListings;
       const listings = new Map<string, BackgroundListing>();
       let selected: ReturnType<typeof resolveWatchProjects> | undefined;
       try {
@@ -4143,11 +4334,9 @@ export class WatchTopology {
         }
         if (this.closed) return;
       }
-      const after = [...this.compilerListings.values()];
-      if (
-        after.length === before.length &&
-        after.every((listing, i) => listing.inputs === before[i]!.inputs)
-      ) {
+      // Each refresh publishes a new map but can share every input array
+      // with the previous report (#3177).
+      if (this.compilerListings === before) {
         this.beginLexicalTransaction();
         this.backgroundListings = listings;
         try {
@@ -4160,8 +4349,8 @@ export class WatchTopology {
         }
         return;
       }
-      const since = this.compilerMembershipReadSince();
-      if (since !== undefined && since > arrived) return;
+      if (watchMembershipReadCovers(this.compilerMembershipReadSince(), batch))
+        return;
     }
   }
 
@@ -4347,11 +4536,38 @@ export class WatchTopology {
    * Narrow a plan's changes to tracked files whose bytes actually moved.
    *
    * The event named each candidate, so its bytes are read even when its time
-   * and size stayed still.
+   * and size stayed still. A rename can leave a watch on the old file. On macOS
+   * a change can do the same. An early hint may have consumed the new owner
+   * before the stream named a new link (#3226).
    */
-  private compilerChangesToReport(changes: readonly string[]): string[] {
-    return changes.filter((file) =>
-      this.compilerMovementReports(file, this.compilerFileMovement(file, true)),
+  private compilerChangesToReport(
+    changes: readonly string[],
+    rename: boolean,
+  ): string[] {
+    if (changes.length === 0) return [];
+    if (rename) this.rearmFileWatchers(changes);
+    const checkLinks = !rename && this.backend.platform === "darwin";
+    if (checkLinks) this.settleLinks();
+    let rearm: string[] | undefined;
+    const reported = changes.filter((file) => {
+      const movement = this.compilerFileMovement(file, true);
+      if (checkLinks) {
+        const key = this.pathKey(file);
+        if (
+          movement.owner ||
+          this.wantsFileWatcher(key) !== this.fileWatchers.has(key)
+        )
+          (rearm ??= []).push(file);
+      }
+      return this.compilerMovementReports(file, movement);
+    });
+    if (rearm !== undefined) this.rearmFileWatchers(rearm, true);
+    return reported;
+  }
+
+  private wantsFileWatcher(key: string): boolean {
+    return (
+      this.linkedFiles.has(key) || this.secondSource?.members.has(key) === true
     );
   }
 
@@ -4363,23 +4579,24 @@ export class WatchTopology {
    * stale file-watch notification can schedule a second build.
    */
   private reportCompilerFileChange(location: string): void {
-    const changed = path.resolve(location);
-    const listings = [...this.compilerListings.values()];
-    const owners = listings.filter((listing) =>
-      (listing.inputSet ??= new Set(listing.inputs)).has(changed),
+    if (isPackageManifest(location)) this.silentImports.manifestChanged();
+    // A path no listing names, such as a config, can move every project. For
+    // one project both outcomes are identical, so skip the index (#3113).
+    this.listingOwners.invalidate(
+      this.compilerListings.size > 1
+        ? (this.resolved!.members.keys.get(location) ?? this.pathKey(location))
+        : undefined,
     );
-    // A path no listing names, such as a config, can move any of them.
-    for (const listing of owners.length === 0 ? listings : owners)
-      listing.stale = true;
-    if (this.classifyCompilerInput(location) === "compiler") {
+    let kind = this.classifyCompilerInput(location);
+    if (kind === "compiler") {
       if (fs.existsSync(location)) {
         if (this.projectInputMatches.size !== 0) {
           const key = this.lexicalIdentities.resolve(location).key;
-          if (
-            this.projectInputMatches.has(key) &&
-            this.refreshProjectInputs(path.dirname(location), location)
-          )
-            return;
+          if (this.projectInputMatches.has(key)) {
+            if (this.refreshProjectInputs(path.dirname(location), location))
+              return;
+            kind = this.classifyCompilerInput(location);
+          }
         }
       } else {
         this.requestMembership([
@@ -4391,16 +4608,38 @@ export class WatchTopology {
           !this.files.has(this.pathKey(location))
         )
           return;
+        kind = this.classifyCompilerInput(location);
       }
     }
-    const kind = this.classifyCompilerInput(location);
-    if (kind === "config") this.reportConfigChange(location);
+    if (kind === "config") this.reportConfigChange(location, "compiler");
     else this.callbacks.onInputChange({ kind, path: location });
   }
 
   /**
-   * Report a selection reload named by `location` unless the last one reported
-   * for it named the same file (`announcedConfigStates`).
+   * A new project baseline already covers earlier compiler deliveries. The
+   * compiler watcher can still owe a delivery for a project announcement, even
+   * after the project withdrew that file. A new baseline observing different
+   * bytes or a different owner supersedes that announcement too.
+   */
+  private reconcileConfigAnnouncements(): void {
+    for (const [key, pending] of this.announcedConfigStates) {
+      if (pending.lane === "project") {
+        const location = this.reloadFiles.get(key)!;
+        const stamp = this.projectInputFileSnapshots.get(
+          this.projectInputIdentities().resolve(location).key,
+        );
+        if (
+          stamp === undefined ||
+          configAnnouncementState(location, stamp) === pending.state
+        )
+          continue;
+      }
+      this.announcedConfigStates.delete(key);
+    }
+  }
+
+  /**
+   * Suppress only the other lane's delivery of the same config write.
    *
    * The file is compared by physical owner and bytes, never by metadata alone:
    * a replacement with the same bytes is a new owner that can move resolution,
@@ -4408,12 +4647,32 @@ export class WatchTopology {
    * the project-input population is reported regardless, and still records the
    * file it named.
    */
-  private reportConfigChange(location: string, always = false): void {
+  private reportConfigChange(
+    location: string,
+    lane: "compiler" | "project",
+    always = false,
+  ): void {
     const key = this.pathKey(location);
-    const state = configAnnouncementState(location);
-    if (state === undefined) this.announcedConfigStates.delete(key);
-    else if (!always && this.announcedConfigStates.get(key) === state) return;
-    else this.announcedConfigStates.set(key, state);
+    if (this.reloadFiles.has(key)) {
+      const stamp =
+        lane === "compiler"
+          ? this.compilerFileSnapshots.get(key)
+          : this.projectInputFileSnapshots.get(
+              this.projectInputIdentities().resolve(location).key,
+            );
+      const state = configAnnouncementState(location, stamp);
+      const pending = this.announcedConfigStates.get(key);
+      if (state === undefined) this.announcedConfigStates.delete(key);
+      else if (
+        !always &&
+        pending !== undefined &&
+        pending.lane !== lane &&
+        pending.state === state
+      ) {
+        this.announcedConfigStates.delete(key);
+        return;
+      } else this.announcedConfigStates.set(key, { lane, state });
+    }
     this.callbacks.onInputChange({ kind: "config", path: location });
   }
 
@@ -4427,11 +4686,7 @@ export class WatchTopology {
     const rearm = new Map<string, string>();
     for (const file of files) {
       const key = this.pathKey(file);
-      const watcher = this.fileWatchers.get(key);
-      if (watcher !== undefined) {
-        watcher.close();
-        this.fileWatchers.delete(key);
-      }
+      this.retireWatch(this.fileWatchers, key, file);
       const tracked = watched.get(key);
       if (tracked !== undefined && (!skipMissing || fs.existsSync(tracked)))
         rearm.set(key, tracked);
@@ -4583,12 +4838,12 @@ export class WatchTopology {
         topologyEntries.set(key, name);
       }
     }
-    let opening = true;
     const opened: OpenedDirectories = new Map();
+    retainWatchRetries(this.endedWatches.plugin, directories);
     syncWatchers(
       this.extraWatchers,
       directories,
-      (location, key) => {
+      (location, key, current) => {
         // Nothing heard what appeared in it since it was listed above.
         this.pluginDirectoriesSettled = false;
         const byteWatch = byteWatches.get(key);
@@ -4597,7 +4852,8 @@ export class WatchTopology {
             byteWatch.directory,
             { encoding: "buffer", persistent: true },
             (_event, filename) => {
-              this.endedWatches.delete(endedWatchKey("plugin", location));
+              if (!current()) return;
+              this.endedWatches.plugin.delete(location);
               this.beginLexicalTransaction();
               if (filename === null || byteWatch.name !== undefined) {
                 if (filename === null || byteWatch.name?.equals(filename))
@@ -4625,7 +4881,8 @@ export class WatchTopology {
           registration,
           false,
           (_event, filename) => {
-            this.endedWatches.delete(endedWatchKey("plugin", location));
+            if (!current()) return;
+            this.endedWatches.plugin.delete(location);
             this.beginLexicalTransaction();
             if (topologyEntry !== undefined) {
               if (
@@ -4650,9 +4907,9 @@ export class WatchTopology {
           this.watchedDirectories.set(watcher, { identity, location });
         return watcher;
       },
-      (location, error) => {
+      (location, error, _missing, ended) => {
         this.pluginDirectoriesSettled = false;
-        if (!opening) {
+        if (ended) {
           // The decision opens it again before it compares the input.
           // An input has several watches, which end together with it, and one
           // decision stands for all of them.
@@ -4663,11 +4920,10 @@ export class WatchTopology {
           }
           if (gone) return;
         }
-        this.callbacks.onError(location, error);
+        this.callbacks.onError(location, error, true);
       },
       () => this.closed === false,
     );
-    opening = false;
     this.watchedExtraInputs = new Set(
       this.extraInputs.map((input) => this.pathKey(input)),
     );
@@ -4714,6 +4970,32 @@ export class WatchTopology {
       this.decidePluginNotifications(false);
     });
     this.pluginAliasRetry = { aliases, immediate };
+  }
+
+  /** Only a failed registration needs to inspect the reload plans (#3218). */
+  private projectInputWatchFailed(
+    location: string,
+    error: unknown,
+    lane: "root" | "entry" | "link",
+    lost: (key: string) => boolean,
+  ): void {
+    for (const kind of ["reload", "reload-directory"] as const)
+      for (const file of this.projectInputDeclarations(kind)) {
+        const plan = this.projectInputWatchPlans.get(
+          projectInputDeclarationKey(kind, file),
+        );
+        if (plan?.key === undefined) continue;
+        // Link watches hear the declaring parent, independently of the
+        // recursive root or immediate entry that observes the declaration.
+        let key = plan.key;
+        if (lane === "link") {
+          if (!plan.link) continue;
+          key = this.projectInputIdentities().resolve(plan.target).key;
+        } else if (lane !== (plan.root === undefined ? "entry" : "root"))
+          continue;
+        if (lost(key)) return this.callbacks.onError(location, error, true);
+      }
+    this.callbacks.onError(location, error);
   }
 
   private syncProjectInputWatchers(
@@ -4784,11 +5066,15 @@ export class WatchTopology {
       active,
       "project-input",
       true,
-      (location, error) => {
+      (location, error, lost, exhausted) => {
+        // A system limit also refuses the fallback ancestors. Retry on the
+        // next sync without rejecting every remaining root in turn (#3325).
+        if (exhausted)
+          return this.projectInputWatchFailed(location, error, "root", lost);
         const key = identities.resolve(location).key;
         const firstFailure = !this.projectInputRejectedWatchRoots.has(key);
         this.projectInputRejectedWatchRoots.add(key);
-        this.callbacks.onError(location, error);
+        this.projectInputWatchFailed(location, error, "root", lost);
         if (firstFailure && !this.closed) {
           this.scheduleProjectInputWatcherRecovery();
         }
@@ -4804,7 +5090,10 @@ export class WatchTopology {
     if (!this.projectInputRecoveryScheduled) {
       this.reportUnobservedProjectInputWatchRoots(required);
     }
-    const linkRegistered = this.syncProjectInputLinkWatchers(identities);
+    const linkRegistered = this.syncProjectInputLinkWatchers(
+      identities,
+      entries.directories,
+    );
     if (this.projectInputUnobservedWatchRoots.size !== 0)
       this.projectInputWatchersReady = false;
     const watcherRegistered =
@@ -4838,8 +5127,8 @@ export class WatchTopology {
       directories,
       "project-input",
       false,
-      (location, error) => {
-        this.callbacks.onError(location, error);
+      (location, error, lost) => {
+        this.projectInputWatchFailed(location, error, "entry", lost);
         if (!this.closed && !this.projectInputRecoveryScheduled)
           this.reportUnobservedProjectInputWatchRoots(
             this.projectInputRequiredWatchRoots,
@@ -4863,6 +5152,7 @@ export class WatchTopology {
    */
   private syncProjectInputLinkWatchers(
     identities: ProjectInputPathIdentityContext,
+    entries: ReadonlyMap<string, string>,
   ): boolean {
     const desired = new Map<string, string>();
     for (const kind of ["file", "reload"] as const) {
@@ -4886,12 +5176,14 @@ export class WatchTopology {
         desired.set(identities.resolve(parent).key, parent);
       }
     }
+    retainWatchRetries(this.endedWatches["project-input"], desired, entries);
     return this.syncInputDirectories(
       this.projectInputLinkWatchers,
       desired,
       "project-input",
       false,
-      (location, error) => this.callbacks.onError(location, error),
+      (location, error, lost) =>
+        this.projectInputWatchFailed(location, error, "link", lost),
       () => this.scheduleProjectInputWatcherRecovery(),
     ).registered;
   }
@@ -4910,12 +5202,8 @@ export class WatchTopology {
       this.projectInputWatchers,
       this.projectInputEntryWatchers,
       this.projectInputLinkWatchers,
-    ]) {
-      const watcher = watchers.get(key);
-      if (watcher === undefined) continue;
-      watcher.close();
-      watchers.delete(key);
-    }
+    ])
+      this.retireWatch(watchers, key, location);
   }
 
   private retainProjectInputWatchRoot(
@@ -5033,8 +5321,8 @@ export class WatchTopology {
       this.projectInputPostRegistrationReconciliationScheduled = false;
       if (this.closed) return;
       this.beginLexicalTransaction();
-      this.refreshPublishedProjectInputIdentities();
-      this.refreshProjectInputs(this.projectInputs.root, undefined, true);
+      const moved = this.refreshPublishedProjectInputIdentities();
+      this.refreshProjectInputs(this.projectInputs.root, undefined, !moved);
     });
   }
 
@@ -5044,44 +5332,75 @@ export class WatchTopology {
    * A missing path can become a symlink before the handoff scan. The retained
    * normalized snapshot still names the pre-link spelling in that case, so a
    * scan can find the first target file without installing the physical owner
-   * that must observe later target changes.
+   * that must observe later target changes. A moved project root requires fresh
+   * admission even for a still-active recursive ancestor.
+   *
+   * @returns Whether the project root moved.
    */
-  private refreshPublishedProjectInputIdentities(): void {
+  private refreshPublishedProjectInputIdentities(): boolean {
     const identities = this.projectInputIdentities();
     const next = normalizeProjectInputSnapshot(
       this.declaredProjectInputs,
       identities,
     );
-    if (projectInputSnapshotsEqual(this.projectInputs, next, identities))
-      return;
-    this.projectInputs = next;
+    const change = this.replaceProjectInputSnapshot(next);
+    if (change === "same") return false;
+    if (change === "root") this.projectInputRejectedWatchRoots.clear();
     this.resetProjectInputDeclarations();
-    this.pruneProjectInputWatchRoots([next, this.declaredProjectInputs]);
+    this.reconcileProjectInputDeclarations(false);
+    return change === "root";
   }
 
-  /** Drop retained owner choices for declarations no longer published. */
-  private pruneProjectInputWatchRoots(
-    snapshots: readonly ITtscProjectInputSnapshot[],
-  ): void {
-    const declarations = new Set(
-      snapshots.flatMap((snapshot) => [
-        ...snapshot.files.map((file) =>
-          projectInputDeclarationKey("file", file),
-        ),
-        ...snapshot.globs.map((glob) =>
-          projectInputDeclarationKey("glob", glob),
-        ),
-        ...(snapshot.reloadFiles ?? []).map((file) =>
-          projectInputDeclarationKey("reload", file),
-        ),
-        ...(snapshot.reloadDirectories ?? []).map((directory) =>
-          projectInputDeclarationKey("reload-directory", directory),
-        ),
-      ]),
-    );
+  /**
+   * A recursive owner is chosen under the project's root ceiling (#3364).
+   * Compare the two normalized roots as captured. Resolving an old name again
+   * after its replacement could give it the new identity.
+   */
+  private replaceProjectInputSnapshot(
+    next: ITtscProjectInputSnapshot,
+  ): "same" | "inputs" | "root" {
+    const previous = this.projectInputs;
+    const moved =
+      filesystemPathIdentityKey(previous.root) !==
+      filesystemPathIdentityKey(next.root);
+    if (moved) this.projectInputWatchRoots.clear();
+    else if (
+      projectInputPathsEqual(previous, next) &&
+      JSON.stringify(previous.reloadDirectoryEntries) ===
+        JSON.stringify(next.reloadDirectoryEntries)
+    )
+      return "same";
+    this.projectInputs = next;
+    return moved ? "root" : "inputs";
+  }
+
+  /**
+   * Keep root choices for current declarations. A full scan rebuilds match
+   * ownership itself. When only spellings changed, a new alias can share the
+   * last observation of its physical name without sampling the file again.
+   */
+  private reconcileProjectInputDeclarations(reuseMatches: boolean): void {
+    const declarations = new Set<string>();
+    for (const kind of ["file", "glob", "reload", "reload-directory"] as const)
+      for (const location of this.projectInputDeclarations(kind)) {
+        const id = projectInputDeclarationKey(kind, location);
+        declarations.add(id);
+        if (
+          !reuseMatches ||
+          kind === "glob" ||
+          this.projectInputMatchKeys.has(id)
+        )
+          continue;
+        const physical = this.projectInputIdentities().resolve(location).path;
+        const owner = projectInputDeclarationKey(kind, physical);
+        this.holdProjectInputMatch(id, this.projectInputMatchKeys.get(owner));
+      }
     for (const key of this.projectInputWatchRoots.keys()) {
       if (!declarations.has(key)) this.projectInputWatchRoots.delete(key);
     }
+    if (reuseMatches)
+      for (const id of this.projectInputMatchKeys.keys())
+        if (!declarations.has(id)) this.holdProjectInputMatch(id, undefined);
   }
 
   /** Report only newly uncovered project-input roots as an observation loss. */
@@ -5338,18 +5657,14 @@ export class WatchTopology {
       keys.set(id, matched ? identity.key : undefined);
       if (matched) next.set(identity.key, identity.path);
     }
-    // The declarations standing for each match now. Those not selected kept
-    // the match they had.
-    const holders = (key: string): string[] => [
-      ...[...(this.projectInputMatchHolders.get(key) ?? [])].filter(
-        (id) => !keys.has(id),
-      ),
-      ...[...keys].flatMap(([id, held]) => (held === key ? [id] : [])),
-    ];
+    const holders = projectInputMatchHolders(
+      this.projectInputMatchHolders,
+      keys,
+    );
     for (const [key, location] of related.before)
       if (
         !next.has(key) &&
-        (this.projectInputGlobKeys.has(key) || holders(key).length !== 0)
+        (this.projectInputGlobKeys.has(key) || holders.retained(key))
       )
         next.set(key, location);
     const scanned = fingerprintProjectInputMatches(
@@ -5357,11 +5672,7 @@ export class WatchTopology {
       this.readDirectory,
       this.snapshots,
       { named: changedKey, snapshots: this.projectInputFileSnapshots },
-      (key) =>
-        this.reloadDirectoryMatchEntries(
-          holders(key),
-          this.projectInputGlobKeys.has(key),
-        ),
+      this.matchedDirectoryEntries(this.projectInputGlobKeys, holders.of),
     );
     const readAt = Date.now();
     return {
@@ -5412,30 +5723,59 @@ export class WatchTopology {
   }
 
   /**
-   * The entries that count in a matched directory, or undefined when it counts
-   * whole: a glob or an exact file declaration reached it, or a contributor
-   * needs all of it.
+   * The entries that count in a matched directory. A glob, an exact file
+   * declaration or an unrestricted contributor counts the whole directory.
+   * Index only the immediate parents of glob roots. Resolving the roots once
+   * avoids a physical path query for every entry of every listed directory.
    */
-  private reloadDirectoryMatchEntries(
-    holders: Iterable<string>,
-    glob: boolean,
-  ): ReadonlySet<string> | undefined {
-    if (glob) return undefined;
-    const known = this.reloadDirectoryEntries();
-    const united = new ReloadDirectoryEntries();
-    for (const id of holders) united.add("", known.of(id));
-    return united.of("");
-  }
-
-  /** {@link reloadDirectoryMatchEntries} for the matches collected last. */
   private matchedDirectoryEntries(
     globKeys: ReadonlySet<string>,
-  ): (key: string) => ReadonlySet<string> | undefined {
-    return (key) =>
-      this.reloadDirectoryMatchEntries(
-        this.projectInputMatchHolders.get(key) ?? [],
-        globKeys.has(key),
-      );
+    holders?: (key: string) => Iterable<string>,
+  ): (key: string) => ProjectDirectoryEntries {
+    let roots: Map<string, Set<string>> | undefined;
+    return (key) => {
+      const ids = holders?.(key) ?? this.projectInputMatchHolders.get(key);
+      const known = this.reloadDirectoryEntries();
+      const united = new ReloadDirectoryEntries();
+      let reload = false;
+      for (const id of ids ?? []) {
+        if (id.startsWith("reload-directory\0")) reload = true;
+        united.add("", known.of(id));
+      }
+      const names = globKeys.has(key) ? undefined : united.of("");
+      if (!reload) return { names };
+      const globs = this.projectInputDeclarations("glob");
+      if (globs.length === 0) return { names };
+      if (roots === undefined) {
+        roots = new Map();
+        const identities = this.projectInputIdentities();
+        for (const glob of globs) {
+          const root = identities.resolve(literalGlobRoot(glob));
+          const parent = identities.resolve(path.dirname(root.path));
+          if (parent.key === root.key) continue;
+          let names = roots.get(parent.key);
+          if (names === undefined) roots.set(parent.key, (names = new Set()));
+          names.add(path.basename(root.path));
+        }
+      }
+      const children = roots.get(key);
+      if (children === undefined) return { names };
+      return {
+        names,
+        isData: (location, name) => {
+          if (children.has(name)) return true;
+          // Only an explicit probe can use another case spelling of a real
+          // directory. A listing already supplies its native entry names.
+          if (names === undefined) return false;
+          const identities = this.projectInputIdentities();
+          const target = identities.resolve(path.join(location, name)).path;
+          return (
+            identities.resolve(path.dirname(target)).key === key &&
+            children.has(path.basename(target))
+          );
+        },
+      };
+    };
   }
 
   /** The entries that count in each declared reload directory, by declaration. */
@@ -5660,16 +6000,19 @@ export class WatchTopology {
       }
       const nextFingerprints = scanned.fingerprints;
       const readAt = Date.now();
-      const { changedInputs, membershipChanged } = projectInputDelta({
-        next,
-        nextFingerprints,
-        previous: before,
-        previousFingerprints: this.projectInputFingerprints,
-      });
+      const { changedInputs, membershipChanged, selectionChanged } =
+        projectInputDelta({
+          next,
+          nextFingerprints,
+          previous: before,
+          previousFingerprints: this.projectInputFingerprints,
+        });
       const contentChanged = changedInputs.length !== 0;
       const reconciledChange = reconcileProjectInputChange({
         changed,
         changedInputs,
+        globs: population.globs,
+        selectionChanged,
         identities,
         next,
         previous: before,
@@ -5683,6 +6026,7 @@ export class WatchTopology {
       const reloadInput = {
         changed: reconciledChange,
         changedInputs,
+        selectionChanged,
         globs: population.globs,
         reloadDirectories: population.reloadDirectories ?? [],
         reloadDirectoryEntries: population.reloadDirectoryEntries,
@@ -5756,7 +6100,11 @@ export class WatchTopology {
       });
       if (notify) {
         if (reload && reconciledChange !== undefined)
-          this.reportConfigChange(reconciledChange, membershipChanged);
+          this.reportConfigChange(
+            reconciledChange,
+            "project",
+            membershipChanged,
+          );
         else
           this.callbacks.onInputChange(
             reload
@@ -5947,13 +6295,7 @@ export class WatchTopology {
         !this.isCompilerOutputDirectory(changed) &&
         !this.isProjectInputDirectory(changed, identities)
       )
-        this.watchArrivals([
-          readCreatedDirectory(
-            changed,
-            this.trackedFilesIndex().extensions,
-            this.resolved?.mapped,
-          ),
-        ]);
+        this.watchArrivals([this.readArrival(changed)]);
     }
     let refreshFailure: { error: unknown } | undefined;
     let reportedReloads: Set<string> | undefined;
@@ -6020,7 +6362,7 @@ export class WatchTopology {
       return this.memberAncestorKeys.keys;
     const keys = new Set<string>();
     const directories = new Set<string>();
-    const known = this.resolved?.members.keys;
+    const known = this.resolved?.members.directoryKeys;
     for (const file of this.files.values()) directories.add(path.dirname(file));
     for (const directory of directories)
       for (let current = directory; ; ) {
@@ -6184,9 +6526,14 @@ export class WatchTopology {
       const key = this.pathKey(input);
       const locations = pending.get(key);
       if (locations === undefined) continue;
-      const state = pluginInputState(input, this.pluginInputIdentities);
-      if (this.pluginInputStates.get(key) === state) continue;
+      const state = pluginInputState(
+        input,
+        this.pluginInputIdentities,
+        this.lexicalIdentities,
+      );
+      const previous = this.pluginInputStates.get(key);
       this.pluginInputStates.set(key, state);
+      if (previous?.signature === state.signature) continue;
       for (const location of locations) {
         if (reported.has(location)) continue;
         reported.add(location);
@@ -6201,18 +6548,29 @@ export class WatchTopology {
    * (`pluginSourceCovers`). A write in a plugin module's `node_modules` or
    * `.git` is not one, whatever watcher heard it.
    *
-   * Nor is such a directory's own entry. Windows reports every write inside a
-   * directory as a change of that directory's entry to a watch on its parent,
-   * and nothing of a directory the build passes over, or below it, is a source.
-   * An entry of the same name that is a file is one the build reads.
+   * Windows can report writes inside a pruned directory at its own entry.
+   * Ignore those unless the directory replaced a selected file, is itself a
+   * selected root or has no usable baseline (#3192).
    */
   private isPluginInput(location: string): boolean {
+    if (this.extraInputs.length === 0) return false;
     const resolved = path.resolve(location);
     if (
       prunesPluginSourceDirectory(path.basename(resolved)) &&
       WatchPaths.isDirectory(resolved)
     ) {
-      return false;
+      const entry = this.pathKey(resolved);
+      return this.extraInputs.some((input) => {
+        if (!pluginSourceCovers(input, resolved, "entry")) return false;
+        const key = this.pathKey(input);
+        const previous = this.pluginInputStates.get(key);
+        return (
+          key === entry ||
+          previous === undefined ||
+          previous.unreadable === true ||
+          previous.prunableFiles?.has(entry) === true
+        );
+      });
     }
     return this.extraInputs.some((input) =>
       pluginSourceCovers(input, resolved, "entry"),
@@ -6250,8 +6608,11 @@ type WatchTopologyOptions = Pick<
 };
 
 type WatchTopologyCallbacks = {
+  /** Group delivery during one synchronous decision loop. Return its flush. */
+  beginNotificationBatch?(): () => void;
   onDebug?(text: string): void;
-  onError(location: string, error: unknown): void;
+  /** Lost configuration or plugin coverage requires execution selection (#3218). */
+  onError(location: string, error: unknown, reload?: true): void;
   onInputChange(change: WatchInputChange): void;
   /**
    * Ask the resident host whether paths that appeared, left or changed outside
@@ -6317,7 +6678,7 @@ type ResolvedWatchTopology = {
    * membership.
    */
   fixedOutputFiles: Map<string, string>;
-  outputFiles: Map<string, string>;
+  products: CompilerOutputFiles;
   outputs: Map<string, string>;
   reloadFiles: Map<string, string>;
   members: WatchTopologyMembers;
@@ -6325,11 +6686,10 @@ type ResolvedWatchTopology = {
 
 /** What the next topology needs to key only the members that moved (#2149). */
 type WatchTopologyMembers = {
-  /**
-   * The path key of each listed compiler input and of each directory the
-   * topology walked, by its resolved spelling.
-   */
+  /** The path key of each listed compiler input by resolved spelling. */
   keys: Map<string, string>;
+  /** Directory keys used by the walk from holders to project roots. */
+  directoryKeys: Map<string, string>;
   /** How many listed inputs lie directly in each directory. */
   directories: Map<string, number>;
   /** Keys a config, a response file or a positional file holds on its own. */
@@ -6414,7 +6774,19 @@ type BackgroundListing = { since: number } & (
 type WatchTopologySnapshots = Pick<
   typeof WatchFileSnapshot,
   "read" | "readAsync" | "stat" | "statAsync"
->;
+> & {
+  /** Compiler directory observations at registration and on arrival. */
+  readEntries?: (directory: string) => fs.Dirent[];
+  entryChangedAt?: (file: string) => number | undefined;
+  /** Inspect entries themselves, including links whose targets may be gone. */
+  entries?: {
+    lstat(file: string, options: { bigint: true }): Promise<fs.BigIntStats>;
+    readdir(
+      directory: string,
+      options: { withFileTypes: true },
+    ): Promise<fs.Dirent[]>;
+  };
+};
 
 /** How many metadata lookups one scan keeps waiting on the disk. */
 const SCAN_LANES = 32;
@@ -6424,21 +6796,6 @@ const READ_LANES = 4;
 
 /** More names than this are one question about the whole Program. */
 const MAX_LOST_NAMES = 1_024;
-
-/** Run `work` over `items` with at most `lanes` of them in progress. */
-async function eachOf<T>(
-  items: readonly T[],
-  lanes: number,
-  work: (item: T) => Promise<void>,
-): Promise<void> {
-  let cursor = 0;
-  const lane = async (): Promise<void> => {
-    while (cursor < items.length) await work(items[cursor++]!);
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(lanes, items.length) }, lane),
-  );
-}
 
 function isPackageManifest(location: string): boolean {
   return path.basename(location).toLowerCase() === "package.json";
@@ -6468,13 +6825,17 @@ function compilerEntryChangedAt(location: string): number | undefined {
   }
 }
 
+/** A candidate's metadata and owner from the observation of its kind. */
+function candidateState(stats: fs.BigIntStats | undefined): string {
+  const { content, owner } = WatchFileSnapshot.stamp(stats, "");
+  return `${content}/${owner}`;
+}
+
 type CompilerListing = {
   /** Immutable snapshot shared across equal listings. */
   inputs: string[];
   /** Fully rooted compiler spellings before native separator normalization. */
   spellings?: readonly string[];
-  /** Lazily built set of `inputs` for O(1) ownership checks. */
-  inputSet?: Set<string>;
   question: string;
   /** The parsed config the listing was asked under. */
   selection: string;
@@ -6591,7 +6952,9 @@ function resolveWatchTopology(
   }
   const files = new Map<string, string>();
   const fixedOutputFiles = new Map<string, string>();
-  const outputFiles = new Map<string, string>();
+  const products: CompilerOutputFiles = { files: new Map(), shared: new Map() };
+  const addOutput = (file: string) =>
+    updateCompilerOutput(products, file, identities, 1);
   const outputs = new Map<string, string>();
   const reloadFiles = new Map<string, string>();
   const roots: string[] = [];
@@ -6616,17 +6979,14 @@ function resolveWatchTopology(
       emits[index] = emit;
     const compilerOutputs = resolveCompilerOutputs(project, emit);
     addPaths(fixedOutputFiles, compilerOutputs.files, identities);
-    addPaths(outputFiles, compilerOutputs.files, identities);
+    for (const file of compilerOutputs.files) addOutput(file);
     if (emits[index] !== undefined) {
-      addPaths(
-        outputFiles,
-        inferPerSourceCompilerOutputs(
-          project,
-          emit,
-          compilerInputs,
-          identities,
-        ),
+      visitCompilerOutputs(
+        project,
+        emit,
+        new Set(compilerInputs),
         identities,
+        addOutput,
       );
       addPaths(outputs, compilerOutputs.directories, identities);
     }
@@ -6651,7 +7011,7 @@ function resolveWatchTopology(
         project,
       );
       addPaths(fixedOutputFiles, [output], identities);
-      addPaths(outputFiles, [output], identities);
+      addOutput(output);
     }
     addPaths(files, positionalInputs, identities);
   }
@@ -6659,21 +7019,16 @@ function resolveWatchTopology(
   const pinned = new Set(reloadFiles.keys());
   for (const file of options.files)
     pinned.add(WatchPaths.pathKey(path.resolve(options.cwd, file), identities));
-  const spellings = new Set(listed.values());
-  const aliased =
-    spellings.size !== listed.size ||
-    // A pinned file listed under another spelling shares its key as well.
-    [...listed].some(([location, key]) => files.get(key) !== location);
+  const aliased = hasWatchMemberAliases(listed, files, reloadFiles);
   const members = new Map<string, number>();
   for (const location of listed.keys()) countMember(members, location, 1);
   const holders = aliased
     ? new Set([...files.values()].map((file) => path.dirname(file)))
     : memberDirectories(files, pinned, members);
-  const directories = collectTopologyDirectories(
+  const { directories, keys: directoryKeys } = collectTopologyDirectories(
     holders,
     roots,
     identities,
-    listed,
   );
   return {
     analysisOnly,
@@ -6685,11 +7040,12 @@ function resolveWatchTopology(
     files,
     holders,
     fixedOutputFiles,
-    outputFiles,
+    products,
     outputs,
     reloadFiles,
     members: {
       keys: listed,
+      directoryKeys,
       directories: members,
       pinned,
       projects: projects.map((project, index) => ({
@@ -6748,13 +7104,15 @@ function reviseWatchTopology(
 ): ResolvedWatchTopology | undefined {
   const { members } = previous;
   if (members.aliased) return undefined;
-  const current = new Set(inputs.flat());
-  const before = new Set(previous.inputs.flat());
+  const current = new Set<string>();
+  for (const listing of inputs)
+    for (const location of listing) current.add(location);
+  const before = members.keys;
   const files = new Map(previous.files);
   const keys = new Map(members.keys);
   const counts = new Map(members.directories);
   let directoriesMoved = false;
-  for (const location of before) {
+  for (const location of before.keys()) {
     if (current.has(location)) continue;
     const key = keys.get(location)!;
     keys.delete(location);
@@ -6772,64 +7130,56 @@ function reviseWatchTopology(
     keys.set(location, key);
     countMember(counts, location, 1);
   }
-  const outputFiles = new Map(previous.outputFiles);
-  // Two inputs can share an output, such as `a.ts` and `a.tsx`, so the inputs
-  // that remain beside a departed one are inferred again.
-  const stems = new Set<string>();
-  const stemOf = (location: string): string =>
-    location.slice(0, -path.extname(location).length);
+  let products = previous.products;
+  const update = (file: string, step: 1 | -1) => {
+    if (products === previous.products) {
+      products = { files: new Map(products.files), shared: new Map() };
+      for (const [key, names] of previous.products.shared)
+        products.shared.set(key, new Map(names));
+    }
+    updateCompilerOutput(products, file, identities, step);
+  };
   for (const [index, { emit, project }] of members.projects.entries()) {
-    const was = previous.inputs[index]!;
-    if (emit === undefined || inputs[index] === was) continue;
-    const is = new Set(inputs[index]);
-    const departed = was.filter((location) => !is.has(location));
-    for (const location of departed) stems.add(stemOf(location));
-    for (const output of inferPerSourceCompilerOutputs(
+    if (emit === undefined || inputs[index] === previous.inputs[index])
+      continue;
+    const was = inputs.length === 1 ? before : new Set(previous.inputs[index]);
+    const now = inputs.length === 1 ? current : new Set(inputs[index]);
+    visitCompilerOutputs(
       project,
       emit,
-      departed,
+      was.keys(),
       identities,
-    )) {
-      const key = WatchPaths.pathKey(output, identities);
-      if (!previous.fixedOutputFiles.has(key)) outputFiles.delete(key);
-    }
-  }
-  for (const [index, { emit, project }] of members.projects.entries()) {
-    if (emit === undefined) continue;
-    const was = new Set(previous.inputs[index]);
-    addPaths(
-      outputFiles,
-      inferPerSourceCompilerOutputs(
-        project,
-        emit,
-        inputs[index]!.filter(
-          (location) =>
-            !was.has(location) ||
-            (stems.size !== 0 && stems.has(stemOf(location))),
-        ),
-        identities,
-      ),
+      (file) => update(file, -1),
+      now,
+    );
+    visitCompilerOutputs(
+      project,
+      emit,
+      now,
       identities,
+      (file) => update(file, 1),
+      was,
     );
   }
   const holders = directoriesMoved
     ? memberDirectories(files, members.pinned, counts)
     : previous.holders;
+  const { directories, keys: directoryKeys } = directoriesMoved
+    ? collectTopologyDirectories(
+        holders,
+        members.projects.map(({ project }) => project.root),
+        identities,
+        members.directoryKeys,
+      )
+    : { directories: previous.directories, keys: members.directoryKeys };
   return {
     ...previous,
     inputs,
-    directories: directoriesMoved
-      ? collectTopologyDirectories(
-          holders,
-          members.projects.map(({ project }) => project.root),
-          identities,
-          keys,
-        )
-      : previous.directories,
+    directories,
     files,
     holders,
-    outputFiles,
-    members: { ...members, directories: counts, keys },
+    products,
+    members: { ...members, directories: counts, keys, directoryKeys },
   };
 }
 
@@ -6962,20 +7312,68 @@ function resolveCompilerOutputs(
   };
 }
 
-function inferPerSourceCompilerOutputs(
+/** Only a destination with multiple producers needs counts by spelling. */
+type CompilerOutputFiles = {
+  files: Map<string, string>;
+  shared: Map<string, Map<string, number>>;
+};
+
+/**
+ * A fixed product and each distinct source in each project contribute once.
+ * Different stems can map to the same destination (#3187). Keep an actual
+ * surviving spelling for physical lookups after either producer leaves.
+ */
+function updateCompilerOutput(
+  products: CompilerOutputFiles,
+  file: string,
+  identities: ProjectInputPathIdentityContext,
+  step: 1 | -1,
+): void {
+  const location = path.resolve(file);
+  const key = WatchPaths.pathKey(location, identities);
+  if (step === 1) {
+    const held = products.files.get(key);
+    if (held !== undefined) {
+      let names = products.shared.get(key);
+      if (names === undefined) {
+        names = new Map([[held, 1]]);
+        products.shared.set(key, names);
+      }
+      names.set(location, (names.get(location) ?? 0) + 1);
+    }
+    products.files.set(key, location);
+    return;
+  }
+  const names = products.shared.get(key);
+  if (names === undefined) {
+    products.files.delete(key);
+    return;
+  }
+  const count = names.get(location)!;
+  if (count === 1) names.delete(location);
+  else names.set(location, count - 1);
+  if (count === 1 && products.files.get(key) === location)
+    products.files.set(key, names.keys().next().value!);
+  if (names.size === 1 && names.values().next().value === 1)
+    products.shared.delete(key);
+}
+
+/** Visit each product once per source, skipping unchanged members. */
+function visitCompilerOutputs(
   project: ITtscParsedProjectConfig,
   emit: EffectiveCompilerEmit,
-  inputs: readonly string[],
+  inputs: Iterable<string>,
   identities: ProjectInputPathIdentityContext,
-): string[] {
-  if (!emit.javascript && !emit.declaration) return [];
-  const outputs = new Set<string>();
+  visit: (file: string) => void,
+  unchanged?: Pick<ReadonlySet<string>, "has">,
+): void {
   // TypeScript-Go 7 requires an explicit rootDir when output layout would
   // otherwise need inference. While reporting TS5011 it still emits relative
   // to the config directory, so the watch model must use that same recovery
   // layout rather than the legacy common-source-directory rule.
   const sourceRoot = emit.rootDir ?? project.root;
   for (const input of inputs) {
+    if (unchanged?.has(input)) continue;
     const extension = path.extname(input).toLowerCase();
     if (/\.d\.(?:ts|mts|cts)$/i.test(input)) continue;
     const stem = input.slice(0, -extension.length);
@@ -6999,7 +7397,7 @@ function inferPerSourceCompilerOutputs(
           WatchPaths.pathKey(`${jsonStem}.json`, identities) !==
             WatchPaths.pathKey(input, identities)
         )
-          outputs.add(`${jsonStem}.json`);
+          visit(`${jsonStem}.json`);
       }
       continue;
     }
@@ -7023,8 +7421,8 @@ function inferPerSourceCompilerOutputs(
       const javascriptStem = mappedStem(emit.outDir, true);
       if (javascriptStem !== undefined) {
         const javascript = javascriptStem + javascriptExtension;
-        outputs.add(javascript);
-        if (emit.sourceMap) outputs.add(`${javascript}.map`);
+        visit(javascript);
+        if (emit.sourceMap) visit(`${javascript}.map`);
       }
     }
     if (emit.declaration) {
@@ -7040,12 +7438,11 @@ function inferPerSourceCompilerOutputs(
       );
       if (declarationStem !== undefined) {
         const declaration = declarationStem + declarationExtension;
-        outputs.add(declaration);
-        if (emit.declarationMap) outputs.add(`${declaration}.map`);
+        visit(declaration);
+        if (emit.declarationMap) visit(`${declaration}.map`);
       }
     }
   }
-  return [...outputs];
 }
 
 function isJavaScriptSourceExtension(extension: string): boolean {
@@ -7212,60 +7609,6 @@ function passthroughPathOption(
   return typeof value === "string" || value === null ? value : undefined;
 }
 
-/**
- * @param holders The distinct directories that directly hold a tracked file.
- * @param keys Path keys already resolved, by spelling; the walk reads and adds
- *   its own, so a directory keyed once is not asked of the filesystem again.
- */
-function collectTopologyDirectories(
-  holders: Iterable<string>,
-  roots: readonly string[],
-  identities: ProjectInputPathIdentityContext,
-  keys: Map<string, string>,
-): Map<string, string> {
-  const directories = new Map<string, string>();
-  const keyOf = (directory: string): string => {
-    let key = keys.get(directory);
-    if (key === undefined) {
-      key = WatchPaths.pathKey(directory, identities);
-      keys.set(directory, key);
-    }
-    return key;
-  };
-  const rootEntries = roots.map((root) => {
-    const key = keyOf(root);
-    directories.set(key, root);
-    return { key, root };
-  });
-  // A directory a walk reached already holds its whole walk to its root, so a
-  // sibling's walk stops there instead of repeating it (#2013). Deduplicating
-  // immediate parent directories first avoids repeating root checks for every
-  // sibling file in the same directory (#2113). A preset root is not a walk:
-  // a nested root does not hold the directories above it.
-  const walked = new Set<string>();
-  for (const directory of holders) {
-    const matchedRoot = rootEntries.find((candidate) =>
-      WatchPaths.isPathWithin(candidate.root, directory, identities),
-    );
-    if (matchedRoot === undefined) {
-      directories.set(keyOf(directory), directory);
-      continue;
-    }
-    let current = directory;
-    while (true) {
-      const key = keyOf(current);
-      if (walked.has(key)) break;
-      walked.add(key);
-      directories.set(key, current);
-      if (key === matchedRoot.key) break;
-      const parent = path.dirname(current);
-      if (parent === current) break;
-      current = parent;
-    }
-  }
-  return directories;
-}
-
 /** Preserve a POSIX physical pathname that cannot round-trip through UTF-8. */
 function pluginWatchBytePath(input: string): Buffer | undefined {
   if (process.platform === "win32") return undefined;
@@ -7276,11 +7619,6 @@ function pluginWatchBytePath(input: string): Buffer | undefined {
     // The target disappeared between the link walk and canonical lookup.
   }
   return undefined;
-}
-
-/** What tells one ended watch from the others. */
-function endedWatchKey(lane: string, location: string): string {
-  return `${lane}\0${location}`;
 }
 
 /** The identity of each directory the watches of a location stood on. */
@@ -7297,11 +7635,6 @@ function recordOpened(
   const directories = opened.get(location) ?? new Map<string, string>();
   opened.set(location, directories.set(directory, identity));
   return identity;
-}
-
-function closeWatchers(watchers: Map<string, DirectoryWatcher>): void {
-  for (const watcher of watchers.values()) watcher.close();
-  watchers.clear();
 }
 
 function addPaths(
@@ -7367,22 +7700,15 @@ function normalizeProjectInputSnapshot(
   };
 }
 
-function projectInputSnapshotsEqual(
+function projectInputPathsEqual(
   left: ITtscProjectInputSnapshot,
   right: ITtscProjectInputSnapshot,
-  identities: ProjectInputPathIdentityContext,
 ): boolean {
   return (
-    // Every sibling comparison in this class decides on identity, and this one
-    // is only safe today because both operands come from the same normalizer.
-    identities.resolve(left.root || ".").key ===
-      identities.resolve(right.root || ".").key &&
     arraysEqual(left.files, right.files) &&
     arraysEqual(left.globs, right.globs) &&
     arraysEqual(left.reloadDirectories ?? [], right.reloadDirectories ?? []) &&
-    arraysEqual(left.reloadFiles ?? [], right.reloadFiles ?? []) &&
-    JSON.stringify(left.reloadDirectoryEntries) ===
-      JSON.stringify(right.reloadDirectoryEntries)
+    arraysEqual(left.reloadFiles ?? [], right.reloadFiles ?? [])
   );
 }
 
@@ -7528,6 +7854,8 @@ function createProjectInputMatcher(
 function reconcileProjectInputChange(input: {
   changed?: string;
   changedInputs: readonly string[];
+  globs: readonly string[];
+  selectionChanged: boolean;
   identities: ProjectInputPathIdentityContext;
   next: ReadonlyMap<string, string>;
   previous: ReadonlyMap<string, string>;
@@ -7556,7 +7884,11 @@ function reconcileProjectInputChange(input: {
   }
   const observed = input.changedInputs.filter((location) => {
     const key = input.identities.resolve(location).key;
-    return !directories.has(key) || !memberAncestors.has(key);
+    return (
+      input.selectionChanged ||
+      !directories.has(key) ||
+      !memberAncestors.has(key)
+    );
   });
   const changed = input.changed;
   if (changed !== undefined) {
@@ -7568,6 +7900,12 @@ function reconcileProjectInputChange(input: {
       (members.length === 0 &&
         !input.previous.has(key) &&
         !input.next.has(key) &&
+        // A late glob-root event cannot name a different entry's change.
+        (!input.selectionChanged ||
+          !input.globs.some(
+            (glob) =>
+              input.identities.resolve(literalGlobRoot(glob)).key === key,
+          )) &&
         observed.every(
           (location) =>
             input.identities.resolve(location).key ===
@@ -7599,28 +7937,51 @@ function reconcileProjectInputChange(input: {
  */
 function projectInputDelta(input: {
   next: ReadonlyMap<string, string>;
-  nextFingerprints: ReadonlyMap<string, string>;
+  nextFingerprints: ReadonlyMap<string, ProjectInputFingerprint>;
   previous: ReadonlyMap<string, string>;
-  previousFingerprints: ReadonlyMap<string, string>;
-}): { changedInputs: string[]; membershipChanged: boolean } {
+  previousFingerprints: ReadonlyMap<string, ProjectInputFingerprint>;
+}): {
+  changedInputs: string[];
+  membershipChanged: boolean;
+  selectionChanged: boolean;
+} {
   const { next, nextFingerprints, previous, previousFingerprints } = input;
   const changedInputs: string[] = [];
   let retained = 0;
   let membershipChanged = previous.size !== next.size;
+  let selectionChanged = false;
   for (const [key, before] of previous) {
     const after = next.get(key);
     if (before !== after) membershipChanged = true;
-    if (after === undefined) changedInputs.push(before);
-    else {
-      retained++;
-      if (previousFingerprints.get(key) !== nextFingerprints.get(key))
-        changedInputs.push(after);
+    if (after === undefined) {
+      changedInputs.push(before);
+      if (typeof previousFingerprints.get(key) === "object")
+        selectionChanged = true;
+      continue;
     }
+    retained++;
+    const left = previousFingerprints.get(key);
+    const right = nextFingerprints.get(key);
+    if (left === right) continue;
+    if (typeof left === "object" || typeof right === "object") {
+      if (
+        typeof left !== "object" ||
+        typeof right !== "object" ||
+        left.selection !== right.selection
+      )
+        selectionChanged = true;
+      else if (left.data === right.data) continue;
+    }
+    changedInputs.push(after);
   }
   if (retained < next.size)
     for (const [key, location] of next)
-      if (!previous.has(key)) changedInputs.push(location);
-  return { changedInputs, membershipChanged };
+      if (!previous.has(key)) {
+        changedInputs.push(location);
+        if (typeof nextFingerprints.get(key) === "object")
+          selectionChanged = true;
+      }
+  return { changedInputs, membershipChanged, selectionChanged };
 }
 
 function compilerMembershipChange(
@@ -7692,6 +8053,13 @@ function projectInputCompilerMembershipProjectChanges(
   return [...changes.values()].sort();
 }
 
+type ProjectDirectoryEntries = {
+  names: ReadonlySet<string> | undefined;
+  isData?: (location: string, name: string) => boolean;
+};
+
+type ProjectInputFingerprint = string | { data: string; selection: string };
+
 /**
  * Fingerprint every matched project input: a directory by its entries, a file
  * by its bytes.
@@ -7713,12 +8081,12 @@ function fingerprintProjectInputMatches(
     named: string | undefined;
     snapshots: ReadonlyMap<string, WatchFileSnapshot.Stamp>;
   },
-  entriesOf: (key: string) => ReadonlySet<string> | undefined,
+  entriesOf: (key: string) => ProjectDirectoryEntries,
 ): {
-  fingerprints: Map<string, string>;
+  fingerprints: Map<string, ProjectInputFingerprint>;
   snapshots: Map<string, WatchFileSnapshot.Stamp>;
 } {
-  const fingerprints = new Map<string, string>();
+  const fingerprints = new Map<string, ProjectInputFingerprint>();
   const snapshots = new Map<string, WatchFileSnapshot.Stamp>();
   for (const [key, location] of matches) {
     const before = previous.snapshots.get(key);
@@ -7764,7 +8132,17 @@ function fingerprintProjectInputMatches(
  * A reload file's physical owner and bytes, or its absence. A directory has no
  * comparable state: a reload naming one stands for any change of its entries.
  */
-function configAnnouncementState(location: string): string | undefined {
+function configAnnouncementState(
+  location: string,
+  stamp: WatchFileSnapshot.Stamp | undefined,
+): string | undefined {
+  // Use the observation that triggered the reload. Only a named entry of a
+  // reload directory can lack its own project file snapshot.
+  if (stamp !== undefined) {
+    if (stamp.owner === "") return "";
+    if (stamp.fingerprint === "") return undefined;
+    return `${stamp.owner}:${stamp.fingerprint}`;
+  }
   const { stats, fingerprint } = WatchFileSnapshot.read(location);
   if (stats === undefined) return "";
   if (!stats.isFile()) return undefined;
@@ -7778,26 +8156,39 @@ function fingerprintProjectInputFile(location: string): string {
 function fingerprintProjectInputDirectory(
   location: string,
   readDirectory: typeof fs.readdirSync,
-  names: ReadonlySet<string> | undefined,
-): string {
+  { names, isData }: ProjectDirectoryEntries,
+): ProjectInputFingerprint {
   try {
-    const entries =
-      names === undefined
-        ? readDirectory(location, { withFileTypes: true }).map((entry) =>
-            directoryEntryRecord(location, entry.name, entry),
-          )
-        : [...names].flatMap((name) => {
-            const entry = fs.lstatSync(path.join(location, name), {
-              throwIfNoEntry: false,
-            });
-            return entry === undefined
-              ? []
-              : [directoryEntryRecord(location, name, entry)];
-          });
-    return crypto
-      .createHash("sha256")
-      .update(entries.sort().join("\0"))
-      .digest("hex");
+    // A single notification can observe both the new data directory and a
+    // new selection entry beside it (#3394). Separate them in the original
+    // scan. Files and links can affect resolution even under a glob's name.
+    const selection: string[] = [];
+    const data: string[] | undefined = isData === undefined ? undefined : [];
+    const add = (name: string, entry: fs.Dirent | fs.Stats): void => {
+      const record = directoryEntryRecord(location, name, entry);
+      if (data !== undefined && entry.isDirectory() && isData?.(location, name))
+        data.push(record);
+      else selection.push(record);
+    };
+    if (names === undefined) {
+      for (const entry of readDirectory(location, { withFileTypes: true }))
+        add(entry.name, entry);
+    } else {
+      for (const name of names) {
+        const entry = fs.lstatSync(path.join(location, name), {
+          throwIfNoEntry: false,
+        });
+        if (entry !== undefined) add(name, entry);
+      }
+    }
+    const digest = (entries: string[]): string =>
+      crypto
+        .createHash("sha256")
+        .update(entries.sort().join("\0"))
+        .digest("hex");
+    return data === undefined
+      ? digest(selection)
+      : { data: data.length ? digest(data) : "", selection: digest(selection) };
   } catch {
     return "";
   }
@@ -8093,6 +8484,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+type PluginInputState = {
+  signature: string;
+  /** Files whose names would be pruned if they became directories. */
+  prunableFiles?: ReadonlySet<string>;
+  unreadable?: boolean;
+};
+
 /**
  * What a plugin build keys a plugin input on: the digest of the files its build
  * reads from a source directory (`pluginSourceDigest`), or a file's bytes. An
@@ -8104,24 +8502,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function pluginInputState(
   input: string,
   identities: PluginContentIdentities.Store | undefined,
-): string {
+  lexical: ProjectInputPathIdentityContext,
+): PluginInputState {
   try {
     if (!WatchPaths.isDirectory(input))
-      return `file:${fingerprintProjectInputFile(input)}`;
+      return { signature: `file:${fingerprintProjectInputFile(input)}` };
     const physical = fs.realpathSync.native(input);
     const bytes = physical.includes("\uFFFD")
       ? pluginWatchBytePath(input)
       : undefined;
-    return JSON.stringify([
-      "directory",
-      bytes === undefined ? physical : ["byte", bytes.toString("hex")],
-      PluginContentIdentities.sourceDirectory(
-        identities,
-        bytes === undefined ? physical : input,
-      ),
-    ]);
+    const root = bytes === undefined ? physical : input;
+    let prunableFiles: Set<string> | undefined;
+    const digest = PluginContentIdentities.sourceDirectory(
+      identities,
+      root,
+      undefined,
+      (file) => {
+        if (!prunesPluginSourceDirectory(path.basename(file).toLowerCase()))
+          return;
+        const entry = path.resolve(input, path.relative(root, file));
+        (prunableFiles ??= new Set()).add(WatchPaths.pathKey(entry, lexical));
+      },
+    );
+    return {
+      signature: JSON.stringify([
+        "directory",
+        bytes === undefined ? physical : ["byte", bytes.toString("hex")],
+        digest,
+      ]),
+      prunableFiles,
+    };
   } catch (error) {
-    return `unreadable:${error instanceof Error ? error.message : String(error)}`;
+    return {
+      signature: `unreadable:${error instanceof Error ? error.message : String(error)}`,
+      unreadable: true,
+    };
   }
 }
 

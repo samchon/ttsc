@@ -120,7 +120,6 @@ function entryOf(name: string): InputEntry {
     fallback: false,
     file: path.resolve("project", name),
     links: new Set(),
-    renameAliases: new Set(),
     scopeDirectories: new Map(),
     scopes: new Set(),
   };

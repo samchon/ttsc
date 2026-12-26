@@ -15,6 +15,8 @@ const { createRequire, registerHooks } = require("node:module");
 const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 
+const MISSING_DIGEST = createHash("sha256").update("missing\0").digest("hex");
+
 // The ITtscLintConfig keys that survive the JSON round trip to the host.
 const CONFIG_KEYS = new Set([
   "files",
@@ -653,7 +655,10 @@ function createDependencyGraph(configUrl, resolutionRoot) {
       }
     } catch {
     }
-    recordDependency("optional-file", location, owners);
+    // This lookup already skipped the candidate. A second probe here could
+    // certify a file that appeared after that decision. The closing probe
+    // must compare against the original negative answer (#3377).
+    recordDependency("optional-file", location, owners, MISSING_DIGEST);
     return false;
   }
 
@@ -1239,7 +1244,7 @@ function entryDigest(location) {
   } catch {
   }
   if (entry === undefined) {
-    return createHash("sha256").update("missing\0").digest("hex");
+    return MISSING_DIGEST;
   }
   if (entry.isSymbolicLink()) {
     let target;
@@ -1329,7 +1334,7 @@ function optionalFileDigest(location) {
     }
   } catch {
   }
-  return createHash("sha256").update("missing\0").digest("hex");
+  return MISSING_DIGEST;
 }
 
 function selectPackageExportsTarget(

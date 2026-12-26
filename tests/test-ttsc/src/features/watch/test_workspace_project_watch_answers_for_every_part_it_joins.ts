@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
 import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
@@ -29,12 +30,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    without a change of it (samchon/ttsc#2991). Closing, waiting, the
  *    questions for a resident session and a terminal failure reach the part or
  *    the owner they are for. A session is asked nothing after a check that ran
- *    once in its place.
+ *    once in its place. A lost plugin watch requires a fresh execution. A
+ *    retired registration cannot fail its replacement or use its session, even
+ *    while another departing project is still closing. Retargeting a link or
+ *    removing and restoring a direct config replaces stale delegations and
+ *    sessions before any event arrives.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
- * @evidence contracts/testing.md#distinguishing-cases The resident and the one-shot lane stand beside each other, each moved input beside an unmoved one, and each refusal beside the same step succeeding.
- * @evidence contracts/testing.md#execution-ownership The unit supplies the checks, sessions and watches. Its projects are names below one empty temporary folder, and no process, thread or watcher starts.
+ * @evidence contracts/testing.md#distinguishing-cases Compare resident and one-shot checks, changed and unchanged inputs, plugin and ordinary coverage loss, and late callbacks and idle failures with the same events on a live registration. A direct config keeps one spelling across removal and restoration.
+ * @evidence contracts/testing.md#execution-ownership The unit supplies the checks, sessions and watches. Real config links live in the unit's temporary folder. No process, thread or watcher starts.
  */
 export async function test_workspace_project_watch_answers_for_every_part_it_joins(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -44,8 +49,12 @@ export async function test_workspace_project_watch_answers_for_every_part_it_joi
   for (const [name, row] of [
     ...questions(root),
     ...cycles(root),
+    ...retargeted(root),
+    ...removed(root),
     ...publications(root),
+    ...pluginWorkspaces(root),
     ...seconds(root),
+    ...verifiedDiagnostics(root),
     ...certainty(root),
     ...owners(root),
   ])
@@ -72,6 +81,11 @@ interface Report extends Partial<TtscBuildResult> {
   /** Files its project rules read; none when it failed before it knew them. */
   inputs?: string[];
   plugins?: string[];
+  laterRoots?: string[];
+  pluginWorkspace?: Parameters<
+    NonNullable<RunBuildOptions["onWatchInputs"]>
+  >[2];
+  repaired?: string[];
   throws?: boolean;
   /** Paths its workspace ownership consulted, by the lane that did. */
   workspace?: string[][];
@@ -232,6 +246,131 @@ function cycles(root: string): Rows {
   ];
 }
 
+/** A missing direct config retains its selected spelling (#3416). */
+function removed(root: string): Rows {
+  return (["resident", "one-shot"] as const).map((lane) => [
+    `a quiet ${lane} project reused a removed config`,
+    async () => {
+      const reports = (report: Report) =>
+        lane === "resident" ? [report] : [report, report];
+      const watch = open(path.join(root, `direct-${lane}`), lane, {
+        direct: [
+          ...reports({ delegates: ["old"] }),
+          ...reports({ status: 2, stderr: "missing\n" }),
+          ...reports({ delegates: ["new"] }),
+        ],
+        old: reports({ stdout: "old child\n" }),
+        new: reports({ stdout: "new child\n" }),
+      });
+      const file = watch.config("direct");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const cycle = async (status: number, child?: string) => {
+        const result = await watch.cycle(["direct", "direct"]);
+        assert.equal(result.status, status);
+        assert.equal(result.stderr, status ? `ttsc: ${file}\nmissing\n` : "");
+        assert.equal(
+          result.stdout,
+          child ? `ttsc: ${watch.config(child)}\n${child} child\n` : "",
+        );
+        await watch.watch.settle();
+        const lines = watch.take();
+        const hearing = watch.hearing("direct");
+        assert.deepEqual(await watch.cycle(["direct"]), result);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take(), []);
+        assert.equal(watch.hearing("direct"), hearing);
+        return lines.filter((line) => line.startsWith("direct "));
+      };
+      try {
+        fs.writeFileSync(file, "{}");
+        await cycle(0, "old");
+        const previous = watch.hearing("direct");
+        fs.unlinkSync(file);
+        const missing = await cycle(2);
+        const absent = watch.hearing("direct");
+        assert.notEqual(absent, previous);
+        fs.writeFileSync(file, "{}");
+        const restored = await cycle(0, "new");
+        assert.notEqual(watch.hearing("direct"), absent);
+        for (const log of [missing, restored]) {
+          const closes = log.filter((line) => line === "direct close");
+          assert.equal(closes.length, 1);
+          if (lane === "resident")
+            assert.deepEqual(log.slice(0, 2), ["direct close", "direct leave"]);
+        }
+      } finally {
+        await watch.watch.close();
+      }
+    },
+  ]);
+}
+
+/** The queue has already resolved this cycle's link target (#3381). */
+function retargeted(root: string): Rows {
+  return (["resident", "one-shot"] as const).map((lane) => [
+    `a quiet ${lane} project replayed the previous link target`,
+    async () => {
+      const directory = path.join(root, lane);
+      const reports = (report: Report) =>
+        lane === "resident" ? [report] : [report, report];
+      const watch = open(directory, lane, {
+        link: [
+          ...reports({ delegates: ["old"], status: 1 }),
+          ...reports({ delegates: ["new"] }),
+        ],
+        new: reports({ stdout: "new child\n" }),
+      });
+      const link = path.dirname(watch.config("link"));
+      for (const name of ["first", "second"]) {
+        const config = watch.config(name);
+        fs.mkdirSync(path.dirname(config), { recursive: true });
+        fs.writeFileSync(config, "{}");
+      }
+      const select = (name: string) =>
+        fs.symlinkSync(path.dirname(watch.config(name)), link, "junction");
+      select("first");
+      assert.equal((await watch.cycle(["link"])).status, 1);
+      await watch.watch.settle();
+      const previous = watch.hearing("link");
+      watch.take();
+
+      fs.unlinkSync(link);
+      select("second");
+      const current = await watch.cycle(["link"]);
+      assert.equal(current.status, 0);
+      assert.equal(current.stdout, `ttsc: ${watch.config("new")}\nnew child\n`);
+      previous.onTopologyChange();
+      await watch.watch.settle();
+      const lines = watch.take();
+      assert.ok(!lines.includes("change"));
+      assert.deepEqual(lines.filter((line) => line.endsWith(" close")).sort(), [
+        "link close",
+        "old close",
+      ]);
+      if (lane === "resident") {
+        assert.deepEqual(lines.slice(0, 2), ["link close", "link leave"]);
+        assert.ok(lines.includes("link check {}"));
+      }
+      assert.notEqual(watch.hearing("link"), previous);
+      assert.deepEqual(await watch.cycle(["link"]), current);
+      await watch.watch.settle();
+      assert.deepEqual(watch.take(), []);
+
+      // Shutdown can precede settlement of a synchronous replacement.
+      fs.unlinkSync(link);
+      select("first");
+      watch.watch.checks()(watch.config("consumer"), [watch.config("link")]);
+      await watch.watch.close();
+      const closed = watch.take();
+      assert.equal(closed.filter((line) => line === "link close").length, 1);
+      assert.equal(
+        closed.filter((line) => line === "link leave").length,
+        lane === "resident" ? 1 : 0,
+      );
+    },
+  ]);
+}
+
 /** 3. */
 function publications(root: string): Rows {
   const known: Report = { inputs: ["rules.md"], plugins: ["plugin"] };
@@ -286,6 +425,56 @@ function publications(root: string): Rows {
   ]);
 }
 
+/** Root equality alone cannot settle a native workspace (#3121). */
+function pluginWorkspaces(root: string): Rows {
+  const baseline = (): Report => ({
+    plugins: ["plugin"],
+    pluginWorkspace: { anchor: { entries: [["go.mod", "old"]] } },
+  });
+  return (
+    [
+      ["equal", baseline(), false],
+      ["omitted", { plugins: ["plugin"] }, false],
+      [
+        "changed",
+        {
+          plugins: ["plugin"],
+          pluginWorkspace: { anchor: { entries: [["go.mod", "new"]] } },
+        },
+        true,
+      ],
+      ["cleared", { plugins: ["plugin"], pluginWorkspace: {} }, true],
+      ["repaired", { ...baseline(), repaired: ["anchor"] }, true],
+      [
+        "retained through a later root report",
+        { ...baseline(), laterRoots: ["replacement"] },
+        true,
+      ],
+    ] as [string, Report, boolean][]
+  ).map(([name, report, publish]) => [
+    `plugin workspace ${name}`,
+    async () => {
+      const watch = open(root, "one-shot", {
+        a: [baseline(), baseline(), report, { ...report, repaired: undefined }],
+      });
+      await watch.cycle(["a"]);
+      await watch.watch.settle();
+      assert.deepEqual(watch.workspaces.splice(0), [
+        [baseline().pluginWorkspace, undefined],
+      ]);
+      watch.edit("a");
+      await watch.cycle(["a"]);
+      await watch.watch.settle();
+      assert.deepEqual(
+        watch.workspaces,
+        publish ? [[report.pluginWorkspace, report.repaired]] : [],
+      );
+      assert.equal(watch.asked.length, publish ? 4 : 3);
+      await watch.watch.close();
+    },
+  ]);
+}
+
 /** 4. */
 function seconds(root: string): Rows {
   return (
@@ -332,6 +521,49 @@ function seconds(root: string): Rows {
         watch.take(),
         second.delegates === undefined ? [] : ["b check"],
       );
+    },
+  ]);
+}
+
+/** Unchanged text can accompany a new structured report (#3120). */
+function verifiedDiagnostics(root: string): Rows {
+  const missing = {
+    category: "error",
+    code: 2307,
+    file: "index.ts",
+    length: 4,
+    messageText: "Missing module",
+    start: 10,
+  } as const;
+  return (
+    [
+      ["added", [], [missing], true],
+      ["removed", [missing], [], true],
+      ["moved", [missing], [{ ...missing, start: 11 }], true],
+      ["recoded", [missing], [{ ...missing, code: 2792 }], true],
+      ["unchanged", [missing], [{ ...missing }], false],
+    ] as [
+      string,
+      TtscBuildResult["diagnostics"],
+      TtscBuildResult["diagnostics"],
+      boolean,
+    ][]
+  ).map(([name, before, after, changed]) => [
+    `verified diagnostics ${name}`,
+    async () => {
+      const watch = open(root, "one-shot", {
+        a: [{ diagnostics: before }, { diagnostics: after }],
+      });
+      assert.deepEqual((await watch.cycle(["a"])).diagnostics, before);
+      await watch.watch.settle();
+      const lines = watch.take();
+      assert.deepEqual(lines.slice(lines.lastIndexOf("a end") + 1), [
+        ...(changed ? ["change"] : []),
+        `a follow ${after.length}`,
+      ]);
+      assert.deepEqual((await watch.cycle(["a"])).diagnostics, after);
+      assert.deepEqual(watch.take(), []);
+      await watch.watch.close();
     },
   ]);
 }
@@ -403,6 +635,31 @@ function certainty(root: string): Rows {
     ])
     .concat([
       [
+        "lost plugin coverage in a delegated project",
+        async () => {
+          const watch = open(root, "resident");
+          await watch.cycle(["a", "b"]);
+          await watch.watch.settle();
+          const a = watch.hearing("a");
+          a.onError(watch.config("a"), new Error("lost plugin"), true);
+          a.onError(watch.config("a"), new Error("lost source"));
+          for (let turn = 0; turn < 2; ++turn) {
+            watch.take();
+            watch.edit("b");
+            await watch.cycle(["a", "b"]);
+            await watch.watch.settle();
+            assert.deepEqual(
+              watch.take().filter((line) => line.includes(" check ")),
+              [
+                'a check {"reload":true}',
+                'b check {"changed":["index.ts"],"complete":true}',
+              ],
+            );
+          }
+          await watch.watch.close();
+        },
+      ],
+      [
         // The cycle that registers after its check, before resident ones follow.
         "a late registration that was refused",
         async () => {
@@ -423,6 +680,133 @@ function certainty(root: string): Rows {
 /** 6. */
 function owners(root: string): Rows {
   return [
+    [
+      "an evicted project cannot speak for its replacement",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        const old = watch.hearing("a");
+        const stale = watch.asked[0]!.onStaleWatchInputs!;
+        const release = watch.hold("a");
+        const evicting = watch.watch.settle();
+        old.onInputChange({ kind: "compiler", path: "gone.ts" });
+        old.onTopologyChange();
+        release();
+        await evicting;
+        assert.ok(!watch.take().includes("change"));
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        watch.take();
+        stale();
+        old.onTopologyChange();
+        old.onError(watch.config("a"), new Error("late"));
+        old.onFailure(new Error("late"));
+        old.onProjectInputWatchUnavailable!(["gone"]);
+        assert.equal(await old.onRepeatedRewrite!("gone.ts"), "unknown");
+        assert.equal(await old.onMembershipCandidates!(["gone.ts"]), "unknown");
+        assert.equal(await old.onUnresolvedLookups!(), undefined);
+        assert.deepEqual(watch.take(), []);
+        watch.edit("a");
+        watch.hearing("a").onFailure(new Error("current"));
+        assert.deepEqual(watch.take(), ["change", "failure current"]);
+        await watch.watch.close();
+      },
+    ],
+    [
+      "all departed projects stop delivering before the first close",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a", "b"]);
+        await watch.watch.settle();
+        const old = watch.hearing("b");
+        const release = watch.hold("a");
+        watch.take();
+        const evicting = watch.watch.settle();
+        await new Promise((resolve) => setImmediate(resolve));
+        const during = watch.take();
+        old.onInputChange({ kind: "compiler", path: "late.ts" });
+        old.onFailure(new Error("late"));
+        const late = watch.take();
+        release();
+        await evicting;
+        await watch.watch.close();
+        assert.ok(during.includes("a close"));
+        assert.ok(!during.includes("a leave"));
+        assert.deepEqual(late, [], "an evicted project still delivered");
+        assert.deepEqual([...during, ...watch.take()].sort(), [
+          "a close",
+          "a leave",
+          "b close",
+          "b leave",
+        ]);
+      },
+    ],
+    [
+      "an evicted project's rejected idle wait",
+      async () => {
+        const watch = open(root, "resident", {}, {}, ["a idle", "b idle"]);
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        const release = watch.hold("a");
+        const waiting = watch.watch.whenIdle();
+        const evicting = watch.watch.settle();
+        release();
+        await Promise.all([waiting, evicting]);
+        await watch.cycle(["b"]);
+        await watch.watch.settle();
+        await assert.rejects(watch.watch.whenIdle(), /refused/);
+        await watch.watch.close();
+      },
+    ],
+    [
+      "shutdown joins the evicted session",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        watch.take();
+        const release = watch.hold("a");
+        const evicting = watch.watch.settle();
+        const first = watch.watch.close();
+        const second = watch.watch.close();
+        let finished = 0;
+        const answers = [first, second].map((answer) =>
+          answer.then(() => ++finished),
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+        const before = [finished, watch.take()];
+        release();
+        await Promise.all([evicting, ...answers]);
+        assert.deepEqual(before, [0, ["a close"]]);
+        assert.deepEqual(watch.take(), ["a leave"]);
+        assert.equal(finished, 2);
+      },
+    ],
+    [
+      "shutdown joins thrown and rejected closes",
+      async () => {
+        const watch = open(root, "resident", {}, {}, ["a close", "b leave"]);
+        await watch.cycle(["a", "b"]);
+        await watch.watch.settle();
+        watch.take();
+        const first = watch.watch.close();
+        const again = watch.watch.close();
+        const results = await Promise.allSettled([first, again]);
+        for (const result of results) {
+          assert.equal(result.status, "rejected");
+          assert.ok(result.reason instanceof AggregateError);
+          assert.equal(result.reason.errors.length, 2);
+        }
+        assert.equal(first, again);
+        assert.deepEqual(watch.take(), [
+          "a close",
+          "a leave",
+          "b close",
+          "b leave",
+        ]);
+      },
+    ],
     [
       "a project nobody reaches any more",
       async () => {
@@ -579,7 +963,16 @@ function open(
     () =>
       report.plugins === undefined
         ? undefined
-        : given.onWatchInputs?.(report.plugins),
+        : given.onWatchInputs?.(
+            report.plugins,
+            undefined,
+            report.pluginWorkspace,
+            report.repaired,
+          ),
+    () =>
+      report.laterRoots === undefined
+        ? undefined
+        : given.onWatchInputs?.(report.laterRoots),
     () =>
       report.inputs === undefined
         ? undefined
@@ -589,6 +982,9 @@ function open(
     delegates: _delegates,
     inputs: _inputs,
     plugins: _plugins,
+    laterRoots: _laterRoots,
+    pluginWorkspace: _pluginWorkspace,
+    repaired: _repaired,
     throws: _throws,
     workspace: _workspace,
     ...result
@@ -608,6 +1004,7 @@ function open(
 
   // The watches.
   const opened: WatchTopologyWorkerProtocol.Options[] = [];
+  const workspaces: unknown[][] = [];
   const hearings = new Map<string, WatchTopologyWorkerProtocol.Callbacks>();
   const held = new Map<string, Promise<void>>();
   const createTopology: WorkspaceProjectWatch.Operations["createTopology"] = (
@@ -622,9 +1019,10 @@ function open(
         log.push(`${name} begin`);
         return 7;
       },
-      close: async () => {
+      close: () => {
         log.push(`${name} close`);
         refuse(`${name} close`);
+        return held.get(name) ?? Promise.resolve();
       },
       endBuild: () => void log.push(`${name} end`),
       followUnresolvedImports: async (diagnostics) => {
@@ -638,11 +1036,17 @@ function open(
         log.push(`${name} refresh ${JSON.stringify(given)}`);
         refuse(`${name} refresh ${args[0]}`);
       },
-      setExtraInputs: async (inputs) =>
-        void log.push(`${name} plugins ${JSON.stringify(inputs)}`),
+      setExtraInputs: async (inputs, _identities, workspace, repaired) => {
+        workspaces.push([workspace, repaired]);
+        log.push(`${name} plugins ${JSON.stringify(inputs)}`);
+      },
       setProjectInputs: async ({ files }) =>
         void log.push(`${name} inputs ${JSON.stringify(files)}`),
-      whenIdle: async () => held.get(name),
+      flushNotifications: async () => {},
+      whenIdle: async () => {
+        await held.get(name);
+        refuse(`${name} idle`);
+      },
     };
   };
 
@@ -713,6 +1117,7 @@ function open(
       return release;
     },
     opened,
+    workspaces,
     take: () => log.splice(0),
     watch,
   };

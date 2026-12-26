@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { normalizeGraphInputObservation } from "../transform/envelope/normalizeGraphInputObservation";
+import { InputStateHash } from "../transform/inputs/InputStateHash";
 import { isEnvironmentInputs } from "../transform/validation/isEnvironmentInputs";
 import type { TtscProjectRecord } from "./TtscProjectRecord";
 
@@ -49,7 +50,7 @@ export function readProjectRecordFile(
     typeof candidate.root !== "string" ||
     typeof candidate.signal !== "number" ||
     !Number.isFinite(candidate.signal) ||
-    !isInputEvidenceMap(candidate.inputs) ||
+    !isInputEvidenceMap(candidate.inputs, candidate.directoryProof === true) ||
     !isMembership(candidate.membership) ||
     (candidate.compilerArguments !== undefined &&
       !isCompilerArguments(candidate.compilerArguments)) ||
@@ -232,11 +233,23 @@ function isInputEvidence(
   );
 }
 
-/** All own input entries must be interpretable before any are handed off. */
+/** Reject older untyped marker rows. Their original kind is unknown (#3343). */
 function isInputEvidenceMap(
   value: unknown,
+  directoryProof: boolean,
 ): value is TtscProjectRecord["inputs"] {
-  return isRecord(value) && Object.values(value).every(isInputEvidence);
+  if (!isRecord(value)) return false;
+  for (const entry of Object.values(value)) {
+    if (!isInputEvidence(entry)) return false;
+    const state = entry.state;
+    if (
+      !directoryProof &&
+      (state?.codec === "host" || state?.codec === "graph") &&
+      state.hash === InputStateHash.directory
+    )
+      return false;
+  }
+  return true;
 }
 
 /** Argument transport identity and the explicit policy needed for replay. */
@@ -247,6 +260,9 @@ function isCompilerArguments(
     isRecord(value) &&
     typeof value.identity === "string" &&
     /^[0-9a-f]{64}$/.test(value.identity) &&
+    (value.wholeEnvironment === undefined ||
+      (typeof value.wholeEnvironment === "string" &&
+        /^[0-9a-f]{64}$/.test(value.wholeEnvironment))) &&
     (value.runExternalCode === undefined ||
       typeof value.runExternalCode === "boolean")
   );

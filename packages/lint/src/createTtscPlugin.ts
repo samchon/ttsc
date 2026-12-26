@@ -135,7 +135,8 @@ const FRAMEWORK_KEYS = new Set<string>(["enabled", "transform"]);
  * its bases and forwards contributor Go sources to the descriptor's
  * `contributors` field. Its dependency envelope owns config observations; the
  * child's bootstrap does not inherit the parent descriptor's observation
- * channel.
+ * channel. A file whose digest is the directory marker stays watched without a
+ * host hash.
  *
  * @evidence contracts/common.md#principled-implementation Entry validation and config-origin discovery resolve registered contributor sources and observed inputs before constructing the check-stage descriptor with supported capabilities.
  * @evidence contracts/common.md#clear-and-simple-design The exported factory composes validation, discovery and descriptor construction; helpers own module loading and dependency fingerprints separately.
@@ -314,14 +315,17 @@ function resolveConfigFileContributors(
     configFile === undefined
       ? undefined
       : path.resolve(pluginConfigBaseDir(context), configFile);
-  const discovery =
+  const discovery: ReturnType<typeof discoverLintConfigFile> =
     explicitConfigPath === undefined
       ? discoverLintConfigFile(context)
       : (() => {
           const observed = observeConfigCandidate(explicitConfigPath);
           return {
             configPath: explicitConfigPath,
-            hostInputHashes: { [explicitConfigPath]: observed.hash },
+            hostInputHashes:
+              observed.hash === undefined
+                ? {}
+                : { [explicitConfigPath]: observed.hash },
             hostInputRealpaths: { [explicitConfigPath]: observed.realpath },
             hostInputs: [explicitConfigPath],
           };
@@ -344,6 +348,9 @@ function resolveConfigFileContributors(
   const hostInputRealpaths = { ...discovery.hostInputRealpaths };
   const unstableRealpaths = new Set<string>();
   const unprovenInputs = new Set<string>();
+  if (!Object.hasOwn(hostInputHashes, configPath)) {
+    unprovenInputs.add(configPath);
+  }
   for (const dependency of evaluation.dependencies.flatMap(
     dependencyObservations,
   )) {
@@ -383,6 +390,7 @@ function resolveConfigFileContributors(
     let hash: string | null | undefined;
     if (
       dependency.kind === "file" &&
+      dependency.digest !== DIRECTORY_INPUT_HASH &&
       /^[0-9a-f]{64}$/.test(dependency.digest)
     ) {
       hash = dependency.digest;
@@ -462,7 +470,7 @@ function hostInputRealpath(file: string): string | null {
  */
 function observeConfigCandidate(file: string): {
   existsAsFile: boolean;
-  hash: string | null;
+  hash?: string | null;
   realpath: string | null;
 } {
   let stat: fs.Stats | undefined;
@@ -481,6 +489,8 @@ function observeConfigCandidate(file: string): {
     const hash = createHash("sha256")
       .update(fs.readFileSync(file))
       .digest("hex");
+    // Only a directory may publish the host's directory marker (#3343).
+    if (hash === DIRECTORY_INPUT_HASH) return { existsAsFile: true, realpath };
     return { existsAsFile: true, hash, realpath };
   } catch {
     return { existsAsFile: true, hash: null, realpath };
@@ -508,12 +518,14 @@ function discoverLintConfigFile(
       for (const name of LINT_CONFIG_FILENAMES) {
         const candidate = path.join(directory, name);
         const absolute = path.resolve(candidate);
-        if (Object.prototype.hasOwnProperty.call(hostInputHashes, absolute)) {
+        if (Object.hasOwn(hostInputRealpaths, absolute)) {
           continue;
         }
         const observed = observeConfigCandidate(absolute);
         hostInputs.push(absolute);
-        hostInputHashes[absolute] = observed.hash;
+        if (observed.hash !== undefined) {
+          hostInputHashes[absolute] = observed.hash;
+        }
         hostInputRealpaths[absolute] = observed.realpath;
         if (observed.existsAsFile) matches.push(candidate);
       }

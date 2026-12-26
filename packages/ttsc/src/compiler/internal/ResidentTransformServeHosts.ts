@@ -16,6 +16,7 @@ import { systemTempOutsideProject } from "../../internal/systemTempOutsideProjec
 import { HostProcessStart } from "./HostProcessStart";
 import { ResidentTransformServeHost } from "./ResidentTransformServeHost";
 import type { StartHostProcess } from "./StartHostProcess";
+import { windowsEnvironmentNames } from "./input/windowsEnvironmentNames";
 import { BATCH_ENV } from "./sharedHost/BATCH_ENV";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
@@ -36,11 +37,12 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * {@link run} resolves `undefined` instead of an answer when the host for the
  * key is answering another generation, or dies; the caller then runs the
  * one-shot command, so concurrent generations keep their parallelism and a
- * crash costs one cold run. Each host retains at most one Program. At most
- * {@link MAX_HOSTS} hosts are alive, busy ones included: a key without a host
- * retires the least recently used idle host to make room, and when every host
- * is busy it starts none and runs one-shot. A host idle for {@link IDLE_MS}
- * retires; hosts never keep the process alive and end with it.
+ * crash costs one cold run. Each host retains at most one Program. A new
+ * unleased invocation needs room among {@link MAX_HOSTS} unleased hosts. Held
+ * hosts use no slot until their last release. If all slots are busy, an
+ * additional busy host finishing its lease may complete its answer before
+ * retirement. Idle unleased hosts retire after {@link IDLE_MS} or earlier under
+ * pressure, least recently used first.
  *
  * @evidence contracts/common.md#principled-implementation The key holds every input that can change a host's answer other than the request-scoped arguments and variables, so a host only answers for invocations it reproduces; busy or dead hosts give way to the one-shot command.
  * @evidence contracts/common.md#clear-and-simple-design One registry owns keying, selection and retirement; the host client owns its process and protocol.
@@ -49,7 +51,7 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * @evidence contracts/portability.md#os-neutral-implementation SidecarEnvironment handles native names and Windows spawn inheritance. The executable identity includes physical path and file metadata.
  * @evidence contracts/performance.md#efficient-algorithms One executable fingerprint, one environment sort and one registry lookup serve a call. The worker uses the plugin load's digest store.
  * @evidence contracts/performance.md#reuse-equivalent-work A matching invocation reuses the host process and, through it, the previous generation's parsed files and per-file diagnostics.
- * @evidence contracts/performance.md#bound-retention-and-release-resources At most MAX_HOSTS unleased hosts live, busy ones included, because a host starts only after admission makes room for it; each idle unleased one lives at most IDLE_MS behind an unreferenced timer, a leased one until its last owner releases it, and none keeps the process alive.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Unleased starts stay within MAX_HOSTS. A release can exceed it only until a busy host finishes. Idle timers are unreferenced.
  */
 export namespace ResidentTransformServeHosts {
   /** Variables each invocation allocates for itself, sent with its request. */
@@ -147,28 +149,34 @@ export namespace ResidentTransformServeHosts {
     const identity =
       call.binaryIdentity ?? runtimeExecutableIdentity(call.binary);
     if (identity === undefined) return undefined;
-    const env: NodeJS.ProcessEnv = { ...call.env };
-    SidecarEnvironment.write(env, POOL, undefined);
-    if (platform === "win32")
-      // The one-shot spawn would receive these from this process when its
-      // environment omits them; name them so the host and each request see
-      // the same values. This thread's environment is the process's own.
-      for (const name of WINDOWS_SPAWN_INHERITED)
-        if (SidecarEnvironment.read(env, name) === undefined)
-          SidecarEnvironment.write(env, name, spawner[name]);
+    // All channel names below are uppercase. Select native spellings once
+    // before separating the request from the process that will serve it.
+    const env =
+      platform === "win32"
+        ? SidecarEnvironment.mergeOn(platform, call.env)
+        : { ...call.env };
+    delete env[POOL];
+    if (platform === "win32") {
+      let inherited: ReadonlyMap<string, string> | undefined;
+      for (const name of WINDOWS_SPAWN_INHERITED) {
+        if (env[name] !== undefined) continue;
+        inherited ??= windowsEnvironmentNames(spawner);
+        const key = inherited.get(name);
+        if (key !== undefined) env[name] = spawner[key];
+      }
+    }
     const environment: Record<string, string | null> = {};
-    if (call.linkedProjects)
-      SidecarEnvironment.write(env, "TTSC_LINKED_PLUGINS_JSON", undefined);
+    if (call.linkedProjects) delete env.TTSC_LINKED_PLUGINS_JSON;
     for (const name of call.linkedProjects
       ? LINKED_REQUEST_SCOPED
       : REQUEST_SCOPED) {
-      environment[name] = SidecarEnvironment.read(env, name) ?? null;
-      SidecarEnvironment.write(env, name, undefined);
+      environment[name] = env[name] ?? null;
+      delete env[name];
     }
-    SidecarEnvironment.write(env, BATCH_ENV, undefined);
+    delete env[BATCH_ENV];
     try {
       return {
-        key: invocationKey(call.binary, identity, call.cwd, env, platform),
+        key: invocationKey(call.binary, identity, call.cwd, env),
         env,
         environment,
       };
@@ -184,20 +192,23 @@ export namespace ResidentTransformServeHosts {
    * @param start Starts a host this process owns.
    * @param pool Address of the session that owns the hosts, when it is another
    *   process. One that cannot answer leaves the generation to this process.
+   * @param owner Optional holder of this invocation across requests.
    * @evidence contracts/common.md#principled-implementation A host is selected only by the invocation key; a busy, dead or unstartable host yields to the one-shot command.
    * @evidence contracts/common.md#clear-and-simple-design Selection, the run and retirement scheduling follow in one function.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure to start or to answer never fabricates an answer.
    * @evidence contracts/common.md#meaningful-documentation The namespace paragraphs state the policy this function applies.
    * @evidence contracts/portability.md#os-neutral-implementation The environment split uses native name identity.
-   * @evidence contracts/performance.md#efficient-algorithms Preparation supplies one key for one map lookup. Admission visits at most MAX_HOSTS entries before a host starts.
+   * @evidence contracts/performance.md#efficient-algorithms Preparation supplies one key for one map lookup. With no free slot, admission scans the registry at most once.
    * @evidence contracts/performance.md#reuse-equivalent-work A matching idle host answers the generation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Admission before a start and idle timers keep the population within MAX_HOSTS and IDLE_MS; no host starts only to be retired.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Admission limits unleased starts. If a lease ends during a reply, retirement resumes as soon as a host is idle.
    */
   export async function run(
     call: ICall,
     start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
     pool: string | undefined = foreignPool(),
+    owner?: object,
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
+    const leased = owner === undefined ? undefined : lease(call, owner);
     if (pool !== undefined) {
       try {
         return await requestOwner(pool, call);
@@ -205,7 +216,7 @@ export namespace ResidentTransformServeHosts {
         // An unavailable session owner leaves the normal local path intact.
       }
     }
-    return runLocal(call, start);
+    return runLocal(call, start, owner === undefined ? prepare(call) : leased);
   }
 
   /** The pool this process was given, unless it is the one it opened. */
@@ -217,8 +228,8 @@ export namespace ResidentTransformServeHosts {
   async function runLocal(
     call: ICall,
     start: StartHostProcess,
+    prepared: ReturnType<typeof prepare>,
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
-    const prepared = prepare(call);
     if (!prepared) return undefined;
     const { key, env, environment } = prepared;
     let entry = HOSTS.get(key);
@@ -228,7 +239,7 @@ export namespace ResidentTransformServeHosts {
     }
     if (entry?.host.busy) return undefined;
     if (entry === undefined) {
-      if (!admit()) return undefined;
+      if (!LEASED.has(key) && !trim(MAX_HOSTS - 1)) return undefined;
       let host: ResidentTransformServeHost;
       try {
         host = new ResidentTransformServeHost(
@@ -239,6 +250,7 @@ export namespace ResidentTransformServeHosts {
         return undefined;
       }
       entry = { host, idle: undefined };
+      if (!LEASED.has(key)) UNLEASED.add(entry);
     }
     // Map order is recency: the most recently used host is last.
     HOSTS.delete(key);
@@ -255,11 +267,9 @@ export namespace ResidentTransformServeHosts {
       wholeGraph: call.wholeGraph,
       publishSnapshot: call.publishSnapshot,
     });
-    if (!entry.host.alive) {
-      retire(key, entry);
-      return undefined;
-    }
-    if (HOSTS.get(key) === entry && !LEASED.has(key)) idle(key, entry);
+    // A fully framed final reply survives retirement of its host (#3232).
+    if (!entry.host.alive) retire(key, entry);
+    else if (HOSTS.get(key) === entry && !LEASED.has(key)) settle(key, entry);
     return answer;
   }
 
@@ -274,46 +284,57 @@ export namespace ResidentTransformServeHosts {
    *
    * @param call The invocation whose host is held, before or after it starts.
    * @param owner The holder, such as one project of a bundler session.
+   * @returns The prepared invocation for dispatch, if the host can serve it.
    * @evidence contracts/common.md#principled-implementation A host is held by its invocation key, and an owner's new key replaces its old one, so a host no current invocation names loses the lease.
    * @evidence contracts/common.md#clear-and-simple-design One set of owners per key and one key per owner.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Owners are counted, so one owner's move or release never ends another's lease.
    * @evidence contracts/common.md#meaningful-documentation The summary states what a lease exempts the host from and when it ends.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The key is prepared by the shared invocation preparation.
-   * @evidence contracts/performance.md#efficient-algorithms Constant work after the key is prepared.
+   * @evidence contracts/performance.md#efficient-algorithms After preparation, only a change of key under pressure can require one recency scan.
    * @evidence contracts/performance.md#reuse-equivalent-work The held host keeps its Program across pauses.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each owner holds at most one host, and only until it leases another or calls release.
    */
-  export function lease(call: ICall, owner: object): void {
+  export function lease(
+    call: ICall,
+    owner: object,
+  ): ReturnType<typeof prepare> {
     const prepared = prepare(call);
     // An invocation no resident host can answer reaches none, so the owner
     // stops holding the one it reached before.
-    if (!prepared) return release(owner);
+    if (!prepared) {
+      release(owner);
+      return undefined;
+    }
     const held = HELD.get(owner);
-    if (held === prepared.key) return;
-    if (held !== undefined) unhold(owner, held);
+    if (held === prepared.key) return prepared;
     HELD.set(owner, prepared.key);
     const owners = LEASED.get(prepared.key) ?? new Set<object>();
     owners.add(owner);
     LEASED.set(prepared.key, owners);
     const entry = HOSTS.get(prepared.key);
-    if (entry?.idle === undefined) return;
-    clearTimeout(entry.idle);
-    entry.idle = undefined;
+    if (entry !== undefined) UNLEASED.delete(entry);
+    // Protect the destination before returning the previous host to the limit.
+    if (held !== undefined) unhold(owner, held);
+    if (entry?.idle !== undefined) {
+      clearTimeout(entry.idle);
+      entry.idle = undefined;
+    }
+    return prepared;
   }
 
   /**
-   * End the lease `owner` holds. A host no other owner holds then starts its
-   * idle timer, unless it is answering, which starts the timer when it ends.
+   * End the lease `owner` holds. A host without a remaining owner returns to
+   * the unleased population. Busy hosts finish their answer before retirement.
    *
    * @param owner The holder given to {@link lease}.
    * @evidence contracts/common.md#principled-implementation Only the owner's own lease ends.
    * @evidence contracts/common.md#clear-and-simple-design The owner's one key is looked up.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A released host is not stopped at once: it keeps the idle time any caller without a lease gets.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Idle hosts compete for the available slots by recency. A busy host always completes its answer.
    * @evidence contracts/common.md#meaningful-documentation The summary states what happens to the released host.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No process or path operation happens here.
-   * @evidence contracts/performance.md#efficient-algorithms Constant work.
+   * @evidence contracts/performance.md#efficient-algorithms Only a final release under pressure can require a scan of the registry.
    * @evidence contracts/performance.md#reuse-equivalent-work A released host can still answer an unleased caller during its idle time.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Empty owner sets are removed and a released idle host gets an unreferenced timer.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Empty owner sets are removed. An idle host retires under pressure or receives an unreferenced timer.
    */
   export function release(owner: object): void {
     const held = HELD.get(owner);
@@ -329,7 +350,16 @@ export namespace ResidentTransformServeHosts {
       return;
     LEASED.delete(key);
     const entry = HOSTS.get(key);
-    if (entry !== undefined && !entry.host.busy) idle(key, entry);
+    if (entry !== undefined) {
+      UNLEASED.add(entry);
+      settle(key, entry);
+    }
+  }
+
+  /** Retire idle overflow now. Busy overflow is reconsidered after its reply. */
+  function settle(key: string, entry: IEntry): void {
+    trim(MAX_HOSTS);
+    if (!entry.host.busy && HOSTS.get(key) === entry) idle(key, entry);
   }
 
   /**
@@ -369,7 +399,7 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A pending generation falls back rather than failing.
    * @evidence contracts/common.md#meaningful-documentation The summary states the effect on pending generations.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Process termination belongs to the host client.
-   * @evidence contracts/performance.md#efficient-algorithms One pass over at most MAX_HOSTS entries.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over all live entries, including held ones.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Disposal shares no work.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every host and idle timer is released.
    */
@@ -381,29 +411,21 @@ export namespace ResidentTransformServeHosts {
     for (const [key, entry] of [...HOSTS]) retire(key, entry);
   }
 
-  /**
-   * Make room for one more host by retiring least recently used idle hosts.
-   * Returns whether there is room; when every live host is busy there is none,
-   * and no host is started.
-   */
-  function admit(): boolean {
+  /** One recency scan removes only idle, unleased entries under pressure. */
+  function trim(limit: number): boolean {
+    if (UNLEASED.size <= limit) return true;
     for (const [key, entry] of HOSTS) {
-      if (unleased() < MAX_HOSTS) break;
-      if (LEASED.has(key) || entry.host.busy) continue;
+      if (!UNLEASED.has(entry) || entry.host.busy) continue;
       retire(key, entry);
+      if (UNLEASED.size <= limit) return true;
     }
-    return unleased() < MAX_HOSTS;
-  }
-
-  function unleased(): number {
-    let count = 0;
-    for (const [key, entry] of HOSTS) if (!LEASED.has(key)) count++;
-    return count;
+    return false;
   }
 
   function retire(key: string, entry: IEntry): void {
     if (entry.idle !== undefined) clearTimeout(entry.idle);
     entry.idle = undefined;
+    UNLEASED.delete(entry);
     if (HOSTS.get(key) === entry) HOSTS.delete(key);
     entry.host.dispose();
   }
@@ -414,7 +436,6 @@ export namespace ResidentTransformServeHosts {
     identity: string,
     cwd: string,
     env: NodeJS.ProcessEnv,
-    platform: NodeJS.Platform,
   ): string {
     return JSON.stringify([
       path.resolve(binary),
@@ -422,10 +443,6 @@ export namespace ResidentTransformServeHosts {
       path.resolve(cwd),
       Object.entries(env)
         .filter((entry): entry is [string, string] => entry[1] !== undefined)
-        .map(([name, value]): [string, string] => [
-          platform === "win32" ? name.toUpperCase() : name,
-          value,
-        ])
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
     ]);
   }
@@ -684,7 +701,7 @@ export namespace ResidentTransformServeHosts {
     const challenge = randomBytes(32);
     socket.write(challenge);
     const call = (await decode(socket, key, challenge)) as ICall;
-    const result = await runLocal(call, start);
+    const result = await runLocal(call, start, prepare(call));
     socket.end(
       encode(
         key,
@@ -725,6 +742,8 @@ export namespace ResidentTransformServeHosts {
   }
 
   const HOSTS = new Map<string, IEntry>();
+  /** Live entries counted against the limit, including busy requests. */
+  const UNLEASED = new Set<IEntry>();
   /** The owners holding each invocation key's host. */
   const LEASED = new Map<string, Set<object>>();
   /** The invocation key each owner holds. */

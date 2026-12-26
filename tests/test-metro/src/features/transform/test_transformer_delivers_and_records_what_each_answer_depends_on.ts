@@ -20,6 +20,7 @@ import type { transform } from "../../../../../packages/metro/src/transformer";
 import { createSuppliedCompilerProject } from "../../../../test-unplugin/src/internal/transform-project-cache/createSuppliedCompilerProject";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { FactPackFixture } from "../../internal/FactPackFixture";
 import { TestMetroRuntime } from "../../internal/metro-runtime";
 
 /**
@@ -44,10 +45,42 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
 export async function test_transformer_delivers_and_records_what_each_answer_depends_on(): Promise<void> {
   const ledger = new TestFailureLedger();
   await ledger.rowAsync("two workers", assertRecords);
+  await ledger.rowAsync("undeclared reads", assertUndeclaredReads);
   await ledger.rowAsync("a root file joins and leaves", assertRootFiles);
   await assertAnswers(ledger);
   await ledger.rowAsync("a failure and its repair", assertFailure);
   ledger.throwIfFailed("a worker delivered or recorded wrongly");
+}
+
+/** An undeclared plugin can observe a user variable that no file names. */
+async function assertUndeclaredReads(): Promise<void> {
+  const run = createRun();
+  const { project } = run;
+  const raw = FactPackFixture.createMemoryStore();
+  const key = Buffer.from("undeclared");
+  const open = (changes: NodeJS.ProcessEnv = {}) =>
+    (
+      wrapCacheStores([raw], project.root, undefined, undefined, {
+        ...process.env,
+        ...changes,
+      }) as MetroCacheStore[]
+    )[0]!;
+  try {
+    project.answer = async () => ({
+      ...project.compiled(),
+      environmentReadsUndeclared: true,
+    });
+    await run.worker(async (deliver) => {
+      const { evidence } = await deliver("a.ts");
+      await open().set(key, { [WORKER_TRANSFORM_EVIDENCE_KEY]: evidence });
+    });
+    assert.notEqual(await open().get(key), null);
+    assert.notEqual(await open({ JEST_WORKER_ID: "other" }).get(key), null);
+    assert.equal(await open({ USER_PLUGIN_PRIVATE: "changed" }).get(key), null);
+    assert.notEqual(await open().get(key), null);
+  } finally {
+    project.release();
+  }
 }
 
 const ABSENT = "TTSC_METRO_UNIT_ABSENT";

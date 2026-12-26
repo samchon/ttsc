@@ -1,5 +1,3 @@
-import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
@@ -8,6 +6,7 @@ import { CapabilityResolutionFormat } from "./CapabilityResolutionFormat";
 import type { ITtscCapabilityPluginSource } from "./ITtscCapabilityPluginSource";
 import type { ITtscCapabilityResolutionEntry } from "./ITtscCapabilityResolutionEntry";
 import type { ITtscCapabilityResolutionPlugin } from "./ITtscCapabilityResolutionPlugin";
+import { HostInputObservationPhase } from "./load/HostInputObservationPhase";
 import { PluginContentIdentities } from "./source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./source/SourceBuildCacheLayout";
 import { pluginSourceFilesSignature } from "./source/pluginSourceFilesSignature";
@@ -25,7 +24,8 @@ import { processPluginBuildEnvironment } from "./source/processPluginBuildEnviro
  * moved while the descriptors evaluated would bless the stale answer for as
  * long as it held still afterwards. An answer with an input the load could not
  * prove is not recorded at all: nothing could prove it later either, and the
- * next resolution walks again.
+ * next resolution walks again. Each directory marker must still name a
+ * directory at publication, checked by a single following stat.
  *
  * A write failure is not reported. The cache is an optimization over a walk
  * that still works, and a read-only or full disk is a reason to be slower, not
@@ -120,7 +120,15 @@ export function writeCapabilityResolution(
     plugins: readonly ITtscCapabilityResolutionPlugin[];
   },
 ): ITtscCapabilityResolutionEntry | null {
-  let file = CapabilityResolutionFormat.resolutionFile(options);
+  const sources = Object.keys(answer.pluginSources);
+  const identities = PluginContentIdentities.outside(
+    options.identities,
+    sources,
+  );
+  let file = CapabilityResolutionFormat.resolutionFile({
+    ...options,
+    identities,
+  });
   if (file === null) {
     E2ETrace.capabilityResolution("write-refused", {
       reason: "storage-authority-unavailable",
@@ -175,9 +183,12 @@ export function writeCapabilityResolution(
       });
       return null;
     }
-    hostInputHashes[input] = answer.hostInputHashes[input]!;
+    const hash = answer.hostInputHashes[input]!;
+    if (!HostInputObservationPhase.acceptsKind(input, hash)) return null;
+    hostInputHashes[input] = hash;
     hostInputRealpaths[input] = answer.hostInputRealpaths[input]!;
   }
+  if (!CapabilityResolutionFormat.canRecord(file, sources)) return null;
   if (!SidecarEnvironment.read(options.env ?? process.env, "TTSC_CACHE_DIR")) {
     try {
       const physicalRoot = SourceBuildCacheLayout.markDefaultWorkspaceCacheRoot(
@@ -220,7 +231,7 @@ export function writeCapabilityResolution(
           state,
           evidence,
           path.resolve(options.cwd),
-          options.identities,
+          identities,
           options.readEnvironment,
         ),
       ]),
@@ -232,14 +243,14 @@ export function writeCapabilityResolution(
     projectContext: answer.projectContext,
     version: CapabilityResolutionFormat.formatVersion(options.version),
   };
-  const staging = `${file}.${String(process.pid)}.${crypto.randomUUID()}.tmp`;
+  // Reading the build environment may have run Go since the first check.
+  if (!CapabilityResolutionFormat.canRecord(file, sources)) return null;
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    // Written beside the target and renamed, so a reader never sees half an
-    // entry: a truncated JSON parses as a failure and falls back, but a
-    // partially written one could parse and be believed.
-    fs.writeFileSync(staging, JSON.stringify(entry), "utf8");
-    fs.renameSync(staging, file);
+    SourceBuildCacheLayout.prepareRecordDirectory(file);
+    SourceBuildCacheLayout.replaceCacheMetadataFile(
+      file,
+      JSON.stringify(entry),
+    );
     E2ETrace.capabilityResolution("write-published", {
       file,
       hostInputs: hostInputs.length,
@@ -251,12 +262,6 @@ export function writeCapabilityResolution(
       reason: "publication-exception",
     });
     return null;
-  } finally {
-    try {
-      fs.rmSync(staging, { force: true });
-    } catch {
-      // Cache cleanup must not replace the uncached discovery result.
-    }
   }
 }
 

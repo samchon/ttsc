@@ -42,7 +42,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *    moment: the load refuses it.
  *
  * @evidence contracts/testing.md#behavioral-verification The production loader runs whole over real descriptors, sources and the default cache; V8 counts the calls without replacing a function.
- * @evidence contracts/testing.md#independent-expectations One preparation and two evaluator observations, one at each end, follow from the contract; the other counts must not depend on the number of plugins.
+ * @evidence contracts/testing.md#independent-expectations One preparation and two evaluator observations follow from the load boundaries. Unchanged sources need no content read and one edited directory needs one.
  * @evidence contracts/testing.md#distinguishing-cases One and three plugins, shared and expired preparation, a build that finds its binary against one that waits for it, a refused root, and roots owned by ttsc, the option and the environment.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: Go and the descriptor runtime are answered here, and the inspector session belongs to this process.
  */
@@ -222,6 +222,8 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     );
 
     // 2. The number of plugins decides none of these.
+    for (const warm of [single, several])
+      assert.equal(warm("readPluginSourceDigest", "readPluginSourceDigest"), 0);
     for (const [script, name, expected] of [
       ["loadProjectPlugins", "prepareDescriptorEvaluator", 1],
       ["PluginDescriptorEvaluationCache", "evaluatorIdentity", 2],
@@ -326,7 +328,7 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       "the build takes the selection of its own load",
     );
     assert.ok(edited("SourcePluginWorkspace", "materialize") > 1);
-    assert.equal(edited("pluginSourceDigest", "pluginSourceDigest"), 1);
+    assert.equal(edited("readPluginSourceDigest", "readPluginSourceDigest"), 1);
 
     // A descriptor runs for as long as it likes, so the cache root is selected
     // again when its answer is stored and before the builds use it.

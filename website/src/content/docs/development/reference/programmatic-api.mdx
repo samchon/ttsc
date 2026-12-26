@@ -253,6 +253,8 @@ A caller that already holds a normalized physical path gets the same key from `f
 
 For observation routing, `lexicalKey`, `lexicalMatches` and `lexicalIsWithin` retain link and short-name components. Matching admits possible ASCII case aliases under unknown policy and conservatively retains non-ASCII component pairs as candidates. These methods select observations to examine; they do not establish physical equality or authorize cache reuse.
 
+Report a restored link under its original name if its destination was unavailable during the build. When a directory link leads to a source file that is itself a link, the compiler can hold the intermediate name as a project root.
+
 Realpath errors other than a missing entry throw by default. A bundler or editor that deliberately tolerates files moving during a scan can construct the context with `{ throwOnRealpathError: false }`; unreadable locations are then treated as missing for that transaction. The optional `platform`, `realpath`, and `caseSensitive` operations are for controlled host integration and tests. Most callers should use the defaults.
 
 ## Platform binary
@@ -281,6 +283,14 @@ const base = resolveTsconfigExtends("tsconfig.json", "./tsconfig.base");
 - `resolveTsconfigExtends(tsconfig, specifier)` returns the path an `extends` value names, by TypeScript-Go's rule. After `\` is folded into `/`, a rooted, `./`, or `../` specifier names the file or the file with `.json` appended, under the spelling it was reached by. Any other specifier is resolved as a module to its physical path, and a bare package root is resolved through its `package.json#tsconfig`. It throws when nothing matches.
 - `tsconfigExtendsFileCandidates(tsconfig, specifier)` returns the exact files a file specifier tries, in order, or `undefined` for a module specifier. A host that watches for a missing base config to appear watches these.
 - `isRelativePluginSpecifier(specifier)` tells whether a plugin entry's `transform` is a relative path, which resolves from the config that wrote it, rather than a package, which resolves from the project root.
+
+When a package selects the base config, keep its `package.json` among the config inputs. Editing an imported JSON file that the manifest links to can change the selected base without changing any source import.
+
+Keep missing candidates until the next config parse, even when an import edit rebuilds the source graph. For example, restoring `./preset` ahead of `./preset.json` can change inherited options without changing the text of the imported link target.
+
+Use `MembersWithConfig` to index both sets of misses against the current Program. Call `Recovered` once per batch. When `moved` is true, rebuild the graph. If `config` is also true, parse the config again first.
+
+When a project extends several presets, keep the directory that declared each effective `include`, `exclude` and `files` array. A preset can use `null` to drop an array from its own base. Only an array, including an empty one, replaces an earlier sibling's array. A flat list of config files loses that distinction.
 
 ## Plugin source
 

@@ -300,7 +300,7 @@ export async function test_shared_compile_store_bounds_itself(): Promise<void> {
       .filter(
         (marker) =>
           marker.startsWith(`${identity}-`) &&
-          marker.endsWith(`.${ProcessOwner.name()}`),
+          marker.split(/[._]/).at(-1) === ProcessOwner.name(),
       ).length,
     1,
     "concurrent uses leave one live state per identity",

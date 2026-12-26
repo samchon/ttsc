@@ -4,6 +4,7 @@ import (
   "bufio"
   "crypto/rand"
   "encoding/json"
+  "errors"
   "fmt"
   "io"
   "os"
@@ -27,9 +28,9 @@ type transformServeRequest struct {
   Args []string `json:"args"`
 
   // Environment holds the variables this invocation sets differently from
-  // the host's own environment, null for unset. The launcher sends only the
-  // ones it allocates per invocation: the temporary directories and the
-  // compilation-snapshot document.
+  // the host's own environment, null for unset. The launcher supplies the
+  // temporary directories, compilation snapshot and, on linked requests,
+  // the project's semantic config.
   Environment map[string]*string `json:"environment,omitempty"`
 
   // Project names the project whose kept Program this generation borrows from
@@ -115,6 +116,8 @@ func transformServeStderrFrame(nonce string) string {
 // the differences from it instead. The request's environment is the
 // process environment while it runs, so plugins and the processes they start
 // see the invocation's temporary directory, and is restored afterwards.
+// A failed snapshot write or content-mapper shutdown withholds the generation
+// and changes only a successful answer to status 3. The host accepts retries.
 //
 // Each request loads fresh project and plugin state. Immutable source hooks
 // can project from the preceding checked Program when its options, ordered
@@ -151,9 +154,9 @@ func transformServeStderrFrame(nonce string) string {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Each request selects its own plugins and prints its own output. A malformed request or broken stream ends the host.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the protocol, the scoped environment, the reuse rule, the projects one host serves and their shared parsing, the retained plugin state difference from a one-shot run, the batch hook and failure handling.
 // @evidence contracts/portability.md#os-neutral-implementation Requests, answers and frames are explicit stream data; environment names pass to os.Setenv, which applies the platform's own name rules; the working directory changes through os.Chdir to the request's native path.
-// @evidence contracts/performance.md#efficient-algorithms A lendable request parses only files whose text changed and checks only files upstream marks affected, then prints every source as the one-shot command does; a mutating project costs a one-shot run without the process start.
-// @evidence contracts/performance.md#reuse-equivalent-work Compatible immutable projections can share a checked Program after the driver verifies compiler inputs. Other loads retain parsed-file and diagnostic lending under the driver's and upstream's proofs.
-// @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program per project, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; the launcher names projects to release, which bounds the count. Each request's snapshot document is published and its content mappers stop before its answer, a project's replaced Program is closed when the next commits, and EOF closes the rest. The parse cache holds files weakly, so it keeps none alive. A residentmemory.Releaser returns the garbage of answers to the OS once the host idles, and between answers once its heap outgrew the last release; the end of the stream cancels a release that waits.
+// @evidence contracts/performance.md#efficient-algorithms Each successful transform visits the sources once to prepare their keys. A difference compacts pending prints in that same slice and starts no printer workers on a full hit.
+// @evidence contracts/performance.md#reuse-equivalent-work Compatible immutable projections can share a checked Program after the driver verifies compiler inputs. A held tree skips printing only under the delivered mode and applicable map preamble. The digest of a fresh print covers both text and map.
+// @evidence contracts/performance.md#bound-retention-and-release-resources At most one lendable Program per project survives a request. The launcher bounds the set by naming projects to release. Snapshot publication and mapper shutdown finish before a generation is issued. A failure reaches the response without a retry on later close. Replacement and EOF close the retained Programs. The parse cache holds files weakly. A residentmemory.Releaser returns garbage to the OS on idle or after growth, and EOF cancels a waiting release.
 func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
   return runTransformServe(in, out, errOut, args, nil, nil, newAnswerMemory())
 }
@@ -162,9 +165,10 @@ type sourceResponse func(*driver.Program, []driver.Diagnostic, string, ...*drive
 
 // RunSourceTransformServe answers the built-in compiler's api-transform calls.
 // The CLI writes its usual source envelope to the same streams as the server.
+// The server checks snapshot publication before issuing a generation.
 //
 // @evidence contracts/common.md#principled-implementation The CLI response reads the actual Program and recovery graph under its no-emit policy.
-// @evidence contracts/common.md#clear-and-simple-design One server owns framing, sessions and cleanup for both source and plugin transforms.
+// @evidence contracts/common.md#clear-and-simple-design Source and plugin transforms share framing, sessions and the finalization check before generation assignment.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Source text comes from the CLI writer without a printer or plugin substitution.
 // @evidence contracts/common.md#meaningful-documentation The stream requirement and source envelope distinguish this server from the linked transform.
 // @evidence contracts/portability.md#os-neutral-implementation The resident server resolves native working directories and frames responses on the supplied streams.
@@ -322,8 +326,15 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
     opts.parsedFiles = s.parsedFiles
   }
   held := s.sessions[project]
-  run := s.advance(held, request, opts)
-  next := &transformGeneration{args: request.Args, cwd: s.current}
+  // Linked projects share a process across semantic configs. Compare the
+  // effective owner after installing the request environment, using the
+  // driver's whitespace rule. An invalid new path must reach the loader (#3256).
+  owner := strings.TrimSpace(os.Getenv(driver.SemanticConfigPathEnv))
+  next := &transformGeneration{args: request.Args, cwd: s.current, semanticConfig: owner}
+  var run *transformRun
+  if held != nil && held.semanticConfig == owner {
+    run = s.advance(held, request, opts)
+  }
   if run != nil {
     next.session = held.session
   } else {
@@ -358,7 +369,7 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
       var err error
       prog, diagnostics, err = driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
         ForceNoEmit:            true,
-        SemanticConfigPath:     os.Getenv(driver.SemanticConfigPathEnv),
+        SemanticConfigPath:     owner,
         SingleThreaded:         opts.singleThreaded,
         Checkers:               opts.checkers,
         TsgoArgs:               opts.tsgoArgs,
@@ -386,20 +397,16 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
     run.telemetry.ParsedFiles = prog.ParsedFiles()
     next.session = driver.NewSessionFromProgram(opts.cwd, overlay, prog)
   }
-  // The invocation ends with this answer and its coordinator removes the
-  // document. A publication failure is not part of the answer, as a one-shot
-  // run discards the same failure from Close.
-  _ = prog.PublishCompilationSnapshot()
-  run.telemetry.SnapshotWrites = prog.CompilationSnapshotWrites()
   next.graph = run.nextGraph
+  status = reportProgramFinalization(errOut, status, s.commit(project, prog, next))
+  run.telemetry.SnapshotWrites = prog.CompilationSnapshotWrites()
   answered := ""
-  if status == 0 && prog.CanLend() {
+  if status == 0 && s.committed[project] == prog {
     s.serial++
     next.id, next.answer = fmt.Sprintf("%s-%d", s.name(), s.serial), run.next
     next.moved, next.drifted = nil, false
     answered = next.id
   }
-  s.commit(project, prog, next)
   return status, answered, &run.telemetry
 }
 
@@ -433,22 +440,20 @@ func setSnapshotPublish(publish *bool) func() {
   }
 }
 
-// commit makes prog the Program the project's next request borrows from, or
-// closes it when no load would. A generation that loaded no Program keeps the
-// last one, whose files are still lent only where their text is unchanged. A
-// kept Program's content mappers stop before the answer, as a one-shot run's
-// Close stops them before it exits: the next load opens its own.
-func (s *transformServeState) commit(project string, prog *driver.Program, next *transformGeneration) {
+// commit retains only a lendable Program. Even then the invocation's snapshot
+// and mappers must finish as they do in Close. The caller assigns an answer
+// only after both succeed, leaving the last delivered answer on failure.
+func (s *transformServeState) commit(project string, prog *driver.Program, next *transformGeneration) error {
   if old := s.committed[project]; old != nil && old != prog {
     _ = old.Close()
   }
   delete(s.committed, project)
   delete(s.sessions, project)
   if !prog.CanLend() {
-    _ = prog.Close()
-    return
+    return prog.Close()
   }
-  _ = prog.ReleaseContentMappers()
+  snapshotErr := prog.PublishCompilationSnapshot()
+  mapperErr := prog.ReleaseContentMappers()
   if s.committed == nil {
     s.committed = make(map[string]*driver.Program)
   }
@@ -456,6 +461,7 @@ func (s *transformServeState) commit(project string, prog *driver.Program, next 
     s.sessions = make(map[string]*transformGeneration)
   }
   s.committed[project], s.sessions[project] = prog, next
+  return errors.Join(mapperErr, snapshotErr)
 }
 
 // release closes the project's committed Program.

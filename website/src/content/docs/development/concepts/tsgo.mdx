@@ -434,7 +434,7 @@ Reference: [`tests/projects/go-source-plugin-properties/go-plugin/main.go`](http
 
 The Checker answers semantic questions.
 
-**The shim's `Checker` is a Go type alias for tsgo's internal `*Checker`** (see `packages/ttsc/shim/checker/shim.go`, which declares `type Checker = innerchecker.Checker`). Every exported method on the inner checker is callable directly on `ctx.Checker` or `prog.Checker`: `GetTypeAtLocation(node)`, `GetPropertyOfType(t, name)`, `GetSignaturesOfType(t, kind)`, `GetReturnTypeOfSignature(sig)`, `GetAwaitedType(t)`, and so on. The `Checker_*` wrappers below exist to reach *un*exported tsgo helpers via `go:linkname`; reach for them only when the direct method form is missing. The repo's most type-aware rule, [`packages/lint/linthost/rules_promise.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/rules_promise.go), uses zero `Checker_*` wrappers and is the canonical model.
+The public `checker.Checker` aliases the compiler's `Checker` type. Call its exported methods directly on `ctx.Checker` or `prog.Checker`. Use a `Checker_*` wrapper only for a helper that lacks an exported method. See [the promise rules](https://github.com/samchon/ttsc/blob/master/packages/lint/linthost/rules_promise.go) for direct calls.
 
 The AST-to-Checker flow usually looks like this:
 
@@ -442,6 +442,16 @@ The AST-to-Checker flow usually looks like this:
 2. Get a symbol from the node or resolve a name through the Checker.
 3. Get a `*checker.Type` from the symbol or node.
 4. Query properties, type arguments, flags, or index info.
+
+### Keeping symbol bindings when building names
+
+Use `shimast.GetClassExtendsHeritageElement` to find a class's base. It returns `nil` when the class has no base. Use `shimast.GetImplementsHeritageClauseElements` for the implemented types.
+
+Pass each element to `shimast.GetHeritageClauseElementName`. It extracts the expression from a class's `extends` clause or the type name from an `implements` clause. Pass that node to `checker.GetSymbolAtLocation` to resolve its symbol.
+
+To look up the symbol behind a synthesized identifier, pass a writable `map[*shimast.IdentifierNode]*shimast.Symbol` to `shimchecker.NewNodeBuilderEx`. After calling `SymbolToEntityName`, use the identifier node as the key. For a qualified name, look up its individual identifiers. Two builders can produce different nodes with the same text. Use `shimchecker.NewNodeBuilder` when you do not need access to the map.
+
+Keep the checker locked and the emit context alive while using the builder. The [builder unit](https://github.com/samchon/ttsc/blob/master/packages/lint/linthost/new_node_builder_keeps_its_emit_context_test.go) shows how to keep bindings separate.
 
 ### Common Checker patterns
 
@@ -578,6 +588,10 @@ Source: [`packages/lint/linthost/rules_promise.go::classifyPromiseAwaitability`]
 Mixed union classifications, unconstrained type parameters, `any`, and `unknown` remain uncertain, while uniform union classifications retain their certainty.
 
 Promise aggregators reuse this classifier with different union quantifiers, while async iteration and disposal resolve callable well-known-symbol properties through the same Checker.
+
+### Resolving decorator metadata
+
+Use `shimprinter.EmitResolver.GetTypeReferenceSerializationKind` to classify a type reference for decorator metadata. Pass the reference name and its serialization scope. Compare the result with the `shimprinter.TypeReferenceSerializationKind` constants. Treat `TypeReferenceSerializationKindUnknown` as unresolved and use a runtime fallback.
 
 ## Mutating the AST
 

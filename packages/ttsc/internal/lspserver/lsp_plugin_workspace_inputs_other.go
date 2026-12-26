@@ -24,7 +24,7 @@ func (input pluginWorkspaceFile) stat() (os.FileInfo, error) {
 }
 
 // Compare portable metadata and the file identity observed by this host.
-func (input pluginWorkspaceFile) current() bool {
+func (input pluginWorkspaceFile) metadataCurrent() bool {
   info, err := input.stat()
   if err != nil || (input.Kind == "directory" && !info.IsDir()) {
     return input.Mode == nil

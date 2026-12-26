@@ -16,9 +16,9 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
 /**
  * Compares the published ttsc with the checkout across the product.
  *
- * Both run in turns on one machine, in the order A B B A, so that a drift of
- * the machine meets both alike. Reading the memory takes processor time, so a
- * time and a memory never come from the same run.
+ * A paired run alternates versions on one machine. The two CI jobs each run one
+ * version. Reading memory takes processor time, so timing and memory samples
+ * always come from separate runs.
  */
 export class TtscBenchmarkPerformanceRelease {
   /** Measured turns of each variant, unless `TTSC_BENCH_RUNS` says otherwise. */
@@ -46,28 +46,45 @@ export class TtscBenchmarkPerformanceRelease {
    */
   private static readonly MEMORY_TURNS: number = 3;
 
-  private readonly installation: TtscBenchmarkPerformanceReleaseInstallation =
-    new TtscBenchmarkPerformanceReleaseInstallation();
+  private readonly installation: TtscBenchmarkPerformanceReleaseInstallation;
   private readonly report: TtscBenchmarkPerformanceReleaseReport =
     new TtscBenchmarkPerformanceReleaseReport();
+  /** Peak process splits in watch measurement order, initially empty. */
+  private readonly editPeaks: ITtscBenchmarkPerformanceRelease.IEditPeak[] = [];
 
   private constructor(
     private readonly lane: ITtscBenchmarkPerformanceRelease.Lane,
     private readonly turns: number,
-  ) {}
+    private readonly variant?: ITtscBenchmarkPerformanceRelease.Variant,
+  ) {
+    this.installation = new TtscBenchmarkPerformanceReleaseInstallation(
+      variant,
+    );
+  }
 
-  /** Runs the lane that the only argument names. */
+  /** Run both versions, a single matrix entry, or join completed samples. */
   public static async main(arguments_: readonly string[]): Promise<void> {
-    const lane: string | undefined =
-      TtscBenchmarkPerformanceOption.parse(arguments_).positional[0];
+    const { positional } = TtscBenchmarkPerformanceOption.parse(arguments_);
+    const [lane, variant] = positional;
+    if (lane === "compare")
+      return TtscBenchmarkPerformanceReleaseReport.compare();
     if (lane === undefined || !this.isLane(lane))
       throw new Error(`name one lane: ${Object.keys(this.TURNS).join(", ")}`);
+    if (variant !== undefined) {
+      if (
+        (variant !== "release" && variant !== "candidate") ||
+        (lane !== "watch" && lane !== "launch") ||
+        !process.env.TTSC_BENCH_RELEASE
+      )
+        throw new Error("Expected launch/watch, release/candidate and a pin");
+    }
     const comparison = new TtscBenchmarkPerformanceRelease(
       lane,
       TtscBenchmarkPerformanceOption.number(
         "TTSC_BENCH_RUNS",
         this.TURNS[lane],
       ),
+      variant,
     );
     await comparison.execute();
   }
@@ -82,8 +99,20 @@ export class TtscBenchmarkPerformanceRelease {
     try {
       if (this.lane === "automovie") this.installation.installAutomovie();
       else this.installation.install();
+      const release =
+        this.variant === "candidate"
+          ? process.env.TTSC_BENCH_RELEASE!
+          : this.installation.version("release");
+      if (
+        this.variant === "release" &&
+        release !== process.env.TTSC_BENCH_RELEASE
+      )
+        throw new Error(`Unexpected installed ttsc version ${release}`);
       await this.measure();
+      const model = os.cpus()[0]?.model.trim() || "unknown";
       this.report.write({
+        variant: this.variant,
+        ...(this.editPeaks.length ? { editPeaks: this.editPeaks } : {}),
         candidate: spawnSync("git", ["rev-parse", "HEAD"], {
           cwd: TtscBenchmarkConstant.REPOSITORY_ROOT,
           encoding: "utf8",
@@ -91,7 +120,10 @@ export class TtscBenchmarkPerformanceRelease {
         lane: this.lane,
         platform: `${process.platform}-${process.arch}`,
         processors: os.availableParallelism(),
-        release: this.installation.version("release"),
+        cpuModels: Object.fromEntries(
+          this.installation.variants.map((variant) => [variant, model]),
+        ),
+        release,
       });
     } finally {
       this.installation.dispose();
@@ -147,51 +179,60 @@ export class TtscBenchmarkPerformanceRelease {
       const first: number = observed ? 0 : -1;
       const count: number = observed ? memoryTurns : this.turns;
       for (let turn: number = first; turn < count; ++turn) {
-        const variants =
-          turn % 2 === 0
-            ? TtscBenchmarkPerformanceReleaseInstallation.VARIANTS
-            : [
-                ...TtscBenchmarkPerformanceReleaseInstallation.VARIANTS,
-              ].reverse();
-        for (const variant of variants) {
+        const variants = this.installation.variants;
+        const order = turn % 2 === 0 ? variants : [...variants].reverse();
+        for (const variant of order) {
           const said: string[] = [];
+          const details: string[] = [];
           await task(
             variant,
-            (name, unit, value) => {
+            (name, unit, value, writeSpan, detail) => {
               if ((unit === "MiB") !== observed) return;
               if (value === undefined) {
                 said.push(`${name} not read`);
                 return;
               }
               said.push(`${name} ${value.toFixed(1)} ${unit}`);
-              if (turn >= 0) this.report.record(name, unit, variant, value);
+              if (typeof detail === "string") {
+                // Synchronous bursts delay stdout delivery until the final
+                // write. These are arrival times, even for earlier builds.
+                const span =
+                  writeSpan === undefined
+                    ? ""
+                    : ` (writes through ${writeSpan.toFixed(1)} ms)`;
+                details.push(`markers: ${name} ${detail}${span}`);
+              } else if (detail)
+                details.push(`memory: ${name} ${JSON.stringify(detail)}`);
+              if (turn >= 0)
+                this.report.record(name, unit, variant, value, writeSpan);
             },
             observed,
           );
           process.stdout.write(`${turn} ${variant}: ${said.join(", ")}\n`);
+          for (const detail of details)
+            process.stdout.write(`${turn} ${variant} ${detail}\n`);
         }
       }
     }
   }
 
   /** Records one finished command by its time and its peak. */
-  private finish(
+  private static finish(
     record: TtscBenchmarkPerformanceRelease.Recorder,
     name: string,
     run: ITtscBenchmarkPerformanceRelease.IRun,
   ): void {
     record(name, "ms", run.wall);
-    record(`${name}, peak`, "MiB", run.peak);
+    record(`${name}, peak`, "MiB", run.peak, undefined, run.breakdown);
   }
 
   /** Runs `task` while a source of the project holds an edit. */
-  private async edited<T>(
-    variant: ITtscBenchmarkPerformanceRelease.Variant,
-    kind: ITtscBenchmarkPerformanceRelease.Kind,
+  private static async edited<T>(
+    project: string,
     task: () => Promise<T>,
   ): Promise<T> {
     const file: string = path.join(
-      this.installation.project(variant, kind),
+      project,
       TtscBenchmarkPerformanceReleaseInstallation.EDITED,
     );
     const original: string = fs.readFileSync(file, "utf8");
@@ -206,43 +247,82 @@ export class TtscBenchmarkPerformanceRelease {
     }
   }
 
-  private async launch(
-    kind: ITtscBenchmarkPerformanceRelease.Kind,
+  private async launch(kind: "plain" | "strip"): Promise<void> {
+    await this.alternate((variant, record, observed) =>
+      TtscBenchmarkPerformanceRelease.launchTurn(
+        this.installation,
+        variant,
+        kind,
+        record,
+        observed,
+      ),
+    );
+  }
+
+  /** Run each command cold, unchanged and with one edit in one installation. */
+  public static async launchTurn(
+    installation: Pick<
+      TtscBenchmarkPerformanceReleaseInstallation,
+      "empty" | "file" | "project" | "run"
+    >,
+    variant: ITtscBenchmarkPerformanceRelease.Variant,
+    kind: "plain" | "strip",
+    record: TtscBenchmarkPerformanceRelease.Recorder,
+    observed: boolean,
   ): Promise<void> {
-    await this.alternate(async (variant, record, observed) => {
-      const ttsc: string = this.installation.file(
-        variant,
-        "ttsc",
-        "lib/launcher/ttsc.js",
-      );
-      const ttsx: string = this.installation.file(
-        variant,
-        "ttsc",
-        "lib/launcher/ttsx.js",
-      );
-      for (const [name, arguments_] of [
-        ["ttsc --noEmit", [ttsc, "--noEmit", "-p", "tsconfig.json"]],
-        ["ttsc", [ttsc, "-p", "tsconfig.json"]],
-        ["ttsx", [ttsx, "src/entry.ts"]],
-      ] as const) {
-        const run = async (state: string): Promise<void> =>
-          this.finish(
-            record,
-            `${name}, ${kind}, ${state}`,
-            await this.installation.run(variant, kind, arguments_, observed),
-          );
-        this.installation.empty(variant);
-        await run("empty cache");
-        await run("nothing changed");
-        await this.edited(variant, kind, () => run("one file edited"));
-      }
-    });
+    const ttsc = installation.file(variant, "ttsc", "lib/launcher/ttsc.js");
+    const ttsx = installation.file(variant, "ttsc", "lib/launcher/ttsx.js");
+    const project = installation.project(variant, kind);
+    const source = TtscBenchmarkPerformanceReleaseInstallation.EDITED;
+    const output = path.join(
+      project,
+      "lib",
+      path.posix.relative("src", source).replace(/\.ts$/, ".js"),
+    );
+    const edit = "one file edited";
+    for (const [name, arguments_] of [
+      ["ttsc --noEmit", [ttsc, "--noEmit", "-p", "tsconfig.json"]],
+      ["ttsc", [ttsc, "-p", "tsconfig.json"]],
+      ["ttsx", [ttsx, "src/entry.ts"]],
+    ] as const) {
+      const run = async (state: string): Promise<void> => {
+        const label = `${name}, ${kind}, ${state}`;
+        const result = await installation.run(
+          variant,
+          kind,
+          arguments_,
+          observed,
+        );
+        // The timer and sampler have stopped. Reject a cached earlier emit
+        // before its time or memory can enter the comparison (#3244).
+        if (name === "ttsc") {
+          const text = fs.readFileSync(output, "utf8");
+          const edited = state === edit;
+          if (
+            !/\bfunction\s+serializeCompilerError\s*\(/.test(text) ||
+            text.includes("probe-1-end") !== edited ||
+            text.includes("strip-me-1") !== (edited && kind === "plain")
+          )
+            throw new Error(`Unexpected emit for ${variant} ${label}`);
+        } else if (name === "ttsx") {
+          // The entry does not import the edited source.
+          const lines = result.stdout.match(/^RESULT[^\r\n]*/gm);
+          if (lines?.length !== 1 || lines[0] !== "RESULT {}")
+            throw new Error(`Unexpected runtime result (${variant} ${label})`);
+        }
+        this.finish(record, label, result);
+      };
+      installation.empty(variant);
+      await run("empty cache");
+      await run("nothing changed");
+      await this.edited(project, () => run(edit));
+    }
   }
 
   private async lint(): Promise<void> {
     await this.alternate(async (variant, record, observed) => {
       const run = async (command: string, state: string): Promise<void> =>
-        this.finish(
+        TtscBenchmarkPerformanceRelease.finish(
           record,
           `ttsc ${command}, ${state}`,
           await this.installation.run(
@@ -260,7 +340,10 @@ export class TtscBenchmarkPerformanceRelease {
       this.installation.empty(variant);
       await run("check", "empty cache");
       await run("check", "nothing changed");
-      await this.edited(variant, "lint", () => run("check", "one file edited"));
+      await TtscBenchmarkPerformanceRelease.edited(
+        this.installation.project(variant, "lint"),
+        () => run("check", "one file edited"),
+      );
       this.installation.empty(variant);
       await run("format", "files to rewrite");
       await run("format", "already formatted");
@@ -274,15 +357,18 @@ export class TtscBenchmarkPerformanceRelease {
     await this.alternate(async (variant, record, observed) => {
       this.installation.empty(variant);
       const memory: TtscBenchmarkPerformanceReleaseMemory | undefined = observed
-        ? await TtscBenchmarkPerformanceReleaseMemory.ready()
+        ? await TtscBenchmarkPerformanceReleaseMemory.watch()
         : undefined;
-      const session = new TtscBenchmarkPerformanceReleaseWatch(
-        this.installation,
-        variant,
-        kind,
-      );
-      memory?.follow(session.pid);
+      let opened: TtscBenchmarkPerformanceReleaseWatch | undefined;
+      let completed = false;
       try {
+        const session = new TtscBenchmarkPerformanceReleaseWatch(
+          this.installation,
+          variant,
+          kind,
+        );
+        opened = session;
+        memory?.follow(session.pid);
         const name: string = `watch, ${kind}`;
         // AutoMovie has findings of its own at the measured commit.
         const first: number = await session.first(kind !== "automovie");
@@ -291,17 +377,29 @@ export class TtscBenchmarkPerformanceRelease {
           index: number,
         ): TtscBenchmarkPerformanceRelease.IEdit[] =>
           TtscBenchmarkPerformanceRelease.round(kind, index);
+        const edits = async (pause: number): Promise<void> => {
+          const phase = (label: string) => {
+            if (memory) memory.phase = label;
+          };
+          const timing = (
+            label: string,
+            ms: number,
+            writeSpan?: number,
+            builds?: string,
+          ) => record(`${name}, ${label}`, "ms", ms, writeSpan, builds);
+          for (let index = 0; index < 6; ++index) {
+            for (const edit of round(index)) {
+              phase(edit.name);
+              timing(edit.name, await session.edit(edit.change));
+              await session.settle(pause);
+            }
+            if (index === 0 && kind !== "automovie")
+              await session.stress(timing, phase);
+          }
+        };
         if (memory === undefined) {
           record(`${name}, launch to first report`, "ms", first);
-          for (let index: number = 0; index < 6; ++index)
-            for (const edit of round(index)) {
-              record(
-                `${name}, ${edit.name}`,
-                "ms",
-                await session.edit(edit.change),
-              );
-              await session.settle(150);
-            }
+          await edits(150);
           // Longer than a resident process waits before it gives memory back.
           await session.settle(3_000);
           record(
@@ -310,25 +408,48 @@ export class TtscBenchmarkPerformanceRelease {
             await session.edit(round(6)[0]!.change),
           );
           await session.settle(0);
+          completed = true;
           return;
         }
         record(`${name}, peak of the first build`, "MiB", memory.peak);
         await session.settle(4_500);
-        record(`${name}, 5 s after the first build`, "MiB", await memory.now());
+        record(
+          `${name}, 5 s after the first build`,
+          "MiB",
+          (await memory.idle())?.total,
+        );
         memory.reset();
-        for (let index: number = 0; index < 6; ++index)
-          for (const edit of round(index)) {
-            await session.edit(edit.change);
-            await session.settle(500);
-          }
+        await edits(500);
         record(`${name}, peak of the edits`, "MiB", memory.peak);
+        const peak = memory.breakdown;
+        if (peak) this.editPeaks.push({ kind, variant, ...peak });
+        const idle = async (when: string) => {
+          const table = await memory.idle();
+          record(
+            `${name}, ${when} after the edits`,
+            "MiB",
+            table?.total,
+            undefined,
+            table,
+          );
+        };
         await session.settle(4_500);
-        record(`${name}, 5 s after the edits`, "MiB", await memory.now());
+        await idle("5 s");
         await sleep(55_000);
-        record(`${name}, a minute after the edits`, "MiB", await memory.now());
+        await idle("a minute");
+        completed = true;
       } finally {
-        await memory?.stop();
-        await session.close();
+        try {
+          await memory?.stop();
+        } catch (error) {
+          // Preserve the first error from measurement or cleanup (#3406).
+          if (completed) {
+            completed = false;
+            throw error;
+          }
+        } finally {
+          await opened?.close(completed);
+        }
       }
     });
   }
@@ -465,7 +586,7 @@ export class TtscBenchmarkPerformanceRelease {
   private async plugin(kind: "strip" | "lint"): Promise<void> {
     await this.alternate(async (variant, record, observed) => {
       this.installation.empty(variant, true);
-      this.finish(
+      TtscBenchmarkPerformanceRelease.finish(
         record,
         `ttsc prepare, @ttsc/${kind}, nothing built`,
         await this.installation.run(
@@ -488,12 +609,15 @@ export class TtscBenchmarkPerformanceRelease {
 export namespace TtscBenchmarkPerformanceRelease {
   /**
    * Takes one sample. It ignores a unit that the present turn does not measure,
-   * and a value that could not be read counts as no sample.
+   * and a value that could not be read counts as no sample. Marker offsets in
+   * ms and process splits in MiB go to the turn log only.
    */
   export type Recorder = (
     name: string,
     unit: ITtscBenchmarkPerformanceRelease.Unit,
     value: number | undefined,
+    writeSpan?: number,
+    detail?: string | ITtscBenchmarkPerformanceRelease.IReading,
   ) => void;
 
   /** One edit of a watch session. */

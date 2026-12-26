@@ -1349,20 +1349,23 @@ func ApplySourcePreamble(text string, preamble string) string {
 // present; consumers that need project-owned files must apply their own root
 // predicate.
 // First use outside a linked analysis callback can dispatch linked program
-// hooks. This accessor returns the resident AST references and ignores any
-// hook error. A nil or unloaded Program yields an empty slice.
+// hooks. The caller owns the list and borrows its resident AST references.
+// A hook error is ignored. A nil or unloaded Program yields an empty slice.
 //
 // @evidence contracts/common.md#principled-implementation Resident dependency sources remain distinct from project-owned files.
 // @evidence contracts/common.md#clear-and-simple-design One hook owner runs before one declaration-file filter.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler files replace guessed directory exclusions or fabricated entries.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains declaration filtering and caller ownership following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This accessor filters resident AST flags without interpreting native paths or platform capabilities; any effects of initial plugin dispatch belong to the hooks rather than to an encoded filesystem policy in this filter.
-// @evidence contracts/performance.md#efficient-algorithms After any initial delegated hook work, one resident-file pass filters declarations into a new reference slice, with storage proportional to returned files. AST nodes are not traversed or cloned, and hook callback work remains part of first-use cost rather than constant enumeration overhead.
-// @evidence contracts/performance.md#reuse-equivalent-work The Program's serial hook latch prevents repeated dispatch; resident filtering and reference-slice allocation repeat on each call rather than sharing a cached list or claiming equivalence across generations.
+// @evidence contracts/performance.md#efficient-algorithms After initial hook work, one pass copies the projected list or filters declarations from the resident files. Only the returned references need storage.
+// @evidence contracts/performance.md#reuse-equivalent-work Serial calls share the hook result and projected trees. Each caller receives independent list storage.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The new slice transfers to its caller and retains borrowed mutable AST references while reachable. It owns no historical result cache or native handle; discarding the Program reference does not release trees still held by the caller, and this accessor supplies no file/AST-byte cap or explicit disposal operation.
 func (p *Program) SourceFiles() []*ast.SourceFile {
   // Discarded on purpose; see SourceFile. `Diagnostics` carries the failure.
   _ = p.ApplyLinkedPlugins()
+  if p != nil && p.projectedSources != nil {
+    return slices.Clone(p.projectedSources)
+  }
   return p.sourceFilesRaw()
 }
 
@@ -1373,16 +1376,32 @@ func (p *Program) sourceFilesRaw() []*ast.SourceFile {
     return p.projectedSources
   }
   out := make([]*ast.SourceFile, 0)
-  if p == nil || p.TSProgram == nil {
-    return out
-  }
-  for _, f := range p.TSProgram.SourceFiles() {
-    if f.IsDeclarationFile {
-      continue
-    }
-    out = append(out, f)
+  for file := range p.eachSourceFile {
+    out = append(out, file)
   }
   return out
+}
+
+// eachSourceFile borrows the current trees without dispatching plugins.
+// Before a hook runs, import and declaration preparation need the same order
+// as SourceFiles but have no use for a private list (#3285).
+func (p *Program) eachSourceFile(yield func(*ast.SourceFile) bool) {
+  if p == nil {
+    return
+  }
+  files := p.projectedSources
+  projected := files != nil
+  if !projected {
+    if p.TSProgram == nil {
+      return
+    }
+    files = p.TSProgram.SourceFiles()
+  }
+  for _, file := range files {
+    if (projected || !file.IsDeclarationFile) && !yield(file) {
+      return
+    }
+  }
 }
 
 // ApplyLinkedPlugins attempts registered linked ProgramPlugin hooks in order,
@@ -1405,7 +1424,7 @@ func (p *Program) sourceFilesRaw() []*ast.SourceFile {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Failure is neither retried through compensating mutations nor converted to later success.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains latching and lookup/emit consequences following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls perform no entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work. A ProgramPlugin adds resolveImports, which states its cost.
+// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls skip entry traversal. Dispatch scans entries until failure and creates per-hook contexts. Before a ProgramPlugin, resolveImports and declaration preparation borrow the source list. The latter scans import specifiers and retains only files with re-exports for the second pass. Hook work is unbounded.
 // @evidence contracts/performance.md#reuse-equivalent-work Setting the bit before dispatch prevents reentrant or later repeated mutation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Applied/error state remains on the caller-owned Program; per-hook input scopes/declarations created by dispatch join that generation's ledger and can grow with reported inputs. Separately retained returned errors or plugin-held context callbacks can outlive the Program reference. This scheduler imposes no report-byte/population cap or automatic caller-lifetime reclamation policy.
 func (p *Program) ApplyLinkedPlugins() error {
@@ -1729,26 +1748,44 @@ func (p *Program) CheckedFiles() int {
 // reportedChanges accumulates what a host reported since the last linked check.
 type reportedChanges struct {
   paths    []string
+  seen     map[string]struct{}
   reported bool
   partial  bool
 }
 
 // ReportChanges tells the next linked check which paths changed on disk since
 // the previous request. complete certifies that changed names all of them. The
-// reports of several requests add up until a linked check runs.
+// reports of several requests add up until a linked check runs. Preserve
+// first-report order and every distinct spelling. An equal save can keep
+// returning cached diagnostics without consuming this report (#3209).
 //
 // @evidence contracts/common.md#principled-implementation Only the host that watches the filesystem knows the change set, and one partial report makes the sum partial.
-// @evidence contracts/common.md#clear-and-simple-design One append beside the Session's own source updates, which it does not replace.
+// @evidence contracts/common.md#clear-and-simple-design The slice records order. A second distinct name starts the lookup index.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is inferred from the changed source files.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the period, the certification and how reports add up.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Paths are passed on as the caller spelled them.
-// @evidenceExclude contracts/performance.md#efficient-algorithms One append.
-// @evidence contracts/performance.md#reuse-equivalent-work The report lets a linked check keep answers about files outside the Program.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The next whole-Program diagnostic query releases the paths.
+// @evidence contracts/performance.md#efficient-algorithms One pass over reported names uses equality for one pending path and indexed membership for several.
+// @evidence contracts/performance.md#reuse-equivalent-work A linked check needs to inspect each spelling only once even if multiple requests reported it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Storage follows distinct spellings. Running the linked checks releases the list and its index together.
 func (p *Program) ReportChanges(changed []string, complete bool) {
-  p.reportedChanges.paths = append(p.reportedChanges.paths, changed...)
-  p.reportedChanges.reported = true
-  p.reportedChanges.partial = p.reportedChanges.partial || !complete
+  pending := &p.reportedChanges
+  pending.reported = true
+  pending.partial = pending.partial || !complete
+  for _, path := range changed {
+    if len(pending.paths) == 1 {
+      if pending.paths[0] == path {
+        continue
+      }
+      pending.seen = map[string]struct{}{pending.paths[0]: {}}
+    }
+    if pending.seen != nil {
+      if _, duplicate := pending.seen[path]; duplicate {
+        continue
+      }
+      pending.seen[path] = struct{}{}
+    }
+    pending.paths = append(pending.paths, path)
+  }
 }
 
 // ReportedChanges returns the paths reported since the previous linked check,

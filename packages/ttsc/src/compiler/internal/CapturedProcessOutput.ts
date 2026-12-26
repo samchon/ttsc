@@ -5,10 +5,10 @@
  * Produced by {@link captureProcessOutput}. Pass `stdoutFd` and `stderrFd` as
  * the child's stdio, read the streams back after it exits, and always call
  * `dispose` to attempt descriptor closure and private-directory removal.
- * Cleanup errors are suppressed, so calling it does not certify native
- * release.
+ * Removal skips a replacement directory. Cleanup errors are suppressed, so
+ * calling it does not certify native release.
  *
- * @evidence contracts/common.md#principled-implementation Separate descriptors and paths represent inherited child writes and retry-by-name reads, while read and dispose expose the two permitted lifecycle operations.
+ * @evidence contracts/common.md#principled-implementation Descriptors receive child writes and serve reads. The broker can reopen the supplied paths for a retry while they still name the same files.
  * @evidence contracts/common.md#clear-and-simple-design The interface groups both streams under one disposal operation, while exposed native descriptors remain the caller responsibility; encoding is chosen at read time.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Stream names and encoding choices are declared capture semantics, not consumer-specific substitutions or mutations of a child-process API.
  * @evidence contracts/common.md#meaningful-documentation The type documents producer, handoff and mandatory disposal; each member has a separated native explanation following the documentation skill.
@@ -34,14 +34,15 @@ export interface CapturedProcessOutput {
   dispose(): void;
 
   /**
-   * Read one stream after the child exits, decoded unless `"buffer"` is asked
-   * for. Undefined encoding means UTF-8. Filesystem read errors propagate.
+   * Read one stream from the beginning after the child exits, before disposal.
+   * Undefined encoding means UTF-8. Use `"buffer"` for bytes. A read after
+   * disposal, a truncated stream or a filesystem error throws.
    *
    * @evidence contracts/common.md#principled-implementation The literal stream choice selects its owned file; buffer returns raw bytes, while a requested BufferEncoding determines decoding.
    * @evidence contracts/common.md#clear-and-simple-design Read is separate from disposal so callers can obtain both streams before ending their shared ownership.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Read errors remain errors rather than being replaced by expected or empty output.
    * @evidence contracts/common.md#meaningful-documentation Timing, default encoding and I/O failure are documented in a separate native paragraph following the documentation skill.
-   * @evidence contracts/portability.md#os-neutral-implementation The stream is read from a native file path with Node's byte and encoding APIs, independent of platform newline conventions.
+   * @evidence contracts/portability.md#os-neutral-implementation Node positional reads use the original native descriptor and preserve the child's newline bytes.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources read declares a signature only; the implementation owns acquisition and release of resources.
    * @evidenceExclude contracts/performance.md#efficient-algorithms read declares a signature only; the implementation owns the processing strategy.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work read declares a signature only; the implementation owns any shared work.

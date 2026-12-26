@@ -14,9 +14,9 @@ import { ProcessIdentity } from "./ProcessIdentity";
  * `holder-<generation>` beside its generation while it holds the lock:
  *
  * - Windows and macOS let a process open a file so that no other can, and free it
- *   when the process ends, however it ends. A pid that is in use while the file
- *   is free belongs to another process. On Linux the owner record's start time
- *   shows the same.
+ *   when the process ends, however it ends. The holder can also close the file
+ *   after its work ends if retirement fails. On Linux the owner record's start
+ *   time detects pid reuse but cannot prove task completion.
  * - A waiter on another process table, such as another container on the same
  *   volume, watches the file's modification time. The holder's event loop
  *   renews it. Work that blocks the loop for long renews it from a thread of
@@ -158,6 +158,31 @@ export namespace LockHolder {
   }
 
   /**
+   * Stop this process's renewals after the protected work ends. Leave the file
+   * in place when the holder could not confirm retirement (#3387).
+   *
+   * @evidence contracts/common.md#principled-implementation A finished task no longer needs renewal. A waiter can still observe the closed file or its age.
+   * @evidence contracts/common.md#clear-and-simple-design Stopping local work is separate from removing a sign after retirement.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only this process's recorded generation can have its renewal stopped here.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the completion precondition and what stays on disk.
+   * @evidence contracts/portability.md#os-neutral-implementation Node closes the original descriptor without following a possibly replaced path.
+   * @evidence contracts/performance.md#efficient-algorithms One map lookup, deletion, stop request and close suffice.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Stopping a renewal is an effect.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The timer stops or the worker receives its stop request. The descriptor close is best effort.
+   */
+  export function stop(generation: string): void {
+    const own = held.get(generation);
+    if (own === undefined) return;
+    held.delete(generation);
+    own.stop();
+    try {
+      fs.closeSync(own.descriptor);
+    } catch {
+      // Closed already.
+    }
+  }
+
+  /**
    * End the signs of a generation that is no longer held: by its holder, or by
    * the process that took the lock from it.
    *
@@ -171,15 +196,8 @@ export namespace LockHolder {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Frees the descriptor, the thread, the file and the waiter's own memory of the lock.
    */
   export function drop(lockDir: string, generation: string): void {
-    const own = held.get(generation);
-    held.delete(generation);
+    stop(generation);
     watched.delete(lockDir);
-    own?.stop();
-    try {
-      if (own !== undefined) fs.closeSync(own.descriptor);
-    } catch {
-      // Closed already.
-    }
     try {
       fs.rmSync(holderFile(lockDir, generation), { force: true });
     } catch {

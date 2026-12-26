@@ -7,13 +7,13 @@ import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostI
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
+import { environmentInputMismatch } from "../input/environmentInputMismatch";
 import { listCompilerEntries } from "../input/listCompilerEntries";
 import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFilesystem";
 import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
 import { packageManifestProjectionHolds } from "../input/packageManifestProjection";
 import { isOutsideRelativePath } from "../isOutsideRelativePath";
 import { readProjectConfig } from "../project/readProjectConfig";
-import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import { CompilerRootNames } from "./CompilerRootNames";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
@@ -55,7 +55,7 @@ export namespace RuntimeInputProof {
    * @evidence contracts/common.md#clear-and-simple-design One admission pass delegates individual compiler observations and native codecs.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing witness fields never become an empty successful observation, a changed environment value is a changed input, and only the caller-owned private output subtree is excluded.
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies result admission and the caller's separate completeness obligations.
-   * @evidence contracts/portability.md#os-neutral-implementation Native path resolution anchors producer-relative graph keys, current physical paths come from native realpath, and SidecarEnvironment.read applies Windows' case-insensitive variable names.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path resolution anchors producer-relative graph keys, current physical paths come from native realpath, and environmentInputMismatch applies Windows' case-insensitive variable names.
    * @evidence contracts/performance.md#efficient-algorithms Input and predicate populations drive replay; each read hashes its actual bytes and directories sort immediate entry records.
    * @evidence contracts/performance.md#reuse-equivalent-work Generation witnesses, rather than an identity-key match, decide whether a completed build remains reusable; a host input the caller's proof observed just before is compared with that one observation instead of a second one.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Temporary path and predicate records are invocation-owned without retained handles or history.
@@ -64,7 +64,7 @@ export namespace RuntimeInputProof {
     result: TtscBuildResult,
     projectRoot: string,
     emitDir: string,
-    environment: NodeJS.ProcessEnv,
+    environment: NodeJS.ProcessEnv | ((name: string) => string | undefined),
     compilerReplayed = false,
     observed?: ReadonlyMap<string, readonly [string | null, string | null]>,
   ): boolean {
@@ -73,11 +73,11 @@ export namespace RuntimeInputProof {
       Object.keys(result.graph?.inputProofFailures ?? {}).length !== 0
     )
       return false;
-    for (const [name, recorded] of Object.entries(
-      result.environmentInputs ?? {},
-    ))
-      if ((SidecarEnvironment.read(environment, name) ?? null) !== recorded)
-        return false;
+    if (
+      environmentInputMismatch(result.environmentInputs, environment) !==
+      undefined
+    )
+      return false;
     try {
       for (const file of result.hostInputs ?? []) {
         const [currentPhysical, hash] =
@@ -137,14 +137,15 @@ export namespace RuntimeInputProof {
    * Native identity and metadata bracket existing inputs; a directory is
    * bracketed by its identity alone, since the entries it holds are not
    * observed (`HostInputMetadataSignatures.identity`). An absent lexical entry
-   * needs one lstat. A link still needs its target checked separately.
+   * needs one lstat. A link still needs its target checked separately. A file
+   * with the reserved directory digest cannot supply a host proof.
    *
    * @evidence contracts/common.md#principled-implementation Raw file bytes and the existing ttsc:host-input:directory domain marker reproduce the descriptor/native host-input contract, with physical identity and the metadata that witnesses the observed fact checked before and after.
    * @evidence contracts/common.md#clear-and-simple-design One observer supplies the same declared-host codec to input capture and retained-result admission, independently of compiler text and enumeration predicates.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only ENOENT/ENOTDIR establish absence; unsupported entry kinds, read failures and changing witnesses refuse reuse instead of becoming empty content.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes directory presence from directory membership, states the producer codec and explains failure semantics.
    * @evidence contracts/portability.md#os-neutral-implementation Native following stat, realpath and byte reads retain actual host links and physical spellings without OS-name or separator guesses.
-   * @evidence contracts/performance.md#efficient-algorithms An absent lexical entry uses one lstat and no realpath. Present input metadata serves the opening bracket, with following stat for links. File observations hash their actual bytes; directory presence hashes a fixed marker.
+   * @evidence contracts/performance.md#efficient-algorithms An absent lexical entry uses one lstat and no realpath. Present input metadata serves the opening bracket, with following stat for links. File observations hash their actual bytes and directory presence uses a shared marker.
    * @evidence contracts/performance.md#reuse-equivalent-work Capture and admission share the producer's codec, but every invocation observes current witnesses and retains no path-only truth.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Read buffers and stat records are call-local; synchronous filesystem calls leave no retained handle or watcher.
    */
@@ -173,12 +174,14 @@ export namespace RuntimeInputProof {
       throw new Error("Unsupported runtime host input kind.");
     let hash: string;
     if (before.isDirectory()) {
-      hash = digest("ttsc:host-input:directory\0");
+      hash = DIRECTORY_HASH;
     } else {
       const content = RuntimeFilesystem.readObservedRegularFile(file);
       if (content === undefined)
         throw new Error("Host input changed kind during observation.");
       hash = digest(content);
+      if (hash === DIRECTORY_HASH)
+        throw new Error("Host file has the reserved directory digest.");
     }
     const after = fs.statSync(file, { bigint: true });
     if (
@@ -224,7 +227,7 @@ export namespace RuntimeInputProof {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No predicate is skipped for a recognized path or kind; only the producer's private output subtree is excluded, and native-codec predicates, which a compiler population never carries, refuse the replay.
    * @evidence contracts/common.md#meaningful-documentation Native prose states why the population is sufficient, how each kind of change surfaces, and the exclusion.
    * @evidence contracts/portability.md#os-neutral-implementation Following stat classifies as the compiler's view does; physical paths come from the session's native resolution, with a per-path native resolution before any difference is declared, so a case or short-name spelling is not mistaken for a retarget.
-   * @evidence contracts/performance.md#efficient-algorithms P predicates cost one metadata request each, one more per read file, one enumeration per observed directory listing and the bytes of only the files whose proof moved; physical resolution is shared per directory.
+   * @evidence contracts/performance.md#efficient-algorithms Each predicate needs metadata and each listing one enumeration. Changed manifests share one byte read with their projection. A stored digest that differs from the build needs one verified read for projection.
    * @evidence contracts/performance.md#reuse-equivalent-work A stored result is reused under equal answers to the questions that produced it, the same condition under which the compiler itself would rebuild it identically.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Enumeration lists and resolved directories are call-local; the session keeps its own rows and no handle is retained.
    */
@@ -251,18 +254,17 @@ export namespace RuntimeInputProof {
   }
 
   /**
-   * {@link replay} in bounded steps: it yields after every 256 predicates, so a
-   * launcher that proves a build while its program runs can stop between them
-   * when the program ends (samchon/ttsc#1859).
+   * Yield every 256 steps while grouping and checking inputs. A launcher can
+   * stop the proof when its program ends (samchon/ttsc#1859).
    *
    * @evidence contracts/common.md#principled-implementation The same predicates in the same order as replay; batching changes when they are asked, not their answers.
    * @evidence contracts/common.md#clear-and-simple-design replay drains this generator, so one body serves both.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The answer exists only when the generator completes; a stopped replay proves nothing.
    * @evidence contracts/common.md#meaningful-documentation The prose states the batch size and why it exists.
    * @evidence contracts/portability.md#os-neutral-implementation As replay.
-   * @evidence contracts/performance.md#efficient-algorithms As replay, with one yield per batch.
+   * @evidence contracts/performance.md#efficient-algorithms Enumerate names once. Only installed reads and lower priority predicates need a second visit. Classification and replay both count toward each batch.
    * @evidence contracts/performance.md#reuse-equivalent-work As replay.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The generator holds the ordered predicates until it completes or is dropped. The caller owns the content session and its directory memo.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Keep path and value references for deferred predicates without allocating an entry tuple for each input. The caller owns the content session.
    */
   export function* replaySteps(
     observations: Readonly<
@@ -280,26 +282,50 @@ export namespace RuntimeInputProof {
     // files it read, and last the candidates it found absent. The order
     // changes no answer, only how soon a moved one is found.
     const hinted = new Set(first);
-    const rank = (
-      file: string,
-      observed: ITtscCompilerTransformation.IInputObservation,
-    ): number =>
-      hinted.has(file)
-        ? 0
-        : observed.readFile?.ok !== true
-          ? 3
-          : /[\\/]node_modules[\\/]/.test(file)
-            ? 2
-            : 1;
-    const ordered: [string, ITtscCompilerTransformation.IInputObservation][][] =
-      [[], [], [], []];
-    for (const entry of Object.entries(observations))
-      ordered[rank(...entry)]!.push(entry);
+    const queue = () => ({
+      names: [] as string[],
+      values: [] as ITtscCompilerTransformation.IInputObservation[],
+    });
+    const priority = queue();
+    const all = queue();
+    const installed = queue();
+    const remaining = queue();
     let visited = 0;
     try {
-      for (const bucket of ordered)
-        for (const [file, observed] of bucket) {
+      // One repeated edit needs no enumeration. Multiple hints retain the
+      // original observation order, independently of their recency (#3142).
+      if (hinted.size === 1) {
+        const file = first[0]!;
+        if (Object.prototype.propertyIsEnumerable.call(observations, file))
+          priority.names.push(file);
+      } else if (hinted.size > 1) {
+        all.names = Object.keys(observations);
+        for (const file of all.names) {
           if (++visited % 256 === 0) yield;
+          if (hinted.has(file)) priority.names.push(file);
+        }
+      }
+      for (const group of [priority, all, installed, remaining]) {
+        if (group === all && hinted.size <= 1)
+          all.names = Object.keys(observations);
+        for (let index = 0; index < group.names.length; index++) {
+          const file = group.names[index]!;
+          if (group === all && hinted.size && hinted.has(file)) continue;
+          if (++visited % 256 === 0) yield;
+          const observed = group.values[index] ?? observations[file]!;
+          if (group === all) {
+            const later =
+              observed.readFile?.ok !== true
+                ? remaining
+                : /[\\/]node_modules[\\/]/.test(file)
+                  ? installed
+                  : undefined;
+            if (later !== undefined) {
+              later.names.push(file);
+              later.values.push(observed);
+              continue;
+            }
+          }
           if (!isOutsideRelativePath(path.relative(excluded, file))) continue;
           if (observed.nativePredicates !== undefined) return file;
           let kind: "file" | "directory" | "missing" = "missing";
@@ -309,8 +335,24 @@ export namespace RuntimeInputProof {
           // without building an error for a path that is absent, most of the
           // candidates a resolution tried (samchon/ttsc#1859).
           let row: RuntimeInputContents.Row | undefined;
+          let equivalent = false;
           if (observed.readFile?.ok === true) {
-            row = contents.observe([file])[0]!;
+            const expected = observed.readFile.hash;
+            const projection = manifests?.[file];
+            row = contents.observe(
+              [file],
+              projection === undefined
+                ? undefined
+                : {
+                    needs: (_, hash) => hash !== expected,
+                    take: (_, bytes) => {
+                      equivalent = packageManifestProjectionHolds(
+                        bytes,
+                        projection,
+                      );
+                    },
+                  },
+            )[0]!;
             if (row[1] !== null) kind = "file";
           } else {
             const stat = fs.statSync(file, { throwIfNoEntry: false });
@@ -330,8 +372,7 @@ export namespace RuntimeInputProof {
             if (observed.readFile.ok) {
               if (
                 kind !== "file" ||
-                (row![2] !== observed.readFile.hash &&
-                  !manifestHolds(file, manifests?.[file]))
+                (row![2] !== observed.readFile.hash && !equivalent)
               )
                 return file;
             } else if (kind === "file") return file;
@@ -368,6 +409,7 @@ export namespace RuntimeInputProof {
           )
             return file;
         }
+      }
       return undefined;
     } catch {
       return "";
@@ -385,22 +427,6 @@ export namespace RuntimeInputProof {
     name: "compiler-text",
     digest: compilerInputTextHash,
   };
-
-  /**
-   * Whether a manifest whose whole text changed still holds every member the
-   * compiler reads as recorded, under the line its projection names. Only a
-   * manifest recorded with a projection can, which a Program member never is;
-   * any other changed file is a moved answer.
-   */
-  function manifestHolds(
-    file: string,
-    projection: string | undefined,
-  ): boolean {
-    return (
-      projection !== undefined &&
-      packageManifestProjectionHolds(fs.readFileSync(file), projection)
-    );
-  }
 
   /** Compare a recorded directory listing with the compiler's current view. */
   function entriesHold(
@@ -509,10 +535,12 @@ export namespace RuntimeInputProof {
       const project = readProjectConfig({
         cwd: path.dirname(file),
         tsconfig: file,
+        reference: true,
       });
       return CompilerRootNames.sourceRoot(
         project.configPaths,
         (config) => project.configFiles!.get(config)!,
+        project.rootSelection,
       );
     } catch {
       return undefined;
@@ -543,6 +571,8 @@ export namespace RuntimeInputProof {
       (error.code === "ENOENT" || error.code === "ENOTDIR")
     );
   }
+
+  const DIRECTORY_HASH = digest("ttsc:host-input:directory\0");
 
   /** SHA-256 of supplied text or raw bytes. */
   function digest(bytes: string | Buffer): string {

@@ -4,7 +4,9 @@ import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectPluginConfig";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { ITtscProjectLocatorOptions } from "../../../structures/internal/ITtscProjectLocatorOptions";
+import { applyRootDeclarations } from "./applyRootDeclarations";
 import { readJsoncFile } from "./readJsoncFile";
+import { resolveCompilerOptionPath } from "./resolveCompilerOptionPath";
 import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 import { resolveProjectIdentity } from "./resolveProjectIdentity";
 import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
@@ -32,13 +34,20 @@ import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
  * `configInputsComplete` false and cannot authorize persistent reuse
  * (samchon/ttsc#2602). Completed ancestors are shared only within this read.
  * Each incoming extends edge still selects and observes its lexical candidates
- * before reuse; config bytes, canonical declaring directories and the final
- * configDir are shared within the invocation. Another read performs fresh
- * discovery and evaluation. The parsed files leave with the result
+ * before reuse. A project launch shares canonical declaring paths. A project
+ * reference uses each selected filename instead, as TypeScript-Go's
+ * GetParsedCommandLineOfConfigFilePath does (#3357). Another read performs
+ * fresh discovery and evaluation. The parsed files leave with the result
  * (`configFiles`), so its consumer reads a member such as `references` from the
  * same bytes instead of the disk again (samchon/ttsc#2456).
  *
+ * A shared config appears once in `configPaths`, at its last position in the
+ * merge. The list records dependencies. Use `rootSelection` for declarations
+ * whose resets depend on the edges between those files (#3288).
+ *
  * @param opts Config selection, invocation directory and optional project root.
+ * @param opts.reference Preserve selected filenames for a referenced config and
+ *   its relative bases, including the implicit defaults of jsconfig.json.
  * @param overlayTemplateOptions Receives the options an overlay must restate.
  * @param texts The files a caller that reads the chain more than once reads
  *   once. Every read still selects each file.
@@ -53,12 +62,12 @@ import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing candidates are real selection premises, and incomplete Node module topology is marked unproved instead of imitated by a guessed package resolver or cache bypass.
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc separates option inheritance, path anchors and observation limitations; native member comments and separated tags follow the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native resolution and realpath preserve distinct lexical and physical config identities; option separators and configDir substitution use the shared host-neutral config rule rather than POSIX concatenation.
- * @evidence contracts/performance.md#efficient-algorithms Each distinct canonical config is read, parsed and merged once; each outgoing extends edge of those configs performs native selection and realpath before completed lookup, so shared diamonds no longer expand by inheritance-path count. Record merging and ordered configPaths copies still scale with accumulated option/path volume and can be quadratic along long chains or wide arrays. Candidate observations use a Set and one final sort; native resolution and path-text processing retain their delegated costs.
- * @evidence contracts/performance.md#reuse-equivalent-work One invocation-owned Map shares completed canonical results after incoming lexical selection observations and active-stack cycle checks. Outgoing resolution always uses the canonical declaring file and all entries share the invocation's final configDir, so aliases do not change the merge context. Observed outgoing premises and incomplete module authority are retained with the shared result. No entry survives the read, and independent loader stability reads remain fresh; this synchronous operation does not claim an atomic filesystem snapshot.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The active Set and completed Map belong to one read and retain at most its distinct reachable configs, with merged records/path lists proportional to each reachable subtree. They become reclaimable on return or failure; finally removes active membership, and no historical cache or live handle survives the invocation.
+ * @evidence contracts/performance.md#efficient-algorithms Each distinct declaring path is read, parsed and merged once. Each declared edge performs selection and realpath before completed lookup. A reverse traversal of those edges orders the files in linear graph work without copying ancestry at each merge. Record merging still scales with accumulated option volume. Candidate observations use a Set and one final sort.
+ * @evidence contracts/performance.md#reuse-equivalent-work The invocation shares completed merges by declaring path after recording each selection and checking the active physical paths for cycles. Aliases of a referenced config can resolve relative inputs differently, so they keep distinct merges. All entries share the final configDir. No entry survives the read.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The active Set and completed Map belong to one read. Each reachable config holds its merged options and references to its direct bases. The ordering stack holds at most one entry per edge plus the project. The graph is reclaimable on return or failure and finally removes active membership.
  */
 export function readProjectConfig(
-  opts: ITtscProjectLocatorOptions = {},
+  opts: ITtscProjectLocatorOptions & { reference?: true } = {},
   overlayTemplateOptions?: Record<string, unknown>,
   texts?: ParsedTexts,
   observe?: (file: string) => void,
@@ -82,6 +91,7 @@ export function readProjectConfig(
     reach: (config, canonical) => {
       onInput(config);
       displaced ||= path.dirname(config) !== path.dirname(canonical);
+      return opts.reference ? config : canonical;
     },
   };
   const selectionInputs = new Set<string>();
@@ -90,9 +100,11 @@ export function readProjectConfig(
     observe?.(input);
     selectionInputs.add(input);
   });
-  const tsconfig = identity.physicalConfigPath;
+  const tsconfig = chain.reach(
+    identity.logicalConfigPath,
+    identity.physicalConfigPath,
+  );
   const root = identity.physicalProjectRoot;
-  chain.reach(identity.logicalConfigPath, tsconfig);
   const completed = new Map<string, CompletedConfig>();
   const compilerOptions = readResolvedCompilerOptions(
     tsconfig,
@@ -108,6 +120,21 @@ export function readProjectConfig(
       resolveOverlayTemplateOptions(compilerOptions, path.dirname(tsconfig)),
     );
   }
+  const options: ITtscParsedProjectConfig["compilerOptions"] = {
+    ...compilerOptions.options,
+    outDir:
+      typeof compilerOptions.options.outDir === "string"
+        ? compilerOptions.options.outDir
+        : undefined,
+    plugins: compilerOptions.plugins,
+  };
+  // A standalone jsconfig applies its default before any extends merge.
+  if (
+    path.basename(tsconfig) === "jsconfig.json" &&
+    compilerOptions.bases.length === 0 &&
+    options.allowJs === null
+  )
+    options.allowJs = true;
   return {
     configInputs: [
       ...new Set([
@@ -125,20 +152,16 @@ export function readProjectConfig(
         (file) => !configInputs.has(file) && !packageInputs.has(file),
       ),
     ),
-    configPaths: compilerOptions.configPaths,
+    configPaths: orderedConfigPaths(compilerOptions),
     configFiles: new Map(
       [...completed].map(([file, { parsed }]) => [file, parsed]),
     ),
-    compilerOptions: {
-      ...compilerOptions.options,
-      // A null reset merges as `null`, exactly as the compiler reads it; the
-      // parsed shape states an unset output directory as `undefined`.
-      outDir:
-        typeof compilerOptions.options.outDir === "string"
-          ? compilerOptions.options.outDir
-          : undefined,
-      plugins: compilerOptions.plugins,
+    rootSelection: {
+      ...compilerOptions.roots,
+      options,
+      typeRootsDirectory: compilerOptions.optionBaseDirs.typeRoots,
     },
+    compilerOptions: options,
     identity,
     path: tsconfig,
     pluginBaseDirs: compilerOptions.pluginBaseDirs,
@@ -228,8 +251,7 @@ function resolveOverlayTemplateOptions(
  * Intermediate type used during `extends`-chain resolution before the result is
  * projected into `ITtscParsedProjectConfig`.
  */
-type ResolvedCompilerOptions = {
-  configPaths: string[];
+type MergedCompilerOptions = {
   options: Record<string, unknown>;
 
   /** Directory of the tsconfig that last declared each option key. */
@@ -239,6 +261,16 @@ type ResolvedCompilerOptions = {
   /** True when any tsconfig in the chain explicitly declared `plugins`. */
   pluginsDeclared: boolean;
   plugins: ITtscProjectPluginConfig[];
+};
+
+/** A config and its direct bases in declaration order. */
+type ResolvedCompilerOptions = MergedCompilerOptions & {
+  file: string;
+  bases: ResolvedCompilerOptions[];
+  roots: Pick<
+    NonNullable<ITtscParsedProjectConfig["rootSelection"]>,
+    "include" | "exclude" | "files"
+  >;
 };
 
 /** A finished config of the chain: its merged options and its own text. */
@@ -252,8 +284,8 @@ interface ConfigChain {
   /** The file an `extends` value of `config` selects. */
   select(config: string, specifier: string): string;
 
-  /** Note the spelling a config was reached by and its physical path. */
-  reach(config: string, canonical: string): void;
+  /** Record the selection and return the path that anchors its declarations. */
+  reach(config: string, canonical: string): string;
 }
 
 /**
@@ -267,26 +299,12 @@ function isProjectPluginConfig(
 }
 
 /**
- * Resolve `target` against `cwd`, normalized to native separators.
- *
- * An absolute `target` is normalized too, not returned as given. Every path
- * option is resolved once in the config that declares it and again in each
- * config that inherits it, after its separators were folded to `/` for the
- * `${configDir}` check, so returning an absolute value verbatim would hand an
- * inherited `rootDir` back as `C:/…/src` on Windows while a declared one comes
- * back as `C:\…\src`.
- */
-function resolveAbsolutePath(cwd: string, target: string): string {
-  return path.resolve(cwd, target);
-}
-
-/**
  * Recursively read and merge `compilerOptions` from `tsconfig` and all configs
  * in its `extends` chain. Active canonical paths reject circular references
  * before completed results are considered. Incoming selection observations
- * happen before this call; each completed canonical file has already observed
- * its outgoing edges under the same canonical anchor and final configDir.
- * Parent merges copy records and never mutate the shared completed result.
+ * happen before this call. Each completed merge has already observed its
+ * outgoing edges under the same declaring path and final configDir. Parent
+ * merges copy records and never mutate the shared completed result.
  */
 function readResolvedCompilerOptions(
   tsconfig: string,
@@ -297,18 +315,15 @@ function readResolvedCompilerOptions(
   texts?: ParsedTexts,
 ): ResolvedCompilerOptions {
   const canonical = resolvePhysicalProjectPath(tsconfig, "extended config");
-  chain.reach(tsconfig, canonical);
+  const file = chain.reach(tsconfig, canonical);
   if (seen.has(canonical)) {
     throw new Error(`ttsc: circular tsconfig extends detected: ${canonical}`);
   }
-  const cached = completed.get(canonical);
+  const cached = completed.get(file);
   if (cached !== undefined) return cached.resolved;
   seen.add(canonical);
   try {
-    const parsed = readJsoncFile(canonical, texts) as Record<
-      string,
-      unknown
-    > & {
+    const parsed = readJsoncFile(file, texts) as Record<string, unknown> & {
       extends?: unknown;
       compilerOptions?:
         | (Record<string, unknown> & {
@@ -318,16 +333,23 @@ function readResolvedCompilerOptions(
     };
     // The compiler takes `null` for a config without options of its own.
     const own = parsed.compilerOptions ?? undefined;
-    const base = resolveBaseCompilerOptions(
-      canonical,
-      parsed.extends,
-      seen,
-      completed,
-      configDir,
-      chain,
-      texts,
-    );
-    const ownBaseDir = path.dirname(canonical);
+    const bases: ResolvedCompilerOptions[] = [];
+    const extended = parsed.extends;
+    for (const specifier of Array.isArray(extended) ? extended : [extended]) {
+      if (typeof specifier !== "string") continue;
+      bases.push(
+        readResolvedCompilerOptions(
+          chain.select(file, specifier),
+          seen,
+          completed,
+          configDir,
+          chain,
+          texts,
+        ),
+      );
+    }
+    const base = mergeBaseCompilerOptions(bases);
+    const ownBaseDir = path.dirname(file);
     const ownOptionBaseDirs =
       own === undefined
         ? {}
@@ -346,13 +368,29 @@ function readResolvedCompilerOptions(
       optionBaseDirs,
       configDir,
     );
+    // TypeScript-Go's mergeCompilerOptions clears explicitly null fields.
+    // Its next consumer sees only this config's own explicit nulls (#3288).
+    if (bases.length !== 0)
+      for (const key in options)
+        if (options[key] === null && own?.[key] !== null) {
+          delete options[key];
+          delete optionBaseDirs[key];
+        }
+    if (path.basename(file) === "jsconfig.json" && own?.allowJs === undefined)
+      options.allowJs = true;
+
+    const roots: ResolvedCompilerOptions["roots"] = {};
+    for (const base of bases) Object.assign(roots, base.roots);
+    applyRootDeclarations(roots, parsed, ownBaseDir);
     const ownPlugins = own?.plugins;
     const pluginsDeclared = Array.isArray(ownPlugins);
     const plugins = pluginsDeclared
       ? ownPlugins.filter(isProjectPluginConfig)
       : base.plugins;
     const resolved: ResolvedCompilerOptions = {
-      configPaths: uniquePaths([...base.configPaths, canonical]),
+      file,
+      bases,
+      roots,
       optionBaseDirs,
       options,
       pluginBaseDirs: pluginsDeclared
@@ -361,7 +399,7 @@ function readResolvedCompilerOptions(
       pluginsDeclared: pluginsDeclared || base.pluginsDeclared,
       plugins,
     };
-    completed.set(canonical, { resolved, parsed });
+    completed.set(file, { resolved, parsed });
     return resolved;
   } finally {
     seen.delete(canonical);
@@ -369,66 +407,25 @@ function readResolvedCompilerOptions(
 }
 
 /**
- * Resolve the base compiler options from the `extends` field of a tsconfig.
- *
- * - String: a single base config; options are returned directly.
- * - Array: multiple base configs merged left-to-right (later entries win).
- * - Absent / non-string non-array: returns empty options.
+ * Merge direct bases left to right. A single base already holds the result.
  *
  * Plugin inheritance follows the last array entry that explicitly declares
  * `plugins`; a later entry that merely inherits no declaration does not erase
  * an earlier declaration.
  */
-function resolveBaseCompilerOptions(
-  tsconfig: string,
-  extended: unknown,
-  seen: Set<string>,
-  completed: Map<string, CompletedConfig>,
-  configDir: string,
-  chain: ConfigChain,
-  texts?: ParsedTexts,
-): ResolvedCompilerOptions {
-  if (typeof extended === "string")
-    return readResolvedCompilerOptions(
-      chain.select(tsconfig, extended),
-      seen,
-      completed,
-      configDir,
-      chain,
-      texts,
-    );
-  if (!Array.isArray(extended)) {
-    return {
-      configPaths: [],
-      optionBaseDirs: {},
-      options: {},
-      pluginBaseDirs: [],
-      pluginsDeclared: false,
-      plugins: [],
-    };
-  }
-  let merged: ResolvedCompilerOptions = {
-    configPaths: [],
+function mergeBaseCompilerOptions(
+  bases: readonly ResolvedCompilerOptions[],
+): MergedCompilerOptions {
+  let merged: MergedCompilerOptions = bases[0] ?? {
     optionBaseDirs: {},
     options: {},
     pluginBaseDirs: [],
     pluginsDeclared: false,
     plugins: [],
   };
-  for (const specifier of extended) {
-    if (typeof specifier !== "string") {
-      continue;
-    }
-    const current = readResolvedCompilerOptions(
-      chain.select(tsconfig, specifier),
-      seen,
-      completed,
-      configDir,
-      chain,
-      texts,
-    );
+  for (let index = 1; index < bases.length; index++) {
+    const current = bases[index]!;
     merged = {
-      configPaths: uniquePaths([...merged.configPaths, ...current.configPaths]),
       optionBaseDirs: {
         ...merged.optionBaseDirs,
         ...current.optionBaseDirs,
@@ -447,8 +444,21 @@ function resolveBaseCompilerOptions(
   return merged;
 }
 
-function uniquePaths(paths: readonly string[]): string[] {
-  return [...new Set(paths)];
+/**
+ * Read the merge backwards, visiting the child before its rightmost base. The
+ * first visit is then the last application of that file and all earlier
+ * applications of its entire subtree are redundant.
+ */
+function orderedConfigPaths(project: ResolvedCompilerOptions): string[] {
+  const files = new Set<string>();
+  const stack = [project];
+  while (stack.length !== 0) {
+    const current = stack.pop()!;
+    if (files.has(current.file)) continue;
+    files.add(current.file);
+    for (const base of current.bases) stack.push(base);
+  }
+  return [...files].reverse();
 }
 
 /**
@@ -469,35 +479,4 @@ function resolvePathOptions(
     }
   }
   return resolved;
-}
-
-/**
- * Resolve an ordinary path from the config that declares it, but substitute a
- * leading `${configDir}` from the final config consuming the merged preset.
- */
-function resolveCompilerOptionPath(
-  declaringDir: string,
-  configDir: string,
-  value: string,
-): string {
-  const normalized = value.replaceAll("\\", "/");
-  if (
-    normalized.slice(0, CONFIG_DIR_TEMPLATE.length).toLowerCase() !==
-    CONFIG_DIR_TEMPLATE.toLowerCase()
-  ) {
-    return resolveAbsolutePath(declaringDir, normalized);
-  }
-  // The compiler picks the base directory from a case-insensitive prefix but
-  // substitutes only the exact spelling, so a mis-cased template still anchors
-  // here while staying in the path as written. Both halves are reproduced: this
-  // function exists to say where the compiler will put the file, and a value
-  // the compiler leaves literal is not ours to interpret.
-  //
-  // The exact spelling becomes "./" before the result is normalized, which
-  // keeps the value relative even when its remainder resembles an absolute
-  // Windows path. Either config-file separator is accepted on every host.
-  const substituted = normalized.startsWith(CONFIG_DIR_TEMPLATE)
-    ? `./${normalized.slice(CONFIG_DIR_TEMPLATE.length)}`
-    : normalized;
-  return resolveAbsolutePath(configDir, substituted);
 }

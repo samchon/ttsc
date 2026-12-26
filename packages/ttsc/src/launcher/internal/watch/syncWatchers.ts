@@ -1,4 +1,7 @@
+import { WatchSetupFailure } from "./WatchSetupFailure";
+import { abortWatch } from "./abortWatch";
 import { isWatchLimit } from "./isWatchLimit";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Reconcile the live watchers with the desired set.
@@ -9,64 +12,102 @@ import { isWatchLimit } from "./isWatchLimit";
  * its own, which `covers` tells. Every other obsolete watcher is closed
  * whatever failed, or one directory that never opens would keep them all for
  * the session. This ordering alone does not prove native coverage during
- * backend failure. A watcher that later errors removes itself and reports
- * through `onError`.
+ * backend failure. Only the current registration can report through `onError`.
+ * An old handle can still report an error during close or after another handle
+ * has taken its place (#3130). A failure delivered during subscription belongs
+ * to setup. If setup stops the owner, its shutdown has already drained the live
+ * map, so the opener must release the unpublished handle (#3202).
  *
  * Where the system grants no more watches, every obsolete watcher is closed at
  * once and the refused creation is tried again: they hold what it needs. A
  * second refusal ends the pass, since every later creation would fail the same
  * way and report it again (samchon/ttsc#2268). The report names the limit to
- * raise.
+ * raise. Only this report supplies a query for all desired keys still missing.
+ * Use it during the callback to account for skipped registrations (#3325). If
+ * cleanup fails too, report both failures without retrying (#3356).
+ *
+ * The opener can accept synchronous notifications through `current`. Once setup
+ * ends, only its published handle can deliver them. A later error carries
+ * `ended`, even if a different handle fails in the same pass (#3397).
  *
  * @param covers Whether the watcher under the first key also hears the place of
  *   the second; none does by default.
  * @param platform The system whose limit an exhausted creation names.
  * @returns `false` when a creation failed or `shouldContinue` stopped the pass.
  * @evidence contracts/common.md#principled-implementation An obsolete watcher is worth keeping only for the coverage a failed creation did not replace, and never at the price of a desired one. An exhausted limit is a property of the system and not of one path, so it ends the pass once nothing obsolete is left to give back.
- * @evidence contracts/common.md#clear-and-simple-design Creation and retirement are two explicit steps, and one function closes obsolete watchers for both of its reasons; one captured watcher identity qualifies later error removal.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed creation is reported instead of replacing the missing watcher with a fake success, and a limit is reported only when the desired set itself exceeds it.
+ * @evidence contracts/common.md#clear-and-simple-design One registration owns its setup state. Its event and error callbacks check the same handle against the live map, independently of later opens and closes.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A successful release permits one retry. Failed cleanup keeps its cause and the native limit in the report.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the order, what a failure retains, late failure, an exhausted limit and interruption following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native watcher construction is injected through one supported boundary while the shared reconciler preserves its error and close semantics.
  * @evidence contracts/performance.md#efficient-algorithms One desired-map pass and one live-map pass inspect D desired and L live entries, and at most one more live-map pass follows an exhausted limit. Each obsolete watcher is compared with the failed keys, of which there are normally none. Indexed key text, shouldContinue, create, error subscription and close callbacks contribute their own costs, including delegated native observation/lifecycle work. D/L and key text are uncapped here.
- * @evidence contracts/performance.md#reuse-equivalent-work A still-live watcher under the same desired key is reused; changed desired membership creates replacement coverage before retiring old keys.
+ * @evidence contracts/performance.md#reuse-equivalent-work A still-live watcher under the same desired key is reused. The limit report queries the desired and live maps directly without copying or scanning their remaining keys.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the live map and handles. After an uninterrupted pass it holds desired watchers and those that cover a failed place, and shutdown releases them. Backend close/callback failures can propagate; map ownership does not certify native release or uninterrupted event coverage.
  */
 export function syncWatchers<T extends SynchronizedWatcher>(
   watchers: Map<string, T>,
   desired: ReadonlyMap<string, string>,
-  create: (location: string, key: string) => T,
-  onError: (location: string, error: unknown) => void,
+  create: (location: string, key: string, current: () => boolean) => T,
+  onError: (
+    location: string,
+    error: unknown,
+    missing?: (key: string) => boolean,
+    ended?: true,
+  ) => void,
   shouldContinue: () => boolean = () => true,
   covers: (watcher: string, place: string) => boolean = () => false,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   const failed: string[] = [];
-  const open = (key: string, location: string): void => {
+  const open = (key: string, location: string): boolean => {
     let watcher: T | undefined;
+    let subscribing = true;
+    const current = (): boolean =>
+      subscribing
+        ? shouldContinue()
+        : watcher !== undefined && watchers.get(key) === watcher;
+    let failure: Error | undefined;
     try {
-      watcher = create(location, key);
-      const registered = watcher;
-      watcher.on("error", (error) => {
-        if (watchers.get(key) === registered) {
+      const handle = create(location, key, current);
+      watcher = handle;
+      if (shouldContinue()) {
+        handle.on("error", (error) => {
+          if (subscribing) {
+            failure ??= error;
+            return;
+          }
+          if (!current()) return;
           watchers.delete(key);
+          visitWatchGroup(
+            [onError],
+            (report) => report(location, error, undefined, true),
+            () => handle.close(),
+          );
+        });
+        subscribing = false;
+        if (failure !== undefined) throw failure;
+        if (shouldContinue()) {
+          watchers.set(key, handle);
+          return true;
         }
-        registered.close();
-        onError(location, error);
-      });
-      watchers.set(key, watcher);
+      }
     } catch (error) {
-      watcher?.close();
-      throw error;
+      subscribing = false;
+      if (watcher === undefined) throw error;
+      const handle = watcher;
+      abortWatch(error, () => handle.close());
     }
+    subscribing = false;
+    watcher.close();
+    return false;
   };
   const retire = (kept: (key: string) => boolean): boolean => {
     let closed = false;
-    for (const [key, watcher] of watchers) {
-      if (desired.has(key) || kept(key)) continue;
-      watcher.close();
+    visitWatchGroup(watchers, ([key, watcher]) => {
+      if (desired.has(key) || kept(key)) return;
       watchers.delete(key);
+      watcher.close();
       closed = true;
-    }
+    });
     return closed;
   };
   for (const [key, location] of desired) {
@@ -74,15 +115,26 @@ export function syncWatchers<T extends SynchronizedWatcher>(
     if (watchers.has(key)) continue;
     try {
       try {
-        open(key, location);
+        if (!open(key, location)) return false;
       } catch (error) {
-        if (!isWatchLimit(error) || !retire(() => false)) throw error;
-        open(key, location);
+        if (!isWatchLimit(error) || !shouldContinue()) throw error;
+        let released: boolean;
+        try {
+          released = retire(() => false);
+        } catch (failure) {
+          throw new WatchSetupFailure(error, failure);
+        }
+        if (!released || error instanceof WatchSetupFailure) throw error;
+        if (!shouldContinue() || !open(key, location)) return false;
       }
     } catch (error) {
       failed.push(key);
       if (isWatchLimit(error)) {
-        onError(location, watchLimitError(error, platform));
+        onError(
+          location,
+          watchLimitError(error, platform),
+          (candidate) => desired.has(candidate) && !watchers.has(candidate),
+        );
         break;
       }
       onError(location, error);
@@ -90,7 +142,7 @@ export function syncWatchers<T extends SynchronizedWatcher>(
   }
   if (!shouldContinue()) return false;
   retire((key) => failed.some((place) => covers(key, place)));
-  return failed.length === 0;
+  return failed.length === 0 && shouldContinue();
 }
 
 type SynchronizedWatcher = {

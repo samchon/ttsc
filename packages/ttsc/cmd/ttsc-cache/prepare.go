@@ -30,6 +30,10 @@ type preparationReceipt struct {
   ExtractMillis   int64              `json:"extractMillis"`
   AdmissionMillis int64              `json:"admissionMillis"`
   TotalMillis     int64              `json:"totalMillis"`
+
+  // A peer can win the first guard after this selection swept staging.
+  // In that case DownloadedPacks is still zero at the next pack (#3341).
+  swept bool
 }
 
 const maxSelectedCompressedBytes int64 = 512 << 20
@@ -67,21 +71,9 @@ func preparePacks(ctx context.Context, store *artifactStore, manifest packageart
     decoded += pack.DecodedBytes
     selected = append(selected, pack)
   }
-  swept := false
   for _, pack := range selected {
     if admittedPack(store, pack, manifest.Actions) {
       continue
-    }
-    if !swept {
-      sweepStaging(store)
-      swept = true
-    }
-    accounting, err := accountArtifactStore(store)
-    if err != nil {
-      return receipt, fmt.Errorf("accounting for artifact admission: %w", err)
-    }
-    if exceedsRetainedBytes(accounting, pack) {
-      return receipt, errors.New("artifact storage exceeds preparation byte policy")
     }
     downloaded, err := prepareSelectedPack(ctx, store, pack, manifest.Actions, &receipt)
     if err != nil {
@@ -100,26 +92,53 @@ func preparePacks(ctx context.Context, store *artifactStore, manifest packageart
   return receipt, nil
 }
 
-// exceedsRetainedBytes reports whether admitting pack would take the store over
-// its limit of admitted bytes, or of bytes in preparation.
+// The archive is removed before the completion marker is written. At peak,
+// staging holds the decoded files and the larger of the two (#3246).
 func exceedsRetainedBytes(accounting artifactAccounting, pack packageartifacts.Pack) bool {
-  return accounting.BaseBytes > maxRetainedBaseBytes-pack.DecodedBytes ||
-    accounting.StagingBytes > maxRetainedStagingBytes-pack.DecodedBytes-pack.Length
+  marker := int64(len(pack.SHA256) + 1)
+  return accounting.BaseBytes > maxRetainedBaseBytes-pack.DecodedBytes-marker ||
+    accounting.StagingBytes > maxRetainedStagingBytes-pack.DecodedBytes-max(pack.Length, marker)
 }
 
 func prepareSelectedPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt) (bool, error) {
   deadline := time.Now().Add(120 * time.Second)
+  name := pack.Name + "-" + pack.SHA256
+  stage := filepath.ToSlash(filepath.Join("base", "staging", name+preparationStageSuffix))
+  reserve := func() error {
+    if !receipt.swept {
+      sweepStaging(store)
+      receipt.swept = true
+    }
+    accounting, err := accountBeforePack(store, pack, actions)
+    if err != nil {
+      return fmt.Errorf("accounting for artifact admission: %w", err)
+    }
+    if exceedsRetainedBytes(accounting, pack) {
+      return errors.New("artifact storage exceeds preparation byte policy")
+    }
+    return nil
+  }
   for {
     if err := ctx.Err(); err != nil {
       return false, err
     }
-    guard, err := holdPreparation(store, pack.Name+"-"+pack.SHA256)
+    guard, created, err := lockPreparation(store, name, reserve)
     if err == nil {
       defer guard.Close()
       if admittedPack(store, pack, actions) {
         return false, nil
       }
-      if err := downloadAndAdmitPack(ctx, store, pack, actions, receipt); err != nil {
+      if err := store.root.RemoveAll(stage); err != nil {
+        return false, err
+      }
+      // An existing guard may have protected a peer's staged copy.
+      // Recheck under the lock after removing any abandoned copy (#3246).
+      if !created {
+        if err := reserve(); err != nil {
+          return false, err
+        }
+      }
+      if err := downloadAndAdmitPack(ctx, store, pack, actions, receipt, stage); err != nil {
         return false, err
       }
       return true, nil
@@ -145,12 +164,7 @@ func prepareSelectedPack(ctx context.Context, store *artifactStore, pack package
 
 func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action) bool {
   name := filepath.ToSlash(filepath.Join("base", "packs", pack.Name+"-"+pack.SHA256))
-  info, err := store.root.Lstat(name)
-  if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-    return false
-  }
-  receipt, err := store.root.ReadFile(filepath.ToSlash(filepath.Join(name, ".complete")))
-  if err != nil || string(receipt) != pack.SHA256+"\n" {
+  if err := store.checkPackDirectories(name); err != nil {
     return false
   }
   seen := make(map[string]bool)
@@ -164,16 +178,14 @@ func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []pa
       return false
     }
   }
-  return len(seen) == pack.FileCount
+  // A concurrent repair may have filled a gap while we checked lengths.
+  // Only the marker at the end can admit those replacements (#3255).
+  return len(seen) == pack.FileCount && store.checkPackMarker(name, pack) == nil
 }
 
-// downloadAndAdmitPack requires the pack's guard. The guard makes the staging
-// folder's fixed name safe, so what a killed holder left is replaced here.
-func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt) error {
-  stage := filepath.ToSlash(filepath.Join("base", "staging", pack.Name+"-"+pack.SHA256+preparationStageSuffix))
-  if err := store.root.RemoveAll(stage); err != nil {
-    return err
-  }
+// downloadAndAdmitPack requires the pack's guard, an empty staging path
+// and a reservation for the transfer and final publication.
+func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt, stage string) error {
   if err := store.root.Mkdir(stage, 0700); err != nil {
     return err
   }
@@ -220,10 +232,40 @@ func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packag
   return nil
 }
 
+// retireDamagedPack lets the next preparation repair a body whose length
+// still matches. The open file identifies the failed generation. A repair
+// already in progress owns the marker and may have replaced that file.
+func (store *artifactStore) retireDamagedPack(name, relative string, failed os.FileInfo) {
+  guard, err := holdPreparation(store, name)
+  if err != nil {
+    return
+  }
+  defer guard.Close()
+  if current, err := store.root.Lstat(relative); err == nil && current.Mode().IsRegular() && sameBodyFile(failed, current) {
+    _ = store.root.Remove("base/packs/" + name + "/.complete")
+  }
+}
+
+// intactBody verifies a regular candidate of the declared size during repair.
+// Routine preparation leaves digest verification to lookup.
+func (store *artifactStore) intactBody(relative string, value mapping) (bool, error) {
+  file, err := store.root.Open(relative)
+  if err != nil {
+    return false, err
+  }
+  defer file.Close()
+  err = store.verifyBody(file, value)
+  if errors.Is(err, errBodyDigest) {
+    return false, nil
+  }
+  return err == nil, err
+}
+
 // repairPack moves the verified files of stage into the folder of a pack that
 // was damaged after its admission. Another build may be reading the bodies that
-// are intact, so they keep their place. The marker comes last: a repair that is
-// killed leaves a pack the next preparation repairs again.
+// are intact, so they keep their place. Withdraw the old marker before touching
+// any body and publish the new one last (#3255). Shrink before growing so the
+// final byte reservation covers every intermediate addition (#3246).
 func repairPack(store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, stage, final string) error {
   for _, directory := range []string{final, final + "/bodies"} {
     if info, err := store.root.Lstat(directory); err == nil && !info.IsDir() {
@@ -234,29 +276,56 @@ func repairPack(store *artifactStore, pack packageartifacts.Pack, actions []pack
     if err := store.root.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
       return err
     }
-  }
-  place := func(name string) error {
-    target := final + "/" + name
-    if info, err := store.root.Lstat(target); err == nil && info.IsDir() {
-      if err := store.root.RemoveAll(target); err != nil {
+    if directory == final {
+      if err := store.root.RemoveAll(final + "/.complete"); err != nil {
         return err
       }
     }
-    return store.root.Rename(stage+"/"+name, target)
   }
+  var growing []string
+  seen := make(map[string]bool)
   for _, action := range actions {
-    if action.Pack != pack.Name {
+    if action.Pack != pack.Name || seen[action.OutputID] {
       continue
     }
+    seen[action.OutputID] = true
     name := "bodies/" + action.OutputID
-    if info, err := store.root.Lstat(final + "/" + name); err == nil && info.Mode().IsRegular() && info.Size() == action.BodyLength {
+    target := final + "/" + name
+    info, err := store.root.Lstat(target)
+    switch {
+    case errors.Is(err, os.ErrNotExist):
+      growing = append(growing, name)
       continue
+    case err != nil:
+      return err
+    case !info.Mode().IsRegular():
+      if err := store.root.RemoveAll(target); err != nil {
+        return err
+      }
+      growing = append(growing, name)
+      continue
+    case info.Size() < action.BodyLength:
+      growing = append(growing, name)
+      continue
+    case info.Size() == action.BodyLength:
+      intact, err := store.intactBody(target, mapping{OutputID: action.OutputID, Size: action.BodyLength})
+      if err != nil {
+        return err
+      }
+      if intact {
+        continue
+      }
     }
-    if err := place(name); err != nil {
+    if err := store.root.Rename(stage+"/"+name, target); err != nil {
       return err
     }
   }
-  return place(".complete")
+  for _, name := range growing {
+    if err := store.root.Rename(stage+"/"+name, final+"/"+name); err != nil {
+      return err
+    }
+  }
+  return store.root.Rename(stage+"/.complete", final+"/.complete")
 }
 
 func downloadPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, destination string, receipt *preparationReceipt) error {

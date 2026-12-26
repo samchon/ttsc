@@ -13,6 +13,10 @@ import (
 
 type AutoGenerateOptions = tscprinter.AutoGenerateOptions
 
+func CreateEntityNameFromExpression(p0 *tscast.NodeFactory, p1 *tscast.Expression) *tscast.EntityName {
+  return tscprinter.CreateEntityNameFromExpression(p0, p1)
+}
+
 type EmitContext = tscprinter.EmitContext
 
 type EmitHost = tscprinter.EmitHost
@@ -72,3 +76,29 @@ type PrinterOptions = tscprinter.PrinterOptions
 func RangeStartPositionsAreOnSameLine(p0 tsccore.TextRange, p1 tsccore.TextRange, p2 *tscast.SourceFile) bool {
   return tscprinter.RangeStartPositionsAreOnSameLine(p0, p1, p2)
 }
+
+type TypeReferenceSerializationKind = tscprinter.TypeReferenceSerializationKind
+
+const TypeReferenceSerializationKindArrayLikeType = tscprinter.TypeReferenceSerializationKindArrayLikeType
+
+const TypeReferenceSerializationKindBigIntLikeType = tscprinter.TypeReferenceSerializationKindBigIntLikeType
+
+const TypeReferenceSerializationKindBooleanType = tscprinter.TypeReferenceSerializationKindBooleanType
+
+const TypeReferenceSerializationKindESSymbolType = tscprinter.TypeReferenceSerializationKindESSymbolType
+
+const TypeReferenceSerializationKindNumberLikeType = tscprinter.TypeReferenceSerializationKindNumberLikeType
+
+const TypeReferenceSerializationKindObjectType = tscprinter.TypeReferenceSerializationKindObjectType
+
+const TypeReferenceSerializationKindPromise = tscprinter.TypeReferenceSerializationKindPromise
+
+const TypeReferenceSerializationKindStringLikeType = tscprinter.TypeReferenceSerializationKindStringLikeType
+
+const TypeReferenceSerializationKindTypeWithCallSignature = tscprinter.TypeReferenceSerializationKindTypeWithCallSignature
+
+const TypeReferenceSerializationKindTypeWithConstructSignatureAndValue = tscprinter.TypeReferenceSerializationKindTypeWithConstructSignatureAndValue
+
+const TypeReferenceSerializationKindUnknown = tscprinter.TypeReferenceSerializationKindUnknown
+
+const TypeReferenceSerializationKindVoidNullableOrNeverType = tscprinter.TypeReferenceSerializationKindVoidNullableOrNeverType

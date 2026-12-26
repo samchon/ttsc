@@ -17,17 +17,17 @@ import type { RuntimeManifest } from "./RuntimeManifest";
  * and a later call repeats the read.
  *
  * An inherited manifest without actual emit provenance cannot be recovered from
- * this process's unknown preparation inputs and is rejected explicitly.
- * Registered callback results are copied on admission; caller mutation cannot
- * replace the build metadata associated with an already-created ownership
- * index.
+ * this process's unknown preparation inputs and is rejected explicitly. The
+ * child freezes its parsed ownership lists in place. Registered callback
+ * results are copied on admission so later caller mutation cannot replace the
+ * build metadata behind an ownership index.
  *
  * @evidence contracts/common.md#principled-implementation Inherited and registered manifests preserve preparation order; ownership indexes use actual compiler output-to-source observations, and an inherited build without valid provenance is rejected instead of inventing ownership from filenames.
  * @evidence contracts/common.md#clear-and-simple-design One registry owns admission snapshots, environment decoding and build-to-source lookup; each manifest delegates output identity to EmitOwnershipIndex instead of duplicating reverse mapping in hooks.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Ownership follows recorded builds and filesystem identity, not basename guesses or a fallback to unchecked source execution.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain inherited versus discovered roots, caller-independent admission, lookup precedence and immutable-build index reuse; members remain separately documented without property tags.
  * @evidence contracts/portability.md#os-neutral-implementation Native fs reads and the shared real-path resolver feed EmitOwnershipIndex's filesystem identity boundary; protocol output separators remain manifest data rather than native case assumptions.
- * @evidence contracts/performance.md#efficient-algorithms Admission copies and validates output/provenance/refusal entries and path text; inherited decoding reads uncapped JSON bytes and snapshots metadata. Lookup scans M manifests and delegates first-use index construction and native query work. Successful/ordinary absent environment decoding is memoized, while invalid-provenance throws can repeat those costs.
+ * @evidence contracts/performance.md#efficient-algorithms Both paths check each output and source path and filter diagnostics. Provenance validation needs one temporary pair per output. The inherited decoder freezes parsed collections in place. Registration copies them. JSON size is uncapped. The registry builds each ownership index on first lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work Each admitted build has an owned frozen metadata snapshot and one WeakMap index; the ordered manifest view is shared until another admission invalidates it, while newly prepared roots receive distinct snapshots and indexes.
  * @evidence contracts/performance.md#bound-retention-and-release-resources This registry instance retains its inherited snapshot, every registered root and ordered view without eviction; metadata/provenance/refusal bytes and index state grow with preparations while the instance remains reachable. It owns no directory handle or artifact deletion policy.
  */
@@ -91,16 +91,41 @@ export namespace RuntimeManifestRegistry {
       environmentManifestCache = null;
       return environmentManifestCache;
     }
-    if (!isRuntimeManifestShape(value)) {
-      environmentManifestCache = null;
-    } else if (!RuntimeEmitProvenance.isRecord(value.emittedSources)) {
+    environmentManifestCache = takeInheritedManifest(value);
+    return environmentManifestCache;
+  }
+
+  /**
+   * Take ownership of a fresh JSON parse from a direct ttsx child. The caller
+   * must allow the registry to freeze the parsed collections. Malformed
+   * metadata yields null. A recognized build without compiler provenance throws
+   * so the environment reader can retry a corrected manifest.
+   *
+   * @internal
+   */
+  export function takeInheritedManifest(
+    value: unknown,
+  ): RuntimeManifest | null {
+    if (!isRuntimeManifestShape(value)) return null;
+    const { emittedSources, emittedSourceProofFailures, ...metadata } = value;
+    if (!RuntimeEmitProvenance.isRecord(emittedSources)) {
       throw new Error(
         "ttsx: inherited runtime manifest has no valid compiler emit provenance; prepare the entry again with this ttsc version",
       );
-    } else {
-      environmentManifestCache = snapshotManifest(value as RuntimeManifest);
     }
-    return environmentManifestCache;
+    // JSON.parse gave the child exclusive ownership of every list (#3301).
+    // Leave unknown metadata alone and freeze only the supported collections.
+    for (const output in emittedSources)
+      if (Object.hasOwn(emittedSources, output))
+        Object.freeze(emittedSources[output]);
+    Object.freeze(metadata.outputs);
+    Object.freeze(metadata.systemProjectRoots);
+    Object.freeze(metadata.moduleOptions);
+    return Object.freeze({
+      ...metadata,
+      ...diagnostics(emittedSourceProofFailures),
+      emittedSources: Object.freeze(emittedSources),
+    });
   }
 
   /**
@@ -117,7 +142,7 @@ export namespace RuntimeManifestRegistry {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The accessor supplies only the supported inherited and registered lanes and does not invent an unchecked fallback manifest.
    * @evidence contracts/common.md#meaningful-documentation Native prose defines ordering, unreadable/malformed absence, explicit missing-provenance failure and frozen-view lifetime rather than merely repeating the return type.
    * @evidence contracts/portability.md#os-neutral-implementation The inherited path is read through Node fs; returned manifests retain native build paths and protocol output spelling without separator or case conversion here.
-   * @evidence contracts/performance.md#efficient-algorithms View construction copies M manifest references on first access or after registration invalidates it. First inherited decoding also reads uncapped JSON and validates/copies entry/path text; successful or ordinary absent decoding is memoized, but recognizable invalid-provenance throws repeat the read on later calls.
+   * @evidence contracts/performance.md#efficient-algorithms View construction copies M manifest references on first access or after registration. Inherited decoding reads uncapped JSON, validates paths and freezes the parsed ownership lists. Only a provenance error permits another read.
    * @evidence contracts/performance.md#reuse-equivalent-work Lazy decoding shares successful or ordinary absent inherited state within this module instance, not a process-wide registry singleton. Registration invalidates the ordered view without changing earlier snapshots; rejected provenance is not memoized.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources First access acquires the instance-owned inherited snapshot/absence and frozen ordered view; registration replaces the view while callers may retain older returned arrays. Current metadata stays registry-owned without eviction, and this accessor opens no retained descriptor or running task.
@@ -248,6 +273,23 @@ export namespace RuntimeManifestRegistry {
 
   const ownershipIndexes = new WeakMap<RuntimeManifest, EmitOwnershipIndex>();
 
+  /** Only string diagnostics survive either admission path. */
+  function diagnostics(
+    value: unknown,
+  ): Pick<RuntimeManifest, "emittedSourceProofFailures"> {
+    if (value === null || typeof value !== "object" || Array.isArray(value))
+      return {};
+    return {
+      emittedSourceProofFailures: Object.freeze(
+        Object.fromEntries(
+          Object.entries(value).filter(
+            ([, reason]) => typeof reason === "string",
+          ),
+        ),
+      ),
+    };
+  }
+
   /** Capture only owned arrays/records; callers retain their mutable originals. */
   function snapshotManifest(manifest: RuntimeManifest): RuntimeManifest {
     const {
@@ -259,19 +301,7 @@ export namespace RuntimeManifestRegistry {
     } = manifest;
     return Object.freeze({
       ...metadata,
-      ...(emittedSourceProofFailures !== null &&
-      typeof emittedSourceProofFailures === "object" &&
-      !Array.isArray(emittedSourceProofFailures)
-        ? {
-            emittedSourceProofFailures: Object.freeze(
-              Object.fromEntries(
-                Object.entries(emittedSourceProofFailures).filter(
-                  ([, reason]) => typeof reason === "string",
-                ),
-              ),
-            ),
-          }
-        : {}),
+      ...diagnostics(emittedSourceProofFailures),
       ...(manifest.systemProjectRoots === undefined
         ? {}
         : {

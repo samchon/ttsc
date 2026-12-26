@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { ensureExecutableGoToolchain } from "../../../../../packages/ttsc/src/plugin/internal/source/ensureExecutableGoToolchain";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -12,12 +13,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Author a nonexecutable tool and normalize its owned mode to 0755. Restore
  *    0666 and require only owner execution for a selected tool.
  * 2. Keep an already executable selected mode unchanged on the warm call.
- * 3. Repair gofmt and the tools at every depth of a recognized SDK, and no other
- *    file of it.
+ * 3. Check ordinary helpers, linked paths and distinct byte names.
  * 4. Reject directory inputs without changing their modes or sentinel bytes,
  *    including a gofmt directory beside a recognized SDK's ordinary go file.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual source permission repair changes the real authored file to the original 0755 and 0766 expectations, then preserves 0700. Authored go and SDK gofmt directories must retain their kind, mode and sentinel bytes while an SDK's ordinary go file still receives the selected policy.
+ * @evidence contracts/testing.md#behavioral-verification The real repair changes authored tool modes and preserves directories and the targets of secondary links. Each link case also checks the launcher and independent ordinary tools.
  * @evidence contracts/testing.md#independent-expectations Literal original permission masks and authored inert tool files independently establish the owned-versus-selected outcomes. Directory masks 0700/0600 and sentinel bytes must remain unchanged because permission repair admits regular executable files; the SDK fixture explicitly supplies bin/go and src/runtime without executing metadata discovery.
  * @evidence contracts/testing.md#distinguishing-cases Owned normalization, selected nonexecutable repair and selected already executable preservation remain separate cases. POSIX directory twins use 0700 for owned normalization and 0600 for selected nonexecutable input, contrasting with regular files; recognized SDK layout reaches the gofmt kind boundary. Windows has no POSIX mode contract, so its existing early-return population asserts the documented no-op for writable/read-only tools rather than claiming directory-mode coverage.
  * @evidence contracts/testing.md#execution-ownership This source unit invokes actual permission repair with native stat/chmod and no compiler or metadata subprocess. Its POSIX directory counterparts observe file-kind admission only; builder call order and successful native build integration are outside this body's assertions.
@@ -91,6 +91,64 @@ export function test_source_toolchain_permissions_preserve_owned_and_selected_mo
     );
     assert.equal(fs.statSync(other).mode & 0o7777, 0o644);
   }
+
+  // Move one part of the SDK outside it and leave a link in its place.
+  const links = new TestFailureLedger();
+  for (const owned of [true, false]) {
+    const tools = ["bin/go", "bin/gofmt", "pkg/tool/host/compile"];
+    const locations = ["bin", "pkg", "pkg/tool", "pkg/tool/host", ...tools];
+    for (const [index, location] of locations.entries())
+      links.row(`${location} (owned=${owned})`, () => {
+        const base = path.join(root, `link-${owned}-${index}`);
+        const sdk = path.join(base, "sdk");
+        TestProject.writeFiles(sdk, {
+          ...Object.fromEntries(tools.map((name) => [name, "inert\n"])),
+          "src/runtime/runtime.go": "package runtime\n",
+        });
+        for (const name of tools) fs.chmodSync(path.join(sdk, name), 0o644);
+        const entry = path.join(sdk, location);
+        const outside = path.join(base, "outside");
+        fs.renameSync(entry, outside);
+        fs.symlinkSync(outside, entry);
+        ensureExecutableGoToolchain(path.join(sdk, "bin/go"), owned);
+        const repaired = owned ? 0o755 : 0o744;
+        for (const name of tools) {
+          const linked = name === location || name.startsWith(location + "/");
+          assert.equal(
+            fs.statSync(path.join(sdk, name)).mode & 0o7777,
+            linked && name !== "bin/go" ? 0o644 : repaired,
+            name,
+          );
+        }
+      });
+  }
+  links.row("a byte name beside a link with its decoded spelling", () => {
+    const sdk = path.join(root, "byte-sdk");
+    TestProject.writeFiles(sdk, {
+      "bin/go": "inert\n",
+      "src/runtime/runtime.go": "package runtime\n",
+      "pkg/tool/host/ordinary": "inert\n",
+      "outside/compile": "inert\n",
+    });
+    const tools = path.join(sdk, "pkg/tool");
+    const raw = Buffer.concat([Buffer.from(tools + "/"), Buffer.from([0xff])]);
+    try {
+      fs.mkdirSync(raw);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EILSEQ") return;
+      throw error;
+    }
+    const actual = Buffer.concat([raw, Buffer.from("/compile")]);
+    const other = path.join(sdk, "outside/compile");
+    fs.writeFileSync(actual, "inert\n");
+    fs.chmodSync(actual, 0o644);
+    fs.chmodSync(other, 0o644);
+    fs.symlinkSync(path.dirname(other), path.join(tools, "\ufffd"));
+    ensureExecutableGoToolchain(path.join(sdk, "bin/go"), true);
+    assert.equal(fs.statSync(other).mode & 0o7777, 0o644);
+    assert.equal(fs.statSync(actual).mode & 0o7777, 0o755);
+  });
+  links.throwIfFailed("secondary SDK links changed permissions");
 
   const failures: Error[] = [];
   for (const owned of [true, false]) {

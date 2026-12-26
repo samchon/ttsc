@@ -1,16 +1,18 @@
 import path from "node:path";
 
+import { GoSourceInputs } from "./GoSourceInputs";
 import type { IPluginModuleReplaceDirectory } from "./IPluginModuleReplaceDirectory";
 import { isPathWithin } from "./isPathWithin";
 
 /**
- * Select unversioned local replacement targets outside the observed physical
- * module root, preserving Go's module identity and original target spelling.
+ * Select unversioned local replacement targets outside the module snapshot,
+ * preserving Go's module identity and original target spelling.
  *
  * The caller supplies directives parsed by Go and its actual physical-path
  * observer. This selection neither parses go.mod nor proves an observation's
- * native identity. Internal targets, including observed aliases, stay in the
- * module's own source population.
+ * native identity. An explicit target under a pruned directory needs its own
+ * digest and watch root. For a build, include internal targets whose spelling
+ * would no longer name their location in the copy.
  *
  * @evidence contracts/common.md#principled-implementation Go-local path syntax admits only absolute or dot-relative unversioned targets; observed native containment separates the external population, and module/version sorting preserves the existing record order.
  * @evidence contracts/common.md#clear-and-simple-design Directive filtering, original-root anchoring and physical containment form one internal selection operation; parsing and native observation remain supplied by the owner.
@@ -28,6 +30,7 @@ export function selectPluginModuleReplaceDirectories(
     Old?: { Path?: string; Version?: string };
   }[],
   physicalPath: (location: string) => string,
+  forBuild = false,
 ): IPluginModuleReplaceDirectory[] {
   const physicalRoot = physicalPath(root);
   const out: IPluginModuleReplaceDirectory[] = [];
@@ -46,10 +49,31 @@ export function selectPluginModuleReplaceDirectories(
         ? spelled
         : path.resolve(root, spelled),
     );
-    if (isPathWithin(directory, physicalRoot)) continue;
+    const relative = isPathWithin(directory, physicalRoot)
+      ? path.relative(physicalRoot, directory)
+      : undefined;
+    let moduleRelative: string | undefined;
+    if (
+      relative !== undefined &&
+      !relative.split(path.sep).some(GoSourceInputs.shouldPruneDirectory)
+    ) {
+      if (!forBuild) continue;
+      // An absolute spelling still reads the original. Even a relative
+      // spelling can depend on the original root's name (../plugin/lib).
+      const target = path.normalize(spelled);
+      if (
+        !path.isAbsolute(target) &&
+        target !== ".." &&
+        !target.startsWith(`..${path.sep}`) &&
+        path.resolve(physicalRoot, target) === directory
+      )
+        continue;
+      moduleRelative = relative;
+    }
     out.push({
       directory,
       modulePath,
+      ...(moduleRelative === undefined ? {} : { moduleRelative }),
       spelled,
       ...(replacement.Old?.Version === undefined
         ? {}

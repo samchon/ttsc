@@ -121,6 +121,15 @@ func TestSealPolicies(t *testing.T) {
     "same prefix": {receipts: only, reason: "ambiguous Go action prefix", change: func(t *testing.T, options sealOptions) {
       record(t, options.root, strings.Repeat("a1", 15)+strings.Repeat("ff", 17))
     }},
+    "linked body": {receipts: only, reason: "changed", change: func(t *testing.T, options sealOptions) {
+      file := filepath.Join(options.root, "overlay", "bodies", outputID)
+      if err := os.Rename(file, file+".copy"); err != nil {
+        t.Fatal(err)
+      }
+      if err := os.Symlink(outputID+".copy", file); err != nil {
+        t.Skipf("cannot create a body link: %v", err)
+      }
+    }},
     "changed body": {receipts: only, change: overwrite("ARCHIVE"), reason: "failed verification"},
     "shorter body": {receipts: only, change: overwrite("arch"), reason: "changed"},
   } {

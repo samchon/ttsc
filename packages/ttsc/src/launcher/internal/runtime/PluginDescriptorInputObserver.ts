@@ -243,6 +243,7 @@ export namespace PluginDescriptorInputObserver {
       }
       const unstable =
         record.unstable === true ||
+        (seen.kind === "file" && hash === DIRECTORY_HASH) ||
         signature === undefined ||
         (record.hash !== undefined && record.hash !== hash) ||
         (record.realpath !== undefined && record.realpath !== realpath) ||

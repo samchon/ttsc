@@ -33,7 +33,7 @@ func workspaceWindowsPath(location string) string {
   return location
 }
 
-func (input pluginWorkspaceFile) current() bool {
+func (input pluginWorkspaceFile) metadataCurrent() bool {
   location := workspaceWindowsPath(input.location)
   name, err := windows.UTF16PtrFromString(location)
   if err != nil {

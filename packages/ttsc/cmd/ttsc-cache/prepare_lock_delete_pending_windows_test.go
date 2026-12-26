@@ -1,13 +1,11 @@
 package main
 
 import (
-  "context"
   "errors"
   "os"
   "path/filepath"
   "testing"
 
-  "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
   "golang.org/x/sys/windows"
 )
 
@@ -20,11 +18,11 @@ import (
 // clears by itself.
 //
 //  1. Leave a former lock delete-pending behind an open handle.
-//  2. Admit the pack as a concurrent preparation would.
-//  3. Require preparation to report the admitted pack without an error.
+//  2. Publish the body and marker on the first request to look again.
+//  3. Require exactly one retry and no download while the handle stays open.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls production pack preparation against a real store whose lock name carries a native delete disposition. Confirms the exclusive create is refused with access denied first, then asserts the returned download flag and error.
-// @evidence contracts/testing.md#independent-expectations The held handle keeps the authored lock delete-pending, so the exclusive create is refused with access denied. The authored completion receipt and empty action list make the pack admitted without any download.
+// @evidence contracts/testing.md#independent-expectations The native disposition blocks creation. One supplied wake publishes the sole declared body and its receipt, so the second observation must succeed.
 // @evidence contracts/testing.md#distinguishing-cases TestPrepareSelectedPackReportsDeniedLockCreation denies the create with no lock present and requires the permission error. Here the same error comes from a pending deletion and must be waited out.
 // @evidence contracts/testing.md#execution-ownership This Windows Go test owns a temporary store, closes its native handle when the test settles and starts no child or transfer.
 func TestPrepareSelectedPackWaitsOutDeletePendingLock(t *testing.T) {
@@ -33,7 +31,7 @@ func TestPrepareSelectedPackWaitsOutDeletePendingLock(t *testing.T) {
     t.Fatal(err)
   }
   defer store.close()
-  pack := packageartifacts.Pack{Name: "pending", SHA256: "1111111111111111111111111111111111111111111111111111111111111111"}
+  pack := pendingPublicationPack()
   lock := filepath.Join(store.path, "base", "staging", pack.Name+"-"+pack.SHA256+preparationGuardSuffix)
   if err := os.MkdirAll(filepath.Dir(lock), 0700); err != nil {
     t.Fatal(err)
@@ -64,15 +62,5 @@ func TestPrepareSelectedPackWaitsOutDeletePendingLock(t *testing.T) {
     t.Fatalf("exclusive create over the delete-pending lock: %v", err)
   }
 
-  admitted := filepath.Join(store.path, "base", "packs", pack.Name+"-"+pack.SHA256)
-  if err := os.MkdirAll(admitted, 0700); err != nil {
-    t.Fatal(err)
-  }
-  if err := os.WriteFile(filepath.Join(admitted, ".complete"), []byte(pack.SHA256+"\n"), 0600); err != nil {
-    t.Fatal(err)
-  }
-  downloaded, err := prepareSelectedPack(context.Background(), store, pack, nil, &preparationReceipt{})
-  if err != nil || downloaded {
-    t.Fatalf("delete-pending lock: downloaded=%v error=%v", downloaded, err)
-  }
+  requirePeerPublication(t, store, pack)
 }

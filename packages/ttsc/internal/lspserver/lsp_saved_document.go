@@ -72,19 +72,17 @@ func (p *Proxy) rememberSave(uri string) {
   }
 }
 
-// watcherRepeatsSave reports whether a watched-file change only tells again of
-// the last save of an open document. An editor sends both for every save.
-//
-// The file must be as that save left it. A later write shows in its time, its
-// size or its text, and a creation or a deletion is never a save told twice.
-func (p *Proxy) watcherRepeatsSave(uri string, changeType *int) bool {
-  saved, known := p.savedDocuments[uri]
+// matches checks the file for a change notification. Creation and deletion
+// always invalidate the save. The editor pump checks each URI at most once
+// per batch and never holds the diagnostics lock across a disk read (#3376).
+func (saved savedDocument) matches(uri string) bool {
   path, local := filePathFromURI(uri)
-  if !known || !local || changeType == nil || *changeType != fileChangeTypeChanged {
+  if !local {
     return false
   }
   file, err := os.Stat(path)
   return err == nil &&
+    file.Mode().IsRegular() &&
     file.ModTime().Equal(saved.file.ModTime()) &&
     file.Size() == saved.file.Size() &&
     documentTextMatchesDisk(uri, saved.text)

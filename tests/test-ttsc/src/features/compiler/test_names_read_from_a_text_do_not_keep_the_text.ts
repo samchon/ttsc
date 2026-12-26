@@ -22,9 +22,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Read a source with many relative imports: each located name takes less than
  *    twice its characters, since a path the runtime joined refers to every
  *    folder it was joined of (samchon/ttsc#2903).
- * 4. Scan a checked source with 1,000 imports, each of which the compiler reports:
- *    nothing of them stays, and they are named once no check reports them any
- *    more (samchon/ttsc#2895).
+ * 4. Scan a checked source with 1,000 imports. Stop checking it and require all
+ *    names, then resume checking and require the original retention limit again
+ *    (samchon/ttsc#2895, samchon/ttsc#3069).
  *
  * @evidence contracts/testing.md#behavioral-verification The production readers take real files, and the heap of the engine is measured while their answers are held.
  * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and the limits follow from the size of one text and from the length of one path.
@@ -67,19 +67,22 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
     collect();
     return process.memoryUsage().heapUsed;
   };
-  const before = used();
-  const names = new InstalledNames();
-  const ask = (): string[] => [
+  const ask = (names: InstalledNames): string[] => [
     ...names.among(
       [...INSTALLED, "@scope/an-absent-package"],
       installed,
       () => "1",
     ),
   ];
-  const asked = ask();
+  // Initialize the readers before measuring the objects each answer retains.
+  ask(new InstalledNames());
+  sources.forEach((file) => SourceImports.read(file));
+  const before = used();
+  const names = new InstalledNames();
+  const asked = ask(names);
   const kept = sources.map((file) => SourceImports.read(file));
   const grown = used() - before;
-  assert.ok(grown < SIZE / 2, `${grown} bytes stayed`);
+  assert.ok(grown < SIZE / 2, `${grown} bytes stayed from source texts`);
 
   // The names were still held when the heap was measured.
   assert.deepEqual(asked, INSTALLED);
@@ -98,7 +101,7 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
       "@scope/a-jsx-runtime/jsx-runtime",
     ],
   );
-  assert.deepEqual(ask(), INSTALLED);
+  assert.deepEqual(ask(names), INSTALLED);
 
   // 3.
   const folder = path.join(root, "a-folder-of-its-own/".repeat(5));
@@ -110,6 +113,7 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
     located.map((name) => `import "./${name}";\n`).join(""),
   );
   const length = path.join(folder, `at-${COUNT}`).length;
+  SourceImports.read(importer);
   const start = used();
   const { effects } = SourceImports.read(importer);
   const each = (used() - start) / COUNT;
@@ -126,24 +130,34 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
     checked,
     few.map((name) => `import { a } from "./${name}";\n`).join(""),
   );
-  const scan = new SilentImportScan();
-  const scanned = (unchecked: boolean): string =>
+  const files = new Map([["checked", checked]]);
+  const scanned = (scan: SilentImportScan, unchecked: boolean): string =>
     scan.read(
-      new Map([["checked", checked]]),
+      files,
       () => "1",
       () => unchecked,
     );
+  const expected = few.map((name) => path.join(folder, name)).sort();
+  const warm = new SilentImportScan();
+  scanned(warm, false);
+  scanned(warm, true);
+  scanned(warm, false);
+  const scan = new SilentImportScan();
   const empty = used();
-  assert.equal(scanned(false), "");
+  assert.equal(scanned(scan, false), "");
   const left = used() - empty;
   assert.ok(
     left < (few.length * length) / 2,
     `${left} bytes stayed of ${few.length} imports`,
   );
-  assert.deepEqual(
-    scanned(true).split("\n"),
-    few.map((name) => path.join(folder, name)).sort(),
+  assert.deepEqual(scanned(scan, true).split("\n"), expected);
+  assert.equal(scanned(scan, false), "");
+  const resumed = used() - empty;
+  assert.ok(
+    resumed < (few.length * length) / 2,
+    `${resumed} bytes stayed after checking resumed`,
   );
+  assert.deepEqual(scanned(scan, true).split("\n"), expected);
 }
 
 /** What installed declarations import: a short, a middle and a long name. */

@@ -11,8 +11,8 @@ import { GoToolResolution } from "./GoToolResolution";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOperations";
+import { createGoToolMemo } from "./createGoToolMemo";
 import { packagedGoRootIdentity } from "./packagedGoRootIdentity";
-import { readPosixDirectoryEntries } from "./readPosixDirectoryEntries";
 import { resolveGoCompiler } from "./resolveGoCompiler";
 
 /**
@@ -48,20 +48,21 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * @param witness Receives every path whose state the reading depends on and no
  *   variable carries: the Go tool, the Go environment file `go env -w` writes,
  *   the executables the C toolchain commands name, and GOROOT. A consumer that
- *   keeps the reading compares their metadata before reusing it.
+ *   keeps the reading compares their metadata before reusing it. SDK folders
+ *   without a settled membership stamp also require a fresh listing (#3371).
  * @param identities Record store that lets a new process prove the GOROOT
  *   corpus and executable bytes from their metadata (`PluginContentIdentities`,
  *   #1722); without it every process reads them.
- * @returns Whether the settings probe established that the launcher handled the
- *   command without delegating.
+ * @returns Whether the launcher handled the command without delegating and
+ *   normalization of the reported settings completed.
  * @evidence contracts/common.md#principled-implementation Fixed artifact flags, observed compiler bytes/version, selected reported-or-fallback build values, named command executables and selected SDK files enter the same framed identity used by source-state reporting. Fallback values and metadata-qualified reuse are explicit premises, not complete observation of arbitrary toolchain inputs. GOFLAGS enters without ttsc's own build tags, so the caller's environment reproduces a 7.1 or compiler-batch load's digest; targets and compiler sources are separated by their overlay modules in the build key.
  * @evidence contracts/common.md#clear-and-simple-design Private helpers separate compiler identity, Go-reported settings, external variables and SDK content while sharing one hash sink and optional pre-read witness.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Cache signatures use observed metadata and effective Go settings. Only a matched installed platform package can stand for its SDK tree. The mutable-SDK fallback needs a complete content witness for reuse.
  * @evidence contracts/common.md#meaningful-documentation Native documentation names the input classes and witness purpose; private comments explain context-sensitive compiler memoization and SDK exclusions without treating a passing check as proof.
  * @evidence contracts/portability.md#os-neutral-implementation Node path/stat/process APIs resolve native tool identities; platform-specific executable suffixes and environment lookup are isolated in GoToolResolution, and Go supplies its own effective build settings.
- * @evidence contracts/performance.md#efficient-algorithms A packaged SDK uses two small files and a fixed set of path observations. A mutable SDK walk resolves the root and link targets, inherits physical paths for ordinary descendants, sorts and observes its topology, and reads selected bytes when the aggregate misses. Compiler byte observations retry movement up to three times. Go environment queries and external command resolution add process, path and byte costs.
- * @evidence contracts/performance.md#reuse-equivalent-work Both the launcher memo and executable records require modification and change stamps older than a same-device reference. Mutable SDK aggregates use their complete topology and content witness and reuse physical paths within each walk. Cross-process reuse requires matching separable signatures. The enclosing Go reading reuses GOVERSION and GOROOT under its complete toolchain selection witness.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Compiler, Go-environment-path and SDK maps retain historical distinct tool/context/root keys without eviction; persisted records belong to the single-file collector. SDK population/topology and full individual file reads contribute transient bytes; synchronous probes delegate process/capture lifetime to their owner and do not certify arbitrary descendants are gone. No independent entry/record/file/output byte ceiling is imposed here.
+ * @evidence contracts/performance.md#efficient-algorithms A packaged SDK uses two small files and a fixed set of path observations. A mutable SDK walk resolves the root and link targets, inherits physical paths for ordinary descendants, sorts and observes its topology, and reads selected bytes on a miss. Only unsettled files need individual digests from those bytes for later validation. Compiler byte observations retry movement up to three times. Go environment queries and external command resolution add process, path and byte costs.
+ * @evidence contracts/performance.md#reuse-equivalent-work The aggregate memo always checks the selected population. Environment witnesses reuse the walk's entries on devices without a settled listing proof, and retain byte checks for unsettled files. The enclosing Go reading reuses GOVERSION and GOROOT under its complete toolchain selection witness.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains the latest compiler and SDK observations for up to 64 paths each. The single-file collector owns persisted records. SDK topology and individual file reads contribute transient bytes. The process owner manages command capture. The entry limit does not bound individual file or output sizes.
  */
 export function hashPluginBuildEnvironment(
   hash: { update(data: string): unknown },
@@ -187,7 +188,7 @@ const EXTERNAL_GO_BUILD_ENV_KEYS: readonly string[] = [
 // This memo shares only the launcher's bytes across environments and working
 // directories. Go reports the selected toolchain's GOVERSION with GOROOT in
 // the same probe so a module edit cannot inherit the previous version.
-const goCompilerIdentityCache = new Map<string, string>();
+const goCompilerIdentityCache = createGoToolMemo<GoIdentity>();
 
 function resolveGoCompilerIdentity(
   goBinary: string,
@@ -202,10 +203,9 @@ function resolveGoCompilerIdentity(
     cwd,
     witness,
   );
-  const resolved =
-    process.platform === "win32"
-      ? resolveRealPath(selected)
-      : resolveExecutableIdentityPath(selected, env, cwd);
+  // A failed bare lookup must not fall through to a file in the parent cwd.
+  if (!path.isAbsolute(selected)) return "missing";
+  const resolved = resolveRealPath(selected);
   // Bracket the byte reading; an executable that keeps changing refuses reuse.
   // A link made meanwhile moves the change time alone. The bytes then stand,
   // but no memo may name them by a state the file no longer has.
@@ -214,22 +214,23 @@ function resolveGoCompilerIdentity(
     const observed: PluginBuildEnvironmentWitness.Record = new Map();
     PluginBuildEnvironmentWitness.add(observed, resolved);
     const before = executableObservation(resolved, identities);
-    const memoKey = before?.separable
-      ? resolved + "\0" + before.signature
-      : null;
-    const cached =
-      memoKey === null ? undefined : goCompilerIdentityCache.get(memoKey);
-    if (cached !== undefined) {
+    const cached = before?.separable
+      ? goCompilerIdentityCache.get(resolved)
+      : undefined;
+    if (cached !== undefined && cached.signature === before?.signature) {
       PluginBuildEnvironmentWitness.join(witness, observed);
-      return cached;
+      return cached.identity;
     }
     identity = fs.existsSync(resolved)
       ? `sha256:${hashExecutable(resolved, identities, observed, before)}`
       : "missing";
     if (PluginBuildEnvironmentWitness.hasChanged(observed)) continue;
     PluginBuildEnvironmentWitness.join(witness, observed);
-    if (memoKey !== null && PluginBuildEnvironmentWitness.holds(observed))
-      goCompilerIdentityCache.set(memoKey, identity);
+    if (before?.separable && PluginBuildEnvironmentWitness.holds(observed))
+      goCompilerIdentityCache.set(resolved, {
+        signature: before.signature,
+        identity,
+      });
     return identity;
   }
   PluginBuildEnvironmentWitness.refuse(witness, resolved);
@@ -274,47 +275,42 @@ function hashExecutable(
   );
 }
 
-function resolveExecutableIdentityPath(
-  binary: string,
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
-  witness?: PluginBuildEnvironmentWitness.Record,
-): string {
-  const resolved = findExecutablePath(binary, env, cwd, witness);
-  return resolved === null ? binary : resolveRealPath(resolved);
-}
-
-function findExecutablePath(
+function commandFile(
   binary: string,
   env: NodeJS.ProcessEnv,
   cwd: string,
-  witness?: PluginBuildEnvironmentWitness.Record,
+  witness: PluginBuildEnvironmentWitness.Record | undefined,
 ): string | null {
+  // Go skips a regular file that cannot execute when searching PATH. Use
+  // the same selection and ordered metadata observations as the launcher
+  // (samchon/ttsc#3090). Explicit files can also be inputs to a wrapper.
+  if (process.platform !== "win32" && !binary.includes("/")) {
+    const selected = GoToolResolution.resolveGoToolForBuild(
+      binary,
+      env,
+      cwd,
+      witness,
+    );
+    return path.isAbsolute(selected) ? selected : null;
+  }
+  // An earlier miss can become the selected executable while the old target
+  // stays unchanged. Keep the probes in order through the first match, before
+  // resolving a link to its physical target (samchon/ttsc#3086).
+  let extensions: readonly string[] | undefined;
   for (const candidate of GoToolResolution.executableSearchBases(
     binary,
     env,
     cwd,
     witness,
   )) {
-    const resolved = findExecutableCandidate(candidate, env);
-    if (resolved !== null) return resolved;
-  }
-  return null;
-}
-
-function findExecutableCandidate(
-  candidate: string,
-  env: NodeJS.ProcessEnv,
-): string | null {
-  if (GoToolResolution.isExecutableFile(candidate)) return candidate;
-  if (process.platform !== "win32") return null;
-  // Probe every PATHEXT extension, not just `.exe`, so a compiler backed by a
-  // `.cmd`/`.bat` wrapper is both launched correctly and hashed into the cache
-  // key. Otherwise the wrapper reads as missing and changes do not invalidate
-  // the cached plugin binary.
-  for (const ext of GoToolResolution.windowsExecutableExtensions(env)) {
-    const executable = `${candidate}${ext}`;
-    if (GoToolResolution.isExecutableFile(executable)) return executable;
+    if (GoToolResolution.isExecutableFile(candidate, witness)) return candidate;
+    if (process.platform !== "win32") continue;
+    extensions ??= GoToolResolution.windowsExecutableExtensions(env);
+    for (const ext of extensions) {
+      const executable = candidate + ext;
+      if (GoToolResolution.isExecutableFile(executable, witness))
+        return executable;
+    }
   }
   return null;
 }
@@ -393,7 +389,6 @@ function resolveGoBuildEnvironment(
     )
       PluginBuildEnvironmentWitness.requireToolchainProbe(witness);
     if (reading !== undefined) {
-      local = reading.local;
       try {
         for (const key of GO_BUILD_ENV_KEYS) {
           const raw = reading.values[key];
@@ -412,9 +407,11 @@ function resolveGoBuildEnvironment(
             );
           }
         }
+        local = reading.local;
       } catch {
-        // Fall back to the effective env below; a cache key is still better
-        // than failing before `go build` can produce the actionable error.
+        // An inferred GOROOT can disappear from the fallback below. Let Go
+        // diagnose this build, but never replay the partial digest (#3247).
+        PluginBuildEnvironmentWitness.requireToolchainProbe(witness);
       }
     }
   }
@@ -504,36 +501,28 @@ function resolveCommandCacheIdentity(
   if (executable === undefined) {
     return "command:empty";
   }
-  const resolved = resolveExecutableIdentityPath(
-    executable,
-    env,
-    process.cwd(),
-    witness,
-  );
-  PluginBuildEnvironmentWitness.add(witness, resolved);
-  if (!fs.existsSync(resolved)) {
-    return `command:missing:${executable}`;
-  }
-  let identity: string;
-  try {
-    identity = `command:sha256:${hashExecutable(resolved, identities, witness)}`;
-  } catch {
-    return `command:unreadable:${resolved}`;
-  }
-  args.forEach((arg, index) => {
-    const operand = resolveExecutableIdentityPath(
-      arg,
-      env,
-      process.cwd(),
-      witness,
-    );
-    if (!GoToolResolution.isExecutableFile(operand)) return;
-    PluginBuildEnvironmentWitness.add(witness, operand);
+  const cwd = process.cwd();
+  const identify = (token: string): string | null => {
+    const candidate = commandFile(token, env, cwd, witness);
+    if (candidate === null) return null;
+    const file = resolveRealPath(candidate);
+    PluginBuildEnvironmentWitness.add(witness, file);
+    // A previously skipped program may have the same bytes as the old
+    // non-executable shadow. Separate its binary key from the earlier rule.
+    const searched = process.platform !== "win32" && !token.includes("/");
     try {
-      identity += `;${index + 1}:sha256:${hashExecutable(operand, identities, witness)}`;
+      const digest = hashExecutable(file, identities, witness);
+      return `${searched ? "path-" : ""}sha256:${digest}`;
     } catch {
-      identity += `;${index + 1}:unreadable:${operand}`;
+      return `unreadable:${file}`;
     }
+  };
+  const launcher = identify(executable);
+  if (launcher === null) return `command:missing:${executable}`;
+  let identity = `command:${launcher}`;
+  args.forEach((arg, index) => {
+    const operand = identify(arg);
+    if (operand !== null) identity += `;${index + 1}:${operand}`;
   });
   return identity;
 }
@@ -590,9 +579,12 @@ interface GoRootIdentitySnapshot {
 
   /** Whether every file stamp precedes its device's minted reference. */
   separable: boolean;
+
+  /** Selected files needing individual byte checks in the outer witness. */
+  unsettled?: Set<string>;
 }
 
-interface GoRootIdentityCacheEntry {
+interface GoIdentity {
   identity: string;
   signature: string;
 }
@@ -608,7 +600,7 @@ interface GoRootIdentityCacheEntry {
 // whole SDK (3,723 files, 135 MB for the bundled toolchain). The record store
 // below is what carries the identity across processes; never drop it in favor
 // of this memo alone.
-const goRootIdentityCache = new Map<string, GoRootIdentityCacheEntry>();
+const goRootIdentityCache = createGoToolMemo<GoIdentity>();
 
 function resolveGoRootCacheIdentity(
   goRoot: string,
@@ -649,38 +641,44 @@ function resolveGoRootCacheIdentity(
     realpath,
     filesystem.readRawFile !== undefined,
     rootPhysical,
+    identities?.listings,
   );
   if (!snapshot.complete)
     PluginBuildEnvironmentWitness.refuse(witness, resolved);
-  if (snapshot.complete) {
+  const eligible = snapshot.complete && snapshot.separable;
+  if (eligible) {
     const cached = goRootIdentityCache.get(resolved);
     if (cached?.signature === snapshot.signature) {
       return cached.identity;
     }
   }
-  // The first observation is the snapshot the witness just recorded; a second
-  // one, after the content read, brackets that read for publication.
-  let observed = 0;
+  // A disk hit proves the first observation. Reading bytes withdraws that
+  // proof until the store observes a matching manifest again (#3337).
+  let first = true;
+  let proven = false;
   const identity = PluginContentIdentities.digest(
-    snapshot.complete ? identities : undefined,
+    eligible ? identities : undefined,
     "goroot",
     resolved,
     (references) => {
-      const current =
-        observed++ === 0
-          ? snapshot
-          : collectGoRootIdentitySnapshot(
-              resolved,
-              undefined,
-              references,
-              realpath,
-              filesystem.readRawFile !== undefined,
-            );
-      return current.complete
-        ? { separable: current.separable, signature: current.signature }
-        : undefined;
+      const current = first
+        ? snapshot
+        : collectGoRootIdentitySnapshot(
+            resolved,
+            undefined,
+            references,
+            realpath,
+            filesystem.readRawFile !== undefined,
+          );
+      first = false;
+      proven =
+        current.complete &&
+        current.separable &&
+        current.signature === snapshot.signature;
+      return current.complete ? current : undefined;
     },
     () => {
+      proven = false;
       const hash = crypto.createHash("sha256");
       hash.update(JSON.stringify(snapshot.topology));
       for (const file of snapshot.files) {
@@ -691,13 +689,22 @@ function resolveGoRootCacheIdentity(
             ? filesystem.readFile(file)
             : filesystem.readRawFile?.(raw);
         if (contents === undefined) continue;
+        if (
+          witness !== undefined &&
+          (identities === undefined || snapshot.unsettled?.has(file))
+        )
+          PluginBuildEnvironmentWitness.executableDigest(
+            file,
+            witness,
+            contents,
+          );
         hash.update(JSON.stringify([relative, contents.length]));
         hash.update(contents);
       }
       return `sha256:${hash.digest("hex")}`;
     },
   );
-  if (snapshot.complete) {
+  if (proven) {
     goRootIdentityCache.set(resolved, {
       identity,
       signature: snapshot.signature,
@@ -713,8 +720,10 @@ function collectGoRootIdentitySnapshot(
   realpath: (file: string) => string,
   canReadRawFiles: boolean,
   rootPhysical?: string,
+  listings?: ReadonlySet<bigint>,
 ): GoRootIdentitySnapshot {
   const out: string[] = [];
+  let unsettled: Set<string> | undefined;
   const state = { complete: true, separable: references !== undefined };
   const topology: string[] = [];
   walkGoRootIdentity(
@@ -725,6 +734,8 @@ function collectGoRootIdentitySnapshot(
     witness,
     realpath,
     rootPhysical,
+    references,
+    listings,
   );
   if (out.some((file) => file.includes("\0"))) {
     const names = new Map(out.map((file) => [file, sdkRelative(root, file)]));
@@ -748,10 +759,12 @@ function collectGoRootIdentitySnapshot(
         continue;
       }
       if (
-        references === undefined ||
+        references !== undefined &&
         !PluginContentIdentities.separable(references, stats)
-      )
+      ) {
         state.separable = false;
+        if (witness !== undefined) (unsettled ??= new Set()).add(file);
+      }
       signature.update(
         [
           relative,
@@ -774,6 +787,7 @@ function collectGoRootIdentitySnapshot(
     topology,
     signature: signature.digest("hex"),
     separable: state.separable,
+    unsettled,
   };
 }
 
@@ -785,6 +799,8 @@ function walkGoRootIdentity(
   witness?: PluginBuildEnvironmentWitness.Record,
   realpath: (file: string) => string = RuntimeFilesystem.realpathWitness,
   rootPhysical?: string,
+  references?: ReadonlyMap<bigint, bigint>,
+  listings?: ReadonlySet<bigint>,
 ): void {
   // Go follows SDK junctions and file links. Observe the same target, including
   // link topology, rather than certifying an incomplete ordinary-file tree.
@@ -797,8 +813,7 @@ function walkGoRootIdentity(
   while (pending.length !== 0) {
     const { dir, physical: knownPhysical } = pending.pop()!;
     const relative = sdkRelative(root, dir);
-    PluginBuildEnvironmentWitness.add(witness, dir);
-    let entries: ReturnType<typeof sdkDirectoryEntries>;
+    let entries: ReturnType<typeof PluginBuildEnvironmentWitness.sdkEntries>;
     let physical: string;
     try {
       physical = knownPhysical ?? realpath(dir);
@@ -811,8 +826,14 @@ function walkGoRootIdentity(
       const key = JSON.stringify([physical, policy]);
       if (visited.has(key)) continue;
       visited.add(key);
-      entries = sdkDirectoryEntries(dir);
+      entries = PluginBuildEnvironmentWitness.sdkEntries(
+        dir,
+        witness,
+        references,
+        listings,
+      );
     } catch {
+      PluginBuildEnvironmentWitness.add(witness, dir);
       state.complete = false;
       continue;
     }
@@ -875,36 +896,6 @@ function walkGoRootIdentity(
       else if (regular && shouldHashGoRootPath(rel, false)) out.push(file);
     }
   }
-}
-
-/**
- * Read the common string listing once. A raw POSIX parent or an ambiguous name
- * requires the byte listing, including when an unknown Dirent kind makes Node
- * look up a lossy string name and report a missing entry.
- */
-function sdkDirectoryEntries(
-  dir: string,
-): (
-  | fs.Dirent<string>
-  | ReturnType<typeof readPosixDirectoryEntries>[number]
-)[] {
-  const posix = process.platform !== "win32";
-  const raw = posix ? RuntimeFilesystem.rawRealpath(dir) : undefined;
-  if (raw === undefined) {
-    try {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
-      if (!posix || !entries.some((entry) => entry.name.includes("\ufffd")))
-        return entries.sort((a, b) =>
-          a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-        );
-    } catch (error) {
-      if (!posix || (error as NodeJS.ErrnoException).code !== "ENOENT")
-        throw error;
-    }
-  }
-  return readPosixDirectoryEntries(raw ?? dir).sort((a, b) =>
-    Buffer.compare(a.name, b.name),
-  );
 }
 
 /** Append one native directory entry without replacing undecodable bytes. */

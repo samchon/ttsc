@@ -9,6 +9,8 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
 /**
  * Serve ordered topology operations until close joins all outstanding answers.
  *
+ * A flush yields once to deliver queued notifications before a build (#3261).
+ *
  * Mutation runs synchronously when its message arrives. An idle barrier yields
  * so a later close can stop continuous native events; closing then waits for
  * those earlier barriers to answer before closing the callback channel. The
@@ -40,7 +42,21 @@ export function serveWatchTopologyWorker(
 ): void {
   const active = new Set<Promise<void>>();
   let closing = false;
+  let disconnected = false;
   let reported: readonly string[] | undefined;
+  port.once("close", () => {
+    disconnected = true;
+    if (closing) return;
+    // Terminating a shared endpoint closes only its port. Its siblings
+    // still need the thread, so release this topology here (#3124).
+    closing = true;
+    try {
+      topology.close();
+    } catch (error) {
+      // No client remains to receive a failed close reply.
+      process.emitWarning(error instanceof Error ? error : String(error));
+    }
+  });
   port.on("message", (request: WatchTopologyWorkerProtocol.Request) => {
     // Kept even if a newer notification supersedes the report: the launcher
     // does not send the same list again.
@@ -61,13 +77,17 @@ export function serveWatchTopologyWorker(
             answerLookups,
           )
     ).then(
-      () => port.postMessage({ id: request.id, ok: true }),
-      (error: unknown) =>
+      () => {
+        if (!disconnected) port.postMessage({ id: request.id, ok: true });
+      },
+      (error: unknown) => {
+        if (disconnected) return;
         port.postMessage({
           id: request.id,
           ok: false,
           error: serializeCompilerError(error),
-        }),
+        });
+      },
     );
     active.add(answering);
     if (request.method === "close") closing = true;
@@ -79,7 +99,7 @@ export function serveWatchTopologyWorker(
   });
 }
 
-/** Dispatch one actual core operation; only the idle barrier yields. */
+/** Dispatch one operation. Only the two delivery barriers yield. */
 async function execute(
   topology: WatchTopology,
   request: WatchTopologyWorkerProtocol.Request,
@@ -133,6 +153,11 @@ async function execute(
       break;
     case "answerLookups":
       answerLookups(request.question, request.answer);
+      break;
+    case "flushNotifications":
+      // Run after decisions already queued by deferNotification. Waiting for
+      // idle here could starve the build during continuous edits (#3261).
+      await new Promise<void>((resolve) => setImmediate(resolve));
       break;
     case "whenIdle":
       await topology.whenIdle();

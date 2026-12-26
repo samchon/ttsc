@@ -23,36 +23,18 @@ import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers"
  * writes outputs from what it was told, so a change it never heard of, or a
  * second writer it does not know, leaves a stale output.
  *
- * 1. Emit and check without a plugin: one host, started with the compiler's own
- *    arguments, hears every edit. Its errors, files and emitted files are
- *    reported as the compiler's, and a delegated change asks nothing. Emit
- *    behind a check plugin: the host also hears the edits of a cycle whose
- *    check failed, and tells whether it holds another text of a file it heard
- *    of.
- * 2. Emit a workspace project without transforms: the host answers until a source
- *    of a package with a transform joins. That package's host writes then, so
- *    the compiler's ends, and a new one starts after the source left. Select
- *    other arguments: the former host ends before the next one starts.
- * 3. Let the host decline, or end before its first answer: the compiler runs in
- *    that cycle and the next ones, until a reload. A host that ends later is
- *    replaced in the next cycle, and the compiler's own state is dropped once a
- *    host was asked, whatever it answers (samchon/ttsc#2765). Select a compiler
- *    without a package or a declared commit, select a helper without a compile
- *    host beside it (samchon/ttsc#2902), or list emitted files: no host
- *    starts.
- * 4. Install another compiler during the watch (samchon/ttsc#2729): the next edit
- *    ends the former host and starts one for the new compiler, or fails while
- *    none is installed. While no file that decided the compiler seems moved,
- *    none is looked for. Count what an edit asks the filesystem to prove its
- *    compiler: one stat for each place that decided it, at three depths of the
- *    project.
- * 5. Let any time pass after a cycle, twice (samchon/ttsc#2893): no host is asked
- *    or ended, even one that offers to end, and the same hosts answer the next
- *    edit. Close the watch: every host ends.
+ * 1. Check the compiler's arguments, reports and pending edits with and without a
+ *    check plugin. Switch workspace owners and compiler arguments.
+ * 2. Decline or fail a request and verify fallback, including invalidation of
+ *    private emit state (#2765). Check unsupported selections (#2902).
+ * 3. Replace the installed compiler, count the probes that prove its identity
+ *    (#2729) and keep the chosen host across idle periods (#2893).
+ * 4. Delay or reject a writer's exit before replacement or fallback. Retire a
+ *    cycle during a handoff. No writer or lookup may outlive it (#3423).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
- * @evidence contracts/testing.md#independent-expectations Each start, request and compiler run follows from the authored edits and answers, and the arguments are the compiler's command line.
- * @evidence contracts/testing.md#distinguishing-cases Emit and check, no plugin, a check plugin and a workspace, a failed check, a joined source, four ways a host cannot serve, four selections it must not, four replacements of the compiler beside unchanged ones, and a rest beside the end of the watch.
+ * @evidence contracts/testing.md#independent-expectations Each command follows from the edits and compiler arguments. Only the supplied host can signal exit, so a new writer before that signal violates exclusive ownership.
+ * @evidence contracts/testing.md#distinguishing-cases Check and emit, plugins and plain builds, changes of workspace owners, unsupported and failed requests, replaced and unchanged installations, idle periods, delayed and rejected exits, disposal before fallback and a queued reply at shutdown.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over test-owned projects; no compiler, host or plugin build starts.
  */
 export async function test_watch_asks_a_resident_compiler_instead_of_starting_one(): Promise<void> {
@@ -68,9 +50,11 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
   const open = (
     props: {
       compilerOptions?: Record<string, unknown>;
+      exit?: () => Promise<void>;
       host?: "none";
       manifest?: Record<string, unknown>;
       plugins?: "lint";
+      requested?: () => void;
       workspace?: true;
     } = {},
   ) => {
@@ -180,16 +164,25 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
         const name = compiles ? "tsc" : path.basename(options.binary);
         if (compiles) starts.push(options);
         log.push(`${name} starts`);
-        let ended = false;
-        const end = (): void => {
-          if (!ended) log.push(`${name} ends`);
-          ended = true;
+        let exit: Promise<void> | undefined;
+        const end = (): Promise<void> => {
+          if (exit !== undefined) return exit;
+          const record = (): void => {
+            log.push(`${name} ends`);
+          };
+          if (props.exit) exit = props.exit().then(record);
+          else {
+            record();
+            exit = Promise.resolve();
+          }
+          return exit;
         };
         return {
-          close: async () => end(),
+          close: end,
           dispose: end,
           request: async (request) => {
             log.push(`${name} ${text(request)}`);
+            props.requested?.();
             const reply = replies.get(name)?.shift() ?? {};
             if (reply instanceof Error) throw reply;
             return {
@@ -210,7 +203,10 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
               ...reply,
             };
           },
-          waitForExit: async () => {},
+          waitForExit: () => {
+            assert.ok(exit);
+            return exit;
+          },
         };
       },
       stamp: (file) => {
@@ -262,6 +258,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       at,
       close: () => session.close(),
       compiler,
+      dispose: () => session.dispose(),
       index,
       judgeRewrite: (file: string) => session.judgeRewrite(file),
       log,
@@ -398,8 +395,12 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await linted.close();
   }
 
-  // 2. Two hosts never write the same outputs.
-  const member = open({ workspace: true });
+  // Two hosts never write the same outputs.
+  const premature = "a replacement started before the compiler exited";
+  const member = open({
+    workspace: true,
+    exit: () => new Promise<void>((resolve) => setImmediate(resolve)),
+  });
   try {
     const options: RunBuildOptions = {
       onProjectInputs: () => {},
@@ -419,8 +420,11 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     const joined = member.at("packages", "engine", "index.ts");
     member.setProgram([joined, member.index]);
     member.answer("tsc", { answersLookups: true });
-    assert.deepEqual(await save(), [edited, "tsc ends"]);
-    assert.ok(member.log.includes("engine starts"));
+    assert.deepEqual(await save(), [edited, "tsc ends"], premature);
+    assert.ok(
+      member.log.indexOf("tsc ends") < member.log.indexOf("engine starts"),
+      premature,
+    );
     // A host that answered and ended in one cycle is not asked after it.
     const steps = member.log.length;
     assert.equal(await member.lookups(), undefined);
@@ -429,6 +433,10 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     member.setProgram([member.index]);
     assert.deepEqual(await save(), []);
     assert.deepEqual(await save(), ["tsc starts", "tsc {}"]);
+    assert.ok(member.log.includes("engine ends"));
+    assert.ok(
+      member.log.indexOf("engine ends") < member.log.indexOf("tsc starts"),
+    );
     assert.deepEqual(await save(), [edited]);
   } finally {
     await member.close();
@@ -456,7 +464,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await moved.close();
   }
 
-  // 3. The compiler answers whatever its host does not.
+  // 2. The compiler answers whatever its host does not.
   for (const [name, reply] of [
     ["a declined command", { declined: true, programFiles: undefined }],
     ["a host that cannot start", new Error("pipe closed")],
@@ -538,7 +546,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     }
   }
 
-  // 4. A host never answers for a compiler installed after it.
+  // 3. A host never answers for a compiler installed after it.
   const replaced = open();
   try {
     const change = { changed: [replaced.index] };
@@ -640,7 +648,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     }
   }
 
-  // 5. The hosts stay however long the watch rests.
+  // The hosts stay however long the watch rests.
   const rested = open({ plugins: "lint" });
   const saved = ['lint {"changed":["index.ts"]}', edited];
   try {
@@ -661,4 +669,84 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await rested.close();
   }
   assert.deepEqual(rested.log, [...saved, "lint ends", "tsc ends"]);
+
+  // 4. Disposal only requests exit. Another writer must wait for confirmation.
+  for (const action of ["replace", "decline", "close", "reject"] as const) {
+    const stopping = Promise.withResolvers<void>();
+    const exited = Promise.withResolvers<void>();
+    const session = open({
+      exit: () => {
+        stopping.resolve();
+        return exited.promise;
+      },
+    });
+    const decline = action === "decline";
+    if (decline) session.answer("tsc", { declined: true });
+    else await session.run({});
+    const next = session.run({}, { outDir: "other" });
+    await Promise.race([stopping.promise, next]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.deepEqual(
+      session.log,
+      decline ? ["tsc starts", "tsc {}"] : [],
+      premature,
+    );
+    const closing = action === "close" ? session.close() : undefined;
+    if (action === "reject") {
+      exited.reject(new Error("unconfirmed compiler exit"));
+      await assert.rejects(next, /unconfirmed compiler exit/);
+      await assert.rejects(session.run({}), /unconfirmed compiler exit/);
+      await assert.rejects(session.close(), /retirement failed/);
+      assert.deepEqual(session.log, []);
+    } else {
+      exited.resolve();
+      if (closing) {
+        await assert.rejects(next, /session closed/);
+        await closing;
+        assert.deepEqual(session.log, ["tsc ends"]);
+      } else {
+        await next;
+        assert.deepEqual(
+          session.log,
+          decline
+            ? ["tsc starts", "tsc {}", "tsc ends", "compile"]
+            : ["tsc ends", "tsc starts", "tsc {}"],
+        );
+        await session.close();
+      }
+    }
+  }
+
+  // The workspace plan publishes its inputs before the one-shot compiler runs.
+  const listed = open({ compilerOptions: { listEmittedFiles: true } });
+  try {
+    await assert.rejects(
+      listed.run({}, { onWorkspaceInputs: listed.dispose }),
+      /cycle retired/,
+    );
+    assert.deepEqual(listed.log, [], "a retired cycle started its fallback");
+    assert.deepEqual(await listed.steps({}), ["compile"]);
+  } finally {
+    await listed.close();
+  }
+
+  // Queue shutdown before the resolved reply reaches the session.
+  let closing: Promise<void> | undefined;
+  const late = open({
+    plugins: "lint",
+    requested: () =>
+      queueMicrotask(() => {
+        closing ??= late.close();
+      }),
+  });
+  late.answer("lint", { answersLookups: true });
+  try {
+    await assert.rejects(late.run({}), /session closed/);
+    assert.ok(closing);
+  } finally {
+    await late.close();
+  }
+  const calls = late.log.length;
+  await late.lookups();
+  assert.equal(late.log.length, calls, "a queued reply restored a closed host");
 }

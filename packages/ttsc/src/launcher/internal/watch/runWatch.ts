@@ -48,9 +48,9 @@ import { watchChangeWaited } from "./watchChangeWaited";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Silence never stands for idleness: a settle request is answered from the state of every owner. A shutdown failure is reported, not dropped.
  * @evidence contracts/common.md#meaningful-documentation The prose states when the call returns, what joins which build and what closing waits for.
  * @evidence contracts/portability.md#os-neutral-implementation Signals and the parent channel come from the process edge, and messages name paths through the physical path resolver.
- * @evidence contracts/performance.md#efficient-algorithms A cycle costs its build and the reconciliation of its report; changes are merged as sets, so their number does not multiply builds. The first host's owner thread starts beside the registration, so the first build does not wait for it.
- * @evidence contracts/performance.md#reuse-equivalent-work One session keeps the resident hosts across cycles, the delegated projects share its processes, and a build's Program answers the watch's membership instead of a listing.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
+ * @evidence contracts/performance.md#efficient-algorithms Each scheduled cycle asks the root and each contributing project once for queued notifications. Independent ports answer in parallel. The initial build needs no round trip. Each cycle pays for its build and the reconciliation of its report.
+ * @evidence contracts/performance.md#reuse-equivalent-work Delegated projects share resident processes. A build's Program answers the watch's membership. After a plugin watch fails, each subsequent cycle selects execution again without scheduling a cycle just for the loss.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A batch retains one callback per contributing project until the build starts or the watch closes. Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
  */
 export function runWatch(
   options: Options,
@@ -120,6 +120,16 @@ export function runWatch(
       );
     }
   };
+  const onFailure = (error: unknown) => {
+    if (closed) return;
+    lastStatus = lastStatus === 0 ? 2 : lastStatus;
+    host.stderr.write(`${formatError(error)}\n`);
+    void finish();
+  };
+  // One delivery per contributing port, including a project first heard
+  // while another port is answering (#3294). A quiet workspace costs none.
+  let contributors: Set<() => Promise<void>> | undefined;
+  let delivering = 0;
   // Each cycle checks the delegated workspace projects a one-shot check would,
   // and watches each one so its own edits start a cycle (#1994).
   const workspace =
@@ -127,18 +137,13 @@ export function runWatch(
       ? edges.workspace(
           { ...invocation, residentCheckProcesses },
           {
-            onChange: (change) => triggerDelegated(change),
+            onChange: (change, flush) => triggerDelegated(change, flush),
             onError: (location, error) => {
               host.stderr.write(
                 `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
               );
             },
-            onFailure: (error) => {
-              if (closed) return;
-              lastStatus = lastStatus === 0 ? 2 : lastStatus;
-              host.stderr.write(`${formatError(error)}\n`);
-              void finish();
-            },
+            onFailure,
             onProjectInputWatchUnavailable: reportUnobservedProjectInputRoots,
           },
         )
@@ -316,8 +321,15 @@ export function runWatch(
   // A delegated workspace project's own watch reports its edits. Alone, they
   // leave the root project's results standing, so the cycle runs only the
   // delegated checks.
-  const triggerDelegated = (change?: WatchInputChange) => {
+  const triggerDelegated = (
+    change?: WatchInputChange,
+    flush?: () => Promise<void>,
+  ) => {
     if (closed) return;
+    if (flush && !contributors?.has(flush)) {
+      (contributors ??= new Set()).add(flush);
+      if (delivering !== 0) joinDelivery(flush());
+    }
     pendingChanges.pushDelegated();
     schedule(change);
   };
@@ -335,7 +347,7 @@ export function runWatch(
         ? edges.waited(change)
         : performance.now() - rerunRequestedAt;
     rerunRequestedAt = undefined;
-    timer = scheduleWatchBuild(timer, startRun, elapsed, edges.delay);
+    timer = scheduleWatchBuild(timer, deliverBatch, elapsed, edges.delay);
   };
 
   const close = (): Promise<void> => {
@@ -345,6 +357,7 @@ export function runWatch(
       activeSelected: active !== undefined,
     });
     closed = true;
+    contributors = undefined;
     settlement.changed();
     if (timer) clearTimeout(timer);
     timer = null;
@@ -544,6 +557,22 @@ export function runWatch(
         });
     }
   };
+  const delivered = () => {
+    if (--delivering !== 0) return;
+    contributors = undefined;
+    startRun();
+  };
+  const joinDelivery = (reply: Promise<void>) => {
+    ++delivering;
+    void reply.then(delivered, onFailure);
+  };
+  const deliverBatch = () => {
+    // Keep the timer occupied through all replies. FIFO delivery orders a
+    // single port only, even when projects share a worker (#3261, #3294).
+    if (closed) return;
+    joinDelivery(topology!.flushNotifications());
+    if (contributors) for (const flush of contributors) joinDelivery(flush());
+  };
   const startRun = () => {
     timer = null;
     if (closed || !started) return;
@@ -558,14 +587,9 @@ export function runWatch(
   };
 
   topology = edges.topology(invocation, {
-    onFailure: (error) => {
-      if (closed) return;
-      lastStatus = lastStatus === 0 ? 2 : lastStatus;
-      host.stderr.write(`${formatError(error)}\n`);
-      void finish();
-    },
-    onError: (location, error) => {
-      pendingChanges.lose();
+    onFailure,
+    onError: (location, error, reload) => {
+      pendingChanges.lose(reload);
       host.stderr.write(
         `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
       );
@@ -575,14 +599,15 @@ export function runWatch(
       reportUnobservedProjectInputRoots(roots);
     },
     onInputChange: (change) => {
-      debugWatchInputs(
-        host,
-        `change ${change.kind}${change.invalidate === true ? " invalidate" : ""} ${
-          change.path === undefined
-            ? "(unnamed)"
-            : watchMessagePath(cwd, change.path)
-        }`,
-      );
+      if (host.env.TTSC_WATCH_DEBUG_INPUTS) {
+        const { kind, invalidate, path } = change;
+        const name =
+          path === undefined ? "(unnamed)" : watchMessagePath(cwd, path);
+        debugWatchInputs(
+          host,
+          `change ${kind}${invalidate === true ? " invalidate" : ""} ${name}`,
+        );
+      }
       trigger(change);
     },
     onMembershipCandidates: async (paths) => {
@@ -594,12 +619,13 @@ export function runWatch(
         );
       return answer;
     },
-    onProjectInputWatchRoots: (roots) => {
-      debugWatchInputs(
-        host,
-        `roots ${JSON.stringify(roots.map((root) => watchMessagePath(cwd, root)))}`,
-      );
-    },
+    onProjectInputWatchRoots: host.env.TTSC_WATCH_DEBUG_INPUTS
+      ? (roots) =>
+          debugWatchInputs(
+            host,
+            `roots ${JSON.stringify(roots.map((root) => watchMessagePath(cwd, root)))}`,
+          )
+      : undefined,
     onRepeatedRewrite: async (file) =>
       (await resident?.judgeRewrite(file)) ?? "unknown",
     onTopologyChange: () => trigger(undefined, true),
@@ -670,11 +696,10 @@ function toExitCode(status: number): number {
  * only that. This separates the two — the roots line states what is covered,
  * and a change line states what was announced — so a missing rebuild can be
  * attributed to the watch that never saw the file or to the decision that
- * declined to report it. Silent unless asked, and on the same ordered stream as
- * the rest of the watch output so it interleaves with the builds it explains.
+ * declined to report it. Callers check the debug flag before formatting any
+ * paths (#3114). The same ordered stream carries the builds they explain.
  */
 function debugWatchInputs(host: WatchEdges["host"], message: string): void {
-  if (!host.env.TTSC_WATCH_DEBUG_INPUTS) return;
   host.stdout.write(`[ttsc:debug] ${message}\n`);
 }
 

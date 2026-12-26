@@ -2,7 +2,9 @@ import fs from "node:fs";
 
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
+import { WatchSetupFailure } from "./WatchSetupFailure";
 import { isWatchLimit } from "./isWatchLimit";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Tells the watches of one inotify queue when that queue may have dropped
@@ -61,7 +63,7 @@ export class InotifyQueueGauge {
    * of the queue may have lost an event.
    *
    * A registration the kernel refuses for lack of watches is tried once more
-   * after the closed ones gave theirs back.
+   * after the closed ones gave theirs back. Failed cleanup ends recovery.
    *
    * @evidence contracts/common.md#principled-implementation Every callback is counted, a closed watch's too, because the count stands for the queue and not for the listeners.
    * @evidence contracts/common.md#clear-and-simple-design The returned handle keeps the two operations a watch owner uses.
@@ -87,12 +89,25 @@ export class InotifyQueueGauge {
     try {
       watcher = open();
     } catch (error) {
-      if (this.retired.length === 0 || !isWatchLimit(error)) throw error;
-      this.release();
-      this.afterRead(() => this.announce());
+      if (
+        this.retired.length === 0 ||
+        !isWatchLimit(error) ||
+        error instanceof WatchSetupFailure
+      )
+        throw error;
+      try {
+        this.release();
+      } catch (failure) {
+        throw new WatchSetupFailure(error, failure);
+      } finally {
+        this.afterRead(() => this.announce());
+      }
       watcher = open();
     }
-    const notice = (): void => listener("rename", null);
+    const notice = (): void => {
+      // An earlier listener in this broadcast may have retired us (#3132).
+      if (!closed) listener("rename", null);
+    };
     this.notices.add(notice);
     return {
       close: () => {
@@ -116,11 +131,13 @@ export class InotifyQueueGauge {
   }
 
   private announce(): void {
-    for (const notice of [...this.notices]) notice();
+    visitWatchGroup([...this.notices], (notice) => notice());
   }
 
   private release(): void {
-    for (const watcher of this.retired.splice(0)) watcher.close();
+    const retired = this.retired;
+    this.retired = [];
+    visitWatchGroup(retired, (watcher) => watcher.close());
   }
 }
 

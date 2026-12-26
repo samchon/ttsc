@@ -81,6 +81,7 @@ func (c *residentProgramCache) acquire(opts *lspCommandOptions) (*program, []*sh
       process:            opts.process,
     }))
   }
+  opts.resident.editor.resetProgramSpellings(c.entries)
   prog, diags, err := load()
   if err == nil && len(diags) == 0 && prog != nil && !opts.resident.editor.alignOverlays(prog) {
     prog.close()

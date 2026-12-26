@@ -3,6 +3,7 @@ import path from "node:path";
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { derivationIdentity } from "../envelope/derivationIdentity";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
+import { InputStateHash } from "../inputs/InputStateHash";
 import type { TtscInputMetadataEvidence } from "../inputs/TtscInputMetadataEvidence";
 
 /**
@@ -22,7 +23,7 @@ import type { TtscInputMetadataEvidence } from "../inputs/TtscInputMetadataEvide
  *
  * @evidence contracts/common.md#principled-implementation The signature and the hash come from one proven comparison, and current separable metadata must equal that signature before the hash is offered.
  * @evidence contracts/common.md#clear-and-simple-design One question selects the record that owns the spelling, predicate or legacy graph state.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A raw-byte hash, a projected manifest and a missing state are never offered as compiler text.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A raw-byte hash, an untyped directory marker, a projected manifest and a missing state are never offered as compiler text.
  * @evidence contracts/common.md#meaningful-documentation The prose states why the hash holds, when none is offered and what the caller must still prove.
  * @evidence contracts/portability.md#os-neutral-implementation Signatures are keyed by the exact native spelling and hashes by the generation's own identity context.
  * @evidence contracts/performance.md#efficient-algorithms Constant lookups; a legacy graph input adds one memoized identity resolution.
@@ -51,10 +52,11 @@ export function inheritedGraphTextHash(
       ? read.hash
       : undefined;
   }
-  // Only an input the graph proved has a recorded target, and its hash is of
-  // the compiler's text.
+  // Legacy graph proofs cover directories too. Their marker cannot stand in
+  // for a successful compiler read, even with the same metadata (#3343).
   const identity = derivationIdentity(envelopeDerivation(generation), input);
-  return Object.hasOwn(generation.externalInputRealpaths ?? {}, identity)
-    ? generation.externalInputHashes?.[identity]
-    : undefined;
+  if (!Object.hasOwn(generation.externalInputRealpaths ?? {}, identity))
+    return undefined;
+  const hash = generation.externalInputHashes?.[identity];
+  return hash === InputStateHash.directory ? undefined : hash;
 }

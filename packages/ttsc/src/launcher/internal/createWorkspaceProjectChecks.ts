@@ -7,12 +7,16 @@ import { resolvePhysicalProjectPath } from "../../compiler/internal/project/reso
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 
 type WorkspaceHook = NonNullable<RunBuildOptions["checkWorkspaceProjects"]>;
-type Check<T> = (config: string, enqueue: WorkspaceHook) => T;
-type PhysicalPath = (config: string) => string;
+type Check<T> = (
+  config: string,
+  enqueue: WorkspaceHook,
+  physical: string | null,
+) => T;
+type PhysicalPath = (config: string) => string | null;
 
 /** Resolve a config's physical path, or throw when no string can hold it. */
 const selectedConfigPath: PhysicalPath = (config) =>
-  resolvePhysicalProjectPath(config, "selected config");
+  resolvePhysicalProjectPath.lookup(config, "selected config");
 
 /**
  * Create the delegated project check operation for one CLI build cycle. Each
@@ -26,10 +30,11 @@ const selectedConfigPath: PhysicalPath = (config) =>
  * resolved path cannot be represented reports one error in queue order.
  *
  * `check` runs one delegated config and forwards the configs it reaches to the
- * given hook. The default is an ordinary one-shot check; a watch supplies one
- * that reuses a project's result until that project's inputs change.
- * `physicalPath` finds a config's physical path or throws; the default asks the
- * file system.
+ * given hook. The default runs once. A watch also receives the physical config
+ * path claimed by this cycle so it can detect a different target (#3381).
+ * `physicalPath` returns null when the lookup fails. The queue still claims the
+ * reported spelling and uses its directory for diagnostics. The watch receives
+ * null so it can detect removal and recovery (#3416).
  *
  * @evidence contracts/common.md#principled-implementation Native checks report reached projects. Each representable delegated config goes through the established check pipeline with emission disabled and no consumer compiler-option overlay. A path resolution failure affects its own queue entry.
  * @evidence contracts/common.md#clear-and-simple-design A per-cycle closure shares visited identities between transitively reached checks without involving runtime or bundler entry points.
@@ -37,7 +42,7 @@ const selectedConfigPath: PhysicalPath = (config) =>
  * @evidence contracts/common.md#meaningful-documentation The comment identifies selection, lifetime and cycle handling, including which compiler options apply.
  * @evidence contracts/portability.md#os-neutral-implementation Native realpaths and path.dirname anchor each check, while runBuild owns argv and native process spawning.
  * @evidence contracts/performance.md#efficient-algorithms One physical lookup per reported spelling shares the visit with its aliases. One diagnostic collector per batch indexes reports before appending output. The queue lists no unrelated packages and starts no compiler-discovery call.
- * @evidence contracts/performance.md#reuse-equivalent-work Repeated delegated paths share one check inside this invocation. The default check reuses nothing across invocations; reuse across watch cycles belongs to the check a watch supplies, which proves it from its own project watch.
+ * @evidence contracts/performance.md#reuse-equivalent-work Repeated delegated paths share one check inside this invocation. The default check reuses nothing across invocations. A watch compares this cycle's physical config with the path it watched before consulting its own observations.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The cycle owns its visited set and output records. Compilers and source-plugin caches retain their established lifetimes; the closure acquires no background task.
  */
 export function createWorkspaceProjectChecks(
@@ -87,11 +92,13 @@ export namespace createWorkspaceProjectChecks {
    * cycle-claiming queue, breadth-first delegation order and error formatting
    * as {@link createWorkspaceProjectChecks}.
    *
-   * @param check Runs one delegated config and enqueues configs it reaches.
+   * @param check Receives the reported config, the hook to enqueue further
+   *   configs and the physical path, or null if the lookup failed.
    * @param shouldStop Optional shutdown predicate checked before and after each
    *   delegated config so closing a watch stops remaining queued configs
    *   cleanly without starting new work or appending shutdown stderr.
-   * @param physicalPath Finds a config's physical path, or throws.
+   * @param physicalPath Resolves a config, returning null when unavailable. An
+   *   unrepresentable path throws.
    * @returns An asynchronous delegated check hook for one watch cycle.
    */
   export function async(
@@ -155,7 +162,7 @@ function* visitWorkspace<T>(
     }
     let checked: TtscBuildResult;
     try {
-      checked = yield check(config, enqueue);
+      checked = yield check(config, enqueue, item.physical);
     } catch (error) {
       if (shouldStop?.()) break;
       appendWorkspaceError(result, config, error);
@@ -165,7 +172,7 @@ function* visitWorkspace<T>(
     appendWorkspaceChecked(
       result,
       config,
-      reports.keepNew(checked, item.diagnosticRoot),
+      reports.keepNew(checked, path.dirname(item.physical ?? config)),
     );
   }
   return result;
@@ -181,7 +188,7 @@ function emptyWorkspaceResult(): TtscBuildResult {
 }
 
 type WorkspaceCheck =
-  | { config: string; diagnosticRoot: string }
+  | { config: string; physical: string | null }
   | { config: string; error: unknown };
 
 function beginWorkspaceQueue(
@@ -191,12 +198,12 @@ function beginWorkspaceQueue(
   owner: string | undefined,
   physicalPath: PhysicalPath,
 ): WorkspaceCheck[] {
-  visited.add(physicalPath(consumer));
+  visited.add(physicalPath(consumer) ?? consumer);
   visited.add(consumer);
   if (owner !== undefined && !visited.has(owner)) {
     visited.add(owner);
     try {
-      visited.add(physicalPath(owner));
+      visited.add(physicalPath(owner) ?? owner);
     } catch {
       // The default config is a cycle boundary. Its spelling is still
       // claimed when its physical path cannot cross the config protocol.
@@ -229,9 +236,11 @@ function enqueueWorkspaceConfigs(
     visited.add(config);
     try {
       const physical = physicalPath(config);
-      if (physical !== config && visited.has(physical)) continue;
-      visited.add(physical);
-      queue.push({ config, diagnosticRoot: path.dirname(physical) });
+      if (physical !== null && physical !== config) {
+        if (visited.has(physical)) continue;
+        visited.add(physical);
+      }
+      queue.push({ config, physical });
     } catch (error) {
       queue.push({ config, error });
     }

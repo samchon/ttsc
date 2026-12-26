@@ -154,6 +154,7 @@ type fileLint struct {
 
   entry   cachedFileLint
   cached  bool
+  reused  bool
   scopes  ruleScopes
   passes  rulePasses
   pending atomic.Int32
@@ -193,6 +194,11 @@ func (f *fileLint) prepare() {
         f.scopes |= uncacheableScope
       }
       if !f.applyOnly() {
+        return
+      }
+      if f.scopes == 0 {
+        // The package can copy the cached buckets directly into its result.
+        f.reused = true
         return
       }
       f.passes = engine.passesOf(f.scopes)
@@ -260,6 +266,9 @@ func (f *fileLint) observedStands() bool {
     if target.stale {
       return false
     }
+  }
+  if index.standalone && len(entry.observedTargets) != 0 {
+    f.lint.cache.confirmTargetVersion(f.file, entry)
   }
   return true
 }
@@ -409,34 +418,60 @@ type laneStep struct {
   passes rulePasses
 }
 
+// resultBuckets returns the slices to copy in order. A file with no work
+// keeps its three cached buckets separate until the package collects them.
+func (f *fileLint) resultBuckets() [3][]*Finding {
+  if f.reused {
+    return [3][]*Finding{f.entry.astFindings, f.entry.typeFindings, f.entry.observedFindings}
+  }
+  return [3][]*Finding{f.findings}
+}
+
 // lintPackages runs the file rules of every package over one set of workers and
 // returns each package's findings in file order.
 //
 // Files that need the same checker form one lane, which one worker walks in
 // file order. A waiting file therefore never occupies a worker, and a long file
 // delays only the files of its own checker. Lanes start first because their
-// number bounds how far typed work can spread; the remaining workers walk the
-// rules that need no checker, of any file and package.
+// number bounds how far typed work can spread. Other workers walk rules
+// that need no checker across files and packages.
+//
+// One stable slot per non-nil file preserves input order across worker
+// completions (#3302). The final pass copies fresh and reused buckets
+// directly into each package's result. Each phase joins its workers before
+// returning or propagating a panic. The cache retains no scheduling slots.
 func lintPackages(packages []*packageLint, workers int) [][]*Finding {
-  files := make([][]*fileLint, len(packages))
-  var all []*fileLint
+  count := 0
   parallel := false
-  for i, lint := range packages {
-    files[i] = make([]*fileLint, 0, len(lint.files))
+  for _, lint := range packages {
     for _, file := range lint.files {
       if file != nil {
-        files[i] = append(files[i], &fileLint{lint: lint, file: file})
+        count++
       }
     }
-    all = append(all, files[i]...)
     parallel = parallel || !lint.checkers.inOrder
+  }
+  // Never move a slot once its atomics or shared walks are in use (#3302).
+  all := make([]fileLint, count)
+  files := make([][]fileLint, len(packages))
+  next := 0
+  for i, lint := range packages {
+    start := next
+    for _, file := range lint.files {
+      if file != nil {
+        all[next].lint, all[next].file = lint, file
+        next++
+      }
+    }
+    files[i] = all[start:next:next]
   }
   if !parallel {
     workers = 1
   }
   runWorkers(workers, len(all), func(i int) { all[i].prepare() })
   // The walks read the checker at the same time, so it is there before them.
-  for _, f := range all {
+  for i := range all {
+    f := &all[i]
     if checkers := &f.lint.checkers; f.passes&typedPass != 0 && checkers.borrow == nil && checkers.standalone != nil {
       checkers.shared, checkers.standalone = checkers.standalone(), nil
     }
@@ -454,7 +489,8 @@ func lintPackages(packages []*packageLint, workers int) [][]*Finding {
     }
     steps[lane] = append(steps[lane], step)
   }
-  for _, f := range all {
+  for i := range all {
+    f := &all[i]
     if f.passes == 0 {
       continue
     }
@@ -492,17 +528,21 @@ func lintPackages(packages []*packageLint, workers int) [][]*Finding {
   })
 
   findings := make([][]*Finding, len(packages))
-  for i := range packages {
+  for i, group := range files {
     total := 0
-    for _, f := range files[i] {
-      total += len(f.findings)
+    for j := range group {
+      for _, bucket := range group[j].resultBuckets() {
+        total += len(bucket)
+      }
     }
     if total == 0 {
       continue
     }
     findings[i] = make([]*Finding, 0, total)
-    for _, f := range files[i] {
-      findings[i] = append(findings[i], f.findings...)
+    for j := range group {
+      for _, bucket := range group[j].resultBuckets() {
+        findings[i] = append(findings[i], bucket...)
+      }
     }
   }
   return findings
@@ -511,8 +551,9 @@ func lintPackages(packages []*packageLint, workers int) [][]*Finding {
 // lintWorkers is the number of files walked at the same time.
 func lintWorkers() int { return runtime.GOMAXPROCS(0) }
 
-// runWorkers calls task for every index below count, in index order, on at most
-// workers goroutines, and returns after the last call.
+// runWorkers assigns each index below count once to at most workers goroutines.
+// A panic outside rule quarantine stops new assignments. Propagate it only
+// after the last worker releases the request's shared state (#3223).
 func runWorkers(workers, count int, task func(int)) {
   workers = min(workers, count)
   if workers < 2 {
@@ -522,17 +563,31 @@ func runWorkers(workers, count int, task func(int)) {
     return
   }
   var next atomic.Int64
+  var first sync.Once
+  var failure any
+  visit := func() {
+    defer func() {
+      if fault := recover(); fault != nil {
+        first.Do(func() {
+          next.Store(int64(count))
+          failure = fault
+        })
+      }
+    }()
+    for {
+      i := int(next.Add(1)) - 1
+      if i >= count {
+        return
+      }
+      task(i)
+    }
+  }
   var group sync.WaitGroup
   for range workers {
-    group.Go(func() {
-      for {
-        i := int(next.Add(1)) - 1
-        if i >= count {
-          return
-        }
-        task(i)
-      }
-    })
+    group.Go(visit)
   }
   group.Wait()
+  if failure != nil {
+    panic(failure)
+  }
 }

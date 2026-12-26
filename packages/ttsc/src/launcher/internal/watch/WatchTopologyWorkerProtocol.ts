@@ -22,7 +22,8 @@ import type { WatchTopology } from "./WatchTopology";
  */
 export namespace WatchTopologyWorkerProtocol {
   /**
-   * Only the core's selected data options cross the worker boundary.
+   * The core's selected data options and the client's subscription to sorted
+   * root reports cross the worker boundary.
    *
    * @evidence contracts/common.md#principled-implementation Deriving the data type from the core constructor keeps option meaning with its owner.
    * @evidence contracts/common.md#clear-and-simple-design One alias serves both ends of the worker's startup payload.
@@ -33,7 +34,9 @@ export namespace WatchTopologyWorkerProtocol {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The type grants no reuse.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type acquires no resource; the facade owns startup cloning.
    */
-  export type Options = ConstructorParameters<typeof WatchTopology>[0];
+  export type Options = ConstructorParameters<typeof WatchTopology>[0] & {
+    reportRoots?: boolean;
+  };
 
   /**
    * Callback implementations remain on the launcher thread.
@@ -47,7 +50,10 @@ export namespace WatchTopologyWorkerProtocol {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Callback declarations grant no event reuse; terminal failure belongs to one lifecycle.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Signatures acquire no resources; callback implementations own session retention and cleanup.
    */
-  export type Callbacks = ConstructorParameters<typeof WatchTopology>[1] & {
+  export type Callbacks = Omit<
+    ConstructorParameters<typeof WatchTopology>[1],
+    "beginNotificationBatch"
+  > & {
     /** Terminal thread loss requires the launcher to retire its watch session. */
     onFailure(error: unknown): void;
     /**
@@ -110,6 +116,8 @@ export namespace WatchTopologyWorkerProtocol {
         question: number;
         answer: ResidentCheckLookups | undefined;
       }
+    /** Deliver queued notifications once, even if more keep arriving. */
+    | { method: "flushNotifications" }
     | { method: "whenIdle" }
     | { method: "close" };
 
@@ -129,7 +137,9 @@ export namespace WatchTopologyWorkerProtocol {
 
   /**
    * Callbacks and answers use one FIFO port, preserving their causal order.
-   * Change callbacks carry the worker's revision after the notification.
+   * Change callbacks carry the worker's revision after the notification. A
+   * recoverable error carries `reload` when the lost watch covered a config,
+   * response file or other input that selects execution (#3218).
    *
    * @evidence contracts/common.md#principled-implementation Event tags distinguish callbacks from correlated success or failure, and one MessagePort orders callback transmission before operation completion.
    * @evidence contracts/common.md#clear-and-simple-design One union carries observed changes, coverage reports, recoverable errors and request outcomes.
@@ -144,12 +154,14 @@ export namespace WatchTopologyWorkerProtocol {
     | { id: number; ok: true }
     | { id: number; ok: false; error: unknown }
     | { event: "input"; change: WatchInputChange; membershipRevision: number }
+    /** Consecutive named compiler edits after the first, in arrival order. */
+    | { event: "edits"; paths: string[]; membershipRevision: number }
     | { event: "rewrite"; change: WatchInputChange; changedAt: number }
     | { event: "topology"; membershipRevision: number }
     | { event: "candidates"; question: number; paths: readonly string[] }
     | { event: "lookups"; question: number }
     | { event: "debug"; text: string }
-    | { event: "error"; location: string; error: unknown }
+    | { event: "error"; location: string; error: unknown; reload?: true }
     /** The topology could not be opened; nothing else follows. */
     | { event: "failure"; error: unknown }
     | { event: "roots" | "unavailable"; roots: readonly string[] };

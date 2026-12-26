@@ -1,3 +1,6 @@
+import path from "node:path";
+
+import { normalizeGraphInputObservation } from "../envelope/normalizeGraphInputObservation";
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
 import { sameHostInputRealpath } from "../inputs/sameHostInputRealpath";
 import type { TtscWatchInputBaseline } from "./TtscWatchInputBaseline";
@@ -9,15 +12,16 @@ import { isWatchInputKeyBaseline } from "./isWatchInputKeyBaseline";
  * Compare generation evidence with the main process's exact key baseline.
  *
  * A codec matches only the facts the baseline actually captured. Native,
- * listing and plugin-tree observations require their optional payloads;
+ * listing and plugin-tree observations require their optional payloads. A
+ * matching identity without a supported predicate proves nothing. Root
  * membership is a separate project walk and cannot match one path's baseline.
  *
  * @evidence contracts/common.md#principled-implementation Identity and every recorded codec fact must agree with a validated baseline; native predicates additionally require a supported version, stable producer identity, matching raw digest and physical target. Narrow discovery facts and absent optional native/listing/tree payloads cannot establish broader observations.
- * @evidence contracts/common.md#clear-and-simple-design Codec branches reuse the strict baseline guard and native realpath comparator, with one private refinement exposing the broader carrier.
+ * @evidence contracts/common.md#clear-and-simple-design Codec branches reuse the baseline guard, graph observation parser and native realpath comparator.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown state and unsupported membership fail comparison, while older baselines without a listing cannot silently validate a newly recorded listing predicate.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain optional observation coverage and membership limits, with separated tags following documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation Realpaths compare through actual native identity capabilities; listing names remain observed compiler values rather than case-folded OS assumptions.
- * @evidence contracts/performance.md#efficient-algorithms Structural baseline validation processes supplied keys/text and encoded listing names before the selected codec comparison. Ordered name equality visits at most E names and their compared text; physical-target predicates also pay native identity/path costs. Validation uses local key arrays, serialized key text and adjacent name buffers; comparison retains no copied listing or verdict.
+ * @evidence contracts/performance.md#efficient-algorithms Baseline validation checks key text and encoded listing names. Predicate normalization copies the supplied lists once and equality visits each name at most once. Only physical-target comparisons need an identity context.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The baseline is already captured by its key owner; this comparison stores no reusable verdict independent of that baseline's temporal validity.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The comparison retains no cache or native handle; its identity context and ordered entry comparison are call-local.
  */
@@ -26,9 +30,16 @@ export function watchInputEvidenceMatchesBaseline(
   baseline: TtscWatchInputKeyBaseline,
 ): boolean {
   if (
+    typeof evidence !== "object" ||
+    evidence === null ||
+    typeof evidence.missing !== "boolean" ||
+    (evidence.unavailable !== undefined &&
+      evidence.unavailable !== "missing" &&
+      evidence.unavailable !== "not-file") ||
+    typeof evidence.state !== "object" ||
+    evidence.state === null ||
     !isWatchInputKeyBaseline(baseline) ||
     evidence.identity !== baseline.identity ||
-    evidence.state === undefined ||
     evidence.workspace !== undefined
   ) {
     return false;
@@ -37,35 +48,44 @@ export function watchInputEvidenceMatchesBaseline(
   if (evidence.state.codec === "host") {
     return broad !== undefined && evidence.state.hash === broad.hostHash;
   }
-  const identities = createHostPathIdentityContext();
   if (evidence.state.codec === "graph") {
     return (
       broad !== undefined &&
       evidence.state.hash === broad.graphHash &&
+      (evidence.state.realpath === null ||
+        (typeof evidence.state.realpath === "string" &&
+          path.isAbsolute(evidence.state.realpath))) &&
       sameHostInputRealpath(
         evidence.state.realpath,
         broad.realpath.ok ? broad.realpath.path : null,
-        identities,
+        createHostPathIdentityContext(),
       )
     );
   }
-  // A key baseline records one path's own state, and the project's root-file
-  // membership is a walk over many; it never stands for one.
-  if (evidence.state.codec === "membership") return false;
-  // A plugin source directory's state is a walk over many files too, and a
-  // key baseline carries it only where it was captured as one.
+  // A tree can be unrequested (undefined) or unreadable (null).
   if (evidence.state.codec === "tree") {
-    return broad !== undefined && broad.tree === evidence.state.digest;
+    return (
+      typeof evidence.state.digest === "string" &&
+      broad?.tree === evidence.state.digest
+    );
   }
-  const observation = evidence.state.observation;
+  if (evidence.state.codec !== "predicates") return false;
+  const observation = normalizeGraphInputObservation(
+    evidence.state.observation,
+  );
+  if (observation === undefined) return false;
+  let identities: ReturnType<typeof createHostPathIdentityContext> | undefined;
   for (const predicate of observation.nativePredicates ?? []) {
     const current = broad?.nativePredicates?.[predicate.kind];
     if (
-      predicate.version !== 1 ||
       !predicate.identityStable ||
       current === undefined ||
       predicate.digest !== current.digest ||
-      !sameHostInputRealpath(predicate.realpath, current.realpath, identities)
+      !sameHostInputRealpath(
+        predicate.realpath,
+        current.realpath,
+        (identities ??= createHostPathIdentityContext()),
+      )
     ) {
       return false;
     }
@@ -125,7 +145,7 @@ export function watchInputEvidenceMatchesBaseline(
       !sameHostInputRealpath(
         observation.realpath.path,
         broad.realpath.path,
-        identities,
+        identities ?? createHostPathIdentityContext(),
       )
     ) {
       return false;

@@ -52,7 +52,8 @@ type ProjectInputSnapshot struct {
 }
 
 // RunProjectInputs prints the enabled ProjectRule dependency snapshot without
-// loading a TypeScript Program.
+// loading a TypeScript Program. Invalid rule settings still fail the command.
+// A separate recovery record lets watch observe repairs outside the Program.
 //
 // @evidence contracts/common.md#principled-implementation Resolved rule settings and physical identity determine normalized exact-file and glob declarations before Program loading; publisher and normalization failures are aggregated rather than reporting partial topology as complete.
 // @evidence contracts/common.md#clear-and-simple-design CLI parsing and JSON output reuse one dependency collector, with per-input normalization and duplicate sorting owned by helpers.
@@ -73,6 +74,9 @@ func runProjectInputsWithIO(args []string, stdout, stderr io.Writer) int {
   }
   snapshot, code := computeProjectInputs(opts)
   if code != 0 {
+    if len(snapshot.ReloadFiles) != 0 || len(snapshot.ReloadDirectories) != 0 {
+      writeJSONWithIO(stdout, stderr, map[string]ProjectInputSnapshot{"recovery": snapshot})
+    }
     return code
   }
   return writeJSONWithIO(stdout, stderr, snapshot)
@@ -84,19 +88,25 @@ func runProjectInputsWithIO(args []string, stdout, stderr io.Writer) int {
 func computeProjectInputs(opts *lspCommandOptions) (ProjectInputSnapshot, int) {
   stderr := opts.stderrWriter()
   resolver, err := acquireRules(opts.resident.rules, opts.pluginsJSON, opts.cwd, opts.tsconfig)
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return ProjectInputSnapshot{}, 2
-  }
   identity := normalizeProjectIdentity(
     opts.projectIdentity,
     opts.cwd,
     opts.tsconfig,
   )
+  if err != nil {
+    fmt.Fprintln(stderr, err)
+    var failed *configLoadError
+    if errors.As(err, &failed) {
+      if root := projectInputRoot(identity); root != "" {
+        return configInputs(failed.inputs, root).recovery(), 2
+      }
+    }
+    return ProjectInputSnapshot{}, 2
+  }
   snapshot, err := collectProjectInputs(resolver, identity)
   if err != nil {
     fmt.Fprintln(stderr, err)
-    return ProjectInputSnapshot{}, 2
+    return snapshot, 2
   }
   arguments, err := prepareCompilerArguments(opts.cwd, cachedvfs.From(osvfs.FS()), nil, "")
   if err != nil {
@@ -131,18 +141,9 @@ func projectInputRoot(identity publicrule.ProjectIdentity) string {
   return ""
 }
 
-func collectProjectInputs(
-  resolver RuleResolver,
-  identity publicrule.ProjectIdentity,
-) (ProjectInputSnapshot, error) {
-  engine := NewEngineWithResolver(resolver)
-  if err := engine.ConfigError(); err != nil {
-    return ProjectInputSnapshot{}, err
-  }
-  root := projectInputRoot(identity)
-  if root == "" {
-    return ProjectInputSnapshot{}, errors.New("@ttsc/lint: project inputs require a project root")
-  }
+// configInputs reads only path declarations, even when resolution stopped
+// before a usable set of rules existed.
+func configInputs(resolver RuleResolver, root string) ProjectInputSnapshot {
   snapshot := ProjectInputSnapshot{Root: filepath.ToSlash(root)}
   if source, ok := resolver.(interface{ ConfigPaths() []string }); ok {
     for _, location := range source.ConfigPaths() {
@@ -178,6 +179,38 @@ func collectProjectInputs(
       }
       directoryEntries[normalized] = append(directoryEntries[normalized], names...)
     }
+  }
+  snapshot.ReloadDirectories = uniqueProjectInputPatterns(
+    snapshot.ReloadDirectories,
+  )
+  snapshot.ReloadDirectoryEntries = reloadDirectoryEntries(
+    snapshot.ReloadDirectories,
+    directoryEntries,
+  )
+  return snapshot
+}
+
+// Only configuration files and discovery directories are known to be
+// complete enough for repair. Discard every partial publisher declaration.
+func (snapshot ProjectInputSnapshot) recovery() ProjectInputSnapshot {
+  snapshot.ReloadFiles = uniqueProjectInputPatterns(snapshot.ReloadFiles)
+  snapshot.Files = slices.Clone(snapshot.ReloadFiles)
+  snapshot.Globs = []string{}
+  return snapshot
+}
+
+func collectProjectInputs(
+  resolver RuleResolver,
+  identity publicrule.ProjectIdentity,
+) (ProjectInputSnapshot, error) {
+  root := projectInputRoot(identity)
+  if root == "" {
+    return ProjectInputSnapshot{}, errors.New("@ttsc/lint: project inputs require a project root")
+  }
+  snapshot := configInputs(resolver, root)
+  engine := NewEngineWithResolver(resolver)
+  if err := engine.ConfigError(); err != nil {
+    return snapshot.recovery(), err
   }
   var joined error
   for _, name := range engine.registry.projectNames() {
@@ -216,19 +249,12 @@ func collectProjectInputs(
       }
     }
   }
+  if joined != nil {
+    return snapshot.recovery(), joined
+  }
   snapshot.Files = uniqueProjectInputPatterns(snapshot.Files)
   snapshot.Globs = uniqueProjectInputPatterns(snapshot.Globs)
   snapshot.ReloadFiles = uniqueProjectInputPatterns(snapshot.ReloadFiles)
-  snapshot.ReloadDirectories = uniqueProjectInputPatterns(
-    snapshot.ReloadDirectories,
-  )
-  snapshot.ReloadDirectoryEntries = reloadDirectoryEntries(
-    snapshot.ReloadDirectories,
-    directoryEntries,
-  )
-  if joined != nil {
-    return ProjectInputSnapshot{}, joined
-  }
   return snapshot, nil
 }
 

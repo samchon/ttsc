@@ -34,7 +34,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    plugin source, a project input and a reload file inside the cache, edit
  *    each, and assert it is reported.
  * 4. Write below a Go build cache inside the project: assert no listing where
- *    ttsc's own variable names it, and one where `GOCACHE` does.
+ *    ttsc's own variable names it, and one where `GOCACHE` does. Retarget a
+ *    dedicated cache link outside the project and check both physical paths
+ *    before and after removing the link (#3110).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings and project-root rescans counted through its supplied operations, and reported input changes, are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The configured cacheDir names ttsc's cache independently of the default location, and tsconfig's outDir and rootDir fix the emitted output path; a JSON name and a new source are compiler-readable names that must list.
@@ -43,15 +45,20 @@ import { TestProject } from "../../../../utils/src/TestProject";
  */
 export async function test_watch_topology_passes_over_its_own_build_writes(): Promise<void> {
   // 4. Only a Go build cache that is ttsc's own is passed over.
-  assert.equal(
+  assert.deepEqual(
     await writeGoCache((cache) => ({ TTSC_GO_CACHE_DIR: cache })),
-    0,
+    [0],
     "a write in ttsc's Go build cache lists nothing",
   );
-  assert.equal(
+  assert.deepEqual(
     await writeGoCache((cache) => ({ GOCACHE: cache, TTSC_GO_CACHE_DIR: "" })),
-    1,
+    [1],
     "a write in the user's Go build cache is decided",
+  );
+  assert.deepEqual(
+    await writeGoCache((cache) => ({ TTSC_GO_CACHE_DIR: cache }), true),
+    [0, 0, 1, 1],
+    "stale physical cache roots after link replacement or removal",
   );
 
   const root = TestProject.physicalPath(
@@ -223,16 +230,19 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
  * Write below a Go build cache inside the project.
  *
  * @param env Which variable names the cache.
- * @returns How many listings the write started.
+ * @param relink Whether to move the cache through an unwatched junction.
+ * @returns How many listings each write started.
  */
 async function writeGoCache(
   env: (cache: string) => NodeJS.ProcessEnv,
-): Promise<number> {
+  relink: boolean = false,
+): Promise<number[]> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-go-cache-"),
   );
   const main = path.join(root, "src", "main.ts");
-  const object = path.join(root, "go-build", "ab", "object.json");
+  const cache = path.join(root, "go-build");
+  const object = path.join(cache, "ab", "object.json");
   for (const file of [main, object]) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "");
@@ -241,12 +251,16 @@ async function writeGoCache(
     path.join(root, "tsconfig.json"),
     JSON.stringify({ include: ["src"] }),
   );
+  const selected = relink
+    ? path.join(TestProject.tmpdir("ttsc-watch-cache-link-"), "selected")
+    : cache;
+  if (relink) fs.symlinkSync(cache, selected, "junction");
   let listings = 0;
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
     {
       cwd: root,
-      env: env(path.join(root, "go-build")),
+      env: env(selected),
       files: [],
       projectRoot: root,
       tsconfig: path.join(root, "tsconfig.json"),
@@ -275,11 +289,27 @@ async function writeGoCache(
   try {
     topology.refresh(false);
     await topology.whenIdle();
-    listings = 0;
-    fs.writeFileSync(object, "{}\n");
-    deliverWatchEvent(recorder.watchers, object, "rename");
-    await topology.whenIdle();
-    return listings;
+    const counts: number[] = [];
+    const write = async (file: string): Promise<void> => {
+      listings = 0;
+      fs.writeFileSync(file, "{}\n");
+      deliverWatchEvent(recorder.watchers, file, "rename");
+      await topology.whenIdle();
+      counts.push(listings);
+    };
+    await write(object);
+    if (relink) {
+      const replacement = path.join(root, "other-cache");
+      const next = path.join(replacement, "ab", "object.json");
+      fs.mkdirSync(path.dirname(next), { recursive: true });
+      fs.unlinkSync(selected);
+      fs.symlinkSync(replacement, selected, "junction");
+      await write(next);
+      await write(object);
+      fs.unlinkSync(selected);
+      await write(next);
+    }
+    return counts;
   } finally {
     topology.close();
   }

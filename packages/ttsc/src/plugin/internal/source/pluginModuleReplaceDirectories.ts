@@ -11,16 +11,16 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
 import { selectPluginModuleReplaceDirectories } from "./selectPluginModuleReplaceDirectories";
 
 /**
- * The local directories outside a plugin's Go module that its `go.mod`
- * `replace` directives name before the build prepares its scratch sources.
+ * The local directories a plugin's Go module needs to track separately or
+ * redirect when the build prepares its scratch sources.
  *
  * A `replace` whose target is a filesystem path (Go's rule: absolute, or
  * beginning with `./` or `../`) makes the build compile that directory as the
- * replaced module. A target inside the module is copied and keyed with it. An
- * outside target supplies a separate source population: the cache key digests
- * it, the load reports its state among `pluginSources`, and a watch observes
- * it. buildSourcePlugin snapshots and proves that target's copy, then anchors
- * the replacement to the copy before compiling. A relative target also has to
+ * replaced module. A target in the module snapshot is copied and keyed with it.
+ * An outside or pruned target supplies its own sources. The key digests it, the
+ * load reports its state among `pluginSources`, and a watch observes it.
+ * buildSourcePlugin snapshots and proves that target's copy, then anchors the
+ * replacement to the copy before compiling. A relative target also has to
  * resolve from the module's own directory, as it does for `go build` there, and
  * not from the scratch copy the build runs in. A non-UTF-8 physical POSIX path
  * cannot supply the string addresses used for selection and copying.
@@ -29,15 +29,18 @@ import { selectPluginModuleReplaceDirectories } from "./selectPluginModuleReplac
  * `go.mod`, not a copy of its grammar. Only the main module's directives count,
  * as Go ignores the `replace` directives of every other module.
  *
- * @param moduleRoot The plugin's Go module root, which holds its `go.mod`.
+ * @param source The original module root for watch selection. A build also
+ *   specifies where to read the manifest, keeping relative paths anchored at
+ *   the original root when verifying the copy.
  * @param env The build's effective environment.
  * @param goBinary The Go tool the build runs, or `undefined` to resolve it as
  *   the build does.
  * @param identities The load's record store, carried by a reader this call
  *   registers so the load's later reads reuse recorded syntax.
- * @returns Each replacement outside the module, sorted by module path: the
- *   replaced module path and version, the target as `go.mod` spells it, and the
- *   target's absolute path.
+ * @returns External replacements and, for builds, internal paths needing a
+ *   rewrite, sorted by module path. Each record carries the replaced module
+ *   path and version, the target as `go.mod` spells it, and the target's
+ *   absolute path.
  * @throws On non-ENOENT manifest reads, unusable Go query results, or a local
  *   replacement whose physical path cannot be represented as UTF-8. A no-marker
  *   manifest skips Go parsing here.
@@ -52,7 +55,7 @@ import { selectPluginModuleReplaceDirectories } from "./selectPluginModuleReplac
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This operation acquires no retained handle; the supplied load registry retains syntax readers until its caller releases the load. Without it the reader is call-owned. Native capture cleanup remains delegated and can fail; current physical identity contexts are call-owned and returned directories do not pin future state.
  */
 export function pluginModuleReplaceDirectories(
-  moduleRoot: string,
+  source: string | { moduleRoot: string; manifestDirectory: string },
   env: NodeJS.ProcessEnv,
   goBinary?: string,
   reader?: SourcePluginWorkspace.GoModReader,
@@ -60,10 +63,14 @@ export function pluginModuleReplaceDirectories(
   identities?: PluginContentIdentities.Store,
   projectRoot?: string,
 ): IPluginModuleReplaceDirectory[] {
-  const root = path.resolve(moduleRoot);
+  const root = path.resolve(
+    typeof source === "string" ? source : source.moduleRoot,
+  );
+  const manifest =
+    typeof source === "string" ? root : path.resolve(source.manifestDirectory);
   let text: string;
   try {
-    text = fs.readFileSync(path.join(root, "go.mod"), "utf8");
+    text = fs.readFileSync(path.join(manifest, "go.mod"), "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     throw error;
@@ -92,13 +99,14 @@ export function pluginModuleReplaceDirectories(
       identities,
       projectRoot,
     )
-  ).read(root);
+  ).read(manifest);
   // Parsed syntax may be shared; physical containment is current native state
   // and must be recomputed even when these manifest bytes are unchanged.
   return selectPluginModuleReplaceDirectories(
     root,
     parsed.directives,
     resolveReplacementPath,
+    typeof source !== "string",
   );
 }
 

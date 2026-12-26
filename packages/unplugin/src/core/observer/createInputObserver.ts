@@ -1,6 +1,9 @@
-import fs from "node:fs";
 import path from "node:path";
-import { createFilesystemPathIdentityContext } from "ttsc/path-identity";
+import {
+  createCaseSensitivityObservations,
+  createFilesystemPathIdentityContext,
+  filesystemPathIdentityKey,
+} from "ttsc/path-identity";
 import {
   PluginBuildEnvironmentWitness,
   pluginSourceCovers,
@@ -10,6 +13,7 @@ import { isClockProbePath } from "../transform/clock/isClockProbePath";
 import { refreshProcessClockReference } from "../transform/clock/refreshProcessClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscProjectSpellings } from "../transform/filesystem/TtscProjectSpellings";
+import { normalizeHostInputName } from "../transform/filesystem/normalizeHostInputName";
 import { pathIsWithin } from "../transform/filesystem/pathIsWithin";
 import { relativeToProject } from "../transform/filesystem/relativeToProject";
 import { inputMetadataEvidence } from "../transform/inputs/inputMetadataEvidence";
@@ -35,7 +39,7 @@ import type { LinkedPath } from "./LinkedPath";
 import type { WatchScope } from "./WatchScope";
 import { createOwnWriteFilter } from "./createOwnWriteFilter";
 import { createPendingInputs } from "./createPendingInputs";
-import { hasMultipleLinks } from "./hasMultipleLinks";
+import { inputAlias } from "./inputAlias";
 import { linkedComponents } from "./linkedComponents";
 import { nearestExistingDirectory } from "./nearestExistingDirectory";
 import { openWatchPoller } from "./openWatchPoller";
@@ -68,14 +72,17 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  * for their nearest available scope. Inputs a native scope cannot safely cover
  * share one bounded fallback poll; linked files also share topology checks
  * because retargeting a junction need not emit events on its old descendants.
- * Every event is re-checked against the input's recorded condition before an
- * owner hears it, so an event that changed nothing the compile observed is
- * silent. Native event names can have aliases missing from lexical indexes.
- * Each settled event batch therefore rechecks all registered conditions of the
- * reporting scope; directory admission still limits native watch coverage. A
- * recheck compares each input's metadata signature first and reads content only
- * when the signature moved or cannot stand for the bytes, so polling or
- * rechecking unchanged inputs costs metadata alone (samchon/ttsc#1965).
+ * An event can introduce a link above a still-missing input or replace the
+ * input itself with an alias. The wave renews coverage before checking the
+ * condition so the new target can report a later change. Every event is
+ * re-checked against the input's recorded condition before an owner hears it,
+ * so an event that changed nothing the compile observed is silent. Native event
+ * names can have aliases missing from lexical indexes. Each settled event batch
+ * therefore rechecks all registered conditions of the reporting scope;
+ * directory admission still limits native watch coverage. A recheck compares
+ * each input's metadata signature first and reads content only when the
+ * signature moved or cannot stand for the bytes, so polling or rechecking
+ * unchanged inputs costs metadata alone (samchon/ttsc#1965).
  *
  * Large event waves yield between bounded entry slices so native IPC and host
  * requests can advance. Each slice reads current facts with its own fresh
@@ -123,14 +130,11 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *
  * @evidence contracts/portability.md#os-neutral-implementation
  *   Filesystem identity comes from ttsc/path-identity and directory
- *   capabilities rather than a universal lowercase path. Unknown case policy
- *   keeps exact identity, routes both case candidates and requires polling;
- *   an observed or supplied insensitive-directory answer folds registration
- *   aliases. Event history includes all alias key forms without claiming that
- *   their spellings identify the same filesystem object.
- *   The actual host chooses the default broker on Windows/macOS and Linux
- *   recursive backend otherwise; the injected platform selects identity grammar,
- *   not a foreign filesystem implementation. Native path reads remain native.
+ *   capabilities. Each parent can authorize ASCII folding of its child alone.
+ *   Unknown policy preserves spelling and requires polling at the input.
+ *   Folded event names select candidates for proof without granting coverage.
+ *   The host chooses its watcher and supplies native paths. A supplied
+ *   platform selects the identity grammar and the default case probe.
  *   Native failures and uncovered link topology motivate the shared polling
  *   boundary, whose behavior remains owned by the observer.
  *
@@ -142,22 +146,27 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   native aliases; unrelated scopes are not selected. Registration also builds
  *   ancestor aliases/contributions and serializes nonmembership evidence. Native
  *   identity queries, owner/condition fanout, membership walks, predicate lists
- *   and plugin-tree proofs retain path/content/entry costs. Admission scans live
- *   membership/tree conditions; one prune per changed scope avoids repeated
- *   retirement scans. Poll slices bound selected probes, not dependent fanout,
- *   native read bytes or proof duration. A selected input whose separable
+ *   and plugin-tree proofs retain path/content/entry costs. Exact admission
+ *   uses at most two map lookups. Other spellings check only candidates with
+ *   the same lowercase path. Admission can also scan live membership and tree
+ *   conditions. One prune per changed scope avoids repeated retirement scans.
+ *   Each poll visits at most one rotation of each population
+ *   and at most 64 entries and 64 links. This bounds probes. Dependent fanout,
+ *   native read bytes and proof duration vary. An input whose separable
  *   signature still holds costs one metadata read; content capture follows
- *   only a moved or unproven signature. An event slice also resolves each
- *   distinct link its signed inputs are reached through.
+ *   only a moved or unproven signature. Each event slice walks the reporting
+ *   scopes' ancestors and resolves distinct links. A leaf without current
+ *   metadata needs a link check. Only changed topology renews coverage.
  *   Native event waves also bound entries per turn, retaining their fixed
  *   population and owner-result maps until completion or disposal. Poll scope
  *   and link fanout beyond the immediate slice joins that yielding queue.
- *   Named-event history uses at most three lexical keys per path without native
+ *   Named-event history uses one candidate per path without native
  *   namespace queries. Each replacement validates at most 17 native
  *   roots once before binding inputs; each poll and native callback validates
  *   its current locations afresh. An external registration scans the bounded scope
  *   population for exact lexical ancestors, validating their current identity
- *   and physical containment before sharing native coverage.
+ *   and physical containment before sharing native coverage. A different
+ *   spelling of a scope also requires the same native directory identity.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Owners with the same resolved lexical input and recorded condition key
@@ -169,9 +178,17 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   Pinned roots follow the same identity rule. Same-root reattachment rebuilds
  *   failed coverage while retaining owner conditions; until then one shared
  *   fallback poll checks uncovered inputs.
- *   Changed condition keys lose their
- *   previous ownership, and rename/removal/reanchor boundaries retire stale
- *   path memos. One clock reference is minted per check that reads content or a plugin tree or follows a rolled-back clock, and an entry's signature serves later checks until a new condition, a retargeted link or a failed scope clears it.
+ *   A moved link renews its dependent subscriptions before the next proof,
+ *   in the same bounded slices as condition checks. A spelling can hold
+ *   several conditions for one owner. Replacement releases
+ *   every key that owner dropped. Replacing an input with a sibling retains
+ *   the parent's case answer. Renames and unnamed events clear these answers
+ *   without changing the exact spellings each input contributes. Reattachment
+ *   rebuilds coverage with fresh observations.
+ *   Siblings under one scope share an ancestor walk per slice. A content or
+ *   plugin-tree check or a clock rollback needs one clock reference. A new
+ *   condition, retargeted link, failed scope or reattachment clears the
+ *   entry's signature.
  *   Ordinary checks share namespace facts only within each fresh synchronous
  *   phase, never between phases or turns. Delayed reports retain registration
  *   identity, so a replaced or forgotten owner cannot receive an old effect.
@@ -181,14 +198,17 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   failures; a thrown backend close is not certified as released. Conditions
  *   remove their directory contributions when they leave; root or polling
  *   policy changes and lost project-root authority rebuild scopes on attachment
- *   without retaining old admission history. Failed scopes relinquish callback
- *   authority before attempting close, even when close throws. Retired poll
- *   callbacks cannot act on a later observer lifetime.
+ *   without retaining old admission history. Reattachment replaces the pending
+ *   population but preserves changes already found for live registrations.
+ *   Failed scopes relinquish callback authority before attempting close,
+ *   even when close throws. Retired poll callbacks cannot act on a later
+ *   observer lifetime.
  *   Conditions and owners still require input-proportional memory, and a capped
  *   scope count does not bound the number of admitted descendant subscriptions
  *   or input/path/evidence bytes. Change history clears above 100,000 keys;
- *   unknown-case ancestor memos live until their reset boundary. Named events
- *   retain history keys without adding unrelated directories to those memos.
+ *   directory policies last at most until the last contributing alias leaves.
+ *   Registration shares a temporary identity context through the current batch.
+ *   Named events add no directories to the retained observations.
  *   Dispose clears registrations/timers but retains the opened root and permits
  *   later delivery to reacquire scopes. Callback/proof/poll-construction
  *   exceptions can escape; this operation provides no general rollback of
@@ -201,9 +221,9 @@ export function createInputObserver(
   includeReloadInputs = false,
 ): InputObserver {
   const entries = new Map<string, InputEntry>();
-  const aliases = new Map<string, Set<InputEntry>>();
-  const renameAliases = new Map<string, Set<InputEntry>>();
-  const ownerInputs = new Map<string, Map<string, string>>();
+  // Most spellings have one condition. A project root can carry both a
+  // directory observation and membership in the same delivery (#3253).
+  const ownerInputs = new Map<string, Map<string, string | Set<string>>>();
   const ownerRegistrations = new Map<string, object>();
   const pending = createPendingInputs();
   const ownWriteFilter = createOwnWriteFilter(() => entries.values());
@@ -214,10 +234,10 @@ export function createInputObserver(
   const trees = new Set<InputEntry>();
   const polled = new Set<InputEntry>();
   const links = new Map<string, LinkedPath>();
+  const retargeted = new Set<InputEntry>();
   const scopes = new Map<string, WatchScope>();
   const scopesToPrune = new Set<WatchScope>();
-  const componentLinks = new Map<string, string | null>();
-  const missingComponents = new Set<string>();
+  const componentLinks = new Map<string, boolean | null>();
   const changes = new Map<string, number>();
   // Whether the observer has opened: an owner registered before it is not
   // observed, since no root anchors its project scope yet.
@@ -243,6 +263,7 @@ export function createInputObserver(
   let pollIterator: SetIterator<InputEntry> | undefined;
   let poller: { close(): void } | undefined;
   let flushTimer: NodeJS.Timeout | undefined;
+  let wave: InputEntry[] | undefined;
 
   const open = operations.watch ?? selectRecursiveWatch();
   const openPoller = operations.poll ?? openWatchPoller;
@@ -250,87 +271,81 @@ export function createInputObserver(
   const contentFilesystem =
     operations.filesystem ?? DEFAULT_FILESYSTEM_OPERATIONS;
   const clockMoved = operations.clockMoved ?? wallClockMovedBack();
-  const createCaseIdentities = () =>
-    createFilesystemPathIdentityContext({
-      ...(operations.caseSensitive === undefined
-        ? {}
-        : { caseSensitive: operations.caseSensitive }),
+  // Keep only the policies of live directories between registrations (#3402).
+  // Register the new aliases before withdrawing the old ones so a sibling
+  // replacement never pays for a second Windows case query (#1443).
+  const directoryOwners = new Map<string, number>();
+  const directoryFacts = new Map<
+    string,
+    { key?: string; sensitive: boolean | undefined }
+  >();
+  const createCaseIdentities = () => {
+    const probe =
+      operations.caseSensitive ??
+      createCaseSensitivityObservations({ platform });
+    return createFilesystemPathIdentityContext({
+      caseSensitive(directory) {
+        const known = directoryFacts.get(directory);
+        if (known !== undefined) return known.sensitive;
+        const sensitive = probe(directory);
+        // A prefix above the scope root needs no admission key of its own.
+        if (directoryOwners.has(directory))
+          directoryFacts.set(directory, { sensitive });
+        return sensitive;
+      },
       platform,
       throwOnRealpathError: false,
     });
-  let caseIdentities = createCaseIdentities();
-  const directoryCaseSensitivity = new Map<string, boolean | undefined>();
-  let pathIdentityMemosDirty = false;
-  // Whether a rename has been heard since the memos were last reset. Only a
-  // rename can make a remembered path fact wrong, so only a removal that
-  // follows one resets them; a removal for a registration that replaced its
-  // inputs keeps them, which on Windows spares one `fsutil` query per
-  // directory (samchon/ttsc#1443).
-  let topologyChanged = false;
+  };
+  let caseIdentities: ReturnType<typeof createCaseIdentities> | undefined;
 
   /** Drop path facts after topology or ownership changes make them stale. */
   const resetPathIdentityMemos = (): void => {
-    caseIdentities = createCaseIdentities();
-    directoryCaseSensitivity.clear();
-    pathIdentityMemosDirty = false;
-    topologyChanged = false;
+    caseIdentities = undefined;
+    directoryFacts.clear();
   };
 
-  /** Lexical event key under the nearest existing directory's case policy. */
+  // Share the directory prefix and its child policy across sibling inputs.
+  // Admission outside registration cannot retain an unrelated directory.
+  const factsFor = (directory: string) => {
+    const known = directoryFacts.get(directory);
+    if (known?.key !== undefined) return known;
+    const identities = caseIdentities ?? createCaseIdentities();
+    const facts = {
+      sensitive: identities.caseSensitive(directory),
+      key: identities.lexicalKey(directory),
+    };
+    if (directoryOwners.has(directory)) directoryFacts.set(directory, facts);
+    return facts;
+  };
+
+  // A child's case policy cannot fold a sensitive ancestor (#3401).
   const watchPathKey = (file: string): string => {
-    const absolute = path.resolve(file);
-    let current = path.dirname(absolute);
-    const traversed: string[] = [];
-    let sensitive: boolean | undefined;
-    for (;;) {
-      const cacheKey = current;
-      sensitive = directoryCaseSensitivity.get(cacheKey);
-      if (directoryCaseSensitivity.has(cacheKey)) break;
-      traversed.push(cacheKey);
-      try {
-        if (fs.statSync(current).isDirectory()) {
-          sensitive = caseIdentities.caseSensitive(current);
-          break;
-        }
-      } catch {
-        // A missing suffix inherits the nearest existing ancestor's policy.
-      }
-      const parent = path.dirname(current);
-      if (parent === current) {
-        // An unmeasured policy remains unknown, preserving exact spelling.
-        sensitive = caseIdentities.caseSensitive(current);
-        break;
-      }
-      current = parent;
-    }
-    for (const directory of traversed) {
-      directoryCaseSensitivity.set(directory, sensitive);
-    }
-    return sensitive === false ? absolute.toLowerCase() : absolute;
+    const parent = path.dirname(file);
+    if (parent === file) return filesystemPathIdentityKey(file, platform);
+    const { key, sensitive } = factsFor(parent);
+    const name = normalizeHostInputName(
+      path.basename(file),
+      sensitive !== false,
+    );
+    return `${key}\0${name}`;
   };
 
-  /** Unknown case policy broadens event candidates, never identity equality. */
-  const watchEventKeys = (file: string): string[] => {
-    const absolute = path.resolve(file);
-    const key = watchPathKey(absolute);
-    return directoryCaseSensitivity.get(path.dirname(absolute)) === undefined
-      ? [key, `unknown-case\0${absolute.toLowerCase()}`]
-      : [key];
-  };
-
-  /**
-   * Candidate history covers every registration key without querying its case
-   * policy. Extra matches only request proof; they never establish identity.
-   */
-  const watchChangeKeys = (absolute: string): string[] => {
-    const folded = absolute.toLowerCase();
-    return [absolute, folded, `unknown-case\0${folded}`];
-  };
-
-  const unbindAlias = (alias: string, entry: InputEntry): void => {
-    const indexed = aliases.get(alias);
-    indexed?.delete(entry);
-    if (indexed?.size === 0) aliases.delete(alias);
+  // Lowercasing only selects candidates. Compare both spellings under the
+  // current parent policies, even if one predates a rename (#3421).
+  const admitsDirectory = (scope: WatchScope, directory: string): boolean => {
+    const candidates = scope.directories.get(directory.toLowerCase());
+    if (candidates === undefined) return false;
+    if (typeof candidates === "string")
+      return (
+        candidates === directory ||
+        watchPathKey(candidates) === watchPathKey(directory)
+      );
+    if (candidates.has(directory)) return true;
+    const key = watchPathKey(directory);
+    for (const spelling of candidates.keys())
+      if (watchPathKey(spelling) === key) return true;
+    return false;
   };
 
   /** The policies of an entry's membership conditions. */
@@ -390,10 +405,7 @@ export function createInputObserver(
   };
 
   const closeScope = (scope: WatchScope): void => {
-    // The root's case policy may have changed with its physical location.
-    // Retire by owned scope identity rather than recomputing its old map key.
-    for (const [key, candidate] of scopes)
-      if (candidate === scope) scopes.delete(key);
+    if (scopes.get(scope.root) === scope) scopes.delete(scope.root);
     const watcher = scope.watcher;
     scope.watcher = undefined;
     try {
@@ -435,56 +447,60 @@ export function createInputObserver(
   const recordChange = (eventType: string, file: string): void => {
     const absolute = path.resolve(file);
     const parent = path.dirname(absolute);
-    const direct = new Set<string>();
-    const parents = new Set<string>();
     if (eventType === "rename") {
-      // Keep the active identity context until affected entries are removed.
-      // Their alias and scope indexes were built with that context; changing
-      // only the resolver here could make later events unable to reach them.
-      // `check()` resets the memos atomically if this topology change removes
-      // an entry, while unrelated renames leave still-valid indexes intact.
+      resetPathIdentityMemos();
       componentLinks.clear();
-      missingComponents.clear();
-      topologyChanged = true;
     }
     changeSequence += 1;
-    for (const key of watchChangeKeys(absolute)) direct.add(key);
-    for (const key of watchChangeKeys(parent)) parents.add(key);
-    for (const key of direct) {
-      componentLinks.delete(key);
-      missingComponents.delete(key);
-      changes.set(key, changeSequence);
-    }
-    for (const key of parents) changes.set(key, changeSequence);
+    componentLinks.delete(absolute);
+    // A candidate can request an extra proof, never authorize a shared scope.
+    changes.set(absolute.toLowerCase(), changeSequence);
+    changes.set(parent.toLowerCase(), changeSequence);
     if (changes.size > (operations.historyLimit ?? MAX_CHANGE_HISTORY)) {
       changes.clear();
       historyFloor = changeSequence;
     }
   };
 
-  const remove = (entry: InputEntry): void => {
+  const remove = (entry: InputEntry, renewing = false): void => {
     entries.delete(entry.file);
     ownWriteFilter.inputsChanged();
     pending.remove(entry);
+    retargeted.delete(entry);
     memberships.delete(entry);
     trees.delete(entry);
     polled.delete(entry);
-    for (const alias of entry.aliases) unbindAlias(alias, entry);
-    entry.aliases.clear();
-    for (const alias of entry.renameAliases) {
-      const indexed = renameAliases.get(alias);
-      indexed?.delete(entry);
-      if (indexed?.size === 0) renameAliases.delete(alias);
+    for (const alias of entry.aliases) {
+      const directory = path.dirname(alias);
+      const remaining = directoryOwners.get(directory)! - 1;
+      if (remaining === 0) {
+        directoryOwners.delete(directory);
+        directoryFacts.delete(directory);
+      } else directoryOwners.set(directory, remaining);
     }
-    entry.renameAliases.clear();
+    entry.aliases.clear();
     for (const scope of entry.scopes) {
-      for (const key of entry.scopeDirectories.get(scope) ?? []) {
-        const contributors = scope.directories.get(key)! - 1;
-        if (contributors === 0) scope.directories.delete(key);
-        else scope.directories.set(key, contributors);
+      for (const directory of entry.scopeDirectories.get(scope) ?? []) {
+        const key = directory.toLowerCase();
+        const candidates = scope.directories.get(key)!;
+        if (typeof candidates === "string") {
+          scope.directories.delete(key);
+          continue;
+        }
+        const contributors = candidates.get(directory)! - 1;
+        if (contributors === 0) candidates.delete(directory);
+        else candidates.set(directory, contributors);
+        if (candidates.size === 0) scope.directories.delete(key);
       }
       scope.entries.delete(entry);
-      if (scope.entries.size === 0 && !scope.pinned) closeScope(scope);
+      // A renewed external spelling still needs the same lexical parent.
+      // Release its former target first so the scope limit admits a new one.
+      if (
+        scope.entries.size === 0 &&
+        !scope.pinned &&
+        !(renewing && scope.root === entry.externalRoot && !scope.failed)
+      )
+        closeScope(scope);
       else scopesToPrune.add(scope);
     }
     entry.scopeDirectories.clear();
@@ -499,15 +515,52 @@ export function createInputObserver(
     // can introduce arbitrary missing ancestors, so discard the shared memo
     // when one leaves rather than retaining its path components indefinitely.
     componentLinks.clear();
-    missingComponents.clear();
     if (links.size === 0) linkIterator = undefined;
     if (polled.size === 0) pollIterator = undefined;
-    if (topologyChanged) pathIdentityMemosDirty = true;
+  };
+
+  const releaseCondition = (
+    entry: InputEntry,
+    owner: string,
+    key: string,
+  ): boolean => {
+    const condition = entry.conditions.get(key);
+    if (!condition?.owners.delete(owner) || condition.owners.size !== 0)
+      return false;
+    return entry.conditions.delete(key);
+  };
+
+  const withdraw = (
+    owner: string,
+    previous: Map<string, string | Set<string>>,
+    current?: Map<string, string | Set<string>>,
+  ): void => {
+    for (const [registration, keys] of previous) {
+      const kept = current?.get(registration);
+      if (kept === keys) continue;
+      const suffix = registration.indexOf("\0");
+      const entry = entries.get(
+        suffix < 0 ? registration : registration.slice(0, suffix),
+      );
+      if (entry === undefined) continue;
+      let removed = false;
+      if (typeof keys === "string") {
+        if (kept instanceof Set && kept.has(keys)) continue;
+        removed = releaseCondition(entry, owner, keys);
+      } else {
+        for (const key of keys) {
+          if (kept === key || (kept instanceof Set && kept.has(key))) continue;
+          if (releaseCondition(entry, owner, key)) removed = true;
+        }
+      }
+      if (entry.conditions.size === 0) remove(entry);
+      else if (removed) refreshConditionCoverage(entry);
+    }
   };
 
   const check = (
     selected: Iterable<InputEntry>,
-    report: (change: InputObserverChange) => void = onChanged,
+    waveReport?: (change: InputObserverChange) => void,
   ): void => {
     const current = [...selected].filter(
       (entry) => entries.get(entry.file) === entry,
@@ -558,6 +611,33 @@ export function createInputObserver(
       }
     };
     observeMetadata();
+    // A file can acquire a hard link on a change event. A leaf can also
+    // become a symlink without changing a recorded predicate (#3350).
+    if (waveReport !== undefined) {
+      for (const entry of current) {
+        if (quiet.has(entry) || retargeted.has(entry)) continue;
+        const alias = metadata.get(entry)?.notificationAuthoritative
+          ? undefined
+          : inputAlias(entry.file);
+        if (alias !== entry.alias) retargeted.add(entry);
+      }
+    }
+    // A missing file can stay missing across a retarget. Only the new target
+    // can report its creation (#3251). Release the old scopes before claiming
+    // new ones, outside the link poll's cursor (#3254). A stamp taken before
+    // the new subscription cannot certify a subsequent read.
+    if (retargeted.size !== 0) {
+      const moved = current.filter((entry) => retargeted.has(entry));
+      if (moved.length !== 0) {
+        for (const entry of moved) {
+          quiet.delete(entry);
+          metadata.delete(entry);
+          remove(entry, true);
+        }
+        resetPathIdentityMemos();
+        for (const entry of moved) reattach(entry);
+      }
+    }
     // Every other entry is read below, so its stamp needs a newer reference.
     if (quiet.size !== contentEntries.size && !contentMinted) {
       mintContentReference();
@@ -668,11 +748,10 @@ export function createInputObserver(
         refreshConditionCoverage(entry);
       }
     }
-    if (pathIdentityMemosDirty) resetPathIdentityMemos();
     updatePoller();
     for (const owner of reloaded) invalidated.delete(owner);
     if (reloaded.size !== 0 || invalidated.size !== 0) {
-      report({
+      (waveReport ?? onChanged)({
         invalidate: invalidated,
         reload: reloaded,
         ...(reloadInputs === undefined ? {} : { reloadInputs }),
@@ -706,32 +785,16 @@ export function createInputObserver(
   };
 
   const bindAlias = (entry: InputEntry, alias: string): void => {
-    for (const key of watchEventKeys(alias)) {
-      if (entry.aliases.has(key)) continue;
-      entry.aliases.add(key);
-      let indexed = aliases.get(key);
-      if (indexed === undefined) {
-        indexed = new Set();
-        aliases.set(key, indexed);
-      }
-      indexed.add(entry);
-    }
+    if (entry.aliases.has(alias)) return;
+    entry.aliases.add(alias);
+    const directory = path.dirname(alias);
+    directoryOwners.set(directory, (directoryOwners.get(directory) ?? 0) + 1);
   };
 
   const bindRenameAncestors = (entry: InputEntry, file: string): void => {
     let current = path.dirname(path.resolve(file));
     for (;;) {
-      for (const key of watchEventKeys(current)) {
-        if (!entry.renameAliases.has(key)) {
-          entry.renameAliases.add(key);
-          let indexed = renameAliases.get(key);
-          if (indexed === undefined) {
-            indexed = new Set();
-            renameAliases.set(key, indexed);
-          }
-          indexed.add(entry);
-        }
-      }
+      bindAlias(entry, current);
       const parent = path.dirname(current);
       if (parent === current) return;
       current = parent;
@@ -744,10 +807,20 @@ export function createInputObserver(
     pinned = false,
   ): WatchScope | undefined => {
     root = path.resolve(root);
-    const key = watchPathKey(root);
-    let scope =
-      scopes.get(key) ??
-      [...scopes.values()].find((candidate) => candidate.root === root);
+    let scope = scopes.get(root);
+    if (external && scope === undefined) {
+      const key = watchPathKey(root);
+      scope = [...scopes.values()].find(
+        (candidate) =>
+          !candidate.failed &&
+          candidate.identity !== undefined &&
+          candidate.root.length === root.length &&
+          watchPathKey(candidate.root) === key &&
+          watchLocationIdentity(root, DEFAULT_FILESYSTEM_OPERATIONS) ===
+            candidate.identity &&
+          scopeLocationHolds(candidate),
+      );
+    }
     if (external && scope === undefined) {
       // A recursive observer can admit more descendants without another
       // native handle. Require exact lexical descent as well as current
@@ -816,13 +889,13 @@ export function createInputObserver(
         lastEventAt: 0,
         startedAt: changeSequence,
       };
-      scopes.set(key, scope);
+      scopes.set(root, scope);
       try {
         const owned = scope;
         scope.watcher = open(
           root,
           (eventType, file) => {
-            if (scopes.get(key) !== owned || owned.failed) return;
+            if (scopes.get(root) !== owned || owned.failed) return;
             if (!scopeLocationHolds(owned)) {
               failScope(owned);
               updatePoller();
@@ -830,6 +903,7 @@ export function createInputObserver(
             }
             if (file === null) {
               resetPathIdentityMemos();
+              componentLinks.clear();
               changeSequence += 1;
               owned.lastEventAt = changeSequence;
               historyFloor = changeSequence;
@@ -845,12 +919,12 @@ export function createInputObserver(
             );
           },
           () => {
-            if (scopes.get(key) !== owned || owned.failed) return;
+            if (scopes.get(root) !== owned || owned.failed) return;
             failScope(owned);
             updatePoller();
           },
           (directory) =>
-            owned.directories.has(watchPathKey(directory)) ||
+            admitsDirectory(owned, directory) ||
             admitsMembership(owned, directory) ||
             admitsTree(owned, directory),
           // Only the project's own scope may be proven through a probe below
@@ -899,7 +973,14 @@ export function createInputObserver(
     }
     const scope = ensureScope(root, external, !external);
     if (scope === undefined) return false;
-    if (external && scope.root !== path.resolve(root)) {
+    if (external && file === entry.file) entry.externalRoot = scope.root;
+    if (external && scope.root !== root) {
+      // A backend tracks names under the spelling it opened. Keep the
+      // registration's spelling for link checks and future reattachment.
+      if (!root.startsWith(`${scope.root}${path.sep}`)) {
+        if (file === entry.file) entry.externalRoot = root;
+        file = path.resolve(scope.root, path.relative(root, file));
+      }
       // Admission is new even though the ancestor handle predates the
       // compilation. Replay this entry's condition over that subscription
       // window; later deliveries can share the established coverage.
@@ -923,13 +1004,19 @@ export function createInputObserver(
       directory !== scope.root && pathIsWithin(directory, scope.root);
       directory = path.dirname(directory)
     ) {
-      const directoryKey = watchPathKey(directory);
-      if (contributed.has(directoryKey)) break;
-      contributed.add(directoryKey);
-      scope.directories.set(
-        directoryKey,
-        (scope.directories.get(directoryKey) ?? 0) + 1,
-      );
+      if (contributed.has(directory)) break;
+      contributed.add(directory);
+      const key = directory.toLowerCase();
+      let candidates = scope.directories.get(key);
+      if (candidates === undefined) {
+        scope.directories.set(key, directory);
+        continue;
+      }
+      if (typeof candidates === "string") {
+        candidates = new Map([[candidates, 1]]);
+        scope.directories.set(key, candidates);
+      }
+      candidates.set(directory, (candidates.get(directory) ?? 0) + 1);
     }
     scope.watcher?.track?.(file);
     return !scope.failed;
@@ -995,15 +1082,27 @@ export function createInputObserver(
     const target = realpath(file);
     if (target === link.target) return [];
     link.target = target;
-    for (const entry of link.inputs) entry.signature = undefined;
+    for (const entry of link.inputs) {
+      entry.signature = undefined;
+      if (!polling) retargeted.add(entry);
+    }
     return link.inputs;
+  };
+
+  // The compiler can spell an input under either root of a linked project.
+  const componentRoot = (entry: InputEntry): string | undefined => {
+    if (entry.externalRoot !== undefined) return entry.externalRoot;
+    if (project === undefined) return undefined;
+    return project.spelling !== project.physical &&
+      !pathIsWithin(entry.file, project.spelling)
+      ? project.physical
+      : project.spelling;
   };
 
   const scheduleFlush = (): void => {
     if (pending.empty() || flushTimer !== undefined) return;
     // Freeze this wave, leaving events arriving between turns in pending for
     // the next wave. No path observation or identity context crosses a yield.
-    let selected: InputEntry[] | undefined;
     const reload = new Map<string, object>();
     const invalidate = new Map<string, object>();
     const reloadInputs = includeReloadInputs
@@ -1011,18 +1110,39 @@ export function createInputObserver(
       : undefined;
     let offset = 0;
     const flush = (): void => {
-      if (selected === undefined) {
-        selected = pending.take();
+      if (wave === undefined) {
+        wave = pending.take();
+        offset = 0;
       }
-      const chunk = selected.slice(offset, offset + MAX_EVENT_PROBES_PER_TURN);
+      const chunk = wave.slice(offset, offset + MAX_EVENT_PROBES_PER_TURN);
       offset += chunk.length;
-      // An event can retarget a link, so only here do signatures wait for one
-      // real-path resolution per link their inputs are reached through.
-      const linked = new Set(
-        chunk
-          .filter((entry) => entry.signature !== undefined)
-          .flatMap((entry) => [...entry.links]),
-      );
+      const linked = new Set<string>();
+      const components = new Map<string, boolean | null>();
+      const siblings = new Map<string, string[] | undefined>();
+      for (const entry of chunk) {
+        if (entries.get(entry.file) !== entry) continue;
+        for (const file of entry.links) linked.add(file);
+        // A Linux subscription replays its opening window as a change,
+        // even if a rename introduced a new link (#3316, #3350).
+        const root = componentRoot(entry);
+        if (root === undefined) continue;
+        const key = root + "\0" + path.dirname(entry.file);
+        if (!siblings.has(key)) {
+          const files = linkedComponents(entry.file, root, components);
+          siblings.set(key, files);
+        }
+        const current = siblings.get(key);
+        if (current === undefined) {
+          requirePolling(entry);
+          continue;
+        }
+        const count = entry.links.size - Number(entry.links.has(entry.file));
+        if (
+          current.length !== count ||
+          current.some((file) => !entry.links.has(file))
+        )
+          retargeted.add(entry);
+      }
       for (const file of linked) {
         const link = links.get(file);
         if (link === undefined) continue;
@@ -1049,12 +1169,13 @@ export function createInputObserver(
           if (registration !== undefined) invalidate.set(owner, registration);
         }
       });
-      if (offset < selected.length) {
+      if (offset < wave.length) {
         flushTimer = setTimeout(flush, 0);
         flushTimer.unref();
         return;
       }
       flushTimer = undefined;
+      wave = undefined;
       // A replacement can answer the old registration while this wave yields.
       // Only its own still-current registration may receive a delayed effect.
       for (const [owner, registration] of reload) {
@@ -1089,6 +1210,7 @@ export function createInputObserver(
       }
     }
     scopesToPrune.clear();
+    caseIdentities = undefined;
     const needed =
       links.size !== 0 || polled.size !== 0 || verifiableScopes().length !== 0;
     if (!needed) {
@@ -1115,11 +1237,9 @@ export function createInputObserver(
           for (const entry of scope.entries) selected.add(entry);
         }
       }
-      for (
-        let count = 0;
-        count < MAX_FALLBACK_PROBES_PER_TICK && polled.size !== 0;
-        count += 1
-      ) {
+      // A cursor may wrap once, but never revisit a member this tick (#3254).
+      const inputs = Math.min(MAX_FALLBACK_PROBES_PER_TICK, polled.size);
+      for (let count = 0; count < inputs; count += 1) {
         pollIterator ??= polled.values();
         let next = pollIterator.next();
         if (next.done) {
@@ -1136,11 +1256,8 @@ export function createInputObserver(
       // through the project-root observer. Probe counts are bounded, but a
       // retarget can fan out to all dependent entries, and native/query/content
       // work for selected inputs is not a constant CPU or byte bound.
-      for (
-        let count = 0;
-        count < MAX_LINK_PROBES_PER_TICK && links.size !== 0;
-        count += 1
-      ) {
+      const targets = Math.min(MAX_LINK_PROBES_PER_TICK, links.size);
+      for (let count = 0; count < targets; count += 1) {
         linkIterator ??= links.entries();
         let next = linkIterator.next();
         if (next.done) {
@@ -1175,13 +1292,24 @@ export function createInputObserver(
   const namedInProject = (file: string): string | undefined => {
     if (projectRoot === undefined || project === undefined) return undefined;
     const below = relativeToProject(file, project);
-    return below === undefined ? undefined : path.join(projectRoot, below);
+    if (below === undefined) return undefined;
+    const named = path.join(projectRoot, below);
+    if (file === named) return named;
+    const physical = path.join(project.physical, below);
+    if (file === physical) return named;
+    // Win32 relative paths can cross a case-sensitive sibling. Confirm the
+    // differing prefix under its own directory policies before routing it.
+    const key = watchPathKey(file);
+    return key === watchPathKey(named) || key === watchPathKey(physical)
+      ? named
+      : undefined;
   };
 
   const observe = (entry: InputEntry): void => {
+    caseIdentities ??= createCaseIdentities();
     bindAlias(entry, entry.file);
     bindRenameAncestors(entry, entry.file);
-    if (directoryCaseSensitivity.get(path.dirname(entry.file)) === undefined)
+    if (factsFor(path.dirname(entry.file)).sensitive === undefined)
       requirePolling(entry);
     const root = projectRoot;
     const named = namedInProject(entry.file);
@@ -1190,7 +1318,10 @@ export function createInputObserver(
       bindRenameAncestors(entry, named);
       if (!bindScope(root, entry, false, named)) requirePolling(entry);
     } else {
-      const external = nearestExistingDirectory(entry.file);
+      // Keep hearing the name that introduced a link. Moving the lexical
+      // watch down to that link would lose its parent's next rename.
+      const external =
+        entry.externalRoot ?? nearestExistingDirectory(entry.file);
       if (
         external === undefined ||
         !bindScope(external, entry, true, entry.file)
@@ -1199,11 +1330,21 @@ export function createInputObserver(
     }
 
     const target = realpath(entry.file);
-    if (hasMultipleLinks(entry.file)) requirePolling(entry);
+    entry.alias = inputAlias(entry.file);
+    if (
+      entry.alias === "poll" ||
+      (entry.alias === "symbolic" && target === undefined)
+    )
+      requirePolling(entry);
     if (target !== undefined) {
+      if (target !== entry.file) entry.physical = target;
       bindAlias(entry, target);
       bindRenameAncestors(entry, target);
-      if (watchPathKey(entry.file) !== watchPathKey(target)) {
+      if (
+        entry.alias === "symbolic" ||
+        (target !== entry.file &&
+          watchPathKey(entry.file) !== watchPathKey(target))
+      ) {
         let link = links.get(entry.file);
         if (link === undefined) {
           link = { target, inputs: new Set() };
@@ -1230,14 +1371,11 @@ export function createInputObserver(
         }
       }
     }
-    if (root !== undefined) {
-      for (const linkedFile of linkedComponents(
-        entry.file,
-        root,
-        componentLinks,
-        missingComponents,
-        watchPathKey,
-      )) {
+    const anchor = componentRoot(entry);
+    if (root !== undefined && anchor !== undefined) {
+      const directories = linkedComponents(entry.file, anchor, componentLinks);
+      if (directories === undefined) return requirePolling(entry);
+      for (const linkedFile of directories) {
         bindAlias(entry, linkedFile);
         let link = links.get(linkedFile);
         if (link === undefined) {
@@ -1257,6 +1395,7 @@ export function createInputObserver(
           link.target,
           path.relative(linkedFile, entry.file),
         );
+        if (target === undefined) entry.physical = targetFile;
         bindAlias(entry, targetFile);
         bindRenameAncestors(entry, targetFile);
         const namedTargetFile = namedInProject(targetFile);
@@ -1277,6 +1416,45 @@ export function createInputObserver(
     }
   };
 
+  // Restore coverage on both first registration and a fresh scope (#3251).
+  // Return whether a new condition needs an immediate proof even when no
+  // event arrived during the compile.
+  const cover = (entry: InputEntry, condition: InputCondition): boolean => {
+    const state = condition.evidence?.state;
+    const { recoveryTree, workspace } = condition;
+    if (workspace?.poll === true) polled.add(entry);
+    if (state?.codec === "membership") memberships.add(entry);
+    else if (
+      state?.codec === "tree" ||
+      recoveryTree !== undefined ||
+      workspace?.recursive === true
+    ) {
+      trees.add(entry);
+      // A dangling directory link can become usable without a lexical event.
+      if (recoveryTree === null || workspace?.recursive === true)
+        polled.add(entry);
+    } else return workspace !== undefined;
+    entry.physical ??= realpath(entry.file) ?? entry.file;
+    for (const scope of entry.scopes) {
+      if (workspace === undefined) scope.watcher?.track?.(entry.file, true);
+      if (
+        workspace !== undefined ||
+        (recoveryTree !== undefined && entry.physical !== entry.file)
+      )
+        scope.watcher?.track?.(entry.physical, true);
+    }
+    return true;
+  };
+
+  const reattach = (entry: InputEntry): void => {
+    entry.fallback = false;
+    entry.physical = undefined;
+    entry.signature = undefined;
+    entries.set(entry.file, entry);
+    observe(entry);
+    for (const condition of entry.conditions.values()) cover(entry, condition);
+  };
+
   return {
     open(root, declaredPolling) {
       const nextRoot = path.resolve(root);
@@ -1295,8 +1473,10 @@ export function createInputObserver(
         for (const entry of retained) remove(entry);
         for (const scope of [...scopes.values()]) closeScope(scope);
         pending.clear();
-        if (flushTimer !== undefined) clearTimeout(flushTimer);
-        flushTimer = undefined;
+        // Replace the wave's population, not its report. Earlier slices may
+        // already have consumed conditions that no recheck can recover.
+        wave = undefined;
+        changes.clear();
         resetPathIdentityMemos();
         changeSequence += 1;
         historyFloor = changeSequence;
@@ -1311,38 +1491,20 @@ export function createInputObserver(
       polling = declaredPolling;
       if (!polling) ensureScope(projectRoot, false, true);
       for (const entry of retained) {
-        entry.fallback = false;
-        entry.physical = undefined;
-        entries.set(entry.file, entry);
-        let recoveryTree = false;
-        for (const condition of entry.conditions.values()) {
-          const state = condition.evidence?.state;
-          if (state?.codec === "membership") memberships.add(entry);
-          if (state?.codec === "tree" || condition.recoveryTree !== undefined)
-            trees.add(entry);
-          if (condition.recoveryTree !== undefined) {
-            recoveryTree = true;
-            if (condition.recoveryTree === null) polled.add(entry);
-          }
-          if (condition.workspace?.poll === true) polled.add(entry);
-          if (condition.workspace?.recursive === true) {
-            trees.add(entry);
-            polled.add(entry);
-            recoveryTree = true;
-          }
-        }
-        if (memberships.has(entry) || trees.has(entry))
-          entry.physical = realpath(entry.file) ?? entry.file;
-        observe(entry);
-        if (recoveryTree)
-          for (const scope of entry.scopes)
-            scope.watcher?.track?.(entry.physical ?? entry.file, true);
+        entry.externalRoot = undefined;
+        reattach(entry);
       }
       ownWriteFilter.inputsChanged();
       updatePoller();
       // A reattachment can replace physical coverage without producing a
       // native event. Prove retained conditions after the new watch opens.
-      if (lostRoot && retained.length !== 0) check(retained);
+      if (retained.length !== 0) {
+        if (lostRoot && flushTimer === undefined) check(retained);
+        else {
+          for (const entry of retained) pending.add(entry);
+          scheduleFlush();
+        }
+      }
     },
     begin() {
       return changeSequence;
@@ -1351,19 +1513,19 @@ export function createInputObserver(
       entries.clear();
       memberships.clear();
       trees.clear();
-      aliases.clear();
-      renameAliases.clear();
       ownerInputs.clear();
       ownerRegistrations.clear();
       ownWriteFilter.inputsChanged();
       pending.clear();
       polled.clear();
       links.clear();
+      retargeted.clear();
+      directoryOwners.clear();
       componentLinks.clear();
-      missingComponents.clear();
       changes.clear();
       linkIterator = undefined;
       pollIterator = undefined;
+      wave = undefined;
       if (flushTimer !== undefined) clearTimeout(flushTimer);
       const ownedPoller = poller;
       poller = undefined;
@@ -1386,18 +1548,7 @@ export function createInputObserver(
       if (previous === undefined) return;
       ownerInputs.delete(owner);
       ownerRegistrations.delete(owner);
-      for (const [registration, key] of previous) {
-        const file = registration.split("\0", 1)[0]!;
-        const entry = entries.get(file);
-        const condition = entry?.conditions.get(key);
-        condition?.owners.delete(owner);
-        if (condition?.owners.size === 0 && entry !== undefined) {
-          entry.conditions.delete(key);
-          refreshConditionCoverage(entry);
-        }
-        if (entry?.conditions.size === 0) remove(entry);
-      }
-      if (pathIdentityMemosDirty) resetPathIdentityMemos();
+      withdraw(owner, previous);
       updatePoller();
     },
     replace(owner, inputs, failed = false, startedAt) {
@@ -1409,8 +1560,8 @@ export function createInputObserver(
         if (!scope.failed && !scopeLocationHolds(scope)) failScope(scope);
       owner = path.resolve(owner);
       ownerRegistrations.set(owner, {});
-      const previous = ownerInputs.get(owner) ?? new Map<string, string>();
-      if (failed) {
+      const previous = ownerInputs.get(owner);
+      if (failed && previous !== undefined) {
         // An exception can omit the dependency whose deletion caused it.
         // Keep the last successful spellings until a successful delivery can
         // replace them, observing their current failed state for recovery.
@@ -1424,7 +1575,7 @@ export function createInputObserver(
             .map((file) => ({ file })),
         ];
       }
-      const current = new Map<string, string>();
+      const current = new Map<string, string | Set<string>>();
       const added = new Set<InputEntry>();
       const touched = new Set<InputEntry>();
       // Memberships and plugin sources new to this replacement, checked at
@@ -1453,14 +1604,21 @@ export function createInputObserver(
               : state?.codec === "membership"
                 ? `membership\0${state.digest}`
                 : JSON.stringify(evidence ?? null);
-        current.set(
+        const registration =
           recoveryTree !== undefined
             ? `${file}\0`
             : workspace !== undefined
               ? `${file}\0workspace`
-              : file,
-          key,
-        );
+              : file;
+        const known = current.get(registration);
+        if (known === undefined) current.set(registration, key);
+        else if (typeof known === "string") {
+          if (known === key) return;
+          current.set(registration, new Set([known, key]));
+        } else {
+          if (known.has(key)) return;
+          known.add(key);
+        }
         let entry = entries.get(file);
         if (entry === undefined) {
           entry = {
@@ -1470,7 +1628,6 @@ export function createInputObserver(
             conditions: new Map(),
             fallback: false,
             links: new Set(),
-            renameAliases: new Set(),
             scopes: new Set(),
             scopeDirectories: new Map(),
           };
@@ -1498,41 +1655,7 @@ export function createInputObserver(
           entry.signature = undefined;
           // The entry is new, or gains its physical spelling below.
           ownWriteFilter.inputsChanged();
-          if (state?.codec === "membership") {
-            memberships.add(entry);
-            entry.physical ??= realpath(entry.file) ?? entry.file;
-            recorded.add(entry);
-            // Its scope now admits the walk's directories, which a
-            // directory-level backend passed over before.
-            for (const scope of entry.scopes) {
-              scope.watcher?.track?.(entry.file, true);
-            }
-          } else if (workspace !== undefined) {
-            recorded.add(entry);
-            if (workspace.poll === true) polled.add(entry);
-            if (workspace.recursive === true) {
-              trees.add(entry);
-              polled.add(entry);
-              entry.physical ??= realpath(entry.file) ?? entry.file;
-              for (const scope of entry.scopes)
-                scope.watcher?.track?.(entry.physical, true);
-            }
-          } else if (state?.codec === "tree" || recoveryTree !== undefined) {
-            // A plugin's source is proven at once, as a membership is: a file
-            // below it can have moved after the capture proved its state, and
-            // its scope now admits the directories below it (samchon/ttsc#1487).
-            trees.add(entry);
-            entry.physical ??= realpath(entry.file) ?? entry.file;
-            recorded.add(entry);
-            // A dangling directory link can become usable without an event
-            // at its lexical spelling. Probe this root until it resolves.
-            if (recoveryTree === null) polled.add(entry);
-            for (const scope of entry.scopes) {
-              scope.watcher?.track?.(entry.file, true);
-              if (recoveryTree !== undefined && entry.physical !== entry.file)
-                scope.watcher?.track?.(entry.physical, true);
-            }
-          }
+          if (cover(entry, condition)) recorded.add(entry);
         }
         condition.owners.add(owner);
       };
@@ -1548,21 +1671,7 @@ export function createInputObserver(
         }
         if (recoveryTree !== undefined) register(input, recoveryTree);
       }
-      for (const [registration, key] of previous) {
-        if (current.get(registration) === key) continue;
-        const file = registration.split("\0", 1)[0]!;
-        const entry = entries.get(file);
-        const condition = entry?.conditions.get(key);
-        condition?.owners.delete(owner);
-        if (condition?.owners.size === 0 && entry !== undefined) {
-          entry.conditions.delete(key);
-          refreshConditionCoverage(entry);
-        }
-        if (entry?.conditions.size === 0) {
-          remove(entry);
-        }
-      }
-      if (pathIdentityMemosDirty) resetPathIdentityMemos();
+      if (previous !== undefined) withdraw(owner, previous, current);
       if (current.size === 0) {
         ownerInputs.delete(owner);
         ownerRegistrations.delete(owner);
@@ -1589,14 +1698,10 @@ export function createInputObserver(
             }
             const observedAfterCompile =
               added.has(entry) &&
-              (someSet(
+              someSet(
                 entry.aliases,
-                (alias) => (changes.get(alias) ?? 0) > startedAt,
-              ) ||
-                someSet(
-                  entry.renameAliases,
-                  (alias) => (changes.get(alias) ?? 0) > startedAt,
-                ));
+                (alias) => (changes.get(alias.toLowerCase()) ?? 0) > startedAt,
+              );
             if (
               someSet(
                 entry.scopes,

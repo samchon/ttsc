@@ -4,6 +4,8 @@ Architecture-boundary rules that enforce import direction and module visibility 
 
 Every rule operates on the _resolved source file_ of an import. Relative imports are followed to the real `.ts`/`.tsx`/`.d.ts` file before classification. That includes a dotted name such as `./user.service` and a JavaScript extension such as `./index.js` that stands for `index.ts`.
 
+In watch mode, the standalone lint host checks the directories behind cached relative imports. Two files that import the same folder share one lookup. Once the last file drops that import or disables the rule, later checks stop reading directories used only by that import.
+
 An element's `pattern` matches any suffix of a file's path. `*` and `?` stay within one path segment, and a `**` segment stands for any number of directories, including none. Braces and brackets are literal.
 
 Each folder that the pattern matches before its file part is an element of its own. `src/features/*/**` declares one element per feature, and `src/app/**` one per package that has a `src/app`. `entry` and `private` are relative to that folder: `index.ts` is the file at its root, and `**/index.ts` the one of every folder below it.

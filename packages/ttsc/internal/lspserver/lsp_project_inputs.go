@@ -156,8 +156,9 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
     if replacement != "" && replacement == previous {
       return false
     }
+    var buffer []byte
     for range min(len(selection.workspaceFiles), 512) {
-      if !selection.workspaceFiles[index].current() {
+      if !selection.workspaceFiles[index].currentWithBuffer(&buffer) {
         return false
       }
       index = (index + 1) % len(selection.workspaceFiles)

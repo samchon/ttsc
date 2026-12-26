@@ -15,15 +15,15 @@ import (
 //
 //  1. Ask first while claiming to hold a list: the host never sent one, so it
 //     sends it.
-//  2. Edit a file, with and without the claim: only the claim leaves the equal
-//     list out, and says that it is unchanged.
+//  2. Edit with and without the claim. Keep one list and send it only to
+//     the client without a copy (#3234).
 //  3. Break the config, then repair it: the failed answer has no list and does
 //     not say it is unchanged, and the list sent before it still counts.
 //  4. Add a source: the longer list is sent although the client holds one, and
 //     the next edit leaves that one out.
 //     Rename it: the list is as long as the held one and is sent.
 //
-// @evidence contracts/testing.md#behavioral-verification The real check-serve state answers each request over a temporary project.
+// @evidence contracts/testing.md#behavioral-verification The host answers over a temporary project. Slice identity distinguishes a retained file list from one regenerated for an edit.
 // @evidence contracts/testing.md#independent-expectations The authored writes decide when the set of files moves.
 // @evidence contracts/testing.md#distinguishing-cases A first, an updated, a failed, a repaired and a grown Program stand apart, and an equal list is asked for with and without the claim.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over one small temporary project; no process starts.
@@ -67,7 +67,12 @@ func TestCheckServeNamesItsFilesOnce(t *testing.T) {
     if step.file != "" {
       writeCheckServeFile(t, step.file, step.text)
     }
+    previous := state.listed
     answer := serveCheckLine(t, state, step.request)
+    if len(step.request.Changed) != 0 && (!answer.Telemetry.Reused || len(previous) == 0 ||
+      len(state.listed) == 0 || &state.listed[0] != &previous[0]) {
+      t.Errorf("%s: rebuilt the file list after an in-place edit", step.name)
+    }
     if listed := len(answer.ProgramFiles) != 0; listed != step.listed || answer.ProgramFilesUnchanged != step.unchanged {
       t.Errorf("%s: listed %t and unchanged %t, want %t and %t", step.name, listed, answer.ProgramFilesUnchanged, step.listed, step.unchanged)
     }

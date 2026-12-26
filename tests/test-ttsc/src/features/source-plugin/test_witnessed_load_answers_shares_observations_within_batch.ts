@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { PluginLoadAnswers } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginLoadAnswers";
 import { WitnessedLoadAnswers } from "../../../../../packages/ttsc/src/plugin/internal/source/WitnessedLoadAnswers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -21,6 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    and assert each shared file is observed once (set once, then reused).
  * 3. Mutate one witnessed file and read again in a fresh batch (and without a
  *    batch map); assert both reject the stale record.
+ * 4. Repeat a path in one record with conflicting or identical observations.
+ *    Reject it before adding anything to the current batch.
  *
  * @evidence contracts/testing.md#behavioral-verification Writes and reads real WitnessedLoadAnswers records over real files in an owned TestProject directory, asserting set/get counts on the supplied batch map and refusal after a real file edit.
  * @evidence contracts/testing.md#independent-expectations Literal answer strings and exact distinct witnessed-path counts follow the two authored files independently of witness signature encoding.
@@ -125,5 +128,39 @@ export function test_witnessed_load_answers_shares_observations_within_batch(): 
     WitnessedLoadAnswers.read(store, "test-batch-kind", ["dir-2"], accept),
     undefined,
     "an unbatched read must refuse the stale record",
+  );
+
+  const current = new Map<string, string>();
+  PluginBuildEnvironmentWitness.add(current, fileB);
+  const before = [fileB, witness.get(fileB)!];
+  const after = [fileB, current.get(fileB)!];
+  assert.notDeepEqual(before, after);
+  const results = [
+    [before, after],
+    [after, before],
+    [after, after],
+  ].map((rows) => {
+    PluginLoadAnswers.write(store, "unit", "duplicate", {
+      value: "ambiguous",
+      witness: rows,
+    });
+    const observations = new Map<string, string>();
+    const answer = WitnessedLoadAnswers.read(
+      store,
+      "unit",
+      "duplicate",
+      accept,
+      observations,
+    );
+    return [answer?.value, observations.size];
+  });
+  assert.deepEqual(
+    results,
+    [
+      [undefined, 0],
+      [undefined, 0],
+      [undefined, 0],
+    ],
+    "duplicate witness rows reached live validation",
   );
 }

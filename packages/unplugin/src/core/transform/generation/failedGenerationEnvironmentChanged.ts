@@ -4,6 +4,7 @@ import { refreshProcessClockReference } from "../clock/refreshProcessClockRefere
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
+import { InputStateHash } from "../inputs/InputStateHash";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
 import { pluginBuildEnvironments } from "../inputs/pluginBuildEnvironments";
@@ -87,7 +88,7 @@ export function failedGenerationEnvironmentChanged(
       expectedSourceHash !== undefined &&
       expectedSourceHash !== currentSourceHash &&
       hostInputStateHash(props.currentFile, props.filesystem) !==
-        expectedSourceHash
+        InputStateHash.file(expectedSourceHash)
     ) {
       return true;
     }

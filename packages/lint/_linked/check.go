@@ -63,13 +63,14 @@ func (check) CheckDiagnostics(program *driver.Program, context driver.PluginCont
 // decoded compiler predicates.
 func reportCheckObservations(context driver.PluginContext, observed linthost.LoadedProgramCheckObservations) {
   complete := observed.Complete
-  for name, hash := range observed.HostInputHashes {
-    context.ReportHostInputHash(name, hash)
-    if physical, recorded := observed.HostInputRealpaths[name]; recorded {
-      context.ReportHostInputRealpath(name, physical)
+  for name, physical := range observed.HostInputRealpaths {
+    if hash, recorded := observed.HostInputHashes[name]; recorded {
+      context.ReportHostInputHash(name, hash)
     } else {
+      context.ReportHostInput(name)
       complete = false
     }
+    context.ReportHostInputRealpath(name, physical)
   }
   for name, recorded := range observed.EnvironmentInputs {
     value, present := context.Env(name)

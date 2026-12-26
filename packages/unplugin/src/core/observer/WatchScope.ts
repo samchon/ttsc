@@ -25,12 +25,12 @@ import type { InputEntry } from "./InputEntry";
  */
 export interface WatchScope {
   /**
-   * Keys of the covered paths below `root` and the directories leading to them,
-   * the only ones a directory-level backend watches, each while it is a
-   * directory (samchon/ttsc#1389). Counts represent active input contributors;
-   * the last contributor removes the key and the backend can prune its watch.
+   * Covered paths below `root` and the directories leading to them (#1389).
+   *
+   * Lowercase paths group possible aliases. Store one exact spelling until
+   * another input contributes, then count each spelling separately (#3421).
    */
-  directories: Map<string, number>;
+  directories: Map<string, string | Map<string, number>>;
 
   /** Entries this observer covers; an unpinned scope closes when it empties. */
   entries: Set<InputEntry>;

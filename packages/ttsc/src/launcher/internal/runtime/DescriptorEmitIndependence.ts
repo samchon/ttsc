@@ -175,7 +175,7 @@ export namespace DescriptorEmitIndependence {
 
 /** The part of an emit that runs, without its trailing source-map comment. */
 function executed(text: string): string {
-  return text
-    .replace(/\/\/[#@] sourceMappingURL=[^\r\n]*(?![^\r\n])\s*$/, "")
-    .trimEnd();
+  // A dot stops before all four line terminators. No executable line after
+  // the comment may disappear from the comparison (#3049).
+  return text.replace(/\/\/[#@] sourceMappingURL=.*(?!.)\s*$/, "").trimEnd();
 }

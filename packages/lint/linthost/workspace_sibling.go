@@ -26,9 +26,15 @@ import (
   "go.yaml.in/yaml/v3"
 )
 
-var missingOptionalWorkspaceDigest = func() string {
-  sum := sha256.Sum256([]byte("missing\x00"))
-  return hex.EncodeToString(sum[:])
+// Only links include a target after the zero byte in an entry digest.
+// Ordinary kinds can be published without asking the disk again (#3390).
+var workspaceEntryKinds = func() map[string]string {
+  kinds := map[string]string{}
+  for _, kind := range []string{"file", "directory", "other", "missing"} {
+    sum := sha256.Sum256([]byte(kind + "\x00"))
+    kinds[hex.EncodeToString(sum[:])] = kind
+  }
+  return kinds
 }()
 
 func (s *siblingLintState) canReuseWholeSibling(
@@ -99,16 +105,16 @@ func (s *siblingLintState) acquireEngine(rules RuleResolver, generation uint64, 
   if s == nil {
     return engine, nil
   }
+  // A replacement may delegate before any local rule prepares its cache.
+  // Retire the old engine's results now, including its import readers (#3300).
+  s.resetEngine()
   s.engineBuilds++
   if generation != 0 {
     s.engine = engine
     s.engineGeneration = generation
     s.engineSerial = serial
     s.engineCwd = siblingDir
-  } else {
-    s.resetEngine()
   }
-  s.clearWholeCache()
   return engine, nil
 }
 
@@ -151,15 +157,13 @@ func loadSiblings(
       continue
     }
     entry, enabled, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
-    if err != nil {
-      entryErr = err
-      break
-    }
-    if !enabled {
-      // Sibling does not have @ttsc/lint enabled: skip linting its files
-      // without applying consumer rules and without delegating it.
-      if prog.siblingStates != nil {
-        delete(prog.siblingStates, config)
+    if err != nil || !enabled {
+      // Leave the state for finishLintCycle to release with the other
+      // packages that no longer own their cached findings (#3300).
+      delete(prog.reachedSiblings, config)
+      if err != nil {
+        entryErr = err
+        break
       }
       continue
     }
@@ -317,11 +321,13 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
     PhysicalProjectRoot: filepath.Dir(physicalConfig),
   }, siblingDir, l.config), l.files, results)
 
-  // Whole-sibling O(1) fast path when the sibling is completely unaffected.
+  // A whole-sibling hit skips file lookup. A borrowed check still needs
+  // the import proofs of just these files before taking their findings.
   standing := func() bool { return engine.standingProjectResults(evaluation) }
   if l.state != nil {
     l.links = prog.linksFor(engine, l.files)
-    if l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), l.links, standing) {
+    if l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), l.links, standing) &&
+      (!engine.hasObservedRules || l.state.fileCache.confirmImports(prog.importTargets, l.files)) {
       l.state.wholeHits.Add(1)
       l.state.cachedLinks = l.links
       l.findings = l.state.cachedFindings
@@ -396,36 +402,89 @@ func missingCompiledContributor(resolver RuleResolver, engine *Engine) bool {
   return false
 }
 
-// recordRuleConfigWorkspaceInputs mirrors the sibling lint config's file and
-// optional-file fingerprints into consultedWorkspaceInputs so watch mode
-// observes every sibling config edit.
+// recordRuleConfigWorkspaceInputs publishes the sibling's watched files
+// and the exact names that can change a resolution (#3390).
+// An unavailable observation keeps a path watched and requests another
+// check if it is accessible when the watch registers (#3377).
+//
+// A skipped candidate has the missing digest even when it is a directory.
+// A recorded real path calls for a kind check. A replacement file cannot
+// supply bytes for the lookup that skipped it. Only ordinary file digests
+// certify raw bytes. Siblings share kind and link queries for this check
+// without rereading file contents or listing directories.
 func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolver RuleResolver) {
   if consulted == nil || resolver == nil {
     return
   }
+  recordEntry := func(name, digest string, stable bool) {
+    observation := "unavailable"
+    if stable && digest != "" {
+      if kind, ok := workspaceEntryKinds[digest]; ok {
+        observation = kind
+      } else {
+        // Confirm the link text after resolving it. A move between those
+        // steps must not certify the replacement as the original target.
+        physical := consulted.configs.realpath(name)
+        if consulted.configs.ask("workspace link", name, configEntryDigest) == digest {
+          observation = "missing"
+          if physical != nil {
+            observation = "realpath:" + *physical
+          }
+        }
+      }
+    }
+    consulted.record(name, observation, false)
+  }
   state := ruleConfigState(resolver)
   for _, dep := range state.dependencies {
-    if dep.Kind == configDependencyOptionalFile {
-      switch {
-      case dep.Digest == missingOptionalWorkspaceDigest:
-        consulted.record(dep.Path, "missing", false)
-        continue
-      case dep.Digest == observedDirectoryDigest:
-        consulted.record(dep.Path, "directory", false)
-        continue
-      }
-    } else if dep.Kind != configDependencyFile {
+    if dep.Scope == configDependencyCache {
       continue
     }
-    if len(dep.Digest) == 64 {
-      // Bind the digest to the target consumed by the config loader, even
-      // if a directory link moved before the watch response was assembled.
-      physical := ""
-      if dep.IdentityStable && dep.Realpath != nil && filepath.IsAbs(*dep.Realpath) {
-        physical = filepath.Clean(*dep.Realpath)
+    if dep.Kind == configDependencyDir {
+      for name, digest := range dep.Entries {
+        recordEntry(filepath.Join(dep.Path, name), digest, dep.IdentityStable)
       }
-      consulted.recordWithPhysical(dep.Path, "sha256:"+dep.Digest, true, physical)
+      continue
     }
+    if dep.Kind == configDependencyEntry {
+      recordEntry(dep.Path, dep.Digest, dep.IdentityStable)
+      continue
+    }
+    if dep.Kind == configDependencyOptionalFile {
+      observation := "unavailable"
+      if workspaceEntryKinds[dep.Digest] == "missing" {
+        observation = "missing"
+        if dep.Realpath != nil {
+          observation = consulted.configs.ask("optional workspace kind", dep.Path, func(name string) string {
+            info, err := os.Stat(name)
+            switch {
+            case err != nil || info.Mode().IsRegular():
+              return "unavailable"
+            case info.IsDir():
+              return "directory"
+            default:
+              return "other"
+            }
+          })
+        }
+      }
+      consulted.record(dep.Path, observation, false)
+      continue
+    }
+    if dep.Kind != configDependencyFile {
+      continue
+    }
+    if dep.Digest == "" {
+      consulted.record(dep.Path, "unavailable", false)
+      continue
+    }
+    // Bind the digest to the target consumed by the config loader, even
+    // if a directory link moved before the watch response was assembled.
+    physical := ""
+    if dep.IdentityStable && dep.Realpath != nil && filepath.IsAbs(*dep.Realpath) {
+      physical = filepath.Clean(*dep.Realpath)
+    }
+    consulted.recordWithPhysical(dep.Path, "sha256:"+dep.Digest, true, physical)
   }
 }
 

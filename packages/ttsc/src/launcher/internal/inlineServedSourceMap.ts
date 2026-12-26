@@ -22,8 +22,8 @@ import { skipComments } from "./skipComments";
  * anchor preserves the rewritten bytes. This adapter does not validate every
  * source-map semantic shape or authenticate a cross-process cache population.
  *
- * Reuse requires unchanged served text, source anchor, map location and map
- * bytes. The module cache retains at most 128 recent entries; individual map
+ * Reuse requires unchanged emission mode, served text, source anchor, map
+ * location and bytes. The cache retains at most 128 entries. Individual map
  * sizes are not capped. A CommonJS source that an ES module imports is served
  * twice, once to link its importer and once to run. Node links a whole graph
  * before it runs any of it, so all those modules lie between the two. Beyond
@@ -62,18 +62,27 @@ export function inlineServedSourceMap(
   const emittedPath = path.resolve(emittedFile);
   const sourcePath =
     sourceFile === undefined ? undefined : path.resolve(sourceFile);
-  const cached = inlineCache.get(emittedPath);
+  const previous = inlineCache.get(emittedPath);
+  const cached =
+    previous?.source === source && previous.compilerEmitted === compilerEmitted
+      ? previous
+      : undefined;
   const match =
-    cached?.source === source
+    cached !== undefined
       ? cached.match
       : compilerEmitted
         ? SOURCE_MAPPING_URL.exec(source)
         : trailingSourceMapComment(source);
   const url = match?.[1]?.trim();
-  const map = url ? readSourceMap(url, emittedPath, readFile) : null;
+  // Inline bytes are fixed by the served text. An external map can change
+  // independently, even when the compiler emitted exactly the same script.
+  const map = !url
+    ? null
+    : cached !== undefined && url.startsWith("data:")
+      ? cached.map
+      : readSourceMap(url, emittedPath, readFile);
   if (
     cached !== undefined &&
-    cached.source === source &&
     cached.sourceFile === sourcePath &&
     cached.map?.json === map?.json &&
     cached.map?.anchor === map?.anchor
@@ -85,6 +94,7 @@ export function inlineServedSourceMap(
   const rewritten = rewrite(source, sourcePath, match, map, compilerEmitted);
   inlineCache.delete(emittedPath);
   inlineCache.set(emittedPath, {
+    compilerEmitted,
     source,
     sourceFile: sourcePath,
     match,
@@ -97,10 +107,11 @@ export function inlineServedSourceMap(
   return rewritten;
 }
 
-/** Most recently used rewrites; map bytes are re-read before sharing a result. */
+/** Recent rewrites. External map bytes are checked again before reuse. */
 const inlineCache = new Map<
   string,
   {
+    compilerEmitted: boolean;
     source: string;
     sourceFile: string | undefined;
     match: RegExpExecArray | null;
@@ -111,12 +122,12 @@ const inlineCache = new Map<
 
 /**
  * Trailing `//# sourceMappingURL=<url>` (or legacy `//@`) magic comment.
- * Anchored at end of text through any trailing whitespace, so it matches the
- * last comment whether tsgo emitted it with a newline, none, or a CRLF line
- * ending.
+ * Without the s flag, a dot stops at every JavaScript line terminator. Require
+ * the whole line before scanning trailing blanks so the two scans cannot divide
+ * a long run of spaces at every possible position (#3049).
  */
 const SOURCE_MAPPING_URL =
-  /\/\/[#@] sourceMappingURL=([^\r\n]*)(?![^\r\n])[ \t\r\n]*$/;
+  /\/\/[#@] sourceMappingURL=(.*)(?!.)[ \t\r\n\u2028\u2029]*$/;
 
 /**
  * The same comment with nothing but white space and other comments behind it,
@@ -130,7 +141,7 @@ function lastSourceMapComment(source: string): RegExpExecArray | null {
       source.lastIndexOf("//@ sourceMappingURL=", before),
     );
     if (start < 0) return null;
-    const directive = /\/\/[#@] sourceMappingURL=([^\r\n]*)/y;
+    const directive = /\/\/[#@] sourceMappingURL=(.*)/y;
     directive.lastIndex = start;
     const match = directive.exec(source)!;
     // Inside a block comment it is no directive, and one before it can be.
@@ -241,6 +252,7 @@ function readSourceMap(
   // tsgo names the comment after the emit basename; fall back to the canonical
   // sibling path when the comment's relative form does not resolve on disk.
   const sibling = `${emittedFile}.map`;
+  if (sibling === direct) return null;
   const json = readFile(sibling);
   return json === null ? null : { json, anchor: sibling };
 }

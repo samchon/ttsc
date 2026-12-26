@@ -433,22 +433,14 @@ func (s *NativePluginSource) InvalidateResidentPrograms(changedURIs ...string) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Missing owner information is treated conservatively rather than guessed from a filename.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains external versus Program input meaning, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation The delegated operation keeps protocol URIs separate from daemon-native path resolution.
-// @evidence contracts/performance.md#efficient-algorithms The wrapper builds and hashes an external-URI-to-nil-owner map, then performs the owner-aware delegate's descriptor/URI/resident routing and queue work. Delegation does not remove string-byte, copied-list or lock costs.
+// @evidence contracts/performance.md#efficient-algorithms A nil map already broadcasts every external URI, so the wrapper allocates nothing before delegating routing and queue work.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The delegated operation owns warm Program validity.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Resident queues belong to the delegated operation.
 func (s *NativePluginSource) InvalidateResidentProgramsForWatchedChanges(
   changedURIs []string,
   externalURIs []string,
 ) {
-  externalOwners := make(map[string][]string, len(externalURIs))
-  for _, uri := range externalURIs {
-    externalOwners[uri] = nil
-  }
-  s.InvalidateResidentProgramsForOwnedWatchedChanges(
-    changedURIs,
-    externalURIs,
-    externalOwners,
-  )
+  s.InvalidateResidentProgramsForOwnedWatchedChanges(changedURIs, externalURIs, nil)
 }
 
 // InvalidateResidentProgramsForOwnedWatchedChanges sends data-only external
@@ -459,13 +451,13 @@ func (s *NativePluginSource) InvalidateResidentProgramsForWatchedChanges(
 // each daemon decides how the queued change affects its own Program.
 //
 // @evidence contracts/common.md#principled-implementation Supplied owner keys scope external data notifications; missing/nil keys select all and empty lists select none. Source/JSON extension heuristics broaden routing across all residents rather than certifying actual compiler membership or snapshot ownership.
-// @evidence contracts/common.md#clear-and-simple-design External URI and transport sets separate ownership filtering from each resident's serialized update queue.
+// @evidence contracts/common.md#clear-and-simple-design Each resident stages its own external names. Ordinary names are filtered once for the whole snapshot.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Conservative extension-based routing does not use expected producer answers. It is a notification policy, not an independently complete measurement of every compiler input kind.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains why Program inputs override narrower external ownership, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation file URI parsing and native extension APIs classify inputs while the daemon resolves filesystem identity; no blind OS-based path folding is used.
-// @evidence contracts/performance.md#efficient-algorithms Costs include descriptor/context-mode keys, URI/owner string hashing, URI parsing/extension scans, resident-map copies and per-resident ordinary-list copies plus external routing scans. queueChanges reprocesses selected URI bytes even when duplicate keys are already retained; the method uses pending locks rather than the native rule-execution lock.
+// @evidence contracts/performance.md#efficient-algorithms Each distinct name in a routing window visits its listed owners or broadcasts to the resident snapshot. The proxy supplies external names in change order. Unordered overlap can require another external scan per window of candidate ordinary names.
 // @evidence contracts/performance.md#reuse-equivalent-work Unselected external notifications leave unrelated queues untouched; selected lists are transmitted with a later read. Native freshness still depends on complete caller notifications and daemon processing, not merely on owner-map membership or equal URI strings.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Local owner/routing maps and copied lists grow with descriptors, URI bytes, owner pairs and resident count. Pending unique URIs are capped by queuedChangeLimit and are detached before an update is acknowledged; in-flight requests can retain them. Source.Close requests cancellation and resident cleanup without an overall join of all callers or descendants.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each resident stages at most half the queue limit in external names. Shared sets hold at most two queue lengths of ordinary candidates and one queue of recently routed names. Names reference caller strings of variable size. Detached pending requests can still retain their names.
 func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   changedURIs []string,
   externalURIs []string,
@@ -474,104 +466,195 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   if s == nil {
     return
   }
-  external := make(map[string]struct{}, len(externalURIs))
-  for _, uri := range externalURIs {
-    external[uri] = struct{}{}
+  if len(externalURIs) == 0 {
+    // The direct operation treats an empty argument list as a full reload.
+    if len(changedURIs) != 0 {
+      s.InvalidateResidentPrograms(changedURIs...)
+    }
+    return
   }
-  ordinary := make([]string, 0, len(changedURIs))
-  for _, uri := range changedURIs {
-    if _, ok := external[uri]; !ok {
-      ordinary = append(ordinary, uri)
-    }
-  }
-  ownerTransports := make(map[string]map[string]struct{}, len(externalURIs))
-  allTransports := make(map[string]bool, len(externalURIs))
-  pluginsByKey := make(map[string]NativeLSPPluginEntry, len(s.plugins))
-  for _, plugin := range s.plugins {
-    pluginsByKey[pluginKey(plugin, s.projectContextJSON)] = plugin
-  }
-  for _, uri := range externalURIs {
-    if watchedURIHasProgramInputExtension(uri) {
-      allTransports[uri] = true
-      continue
-    }
-    owners, scoped := externalOwners[uri]
-    if !scoped || owners == nil {
-      allTransports[uri] = true
-      continue
-    }
-    transports := map[string]struct{}{}
-    for _, owner := range owners {
-      if plugin, ok := pluginsByKey[owner]; ok {
-        transports[pluginKey(plugin, s.projectContextJSON)] = struct{}{}
-      }
-    }
-    ownerTransports[uri] = transports
+  type batch struct {
+    sc       *residentSidecar
+    external []string
+    seen     map[string]struct{}
+    overflow bool
   }
   s.residentMu.Lock()
-  residents := make(map[string]*residentSidecar, len(s.residents))
+  residents := make(map[string]*batch, len(s.residents))
   for key, sc := range s.residents {
-    residents[key] = sc
+    residents[key] = &batch{sc: sc}
   }
   s.residentMu.Unlock()
-  for key, sc := range residents {
-    changed := append([]string(nil), ordinary...)
-    selectedExternal := []string{}
-    for _, uri := range externalURIs {
-      _, owned := ownerTransports[uri][key]
-      if !allTransports[uri] && !owned {
-        continue
-      }
-      changed = append(changed, uri)
-      selectedExternal = append(selectedExternal, uri)
+  remaining := len(residents)
+  if remaining == 0 {
+    return
+  }
+  add := func(b *batch, uri string) {
+    if b == nil || b.overflow {
+      return
     }
-    if len(changed) == 0 {
+    if _, duplicate := b.seen[uri]; duplicate {
+      return
+    }
+    // Each external name also occupies a slot in the changed list.
+    if len(b.external) == queuedChangeLimit/2 {
+      b.overflow = true
+      b.external, b.seen = nil, nil
+      remaining--
+      return
+    }
+    if b.seen == nil {
+      b.seen = make(map[string]struct{})
+    }
+    b.seen[uri] = struct{}{}
+    b.external = append(b.external, uri)
+  }
+  var byOwner map[string]*batch
+  routed := make(map[string]struct{})
+  for _, uri := range externalURIs {
+    if remaining == 0 {
+      break
+    }
+    if _, duplicate := routed[uri]; duplicate {
       continue
     }
-    sc.queueChanges(changed, selectedExternal)
+    // Ownership is fixed for the batch. Skip repeated parsing and owner walks
+    // within a window. Each recipient still deduplicates across windows.
+    if len(routed) == queuedChangeLimit {
+      clear(routed)
+    }
+    routed[uri] = struct{}{}
+    owners, scoped := externalOwners[uri]
+    if !scoped || owners == nil || watchedURIHasProgramInputExtension(uri) {
+      for _, b := range residents {
+        add(b, uri)
+      }
+      continue
+    }
+    if byOwner == nil && len(owners) != 0 {
+      byOwner = make(map[string]*batch)
+      for _, plugin := range s.plugins {
+        key := pluginKey(plugin, s.projectContextJSON)
+        if b := residents[key]; b != nil {
+          byOwner[key] = b
+        }
+      }
+    }
+    for _, owner := range owners {
+      add(byOwner[owner], uri)
+      if remaining == 0 {
+        break
+      }
+    }
   }
+  var ordinary []string
+  if remaining != 0 {
+    ordinary = ordinaryResidentChanges(changedURIs, externalURIs)
+  }
+  for _, b := range residents {
+    if b.overflow || len(ordinary)+2*len(b.external) > queuedChangeLimit {
+      b.sc.pendingMu.Lock()
+      b.sc.queueInvalidation()
+      b.sc.pendingMu.Unlock()
+    } else if len(ordinary)+len(b.external) != 0 {
+      b.sc.queueChanges(ordinary, b.external)
+    }
+  }
+}
+
+// ordinaryResidentChanges keeps first occurrences outside the external list.
+// More than a queue of confirmed names suffices to invalidate every resident.
+func ordinaryResidentChanges(changed, external []string) []string {
+  seen := make(map[string]struct{})
+  var ordinary []string
+  // Other callers can reorder or repeat an external name in changed. Filter
+  // those candidates in bounded windows without indexing the external batch.
+  filter := func() {
+    if len(ordinary) == 0 {
+      return
+    }
+    for _, uri := range external {
+      delete(seen, uri)
+    }
+    kept := ordinary[:0]
+    for _, uri := range ordinary {
+      if _, ok := seen[uri]; ok {
+        kept = append(kept, uri)
+      }
+    }
+    ordinary = kept
+  }
+  next := 0
+  for _, uri := range changed {
+    // The proxy supplies external as an ordered subsequence of changed.
+    if next < len(external) && uri == external[next] {
+      next++
+      continue
+    }
+    if _, duplicate := seen[uri]; duplicate {
+      continue
+    }
+    seen[uri] = struct{}{}
+    ordinary = append(ordinary, uri)
+    if len(ordinary) == 2*queuedChangeLimit {
+      filter()
+      if len(ordinary) > queuedChangeLimit {
+        return ordinary
+      }
+    }
+  }
+  filter()
+  return ordinary
 }
 
 // queuedChangeLimit is the most URIs a sidecar keeps for its next request.
 const queuedChangeLimit = 1024
 
-// queueChanges records first-seen URI order without blocking on an executing
+// queueChanges records ordinary URIs first and external URIs in both lists.
+// It preserves first-seen order without blocking on an executing
 // rule. A queued full invalidation supersedes incremental notifications; actual
 // disk capture and reload success belong to the daemon handling that request.
 // More URIs than queuedChangeLimit become a full invalidation, so an editor that
 // asks nothing for long does not gather them without end (samchon/ttsc#2877).
-func (sc *residentSidecar) queueChanges(changed, external []string) {
+func (sc *residentSidecar) queueChanges(ordinary, external []string) {
   sc.pendingMu.Lock()
   defer sc.pendingMu.Unlock()
   if sc.invalidate {
     return
   }
   if sc.changedSet == nil {
-    sc.changedSet = make(map[string]struct{}, len(sc.changed)+len(changed))
+    sc.changedSet = make(map[string]struct{}, min(queuedChangeLimit, len(sc.changed)+len(ordinary)+len(external)))
     for _, uri := range sc.changed {
       sc.changedSet[uri] = struct{}{}
     }
   }
-  if sc.externalSet == nil {
-    sc.externalSet = make(map[string]struct{}, len(sc.external)+len(external))
+  if len(external) != 0 && sc.externalSet == nil {
+    sc.externalSet = make(map[string]struct{}, min(queuedChangeLimit, len(sc.external)+len(external)))
     for _, uri := range sc.external {
       sc.externalSet[uri] = struct{}{}
     }
   }
-  for _, uri := range changed {
-    if _, exists := sc.changedSet[uri]; !exists {
-      sc.changedSet[uri] = struct{}{}
-      sc.changed = append(sc.changed, uri)
+  add := func(uri string, names *[]string, seen map[string]struct{}) bool {
+    if _, exists := seen[uri]; exists {
+      return true
+    }
+    if len(sc.changed)+len(sc.external) >= queuedChangeLimit {
+      sc.queueInvalidation()
+      return false
+    }
+    seen[uri] = struct{}{}
+    *names = append(*names, uri)
+    return true
+  }
+  for _, uri := range ordinary {
+    if !add(uri, &sc.changed, sc.changedSet) {
+      return
     }
   }
   for _, uri := range external {
-    if _, exists := sc.externalSet[uri]; !exists {
-      sc.externalSet[uri] = struct{}{}
-      sc.external = append(sc.external, uri)
+    if !add(uri, &sc.changed, sc.changedSet) || !add(uri, &sc.external, sc.externalSet) {
+      return
     }
-  }
-  if len(sc.changed)+len(sc.external) > queuedChangeLimit {
-    sc.queueInvalidation()
   }
 }
 

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockHolder } from "../../../internal/LockHolder";
+import { LockRecord } from "../../../internal/LockRecord";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { PluginBinaryUse } from "./PluginBinaryUse";
@@ -53,19 +54,19 @@ import { waitForPluginBinary } from "./waitForPluginBinary";
  *   of a reclaimed lock.
  * @param props.validateAdoption Throws when a published binary may not be used.
  * @param props.touch Records the use of the entry.
- * @param props.createEntry Creates the entry again when the cache was removed
- *   before the lock beside it was taken.
- * @param props.build Builds and publishes, given the folder for Go's output.
+ * @param props.createEntry Restores an entry removed before acquisition.
+ * @param props.build Builds using the supplied capture folder. Check the lease
+ *   before publishing to the entry and after any intervening blocking copy.
  * @param props.onReleaseFailure Receives the build's own error, if any, when
  *   the lock could not be released.
  * @param props.wait Waits for the present holder.
  * @param props.write Receives each report.
  * @returns The published binary.
- * @evidence contracts/common.md#principled-implementation Only the holder of the key's lock builds, and it looks for a published binary again after it acquired the lock; a waiter retires only the exact generation it observed as abandoned.
+ * @evidence contracts/common.md#principled-implementation After acquisition the holder checks for an existing binary again. Publication and reader registration require the same key directory and current generation. A waiter retires only the generation observed as abandoned.
  * @evidence contracts/common.md#clear-and-simple-design One loop acts on the three outcomes of a wait; acquisition, waiting, reclamation and release keep their own owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An expired budget throws and never steals a live lock; a lost reclamation race is not reported as an abandonment.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains the coordination directory, both ends of a generation, the tombstones and every parameter.
- * @evidence contracts/portability.md#os-neutral-implementation Node paths and the shared lock protocol carry all native differences.
+ * @evidence contracts/portability.md#os-neutral-implementation Native paths and bigint device and inode pairs identify directories across ordinary renames. This assumes stable file identifiers and cooperative access between each check and the following filesystem operation.
  * @evidence contracts/performance.md#efficient-algorithms Each turn does a fixed number of lookups besides one acquisition and one wait, whose owners bound their polling.
  * @evidence contracts/performance.md#reuse-equivalent-work A binary the previous holder published is adopted instead of built again, before and after the lock is acquired.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The lock is released after the build on success and failure; a release that fails is reported and its generation left to the lock's own recovery.
@@ -81,7 +82,7 @@ export function buildUnderPluginLock(props: {
   validateAdoption: () => void;
   touch: () => void;
   createEntry?: () => void;
-  build: (captureDirectory: string) => string;
+  build: (captureDirectory: string, requireLease: () => void) => string;
   onReleaseFailure: (buildFailure: unknown) => void;
   wait?: typeof waitForPluginBinary;
   write?: (text: string) => void;
@@ -153,9 +154,31 @@ export function buildUnderPluginLock(props: {
         try {
           OwnedSynchronousProcess.checkpoint();
           // Re-check under the lock: a previous holder may have just published.
-          if (fs.existsSync(binaryPath)) {
+          const published = fs.existsSync(binaryPath);
+          // The collector can remove an entry before we take the adjacent
+          // lease. Restore it once, then bind both names for this attempt.
+          if (!published) props.createEntry?.();
+          const entry = fs.lstatSync(cacheDir, { bigint: true });
+          const current = path.join(
+            protocolDir,
+            PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
+          );
+          const requireLease = (): void => {
+            const live = fs.lstatSync(cacheDir, { bigint: true });
+            if (
+              !live.isDirectory() ||
+              live.dev !== entry.dev ||
+              live.ino !== entry.ino ||
+              LockRecord.generation(current) !== held.generation
+            )
+              throw new Error(
+                `ttsc: plugin build lost its lease at ${cacheDir}`,
+              );
+          };
+          if (published) {
             props.validateAdoption();
             OwnedSynchronousProcess.checkpoint();
+            requireLease();
             PluginBinaryUse.retain(cacheDir);
             props.touch();
             return binaryPath;
@@ -164,12 +187,13 @@ export function buildUnderPluginLock(props: {
           LockHolder.sustain(protocolDir, held.generation);
           const binary = props.build(
             path.join(
-              protocolDir,
-              PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
+              current,
               PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CAPTURE_DIR,
             ),
+            requireLease,
           );
           OwnedSynchronousProcess.checkpoint();
+          requireLease();
           PluginBinaryUse.retain(cacheDir);
           return binary;
         } catch (error) {

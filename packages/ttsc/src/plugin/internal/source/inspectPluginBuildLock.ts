@@ -91,9 +91,6 @@ export function inspectPluginBuildLock(
 // incarnation token keeps a reused PID or another worker's module separate.
 const PLUGIN_BUILD_LOCK_OBSERVER = crypto.randomBytes(16).toString("hex");
 
-/** Looks at an unreadable generation id before it counts as invalid. */
-const UNREADABLE_LOOKS = 20;
-
 function inspectV3PluginBuildLock(
   lockDir: string,
   observeOutput: boolean,
@@ -105,20 +102,11 @@ function inspectV3PluginBuildLock(
     lockDir,
     PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
   );
-  let generation = look(generationDir);
-  for (let attempt = 0; generation === null; ++attempt) {
-    if (pluginBuildLockPathMissing(generationDir)) {
-      return { state: "released" };
-    }
-    // Between the two looks the generation can retire and a successor take its
-    // place, so only an id that stays unreadable is invalid.
-    if (attempt === UNREADABLE_LOOKS)
-      throw new Error(
-        `ttsc plugin build lock has no valid ${PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_GENERATION_FILE}: ${generationDir}`,
-      );
-    if (attempt !== 0) PluginBuildLockProtocol.sleepSync(5);
-    generation = look(generationDir);
-  }
+  const generation = PluginBuildLockProtocol.readCurrentGeneration(
+    generationDir,
+    look,
+  );
+  if (generation === null) return { state: "released" };
   if (
     !registerPluginBuildLockObserver(
       lockDir,

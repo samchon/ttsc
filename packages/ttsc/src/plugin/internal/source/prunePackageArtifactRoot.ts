@@ -21,17 +21,18 @@ import { isCacheCollectionDue } from "./isCacheCollectionDue";
  * A root is counted once a day, and after each build that could add to it,
  * which asks with `force` (samchon/ttsc#2794).
  *
+ * @param options.external Protect the caller's object cache from overlap.
  * @param options.force Count whenever the last count was.
  * @param options.inspect Metadata of one entry, replaceable by tests.
  * @param options.maxEntries Entries a kept population may have.
  * @param options.startHeartbeat Starts what keeps the maintenance record fresh,
  *   or returns `undefined` where nothing can.
- * @evidence contracts/common.md#principled-implementation The maintenance gate of the owning Go cache precedes deletion of the sibling artifact population.
+ * @evidence contracts/common.md#principled-implementation The workspace maintenance gate precedes deletion of the sibling artifact population. A supplied external cache must also be disjoint under the same path rules as clean.
  * @evidence contracts/common.md#clear-and-simple-design One idle/size decision reclaims a complete base-and-overlay generation, leaving future builds to prepare a fresh root.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown files, aliases and live leases refuse reclamation rather than being silently ignored.
  * @evidence contracts/common.md#meaningful-documentation The comment states whole-generation eviction and its concurrency and accounting limits.
  * @evidence contracts/portability.md#os-neutral-implementation Native path, directory and metadata APIs inspect ordinary entries on Windows and POSIX.
- * @evidence contracts/performance.md#efficient-algorithms A root counted within a day costs one marker read unless a build added to it. Otherwise a bounded metadata walk visits at most 100000 entries and six directory levels; it reads no body bytes.
+ * @evidence contracts/performance.md#efficient-algorithms A root counted within a day costs one marker read unless a build added to it. External objects add one cleanup identity check with native path and case probes. The budget walk inspects up to 100000 entries and six directory levels without reading body bytes.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This routine decides deletion from mutable ownership and filesystem state, not reusable compilation identity.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Sixteen GiB, 100000 entries or 30 idle days triggers best-effort generation removal; active/unknown owners, locked files and errors can defer reclamation without a hard ceiling.
  */
@@ -40,6 +41,7 @@ export function prunePackageArtifactRoot(
   artifactRoot: string,
   now: number = Date.now(),
   options: {
+    external?: { project: string; objects: string };
     force?: boolean;
     inspect?: (file: string) => IArtifactEntry;
     maxEntries?: number;
@@ -72,6 +74,18 @@ export function prunePackageArtifactRoot(
     // A link is no directory here, whatever it points at.
     if (!fs.lstatSync(artifactRoot).isDirectory()) return;
     const physical = fs.realpathSync.native(artifactRoot);
+    if (options.external) {
+      const {
+        resolveSafeCacheCleanupTargets,
+      }: typeof import("../../../internal/resolveSafeCacheCleanupTargets") = require("../../../internal/resolveSafeCacheCleanupTargets");
+      const targets = resolveSafeCacheCleanupTargets(
+        options.external.project,
+        [physical],
+        {},
+        [options.external.objects],
+      );
+      if (targets.length === 0) return;
+    }
 
     intent = GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
       cacheRoot,

@@ -3,6 +3,7 @@ package strip
 import (
   "context"
   "fmt"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -47,11 +48,18 @@ func (plugin) ApplyProgram(prog *driver.Program, ctx driver.PluginContext) error
   // depends on is that file's own text plus strip.config.*, which was reported
   // above as a host input (samchon/ttsc#1263).
   ctx.ReportDependenciesComplete()
-  for _, file := range prog.SourceFiles() {
-    if prog.Checker != nil {
-      rewriter.check = func() { prog.Checker.GetDiagnostics(context.Background(), file) }
-    }
-    rewriter.apply(file)
+  if len(rewriter.calls) == 0 && !rewriter.stripDebugger {
+    return nil
+  }
+  // Traversal is synchronous. Reset the same one-shot check for each file.
+  var current *shimast.SourceFile
+  var check func()
+  if prog.Checker != nil {
+    check = func() { prog.Checker.GetDiagnostics(context.Background(), current) }
+  }
+  for _, current = range prog.SourceFiles() {
+    rewriter.check = check
+    rewriter.apply(current)
   }
   return nil
 }
@@ -113,6 +121,8 @@ type stripRewriter struct {
   // check has the checker infer the types of the file at hand. It is asked
   // before the first removal of a statement that keepTypes finds in need of it.
   check func()
+  // The longest named prefix and one segment to distinguish a longer call.
+  maxParts int
 }
 
 // callPattern represents a parsed call-expression stripping rule such as
@@ -142,13 +152,14 @@ func parseStrip(config map[string]any) (*stripRewriter, error) {
   if err != nil {
     return nil, fmt.Errorf("@ttsc/strip: %w", err)
   }
-  out := &stripRewriter{}
+  out := &stripRewriter{calls: make([]callPattern, 0, len(calls))}
   for _, call := range calls {
     pattern, err := parseCallPattern(call)
     if err != nil {
       return nil, fmt.Errorf("@ttsc/strip: %w", err)
     }
     out.calls = append(out.calls, pattern)
+    out.maxParts = max(out.maxParts, len(pattern.parts)+1)
   }
   for _, statement := range statements {
     switch statement {
@@ -177,20 +188,38 @@ func filterStatements(list *shimast.NodeList, strip *stripRewriter) {
   if list == nil || len(list.Nodes) == 0 {
     return
   }
-  for _, stmt := range list.Nodes {
+  if strip.check == nil {
+    list.Nodes = slices.DeleteFunc(list.Nodes, func(stmt *shimast.Node) bool {
+      return shouldStripStatement(stmt, strip)
+    })
+    return
+  }
+  // A later removal can still need the checker to see the original list.
+  // Remember decisions until then and leave untouched lists alone (#3145).
+  type span struct{ start, end int }
+  var local [8]span
+  removed := local[:0]
+  for index, stmt := range list.Nodes {
     if shouldStripStatement(stmt, strip) {
       strip.keepTypes(stmt)
+      if last := len(removed) - 1; last >= 0 && removed[last].end == index {
+        removed[last].end++
+      } else {
+        removed = append(removed, span{index, index + 1})
+      }
     }
   }
-  out := list.Nodes[:0]
-  for _, stmt := range list.Nodes {
-    if shouldStripStatement(stmt, strip) {
-      continue
-    }
-    out = append(out, stmt)
+  if len(removed) == 0 {
+    return
   }
-  clear(list.Nodes[len(out):])
-  list.Nodes = out
+  write, start := removed[0].start, removed[0].end
+  for _, gap := range removed[1:] {
+    write += copy(list.Nodes[write:], list.Nodes[start:gap.start])
+    start = gap.end
+  }
+  write += copy(list.Nodes[write:], list.Nodes[start:])
+  clear(list.Nodes[write:])
+  list.Nodes = list.Nodes[:write]
 }
 
 // filterChildStatements recurses into node's children, filtering embedded
@@ -335,23 +364,56 @@ func (s *stripRewriter) matchesCallExpression(expr *shimast.Node) bool {
     return false
   }
   callee := expr.AsCallExpression().Expression
+  // The syntax tree already presents the names in reverse order. A single
+  // exact pattern can reject a different tail without walking to the root.
+  if len(s.calls) == 1 && !s.calls[0].wildcard {
+    parts := s.calls[0].parts
+    for i := len(parts) - 1; i > 0; i-- {
+      if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
+        return false
+      }
+      prop := callee.AsPropertyAccessExpression()
+      if name := prop.Name(); name == nil || name.Text() != parts[i] {
+        return false
+      }
+      callee = prop.Expression
+    }
+    return callee != nil && callee.Kind == shimast.KindIdentifier && callee.Text() == parts[0]
+  }
+  // The walk sees the tail first. Once the buffer fills, overwrite the
+  // oldest name. No pattern can inspect a name beyond maxParts (#3272).
   var buf [8]string
   parts := buf[:0]
-  for callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
-    prop := callee.AsPropertyAccessExpression()
-    if prop.Name() == nil {
+  oldest := 0
+  for {
+    name := callee
+    if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
+      prop := callee.AsPropertyAccessExpression()
+      name, callee = prop.Name(), prop.Expression
+      if name == nil || callee == nil {
+        return false
+      }
+    } else if callee != nil && callee.Kind == shimast.KindIdentifier {
+      callee = nil
+    } else {
       return false
     }
-    parts = append(parts, prop.Name().Text())
-    callee = prop.Expression
+    if len(parts) < s.maxParts {
+      parts = append(parts, name.Text())
+    } else {
+      parts[oldest] = name.Text()
+      oldest++
+      if oldest == len(parts) {
+        oldest = 0
+      }
+    }
+    if callee == nil {
+      break
+    }
   }
-  if callee == nil || callee.Kind != shimast.KindIdentifier {
-    return false
-  }
-  parts = append(parts, callee.Text())
-  for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
-    parts[i], parts[j] = parts[j], parts[i]
-  }
+  // The two runs on either side of the wrap are both in reverse order.
+  slices.Reverse(parts[:oldest])
+  slices.Reverse(parts[oldest:])
   for _, pattern := range s.calls {
     if pattern.matchesParts(parts) {
       return true

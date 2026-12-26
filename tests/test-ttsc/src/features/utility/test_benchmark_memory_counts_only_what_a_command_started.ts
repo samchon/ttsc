@@ -11,15 +11,10 @@ import { TtscBenchmarkPerformanceReleaseMemory } from "../../../../../benchmarks
  * own: one `ttsc --noEmit` of 0.41.2 counted 2937 MiB, and equal runs beside it
  * 246 MiB (samchon/ttsc#2910).
  *
- * 1. Read a table before the command is in it: nothing counts.
- * 2. Read one with the command, its child and its grandchild, listed in the wrong
- *    order, beside an older process that names the command as its parent and
- *    has a child younger than the command.
- * 3. End the child and give its identifier to a stranger with a child: the
- *    grandchild still counts, and the strangers do not.
- * 4. Give that identifier to a child of the grandchild, and end the command right
- *    after it started another child: both children count.
- * 5. Give the command's identifier to a stranger with a child: neither counts.
+ * 1. Observe the command and its descendants in reverse order.
+ * 2. Reuse a child's PID outside the tree and then within it.
+ * 3. End the command just after it started another child.
+ * 4. Reuse the launcher's PID and follow both families past its exit (#3403).
  *
  * @evidence contracts/testing.md#behavioral-verification The case calls the function that selects the processes of every reading of the benchmark.
  * @evidence contracts/testing.md#independent-expectations Each authored process is a relative or a stranger by its description, whatever the function answers.
@@ -48,31 +43,35 @@ export function test_benchmark_memory_counts_only_what_a_command_started(): void
   const old: Row = [400, COMMAND, 10];
   const childOfOld: Row = [401, 400, 80];
 
-  // 1.
   assert.deepEqual(counted([0, 0, 0], old, childOfOld), []);
 
-  // 2.
   assert.deepEqual(
     counted(old, childOfOld, grandchild, [200, COMMAND, 60], command),
     [COMMAND, 200, 300],
   );
 
-  // 3.
   assert.deepEqual(
     counted(old, grandchild, [200, 1, 90], [201, 200, 95], command),
     [COMMAND, 300],
   );
 
-  // 4.
   assert.deepEqual(
     counted(old, grandchild, [200, 300, 97], later),
     [200, 300, 500],
   );
 
-  // 5.
   assert.deepEqual(
     counted(old, grandchild, later, [COMMAND, 1, 120], [501, COMMAND, 130]),
     [300, 500],
+  );
+  assert.deepEqual(
+    counted(old, grandchild, later, [501, COMMAND, 130]),
+    [300, 500],
+    "adopted a child of the replacement launcher",
+  );
+  assert.deepEqual(
+    counted([600, 500, 140], later, [601, COMMAND, 150], [602, 501, 160]),
+    [500, 600],
   );
 }
 

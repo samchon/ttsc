@@ -13,7 +13,7 @@ import { NativeTransformEnvelopeFixture } from "../../internal/NativeTransformEn
  * member leaves a stale output; one malformed member must not cost the rest.
  *
  * 1. Decode valid envelopes and require every field unchanged.
- * 2. Decode envelopes that mix valid and malformed members per section.
+ * 2. Decode mixed reports and withhold reuse after losing proof (#3305).
  * 3. Decode sources named like members of Object.prototype.
  * 4. Decode contradictory and malformed filesystem observations as failures.
  *
@@ -66,6 +66,7 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
     assert.deepEqual(decode(NativeTransformEnvelopeFixture.malformedAdvisory), {
       dependenciesComplete: ["src/main.ts"],
       diagnostics: [],
+      observationsComplete: false,
       graph: {
         configs: ["tsconfig.json"],
         edges: { "src/main.ts": ["src/good.d.ts"], "src/worse.ts": [] },
@@ -107,6 +108,7 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
   ])
     check(`dependencies ${JSON.stringify(dependencies)} are absent`, () => {
       assert.deepEqual(decode({ typescript: {}, dependencies }), {
+        dependenciesIncomplete: true,
         diagnostics: [],
         typescript: {},
       });

@@ -20,6 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    input between the phases, and require that input alone to be refused.
  * 3. Capture a directory and an unreadable file, and require their kinds without a
  *    content hash.
+ * 4. Refuse a required native read in either phase. Keep its stable sibling and
+ *    admit the failed path in a later batch (#3167).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual batch capture reads real temporary files and directory links. Assertions require current raw/compiler hashes, independent phase reads, namespace sharing, per-input rejection and fresh later invocations.
  * @evidence contracts/testing.md#independent-expectations SHA-256 of literal raw BOM bytes and decoded text defines the codec oracle. Authored filesystem mutations define which paths must decline; query counts distinguish two phases from repeated sibling probes or historical reuse without asserting elapsed time.
@@ -183,4 +185,32 @@ export function test_watch_input_batch_preserves_fresh_observations(): void {
   assert.equal(unreadable?.fileExists, true);
   assert.equal(unreadable?.graphReadHash, null);
   assert.equal(unreadable?.hostHash, "missing");
+  fs.writeFileSync(changing, "recovered");
+  for (const failAt of [1, 2]) {
+    const order: string[] = [];
+    let attempts = 0;
+    const capture = () =>
+      captureWatchInputBaselines(
+        [changing, stable, changing],
+        {
+          ...view,
+          readFile: (file) => {
+            order.push(file);
+            if (file === changing && ++attempts === failAt)
+              throw new Error("required read failed");
+            return fs.readFileSync(file);
+          },
+        },
+        { nativePredicates: ["file"] },
+      );
+    const batch = capture();
+    assert.deepEqual(order, [changing, stable, changing, stable]);
+    assert.ok(batch.has(changing));
+    assert.equal(batch.get(changing), undefined);
+    const sibling = batch.get(stable);
+    assert.equal(sibling?.nativePredicates?.file?.digest, digest(bom));
+    assert.equal(sibling?.graphReadHash, digest("A"));
+    assert.equal(capture().get(changing)?.hostHash, digest("recovered"));
+    assert.equal(attempts, 4);
+  }
 }

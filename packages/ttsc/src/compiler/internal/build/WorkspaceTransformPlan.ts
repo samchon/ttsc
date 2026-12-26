@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { appendItems } from "../../../internal/appendItems";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeProjectOwnership } from "../../../launcher/internal/runtime/RuntimeProjectOwnership";
@@ -124,7 +125,7 @@ export namespace WorkspaceTransformPlan {
    * @evidence contracts/portability.md#os-neutral-implementation Temporary paths are selected outside the project and removed on success and failure.
    * @evidence contracts/performance.md#efficient-algorithms Each participating owner loads once. Repeated source registrations are indexed by physical source.
    * @evidence contracts/performance.md#reuse-equivalent-work The existing utility binary serves all covered sources. Only new libraries require one combined link.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources A one-shot build's plan file is deleted on exit, and a resident host's belongs to the watch that named it. One validated admission per watched execution survives until its replacement or release.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A watch joins a displaced writer before handing off emit. A one-shot build's plan file is deleted on exit, and a resident host's belongs to the watch that named it. One validated admission per watched execution survives until its replacement or release.
    */
   export function* emit(
     options: RunBuildOptions,
@@ -237,10 +238,14 @@ export namespace WorkspaceTransformPlan {
     function* ordinary(): WatchInputPublication.Sequence<
       TtscBuildResult | undefined
     > {
-      if (compilers.length === 0) return undefined;
-      const result =
-        (yield* ask(options, execution)) ??
-        operations.build(options, execution, compilers);
+      let result: TtscBuildResult | undefined;
+      if (compilers.length !== 0) result = yield* ask(options, execution);
+      if (result === undefined) {
+        const retiring = options.retireTransformHost?.();
+        if (retiring) yield retiring;
+        if (compilers.length === 0) return undefined;
+        result = operations.build(options, execution, compilers);
+      }
       nameFiles(execution, result.programFiles);
       if (inputs) recordHostInputs(inputs, result);
       return result;
@@ -419,7 +424,7 @@ export namespace WorkspaceTransformPlan {
       for (const [index, tsconfig] of admission.configs.entries()) {
         const cwd = admission.roots[index];
         const sources = owners.get(tsconfig)!;
-        if (cwd === undefined) unowned.push(...sources);
+        if (cwd === undefined) appendItems(unowned, sources);
         else projects.push({ cwd, tsconfig, sources });
       }
       if ((projects.length === 1 && !alone) || transforms.length === 0) {
@@ -443,7 +448,10 @@ export namespace WorkspaceTransformPlan {
         },
         { ...execution, nativePlugins: transforms },
       ];
-      if (compilers.length === 0) options.onWorkspaceEmit?.();
+      if (compilers.length === 0) {
+        const retiring = options.onWorkspaceEmit?.();
+        if (retiring) yield retiring;
+      }
       const kept = plans
         ? options.residentPlanFile!(planName(entries, registrations))
         : undefined;
@@ -481,6 +489,8 @@ export namespace WorkspaceTransformPlan {
         }
         if (projects.length === 1) return yield* ordinary();
       }
+      const retiring = options.retireTransformHost?.();
+      if (retiring) yield retiring;
       // The directory's name tells its owner, so a later process removes what a
       // killed build left.
       const directory = createProjectTempDirectory(

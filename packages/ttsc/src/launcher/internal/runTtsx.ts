@@ -61,7 +61,7 @@ import { writeRuntimeManifest } from "./runtime/writeRuntimeManifest";
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each invocation owns an effectful program run and fresh arguments; reusable compiler generations belong to prepareExecution and the runtime build owners.
  *
- * @evidence contracts/performance.md#bound-retention-and-release-resources One program run retains its child and fixed platform signal-listener set; helpers own additional preparation resources. Finally removes launcher listeners and attempts output relinquishment/removal under the cooperative lock; live or unknown owner claims and native failures can retain storage. Direct child close is joined before cleanup but does not establish descendant settlement. Opt-in cleanup observations report only the actual computed ownership, removal/retention branch and caught native error without repeating those decisions, and an unresponsive program child has no forced-kill deadline here.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A run retains its child and platform signal listeners. Cleanup joins publication reads before parking or abandoning at most two builds and stops prebuild workers before removing outputs. Finally releases listeners. Direct child close has no deadline and does not prove descendant settlement. Live or unknown ownership and native failures can retain storage.
  */
 export async function runTtsx(
   argv: readonly string[] = process.argv.slice(2),
@@ -221,21 +221,6 @@ async function run(
     await dependencies.prebuild?.();
     dependencies.release?.();
     throw error;
-  }
-  await settleSignals();
-  if (signals.received !== undefined) {
-    // The signal arrived while the project was prepared. Preparation has
-    // finished cleaning up its own files; the runtime output goes now.
-    await dependencies.prebuild?.();
-    removeRuntimeOutput(
-      prepared.cleanupDir,
-      prepared.runtimeCacheDir,
-      prepared.canChangeRuntimeRun,
-      prepared.systemProjectRoots,
-    );
-    signals.raiseReceived();
-    // The run directory is gone, whether or not the signal ended this process.
-    return 1;
   }
   return runPreparedEntry(
     parsed,
@@ -435,23 +420,52 @@ async function runPreparedEntry(
     remember?: (completed: boolean) => void;
   },
 ): Promise<number> {
-  let cleaned = false;
+  // The child opens the selected emit in its own process. The launcher has
+  // finished with this index even if launch fails or another owner keeps
+  // the run directory alive (#3309).
+  RuntimeEmitBundle.release(execution.emitDir);
+  let finished = false;
+  let published: Promise<void> | undefined;
   // Earlier runs' retired directories are deleted while this program runs,
   // time the launcher only waits; the deletion stops when the program ends,
   // unless too many are left.
-  let stopDrain: (() => void) | undefined;
-  const cleanup = (): void => {
-    stopDrain?.();
-    if (cleaned) return;
-    cleaned = true;
-    removeRuntimeOutput(
-      execution.cleanupDir,
-      execution.runtimeCacheDir,
-      execution.canChangeRuntimeRun,
-      execution.systemProjectRoots,
-    );
+  const drains: ReturnType<typeof RuntimeTrash.drain>[] = [];
+  // Only a child close transfers unfinished builds to the store. A failed
+  // launch has no close, but it owns the same locks and pending reads (#3239).
+  const finish = async (completed?: boolean): Promise<void> => {
+    if (finished) return;
+    finished = true;
+    await published;
+    for (const publication of execution.publications)
+      try {
+        if (completed === undefined) publication.abandon();
+        else publication.park();
+      } catch {
+        // One failed park cannot strand the next build or the workers.
+        publication.abandon();
+      }
+    try {
+      await dependencies.prebuild?.();
+      if (completed !== undefined) dependencies.remember?.(completed);
+      if (completed)
+        await Promise.all(drains.map((stop) => stop(RuntimeTrash.LIMIT)));
+    } finally {
+      for (const stop of drains) void stop();
+      removeRuntimeOutput(
+        execution.cleanupDir,
+        execution.runtimeCacheDir,
+        execution.canChangeRuntimeRun,
+        execution.systemProjectRoots,
+      );
+    }
   };
   try {
+    await settleSignals();
+    if (signals.received !== undefined) {
+      await finish();
+      signals.raiseReceived();
+      return 1;
+    }
     const depCacheDir = path.join(execution.cleanupDir, "deps");
     const manifestPath = path.join(
       execution.cleanupDir,
@@ -495,51 +509,37 @@ async function runPreparedEntry(
       cacheDir: execution.runtimeCacheDir,
       systemProjectRoots: execution.systemProjectRoots,
     });
-    const drains = [execution.runtimeCacheDir, execution.runtimeBuildCacheDir]
-      .filter((parent): parent is string => parent !== undefined)
-      .map((parent) =>
-        RuntimeTrash.drain(parent, execution.canChangeRuntimeRun),
-      );
-    stopDrain = () => drains.forEach((stop) => void stop());
+    for (const parent of [
+      execution.runtimeCacheDir,
+      execution.runtimeBuildCacheDir,
+    ])
+      if (parent !== undefined)
+        drains.push(RuntimeTrash.drain(parent, execution.canChangeRuntimeRun));
     // Fresh entry builds are stored while the program runs, one bounded step
     // per turn of the event loop and one build after another, so a cache miss
     // starts the program as soon as an uncached run would
     // (samchon/ttsc#1859). A program that ends first parks the rest, and the
     // next run that needs a build publishes it.
-    const publications = execution.publications;
-    let publishing = publications.length !== 0;
-    const published = (async (): Promise<void> => {
-      for (const publication of publications)
-        while (publishing) {
+    published = (async (): Promise<void> => {
+      for (const publication of execution.publications)
+        while (!finished) {
           await new Promise<void>((resolve) => setImmediate(resolve));
-          if (!publishing) return;
+          if (finished) return;
           const progress = publication.step();
           if (progress === true) break;
           if (progress !== false) await progress;
         }
-    })();
+    })().catch(() => {
+      // A failed cache write must leave the program's outcome intact.
+    });
     // The entry was stored, so the first dependency the program compiles
     // starts the workers for the others.
     dependencies.prebuild?.listen();
     return await runProgram(args, runtimeEnv, cwd, signals, system, {
-      afterClose: async (completed) => {
-        publishing = false;
-        await published;
-        for (const publication of publications) publication.park();
-        // Workers still building serve no one any more; they are joined
-        // before the run directory goes, and this run's list is kept.
-        await dependencies.prebuild?.();
-        dependencies.remember?.(completed);
-        // Short programs leave little time for the deletion, so a trash past
-        // its limit shrinks here. A run that was ended waits for nothing.
-        if (completed)
-          await Promise.all(drains.map((stop) => stop(RuntimeTrash.LIMIT)));
-        cleanup();
-      },
+      afterClose: finish,
     });
   } finally {
-    await dependencies.prebuild?.();
-    cleanup();
+    await finish();
   }
 }
 
@@ -645,7 +645,6 @@ function removeRuntimeOutput(
         );
         // Retired by one rename, its files are deleted while a later run's
         // program executes, instead of holding this exit (samchon/ttsc#1859).
-        RuntimeEmitBundle.release();
         if (
           tree === "emitted-marker" ||
           !RuntimeTrash.retire(directory, runtimeCacheDir, canChange)

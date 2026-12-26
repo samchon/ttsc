@@ -1,16 +1,18 @@
 import path from "node:path";
 
+import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
+import { applyRootDeclarations } from "../project/applyRootDeclarations";
 import { readJsoncFile } from "../project/readJsoncFile";
+import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath";
 
 /**
  * The directories the compiler lists for a project, as its config chain
  * declares them, or undefined when the compiler arguments restate the type
  * options, whose values only a compiler query could tell.
  *
- * Each declaration is taken from the config nearest the project that has it,
- * whatever its value, and `include`, `exclude` and `files` take effect only as
- * arrays, as the compiler merges them through `extends`. Their paths resolve
- * against the owning config's directory, or against the project's own one for a
+ * Each config can reset an inherited declaration. Only arrays pass on to
+ * another branch in the compiler's `extends` merge. Their paths resolve against
+ * the owning config's directory, or against the project's own one for a
  * `${configDir}` template, as the compiler resolves them. An include base is
  * listed, and below a wildcard, or below a directory an include names, every
  * directory the compiler's matcher could enter: it never enters a hidden or
@@ -24,25 +26,30 @@ import { readJsoncFile } from "../project/readJsoncFile";
  * @param compilerArgs The compiler arguments the project is compiled with.
  * @param read Gives the parsed config of a path; a caller that has just parsed
  *   the chain passes its own.
+ * @param selection Effective declarations from the project reader. Omit only
+ *   for a linear chain.
  * @returns The entries of `files`, the include bases with the descent below
  *   them, and the listed type roots.
  * @evidence contracts/common.md#principled-implementation Include, exclude, types and typeRoots are read from the config that owns each under the compiler's `extends` merge, resolved as the compiler resolves them; descent is refused only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#clear-and-simple-design One reader of the declarations behind the compiler's directory listing, shared by the build's recorded observations and the watch's registration inspection.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Restated type options and wildcard excludes are never guessed: the former returns undefined, and the latter refuse no descent.
  * @evidence contracts/common.md#meaningful-documentation The prose states which config owns each declaration, what the descent skips and when type roots are listed.
- * @evidence contracts/portability.md#os-neutral-implementation Paths resolve through path.resolve and split on either separator; package names compare case-insensitively as the compiler's matcher does.
- * @evidence contracts/performance.md#efficient-algorithms One parse per config in the chain; the descent is constant-time per name.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller reads the chain when its declarations are current; callers own the reuse.
+ * @evidence contracts/portability.md#os-neutral-implementation Both separators split wildcard segments and resolve literal config paths through resolveCompilerOptionPath. Package names compare case-insensitively.
+ * @evidence contracts/performance.md#efficient-algorithms The project supplies the effective declarations. A manual chain reads each config once. Each include segment is scanned once.
+ * @evidence contracts/performance.md#reuse-equivalent-work Equal resolved bases share a walk. Recursive descent wins in either order and every pattern can admit hidden or package directories.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The result holds the include bases, the literal excludes and the type roots, and transfers to the caller.
  */
 export function compilerIncludeDirectories(
   configPaths: readonly string[],
   compilerArgs: readonly string[],
   read: (file: string) => unknown = readJsoncFile,
+  selection?: ITtscParsedProjectConfig["rootSelection"],
 ):
   | {
       files: string[];
       includes: { base: string; recursive: boolean }[];
+      /** Recursive bases that also have a literal file pattern (#3287). */
+      mixedLiterals?: ReadonlySet<string>;
       descends: (directory: string, name: string) => boolean;
       typeRoots: string[];
     }
@@ -52,100 +59,65 @@ export function compilerIncludeDirectories(
     compilerArgs.some((arg) => /^--?(?:types|typeRoots)(?:=|$)/i.test(arg))
   )
     return undefined;
-  const chain = [...configPaths].reverse().map((file) => {
-    let config: unknown;
-    try {
-      config = read(file);
-    } catch {
-      config = undefined;
-    }
-    const declared = (
-      typeof config === "object" && config !== null ? config : {}
-    ) as {
-      include?: unknown;
-      exclude?: unknown;
-      files?: unknown;
-      compilerOptions?: unknown;
-    };
-    const options = (
-      typeof declared.compilerOptions === "object" &&
-      declared.compilerOptions !== null
-        ? declared.compilerOptions
-        : {}
-    ) as { types?: unknown; typeRoots?: unknown };
-    return { directory: path.dirname(path.resolve(file)), declared, options };
-  });
-  const configDir = chain[0]!.directory;
+  const configDir = path.dirname(path.resolve(configPaths.at(-1)!));
+  const { include, exclude, files, options, typeRootsDirectory } =
+    selection ?? linearSelection(configPaths, read);
   const resolve = (spec: string, directory: string): string =>
-    spec.toLowerCase().startsWith("${configdir}")
-      ? path.resolve(configDir, spec.replace("${configDir}", "./"))
-      : path.resolve(directory, spec);
+    resolveCompilerOptionPath(directory, configDir, spec);
   const strings = (value: unknown): string[] =>
     Array.isArray(value)
       ? value.filter((entry): entry is string => typeof entry === "string")
       : [];
 
-  // The nearest config that has a member owns it, whatever its value, and
-  // only an array value takes effect.
-  const owner = (member: "include" | "exclude" | "files") => {
-    const found = chain.find(({ declared }) => member in declared);
-    return found !== undefined && Array.isArray(found.declared[member])
-      ? found
-      : undefined;
-  };
-  const includeOwner = owner("include");
   const specs =
-    includeOwner !== undefined
-      ? strings(includeOwner.declared.include)
-      : owner("files") !== undefined
+    include !== undefined
+      ? strings(include.entries)
+      : files !== undefined
         ? []
         : ["**/*"];
-  const includes = specs.map((spec) => {
+  // All callers walk the same bases. Merge their depth here, after accounting
+  // for the literal segments of every pattern (samchon/ttsc#3058).
+  const bases = new Map<string, boolean>();
+  let mixedLiterals: Set<string> | undefined;
+  const includeDir = include?.directory ?? configDir;
+  let allowHidden = false;
+  let allowPackages = false;
+  for (const spec of specs) {
     const segments = spec.split(/[\\/]/);
     const wildcard = segments.findIndex((segment) => /[*?]/.test(segment));
-    if (wildcard !== -1)
-      return {
-        base: resolve(
-          segments.slice(0, wildcard).join("/") || ".",
-          (includeOwner ?? chain[0]!).directory,
-        ),
-        recursive: true,
-        afterWildcard: segments.slice(wildcard),
-      };
-    // A path whose last name has no extension is a directory and matches
-    // as `<path>/**/*`.
-    const base = resolve(spec, (includeOwner ?? chain[0]!).directory);
-    return {
-      base,
-      recursive: !path.basename(base).includes("."),
-      afterWildcard: [],
-    };
-  });
-  const afterWildcard = includes.flatMap((include) => include.afterWildcard);
-  const hidden = !afterWildcard.some((segment) => segment.startsWith("."));
-  const packages = !afterWildcard.some(
-    (segment) =>
-      !/[*?]/.test(segment) && PACKAGE_FOLDERS.has(segment.toLowerCase()),
-  );
-  const excludeOwner = owner("exclude");
+    if (wildcard === -1) {
+      const base = resolve(spec, includeDir);
+      // A final name without an extension implies a recursive glob.
+      const recursive = !path.basename(base).includes(".");
+      const prior = bases.get(base);
+      if (prior === undefined) bases.set(base, recursive);
+      else if (prior && !recursive) (mixedLiterals ??= new Set()).add(base);
+      continue;
+    }
+    const prefix = segments.slice(0, wildcard).join("/") || ".";
+    const base = resolve(prefix, includeDir);
+    if (bases.get(base) === false) (mixedLiterals ??= new Set()).add(base);
+    bases.set(base, true);
+    for (let i = wildcard; i < segments.length; i++) {
+      const segment = segments[i]!;
+      allowHidden ||= segment.startsWith(".");
+      allowPackages ||= PACKAGE_FOLDERS.has(segment.toLowerCase());
+    }
+  }
   const excluded = new Set(
-    excludeOwner === undefined
+    exclude === undefined
       ? []
-      : strings(excludeOwner.declared.exclude)
+      : strings(exclude.entries)
           .map((spec) => spec.replace(/(?:[\\/]\*\*)+[\\/]?$/, ""))
           .filter((spec) => !/[*?]/.test(spec))
-          .map((spec) => resolve(spec, excludeOwner.directory)),
+          .map((spec) => resolve(spec, exclude.directory)),
   );
 
-  const typesOwner = chain.find(({ options }) => options.types !== undefined);
-  const rootsOwner = chain.find(
-    ({ options }) => options.typeRoots !== undefined,
-  );
   const typeRoots: string[] = [];
-  if (strings(typesOwner?.options.types).includes("*"))
-    if (Array.isArray(rootsOwner?.options.typeRoots))
-      for (const root of strings(rootsOwner.options.typeRoots))
-        typeRoots.push(resolve(root, rootsOwner.directory));
+  if (strings(options.types).includes("*"))
+    if (Array.isArray(options.typeRoots))
+      for (const root of strings(options.typeRoots))
+        typeRoots.push(resolve(root, typeRootsDirectory!));
     else
       for (let directory = configDir; ; ) {
         typeRoots.push(path.join(directory, "node_modules", "@types"));
@@ -154,21 +126,49 @@ export function compilerIncludeDirectories(
         directory = parent;
       }
 
-  const filesOwner = owner("files");
   return {
     files:
-      filesOwner === undefined
+      files === undefined
         ? []
-        : strings(filesOwner.declared.files).map((spec) =>
-            resolve(spec, filesOwner.directory),
-          ),
-    includes: includes.map(({ base, recursive }) => ({ base, recursive })),
+        : strings(files.entries).map((spec) => resolve(spec, files.directory)),
+    includes: Array.from(bases, ([base, recursive]) => ({ base, recursive })),
+    mixedLiterals,
     descends: (directory, name) =>
-      !(hidden && name.startsWith(".")) &&
-      !(packages && PACKAGE_FOLDERS.has(name.toLowerCase())) &&
+      (allowHidden || !name.startsWith(".")) &&
+      (allowPackages || !PACKAGE_FOLDERS.has(name.toLowerCase())) &&
       !excluded.has(path.join(directory, name)),
     typeRoots,
   };
+}
+
+/** Read a linear chain where a local reset always drops the previous value. */
+function linearSelection(
+  files: readonly string[],
+  read: (file: string) => unknown,
+): NonNullable<ITtscParsedProjectConfig["rootSelection"]> {
+  const options: Record<string, unknown> = {};
+  const selection: NonNullable<ITtscParsedProjectConfig["rootSelection"]> = {
+    options,
+  };
+  for (const file of files) {
+    let config: unknown;
+    try {
+      config = read(file);
+    } catch {
+      continue;
+    }
+    if (typeof config !== "object" || config === null) continue;
+    const directory = path.dirname(path.resolve(file));
+    const declared = config as Record<string, unknown>;
+    applyRootDeclarations(selection, declared, directory);
+    const own = declared.compilerOptions as Record<string, unknown> | null;
+    if (own?.types !== undefined) options.types = own.types;
+    if (own?.typeRoots !== undefined) {
+      options.typeRoots = own.typeRoots;
+      selection.typeRootsDirectory = directory;
+    }
+  }
+  return selection;
 }
 
 /** The package directories no include wildcard enters. */

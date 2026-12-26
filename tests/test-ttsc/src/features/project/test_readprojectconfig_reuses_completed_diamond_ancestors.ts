@@ -27,7 +27,7 @@ import {
  *    (samchon/ttsc#2873).
  *
  * @evidence contracts/testing.md#behavioral-verification Calls readProjectConfig and uses V8's supported precise function counts to require one readJsoncFile call per distinct config and one resolveTsconfigExtends call per declared edge. Also asserts inherited values, final-consumer paths and exact configPaths order. The actual no-plugin loader must select all distinct configs in each of two reader observations, both over the bytes it hashed, while preserving its host-input proofs.
- * @evidence contracts/testing.md#independent-expectations Authored layer counts give 2d+2 files and 4d+2 edges independently of reader traversal. Explicit left/right target values establish last-base precedence; literal DFS postorder establishes deduplicated configPaths.
+ * @evidence contracts/testing.md#independent-expectations Authored layer counts give 2d+2 files and 4d+2 edges independently of reader traversal. At each layer the right branch reapplies every lower layer after the left branch, leaving all left configs before the shared base and all right configs after it.
  * @evidence contracts/testing.md#distinguishing-cases Empty singleton, duplicate direct bases and depths one and six distinguish no sharing, immediate sharing and recursively shared completed work. Separate reads each require their own full unique population, ruling out a persistent result cache; the actual loader's two observations distinguish invocation reuse from skipped stability confirmation. Observation and error cases have separate named owners.
  * @evidence contracts/testing.md#execution-ownership The sequential source-unit runner invokes this async entry. An in-process inspector session observes real source calls on a private fixture filesystem and disconnects in finally. loadProjectPlugins receives entries:false and exits with no native plugins before descriptor/source-host preparation; no subprocess, install, native producer or product host runs.
  */
@@ -108,11 +108,12 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
         );
       });
       check(`depth ${depth} merged values and order`, () => {
-        const expected = depth < 0 ? [] : [path.join(root, "base.json")];
-        for (let level = 1; level <= depth; level++) {
+        const expected: string[] = [];
+        for (let level = depth; level > 0; level--)
           expected.push(path.join(root, `a${level}.json`));
+        if (depth >= 0) expected.push(path.join(root, "base.json"));
+        for (let level = 1; level <= depth; level++)
           expected.push(path.join(root, `b${level}.json`));
-        }
         expected.push(path.join(root, "entry.json"));
         assert.deepEqual(result.configPaths, expected);
         assert.equal(result.configInputsComplete, true);

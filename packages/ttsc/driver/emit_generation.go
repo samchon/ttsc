@@ -169,7 +169,7 @@ func (p *Program) resolveReexports() (finish func()) {
   resolver := p.Checker.NewEmitResolver(shimprinter.NewEmitContext())
   factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
   var marked []*shimast.SourceFile
-  for _, file := range p.sourceFilesRaw() {
+  for file := range p.eachSourceFile {
     if !slices.ContainsFunc(file.Imports(), func(specifier *shimast.Node) bool {
       return specifier.Parent != nil && specifier.Parent.Kind == shimast.KindExportDeclaration
     }) {

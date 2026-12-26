@@ -596,6 +596,7 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
             },
             async setExtraInputs(): Promise<void> {},
             async setProjectInputs(): Promise<void> {},
+            async flushNotifications(): Promise<void> {},
             async whenIdle(): Promise<void> {},
             async close(): Promise<void> {
               topology.closed = true;
@@ -782,6 +783,7 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
           },
           async setExtraInputs(): Promise<void> {},
           async setProjectInputs(): Promise<void> {},
+          async flushNotifications(): Promise<void> {},
           async whenIdle(): Promise<void> {},
           async close(): Promise<void> {},
         }),
@@ -880,6 +882,8 @@ class MonorepoRecordingTopology implements ReturnType<
   public async setExtraInputs(): Promise<void> {}
 
   public async setProjectInputs(): Promise<void> {}
+
+  public async flushNotifications(): Promise<void> {}
 
   public async whenIdle(): Promise<void> {}
 

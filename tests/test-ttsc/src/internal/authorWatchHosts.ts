@@ -75,8 +75,12 @@ export function authorWatchHosts() {
     log.length = 0;
     const replies = new Map<string, Reply[]>();
     const starts: ResidentCheckProcessOptions[] = [];
-    const snapshots: ITtscProjectInputSnapshot[] = [];
+    const snapshots: (
+      | ITtscProjectInputSnapshot
+      | { failure: string; stdout: string }
+    )[] = [];
     let refusedExit: Error | undefined;
+    let refusedHost: string | undefined;
     let setupFailure: Error | undefined;
     const edges: BuildEdges = {
       node: () => process.execPath,
@@ -100,8 +104,9 @@ export function authorWatchHosts() {
           // A process ends some time after it was told to.
           setImmediate(() => {
             log.push(`${name} exits`);
-            if (refusedExit === undefined) exit.resolve();
-            else exit.reject(refusedExit);
+            if (refusedExit && (!refusedHost || refusedHost === name))
+              exit.reject(refusedExit);
+            else exit.resolve();
           });
         };
         return {
@@ -158,15 +163,18 @@ export function authorWatchHosts() {
                 : {}),
             }),
           );
+        const snapshot =
+          args[0] === "project-inputs" ? snapshots.at(-1) : undefined;
+        const failed = snapshot && "failure" in snapshot ? snapshot : undefined;
         return {
           output: [],
           pid: 1,
           signal: null,
-          status: 0,
-          stderr: "",
+          status: failed === undefined ? 0 : 2,
+          stderr: failed?.failure ?? "",
           stdout:
             args[0] === "project-inputs"
-              ? JSON.stringify(snapshots.at(-1))
+              ? (failed?.stdout ?? JSON.stringify(snapshot))
               : `${path.basename(binary)} one-shot\n`,
         };
       },
@@ -203,7 +211,10 @@ export function authorWatchHosts() {
         );
       },
       failSetup: (error: Error | undefined) => (setupFailure = error),
-      refuseExit: (error: Error | undefined) => (refusedExit = error),
+      refuseExit: (error: Error | undefined, host?: string) => {
+        refusedExit = error;
+        refusedHost = host;
+      },
       session,
       /** What `project-inputs` answers; the last one counts. */
       snapshots,

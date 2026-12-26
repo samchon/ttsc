@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -9,6 +10,7 @@ import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core
 import { refreshProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/refreshProjectRecordFile";
 import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/writeProjectRecordFile";
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
+import { compilerEnvironmentIdentity } from "../../../../../packages/unplugin/src/core/transform/tsconfig/compilerEnvironmentIdentity";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -73,10 +75,24 @@ export async function test_project_records_bind_compiler_arguments_before_host_r
   }
   const { compilerArguments: _witness, ...legacy } = record;
   assert.equal(projectRecordMoved(legacy), root);
+  // The previous format carried the unversioned argument digest even when
+  // a plugin could read the entire environment.
+  const previous = createHash("sha256")
+    .update(compilerEnvironmentIdentity(resolveCompilerEnvironment(false)))
+    .digest("hex");
+  assert.equal(
+    projectRecordMoved({
+      ...legacy,
+      compilerArguments: { identity: previous, runExternalCode: false },
+    }),
+    root,
+  );
   for (const malformed of [
     null,
     {},
     { identity: "bad" },
+    { ...compilerArguments, wholeEnvironment: "bad" },
+    { ...compilerArguments, wholeEnvironment: null },
     { identity: compilerArguments.identity, runExternalCode: "true" },
   ]) {
     fs.writeFileSync(

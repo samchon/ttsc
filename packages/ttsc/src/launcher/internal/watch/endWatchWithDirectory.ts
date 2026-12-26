@@ -4,6 +4,8 @@ import path from "node:path";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { ParentWatches } from "./ParentWatches";
+import { abortWatch } from "./abortWatch";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Let a Windows watch end with an error when its directory is removed or moved
@@ -17,7 +19,8 @@ import { ParentWatches } from "./ParentWatches";
  * closed and told as failed once, which every owner answers by looking at the
  * place again.
  *
- * Every other event names an entry relative to the watched directory.
+ * Every other event names an entry relative to the watched directory. A failure
+ * before the caller can subscribe rejects the open itself (#3333).
  *
  * @param native The system's own watch.
  * @evidence contracts/common.md#principled-implementation A handle whose directory left its place can tell nothing more of that place, which is what the end of a watch means to its owner.
@@ -27,7 +30,7 @@ import { ParentWatches } from "./ParentWatches";
  * @evidence contracts/portability.md#os-neutral-implementation The name is compared with the namespaced path Node itself passes to the system.
  * @evidence contracts/performance.md#efficient-algorithms One path is formed for each watch and one comparison made for each event; the endless events stop at the first.
  * @evidence contracts/performance.md#reuse-equivalent-work The watches of one thread share the watches of their parents.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The native handle and its share of the parent are released together, at the end of the watch or at its close.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Setup failure releases every acquired handle. After transfer, the native handle and its share of the parent are released together on failure or close.
  */
 export function endWatchWithDirectory(
   native: FilesystemWatch,
@@ -40,12 +43,13 @@ export function endWatchWithDirectory(
   ): DirectoryWatcher => {
     const own = path.win32.toNamespacedPath(String(location));
     const owners: ((error: Error) => void)[] = [];
+    let opening = true;
+    let failure: Error | undefined;
     let closed = false;
     const close = (): void => {
       if (closed) return;
       closed = true;
-      release();
-      watcher.close();
+      visitWatchGroup([watcher], (handle) => handle.close(), release);
     };
     const end = (
       error: Error = Object.assign(
@@ -56,23 +60,31 @@ export function endWatchWithDirectory(
       ),
     ): void => {
       if (closed) return;
-      close();
-      for (const report of owners) report(error);
+      if (opening) {
+        failure ??= error;
+        return;
+      }
+      visitWatchGroup(owners, (report) => report(error), close);
     };
     // Opened first, so no move falls between the two.
     const release = parents.follow(String(location), end);
     let watcher: DirectoryWatcher;
     try {
       watcher = native(location, options, (event, name) => {
-        if (closed) return;
+        if (closed || failure !== undefined) return;
         if (name === own) end();
         else listener(event, name);
       });
     } catch (error) {
-      release();
-      throw error;
+      abortWatch(error, release);
     }
-    watcher.on("error", end);
+    try {
+      watcher.on("error", end);
+      if (failure !== undefined) throw failure;
+      opening = false;
+    } catch (error) {
+      abortWatch(error, close);
+    }
     return {
       close,
       on: (_event, report) => owners.push(report),

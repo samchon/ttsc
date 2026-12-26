@@ -50,6 +50,7 @@ export async function test_watch_session_has_what_decided_the_workspace_owners_w
       "lint",
       { ...reported, workspaceInputs: inputs },
       { ...reported, workspaceInputs: inputs },
+      { ...reported, workspaceInputs: inputs },
       // No folder lies there any more.
       {
         ...reported,
@@ -63,8 +64,9 @@ export async function test_watch_session_has_what_decided_the_workspace_owners_w
       // 2.
       [{ delegated: true }, [], 0],
       [{ external: [at("rules.json")] }, [both], 0],
+      [{ changed: [sources[0]] }, [both], 0],
       // 3.
-      [{ changed: [sources[0]] }, [["packages", ...both]], 1],
+      [{ changed: [sources[0]], complete: true }, [["packages", ...both]], 1],
     ] satisfies [
       Parameters<ResidentCheckWatchSession["run"]>[1],
       string[][],

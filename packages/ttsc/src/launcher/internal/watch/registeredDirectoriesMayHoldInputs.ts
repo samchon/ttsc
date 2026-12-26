@@ -58,6 +58,8 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
 export function registeredDirectoriesMayHoldInputs(input: {
   /** The directories whose watchers were just registered. */
   directories: Iterable<string>;
+  /** Entries observed by this watch, including their native kinds. */
+  readEntries?: (directory: string) => fs.Dirent[];
   /**
    * Whether a registered directory's watcher hears entries at every depth below
    * it, as a recursive backend does, rather than only its direct entries.
@@ -97,7 +99,9 @@ export function registeredDirectoriesMayHoldInputs(input: {
   ) {
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(current.directory, { withFileTypes: true });
+      entries =
+        input.readEntries?.(current.directory) ??
+        fs.readdirSync(current.directory, { withFileTypes: true });
     } catch (error) {
       // A directory that vanished meanwhile holds nothing.
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;

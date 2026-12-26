@@ -107,6 +107,9 @@ export function transformProjectInMemory(
   /** Files for which the producer declares dependency reporting complete. */
   dependenciesComplete?: string[];
 
+  /** The decoder lost dependencies that a later difference might omit. */
+  dependenciesIncomplete?: true;
+
   /** Environment variables the native plugins read, with the value or null. */
   environmentInputs?: Record<string, string | null>;
 
@@ -300,6 +303,7 @@ function transformProjectWithNativeHost(
 ): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
+  dependenciesIncomplete?: true;
   environmentInputs?: Record<string, string | null>;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   hostInputHashes?: Record<string, string | null>;
@@ -441,6 +445,7 @@ function transformProjectWithPlugins(
 ): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
+  dependenciesIncomplete?: true;
   environmentInputs?: Record<string, string | null>;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   hostInputHashes?: Record<string, string | null>;
@@ -777,6 +782,7 @@ function observationLimitations(
 function envelopeSideChannels(output: {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
+  dependenciesIncomplete?: true;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   volatile?: string[];
@@ -785,6 +791,7 @@ function envelopeSideChannels(output: {
 }): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
+  dependenciesIncomplete?: true;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   volatile?: string[];
@@ -798,6 +805,9 @@ function envelopeSideChannels(output: {
     ...(output.dependenciesComplete === undefined
       ? {}
       : { dependenciesComplete: output.dependenciesComplete }),
+    ...(output.dependenciesIncomplete
+      ? { dependenciesIncomplete: true as const }
+      : {}),
     ...(output.graph === undefined ? {} : { graph: output.graph }),
     ...(output.sourceMaps === undefined
       ? {}
@@ -941,46 +951,33 @@ function nativePluginEnv(
   identities: PluginContentIdentities.Store | undefined,
   edges: BuildEdges,
 ): NodeJS.ProcessEnv {
-  const env = SidecarEnvironment.merge(
-    process.env,
-    {
-      ...(pluginConfigDir === undefined
-        ? {}
-        : { TTSC_PLUGIN_CONFIG_DIR: pluginConfigDir }),
-      TTSC_TTSX_BINARY:
-        process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
-    },
-    options.env,
-    { TTSC_TSGO_BINARY: tsgoBinary },
-  );
+  const env = SidecarEnvironment.merge(process.env, {
+    ...(pluginConfigDir === undefined
+      ? {}
+      : { TTSC_PLUGIN_CONFIG_DIR: pluginConfigDir }),
+    TTSC_TTSX_BINARY:
+      process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
+  });
+  const channels = SidecarEnvironment.channels(env, options.env, "merge");
+  channels.write("TTSC_TSGO_BINARY", tsgoBinary);
   const node = (edges.node ?? resolveNodeBinary)(env, projectRoot, identities);
-  SidecarEnvironment.write(env, BATCH_ENV, "1");
-  SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);
-  SidecarEnvironment.write(
-    env,
-    "TTSC_PNPM_WORKSPACE_HELPER",
-    PnpmWorkspace.helperPath,
-  );
-  SidecarEnvironment.write(
-    env,
-    "TTSC_NATIVE_PLUGIN_RECORD_ROOT",
-    identities?.root,
-  );
+  channels.write(BATCH_ENV, "1");
+  channels.write("TTSC_NODE_BINARY", node);
+  channels.write("TTSC_PNPM_WORKSPACE_HELPER", PnpmWorkspace.helperPath);
+  channels.write("TTSC_NATIVE_PLUGIN_RECORD_ROOT", identities?.root);
   // The anchor is per-invocation state owned by this host: when this run
   // declared none (and the caller's env does not name one), drop any value
   // inherited from an ancestor ttsc process so a nested build never
   // mis-anchors its plugins at the outer project.
-  SidecarEnvironment.write(
-    env,
+  channels.write(
     "TTSC_PLUGIN_CONFIG_DIR",
-    SidecarEnvironment.read(options.env, "TTSC_PLUGIN_CONFIG_DIR") ??
-      pluginConfigDir,
+    channels.read("TTSC_PLUGIN_CONFIG_DIR") ?? pluginConfigDir,
   );
   // This lane forwards no tsgo argv of its own, so anything inherited belongs
   // to an outer ttsc run and must not reach these sidecars.
-  clearInheritedTsgoArgs(env, options.env);
-  clearInheritedSemanticConfigPath(env, options.env);
-  publishLinkedTransformPlugins(env, options.env, linked);
+  clearInheritedTsgoArgs(channels);
+  clearInheritedSemanticConfigPath(channels);
+  publishLinkedTransformPlugins(channels, linked);
   return env;
 }
 

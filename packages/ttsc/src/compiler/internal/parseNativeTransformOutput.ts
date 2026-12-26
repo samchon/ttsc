@@ -21,9 +21,10 @@ import { parseEnvironmentInputs } from "./parseEnvironmentInputs";
  * Source-keyed records retain literal keys, including names inherited by
  * ordinary JavaScript objects, as enumerable own data properties.
  *
- * Dropping a malformed `dependenciesComplete` member is the safe direction on
- * purpose: an unlisted file keeps the sound host-owned bound, so a garbled
- * declaration costs over-invalidation, never a stale output.
+ * Dropping a malformed `dependenciesComplete` member keeps the compiler's graph
+ * bound. Losing a dependency has the opposite effect. Withdraw all completeness
+ * claims in that case because two source spellings can name the same file and
+ * the decoder has no project identity context (#3237).
  *
  * Observation limits have a stricter protocol: completeness is only explicit
  * false, and per-input reasons require absolute native paths and the supported
@@ -51,6 +52,8 @@ export function parseNativeTransformOutput(
   dependencies?: Record<string, string[]>;
   /** Files the producer declares dependency-complete. */
   dependenciesComplete?: string[];
+  /** A filtered dependency report cannot support a later completeness claim. */
+  dependenciesIncomplete?: true;
   /** Present when the answer lists only differences from a held one. */
   delta?: ResidentTransformDelta;
   /** Diagnostic entries reported by the native response. */
@@ -78,7 +81,7 @@ export function parseNativeTransformOutput(
 } {
   try {
     const parsed = JSON.parse(stdout) as {
-      dependencies?: Record<string, string[]>;
+      dependencies?: unknown;
       dependenciesComplete?: string[];
       delta?: unknown;
       diagnostics?: ITtscCompilerDiagnostic[];
@@ -112,9 +115,15 @@ export function parseNativeTransformOutput(
     const hostInputProofFailures = parseObservationUnavailable(
       parsed.hostInputProofFailures,
     );
-    const dependencies = parseDependencyLists(parsed.dependencies);
-    const dependenciesComplete = parseFileList(parsed.dependenciesComplete);
-    const graph = parseReferenceGraph(parsed.graph);
+    const delta = parseDelta(parsed.delta);
+    const dependencies = parseDependencyLists(
+      parsed.dependencies,
+      delta !== undefined,
+    );
+    const dependenciesComplete = dependencies.dependenciesIncomplete
+      ? undefined
+      : parseFileList(parsed.dependenciesComplete);
+    const graphReport = parseReferenceGraph(parsed.graph);
     const environmentInputs = parseEnvironmentInputs(parsed.environmentInputs);
     const hostInputHashes = parseHostInputHashes(parsed.hostInputHashes);
     const hostInputRealpaths = parseHostInputRealpaths(
@@ -123,13 +132,12 @@ export function parseNativeTransformOutput(
     const hostInputs = parseFileList(parsed.hostInputs);
     const sourceMaps = parseSourceMaps(parsed.sourceMaps, parsed.typescript);
     const volatile = parseFileList(parsed.volatile);
-    const delta = parseDelta(parsed.delta);
     return {
       ...(delta === undefined ? {} : { delta }),
-      ...(dependencies === undefined ? {} : { dependencies }),
+      ...dependencies,
       ...(dependenciesComplete === undefined ? {} : { dependenciesComplete }),
       ...(environmentInputs === undefined ? {} : { environmentInputs }),
-      ...(graph === undefined ? {} : { graph }),
+      ...graphReport,
       ...(hostInputHashes === undefined ? {} : { hostInputHashes }),
       ...(hostInputRealpaths === undefined ? {} : { hostInputRealpaths }),
       ...(hostInputProofFailures === undefined
@@ -175,6 +183,7 @@ function parseDelta(value: unknown): ResidentTransformDelta | undefined {
     (record.removed !== undefined &&
       (typeof record.removed !== "object" ||
         record.removed === null ||
+        Array.isArray(record.removed) ||
         !Object.values(record.removed).every(lists)))
   ) {
     throw new Error("ttsc: invalid resident transform difference");
@@ -308,28 +317,38 @@ function parseHostInputRealpaths(
 }
 
 /**
- * Normalize the optional `dependencies` envelope field into a record of string
- * arrays, or `undefined` when absent or carrying nothing usable.
+ * Keep usable dependency names and report any loss to the lineage owner. An
+ * explicit empty list replaces a previous list in a difference.
  */
 function parseDependencyLists(
   value: unknown,
-): Record<string, string[]> | undefined {
+  difference: boolean,
+): {
+  dependencies?: Record<string, string[]>;
+  dependenciesIncomplete?: true;
+} {
+  if (value === undefined) return {};
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
+    return { dependenciesIncomplete: true };
   }
-  const output: Record<string, string[]> = {};
+  let incomplete = false;
+  let output: Record<string, string[]> | undefined;
   for (const [key, entries] of Object.entries(value)) {
-    if (!Array.isArray(entries)) {
+    if (key.length === 0 || !Array.isArray(entries)) {
+      incomplete = true;
       continue;
     }
     const files = entries.filter(
-      (entry): entry is string => typeof entry === "string",
+      (entry): entry is string => typeof entry === "string" && entry !== "",
     );
-    if (files.length !== 0) {
-      storeRecordEntry(output, key, files);
-    }
+    if (files.length !== entries.length) incomplete = true;
+    if (files.length !== 0 || difference)
+      storeRecordEntry((output ??= {}), key, files);
   }
-  return Object.keys(output).length === 0 ? undefined : output;
+  return {
+    ...(output === undefined ? {} : { dependencies: output }),
+    ...(incomplete ? { dependenciesIncomplete: true as const } : {}),
+  };
 }
 
 /**
@@ -363,14 +382,15 @@ function parseGraphEdges(value: unknown): Record<string, string[]> | undefined {
  * `dependencies`: non-object sections are dropped, empty source keys and edge
  * entries that are not arrays are dropped, and non-string list members are
  * filtered. Empty arrays remain as graph nodes because leaf membership binds
- * compiler input proof. A section carrying nothing usable collapses to
- * `undefined`.
+ * compiler input proof. A section carrying nothing usable supplies no graph.
+ * Losing a proof entry withdraws reuse even when another entry survives. A
+ * later report cannot restore an earlier host's lost answer (#3305).
  *
  * Optional resolver-input members are left off when empty. A consumer that
  * narrows on their declared optional types therefore sees the same shape from
  * the decoded envelope and the wire.
  *
- * @evidence contracts/common.md#principled-implementation Normalized adjacency preserves leaf membership while optional resolver, content, physical and predicate reports retain their distinct proof meanings. Malformed predicate reports carry explicit failures; decoding supplies observations rather than current-state or completeness authority.
+ * @evidence contracts/common.md#principled-implementation Normalized adjacency preserves leaf membership. Malformed predicates keep their failures. Any loss while decoding proof maps withdraws completeness without discarding surviving entries or the host output.
  * @evidence contracts/common.md#clear-and-simple-design One graph decoder composes the existing list, map and predicate decoders and omits absent optional channels. Native capture and later generation validation remain separate owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No source read, new Program or guessed witness repairs unavailable data. Empty unusable sections remain absent, conflicting predicate observations remain failures, and the compiler case policy comes only from an actual boolean report.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state tolerant graph normalization, leaf retention and optional channel shapes, separating wire decoding from behavioral acceptance.
@@ -379,11 +399,12 @@ function parseGraphEdges(value: unknown): Record<string, string[]> | undefined {
  * @evidence contracts/performance.md#bound-retention-and-release-resources Temporary enumeration arrays and parsed maps are call-owned; the returned DTO transfers to its caller without a historical cache, descriptor or task. The input wire value remains caller-owned and no byte or member cap is added.
  * @evidence contracts/portability.md#os-neutral-implementation Logical graph keys retain compiler protocol spelling; delegated physical/predicate decoding uses native path validation, and reported case policy is preserved rather than inferred from the OS. Decoding performs no filesystem observation or fixture-specific path substitution.
  */
-export function parseReferenceGraph(
-  value: unknown,
-): ITtscCompilerTransformation.IReferenceGraph | undefined {
+export function parseReferenceGraph(value: unknown): {
+  graph?: ITtscCompilerTransformation.IReferenceGraph;
+  observationsComplete?: false;
+} {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
+    return value === undefined ? {} : { observationsComplete: false };
   }
   const section = value as {
     compilationSnapshot?: unknown;
@@ -400,7 +421,10 @@ export function parseReferenceGraph(
     membership?: unknown;
     useCaseSensitiveFileNames?: unknown;
   };
-  const candidates = parseDependencyLists(section.candidates) ?? {};
+  const { dependencies: candidates } = parseDependencyLists(
+    section.candidates,
+    false,
+  );
   const edges = parseGraphEdges(section.edges) ?? {};
   const globals = parseFileList(section.globals) ?? [];
   const configs = parseFileList(section.configs) ?? [];
@@ -443,20 +467,56 @@ export function parseReferenceGraph(
       declarationDir: value.declarationDir as string | null,
     };
   }
-  const inputHashes = parseGraphInputHashes(section.inputHashes);
+  const report: ReturnType<typeof parseReferenceGraph> = {};
+  // A missing map is optional. An invalid map or member has lost information
+  // even if the caller can still use the rest for diagnostics (#3305).
+  function proofMap<T>(
+    raw: unknown,
+    decode: (entry: unknown) => T | undefined,
+  ): Record<string, T> | undefined {
+    if (raw === undefined) return undefined;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      report.observationsComplete = false;
+      return undefined;
+    }
+    let output: Record<string, T> | undefined;
+    for (const [file, entry] of Object.entries(raw)) {
+      const decoded = decode(entry);
+      if (file.length === 0 || decoded === undefined)
+        report.observationsComplete = false;
+      else storeRecordEntry((output ??= {}), file, decoded);
+    }
+    return output;
+  }
+  const inputHashes = proofMap(section.inputHashes, (hash) =>
+    hash === null || (typeof hash === "string" && /^[0-9a-f]{64}$/.test(hash))
+      ? hash
+      : undefined,
+  );
   const parsedInputObservations = parseGraphInputObservations(
     section.inputObservations,
   );
-  const reportedInputProofFailures = parseGraphInputProofFailures(
+  if (parsedInputObservations.malformed) report.observationsComplete = false;
+  const reportedInputProofFailures = proofMap(
     section.inputProofFailures,
+    (reason) =>
+      typeof reason === "string" && /^[a-z0-9-]{1,64}$/.test(reason)
+        ? reason
+        : undefined,
   );
   const inputProofFailures = {
     ...reportedInputProofFailures,
     ...parsedInputObservations.failures,
   };
-  const inputRealpaths = parseGraphInputRealpaths(section.inputRealpaths);
+  const inputRealpaths = proofMap(section.inputRealpaths, (realpath) =>
+    realpath === null
+      ? null
+      : typeof realpath === "string" && path.isAbsolute(realpath)
+        ? path.resolve(realpath)
+        : undefined,
+  );
   if (
-    Object.keys(candidates).length === 0 &&
+    candidates === undefined &&
     Object.keys(edges).length === 0 &&
     globals.length === 0 &&
     configs.length === 0 &&
@@ -464,10 +524,12 @@ export function parseReferenceGraph(
     contentMapperInputs.length === 0 &&
     membership === undefined
   ) {
-    return undefined;
+    if (Object.keys(inputProofFailures).length !== 0)
+      report.observationsComplete = false;
+    return report;
   }
-  return {
-    ...(Object.keys(candidates).length === 0 ? {} : { candidates }),
+  report.graph = {
+    ...(candidates === undefined ? {} : { candidates }),
     ...(typeof section.compilationSnapshot === "string" &&
     section.compilationSnapshot.length !== 0
       ? { compilationSnapshot: section.compilationSnapshot }
@@ -491,16 +553,19 @@ export function parseReferenceGraph(
       ? { useCaseSensitiveFileNames: section.useCaseSensitiveFileNames }
       : {}),
   };
+  return report;
 }
 
 /**
  * Parse path-keyed predicate observations and retain malformed entries as
  * failures. The native compile envelope's complete observation population uses
- * the same predicate grammar as a graph's, so it is parsed here too.
+ * the same predicate grammar as a graph's, so it is parsed here too. A
+ * malformed container is distinct from an omitted map. It has no entry under
+ * which to report the lost evidence (#3305).
  *
  * @evidence contracts/common.md#principled-implementation Each entry is admitted only when every member it carries has the predicate grammar; a malformed or self-contradictory entry is reported as a failure under its key instead of being dropped, so a consumer cannot mistake a partial population for a complete one.
  * @evidence contracts/common.md#clear-and-simple-design One parser serves the graph section and the complete population, which share one wire shape.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No member is defaulted or repaired; an empty key is skipped because it names no path.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty key names no path. Record its failure so an otherwise valid subset cannot authorize a hit (#3297).
  * @evidence contracts/common.md#meaningful-documentation The prose states both producers and the retained-failure rule.
  * @evidence contracts/portability.md#os-neutral-implementation Keys stay the producer's spellings; physical paths inside predicates must be absolute under the host's native grammar.
  * @evidence contracts/performance.md#efficient-algorithms One pass over E entries with constant work per predicate member.
@@ -509,10 +574,11 @@ export function parseReferenceGraph(
  */
 export function parseGraphInputObservations(value: unknown): {
   failures?: Record<string, string>;
+  malformed?: true;
   observations?: Record<string, ITtscCompilerTransformation.IInputObservation>;
 } {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return {};
+    return value === undefined ? {} : { malformed: true };
   }
   const failures: Record<string, string> = {};
   const observations: Record<
@@ -520,8 +586,8 @@ export function parseGraphInputObservations(value: unknown): {
     ITtscCompilerTransformation.IInputObservation
   > = {};
   for (const [file, entry] of Object.entries(value)) {
-    if (file.length === 0) continue;
-    const parsed = parseGraphInputObservation(entry);
+    const parsed =
+      file.length === 0 ? "malformed" : parseGraphInputObservation(entry);
     if (parsed === "malformed" || parsed === "conflicting") {
       storeRecordEntry(failures, file, `${parsed}-observation`);
     } else {
@@ -715,73 +781,6 @@ function graphInputObservationCompatible(
     return false;
   }
   return true;
-}
-
-/** Parse graph-keyed machine-readable compiler proof-failure reasons. */
-function parseGraphInputProofFailures(
-  value: unknown,
-): Record<string, string> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const output: Record<string, string> = {};
-  for (const [file, reason] of Object.entries(value)) {
-    if (
-      file.length === 0 ||
-      typeof reason !== "string" ||
-      !/^[a-z0-9-]{1,64}$/.test(reason)
-    ) {
-      continue;
-    }
-    storeRecordEntry(output, file, reason);
-  }
-  return Object.keys(output).length === 0 ? undefined : output;
-}
-
-/** Parse graph-keyed compiler-time content/null observations. */
-function parseGraphInputHashes(
-  value: unknown,
-): Record<string, string | null> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const output: Record<string, string | null> = {};
-  for (const [file, hash] of Object.entries(value)) {
-    if (
-      file.length === 0 ||
-      (hash !== null &&
-        (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)))
-    ) {
-      continue;
-    }
-    storeRecordEntry(output, file, hash);
-  }
-  return Object.keys(output).length === 0 ? undefined : output;
-}
-
-/** Parse graph-keyed compiler-time physical/null identities. */
-function parseGraphInputRealpaths(
-  value: unknown,
-): Record<string, string | null> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const output: Record<string, string | null> = {};
-  for (const [file, realpath] of Object.entries(value)) {
-    if (
-      file.length === 0 ||
-      (realpath !== null &&
-        (typeof realpath !== "string" || !path.isAbsolute(realpath)))
-    ) {
-      continue;
-    }
-    storeRecordEntry(
-      output,
-      file,
-      realpath === null ? null : path.resolve(realpath),
-    );
-  }
-  return Object.keys(output).length === 0 ? undefined : output;
 }
 
 /**

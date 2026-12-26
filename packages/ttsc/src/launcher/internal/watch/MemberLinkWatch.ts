@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { appendItems } from "../../../internal/appendItems";
 import type { DirectoryReadings } from "./DirectoryReadings";
 import { PlaceWatch } from "./PlaceWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
@@ -253,7 +254,7 @@ export class MemberLinkWatch {
         );
         if (holder === undefined) continue;
         this.holders.set(location, holder);
-        holders.push(...holder.scopes);
+        appendItems(holders, holder.scopes);
         if (this.isLink(location) && directories.has(physicalPathOf(location)))
           this.addLinks(location, links, visited);
         for (const [link, target] of holder.links)
@@ -276,11 +277,8 @@ export class MemberLinkWatch {
       ({ path: place }) => !links.has(place),
     );
     const named = new Set(nearer.map(({ path: place }) => place));
-    nearer.push(
-      ...this.missedPlaces(directories, links).filter(
-        ({ path: place }) => !links.has(place) && !named.has(place),
-      ),
-    );
+    for (const place of this.missedPlaces(directories, links))
+      if (!links.has(place.path) && !named.has(place.path)) nearer.push(place);
     const raced = (location: string): boolean =>
       since !== undefined &&
       !heard.has(location) &&
@@ -448,10 +446,10 @@ export class MemberLinkWatch {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers and the links read are released.
    */
   public close(): void {
-    this.places.close();
     this.dependencies.clear();
     this.gained.clear();
     this.holders.clear();
+    this.places.close();
   }
 
   /**

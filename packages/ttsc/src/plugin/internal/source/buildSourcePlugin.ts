@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
@@ -79,6 +80,11 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * publication permission. A discarded epoch is separately recorded when the
  * bounded build owner starts again.
  *
+ * Each command ends placement reuse before the next cache write, including
+ * artifact preparation and cleanup (#3335). A build that uses workspace package
+ * artifacts takes the workspace lease even when the caller supplies a separate
+ * Go object cache (#3391).
+ *
  * Where nothing but change times moved, the toolchain is not changed yet:
  * another installation that links the same file of a package store moves them
  * too. It is read again, and an equal reading keeps the epoch with its
@@ -91,7 +97,8 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * hashing can delay observation; these checkpoints do not impose a hard
  * execution deadline. A watch owner can receive external observations on final
  * failure. These observations support recovery and do not enter the successful
- * digest maps.
+ * digest maps. Builds retain only the requested readings, staging writes until
+ * the successful epoch (#3248).
  *
  * @evidence contracts/common.md#principled-implementation Each of at most three toolchain epochs compares materialized source digests and checks its own pre-read witness before Go reads replacement metadata, before build or publication, and before cache adoption. A changed epoch publishes nothing and starts again only after its scratch and key lease finish; first source readings and request variables remain fixed. Caller digest maps receive only successful authority. Opted-in cancellation guards stage, copy-entry, native-command, reader and publication admission, while cleanup still finishes. Metadata observations are not an atomic snapshot, and existing executable bytes remain trusted cache-producer output.
  * @evidence contracts/common.md#clear-and-simple-design One owner sequences target resolution, key creation, cache selection and fenced build coordination; private helpers own scratch materialization, Go workspace semantics and publication cleanup.
@@ -99,7 +106,7 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain effective environment, recorded-input comparisons and their trust/observation limits, reader registration and managed versus explicit roots; option-map comments state their reading provenance with blank member separation.
  * @evidence contracts/portability.md#os-neutral-implementation Node path/physical-cache/temp APIs preserve native identities; executable resolution and Windows command handling are isolated owners, and the binary filename explicitly follows its executable platform.
  * @evidence contracts/performance.md#efficient-algorithms At most three epochs redo native toolchain observation, key construction, materialization and guarded admission; the first can key on the load's witnessed same-directory reading instead of observing the toolchain again, and later ones always observe it. Each can run one Go build, preceded by one batched package metadata command when the loader requires ownership admission. The shared compiler reader can itself make three version observations, hence at most nine such cold observations for a persistently moving compiler and no build when its key witness fails. Full-file bytes, entries, path/sort text, contributors, external trees and witness populations drive work. Scoped cancellation is sampled between phases/entries/commands and does not bound native calls or delegated hashing. First source digest readings are reused across epochs, while each scratch is independently checked. Existing lock contention has its separate wait budget and native Go compiler work remains delegated.
- * @evidence contracts/performance.md#reuse-equivalent-work Existing binaries and concurrent builders share the version/platform/source/environment key with reader admission before return, assuming trustworthy cache producers and supplied digest maps. The key's content digests come from the record store when their separable metadata still matches, so a new process does not read unchanged sources, SDK or compiler bytes to find an existing binary (#1722). Fixed trimpath compilation removes disposable snapshot paths from Go object identities. Shared load readings and sequential source/toolchain comparisons reject observed changes; metadata reuse and unobserved concurrent mutation remain the underlying witnesses' limits.
+ * @evidence contracts/performance.md#reuse-equivalent-work Existing binaries and concurrent builders share the version/platform/source/environment key with reader admission before return, assuming trustworthy cache producers and supplied digest maps. The key's content digests come from the record store when their separable metadata still matches, so a new process does not read unchanged sources, SDK or compiler bytes to find an existing binary (#1722). An adopted binary can lend its final observations to the loader for the immediate source report. Waits and new attempts start fresh batches and compilation lends none. Fixed trimpath compilation removes disposable snapshot paths from Go object identities. Shared load readings and sequential source/toolchain comparisons reject observed changes; metadata reuse and unobserved concurrent mutation remain the underlying witnesses' limits.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Scratch directories and build/cache leases have finally-based cleanup, including cancellation; cancelled work admits no new post-build prune pass. Scratch removal or lease cleanup can fail, and selected synchronous child settlement does not join arbitrary descendants. Repeated commands can repeat external tool effects; only ttsc-owned failed outputs are discarded, and Go-owned object entries retain their existing lifetime. Pending binary cleanup is best-effort. Reader tokens and their process map grow with distinct physical keys until process exit. Managed pruning attempts age/LRU reclamation while protecting live, unknown and selected entries, so it is not a hard disk bound; explicit roots remain caller-managed.
  */
 export function buildSourcePlugin(opts: {
@@ -136,12 +143,19 @@ export function buildSourcePlugin(opts: {
    */
   environmentWitnesses?: Map<string, PluginBuildEnvironmentWitness.Record>;
 
-  /** The successful workspace's external proof and source-replay eligibility. */
-  onWorkspaceEnvironment?: (workspace: {
-    matchesSource: boolean;
-    qualified: boolean;
-    witness: PluginBuildEnvironmentWitness.Record;
-  }) => void;
+  /**
+   * The successful workspace's external proof and source-replay eligibility. An
+   * adopted binary also lends its final observations for the loader's immediate
+   * source report. Never keep them over a callback, yield or build.
+   */
+  onWorkspaceEnvironment?: (
+    workspace: {
+      matchesSource: boolean;
+      qualified: boolean;
+      witness: PluginBuildEnvironmentWitness.Record;
+    },
+    currentReadings?: Map<string, string>,
+  ) => void;
 
   /** External native observations retained when the final build attempt fails. */
   onWorkspaceFailure?: (witness: PluginBuildEnvironmentWitness.Record) => void;
@@ -193,25 +207,24 @@ export function buildSourcePlugin(opts: {
   const env = SidecarEnvironment.merge(opts.env ?? process.env);
   // Source authority belongs to the request, not to a discarded toolchain
   // epoch. Keep its first readings even when the toolchain is read again.
-  const sourceDigests = new Map(opts.sourceDigests);
+  const sourceDigests = new BuildReadings(opts.sourceDigests);
   let recoveryWitness: PluginBuildEnvironmentWitness.Record | undefined;
   for (let attempt = 0; ; attempt += 1) {
     OwnedSynchronousProcess.checkpoint();
-    const environmentDigests = new Map(opts.environmentDigests);
+    const environmentDigests = new BuildReadings(opts.environmentDigests);
     // Only the first epoch may key on a reading taken before it; a discarded
     // epoch means the toolchain moved, so later ones read it again.
     const environmentWitnesses =
       opts.environmentWitnesses === undefined
         ? undefined
-        : new Map(attempt === 0 ? opts.environmentWitnesses : []);
+        : new BuildReadings(opts.environmentWitnesses, attempt === 0);
     try {
-      const { binary, workspaceEnvironment } = buildSourcePluginAttempt(
-        attempt === 0
-          ? { ...opts, environmentWitnesses }
-          : { ...opts, environmentWitnesses, goModReaders: undefined },
+      const result = buildSourcePluginAttempt(
+        attempt === 0 ? opts : { ...opts, goModReaders: undefined },
         env,
         sourceDigests,
         environmentDigests,
+        environmentWitnesses,
         opts.onWorkspaceFailure === undefined
           ? undefined
           : (witness) => {
@@ -219,14 +232,14 @@ export function buildSourcePlugin(opts: {
             },
       );
       OwnedSynchronousProcess.checkpoint();
-      for (const [directory, digest] of sourceDigests)
-        opts.sourceDigests?.set(directory, digest);
-      for (const [directory, digest] of environmentDigests)
-        opts.environmentDigests?.set(directory, digest);
-      for (const [directory, witness] of environmentWitnesses ?? [])
-        opts.environmentWitnesses?.set(directory, witness);
-      opts.onWorkspaceEnvironment?.(workspaceEnvironment);
-      return binary;
+      sourceDigests.publish();
+      environmentDigests.publish();
+      environmentWitnesses?.publish();
+      opts.onWorkspaceEnvironment?.(
+        result.workspaceEnvironment,
+        result.currentReadings,
+      );
+      return result.binary;
     } catch (error) {
       if (
         !(error instanceof PluginBuildEnvironmentChangedError) ||
@@ -248,17 +261,52 @@ export function buildSourcePlugin(opts: {
   }
 }
 
+/** Only writes belong to the attempt. Sibling builds own their own entries. */
+class BuildReadings<T> {
+  public readonly pending = new Map<string, T>();
+  private retained?: Map<string, T>;
+
+  public constructor(
+    private readonly shared: Map<string, T> | undefined,
+    private readonly reuse = true,
+  ) {}
+
+  public get(directory: string): T | undefined {
+    const held = this.pending.get(directory) ?? this.retained?.get(directory);
+    if (held !== undefined || !this.reuse) return held;
+    const reading = this.shared?.get(directory);
+    // An intervening callback must not change the proof of the keyed bytes.
+    if (reading !== undefined)
+      (this.retained ??= new Map()).set(directory, reading);
+    return reading;
+  }
+
+  public set(directory: string, value: T): Map<string, T> {
+    return this.pending.set(directory, value);
+  }
+
+  public publish(): void {
+    if (this.shared !== undefined)
+      for (const [directory, value] of this.pending)
+        this.shared.set(directory, value);
+  }
+}
+
 /** One fresh toolchain reading and its guarded cache admission or build. */
 function buildSourcePluginAttempt(
   opts: Parameters<typeof buildSourcePlugin>[0],
   env: NodeJS.ProcessEnv,
-  sourceDigests: Map<string, string>,
-  environmentDigests: Map<string, string>,
+  sourceDigests: BuildReadings<string>,
+  environmentDigests: BuildReadings<string>,
+  environmentWitnesses:
+    | BuildReadings<PluginBuildEnvironmentWitness.Record>
+    | undefined,
   retainRecoveryWitness?: (
     witness: PluginBuildEnvironmentWitness.Record,
   ) => void,
 ): {
   binary: string;
+  currentReadings?: Map<string, string>;
   workspaceEnvironment: Parameters<
     NonNullable<typeof opts.onWorkspaceEnvironment>
   >[0];
@@ -295,6 +343,7 @@ function buildSourcePluginAttempt(
         dir,
         ...overlayDirs,
         ...contributors.map((contributor) => contributor.source),
+        ...(opts.cache?.buildDirectories ?? []),
       ],
     });
   const identities = opts.identities ?? openIdentities();
@@ -341,6 +390,7 @@ function buildSourcePluginAttempt(
       },
     );
   };
+  let keyedReplacements: readonly IPluginModuleReplaceDirectory[] = [];
   const originKey = computeCacheKey({
     contributors,
     packageOwnership: opts.packageOwnership,
@@ -367,10 +417,13 @@ function buildSourcePluginAttempt(
     filesystem: opts.filesystem,
     goBinary,
     identities,
+    onReplacements: (rows) => {
+      keyedReplacements = rows;
+    },
     overlayDirs,
     projectRoot: opts.baseDir,
     environmentDigests,
-    environmentWitnesses: opts.environmentWitnesses,
+    environmentWitnesses,
     sourceDigests,
     ttscVersion: opts.buildLabel ?? opts.ttscVersion,
     tsgoVersion: opts.tsgoVersion,
@@ -389,7 +442,10 @@ function buildSourcePluginAttempt(
       key: originKey,
       dir,
       entry,
-      sourceDigestsJson: JSON.stringify(Object.fromEntries(sourceDigests)),
+      sourceDigestsJson: JSON.stringify({
+        ...Object.fromEntries(opts.sourceDigests ?? []),
+        ...Object.fromEntries(sourceDigests.pending),
+      }),
       overlayDirsJson: JSON.stringify(overlayDirs),
       contributorNamesJson: JSON.stringify(
         contributors.map((contributor) => contributor.name),
@@ -405,11 +461,9 @@ function buildSourcePluginAttempt(
       env,
       projectRoot: opts.baseDir,
     });
-  const paths = cache.select();
-  SourcePluginAdmission.requireCachesOutsideSources(
-    [paths.root, paths.goBuildRoot],
-    [...sourceDigests.keys()],
-  );
+  const admit = () =>
+    cache.admitSources(opts.sourceDigests, sourceDigests.pending);
+  let paths = admit();
   let preparedDirectory: string | undefined;
   let taskFailure: { error: unknown } | undefined;
   try {
@@ -450,12 +504,16 @@ function buildSourcePluginAttempt(
             goBinary,
             goModReader,
             keyedDigests: sourceDigests,
+            keyedReplacements,
             overlayDirs,
             pluginName: opts.pluginName,
           },
           preparedDirectory,
         );
+        // The observation replaces earlier readings with its final checks.
+        // Share those with key validation and publication below (#3264).
         const observed = GoWorkspaceEnvironment.observe({
+          currentReadings: settled,
           directory: preparedDirectory,
           env,
           filesystem: opts.filesystem,
@@ -471,7 +529,6 @@ function buildSourcePluginAttempt(
           observed.witness,
         );
         local = observed.replayable;
-        settled = new Map();
       }
       PluginBuildEnvironmentWitness.join(environmentWitness, workspace.witness);
       const sourceEnvironment = environment;
@@ -503,6 +560,7 @@ function buildSourcePluginAttempt(
           identity,
           preparedDirectory,
           freshWorkspace,
+          settled,
         );
       key = GoWorkspaceEnvironment.binaryKey(
         originKey,
@@ -512,22 +570,45 @@ function buildSourcePluginAttempt(
       );
     }
     OwnedSynchronousProcess.checkpoint();
+    if (paths !== cache.select()) paths = admit();
     const {
       managed: managePluginCache,
       managesGoBuildCache: manageGoBuildCache,
       pluginRoot,
     } = cache.prepare();
     const cacheDir = path.join(pluginRoot, key);
+    // After taking a lease the build cannot switch to another root. Check
+    // the selected children again after a wait or a Go command (#3195).
+    const validatePlacement = (after?: "untracked" | "wait"): void => {
+      // Cache helpers and lease acquisition bypass Go's command counter.
+      if (after === "untracked") cache.forget();
+      if (cache.select() === paths) return;
+      const current = admit();
+      if (
+        current.pluginRoot !== paths.pluginRoot ||
+        current.goBuildRoot !== paths.goBuildRoot
+      )
+        throw new Error("ttsc: plugin cache moved during the build");
+      // A wait can also end with a removed entry, which the next acquisition
+      // recreates. An existing entry must still belong to this root.
+      validatePluginCacheEntry(
+        pluginRoot,
+        cacheDir,
+        managePluginCache,
+        after === "wait",
+      );
+      paths = current;
+    };
     // The cache can be removed at any time. A root of ttsc's own that had to be
     // created again has lost its marker, so it is prepared anew (#2813).
     const createEntry = (): void => {
-      if (!managePluginCache) fs.mkdirSync(cacheDir, { recursive: true });
-      else if (createPluginCacheEntry(pluginRoot, key)) {
+      if (createPluginCacheEntry(pluginRoot, key, managePluginCache)) {
         cache.forget();
+        validatePlacement();
         cache.prepare();
       }
     };
-    if (managePluginCache) createEntry();
+    createEntry();
     const binaryName = process.platform === "win32" ? "plugin.exe" : "plugin";
     const binaryPath = path.join(cacheDir, binaryName);
     OwnedSynchronousProcess.checkpoint();
@@ -539,6 +620,7 @@ function buildSourcePluginAttempt(
         renewEnvironment,
         settled,
       );
+      validatePlacement();
       OwnedSynchronousProcess.checkpoint();
       E2ETrace.capabilityResolution("plugin-build-cache-admission", {
         pluginName: opts.pluginName,
@@ -548,9 +630,12 @@ function buildSourcePluginAttempt(
         outcome: "held-binary",
       });
       touchCacheEntry(cacheDir);
-      return { binary: binaryPath, workspaceEnvironment };
+      return {
+        binary: binaryPath,
+        workspaceEnvironment,
+        currentReadings: settled,
+      };
     }
-    if (!managePluginCache) createEntry();
     const label = opts.label ?? "source plugin";
     const quiet = opts.quiet === true;
     let compiled = false;
@@ -562,14 +647,16 @@ function buildSourcePluginAttempt(
         pluginName: opts.pluginName,
         quiet,
       },
-      validateAdoption: () =>
+      validateAdoption: () => {
         requireBuildEnvironment(
           environmentWitness,
           opts.pluginName,
           "lock-adoption",
           renewEnvironment,
           settled,
-        ),
+        );
+        validatePlacement();
+      },
       touch: () => touchCacheEntry(cacheDir),
       wait: (request) => {
         // The other builder can hold the lock for as long as a compile takes.
@@ -577,14 +664,16 @@ function buildSourcePluginAttempt(
         // once is admitted by the check just made (#2776).
         cache.forget();
         settled = new Map();
-        return (opts.wait ?? waitForPluginBinary)(request);
+        const result = (opts.wait ?? waitForPluginBinary)(request);
+        validatePlacement("wait");
+        return result;
       },
       createEntry,
       onReleaseFailure: (failure) => {
         if (failure instanceof PluginBuildEnvironmentChangedError)
           failure.retryable = false;
       },
-      build: (captureDirectory) => {
+      build: (captureDirectory, requireLease) => {
         OwnedSynchronousProcess.checkpoint();
         compiled = true;
         E2ETrace.capabilityResolution("plugin-build-cache-admission", {
@@ -594,12 +683,10 @@ function buildSourcePluginAttempt(
           binaryPath,
           outcome: "compile-owned",
         });
-        // GC owns the same key lease before deleting a binary entry. It may have
-        // removed this directory before acquisition, so recreate and validate it
-        // only after this build has entered its protected publication interval.
-        createEntry();
         return compileSourcePlugin({
           binaryPath,
+          requireLease,
+          validatePlacement,
           projectRoot: opts.baseDir,
           cacheDir,
           captureDirectory,
@@ -616,9 +703,11 @@ function buildSourcePluginAttempt(
           normalizeGoToolPermissions: compiler.bundled,
           key,
           keyedDigests: sourceDigests,
+          keyedReplacements,
           label,
           goBuildCacheRoot: paths.goBuildRoot,
           manageGoBuildCache,
+          manageArtifacts: managePluginCache,
           overlayDirs,
           pluginName: opts.pluginName,
           quiet,
@@ -654,7 +743,13 @@ function buildSourcePluginAttempt(
       OwnedSynchronousProcess.checkpoint();
       prunePluginCacheRoot(pluginRoot, { added: cacheDir });
     }
-    return { binary: built, workspaceEnvironment };
+    // A waiter starts a fresh batch before validating adoption. A compiler
+    // can change the very inputs it read, so never lend its pre-build batch.
+    return {
+      binary: built,
+      workspaceEnvironment,
+      currentReadings: compiled ? undefined : settled,
+    };
   } catch (error) {
     taskFailure = { error };
     throw error;
@@ -745,6 +840,7 @@ function prepareSourceWorkspace(
     | "goBinary"
     | "goModReader"
     | "keyedDigests"
+    | "keyedReplacements"
     | "overlayDirs"
     | "pluginName"
     | "projectRoot"
@@ -753,23 +849,29 @@ function prepareSourceWorkspace(
 ): void {
   copyKeyedSource(opts.dir, scratchDir, opts.keyedDigests, opts.pluginName);
   const replacements = pluginModuleReplaceDirectories(
-    opts.dir,
+    { moduleRoot: opts.dir, manifestDirectory: scratchDir },
     opts.env,
     opts.goBinary,
     opts.goModReader,
   );
+  // A digest from a different build of this load cannot authorize a
+  // substitution. Check the entire selection, including absent directives.
+  if (!isDeepStrictEqual(replacements, opts.keyedReplacements))
+    throw new Error(
+      `ttsc: plugin "${opts.pluginName}" replacements changed while copying ${opts.dir}`,
+    );
   OwnedSynchronousProcess.checkpoint();
   // Every source the build would otherwise read in place, an overlay and
   // each replace target outside the module, is copied and proven against the
   // key before Go reads it, as the module and its contributors are: a check
   // after the build cannot tell a source that held still from one that
   // changed and changed back while Go was reading it.
+  const directories = [...opts.overlayDirs];
+  for (const row of replacements)
+    if (row.moduleRelative === undefined) directories.push(row.directory);
   const external = snapshotExternalSources(
     scratchDir,
-    [
-      ...opts.overlayDirs,
-      ...replacements.map((replacement) => replacement.directory),
-    ],
+    directories,
     opts.keyedDigests,
     opts.pluginName,
   );
@@ -777,7 +879,10 @@ function prepareSourceWorkspace(
   anchorReplaceDirectories(
     replacements.map((replacement) => ({
       ...replacement,
-      directory: external.get(path.resolve(replacement.directory))!,
+      directory:
+        replacement.moduleRelative === undefined
+          ? external.get(path.resolve(replacement.directory))!
+          : path.join(scratchDir, replacement.moduleRelative),
     })),
     scratchDir,
     opts.goBinary,
@@ -817,6 +922,8 @@ function prepareSourceWorkspace(
 function compileSourcePlugin(opts: {
   artifactRoot: string;
   binaryPath: string;
+  requireLease: () => void;
+  validatePlacement: (after?: "untracked") => void;
   projectRoot: string;
   cacheDir: string;
   captureDirectory: string;
@@ -845,6 +952,7 @@ function compileSourcePlugin(opts: {
   goBinary: string;
   goBuildCacheRoot: string;
   manageGoBuildCache: boolean;
+  manageArtifacts: boolean;
   normalizeGoToolPermissions: boolean;
   preparedDirectory?: string;
   claimPreparedDirectory?: () => void;
@@ -852,7 +960,10 @@ function compileSourcePlugin(opts: {
   key: string;
 
   /** The digest of every directory the key covers, as the key read it. */
-  keyedDigests: ReadonlyMap<string, string>;
+  keyedDigests: Pick<ReadonlyMap<string, string>, "get">;
+
+  /** The replacement directives and physical targets selected for this key. */
+  keyedReplacements: readonly IPluginModuleReplaceDirectory[];
 
   label: string;
   overlayDirs: readonly string[];
@@ -890,18 +1001,50 @@ function compileSourcePlugin(opts: {
     OwnedSynchronousProcess.checkpoint();
     if (opts.preparedDirectory === undefined)
       prepareSourceWorkspace(opts, scratchDir);
+    opts.validatePlacement();
     const scratchBinaryName =
       process.platform === "win32" ? ".ttsc-plugin.exe" : ".ttsc-plugin";
-    let attemptedGoBuildCacheRoot: string | undefined;
+    // A Go override redirects objects only. Package preparation, the helper
+    // and the collector still share the workspace's coordination records.
+    const useArtifacts =
+      opts.manageArtifacts &&
+      SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACTS") === "1" &&
+      !SidecarEnvironment.read(opts.env, "GOCACHEPROG") &&
+      SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACT_RECORD_DIR") ===
+        undefined;
+    const needsWorkspaceLease = opts.manageGoBuildCache || useArtifacts;
+    const coordinationRoot =
+      useArtifacts && !opts.manageGoBuildCache
+        ? path.join(
+            path.dirname(opts.artifactRoot),
+            SourceBuildCacheLayout.GO_BUILD_CACHE_DIRNAME,
+          )
+        : opts.goBuildCacheRoot;
+    let attemptedLeaseRoot: string | undefined;
     let publisherRecording: ReturnType<typeof SourcePackageArtifacts.record> =
       null;
+    // Receipt removal and pruning run even on failure. Refuse both on a
+    // redirect without replacing the original command error (#3335).
+    let preparing = true;
+    const maintenance: { error?: unknown } = {};
+    const canMaintain = (): boolean => {
+      if ("error" in maintenance) return false;
+      try {
+        // A helper can throw before its result reaches the placement check.
+        opts.validatePlacement(preparing ? "untracked" : undefined);
+        return true;
+      } catch (error) {
+        maintenance.error = error;
+        return false;
+      }
+    };
     try {
       withGoBuildCacheLease(
-        opts.goBuildCacheRoot,
-        opts.manageGoBuildCache,
-        (goBuildCacheRoot) => {
+        coordinationRoot,
+        needsWorkspaceLease,
+        (canonicalLeaseRoot) => {
           OwnedSynchronousProcess.checkpoint();
-          attemptedGoBuildCacheRoot = goBuildCacheRoot;
+          attemptedLeaseRoot = canonicalLeaseRoot;
           requireBuildEnvironment(
             opts.environmentWitness,
             opts.pluginName,
@@ -918,64 +1061,47 @@ function compileSourcePlugin(opts: {
               },
             );
           }
-          if (opts.packageOwnership !== undefined) {
-            const selected = opts.packageOwnership.map((input) =>
-              selectedPackage(opts, input.entry),
-            );
-            const observations = selected.every((input) => input !== undefined)
-              ? selected
-              : NativeSourcePackages.read({
+          opts.validatePlacement(needsWorkspaceLease ? "untracked" : undefined);
+          const { recording, artifacts, env } = SourcePackageArtifacts.forBuild(
+            {
+              artifactRoot: opts.artifactRoot,
+              cwd: scratchDir,
+              entry: opts.entry,
+              env: opts.env,
+              goBinary: opts.goBinary,
+              goBuildCacheRoot: opts.manageGoBuildCache
+                ? canonicalLeaseRoot
+                : opts.goBuildCacheRoot,
+              key: opts.key,
+              pluginName: opts.pluginName,
+              projectRoot: opts.projectRoot,
+              quiet: opts.quiet,
+              ttscVersion: opts.ttscVersion,
+              validatePlacement: opts.validatePlacement,
+            },
+            (env) => {
+              if (opts.packageOwnership === undefined) return;
+              const observations =
+                selectedPackages(opts, opts.packageOwnership) ??
+                NativeSourcePackages.read({
                   cwd: scratchDir,
                   entries: opts.packageOwnership.map((input) => input.entry),
-                  env: GoSourceInputs.goBuildEnv(
-                    opts.goBinary,
-                    goBuildCacheRoot,
-                    opts.env,
-                  ),
+                  env,
                   goBinary: opts.goBinary,
                   pluginName: opts.pluginName,
                   projectRoot: opts.projectRoot,
                 });
-            opts.packageOwnership.forEach((input, index) => {
-              NativeSourcePackages.kind(
-                observations[index]!,
-                `${opts.pluginName} ${input.entry}`,
-                input.kind,
-              );
-            });
-          }
-          const recording = SourcePackageArtifacts.record({
-            cwd: scratchDir,
-            entry: opts.entry,
-            env: GoSourceInputs.goBuildEnv(
-              opts.goBinary,
-              goBuildCacheRoot,
-              opts.env,
-            ),
-            goBinary: opts.goBinary,
-            key: opts.key,
-            pluginName: opts.pluginName,
-            projectRoot: opts.projectRoot,
-            ttscVersion: opts.ttscVersion,
-          });
+              opts.packageOwnership.forEach((input, index) => {
+                NativeSourcePackages.kind(
+                  observations[index]!,
+                  `${opts.pluginName} ${input.entry}`,
+                  input.kind,
+                );
+              });
+            },
+          );
           publisherRecording = recording;
-          const artifacts =
-            recording === null
-              ? SourcePackageArtifacts.prepare({
-                  artifactRoot: opts.artifactRoot,
-                  cwd: scratchDir,
-                  entry: opts.entry,
-                  env: GoSourceInputs.goBuildEnv(
-                    opts.goBinary,
-                    goBuildCacheRoot,
-                    opts.env,
-                  ),
-                  goBinary: opts.goBinary,
-                  pluginName: opts.pluginName,
-                  quiet: opts.quiet,
-                  ttscVersion: opts.ttscVersion,
-                })
-              : null;
+          preparing = false;
           try {
             runGoBuild(
               scratchDir,
@@ -983,15 +1109,14 @@ function compileSourcePlugin(opts: {
               scratchBinaryName,
               opts.pluginName,
               opts.goBinary,
-              goBuildCacheRoot,
-              recording?.env ?? artifacts!.env,
+              env,
               opts.normalizeGoToolPermissions,
               opts.captureDirectory,
               opts.projectRoot,
               recording?.actionGraph,
             );
           } finally {
-            if (artifacts !== null)
+            if (artifacts?.usageReceiptPath !== undefined && canMaintain())
               SourcePackageArtifacts.reportUsage(
                 artifacts,
                 opts.pluginName,
@@ -1018,28 +1143,32 @@ function compileSourcePlugin(opts: {
       if (
         !OwnedSynchronousProcess.cancelled() &&
         SourceNativeRetirement.canRelease() &&
-        opts.manageGoBuildCache &&
-        attemptedGoBuildCacheRoot !== undefined
+        needsWorkspaceLease &&
+        attemptedLeaseRoot !== undefined &&
+        canMaintain()
       ) {
         // The daily pre-build pass cannot see objects the build is about to
         // add, including objects left behind by a failed compile. Enforce the
         // size policy after every actual cold-build attempt so churn cannot
         // grow the cache unchecked behind a fresh daily marker. Cancellation
         // still releases the lease and scratch, but admits no new maintenance.
-        pruneGoBuildCacheRoot(attemptedGoBuildCacheRoot, { grown: true });
+        if (opts.manageGoBuildCache)
+          pruneGoBuildCacheRoot(attemptedLeaseRoot, { grown: true });
         prunePackageArtifactRoot(
-          attemptedGoBuildCacheRoot,
+          attemptedLeaseRoot,
           opts.artifactRoot,
           undefined,
           {
             // Only a build that asks for package artifacts can have added some.
-            force:
-              SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACTS") ===
-              "1",
+            force: useArtifacts,
+            external: opts.manageGoBuildCache
+              ? undefined
+              : { project: opts.projectRoot, objects: opts.goBuildCacheRoot },
           },
         );
       }
     }
+    if ("error" in maintenance) throw maintenance.error;
     // The toolchain was read for the key before the lock wait and the build,
     // and Go ran it by path. Every path the key's environment read must still
     // hold the metadata it was read with, or the binary may be another
@@ -1071,11 +1200,16 @@ function compileSourcePlugin(opts: {
       );
       throw pluginBuildEnvironmentChanged(opts.pluginName);
     }
-    if (publisherRecording !== null)
+    opts.validatePlacement();
+    if (publisherRecording !== null) {
       SourcePackageArtifacts.seal(publisherRecording);
+      opts.validatePlacement("untracked");
+    }
     const builtBinary = path.join(scratchDir, scratchBinaryName);
     OwnedSynchronousProcess.checkpoint();
-    publishBuiltBinary(builtBinary, opts.binaryPath);
+    publishBuiltBinary(builtBinary, opts.binaryPath, opts.requireLease);
+    opts.requireLease();
+    pruneOrphanPendingBinaries(opts.binaryPath);
     touchCacheEntry(opts.cacheDir);
     return opts.binaryPath;
   } catch (error) {
@@ -1087,38 +1221,40 @@ function compileSourcePlugin(opts: {
 }
 
 /**
- * What the load's own selection found in this build's copy of `entry`, or
- * `undefined` when no selection read the same content.
+ * Reuse the load's selections in ownership order. The first miss sends the
+ * whole batch to Go, so no later selection can save a command.
  *
  * The copy was proven against the digests asked for here, and publication
  * refuses a toolchain that moved since the environment was read, so Go would
  * answer the same again (samchon/ttsc#2779).
  */
-function selectedPackage(
+function selectedPackages(
   opts: Pick<
     Parameters<typeof compileSourcePlugin>[0],
     "contributors" | "dir" | "environment" | "keyedDigests" | "selections"
   >,
-  entry: string,
-): NativeSourcePackages.Package | undefined {
+  ownership: readonly { entry: string }[],
+): NativeSourcePackages.Package[] | undefined {
+  const { environment, selections } = opts;
+  if (environment === undefined || selections === undefined) return undefined;
   const module = opts.keyedDigests.get(path.resolve(opts.dir));
-  if (module === undefined || opts.environment === undefined) return undefined;
-  const contributor = opts.contributors.find(
-    (input) => entry === `./${CONTRIB_DIRNAME}/${input.name}`,
-  );
-  const linked =
-    contributor === undefined
-      ? null
-      : opts.keyedDigests.get(path.resolve(contributor.source));
-  if (linked === undefined) return undefined;
-  return opts.selections?.get(
-    NativeSourcePackages.selectionKey({
-      module,
-      entry,
-      linked,
-      environment: opts.environment,
-    }),
-  );
+  if (module === undefined) return undefined;
+  const sources = new Map<string, string>();
+  for (const { name, source } of opts.contributors)
+    sources.set(`./${CONTRIB_DIRNAME}/${name}`, source);
+  const selected: NativeSourcePackages.Package[] = [];
+  for (const { entry } of ownership) {
+    const source = sources.get(entry);
+    const linked =
+      source === undefined ? null : opts.keyedDigests.get(path.resolve(source));
+    if (linked === undefined) return undefined;
+    const found = selections.get(
+      NativeSourcePackages.selectionKey({ module, entry, linked, environment }),
+    );
+    if (found === undefined) return undefined;
+    selected.push(found);
+  }
+  return selected;
 }
 
 /** Remove an owned workspace, unless a lost command may still read it. */
@@ -1159,7 +1295,7 @@ function mergeContributors(opts: {
   contributors: readonly ITtscBuildContributor[];
   entry: string;
   goModReader: SourcePluginWorkspace.GoModReader;
-  keyedDigests: ReadonlyMap<string, string>;
+  keyedDigests: Pick<ReadonlyMap<string, string>, "get">;
   pluginName: string;
   scratchDir: string;
 }): void {
@@ -1261,13 +1397,22 @@ ${importLines}
  * flushed first: a cache hit trusts the published name, and a power loss could
  * otherwise keep the name of a file whose contents were never written.
  */
-function publishBuiltBinary(builtBinary: string, binaryPath: string): void {
+function publishBuiltBinary(
+  builtBinary: string,
+  binaryPath: string,
+  requireLease: () => void,
+): void {
   OwnedSynchronousProcess.checkpoint();
+  // Neither the compiler nor a long copy holds the destination directory
+  // open. A new directory at the same path needs its own lease (#3365).
+  requireLease();
   const pending = `${binaryPath}.${process.pid}.${Date.now()}-${Math.random()
     .toString(16)
     .slice(2)}.tmp`;
+  let published = false;
   try {
     fs.copyFileSync(builtBinary, pending);
+    requireLease();
     if (process.platform !== "win32") {
       fs.chmodSync(pending, 0o755);
     }
@@ -1277,9 +1422,11 @@ function publishBuiltBinary(builtBinary: string, binaryPath: string): void {
     } finally {
       fs.closeSync(descriptor);
     }
+    OwnedSynchronousProcess.checkpoint();
+    requireLease();
     try {
-      OwnedSynchronousProcess.checkpoint();
       fs.renameSync(pending, binaryPath);
+      published = true;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (
@@ -1293,14 +1440,11 @@ function publishBuiltBinary(builtBinary: string, binaryPath: string): void {
   } finally {
     // Copy and permission failures can leave the same pending entry as a
     // failed rename. Cleanup is best-effort so it preserves the build error.
-    try {
-      fs.rmSync(pending, { force: true });
-    } catch {}
-    // Best-effort sweep of any leftover `.tmp` siblings from a prior
-    // crash between copyFileSync and renameSync. Same-directory pending
-    // names guarantee the rename stays a same-filesystem atomic op, so
-    // we accept the GC cost rather than move pending files to os.tmpdir.
-    pruneOrphanPendingBinaries(binaryPath);
+    if (!published)
+      try {
+        requireLease();
+        fs.rmSync(pending, { force: true });
+      } catch {}
   }
 }
 
@@ -1358,33 +1502,36 @@ const EXTERNAL_SOURCES_DIRECTORY = path.join(".ttsc", "external");
  * omitting unrelated absolute ancestry that can exceed a native cwd limit.
  * Uniform translation preserves relative paths between two of them, such as a
  * driver's `replace` of the shims beside it, still names the copy of what it
- * named. A directory below another is copied with it and again on its own path,
- * which is the same place.
+ * named. Visit parents first and verify each nested root against the bytes its
+ * parent copied. Pruned or linked roots still need their own walk (#3252).
  */
 function snapshotExternalSources(
   scratchDir: string,
   directories: readonly string[],
-  keyedDigests: ReadonlyMap<string, string>,
+  keyedDigests: Pick<ReadonlyMap<string, string>, "get">,
   pluginName: string,
 ): Map<string, string> {
   const root = path.join(scratchDir, EXTERNAL_SOURCES_DIRECTORY);
   const copies = createExternalSourceSnapshotLayout(root, directories);
-  for (const [directory, copy] of copies) {
+  const nested = { copies, digests: new Map<string, string>() };
+  for (const [directory, copy] of [...copies].sort(
+    ([a], [b]) => a.length - b.length,
+  )) {
     OwnedSynchronousProcess.checkpoint();
-    copyKeyedSource(directory, copy, keyedDigests, pluginName);
+    copyKeyedSource(directory, copy, keyedDigests, pluginName, nested);
   }
   return copies;
 }
 
 /**
- * Point every `replace` target outside the module at the build's copy of it.
+ * Point every `replace` that would escape the copy at its proven target.
  *
  * The build runs in a scratch copy of the module, where `../dep` names a
  * sibling of the copy instead of the module's sibling that `go build` in the
  * module compiles, and an absolute target would be read in place. The copy's
  * `go.mod` is rewritten to the absolute directory of the proven copy through
- * `go mod edit`, Go's own editor of the file. A target inside the module moved
- * with the copy and is left as it is.
+ * `go mod edit`, Go's own editor of the file. Relative paths that still name
+ * the right directory in the copy need no edit.
  */
 function anchorReplaceDirectories(
   replacements: readonly IPluginModuleReplaceDirectory[],
@@ -1432,13 +1579,18 @@ function anchorReplaceDirectories(
 function copyKeyedSource(
   source: string,
   copy: string,
-  keyedDigests: ReadonlyMap<string, string>,
+  keyedDigests: Pick<ReadonlyMap<string, string>, "get">,
   pluginName: string,
+  nested?: Parameters<typeof SourcePluginWorkspace.materialize>[2],
 ): void {
-  const digest = SourcePluginWorkspace.materialize(source, copy);
-  OwnedSynchronousProcess.checkpoint();
   const keyed = keyedDigests.get(path.resolve(source));
-  if (keyed === undefined || digest === keyed) return;
+  if (keyed !== undefined) {
+    const digest =
+      nested?.digests.get(source) ??
+      SourcePluginWorkspace.materialize(source, copy, nested);
+    OwnedSynchronousProcess.checkpoint();
+    if (digest === keyed) return;
+  }
   throw new Error(
     `ttsc: plugin "${pluginName}" source ${source} changed while it was being ` +
       `built, so the binary was not cached under the key of its earlier state. ` +
@@ -1452,7 +1604,6 @@ function runGoBuild(
   binaryName: string,
   pluginName: string,
   goBinary: string,
-  goBuildCacheRoot: string,
   env: NodeJS.ProcessEnv,
   normalizeGoToolPermissions: boolean,
   captureDirectory: string,
@@ -1478,7 +1629,7 @@ function runGoBuild(
       cwd,
       projectRoot,
       encoding: "utf8",
-      env: GoSourceInputs.goBuildEnv(goBinary, goBuildCacheRoot, env),
+      env,
       windowsHide: true,
     },
     captureDirectory,
@@ -1523,17 +1674,35 @@ function touchCacheEntry(cacheDir: string): void {
  * Create one content-addressed cache entry without following a leaf alias, and
  * tell whether `root`, or a directory above it, had to be created too.
  */
-function createPluginCacheEntry(root: string, key: string): boolean {
+function createPluginCacheEntry(
+  root: string,
+  key: string,
+  managed: boolean,
+): boolean {
   const directory = path.join(root, key);
   const created = fs.mkdirSync(directory, { recursive: true });
-  // The entry itself, which is no directory when it is a link to one.
-  if (!fs.lstatSync(directory).isDirectory()) {
+  validatePluginCacheEntry(root, directory, managed, false);
+  // The answer names the topmost directory that was created.
+  return managed && created !== undefined && path.basename(created) !== key;
+}
+
+/** Check the key itself after a command or wait, even under a stable root. */
+function validatePluginCacheEntry(
+  root: string,
+  directory: string,
+  managed: boolean,
+  allowMissing: boolean,
+): void {
+  const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
+  if (entry === undefined && allowMissing) return;
+  if (!entry?.isDirectory()) {
     throw new Error(`ttsc: unsafe plugin cache entry: ${directory}`);
   }
+  // Only the managed root has already been canonicalized. A caller's explicit
+  // root can have an admitted alias, but each key must still be a directory.
+  if (!managed) return;
   const physicalDirectory = fs.realpathSync.native(directory);
   if (path.dirname(physicalDirectory) !== root) {
     throw new Error(`ttsc: plugin cache entry escaped its root: ${directory}`);
   }
-  // The answer names the topmost directory that was created.
-  return created !== undefined && path.basename(created) !== key;
 }

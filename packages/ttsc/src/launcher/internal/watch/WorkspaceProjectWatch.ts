@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import type { ResidentCheckProcessPool } from "../../../compiler/internal/ResidentCheckProcessPool";
 import type { ResidentCheckWatchChange } from "../../../compiler/internal/build/ResidentCheckWatchChange";
@@ -22,18 +23,20 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * cycle.
  *
  * A cycle's hook checks each reached config with the same options a one-shot
- * check uses. A project keeps its last result until its own watch topology
- * reports a change, and the result replays the configs it delegated so the
- * cycle reaches the same projects. Projects no cycle reaches are closed.
+ * check uses. A project keeps its last result and delegations while its config
+ * has the same lookup result and its watch covers unchanged inputs. A changed
+ * target, removal or recovery retires the project even before its watch reports
+ * the change (#3381, #3416). A project dropped by a completed cycle stops
+ * delivering callbacks before any departing topology closes (#3222).
  *
  * After an error of its watch, an edit of the project may go unreported. Every
  * later cycle therefore checks that project again and loads its Program anew.
+ * Loss of a plugin watch also requires selecting the execution again (#3218).
  *
  * Delegated checks run either synchronously through `checks()` as a one-shot
  * check or asynchronously through `checksAsync()`, where each delegated project
  * retains its own `ResidentCheckWatchSession` across edits. Each project's
- * watchers live on their own worker thread, so an event during a check is
- * delivered once it returns rather than lost.
+ * watchers use a shared worker thread that can deliver events during a check.
  *
  * An asynchronous cycle registers a newly reached project's watch before the
  * project's resident check, as the consumer's own watch does. Every resident
@@ -55,13 +58,16 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state reuse, replay, closing, the registration order of resident checks and the registration window the second check closes for the others.
  * @evidence contracts/portability.md#os-neutral-implementation Each project's watch is an AsyncWatchTopology, which owns native identity and backend policy; this owner handles config paths as the checks report them.
  * @evidence contracts/performance.md#efficient-algorithms A cycle runs a delegated check only for a new or changed project; an unchanged project costs one replay. A new project in an asynchronous cycle costs one resident check, whose report answers its root project's first membership, while a project it references lists once at registration, and again only when the registered directories hold an entry its listing never read (#2016); elsewhere a project's second check runs once per registration or changed publication.
- * @evidence contracts/performance.md#reuse-equivalent-work A stored result stands for a project until its own inputs change or its watch may have missed a change, which is the one-shot check's result for unchanged inputs. A resident check's reported Program files stand in for the topology's post-check listing.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Results, delegations, resident sessions and topologies are held per reached project and released once no cycle reaches it; close awaits every topology's and resident session's closure.
+ * @evidence contracts/performance.md#reuse-equivalent-work The reported spelling selects the check options. The queue's physical config and its availability must match before the watch can reuse a result, delegations or the session. A resident check's reported Program files stand in for the topology's post-check listing.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each reached project owns one result, session and topology. Replaced owners leave before the next resident check or at settlement after a synchronous check. Shutdown joins both attached and retiring owners.
  */
 export class WorkspaceProjectWatch {
   private readonly units = new Map<string, Unit>();
+  private readonly retired: Unit[] = [];
   private reached = new Set<string>();
   private closed = false;
+  private closing: Promise<void> | undefined;
+  private readonly evictions = new Set<Promise<void>>();
 
   /**
    * Create an owner with no watched project; the first cycle's hook adds them.
@@ -104,9 +110,7 @@ export class WorkspaceProjectWatch {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The hook retains the cycle's claimed configs until the cycle ends; units are released by settle.
    */
   public checks(): NonNullable<RunBuildOptions["checkWorkspaceProjects"]> {
-    return createWorkspaceProjectChecks(this.options, (config, enqueue) =>
-      this.check(config, enqueue),
-    );
+    return createWorkspaceProjectChecks(this.options, this.check.bind(this));
   }
 
   /**
@@ -119,16 +123,18 @@ export class WorkspaceProjectWatch {
    * check, and every check of a listed project publishes its inputs through it;
    * `settle` then hands the watch the check's Program files and neither
    * publishes nor checks the project again. A refused registration is reported,
-   * and the project is checked again with a reload next cycle.
+   * and the project reloads next cycle. The first failed creation requests
+   * another cycle even if the check throws. Later attempts wait for a change
+   * elsewhere (#3313, #3348).
    *
    * @returns An async hook that checks a new or changed project through its
    *   resident session and replays unchanged projects.
    * @evidence contracts/common.md#principled-implementation Shares the cycle-claiming queue with `checks` while running each dirty project through its own resident session with the coalesced watch changes it observed. A new project's watch registers before the session reads its inputs and receives each publication before the read it covers, as the consumer's `runWatch` orders its own topology and build.
    * @evidence contracts/common.md#clear-and-simple-design Reuses `createWorkspaceProjectChecks.async`, `ResidentCheckWatchSession` and `PendingResidentCheckWatchChanges` instead of duplicating residency logic; the session already proves workspace-ownership inputs through `onStaleWatchInputs`.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unregistered or dirty projects always run their real check; a refused registration leaves the project marked for a reload instead of trusting the check; resident sessions close when a project leaves delegation or the watch closes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Each project gets one automatic retry after failed creation and a separate recovery cycle after a failed first refresh. Both survive a thrown check, which still reports failed membership to an attached watch. Shutdown suppresses new requests.
    * @evidence contracts/common.md#meaningful-documentation Native prose states resident per-project sessions, registration before a new project's check, refusal handling and unchanged replay.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and process lifecycles remain owned by `ResidentCheckWatchSession` and `AsyncWatchTopology`.
-   * @evidence contracts/performance.md#efficient-algorithms Unchanged projects replay in O(1); dirty projects apply incremental `UpdateProgram` updates in their resident check session and feed `programFiles` to topology refresh. A new project costs one resident check, whose report answers its root project's first membership (a referenced project lists at registration, and again only when the registered directories hold an entry its listing never read), where registering after the check cost a listing, a second plugin resolution and a second Program load, check and lint.
+   * @evidence contracts/performance.md#efficient-algorithms Reuse costs one map lookup, a comparison of the physical paths and replay of the delegated configs and output. A replacement releases its old lease before the new session requests one. A new project costs one resident check whose report answers its first membership. A referenced project lists at registration and again only when the registered directories hold an entry its listing never read.
    * @evidence contracts/performance.md#reuse-equivalent-work Retains one resident session and cached result per reached delegated project until its own inputs move or it leaves the delegation graph. The first check's `programFiles` replace the post-check listing only while the topology's membership revision still equals the one the check saw.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Evicted units close both their topology and resident session; `close()` awaits all topologies and sessions, including a topology registered before a check that `close()` interrupted.
    */
@@ -136,7 +142,7 @@ export class WorkspaceProjectWatch {
     RunBuildOptions["checkWorkspaceProjectsAsync"]
   > {
     return createWorkspaceProjectChecks.async(
-      (config, enqueue) => this.checkAsync(config, enqueue),
+      this.checkAsync.bind(this),
       () => this.closed,
     );
   }
@@ -150,7 +156,8 @@ export class WorkspaceProjectWatch {
    * files at the membership revision the check saw, after the cycle's output.
    *
    * A cycle that threw says nothing about which projects the consumer still
-   * delegates, so its unreached projects stay watched for the next cycle.
+   * delegates, so its unreached projects stay watched for the next cycle. A
+   * replaced config already has a new owner even in that case.
    *
    * @param complete False when the cycle threw before reporting its result.
    * @evidence contracts/common.md#principled-implementation Closing follows the delegations a completed cycle reported; registration precedes the second check so no edit falls between them. A project that registered before its check left no captured inputs and no window to verify.
@@ -166,18 +173,16 @@ export class WorkspaceProjectWatch {
     if (this.closed) return;
     const reached = this.reached;
     this.reached = new Set();
-    for (const [config, unit] of [...this.units]) {
-      if (this.closed) return;
-      if (complete && !reached.has(config)) {
+    if (complete) {
+      // Retire every owner before the first close can deliver late events
+      // for another departing project. Shutdown must join every lease (#3126).
+      for (const [config, unit] of this.units) {
+        if (reached.has(config)) continue;
         this.units.delete(config);
-        await unit.topology
-          ?.close()
-          .catch((error: unknown) => this.callbacks.onError(config, error));
-        await unit.session
-          ?.close()
-          .catch((error: unknown) => this.callbacks.onError(config, error));
+        this.retired.push(unit);
       }
     }
+    if (this.retired.length !== 0) await this.releaseRetired();
     for (const config of reached) {
       if (this.closed) return;
       const unit = this.units.get(config);
@@ -258,26 +263,33 @@ export class WorkspaceProjectWatch {
   }
 
   /**
-   * Wait until every project topology has delivered its notifications.
+   * Wait for delivery by the current project topologies. An evicted topology
+   * can reject its wait during close. Only a current owner's failure counts.
    *
-   * @evidence contracts/common.md#principled-implementation Idleness is each topology's own delivery barrier, so a settled watch has no undelivered project change.
+   * @evidence contracts/common.md#principled-implementation Each topology owns its barrier. If it fails, the exact registration must still own the config for the failure to affect the workspace.
    * @evidence contracts/common.md#clear-and-simple-design One join over the watched projects' barriers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No timer stands in for a topology's barrier.
    * @evidence contracts/common.md#meaningful-documentation The summary states what completion means.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The topologies own native delivery.
    * @evidence contracts/performance.md#efficient-algorithms One barrier per watched project, awaited together.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each wait must observe the current deliveries.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The wait holds only the joined promises until they settle.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each wait holds its project registration until the topology settles its promise, including during close.
    */
   public async whenIdle(): Promise<void> {
     await Promise.all(
-      [...this.units.values()].map((unit) => unit.topology?.whenIdle()),
+      [...this.units.values()].map(async (unit) => {
+        try {
+          await unit.topology?.whenIdle();
+        } catch (error) {
+          if (this.owns(unit)) throw error;
+        }
+      }),
     );
   }
 
   /**
-   * Close every project topology and resident session, rejecting with any
-   * closing failure.
+   * Join evictions and close every remaining topology and session. Repeated
+   * callers share the same completion and failures.
    *
    * @evidence contracts/common.md#principled-implementation Every topology and resident session closes even when another fails, and each failure is reported.
    * @evidence contracts/common.md#clear-and-simple-design One settled join closes all projects and aggregates the failures.
@@ -288,14 +300,50 @@ export class WorkspaceProjectWatch {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Closing happens once per watch.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every unit is released and every topology's worker and resident session is closed.
    */
-  public async close(): Promise<void> {
+  public close(): Promise<void> {
     this.closed = true;
-    const units = [...this.units.values()];
+    return (this.closing ??= Promise.resolve().then(() => this.finishClose()));
+  }
+
+  /** Transfer each retired project to the shutdown join before closing any. */
+  private async releaseRetired(): Promise<void> {
+    const leaving = this.retired.map((unit) => {
+      const eviction = Promise.resolve().then(() => this.evict(unit));
+      this.evictions.add(eviction);
+      return eviction;
+    });
+    this.retired.length = 0;
+    try {
+      const results = await Promise.allSettled(leaving);
+      for (const result of results)
+        if (result.status === "rejected") throw result.reason;
+    } finally {
+      for (const eviction of leaving) this.evictions.delete(eviction);
+    }
+  }
+
+  /** Report each eviction failure to the project owner in release order. */
+  private async evict({ config, topology, session }: Unit): Promise<void> {
+    const report = (error: unknown) => this.callbacks.onError(config, error);
+    try {
+      await closeOwner(topology).catch(report);
+    } finally {
+      await closeOwner(session).catch(report);
+    }
+  }
+
+  private async finishClose(): Promise<void> {
+    const units = [...this.units.values(), ...this.retired];
+    this.retired.length = 0;
     this.units.clear();
     this.reached.clear();
-    const results = await Promise.allSettled(
-      units.flatMap((unit) => [unit.topology?.close(), unit.session?.close()]),
-    );
+    const results = await Promise.allSettled([
+      ...this.evictions,
+      ...units.flatMap((unit) => [
+        closeOwner(unit.topology),
+        closeOwner(unit.session),
+      ]),
+    ]);
     const errors = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : [],
     );
@@ -306,21 +354,30 @@ export class WorkspaceProjectWatch {
       );
   }
 
+  /** A link can move before the old watch hears about it (#3381). */
+  private reach(config: string, physical: string | null): Unit {
+    if (this.closed) throw new Error("ttsc: workspace project watch closed");
+    this.reached.add(config);
+    const previous = this.units.get(config);
+    if (previous?.physical === physical) return previous;
+    if (previous !== undefined) this.retired.push(previous);
+    const unit: Unit = {
+      config,
+      physical,
+      delegated: [],
+      dirty: true,
+      pending: new PendingResidentCheckWatchChanges(),
+    };
+    this.units.set(config, unit);
+    return unit;
+  }
+
   private check(
     config: string,
     enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
+    physical: string | null,
   ): TtscBuildResult {
-    if (this.closed) throw new Error("ttsc: workspace project watch closed");
-    this.reached.add(config);
-    let unit = this.units.get(config);
-    if (unit === undefined) {
-      unit = {
-        delegated: [],
-        dirty: true,
-        pending: new PendingResidentCheckWatchChanges(),
-      };
-      this.units.set(config, unit);
-    }
+    const unit = this.reach(config, physical);
     if (stands(unit)) {
       if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
@@ -362,21 +419,18 @@ export class WorkspaceProjectWatch {
   private async checkAsync(
     config: string,
     enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
+    physical: string | null,
   ): Promise<TtscBuildResult> {
-    if (this.closed) throw new Error("ttsc: workspace project watch closed");
-    this.reached.add(config);
-    let unit = this.units.get(config);
-    if (unit === undefined) {
-      unit = {
-        delegated: [],
-        dirty: true,
-        pending: new PendingResidentCheckWatchChanges(),
-      };
-      this.units.set(config, unit);
-    }
+    const unit = this.reach(config, physical);
     if (stands(unit)) {
       if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
+    }
+    // The process pool refuses a second lease for the same project argv.
+    // Release the old session before its replacement can request one (#3381).
+    if (this.retired.length !== 0) {
+      await this.releaseRetired();
+      if (this.closed) throw new Error("ttsc: workspace project watch closed");
     }
     // A resident session publishes through a watch registered before it reads,
     // as the consumer's own watch does, which leaves no registration window
@@ -399,34 +453,37 @@ export class WorkspaceProjectWatch {
     const direct =
       this.operations.createSession !== undefined && unit.listed === true;
     const observed = this.observe(config, direct ? unit : undefined);
-    let result: TtscBuildResult;
+    let result: TtscBuildResult | undefined;
     try {
       result = await this.runUnitCheck(unit, observed.options, change);
-    } catch (error) {
-      if (!this.closed) {
+      if (this.closed) throw new Error("ttsc: workspace project watch closed");
+      Object.assign(unit, observed.record(), {
+        programFiles: result.programFiles,
+        result,
+      });
+    } finally {
+      // Registration can fail together with session creation or the check.
+      // The workspace queue reports a thrown check as a completed cycle,
+      // so registration must still request its own recovery (#3348).
+      const failed = result === undefined;
+      if (!this.closed && (failed || registration === "refused")) {
         unit.dirty = true;
         unit.pending.push(undefined, true);
-        // A check that threw reported no membership, so `settle` lists a
-        // watched project whose registration still waits for a report (#2016).
-        if (unit.topology !== undefined)
+        // Settle a pending registration without a Program report (#2016).
+        if (failed && unit.topology !== undefined)
           unit.membership = { failed: true, revision };
+        if (registration === "refused") {
+          unit.captured = undefined;
+          // A refused refresh leaves a watch to repair. A thrown factory
+          // leaves none, so repeating its retry would loop forever (#3313).
+          if (unit.topology !== undefined || !unit.registrationRetryRequested) {
+            unit.registrationRetryRequested = true;
+            this.callbacks.onChange();
+          }
+        }
       }
-      throw error;
     }
-    if (this.closed) throw new Error("ttsc: workspace project watch closed");
-    Object.assign(unit, observed.record(), {
-      programFiles: result.programFiles,
-      result,
-    });
-    if (registration === "refused") {
-      // Without a registered watch, only a fresh reload can stand for it, and
-      // settle publishes nothing to a topology whose registration failed. The next
-      // cycle runs that reload; the refused watch is not registered again.
-      unit.captured = undefined;
-      unit.dirty = true;
-      unit.pending.push(undefined, true);
-      this.callbacks.onChange();
-    } else if (direct) {
+    if (direct) {
       // `settle` hands the watch this check's Program after the cycle's output,
       // as the consumer's watch does, so no sibling check waits for it.
       unit.membership = { programFiles: result.programFiles, revision };
@@ -439,8 +496,8 @@ export class WorkspaceProjectWatch {
    * Create a new project's watch and register it before its first check, whose
    * report answers the project's first membership.
    *
-   * @returns Whether the watch registered; a refusal is reported here and
-   *   leaves the topology for later cycles to publish to.
+   * @returns Whether the watch registered. After a failed creation there is no
+   *   watch. After a refused refresh the watch stays attached.
    */
   private async register(
     config: string,
@@ -510,11 +567,11 @@ export class WorkspaceProjectWatch {
     const result = await this.runUnitCheck(unit, observed.options, {
       reload: true,
     });
-    if (this.closed || this.units.get(config) !== unit || unit.dirty) return;
+    if (!this.owns(unit) || unit.dirty) return;
     const record = observed.record();
     if (record.captured !== undefined) {
       await this.publish(unit, record.captured);
-      if (this.closed || this.units.get(config) !== unit || unit.dirty) return;
+      if (!this.owns(unit) || unit.dirty) return;
     }
     const programFilesChanged =
       result.programFiles !== undefined &&
@@ -524,23 +581,23 @@ export class WorkspaceProjectWatch {
       result.status !== unit.result.status ||
       result.stdout !== unit.result.stdout ||
       result.stderr !== unit.result.stderr ||
-      record.delegated.join("\n") !== unit.delegated.join("\n");
-    if (resultChanged) {
-      Object.assign(unit, record, {
-        captured: undefined,
-        programFiles: result.programFiles,
-        result,
-      });
-    } else if (programFilesChanged) {
+      !sameStringList(record.delegated, unit.delegated) ||
+      result.diagnostics.length !== unit.result.diagnostics.length ||
+      (result.diagnostics.length !== 0 &&
+        !isDeepStrictEqual(result.diagnostics, unit.result.diagnostics));
+    // Replay and import tracking both consume the verified report, even
+    // when its rendered text matches the first check (#3120).
+    unit.result = result;
+    unit.delegated = record.delegated;
+    if (resultChanged || programFilesChanged)
       unit.programFiles = result.programFiles;
-    }
     if (
       programFilesChanged &&
       unit.topology !== undefined &&
       unit.topology.membershipRevision === revision
     ) {
       await unit.topology.refresh(true, result.programFiles, revision);
-      if (this.closed) return;
+      if (!this.owns(unit)) return;
     }
     if (resultChanged) this.callbacks.onChange();
   }
@@ -576,6 +633,13 @@ export class WorkspaceProjectWatch {
               captured.projectInputs = snapshot;
             },
             onWatchInputs: ((...inputs) => {
+              // An intermediate root report leaves an earlier workspace in
+              // force. An explicit empty workspace withdraws it (#3121).
+              const prior = captured.watchInputs;
+              if (inputs[2] === undefined && prior?.[2] !== undefined) {
+                inputs[2] = prior[2];
+                inputs[3] = prior[3];
+              }
               captured.watchInputs = inputs;
             }) as TtscPluginSourceInputsHandler,
             onWorkspaceInputs: (inputs) => {
@@ -640,10 +704,7 @@ export class WorkspaceProjectWatch {
         ...inputs: Parameters<AsyncWatchTopology["setExtraInputs"]>
       ) => {
         await topology.setExtraInputs(...inputs);
-        unit.published = {
-          ...unit.published,
-          watchInputsKey: JSON.stringify(inputs[0]),
-        };
+        rememberPluginInputs(unit, inputs);
       }) as TtscPluginSourceInputsHandler,
     };
   }
@@ -672,44 +733,74 @@ export class WorkspaceProjectWatch {
       }
     }
     if (captured.watchInputs !== undefined) {
-      const key = JSON.stringify(captured.watchInputs[0]);
-      if (key !== unit.published?.watchInputsKey) {
+      const [roots, , workspace, repaired] = captured.watchInputs;
+      if (
+        !sameStringList(roots, unit.published?.pluginRoots) ||
+        (workspace !== undefined &&
+          (repaired?.some((anchor) => Object.hasOwn(workspace, anchor)) ||
+            !isDeepStrictEqual(workspace, unit.published?.pluginWorkspace)))
+      ) {
         await topology.setExtraInputs(...captured.watchInputs);
         if (this.closed) return false;
-        unit.published = { ...unit.published, watchInputsKey: key };
+        rememberPluginInputs(unit, captured.watchInputs);
         moved = true;
       }
     }
     return moved;
   }
 
+  /** The same config can return with a new session during retirement. */
+  private owns(unit: Unit): boolean {
+    return !this.closed && this.units.get(unit.config) === unit;
+  }
+
   private topologyCallbacks(unit: Unit): WatchTopologyWorkerProtocol.Callbacks {
+    const session = () => (this.owns(unit) ? unit.answering : undefined);
+    // The launcher groups notifications by this registration, even after
+    // another project with the same config takes its place (#3294).
+    const flush = async (): Promise<void> => {
+      if (!this.owns(unit)) return;
+      try {
+        await unit.topology?.flushNotifications();
+      } catch (error) {
+        if (this.owns(unit)) throw error;
+      }
+    };
     return {
-      onError: (location, error) => {
-        unit.pending.lose();
+      onError: (location, error, reload) => {
+        if (!this.owns(unit)) return;
+        unit.pending.lose(reload);
         this.callbacks.onError(location, error);
       },
-      onFailure: (error) => this.callbacks.onFailure(error),
-      onInputChange: (change) => this.changed(unit, change, false),
+      onFailure: (error) => {
+        if (this.owns(unit)) this.callbacks.onFailure(error);
+      },
+      onInputChange: (change) => this.changed(unit, change, false, flush),
       onMembershipCandidates: async (paths) =>
-        (await unit.answering?.membership?.(paths)) ?? "unknown",
+        (await session()?.membership?.(paths)) ?? "unknown",
       onProjectInputWatchUnavailable: (roots) => {
+        if (!this.owns(unit)) return;
         unit.pending.lose();
         this.callbacks.onProjectInputWatchUnavailable?.(roots);
       },
       onRepeatedRewrite: async (file) =>
-        (await unit.answering?.judgeRewrite?.(file)) ?? "unknown",
-      onTopologyChange: () => this.changed(unit, undefined, true),
-      onUnresolvedLookups: async () => unit.answering?.unresolvedLookups?.(),
+        (await session()?.judgeRewrite?.(file)) ?? "unknown",
+      onTopologyChange: () => this.changed(unit, undefined, true, flush),
+      onUnresolvedLookups: async () => session()?.unresolvedLookups?.(),
     };
   }
 
   /** Mark a project changed and request a cycle. */
-  private changed(unit: Unit, change?: WatchInputChange, reload = false): void {
-    if (this.closed) return;
+  private changed(
+    unit: Unit,
+    change?: WatchInputChange,
+    reload = false,
+    flush?: () => Promise<void>,
+  ): void {
+    if (!this.owns(unit)) return;
     unit.pending.push(change, reload);
     unit.dirty = true;
-    this.callbacks.onChange(change);
+    this.callbacks.onChange(change, flush);
   }
 }
 
@@ -732,7 +823,9 @@ export namespace WorkspaceProjectWatch {
      *
      * @param change What its watch heard, when that asks for the cycle. It
      *   tells when the wait of the batch began.
-     * @evidence contracts/common.md#principled-implementation Called for a project watch's notification, a stale workspace-ownership input a resident check reported, or a differing second check.
+     * @param flush The same function for every notification from one watch. A
+     *   cycle requested by a check has no worker batch to deliver.
+     * @evidence contracts/common.md#principled-implementation Only watch notifications supply a delivery request. A retired watch cannot delay a new batch or fail its replacement.
      * @evidence contracts/common.md#clear-and-simple-design The launcher's trigger already coalesces requests into one cycle.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts Every observed change is forwarded; none is dropped as redundant here.
      * @evidence contracts/common.md#meaningful-documentation The summary states the requested action.
@@ -741,7 +834,7 @@ export namespace WorkspaceProjectWatch {
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature grants no reuse.
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource.
      */
-    onChange(change?: WatchInputChange): void;
+    onChange(change?: WatchInputChange, flush?: () => Promise<void>): void;
     /**
      * A delegated project's watch reported or met an error.
      *
@@ -870,6 +963,7 @@ export namespace WorkspaceProjectWatch {
       | "beginBuild"
       | "close"
       | "endBuild"
+      | "flushNotifications"
       | "followUnresolvedImports"
       | "membershipRevision"
       | "refresh"
@@ -880,6 +974,11 @@ export namespace WorkspaceProjectWatch {
   }
 }
 
+/** A synchronous refusal must not prevent a sibling from closing. */
+async function closeOwner(owner?: { close(): Promise<void> }): Promise<void> {
+  await owner?.close();
+}
+
 /**
  * Whether a project's stored result still answers for it. A watch that lost
  * something may leave an edit unreported, so its silence proves nothing.
@@ -888,6 +987,18 @@ function stands(unit: Unit): unit is Unit & { result: TtscBuildResult } {
   return (
     !unit.dirty && !unit.pending.mayMissChanges && unit.result !== undefined
   );
+}
+
+/** Remember accepted roots and workspace data without the identity store. */
+function rememberPluginInputs(
+  unit: Unit,
+  [roots, , workspace]: Parameters<AsyncWatchTopology["setExtraInputs"]>,
+): void {
+  unit.published = {
+    ...unit.published,
+    pluginRoots: roots,
+    pluginWorkspace: workspace ?? unit.published?.pluginWorkspace,
+  };
 }
 
 function sameStringList(
@@ -928,6 +1039,8 @@ interface Captured {
 /** One delegated project's stored check and watch. */
 interface Unit {
   captured?: Captured;
+  readonly config: string;
+  readonly physical: string | null;
   delegated: readonly string[];
   dirty: boolean;
   /** The watch registered, so a resident check publishes through it. */
@@ -946,8 +1059,11 @@ interface Unit {
   published?: {
     projectInputs?: ITtscProjectInputSnapshot;
     projectInputsKey?: string;
-    watchInputsKey?: string;
+    pluginRoots?: readonly string[];
+    pluginWorkspace?: Parameters<AsyncWatchTopology["setExtraInputs"]>[2];
   };
+  /** A check requested a retry while this project had no working watch. */
+  registrationRetryRequested?: boolean;
   result?: TtscBuildResult;
   revision?: number;
   session?: WorkspaceSession;

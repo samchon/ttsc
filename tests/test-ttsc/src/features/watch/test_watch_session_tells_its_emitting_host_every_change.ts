@@ -14,12 +14,13 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  *    changes of both cycles.
  * 2. Break its transport: the one-shot build answers once it ended. A delegated
  *    change then needs no host, and the next edit starts one.
- * 3. Emit with other arguments: another host starts, the former ends, and the next
- *    edit asks the new one alone. Closing the session ends it once.
+ * 3. Change the output directory. The old writer must exit before its replacement
+ *    starts. The next edit reuses the replacement (#3423).
+ * 4. Refuse to confirm exit. Neither the replacement nor a retry may run.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole emitting cycles; hosts and native commands are supplied and record what they were asked.
- * @evidence contracts/testing.md#independent-expectations Each request, start, exit and one-shot build follows from the authored answers of the hosts.
- * @evidence contracts/testing.md#distinguishing-cases A passed and a failed check, a broken transport, a delegated change, and equal and other arguments.
+ * @evidence contracts/testing.md#independent-expectations The emitting host must receive all edits since its last request. Only a confirmed exit permits another writer to take over.
+ * @evidence contracts/testing.md#distinguishing-cases A failed check delays delivery. A broken transport requires fallback. Changed arguments require a new writer after a successful exit and block it after a rejected exit.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no host, compiler or plugin build starts.
  */
 export async function test_watch_session_tells_its_emitting_host_every_change(): Promise<void> {
@@ -71,14 +72,14 @@ export async function test_watch_session_tells_its_emitting_host_every_change():
 
     // 3. Other arguments select another host, and only one keeps a Program.
     await watch.cycle({ changed: [b] }, { ...emit, outDir: "other" });
-    await new Promise((resolve) => setImmediate(resolve));
     assert.deepEqual(
       log.filter((line) => line.startsWith("compile ")),
       [
+        "compile exits",
         "compile starts build-serve",
         'compile {"changed":["b.ts"]}',
-        "compile exits",
       ],
+      "the replacement emitter started before its predecessor exited",
     );
     await watch.cycle({ changed: [a] }, { ...emit, outDir: "other" });
     assert.deepEqual(log, [
@@ -90,5 +91,29 @@ export async function test_watch_session_tells_its_emitting_host_every_change():
     assert.equal(log.filter((line) => line === "compile exits").length, 1);
   } finally {
     await watch.session.close();
+  }
+
+  // 4. A failed exit check blocks this replacement and later cycles.
+  const blocked = open([lint, compile]);
+  try {
+    blocked.answer("lint", reported, reported);
+    blocked.answer("compile", { programFiles: [a, b] });
+    assert.equal((await blocked.cycle({}, { emit: true })).status, 0);
+    blocked.refuseExit(new Error("emitter still running"), "compile");
+    const replace = () =>
+      blocked.cycle({ changed: [b] }, { emit: true, outDir: "other" });
+    await assert.rejects(replace(), /emitter still running/);
+    assert.deepEqual(log, [
+      "lint exits",
+      "lint starts check-serve",
+      'lint {"changed":["b.ts"]}',
+      "compile exits",
+    ]);
+    await assert.rejects(replace(), /emitter still running/);
+    assert.deepEqual(log, []);
+  } finally {
+    // The lint host can close normally. Only the failed writer blocks closure.
+    blocked.refuseExit(undefined);
+    await assert.rejects(blocked.session.close(), /retirement failed/);
   }
 }

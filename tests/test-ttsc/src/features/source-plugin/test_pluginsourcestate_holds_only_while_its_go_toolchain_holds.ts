@@ -36,12 +36,17 @@ export function test_pluginsourcestate_holds_only_while_its_go_toolchain_holds()
   const plugin = path.join(root, "plugin");
   const settings = path.join(root, "settings");
   const go = new AuthoredGoTool(path.join(root, "sdk"));
+  let snapshots = 0;
   for (const directory of [plugin, path.join(root, "elsewhere", "plugin")]) {
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(path.join(directory, "go.mod"), "module example.com/p\n");
     fs.writeFileSync(path.join(directory, "main.go"), "package main\n");
   }
   const env: NodeJS.ProcessEnv = {
+    get OBSERVED() {
+      snapshots++;
+      return "one";
+    },
     GOENV: settings,
     GOTOOLCHAIN: "local",
     TTSC_GO_BINARY: go.binary,
@@ -69,6 +74,10 @@ export function test_pluginsourcestate_holds_only_while_its_go_toolchain_holds()
   // installation of the scope, not of this process.
   fs.mkdirSync(path.join(root, "node_modules"));
   const first = state();
+  assert.equal(snapshots, 1, "repeated synchronous snapshot");
+  snapshots = 0;
+  go.run(() => readEnvironment(plugin));
+  assert.equal(snapshots, 1, "synchronous hit");
   assert.equal(
     fs.existsSync(path.join(root, "node_modules/.cache/ttsc/temp")),
     true,

@@ -13,6 +13,8 @@ import { RuntimeBuildAdmission } from "./RuntimeBuildAdmission";
 import { RuntimeBuildExplanation } from "./RuntimeBuildExplanation";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
 import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
+import type { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
+import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPath";
 
 /**
  * Persist completed private runtime emits as checksummed, atomically published
@@ -43,12 +45,12 @@ import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * parked build is always newer than the stored record of the same request, so
  * it is tried first.
  *
- * @evidence contracts/common.md#principled-implementation Hashed identities select a checksummed JSON record of the proof and result, with its outputs beside it in the run bundle's own raw layout (RuntimeEmitBundle.archive) and bound to the record by its checksum. A parked build is the same result and outputs, moved whole, with the job the proof needs; adopting one proves it as a record is proven. SHA-256 consumes exact UTF-8 text and exact output bytes; native normalization rejects absolute, dot, parent and Windows drive-relative output coordinates. Relocation changes producer output coordinates and private-root stream text while retaining source paths.
+ * @evidence contracts/common.md#principled-implementation Hashed identities select a checksummed JSON record. RuntimeEmitBundle binds its index and exact bytes to the record. A parked job instead covers the producer's proof, output names, identities, sizes and timestamps. Damage preserving all those facts is undetectable until a separate byte witness exists. Native normalization rejects absolute, dot, parent and Windows drive-relative output coordinates. Relocation changes producer output coordinates and private-root stream text while retaining source paths.
  * @evidence contracts/common.md#clear-and-simple-design One operation coordinates lookup, proof, restore, adoption and publication, and one Publication hands the deferred part to its caller; RuntimeEmitBundle owns lazy byte representation, while the identity, the replay and producer validation remain separate callbacks.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Misses execute the original build exactly once; failed or absent proofs never manufacture successful output. Every transported output must be a normalized private descendant, without filename or consumer-name exceptions.
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes persistent storage, run-owned copies and proof ownership; run states callback stability and failure behavior, and private helper comments identify byte, path and relocation domains.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths, lstat, relative/join and rename own storage and containment, including Windows drive-relative rejection. Source coordinates remain unchanged; transported symlinks are refused rather than followed.
- * @evidence contracts/performance.md#efficient-algorithms Lookup hashes the identity's text, lists the identity's registered variable sets and probes one document per set, parses the found record and reads only the bundle's index. Runtime restoration copies the bundle as the run's own, verifies its bodies once and reserves each distinct output directory; ordinary SDK restoration writes each verified output. Parking and adoption are renames independent of output count. Publication scales with output bytes and entries, read eight at a time on the thread pool when deferred; relocation scans producer paths and streams.
+ * @evidence contracts/performance.md#efficient-algorithms Lookup probes one document per registered variable set. Runtime restoration copies the bundle and verifies its bodies once. Ordinary SDK restoration writes each verified output. Fresh deferred handoff and adoption stat each output once and sort the rows to remove enumeration order. Moving the tree reads no output bodies. Deferred publication checks stamps in its size pass and after its last yield. It reads up to eight outputs at a time.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal identities reuse completed emits only after producer admission and a replay that holds; a hit proves its inputs once, a publication brackets its build with a second proof, and an adopted parked build, proven by its adoption, is stored without a third. A restored run owns its copied bytes and rebased output ledger; an adopting run owns the moved outputs; one run at a time produces a request (RuntimeBuildAdmission) and the others wait once for its build to be stored or parked and reuse it, or build at once when it was not, publishers cannot expose partial documents, and only one adopter can take a parked build.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB, and both join the existing collected single-file cache population; a collected half makes the pair a miss. Each variable set an identity registered is one immutable file of variable names in the same population, touched by every hit it selects; collecting a set leaves its builds unreachable until a build of those values registers it again. Parked builds are discarded by the next request that cannot adopt them and otherwise age out with the collection policy. Identities, documents held for the seed search and output buffers are invocation-owned, the documents only until the build returns; staging removal is attempted in finally and run owners release output. Cleanup or collector failures can retain files; helpers retain no handles or history.
  */
@@ -74,8 +76,8 @@ export namespace RuntimeBuildCache {
     projectRoot?: string;
     /** Additional roots beside projectRoot for private temp containment. */
     additionalProjectRoots?: readonly string[];
-    /** Enable cross-process incremental check/lint/emit reuse on misses. */
-    incremental?: boolean;
+    /** Reuse check state on misses, and emit seeds only for compiler emits. */
+    incremental?: boolean | "check";
     /**
      * Everything that selects the build except the state of the filesystem, or
      * undefined to build without the store. A stored result is found by it
@@ -142,7 +144,8 @@ export namespace RuntimeBuildCache {
     /**
      * Take a fresh build's publication instead of running it before return. The
      * caller advances it while the program executes and parks what is left when
-     * the program ends first.
+     * the program ends first. A caller unable to launch must abandon the
+     * build.
      */
     defer?: (publication: Publication) => void;
     /** Owned run directory whose launcher parks this process's builds. */
@@ -181,31 +184,33 @@ export namespace RuntimeBuildCache {
    * store.
    *
    * A miss is produced by one run at a time. The producer holds the request's
-   * admission from the miss until its build is stored or parked: inline, when
-   * its publication settles, or when it parks. A build refused for its size
-   * releases it at once, since it is findable only once parked at program end.
-   * A run that misses meanwhile waits and looks again, once: when it misses
-   * again, because the build failed or was not stored, it builds at once
-   * without waiting for another producer. A `parkIn` build, whose launcher
-   * parks it only when the program ends, publishes at once when a run is
-   * waiting for it, and is left to the launcher when that refuses it for size
-   * alone. A run that adopts a parked build holds the admission, when free,
-   * until it is stored or parked again.
+   * admission from the miss until its build is stored, parked or abandoned. A
+   * build refused for its size releases it at once, since it is findable only
+   * once parked at program end. A run that misses meanwhile waits and looks
+   * again, once: when it misses again, because the build failed or was not
+   * stored, it builds at once without waiting for another producer. A `parkIn`
+   * build, whose launcher parks it only when the program ends, publishes at
+   * once when a run is waiting for it, and is left to the launcher when that
+   * refuses it for size alone. A run that adopts a parked build holds the
+   * admission, when free, until it is stored, parked again or abandoned. After
+   * a completely missing lookup, a new holder also checks for records, parks or
+   * variable sets that appeared before it acquired the request. Both paths
+   * allow one retry through the normal proofs.
    *
-   * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
+   * @evidence contracts/common.md#principled-implementation Lookup admits producer inputs and replays the stored observations. Before delivery, all coordinates must relocate inside the run and every claimed output must appear in the validated index. Proof refusals carry diagnostic paths only. Publication brackets the build with a second proof.
    * @evidence contracts/common.md#clear-and-simple-design Identity, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only successful complete emits are published; malformed, oversized, damaged or unproved documents fall through to the caller's real producer without changing compiler selection.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed check may supply an output-free verdict. A parked job must describe an emit. Malformed documents fall through to another candidate or the real producer before policy or delivery.
    * @evidence contracts/common.md#meaningful-documentation Native prose states what names and what proves a build, producer-root coordinates, callback error policy and recoverable cache IO.
-   * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses aliases, path.relative checks containment and native mkdir/write/rename preserve byte payloads and host path semantics.
-   * @evidence contracts/performance.md#efficient-algorithms The replay's owner governs input work; a hit parses the record and the bundle's index, copies the bundle once and hashes its bodies once, with no text encoding of output bytes. Runtime hits place one bundle plus distinct directories instead of all output files; publication walks private fresh output and writes it once.
+   * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links. Relocation uses native separators and requires a normalized absolute path before resolving an alternate spelling. Distinct keys cannot relocate to one output.
+   * @evidence contracts/performance.md#efficient-algorithms Only a record that passes admission and replay needs a delivery index. A hit checks membership while relocating each provenance key once. A compiler can separately seed a rebuild from a refused record. Parked adoption and seeding verify the job checksum and sort one stamp per file during the move check. Fresh deferred delivery takes that stamp before exposing files. Publication verifies the population on both sides of its reads.
    * @evidence contracts/performance.md#reuse-equivalent-work A format-and-identity digest names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second replay could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local output buffers and the written document are bounded by the 128 MiB admission ceiling; partial restores are unlinked and staging removal is attempted in finally. Collector failures can retain files under the existing cache policy.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Compiler emit seeds retain parsed candidates up to the per-document limit across lookup. Their count depends on the store. A retry, a refused receipt, adoption, seeding or build completion clears them. Publication checks each record and bundle against its byte ceiling. Partial restores roll back and staging removal is attempted in finally. Collector failures can retain files.
    */
   export function run(props: RunRequest): TtscBuildResult {
     return serve(props, false);
   }
 
-  /** {@link run}, for a run that already waited for another producer. */
+  /** A retry after observing a producer or its publication never waits again. */
   function serve(props: RunRequest, waited: boolean): TtscBuildResult {
     const storable = (result: TtscBuildResult | undefined): boolean =>
       result !== undefined && (props.storable?.(result) ?? result.status === 0);
@@ -215,13 +220,23 @@ export namespace RuntimeBuildCache {
     // The documents this request has read, by file, under the native identity
     // each had. The seed search after a refused lookup uses the same document
     // and reads it again only when another publisher replaced the file.
-    const documents = new Map<string, { identity: string; value: unknown }>();
+    // Only a compiler emit can ask for a refused document again (#3330).
+    const documents =
+      props.incremental === true
+        ? new Map<string, { identity: string; value: unknown }>()
+        : undefined;
     let documentReads = 0;
     const readDocument = <T>(
       file: string,
       stat: fs.Stats,
       parse: (text: string) => T,
     ): T => {
+      // Parking has no size limit. A job above the seed reader's limit can
+      // still be adopted, but no later seed can borrow its parsed copy (#3330).
+      if (documents === undefined || stat.size > maxBytes) {
+        documentReads++;
+        return parse(fs.readFileSync(file, "utf8"));
+      }
       const identity = [
         stat.dev,
         stat.ino,
@@ -305,7 +320,7 @@ export namespace RuntimeBuildCache {
      * reached the compiler, and the outputs then belong to another request.
      */
     const current = (): boolean => props.identity() === request;
-    /** Whether a stored or parked document is a build of this request. */
+    /** Validate the required result fields before asking producer policy. */
     const answers = (document: {
       identity?: unknown;
       emitDir?: unknown;
@@ -314,7 +329,19 @@ export namespace RuntimeBuildCache {
       document.identity === request &&
       typeof document.emitDir === "string" &&
       path.isAbsolute(document.emitDir) &&
+      validResult(document.result, false) &&
       storable(document.result);
+    /** A damaged park can supply neither a completed emit nor a seed (#3327). */
+    const readJob = (file: string, stat: fs.Stats) => {
+      const job = readDocument(file, stat, (text) =>
+        unsealJob(JSON.parse(text)),
+      );
+      return job !== undefined &&
+        job.identity === request &&
+        storable(job.result)
+        ? job
+        : undefined;
+    };
     /** Why a stored result may not be restored now, or undefined. */
     const unrestorable = (
       result: TtscBuildResult,
@@ -371,7 +398,8 @@ export namespace RuntimeBuildCache {
     // request is named, so they cannot name the request's document. Each build
     // is stored and parked under the identity and the values of exactly the
     // variables it read, and every variable set a build of this identity read
-    // is registered beside its documents, one immutable file per set. A request
+    // is registered beside its documents, one immutable file per set. Check
+    // state can be the only document a build leaves (#3362). A request
     // tries each registered set with its current values, so every value of a
     // read variable keeps its own build, a newly read variable leaves the
     // builds of other sets reachable, and concurrent runs cannot unregister one
@@ -388,24 +416,32 @@ export namespace RuntimeBuildCache {
     /** The variables `result`'s plugins recorded reading, name-ordered. */
     const readNames = (result: TtscBuildResult): string[] =>
       Object.keys(result.environmentInputs ?? {}).sort();
+    // Only a build that read the exact set can repair its address (#3328).
+    // Remember mismatches so registration never rereads valid files.
+    let damagedSets: Set<string> | undefined;
     /** Register `names` as a variable set some build of this identity read. */
     const register = (names: readonly string[]): void => {
       if (names.length === 0 || props.canChange?.(sets) === false) return;
-      const file = path.join(sets, digest(JSON.stringify(names)) + ".json");
-      // One set is always the same bytes, so an existing file is final.
-      if (fs.existsSync(file)) return;
+      const text = JSON.stringify(names);
+      const file = path.join(sets, digest(text) + ".json");
+      if (!damagedSets?.has(file) && fs.existsSync(file)) return;
       // Collection removes an emptied set directory, so a write that lost it
       // between creating it and renaming into it tries once more.
       for (let attempt = 0; attempt < 2; ++attempt) {
         const temporary = path.join(sets, `${crypto.randomUUID()}.tmp`);
         try {
-          fs.mkdirSync(sets, { recursive: true });
-          fs.writeFileSync(temporary, JSON.stringify(names), { flag: "wx" });
+          if (prepareDirectory(sets, props.canChange) !== "ready") return;
+          const prior = fs.lstatSync(file, { throwIfNoEntry: false });
+          if (prior !== undefined && !prior.isFile()) return;
+          fs.writeFileSync(temporary, text, { flag: "wx" });
+          if (props.canChange?.(sets) === false) return;
+          // Concurrent publishers of this address write the same bytes.
           fs.renameSync(temporary, file);
+          damagedSets?.delete(file);
           return;
         } catch {
           try {
-            fs.unlinkSync(temporary);
+            if (props.canChange?.(sets) !== false) fs.unlinkSync(temporary);
           } catch {
             /* Never written, or collection owns it. */
           }
@@ -423,19 +459,23 @@ export namespace RuntimeBuildCache {
         if (!name.endsWith(".json")) continue;
         const set = path.join(sets, name);
         try {
-          if (props.canChange !== undefined && !fs.lstatSync(set).isFile())
+          const stat = fs.lstatSync(set);
+          if (!stat.isFile()) continue;
+          const bytes = fs.readFileSync(set);
+          if (name !== digest(bytes) + ".json") {
+            (damagedSets ??= new Set()).add(set);
             continue;
-          const names: unknown = JSON.parse(fs.readFileSync(set, "utf8"));
+          }
+          const names: unknown = JSON.parse(bytes.toString("utf8"));
           if (
             Array.isArray(names) &&
             names.length !== 0 &&
-            names.every((entry) => typeof entry === "string")
+            names.every(
+              (entry, i) =>
+                typeof entry === "string" && (i === 0 || names[i - 1] < entry),
+            )
           )
-            registered.push({
-              names: [...new Set(names as string[])].sort(),
-              set,
-              used: fs.statSync(set).mtimeMs,
-            });
+            registered.push({ names, set, used: stat.mtimeMs });
         } catch {
           /* Collected or torn: its builds are tried under another set or not. */
         }
@@ -489,7 +529,7 @@ export namespace RuntimeBuildCache {
     }): TtscBuildResult | "missing" | undefined => {
       const { key } = candidate;
       const { file, bodies } = documentOf(key);
-      const restored: string[] = [];
+      let delivery: RuntimeOutputDelivery | undefined;
       let operation = "lookup";
       try {
         if (props.canChange?.(directory) === false) return "missing";
@@ -498,19 +538,17 @@ export namespace RuntimeBuildCache {
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes)
           throw new Error("unusable runtime cache document");
         const { record, entry } = readDocument(file, stat, parseRecord);
-        if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
-          throw new Error("aliased runtime cache outputs");
-        const document = RuntimeEmitBundle.inspect(bodies);
-        // A bundle published for another record, or left by an interrupted
-        // publication, never supplies this record's outputs.
-        if (document.annex !== record.hash)
-          throw new Error("runtime cache outputs belong to another record");
         if (!answers(entry)) throw new Error("unproved runtime cache document");
         operation = "input-proof";
         const refused = unrestorable(entry.result, entry.emitDir);
         if (refused !== undefined) throw new Error(refused);
+        // A stale input takes precedence over a damaged bundle. Record it for
+        // the next replay before spending work on any output names (#3329).
         operation = "document-validation";
-        const names = new Set(document.names);
+        const document = RuntimeEmitBundle.inspect(bodies);
+        if (document.annex !== record.hash)
+          throw new Error("runtime cache outputs belong to another record");
+        const names = document.index.rows;
         if (entry.result.checkFailed === true) {
           if (names.size !== 0)
             throw new Error("unexpected outputs for failed check");
@@ -521,9 +559,13 @@ export namespace RuntimeBuildCache {
           return entry.result;
         }
         if (names.size === 0) throw new Error("empty runtime cache document");
-        for (const output of Object.keys(entry.result.emittedSources ?? {}))
-          if (!names.has(path.relative(entry.emitDir, output)))
-            throw new Error("missing runtime cache provenance output");
+        // Reject bad coordinates before installing the run's artifact (#3258).
+        const relocated = relocate(
+          entry.result,
+          entry.emitDir,
+          props.emitDir,
+          names,
+        );
         operation = "output-restoration";
         if (
           props.canChange !== undefined &&
@@ -544,36 +586,23 @@ export namespace RuntimeBuildCache {
           document.bundleable &&
           RuntimeEmitBundle.restore(bodies, props.emitDir, document);
         if (!bundled)
-          RuntimeEmitBundle.extract(
+          delivery = RuntimeEmitBundle.extract(
             bodies,
             props.emitDir,
-            restored,
-            record.hash,
+            [],
+            document,
           );
         // The document's bytes are immutable and checksummed, and the proof
         // above held at one instant. Restoring reads no input, so a second
         // proof could only move that instant: the run would be as old as its
         // sources either way, at twice the proof's cost (samchon/ttsc#1852).
         // Publication still brackets the build.
-        report(
-          "reused",
-          undefined,
-          key,
-          document.names.length,
-          bundled ? 1 : document.names.length,
-        );
-        return {
-          ...relocate(entry.result, entry.emitDir, props.emitDir),
-          ...(bundled ? { bundledOutputs: true as const } : {}),
-        };
+        report("reused", undefined, key, names.size, bundled ? 1 : names.size);
+        if (bundled) relocated.bundledOutputs = true;
+        return relocated;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        for (const output of restored)
-          try {
-            fs.unlinkSync(output);
-          } catch {
-            /* Rejected cache output cannot prevent the ordinary producer. */
-          }
+        delivery?.rollback();
         if (operation === "lookup" && code === "ENOENT") return "missing";
         report(
           "miss",
@@ -586,6 +615,22 @@ export namespace RuntimeBuildCache {
         return undefined;
       }
     };
+    /** Only a proven compiler marker may relax the directory guard. */
+    const outputGuard = (
+      emitDir: string,
+      result: TtscBuildResult,
+      markers?: RuntimeProjectMarker.Proofs,
+    ) =>
+      markers === undefined || props.canChange === undefined
+        ? props.canChange
+        : (current: string) =>
+            readDependencyCache.canUseEmit(
+              emitDir,
+              current,
+              result.emittedSources ?? {},
+              props.canChange,
+              markers,
+            );
     /**
      * Publish `result`, built with its outputs under `emitDir` and now found
      * under `outputs`, one bounded step per iteration. The generator returns
@@ -607,6 +652,8 @@ export namespace RuntimeBuildCache {
         /** Read the outputs on the thread pool; the caller awaits the yield. */
         parallel?: boolean;
         markerProofs?: RuntimeProjectMarker.Proofs;
+        /** Evidence from before the first handoff to a deferred caller. */
+        outputStamp?: string;
       } = {},
     ): Generator<void | Promise<unknown>, boolean | "oversized"> {
       outputReads = 0;
@@ -634,36 +681,44 @@ export namespace RuntimeBuildCache {
         return false;
       }
       yield;
-      const names: string[] = [];
+      const names: { file: string; name: string; size: number }[] = [];
+      const allowed = outputGuard(emitDir, result, options.markerProofs);
+      const stamps: string[] | undefined =
+        options.outputStamp === undefined ? undefined : [];
       let outputBytes = 0;
       const pending = result.checkFailed ? [] : [outputs];
       while (pending.length !== 0) {
         const current = pending.pop()!;
-        if (
-          props.canChange?.(current) === false &&
-          (options.markerProofs === undefined ||
-            !readDependencyCache.canUseEmit(
-              emitDir,
-              current,
-              result.emittedSources ?? {},
-              props.canChange,
-              options.markerProofs,
-            ))
-        )
+        if (allowed?.(current) === false)
           throw new Error("unsafe runtime publication outputs");
         for (const child of fs.readdirSync(current, { withFileTypes: true })) {
           const target = path.join(current, child.name);
           if (child.isSymbolicLink()) throw new Error("aliased runtime output");
           if (child.isDirectory()) pending.push(target);
           else if (child.isFile()) {
-            names.push(target);
-            outputBytes += fs.lstatSync(target).size;
+            const name = path.relative(outputs, target);
+            const size =
+              stamps === undefined
+                ? fs.lstatSync(target).size
+                : stampOutput(stamps, name, target);
+            names.push({ file: target, name, size });
+            outputBytes += size;
           } else throw new Error("nonordinary runtime output");
         }
       }
+      if (stamps !== undefined && outputStamp(stamps) !== options.outputStamp)
+        throw new Error("changed parked runtime outputs");
       if (names.length === 0 && !result.checkFailed) {
         report("not-recorded", "no-emitted-outputs", key);
         return false;
+      }
+      // Publishing directly from a park must check the producer's listing
+      // before dropping it from the stored record (#3295).
+      let publicationResult = result;
+      if (outputs !== props.emitDir) {
+        const index = new Set<string>();
+        for (const { name } of names) index.add(name);
+        publicationResult = relocate(result, emitDir, emitDir, index);
       }
       // The compiler's emitted-file listing repeats outputs the provenance and
       // the bundle already name, and nothing that restores a build reads it,
@@ -673,7 +728,7 @@ export namespace RuntimeBuildCache {
         checkedFiles: _checked,
         lintedFiles: _linted,
         ...recorded
-      } = result;
+      } = publicationResult;
       const payload = JSON.stringify({
         identity: request,
         emitDir,
@@ -694,11 +749,7 @@ export namespace RuntimeBuildCache {
       }
       if (
         Buffer.byteLength(text) > maxBytes ||
-        names.reduce(
-          (sum, name) =>
-            sum + Buffer.byteLength(path.relative(outputs, name)) + 128,
-          outputBytes,
-        ) > maxBytes
+        !RuntimeEmitBundle.fits(names, outputBytes, hash, maxBytes)
       ) {
         report("not-recorded", "document-byte-limit", key);
         return "oversized";
@@ -719,10 +770,8 @@ export namespace RuntimeBuildCache {
               while (next < end && failure === undefined) {
                 const index = next++;
                 try {
-                  files[index] = [
-                    path.relative(outputs, names[index]!),
-                    await fs.promises.readFile(names[index]!),
-                  ];
+                  const { name, file } = names[index]!;
+                  files[index] = [name, await fs.promises.readFile(file)];
                   outputReads++;
                 } catch (error) {
                   failure ??= error;
@@ -734,19 +783,22 @@ export namespace RuntimeBuildCache {
         }
       else
         for (let index = 0; index < names.length; ++index) {
-          files[index] = [
-            path.relative(outputs, names[index]!),
-            fs.readFileSync(names[index]!),
-          ];
+          const { name, file } = names[index]!;
+          files[index] = [name, fs.readFileSync(file)];
           outputReads++;
           if ((index + 1) % 256 === 0) yield;
         }
       // A body that changed since the walk is not published under its size.
-      if (
-        files.reduce((sum, [, bytes]) => sum + bytes.length, 0) !== outputBytes
-      )
+      if (files.some(([, bytes], i) => bytes.length !== names[i]!.size))
         throw new Error("runtime output changed during publication");
       yield;
+      // The consumer can replace a script between batches without changing
+      // its length. Close the observation after the last yield (#3414).
+      if (
+        options.outputStamp !== undefined &&
+        captureOutputs(outputs, allowed) !== options.outputStamp
+      )
+        throw new Error("runtime outputs changed during publication");
       if (props.canChange !== undefined)
         for (const [name, bytes] of files) {
           if (!systemTempOutsideProject.isProjectMarker(path.basename(name)))
@@ -775,14 +827,18 @@ export namespace RuntimeBuildCache {
       // record, so a record is never visible before the bundle it names; a
       // reader that meets a newer bundle under an older record sees the
       // checksum differ and builds.
-      register(reads);
       const staging = crypto.randomUUID();
       let temporary: string | undefined = path.join(
         directory,
         `${key}.${staging}.bundle.tmp`,
       );
       try {
-        RuntimeEmitBundle.archive(temporary, files, hash);
+        if (!RuntimeEmitBundle.archive(temporary, files, hash, maxBytes)) {
+          temporary = undefined;
+          report("not-recorded", "document-byte-limit", key);
+          return "oversized";
+        }
+        register(reads);
         fs.renameSync(temporary, targetBodies);
         temporary = path.join(directory, `${key}.${staging}.tmp`);
         fs.writeFileSync(temporary, text, { flag: "wx" });
@@ -845,11 +901,27 @@ export namespace RuntimeBuildCache {
         receipt?: string;
         /** The carried directory's native identity when it was taken. */
         identity?: string;
+        /** Preserve the original output evidence across repeated adoption. */
+        outputStamp: string;
       },
       prior?: NonNullable<ParkRequest["replacement"]>["prior"],
       markerProofs?: RuntimeProjectMarker.Proofs,
       admission?: RuntimeBuildAdmission.Held,
     ): boolean => {
+      // A caller can write a private output before the first step or park.
+      // Preserve the original stamps through both paths (#3414).
+      let initialStamp = carried?.outputStamp;
+      if (initialStamp === undefined)
+        try {
+          initialStamp = captureOutputs(
+            props.emitDir,
+            outputGuard(props.emitDir, result, markerProofs),
+          );
+        } catch {
+          // Still deliver a settled publication to the caller.
+          admission?.release();
+          report("not-recorded", "cache-publication-io-or-output-failure", key);
+        }
       // A record step that finished before the program ended is kept: the
       // parked build then carries its observations, and the request that
       // adopts it replays them instead of hashing its inputs again.
@@ -863,8 +935,9 @@ export namespace RuntimeBuildCache {
         proven: carried !== undefined,
         parallel: markerProofs === undefined,
         markerProofs,
+        outputStamp: initialStamp,
       });
-      let settled = false;
+      let settled = initialStamp === undefined;
       // Refused for its size only: finished stepping, but still parked when
       // the program ends (samchon/ttsc#2153).
       let parkable = false;
@@ -873,7 +946,41 @@ export namespace RuntimeBuildCache {
       const publishing =
         props.parkIn !== undefined && props.defer !== undefined;
       let withdraw: (() => void) | undefined;
+      // Close the suspended recorder or replay so its input session can end.
+      // No later step can run after this transfer or cancellation (#3393).
+      function stop(): void {
+        settled = true;
+        try {
+          steps.return(false);
+        } catch {
+          // Cleanup failure cannot change the build or strand admission.
+        }
+      }
+      // Internal parking holds admission through the move or receipt write.
+      // Returning a plan directly transfers the move to another owner.
+      function takeRequest(): ParkRequest | undefined {
+        if (settled) return undefined;
+        if (markerProofs !== undefined) {
+          // A raw park cannot own a project marker. Finish the archive while
+          // the emit is still available, losing only an oversized archive.
+          settled = true;
+          finish(result, steps);
+          return undefined;
+        }
+        stop();
+        if (!belongs()) return undefined;
+        try {
+          return plan(true);
+        } catch {
+          report("not-recorded", "cache-publication-io-or-output-failure", key);
+          return undefined;
+        }
+      }
       const pending: Publication = {
+        abandon: () => {
+          if (!settled) stop();
+          admission?.release();
+        },
         step: () => {
           if (settled || parkable) return true;
           try {
@@ -925,27 +1032,20 @@ export namespace RuntimeBuildCache {
           }
         },
         request: () => {
-          if (settled) return undefined;
-          settled = true;
-          if (markerProofs !== undefined) {
-            // Complete the archive while the emit is still available. Raw
-            // parking and cleanup keep their ordinary-directory guards, which
-            // refuse a run holding a project marker, so an oversized archive
-            // is lost.
-            finish(result, steps);
-            return undefined;
+          try {
+            return takeRequest();
+          } finally {
+            admission?.release();
           }
-          return belongs() ? plan(true) : undefined;
         },
         park() {
           if (publishing) {
             // The saved request already leaves the build to the run owner.
-            settled = true;
-            admission?.release();
+            pending.abandon();
             return;
           }
           try {
-            const request = this.request();
+            const request = takeRequest();
             if (
               request !== undefined &&
               !park(request, props.runDir, directory, props.canChange)
@@ -993,7 +1093,6 @@ export namespace RuntimeBuildCache {
         const reads = readNames(result);
         const key = keyOf(reads);
         register(reads);
-        if (parking) report("parked", undefined, key);
         const parked = parkDestination(key);
         const sameVariant = prior?.filter(
           (candidate) =>
@@ -1001,34 +1100,47 @@ export namespace RuntimeBuildCache {
         );
         const outputIdentity =
           sameVariant === undefined ? undefined : parkedIdentity(props.emitDir);
-        return carried !== undefined
-          ? {
-              outputs: props.emitDir,
-              parked,
-              carried: carried.directory,
-              job: carried.job,
-            }
-          : {
-              outputs: props.emitDir,
-              parked,
-              replacement:
-                outputIdentity === undefined || sameVariant === undefined
-                  ? undefined
-                  : { outputIdentity, prior: sameVariant },
-              job: {
-                format: PARKED_FORMAT,
-                identity: request,
-                emitDir: props.emitDir,
-                result,
-                recorded,
-                state,
-              },
-            };
+        const requestPlan =
+          carried !== undefined
+            ? {
+                outputs: props.emitDir,
+                parked,
+                carried: carried.directory,
+                job: carried.job,
+              }
+            : {
+                outputs: props.emitDir,
+                parked,
+                replacement:
+                  outputIdentity === undefined || sameVariant === undefined
+                    ? undefined
+                    : { outputIdentity, prior: sameVariant },
+                job: sealJob({
+                  format: PARKED_FORMAT,
+                  identity: request,
+                  emitDir: props.emitDir,
+                  outputStamp: initialStamp,
+                  result,
+                  recorded,
+                  state,
+                }),
+              };
+        if (parking) report("parked", undefined, key);
+        return requestPlan;
       }
-      if (props.parkIn === undefined) {
-        props.defer!(pending);
+      // The recipient owns the lock only once it accepts the publication.
+      // Adoption and a fresh build can both reach this transfer (#3239).
+      const transfer = (): boolean => {
+        try {
+          props.defer!(pending);
+        } catch (error) {
+          pending.abandon();
+          throw error;
+        }
         return true;
-      }
+      };
+      if (settled) return props.defer !== undefined && transfer();
+      if (props.parkIn === undefined) return transfer();
       if (publishing && markerProofs === undefined) {
         // A prebuild worker stores its builds after building them. Until a
         // build is stored, the request saved for it, or the receipt its
@@ -1065,8 +1177,7 @@ export namespace RuntimeBuildCache {
             /* Parked again, the build is adopted and stored by a later run. */
           }
         };
-        props.defer!(pending);
-        return true;
+        return transfer();
       }
       try {
         // The launcher parks this build only when its program ends. A run
@@ -1078,6 +1189,7 @@ export namespace RuntimeBuildCache {
               ? steps
               : publication(result, props.emitDir, props.emitDir, record, {
                   proven: carried !== undefined,
+                  outputStamp: initialStamp,
                 }),
           );
           // An oversized build without a project marker is saved for
@@ -1086,7 +1198,7 @@ export namespace RuntimeBuildCache {
             return stored === true;
         }
         try {
-          const request = pending.request();
+          const request = takeRequest();
           if (request === undefined) return false;
           if (
             saveParkRequest(props.parkIn, request, props.canChange) !==
@@ -1147,6 +1259,7 @@ export namespace RuntimeBuildCache {
     // Each candidate key holds the builds of other values apart, so a request
     // only meets the parked builds of its own values.
     let hasPublishedFallback = false;
+    let inspectedParks: Set<string> | undefined;
     const tryParked = (fallbackOnly: boolean): TtscBuildResult | undefined => {
       if (props.recordParked === undefined) return undefined;
       let adopted: TtscBuildResult | undefined;
@@ -1156,6 +1269,8 @@ export namespace RuntimeBuildCache {
         if (adopted !== undefined || receiptRefused) break;
         let published = false;
         for (const parked of parkedBuilds(key)) {
+          if (!waited && !fallbackOnly)
+            (inspectedParks ??= new Set()).add(parked);
           if (adopted !== undefined || published) {
             if (props.canChange === undefined) discard(parked);
             continue;
@@ -1177,15 +1292,15 @@ export namespace RuntimeBuildCache {
           const job = (() => {
             try {
               const jobFile = path.join(parked, "job.json");
+              if (!fs.lstatSync(parked).isDirectory()) return undefined;
               const stat = fs.lstatSync(jobFile);
-              if (props.canChange !== undefined && !stat.isFile())
-                return undefined;
-              return readDocument(jobFile, stat, JSON.parse);
+              if (!stat.isFile()) return undefined;
+              return readJob(jobFile, stat);
             } catch {
               return undefined;
             }
           })();
-          if (job?.format !== PARKED_FORMAT || !answers(job)) {
+          if (job === undefined) {
             // Torn, or left by a format or request this one cannot prove. A
             // directory still being parked has no job yet; its parker reports
             // the failure, and only its own build is lost.
@@ -1194,18 +1309,24 @@ export namespace RuntimeBuildCache {
           }
           try {
             const outputs = path.join(parked, "outputs");
-            if (!canMoveTree(parked, props.canChange)) continue;
+            if (!fs.lstatSync(outputs).isDirectory()) continue;
             if (props.defer === undefined && props.parkIn === undefined) {
+              if (!canMoveTree(parked, props.canChange)) continue;
               // An oversized build stays parked for the runs that adopt it.
               published =
                 finish(
                   job.result,
-                  publication(job.result, job.emitDir, outputs, (result) =>
-                    lift(
-                      job.recorded === true
-                        ? result
-                        : props.recordParked!(result, job.state),
-                    ),
+                  publication(
+                    job.result,
+                    job.emitDir,
+                    outputs,
+                    (result) =>
+                      lift(
+                        job.recorded === true
+                          ? result
+                          : props.recordParked!(result, job.state),
+                      ),
+                    { outputStamp: job.outputStamp },
                   ),
                 ) === true;
               // Managed readers retain the parked output because the two
@@ -1218,6 +1339,9 @@ export namespace RuntimeBuildCache {
               }
               continue;
             }
+            // A managed store must permit the tree before any replay. A
+            // private store can defer its listing until the inputs hold.
+            if (!canMoveTree(parked, props.canChange)) continue;
             const result: TtscBuildResult =
               job.recorded === true
                 ? job.result
@@ -1243,13 +1367,17 @@ export namespace RuntimeBuildCache {
             const moved = `${props.emitDir}.parked-${crypto.randomUUID()}`;
             const carry = {
               directory: moved,
+              outputStamp: job.outputStamp,
               job:
                 job.recorded === true
                   ? undefined
-                  : { ...job, result, recorded: true, state: undefined },
+                  : sealJob({
+                      ...job,
+                      result,
+                      recorded: true,
+                      state: undefined,
+                    }),
             };
-            const relocated = relocate(result, job.emitDir, props.emitDir);
-            if (!fs.lstatSync(outputs).isDirectory()) continue;
             let launcherAdoption: ParkRequest["launcherAdoption"];
             let receipt: string | undefined;
             if (launcherAdopts) {
@@ -1294,13 +1422,18 @@ export namespace RuntimeBuildCache {
               props.canChange?.(moved) === false ||
               props.canChange?.(props.emitDir) === false ||
               (props.canChange !== undefined &&
-                (fs.lstatSync(moved, { throwIfNoEntry: false }) !== undefined ||
-                  !canMoveTree(parked, props.canChange))) ||
+                fs.lstatSync(moved, { throwIfNoEntry: false }) !== undefined) ||
               (launcherAdoption !== undefined &&
                 (parkedIdentity(parked) !== launcherAdoption.carriedIdentity ||
                   parkedIdentity(outputs) !== launcherAdoption.outputIdentity))
             )
               continue;
+            const relocated = relocate(
+              result,
+              job.emitDir,
+              props.emitDir,
+              parkedFiles(parked, job.outputStamp, props.canChange),
+            );
             fs.rmdirSync(props.emitDir);
             fs.renameSync(parked, moved);
             fs.renameSync(path.join(moved, "outputs"), props.emitDir);
@@ -1320,10 +1453,13 @@ export namespace RuntimeBuildCache {
           }
         }
       }
-      if (receiptRefused) return props.build();
+      if (receiptRefused) {
+        documents?.clear();
+        return props.build();
+      }
       if (adopted !== undefined) {
         // The deferred publication must not retain documents it never reads.
-        documents.clear();
+        documents?.clear();
         // The adopted build left the store; a run that misses it meanwhile
         // waits until it is stored or parked again rather than compiling.
         if (props.parkIn === undefined || props.defer !== undefined)
@@ -1357,6 +1493,32 @@ export namespace RuntimeBuildCache {
       if (fallback !== undefined) return fallback;
     }
     if (missing) report("miss", "document-missing", key);
+    // A producer can finish between the last missing lookup and acquisition.
+    // Only a new candidate warrants another pass through the proofs (#3427).
+    const appeared = (): boolean => {
+      if (props.canChange?.(directory) === false) return false;
+      for (const candidate of candidates) {
+        if (fs.existsSync(documentOf(candidate.key).file)) return true;
+        if (
+          props.recordParked !== undefined &&
+          parkedBuilds(candidate.key).some((park) => !inspectedParks?.has(park))
+        )
+          return true;
+      }
+      // A producer that read a new variable set published under a key the
+      // initial lookup could not name. Only compare registration names here.
+      if (props.canChange?.(sets) === false) return false;
+      try {
+        const names = fs.readdirSync(sets);
+        if (names.length === 0) return false;
+        const known = new Set(candidates.map((candidate) => candidate.set));
+        return names.some(
+          (name) => name.endsWith(".json") && !known.has(path.join(sets, name)),
+        );
+      } catch {
+        return false;
+      }
+    };
     // One run produces a request at a time. A run that missed while another
     // produced it looks again once that build is stored or parked. A run that
     // waited and still misses has nothing to wait for: the build was not
@@ -1367,11 +1529,19 @@ export namespace RuntimeBuildCache {
       ? RuntimeBuildAdmission.tryEnter(lockDir, props.canChange)
       : RuntimeBuildAdmission.enter(lockDir, props.canChange);
     if (admission === "retry") {
+      documents?.clear();
       report("waited", undefined, key);
       return serve(props, true);
     }
     let handed = false;
     try {
+      if (!waited && admission !== undefined && missing && appeared()) {
+        // Follow the same single retry as a waiter. A parked build may need
+        // to acquire the request for its own deferred publication.
+        admission.release();
+        documents?.clear();
+        return serve(props, true);
+      }
       const previousParked =
         props.canChange === undefined ||
         (props.defer === undefined && props.parkIn === undefined)
@@ -1394,6 +1564,7 @@ export namespace RuntimeBuildCache {
         for (const candidate of candidates) {
           for (const parked of parkedBuilds(candidate.key)) {
             try {
+              if (!fs.lstatSync(parked).isDirectory()) continue;
               const jobFile = path.join(parked, "job.json");
               const stat = fs.lstatSync(jobFile);
               if (
@@ -1402,20 +1573,16 @@ export namespace RuntimeBuildCache {
                 stat.size > maxBytes
               )
                 continue;
-              const job = readDocument(jobFile, stat, JSON.parse);
-              if (
-                job?.format !== PARKED_FORMAT ||
-                !answers(job) ||
-                job.result.checkFailed === true ||
-                job.result.emittedSources === undefined
-              )
+              const job = readJob(jobFile, stat);
+              if (job === undefined || job.result.emittedSources === undefined)
                 continue;
               const outputsDir = path.join(parked, "outputs");
-              if (!canMoveTree(parked, props.canChange)) continue;
+              if (!fs.lstatSync(outputsDir).isDirectory()) continue;
               const relocated = relocate(
                 job.result,
                 job.emitDir,
                 props.emitDir,
+                parkedFiles(parked, job.outputStamp, props.canChange),
               );
               const seeded = RuntimeIncrementalState.seedEmitDir({
                 targetEmitDir: props.emitDir,
@@ -1464,77 +1631,90 @@ export namespace RuntimeBuildCache {
         }
         return undefined;
       };
-      const useIncremental = props.incremental === true;
-      const candidateKeys = candidates.map((entry) => entry.key);
+      const useIncremental =
+        props.incremental === "check" || props.incremental === true;
       let checkSession: RuntimeIncrementalState.CheckSession | undefined;
       let seededEmit: RuntimeIncrementalState.EmitSeed | undefined;
-      let result: TtscBuildResult | undefined;
+      let result: TtscBuildResult;
+      let keep: boolean;
       try {
-        result = props.build(
-          useIncremental
-            ? {
-                // Opened by the first check host that accepts it: a build
-                // without one creates no directory and copies no state.
-                checkDir: () =>
-                  (checkSession ??= RuntimeIncrementalState.prepareCheckSession(
-                    {
-                      directory,
-                      key,
-                      candidateKeys,
-                      identity,
-                      projectRoot:
-                        props.projectRoot ?? path.dirname(props.emitDir),
-                      additionalProjectRoots: props.additionalProjectRoots,
-                      runDir: props.runDir,
-                      canChange: props.canChange,
-                    },
-                  ))?.dir,
-                incrementalEmit: true,
-                seedEmit: () => {
-                  seededEmit = findIncrementalEmitSeed();
-                  // Nothing reads an earlier document after this, and a
-                  // deferred publication outlives the build.
-                  documents.clear();
-                  return seededEmit;
-                },
-                seedCheckOnly: () =>
-                  RuntimeIncrementalState.seedCheckOnlyBuildInfo({
-                    directory,
-                    key,
-                    candidateKeys,
-                    identity,
-                    targetDir: props.emitDir,
-                    canChange: props.canChange,
-                  }),
-              }
-            : undefined,
-        );
+        let incremental: Parameters<RunRequest["build"]>[0];
+        if (useIncremental) {
+          const candidateKeys = candidates.map((entry) => entry.key);
+          incremental = {
+            // Opened only by a check host that accepts the state.
+            checkDir: () =>
+              (checkSession ??= RuntimeIncrementalState.prepareCheckSession({
+                directory,
+                key,
+                candidateKeys,
+                identity,
+                projectRoot: props.projectRoot ?? path.dirname(props.emitDir),
+                additionalProjectRoots: props.additionalProjectRoots,
+                runDir: props.runDir,
+                canChange: props.canChange,
+              }))?.dir,
+          };
+          if (documents !== undefined) {
+            incremental.incrementalEmit = true;
+            incremental.seedEmit = () => {
+              seededEmit = findIncrementalEmitSeed();
+              documents.clear();
+              return seededEmit;
+            };
+            incremental.seedCheckOnly = () =>
+              RuntimeIncrementalState.seedCheckOnlyBuildInfo({
+                directory,
+                key,
+                candidateKeys,
+                identity,
+                targetDir: props.emitDir,
+                canChange: props.canChange,
+              });
+          }
+        }
+        result = props.build(incremental);
+        keep = storable(result);
+        if (checkSession !== undefined || (useIncremental && !keep)) {
+          // Only the completed producer knows which environment it read.
+          // A thrown build has no variant and cannot replace a candidate.
+          const names = readNames(result);
+          const inputs = result.environmentInputs;
+          const target = environmentKey(
+            identity,
+            names.map((name) => [name, inputs?.[name] ?? null]),
+          );
+          const saved = checkSession?.persist(target);
+          const standalone =
+            !keep &&
+            RuntimeIncrementalState.persistCheckBuildInfo({
+              directory,
+              key: target,
+              identity,
+              sourceBuildInfoFile: path.join(
+                props.emitDir,
+                RuntimeIncrementalState.BUILD_INFO_FILENAME,
+              ),
+              sourceDir: props.emitDir,
+              canChange: props.canChange,
+            });
+          if (saved || standalone)
+            try {
+              register(names);
+            } catch {
+              /* A refused registration cannot change the producer's answer. */
+            }
+        }
       } finally {
-        documents.clear();
-        const publishKey =
-          result === undefined ? key : keyOf(readNames(result));
-        checkSession?.persist(publishKey);
+        documents?.clear();
         checkSession?.cleanup();
       }
-      if (!storable(result)) {
-        if (useIncremental) {
-          RuntimeIncrementalState.persistCheckBuildInfo({
-            directory,
-            key: keyOf(readNames(result)),
-            identity,
-            sourceBuildInfoFile: path.join(
-              props.emitDir,
-              RuntimeIncrementalState.BUILD_INFO_FILENAME,
-            ),
-            sourceDir: props.emitDir,
-            canChange: props.canChange,
-          });
-          if (seededEmit !== undefined)
-            RuntimeIncrementalState.clearSeededFiles(
-              props.emitDir,
-              seededEmit.seededFiles,
-            );
-        }
+      if (!keep) {
+        if (seededEmit !== undefined)
+          RuntimeIncrementalState.clearSeededFiles(
+            props.emitDir,
+            seededEmit.seededFiles,
+          );
         report("not-recorded", "producer-failed", key);
         return result;
       }
@@ -1572,7 +1752,6 @@ export namespace RuntimeBuildCache {
       // What parking needs is taken now, before a step consumes it.
       const parkedState = props.parked?.();
       // The publication releases the lock once the build is findable.
-      handed = true;
       defer(
         result,
         record,
@@ -1583,6 +1762,7 @@ export namespace RuntimeBuildCache {
         markerProofs,
         admission,
       );
+      handed = true;
       return result;
     } finally {
       if (!handed) admission?.release();
@@ -1594,15 +1774,30 @@ export namespace RuntimeBuildCache {
    * (`run`'s `defer`).
    *
    * @evidence contracts/common.md#principled-implementation Steps run the same proof, read and write as an inline publication; parking keeps the unrecorded result, its outputs and the proof state for a later request instead of dropping the work.
-   * @evidence contracts/common.md#clear-and-simple-design Two operations: advance one bounded step, or set the rest aside.
+   * @evidence contracts/common.md#clear-and-simple-design The caller advances, parks or abandons the publication according to whether the program runs, ended or failed to start.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A step never publishes before the build's proof holds, and parking never claims a record.
    * @evidence contracts/common.md#meaningful-documentation Members state when to call them and what they do with the outputs.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The interface performs no native operation.
    * @evidenceExclude contracts/performance.md#efficient-algorithms The interface runs no algorithm; run states the steps.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The interface grants no reuse.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the publication until it finishes or parks, and must do one or the other before its output directory goes.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Before removing outputs the caller must await outstanding reads and finish, park or abandon each publication.
    */
   export interface Publication {
+    /**
+     * Release admission without moving outputs after a failed preparation or
+     * launch. Await any read returned by step first. Repeated calls are safe.
+     *
+     * @evidence contracts/common.md#principled-implementation The release retires only the held generation and prevents later steps or parking.
+     * @evidence contracts/common.md#clear-and-simple-design The caller needs no access to the lock or its generation.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts Abandonment neither certifies nor publishes the outputs.
+     * @evidence contracts/common.md#meaningful-documentation States the join requirement and idempotence.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The admission owner handles native locks.
+     * @evidence contracts/performance.md#efficient-algorithms Closing the suspended generator runs its session cleanup once. Lock retirement belongs to the admission owner.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work An abandoned build supplies no new answer.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources The admission leaves the process ledger. The caller still owns the run directory.
+     */
+    abandon(): void;
+
     /**
      * Run one bounded step: true once the publication finished, with or without
      * a record; false to be called again; or a promise of reads on the thread
@@ -1625,7 +1820,7 @@ export namespace RuntimeBuildCache {
      * before the output directory is removed; a finished publication ignores
      * it.
      *
-     * @evidence contracts/common.md#principled-implementation Parking is request followed by park, so the two paths move outputs the same way.
+     * @evidence contracts/common.md#principled-implementation Parking takes the same plan as request and holds any remaining admission through the move.
      * @evidence contracts/common.md#clear-and-simple-design One call for a caller that owns the outputs itself.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed move reports the refusal; the outputs then go with their run.
      * @evidence contracts/common.md#meaningful-documentation The prose states when to call it.
@@ -1639,8 +1834,9 @@ export namespace RuntimeBuildCache {
     /**
      * What {@link park} would do, for a process that cannot move the outputs
      * itself because others of its run may still read them; the run's owner
-     * performs it with {@link park} once none does. Undefined once the
-     * publication finished; either call ends it.
+     * performs it with {@link park} once none does. Taking the plan ends the
+     * publication and releases admission, so another producer may start before
+     * the owner moves it. Undefined once the publication finished.
      *
      * @evidence contracts/common.md#principled-implementation The request carries exactly what park writes and moves, so performing it later in another process parks the same build.
      * @evidence contracts/common.md#clear-and-simple-design One serializable value separates deciding to park from moving the outputs.
@@ -1649,7 +1845,7 @@ export namespace RuntimeBuildCache {
      * @evidenceExclude contracts/portability.md#os-neutral-implementation The signature performs no native operation.
      * @evidenceExclude contracts/performance.md#efficient-algorithms The signature runs no algorithm.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature grants no reuse.
-     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The request is a value the caller writes or performs.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources Taking the plan ends any unfinished proof session and releases the admission even on refusal. The caller owns the returned value.
      */
     request(): ParkRequest | undefined;
   }
@@ -1875,12 +2071,12 @@ export namespace RuntimeBuildCache {
    * @param canChange Current project and path ownership for a system cache.
    * @param recorded Whether the request came from a process's saved plan.
    * @returns Whether the build was parked.
-   * @evidence contracts/common.md#principled-implementation Fresh parking writes the job before moving the outputs. Earlier system candidates may retire only once that exact replacement occupies the target and both jobs prove the same environment variant. Replay can confirm an already-committed move. Adoption recovery returns the carried directory whole.
+   * @evidence contracts/common.md#principled-implementation Fresh parking writes the job before moving the outputs. Earlier system candidates may retire only after the replacement's output stamps match and both jobs prove the same environment variant. Replay checks an already committed move the same way. Adoption recovery returns the carried directory whole.
    * @evidence contracts/common.md#clear-and-simple-design One function serves the launcher's own publication and requests left by its program's processes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed move reports false. Managed rollback only attempts removal of a still-qualified directory created by this call. A refused or failed rollback can leave the partial directory for collection.
    * @evidence contracts/common.md#meaningful-documentation The prose states the order and the failure effect.
    * @evidence contracts/portability.md#os-neutral-implementation Native mkdir, write and rename within the cache root's volume.
-   * @evidence contracts/performance.md#efficient-algorithms The publication uses a job write and bounded moves. Guarded pruning visits only the captured candidates and scans their current owned trees before mutation.
+   * @evidence contracts/performance.md#efficient-algorithms The publication uses a job write and bounded moves. Guarded pruning visits only captured candidates. The first surviving candidate requires one stamp per replacement file and one sort for the whole retirement.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Parking is an effect.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The parked directory lives in the store until a request adopts or discards it, or collection removes it.
    */
@@ -2051,11 +2247,14 @@ export namespace RuntimeBuildCache {
     canChange: (directory: string) => boolean,
     replacement: ParkRequest,
   ): void {
-    if (!Array.isArray(prior)) return;
+    if (!Array.isArray(prior) || prior.length === 0) return;
     const pending = path.dirname(replacement.parked);
-    const key = parkedJobKey(replacement.job);
+    const job = unsealJob(replacement.job);
+    if (job === undefined) return;
+    const key = parkedJobKey(job);
     if (key === undefined || path.basename(pending) !== key + ".pending")
       return;
+    let verified = false;
     for (const candidate of prior)
       try {
         if (
@@ -2067,15 +2266,28 @@ export namespace RuntimeBuildCache {
           !canMoveTree(candidate.directory, canChange) ||
           parkedCandidateIdentity(candidate.directory) !== candidate.identity ||
           parkedJobKey(
-            JSON.parse(
-              fs.readFileSync(
-                path.join(candidate.directory, "job.json"),
-                "utf8",
+            unsealJob(
+              JSON.parse(
+                fs.readFileSync(
+                  path.join(candidate.directory, "job.json"),
+                  "utf8",
+                ),
               ),
             ),
           ) !== key
         )
           continue;
+        // A request can outlive the output it described. A rename proves
+        // the directory arrived but says nothing about its files (#3413).
+        if (!verified) {
+          try {
+            const outputs = path.join(replacement.parked, "outputs");
+            if (captureOutputs(outputs, canChange) !== job.outputStamp) return;
+          } catch {
+            return;
+          }
+          verified = true;
+        }
         if (
           !RuntimeTrash.retire(candidate.directory, store, canChange) &&
           canMoveTree(candidate.directory, canChange) &&
@@ -2087,23 +2299,71 @@ export namespace RuntimeBuildCache {
       }
   }
 
+  /**
+   * Decode the outcome and its diagnostics before calling a producer or
+   * delivering its answer. A failed check returns before emit and publishes
+   * inline. Only a stored record can carry that verdict (#3359).
+   */
+  function validResult(
+    value: unknown,
+    parked: boolean,
+  ): value is TtscBuildResult {
+    if (typeof value !== "object" || value === null) return false;
+    const result = value as Partial<TtscBuildResult>;
+    return (
+      Number.isInteger(result.status) &&
+      typeof result.stdout === "string" &&
+      typeof result.stderr === "string" &&
+      (result.compilerObservations === undefined ||
+        (typeof result.compilerObservations === "object" &&
+          result.compilerObservations !== null &&
+          !Array.isArray(result.compilerObservations))) &&
+      (result.processCompletedNormally === undefined ||
+        typeof result.processCompletedNormally === "boolean") &&
+      (result.checkFailed === undefined ||
+        (!parked &&
+          result.checkFailed === true &&
+          result.status !== 0 &&
+          result.bundledOutputs === undefined &&
+          result.emittedFiles === undefined &&
+          (result.emittedSources === undefined ||
+            (typeof result.emittedSources === "object" &&
+              result.emittedSources !== null &&
+              !Array.isArray(result.emittedSources) &&
+              Object.keys(result.emittedSources).length === 0)))) &&
+      Array.isArray(result.diagnostics) &&
+      result.diagnostics.every(
+        (item) =>
+          typeof item === "object" &&
+          item !== null &&
+          (item.file === null || typeof item.file === "string") &&
+          (item.category === "error" ||
+            item.category === "warning" ||
+            item.category === "message" ||
+            item.category === "suggestion") &&
+          (typeof item.code === "string" || Number.isInteger(item.code)) &&
+          typeof item.messageText === "string" &&
+          (item.start === undefined ||
+            (Number.isInteger(item.start) && item.start >= 0)) &&
+          (item.length === undefined ||
+            (Number.isInteger(item.length) && item.length >= 0)) &&
+          (item.line === undefined ||
+            (Number.isInteger(item.line) && item.line > 0)) &&
+          (item.character === undefined ||
+            (Number.isInteger(item.character) && item.character > 0)),
+      )
+    );
+  }
+
   /** Recover the exact variant from a producer job's recorded inputs. */
-  function parkedJobKey(value: unknown): string | undefined {
-    if (typeof value !== "object" || value === null) return undefined;
-    const job = value as Partial<{
-      format: string;
-      identity: string;
-      result: TtscBuildResult;
-    }>;
+  function parkedJobKey(job: ReturnType<typeof unsealJob>): string | undefined {
     // Only a storable result is parked, and the key names whether the request
     // was emit-only, so a result that completed normally keeps its key.
     if (
-      job.format !== PARKED_FORMAT ||
-      (job.result?.status !== 0 &&
-        job.result?.processCompletedNormally !== true)
+      job === undefined ||
+      (job.result.status !== 0 && job.result.processCompletedNormally !== true)
     )
       return undefined;
-    if (typeof job.identity !== "string") return undefined;
     const inputs = job.result.environmentInputs;
     if (
       inputs !== undefined &&
@@ -2134,13 +2394,102 @@ export namespace RuntimeBuildCache {
       : digest(identity + "\0" + JSON.stringify(entries));
   }
 
+  /** Cover the result, its unfinished proof and its output evidence (#3392). */
+  function sealJob(payload: object): object {
+    return { ...payload, checksum: digest(JSON.stringify(payload)) };
+  }
+
+  /** Decode the same producer proof for delivery, seeding and retirement. */
+  function unsealJob(value: unknown) {
+    if (typeof value !== "object" || value === null) return undefined;
+    const { checksum, ...job } = value as Record<string, unknown>;
+    if (
+      job.format !== PARKED_FORMAT ||
+      typeof job.identity !== "string" ||
+      typeof job.emitDir !== "string" ||
+      !path.isAbsolute(job.emitDir) ||
+      typeof job.outputStamp !== "string" ||
+      typeof job.recorded !== "boolean" ||
+      !validResult(job.result, true) ||
+      checksum !== digest(JSON.stringify(job))
+    )
+      return undefined;
+    return {
+      format: job.format,
+      identity: job.identity,
+      emitDir: job.emitDir,
+      outputStamp: job.outputStamp,
+      recorded: job.recorded,
+      result: job.result,
+      state: job.state,
+    };
+  }
+
+  /**
+   * A directory move preserves the identities of its files. Trust the private
+   * store to report writes through these stamps. This cannot detect damage that
+   * preserves all metadata. Reading the bodies would defeat parking for short
+   * runs and oversized emits (#1859, #2153, #3392).
+   */
+  function stampOutput(stamps: string[], name: string, file: string): number {
+    const stat = fs.lstatSync(file, { bigint: true });
+    if (!stat.isFile()) throw new Error("nonordinary parked runtime output");
+    stamps.push(
+      [name, stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
+        "\0",
+      ),
+    );
+    return Number(stat.size);
+  }
+
+  /** A directory enumeration and an archive walk can visit names in any order. */
+  function outputStamp(stamps: string[]): string {
+    return digest(JSON.stringify(stamps.sort()));
+  }
+
+  /** Capture the producer's regular files without opening their bodies. */
+  function captureOutputs(
+    outputs: string,
+    canChange?: (directory: string) => boolean,
+  ): string {
+    if (!fs.lstatSync(outputs).isDirectory())
+      throw new Error("unsafe runtime output root");
+    const stamps: string[] = [];
+    const safe = canMoveTree(outputs, canChange, (file) => {
+      stampOutput(stamps, file.slice(outputs.length + 1), file);
+    });
+    if (!safe) throw new Error("unsafe runtime outputs");
+    return outputStamp(stamps);
+  }
+
+  /** Index regular descendants and check the original population (#3295, #3392). */
+  function parkedFiles(
+    parked: string,
+    expected: string,
+    canChange?: (directory: string) => boolean,
+  ): ReadonlySet<string> {
+    const prefix = path.join(parked, "outputs") + path.sep;
+    const files = new Set<string>();
+    const stamps: string[] = [];
+    const safe = canMoveTree(parked, canChange, (file) => {
+      if (!file.startsWith(prefix)) return;
+      const name = file.slice(prefix.length);
+      files.add(name);
+      stampOutput(stamps, name, file);
+    });
+    if (!safe || outputStamp(stamps) !== expected)
+      throw new Error("unsafe or changed parked runtime outputs");
+    return files;
+  }
+
   /** Check a complete move tree without following linked directories. */
   function canMoveTree(
     directory: string,
     canChange?: (directory: string) => boolean,
+    visitFile?: (file: string) => void,
   ): boolean {
-    if (canChange === undefined) return true;
-    if (!canChange(directory)) return false;
+    if (canChange === undefined && visitFile === undefined) return true;
+    if (canChange?.(directory) === false) return false;
     try {
       const children =
         process.platform === "win32"
@@ -2148,13 +2497,19 @@ export namespace RuntimeBuildCache {
           : readPosixDirectoryEntries(directory);
       return children.every((child) => {
         const name = child.name.toString();
-        return (
-          (!Buffer.isBuffer(child.name) ||
-            Buffer.from(name).equals(child.name)) &&
-          !child.isSymbolicLink() &&
-          (!child.isDirectory() ||
-            canMoveTree(path.join(directory, name), canChange))
-        );
+        if (
+          (Buffer.isBuffer(child.name) &&
+            !Buffer.from(name).equals(child.name)) ||
+          child.isSymbolicLink()
+        )
+          return false;
+        if (child.isDirectory())
+          return canMoveTree(path.join(directory, name), canChange, visitFile);
+        if (visitFile !== undefined) {
+          if (!child.isFile()) return false;
+          visitFile(path.join(directory, name));
+        }
+        return true;
       });
     } catch {
       return false;
@@ -2204,14 +2559,14 @@ export namespace RuntimeBuildCache {
         return false;
       const jobFile = path.join(request.carried, "job.json");
       if (!fs.lstatSync(jobFile).isFile()) return false;
-      const previous = JSON.parse(fs.readFileSync(jobFile, "utf8"));
+      const previous = unsealJob(JSON.parse(fs.readFileSync(jobFile, "utf8")));
+      const replacement = unsealJob(request.job);
       if (
-        previous?.format !== PARKED_FORMAT ||
+        previous === undefined ||
         (request.job !== undefined &&
-          (typeof request.job !== "object" ||
-            request.job === null ||
-            !("emitDir" in request.job) ||
-            request.job.emitDir !== previous.emitDir))
+          (replacement === undefined ||
+            replacement.emitDir !== previous.emitDir ||
+            replacement.outputStamp !== previous.outputStamp))
       )
         return false;
       const carriedOutput = path.join(request.carried, "outputs");
@@ -2229,8 +2584,8 @@ export namespace RuntimeBuildCache {
           path.basename(path.dirname(request.parked)) !==
             launcherAdoption.key + ".pending" ||
           parkedJobKey(previous) !== launcherAdoption.key ||
-          (request.job !== undefined &&
-            parkedJobKey(request.job) !== launcherAdoption.key) ||
+          (replacement !== undefined &&
+            parkedJobKey(replacement) !== launcherAdoption.key) ||
           parkedIdentity(request.carried) !==
             launcherAdoption.carriedIdentity ||
           parkedIdentity(outputsInCarry ? carriedOutput : request.outputs) !==
@@ -2272,7 +2627,7 @@ export namespace RuntimeBuildCache {
     );
   }
 
-  const PARKED_FORMAT = "ttsx-runtime-parked-v1";
+  const PARKED_FORMAT = "ttsx-runtime-parked-v2";
 
   /** An adopted launcher build kept as fallback after record publication. */
   const PUBLISHED_FALLBACK = "publication-completed";
@@ -2304,6 +2659,7 @@ export namespace RuntimeBuildCache {
     return (
       name.length !== 0 &&
       !name.includes("\0") &&
+      !name.endsWith(path.sep) &&
       !path.isAbsolute(name) &&
       path.parse(name).root === "" &&
       path.normalize(name) === name &&
@@ -2313,45 +2669,64 @@ export namespace RuntimeBuildCache {
     );
   }
 
-  /** Move producer-owned output coordinates to the current private run. */
+  /** Validate and move a producer's output names before delivery. */
   function relocate(
     result: TtscBuildResult,
     previous: string,
     current: string,
+    outputs?: Pick<ReadonlySet<string>, "has">,
   ): TtscBuildResult {
     const { bundledOutputs: _previousBundle, ...producer } = result;
-    const prefix = previous + path.sep;
-    const move = (output: string): string => {
-      // A recorded output spelled below the recorded root is relocated by its
-      // spelling; path.relative resolves and folds both paths for each of
-      // thousands of outputs, and the result is the same suffix.
-      const relative = output.startsWith(prefix)
-        ? output.slice(prefix.length)
-        : path.relative(previous, output);
-      if (!safeRelative(relative))
+    const native = (file: string): string =>
+      path.sep === "/" ? file : file.replaceAll("/", path.sep);
+    const root = native(previous);
+    if (!isAbsoluteLocalProjectInputPath(root) || path.normalize(root) !== root)
+      throw new Error("invalid runtime provenance root");
+    const prefix = root + path.sep;
+    const move = (output: string, index: typeof outputs): string => {
+      const file = native(output);
+      let relative: string;
+      if (file.startsWith(prefix)) relative = file.slice(prefix.length);
+      else {
+        // An alternate drive spelling can name the same root. Reject dots
+        // before path.relative folds them away (#3258).
+        if (
+          !isAbsoluteLocalProjectInputPath(file) ||
+          file.endsWith(path.sep) ||
+          path.normalize(file) !== file
+        )
+          throw new Error("invalid runtime provenance path");
+        relative = path.relative(root, file);
+      }
+      if (index !== undefined) {
+        if (!index.has(relative))
+          throw new Error("missing runtime cache provenance output");
+      } else if (!safeRelative(relative)) {
         throw new Error("runtime provenance escapes its output root");
+      }
       return path.join(current, relative);
+    };
+    const rebase = <T>(
+      entries: Readonly<Record<string, T>> | undefined,
+      index?: typeof outputs,
+    ): Record<string, T> | undefined => {
+      if (entries === undefined) return undefined;
+      const moved: Record<string, T> = {};
+      for (const output of Object.keys(entries)) {
+        const target = move(output, index);
+        if (Object.hasOwn(moved, target))
+          throw new Error("duplicate runtime provenance output");
+        moved[target] = entries[output]!;
+      }
+      return moved;
     };
     return {
       ...producer,
-      emittedFiles: result.emittedFiles?.map(move),
-      emittedSources:
-        result.emittedSources === undefined
-          ? undefined
-          : Object.fromEntries(
-              Object.entries(result.emittedSources).map(([output, sources]) => [
-                move(output),
-                sources,
-              ]),
-            ),
-      emittedSourceProofFailures:
-        result.emittedSourceProofFailures === undefined
-          ? undefined
-          : Object.fromEntries(
-              Object.entries(result.emittedSourceProofFailures).map(
-                ([output, reason]) => [move(output), reason],
-              ),
-            ),
+      emittedFiles: result.emittedFiles?.map((file) => move(file, outputs)),
+      emittedSources: rebase(result.emittedSources, outputs),
+      // A refusal can name a file the emitter never wrote. Its path must
+      // still stay inside the run and remain distinct from other refusals.
+      emittedSourceProofFailures: rebase(result.emittedSourceProofFailures),
       stdout: result.stdout.split(previous).join(current),
       stderr: result.stderr.split(previous).join(current),
     };

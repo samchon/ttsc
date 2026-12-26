@@ -5,12 +5,14 @@ import type {
   projectMembershipMatches,
 } from "@ttsc/unplugin/api";
 import {
+  compilerEnvironment,
   resolveCompilerEnvironment,
   watchInputEvidenceMatchesBaseline,
 } from "@ttsc/unplugin/api";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import path from "node:path";
+import { windowsEnvironmentNames } from "ttsc/internal/compiler-input";
 
 /** Config field carrying the wrapped worker transformer path to the adapter. */
 export const ORIGINAL_WORKER_TRANSFORMER_KEY =
@@ -66,6 +68,8 @@ export interface TransformEvidence {
 
   /** Recorded environment-variable value digests keyed by native names. */
   environment: Readonly<Record<string, string>>;
+  /** Required for output from a plugin with undeclared reads. */
+  wholeEnvironment?: string;
 }
 
 /**
@@ -83,6 +87,10 @@ export interface TransformEvidence {
 export interface TransformEvidenceRound {
   /** Digest of each environment value read in this round, by native name. */
   environment: Map<string, string>;
+  /** Computed once if any result in this round requires an entire snapshot. */
+  wholeEnvironment?: string;
+  /** Selected spellings for this round's first Windows variable read. */
+  windowsNames?: ReadonlyMap<string, string>;
 
   /**
    * Whether a project still selects the root files a result was compiled with.
@@ -150,9 +158,16 @@ function currentEnvironmentDigest(
   if (digest === undefined) {
     // Only this channel changes under an explicit invocation permission.
     // Resolve it lazily without copying unrelated process variables (#2185).
-    const inherited = Object.hasOwn(round.variables, name)
-      ? round.variables[name]
-      : undefined;
+    const key =
+      process.platform === "win32"
+        ? (round.windowsNames ??= windowsEnvironmentNames(round.variables)).get(
+            name,
+          )
+        : name;
+    const inherited =
+      key !== undefined && Object.hasOwn(round.variables, key)
+        ? round.variables[key]
+        : undefined;
     const value =
       name === "TTSC_TSGO_ARGS" && runExternalCode !== undefined
         ? resolveCompilerEnvironment(runExternalCode, {
@@ -232,6 +247,7 @@ export function buildTransformEvidence(
   inputs: readonly TtscWatchInput[] | undefined,
   environmentInputs: Readonly<Record<string, string | null>> | undefined,
   volatile = false,
+  wholeEnvironment?: string,
 ): TransformEvidence {
   return {
     version: 1,
@@ -243,6 +259,7 @@ export function buildTransformEvidence(
         : { evidence: storedEvidence(input.evidence) }),
     })),
     environment: environmentDigests(environmentInputs),
+    ...(wholeEnvironment === undefined ? {} : { wholeEnvironment }),
   };
 }
 
@@ -266,6 +283,11 @@ export function validateTransformEvidence(
 ): boolean {
   try {
     return (
+      (evidence.wholeEnvironment === undefined ||
+        evidence.wholeEnvironment ===
+          (round.wholeEnvironment ??= compilerEnvironment.whole(
+            resolveCompilerEnvironment(runExternalCode, round.variables),
+          ))) &&
       Object.entries(evidence.environment).every(
         ([name, digest]) =>
           nativeEnvironmentName(name) === name &&

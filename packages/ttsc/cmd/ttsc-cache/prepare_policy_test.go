@@ -103,9 +103,9 @@ func TestPreparePolicies(t *testing.T) {
     staging  int64
     exceeded bool
   }{
-    {"at both limits", 8<<30 - 100, 5<<30 - 110, false},
-    {"admitted bytes", 8<<30 - 99, 0, true},
-    {"bytes in preparation", 0, 5<<30 - 109, true},
+    {"at both limits", 8<<30 - 165, 5<<30 - 165, false},
+    {"admitted bytes", 8<<30 - 164, 0, true},
+    {"bytes in preparation", 0, 5<<30 - 164, true},
   } {
     if exceedsRetainedBytes(artifactAccounting{BaseBytes: row.base, StagingBytes: row.staging}, pack) != row.exceeded {
       t.Errorf("%s: exceeded=%v", row.name, !row.exceeded)

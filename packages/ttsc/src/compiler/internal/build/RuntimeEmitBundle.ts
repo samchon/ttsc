@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
+
 /**
  * Run-owned completed emit bytes with an in-memory range index. Admitting an
  * artifact validates every byte through bounded buffers, and every read
@@ -29,24 +31,82 @@ export class RuntimeEmitBundle {
 
   /** The root's spelling followed by a separator, for {@link locate}. */
   private readonly prefix: string;
-  private readonly ranges: ReadonlyMap<string, [number, number, string]>;
 
   /** Descriptor serving reads, opened by the first one and kept for the rest. */
   private descriptor: number | undefined;
 
-  /** Artifacts holding an open descriptor, for {@link release}. */
-  private static readonly reading = new Set<RuntimeEmitBundle>();
+  /** Every open reader of a physical emit, including earlier index objects. */
+  private static readonly reading = new Map<string, Set<RuntimeEmitBundle>>();
 
   /** Retain only the validated index and immutable artifact boundaries. */
   private constructor(
     root: string,
-    outputs: OutputRange[],
+    private readonly ranges: OutputIndex,
     private readonly dataOffset: number,
   ) {
     this.root = root;
     this.prefix = this.root + path.sep;
-    this.ranges = new Map(
-      outputs.map(([name, offset, size, hash]) => [name, [offset, size, hash]]),
+  }
+
+  /**
+   * Can the walked outputs fit before their bytes are read (#3032)? A name is
+   * escaped once for its row and again for the metadata. Each UTF-16 unit costs
+   * at most seven bytes after both escapes. The fixed parts leave room for two
+   * nine-digit coordinates and a digest per row, plus the envelope. Only a
+   * close decision needs the exact spelling of the rows.
+   *
+   * @param outputs Native names and lengths in archive order.
+   * @param bodyBytes Total length of the walked files.
+   * @param annex Owner text that the archive will carry.
+   * @param limit Maximum archive size in bytes.
+   * @evidence contracts/common.md#principled-implementation The budget covers prefix, encoded metadata and bodies. The shorter flag is the minimum until source maps are read. The writer checks the final length.
+   * @evidence contracts/common.md#clear-and-simple-design The writer and the size check use one envelope. Digest text has fixed width.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A conservative upper bound can accept a fit. Only encoded lengths can refuse one.
+   * @evidence contracts/common.md#meaningful-documentation The comment explains the escapes and when the exact check runs.
+   * @evidence contracts/portability.md#os-neutral-implementation JSON encoding accounts for native separators and Unicode in file names.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over lengths normally suffices. Near the limit, count each encoded row once without reading output files.
+   * @evidence contracts/performance.md#reuse-equivalent-work The publication walk already supplied names, lengths and body total.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The exact check retains at most one encoded row alongside the fixed envelope.
+   */
+  public static fits(
+    outputs: readonly { name: string; size: number }[],
+    bodyBytes: number,
+    annex: string,
+    limit: number,
+  ): boolean {
+    const available = Math.min(limit, this.maxBytes) - bodyBytes;
+    let upper = 512 + 7 * annex.length;
+    for (const { name } of outputs) upper += 128 + 7 * name.length;
+    if (upper <= available) return true;
+
+    let used = 12 + this.metadata([], annex, true).length;
+    const digest = "0".repeat(64);
+    let offset = 0;
+    for (const [index, { name, size }] of outputs.entries()) {
+      const row = JSON.stringify([name, offset, size, digest]);
+      // The empty payload already includes brackets and string quotes.
+      used += Buffer.byteLength(JSON.stringify(row)) - 2 + (index ? 1 : 0);
+      if (used > available) return false;
+      offset += size;
+    }
+    return used <= available;
+  }
+
+  private static metadata(
+    rows: OutputRange[],
+    annex: string,
+    selfMapped: boolean,
+  ): Buffer {
+    // Delivery depends on map ownership as well as the file ranges. One
+    // checksum must cover both before either can guide a restore (#3047).
+    const payload = JSON.stringify({ rows, selfMapped });
+    return Buffer.from(
+      JSON.stringify({
+        payload,
+        hash: this.digest(payload),
+        annex,
+        annexHash: this.digest(annex),
+      }),
     );
   }
 
@@ -68,6 +128,8 @@ export class RuntimeEmitBundle {
    *   exact bytes.
    * @param annex Owner text stored beside the index under its own checksum,
    *   such as the checksum of the record these outputs belong to.
+   * @param limit Maximum total bytes. Return false before creating a file if
+   *   the actual index exceeds it. The JSON flag false costs one more byte.
    * @evidence contracts/common.md#principled-implementation The document is the artifact itself: a checksummed range index, a checksummed annex and contiguous raw bodies whose hashes the index carries, so restoring it changes no byte.
    * @evidence contracts/common.md#clear-and-simple-design One layout serves persistent and run-owned storage; the cache owner keeps keying, admission, publication and the removal of its own temporary file.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing path is never replaced, and every reader refuses a document that is incomplete or names an output outside its root.
@@ -75,30 +137,23 @@ export class RuntimeEmitBundle {
    * @evidence contracts/portability.md#os-neutral-implementation One exclusive create and sequential writes use Node file semantics only.
    * @evidence contracts/performance.md#efficient-algorithms One hash pass over B body bytes and one sequential write; the index and annex are serialized once.
    * @evidence contracts/performance.md#reuse-equivalent-work A published document supplies every later run's artifact by copy, without re-encoding.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; the caller bounds total bytes before calling.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The encoded length is checked before opening the file. The descriptor closes in finally.
    */
   public static archive(
     file: string,
     outputs: readonly [string, Buffer][],
     annex: string,
-  ): void {
+    limit = this.maxBytes,
+  ): boolean {
     let end = 0;
-    const payload = JSON.stringify(
-      outputs.map(([name, bytes]): OutputRange => {
-        const offset = end;
-        end += bytes.length;
-        return [name, offset, bytes.length, this.digest(bytes)];
-      }),
-    );
-    const metadata = Buffer.from(
-      JSON.stringify({
-        payload,
-        hash: this.digest(payload),
-        annex,
-        annexHash: this.digest(annex),
-        bundleable: this.ownsItsMaps(outputs),
-      }),
-    );
+    const rows = outputs.map(([name, bytes]): OutputRange => {
+      const offset = end;
+      end += bytes.length;
+      return [name, offset, bytes.length, this.digest(bytes)];
+    });
+    const metadata = this.metadata(rows, annex, this.ownsItsMaps(outputs));
+    if (12 + metadata.length + end > Math.min(limit, this.maxBytes))
+      return false;
     const prefix = Buffer.alloc(12);
     this.magic.copy(prefix);
     prefix.writeUInt32LE(metadata.length, 8);
@@ -107,6 +162,7 @@ export class RuntimeEmitBundle {
       this.writeAll(fd, prefix);
       this.writeAll(fd, metadata);
       for (const [, bytes] of outputs) this.writeAll(fd, bytes);
+      return true;
     } finally {
       fs.closeSync(fd);
     }
@@ -114,7 +170,8 @@ export class RuntimeEmitBundle {
 
   /**
    * Read a persistent document's index and annex without reading its bodies.
-   * Throws for anything that is not a complete, self-consistent document.
+   * The returned index is shared with the run. Treat its entries as immutable.
+   * A caller asking only for names gets a detached list in payload order.
    *
    * @param file Absolute path of a document written by {@link archive}.
    * @evidence contracts/common.md#principled-implementation Regular-file kind, size, magic, both metadata checksums, contained coordinates and ranges covering the whole body are established before any field is returned; body hashes are checked by whichever reader takes the bytes.
@@ -124,7 +181,7 @@ export class RuntimeEmitBundle {
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links and the shared coordinate grammar refuses escapes.
    * @evidence contracts/performance.md#efficient-algorithms Reads the fixed prefix and the metadata section only, independent of body size.
    * @evidence contracts/performance.md#reuse-equivalent-work One inspection serves the lookup's validation and the chosen restore's eligibility.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; the returned strings belong to the caller.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes in finally. The inspection keeps the original header bytes through delivery. A running bundle retains only the parsed ranges.
    */
   public static inspect(file: string): InspectedDocument {
     const stat = fs.lstatSync(file, { bigint: true });
@@ -137,17 +194,18 @@ export class RuntimeEmitBundle {
       throw new Error("invalid runtime output bundle file");
     const fd = fs.openSync(file, "r");
     try {
-      const { annex, bundleable, rows, start } = this.readIndex(
+      const { annex, bundleable, rows, start, hash, header } = this.readIndex(
         fd,
         Number(stat.size),
       );
-      // Read from the descriptor, which a concurrent publication cannot move.
-      const { dev, ino, size } = fs.fstatSync(fd, { bigint: true });
+      const { dev, ino, size, mtimeNs } = this.checkedFile(fd, stat);
       return {
         annex,
         bundleable,
-        names: rows.map(([name]) => name),
-        index: { dev, ino, rows, size, start },
+        get names() {
+          return [...rows.keys()];
+        },
+        index: { dev, ino, rows, size, mtimeNs, start, hash, header },
       };
     } finally {
       fs.closeSync(fd);
@@ -162,9 +220,9 @@ export class RuntimeEmitBundle {
    * directory is created, since module coordinates resolve through it.
    *
    * Every body of the artifact is then verified, and a damaged one, or a
-   * document published for another record meanwhile, throws. The index needs no
-   * second reading while the artifact is the inspected file itself
-   * (samchon/ttsc#2837).
+   * document published for another record meanwhile, throws. Comparing the
+   * encoded header preserves the parsed index across cache age updates and
+   * catches an in-place rewrite even with an unchanged timestamp (#3104).
    *
    * Only a name starting with a dot can fold to the artifact's own, whose first
    * character has no other case or normalization form, and only a name with a
@@ -179,17 +237,17 @@ export class RuntimeEmitBundle {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing artifact is never replaced, and refusal removes the link or copy.
    * @evidence contracts/common.md#meaningful-documentation The prose states the link, the refusal, the caller's fallback and which names are asked.
    * @evidence contracts/portability.md#os-neutral-implementation Exclusive native link or copy and lstat identity carry the host's alias rules; no case policy is assumed.
-   * @evidence contracts/performance.md#efficient-algorithms One native link, or a copy of B bytes where links are refused, one directory creation per distinct output parent and one hash of each body; no body is decoded.
+   * @evidence contracts/performance.md#efficient-algorithms One link or copy, one directory creation per distinct parent, a byte comparison of the linked header and one hash of each body. Header comparison shares the body verification buffer.
    * @evidence contracts/performance.md#reuse-equivalent-work The run owns its name for the bytes, so collection of the document cannot remove an executing emit. The inspected index serves the same native file, and the opened artifact stays known to this process.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The verifying descriptor closes before the return; a refused or failed placement is unlinked.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Verification closes its descriptor. A refused placement withdraws the artifact and any empty directories it created.
    */
   public static restore(
     file: string,
     root: string,
     document: InspectedDocument,
   ): boolean {
-    const { names } = document;
     const artifact = path.join(root, this.filename);
+    const delivery = new RuntimeOutputDelivery(root);
     try {
       // A published document is immutable: it is replaced by renaming a new
       // file over its name, never rewritten. A link therefore gives the run
@@ -202,11 +260,15 @@ export class RuntimeEmitBundle {
     let placed = false;
     try {
       const own = fs.lstatSync(artifact, { bigint: true });
-      for (const name of new Set(
-        names
-          .map((name) => name.split(path.sep)[0]!)
-          .filter((name) => name.startsWith(".") || name.includes("~")),
-      )) {
+      const parents = new Set<string>();
+      const aliases = new Set<string>();
+      for (const output of document.index.rows.keys()) {
+        const separator = output.indexOf(path.sep);
+        const first = separator < 0 ? output : output.slice(0, separator);
+        if (first.startsWith(".") || first.includes("~")) aliases.add(first);
+        if (separator >= 0) parents.add(path.dirname(output));
+      }
+      for (const name of aliases) {
         try {
           const stat = fs.lstatSync(path.join(root, name), { bigint: true });
           if (stat.dev === own.dev && stat.ino === own.ino) return false;
@@ -214,76 +276,80 @@ export class RuntimeEmitBundle {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
       }
-      for (const directory of new Set(
-        names.map((name) => path.dirname(path.join(root, name))),
-      ))
-        fs.mkdirSync(directory, { recursive: true });
+      for (const directory of parents)
+        delivery.prepare(path.join(root, directory));
       if (this.opened(root, true, false, document) === undefined)
         throw new Error("restored runtime bundle is missing");
       placed = true;
       return true;
     } finally {
-      if (!placed) fs.unlinkSync(artifact);
+      if (!placed) {
+        delivery.rollback();
+        fs.unlinkSync(artifact);
+      }
     }
   }
 
   /**
    * Restore a persistent document as ordinary files below `root`, verifying
-   * each body against its recorded hash, and append every file written to
-   * `restored` as it is created so a failure can be cleaned up by the caller.
+   * each body against its recorded hash. Withdraw partial delivery on failure.
+   * The caller can roll back a successful delivery if seed preparation fails.
    *
    * @param file A document written by {@link archive}.
    * @param root The run's private output directory.
    * @param restored Receives each created path, in order.
-   * @param expectedAnnex Record digest that must match before any write.
+   * @param expected Record digest or full inspection to match before writing.
    * @param seed Require build information before writing and collect the
    *   original relative names for incremental reuse.
    * @evidence contracts/common.md#principled-implementation Each range is read, hashed and compared with the index before it is written exclusively, so a damaged body never becomes an output.
    * @evidence contracts/common.md#clear-and-simple-design The physical representation reads the same document the bundled one copies.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing file is never replaced and a mismatched body throws.
    * @evidence contracts/common.md#meaningful-documentation The prose states verification, exclusivity and the cleanup ledger.
-   * @evidence contracts/portability.md#os-neutral-implementation Native joins place validated relative coordinates; directory creation is recursive and exclusive file creation refuses aliases.
+   * @evidence contracts/portability.md#os-neutral-implementation Native joins place validated relative coordinates. Parent preparation rejects links and exclusive file creation refuses aliases.
    * @evidence contracts/performance.md#efficient-algorithms One read, hash and write per output; one output's bytes are held at a time.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each run needs its own files.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; created files are the caller's from the moment they are listed.
+   * @evidence contracts/performance.md#reuse-equivalent-work Extraction shares a proven index with inspection while its native file identity holds.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Descriptors close in finally. The delivery retains owned paths through rollback or handoff.
    */
   public static extract(
     file: string,
     root: string,
     restored: string[],
-    expectedAnnex?: string,
+    expected?: string | InspectedDocument,
     seed?: { required: string; relativeNames: string[] },
-  ): void {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > this.maxBytes)
+  ): RuntimeOutputDelivery {
+    const stat = fs.lstatSync(file, { bigint: true });
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      stat.size > BigInt(this.maxBytes)
+    )
       throw new Error("invalid runtime output bundle file");
-    const fd = fs.openSync(file, "r");
+    const delivery = new RuntimeOutputDelivery(root, restored);
+    const start = seed?.relativeNames.length;
     try {
-      const index = this.readIndex(fd, stat.size, expectedAnnex);
-      if (
-        seed !== undefined &&
-        !index.rows.some(([name]) => name === seed.required)
-      )
-        throw new Error("missing required runtime output");
-      for (const [name, offset, size, expected] of index.rows) {
-        const bytes = Buffer.alloc(size);
-        this.readAll(fd, bytes, index.start + offset);
-        if (this.digest(bytes) !== expected)
-          throw new Error("invalid runtime output bundle body");
-        const target = path.join(root, name);
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        const output = fs.openSync(target, "wx");
-        try {
-          // A short write must leave the file in the caller's rollback list.
-          restored.push(target);
-          fs.writeFileSync(output, bytes);
-        } finally {
-          fs.closeSync(output);
+      const fd = fs.openSync(file, "r");
+      try {
+        const index = this.deliveryIndex(fd, stat, expected);
+        if (seed !== undefined && !index.rows.has(seed.required))
+          throw new Error("missing required runtime output");
+        for (const [name, offset, size, digest] of index.rows.values()) {
+          const bytes = Buffer.alloc(size);
+          this.readAll(fd, bytes, index.start + offset);
+          if (this.digest(bytes) !== digest)
+            throw new Error("invalid runtime output bundle body");
+          const target = path.join(root, name);
+          delivery.prepare(path.dirname(target));
+          delivery.write(target, bytes);
+          seed?.relativeNames.push(name);
         }
-        seed?.relativeNames.push(name);
+        return delivery;
+      } finally {
+        fs.closeSync(fd);
       }
-    } finally {
-      fs.closeSync(fd);
+    } catch (error) {
+      delivery.rollback();
+      if (seed && start !== undefined) seed.relativeNames.length = start;
+      throw error;
     }
   }
 
@@ -296,13 +362,43 @@ export class RuntimeEmitBundle {
     const names = new Set(outputs.map(([name]) => name));
     return outputs.every(([name, bytes]) => {
       if (!/\.(?:[cm]?js|jsx)$/i.test(name)) return true;
-      // The directive is the text's last line, so only a tail is decoded. A
-      // longer last line is an inline map, which needs no file lookup.
-      const url = /\/\/[#@] sourceMappingURL=([^\r\n]*)(?![^\r\n])[ \t\r\n]*$/
-        .exec(
-          bytes.subarray(Math.max(0, bytes.length - 8192)).toString("utf8"),
-        )?.[1]
-        ?.trim();
+      // Locate the last nonblank line before decoding. A long URL can be
+      // external, and an inline map can dwarf the script that owns it.
+      let end = bytes.length;
+      while (end > 0) {
+        const byte = bytes[end - 1];
+        if (byte === 32 || byte === 9 || byte === 10 || byte === 13) --end;
+        else if (
+          (byte === 0xa8 || byte === 0xa9) &&
+          bytes[end - 2] === 0x80 &&
+          bytes[end - 3] === 0xe2
+        )
+          end -= 3;
+        else break;
+      }
+      if (end === 0) return true;
+      const tail = bytes.subarray(bytes.lastIndexOf(10, end - 1) + 1, end);
+      let line = tail.subarray(tail.lastIndexOf(13) + 1);
+      // U+2028 and U+2029 also end a line comment. Their UTF-8 encodings
+      // start with E2 and occupy three bytes. Keep large inline maps in bytes.
+      if (line.includes(0xe2)) {
+        const at = Math.max(
+          line.lastIndexOf("\u2028"),
+          line.lastIndexOf("\u2029"),
+        );
+        if (at !== -1) line = line.subarray(at + 3);
+      }
+      const marker = " sourceMappingURL=";
+      let at = line.indexOf(marker);
+      while (at !== -1) {
+        const prefix = line.toString("utf8", Math.max(0, at - 3), at);
+        if (prefix === "//#" || prefix === "//@") break;
+        at = line.indexOf(marker, at + marker.length);
+      }
+      if (at === -1) return true;
+      const start = at + marker.length;
+      if (line.toString("utf8", start, start + 5) === "data:") return true;
+      const url = line.toString("utf8", start).trim();
       return (
         !url ||
         url.startsWith("data:") ||
@@ -313,17 +409,19 @@ export class RuntimeEmitBundle {
 
   /**
    * Read and validate the prefix and metadata of an open artifact of `size`
-   * bytes. The checksums prove the index as {@link archive} wrote it, so what
-   * remains to ask is whether each name stays below its root and whether the
-   * ranges cover the body exactly, which a truncated or extended file fails.
+   * bytes. Even a checksummed index must describe one contiguous sequence of
+   * outputs. Each name has one range, including zero-length outputs. No output
+   * can be the parent directory of another.
    */
   private static readIndex(
     fd: number,
     size: number,
     expectedAnnex?: string,
   ): {
-    rows: OutputRange[];
+    rows: OutputIndex;
     start: number;
+    hash: string;
+    header: Buffer;
     annex: string;
     bundleable: boolean;
   } {
@@ -333,9 +431,10 @@ export class RuntimeEmitBundle {
     const start = 12 + count;
     if (!prefix.subarray(0, 8).equals(this.magic) || start > size)
       throw new Error("invalid runtime output bundle header");
-    const metadata = Buffer.alloc(count);
-    this.readAll(fd, metadata, 12);
-    const document = JSON.parse(metadata.toString("utf8"));
+    const header = Buffer.alloc(start);
+    prefix.copy(header);
+    this.readAll(fd, header.subarray(12), 12);
+    const document = JSON.parse(header.toString("utf8", 12));
     if (
       typeof document.payload !== "string" ||
       document.hash !== this.digest(document.payload) ||
@@ -347,18 +446,99 @@ export class RuntimeEmitBundle {
     // record on the descriptor supplying the actual run bytes.
     if (expectedAnnex !== undefined && document.annex !== expectedAnnex)
       throw new Error("runtime cache outputs belong to another record");
-    const rows: OutputRange[] = JSON.parse(document.payload);
+    const index = JSON.parse(document.payload);
+    const legacy = Array.isArray(index);
+    const rows: unknown = legacy ? index : index?.rows;
     if (
-      !rows.every(([name]) => this.safeRelative(name)) ||
-      rows.reduce((end, [, , length]) => end + length, start) !== size
+      !Array.isArray(rows) ||
+      (!legacy && typeof index.selfMapped !== "boolean")
     )
       throw new Error("invalid runtime output bundle population");
+    // Keep the validated tuples in payload order. The membership check,
+    // extraction and individual file reads all use this index (#3100).
+    const ranges = new Map<string, OutputRange>();
+    const lengths = new Set<number>();
+    let end = 0;
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 4)
+        throw new Error("invalid runtime output bundle population");
+      const [name, offset, length, hash] = row;
+      if (
+        typeof name !== "string" ||
+        !this.safeRelative(name) ||
+        typeof hash !== "string" ||
+        !/^[0-9a-f]{64}$/.test(hash) ||
+        ranges.has(name) ||
+        offset !== end ||
+        !Number.isSafeInteger(length) ||
+        length < 0 ||
+        length > size - start - end
+      )
+        throw new Error("invalid runtime output bundle population");
+      ranges.set(name, row as OutputRange);
+      lengths.add(name.length);
+      end += length;
+    }
+    if (start + end !== size)
+      throw new Error("invalid runtime output bundle population");
+    // The parent can come last (#3099). Only a prefix ending at a native
+    // separator and as long as an output can be a conflicting file.
+    for (const name of ranges.keys())
+      for (
+        let i = name.indexOf(path.sep);
+        i !== -1;
+        i = name.indexOf(path.sep, i + 1)
+      )
+        if (lengths.has(i) && ranges.has(name.slice(0, i)))
+          throw new Error("invalid runtime output bundle population");
     return {
-      rows,
+      rows: ranges,
       start,
+      header,
+      hash: document.hash,
       annex: document.annex,
-      bundleable: document.bundleable === true,
+      // Row-only indexes carry no verified map decision. Extract them.
+      bundleable: !legacy && index.selfMapped,
     };
+  }
+
+  /** Reuse ranges only for the same file. Recheck copies against the index. */
+  private static deliveryIndex(
+    fd: number,
+    stat: fs.BigIntStats,
+    expected?: string | InspectedDocument,
+    buffer?: Buffer,
+  ): { rows: OutputIndex; start: number } {
+    if (typeof expected !== "object")
+      return this.readIndex(fd, Number(stat.size), expected);
+    this.checkedFile(fd, stat);
+    const { index } = expected;
+    if (
+      this.sameFile(index, stat) &&
+      this.matchesHeader(fd, index.header, buffer)
+    )
+      return index;
+    const current = this.readIndex(fd, Number(stat.size), expected.annex);
+    if (
+      current.hash !== expected.index.hash ||
+      current.bundleable !== expected.bundleable
+    )
+      throw new Error("runtime cache outputs belong to another output index");
+    return current;
+  }
+
+  /** Compare the prefix and both metadata fields on the delivery descriptor. */
+  private static matchesHeader(
+    fd: number,
+    header: Buffer,
+    buffer: Buffer = Buffer.alloc(Math.min(header.length, 64 * 1024)),
+  ): boolean {
+    for (let at = 0; at < header.length; at += buffer.length) {
+      const part = buffer.subarray(0, header.length - at);
+      this.readAll(fd, part, at);
+      if (!part.equals(header.subarray(at, at + part.length))) return false;
+    }
+    return true;
   }
 
   /**
@@ -382,9 +562,10 @@ export class RuntimeEmitBundle {
    * the checksummed index and its ranges over exactly the body are still
    * validated.
    *
-   * With `inspected`, the artifact must carry that document's annex. The index
+   * With `inspected`, the artifact must match its owner and outputs. The index
    * already read from the document serves while the artifact is the same native
-   * file; a copy or a newer document has its own index read.
+   * file with the same encoded header. A copy or a changed header requires
+   * independent validation.
    */
   private static opened(
     root: string,
@@ -417,19 +598,12 @@ export class RuntimeEmitBundle {
       if (known?.signature === signature && (!whole || known.whole))
         return known.bundle;
     }
-    const size = Number(stat.size);
     const fd = fs.openSync(file, "r");
     try {
-      const { rows, start } =
-        inspected !== undefined &&
-        inspected.index.dev === stat.dev &&
-        inspected.index.ino === stat.ino &&
-        inspected.index.size === stat.size
-          ? inspected.index
-          : this.readIndex(fd, size, inspected?.annex);
-      if (whole && rows.length !== 0) {
-        const buffer = Buffer.alloc(64 * 1024);
-        for (const [, offset, size, expected] of rows) {
+      const buffer = whole ? Buffer.alloc(64 * 1024) : undefined;
+      const { rows, start } = this.deliveryIndex(fd, stat, inspected, buffer);
+      if (buffer !== undefined) {
+        for (const [, offset, size, expected] of rows.values()) {
           const hash = crypto.createHash("sha256");
           for (let read = 0; read < size; ) {
             const part = buffer.subarray(
@@ -505,11 +679,51 @@ export class RuntimeEmitBundle {
     { signature: string; bundle: RuntimeEmitBundle; whole: boolean }
   >();
 
+  /** A cache age update can touch both timestamps without changing the file. */
+  private static sameFile(
+    entry: Pick<fs.BigIntStats, "dev" | "ino" | "size">,
+    file: fs.BigIntStats,
+  ): boolean {
+    return (
+      entry.dev === file.dev &&
+      entry.ino === file.ino &&
+      entry.size === file.size
+    );
+  }
+
+  /** Bind the index to the open file even if the name was replaced. */
+  private static checkedFile(
+    fd: number,
+    entry: fs.BigIntStats,
+  ): fs.BigIntStats {
+    const file = fs.fstatSync(fd, { bigint: true });
+    if (!this.sameFile(entry, file) || entry.mtimeNs !== file.mtimeNs)
+      throw new Error("runtime output bundle changed");
+    return file;
+  }
+
   /** Identity, size and both stamps of an artifact. */
   private static signature(stat: fs.BigIntStats): string {
     return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
       ":",
     );
+  }
+
+  /**
+   * Test native relative output names in index order until one matches.
+   *
+   * @evidence contracts/common.md#principled-implementation A presence query needs only one matching entry in the validated range index.
+   * @evidence contracts/common.md#clear-and-simple-design The caller supplies the suffix rule. Inventory ordering stays in outputs.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts This query operates only on admitted entries and does not infer a source owner.
+   * @evidence contracts/common.md#meaningful-documentation Specifies the name representation and stopping condition.
+   * @evidence contracts/portability.md#os-neutral-implementation The native spellings come directly from the bundle index.
+   * @evidence contracts/performance.md#efficient-algorithms Visits only the prefix through the first match without sorting or copying names.
+   * @evidence contracts/performance.md#reuse-equivalent-work The existing range index answers the query without opening another document.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Neither the predicate nor any name list is retained.
+   */
+  public someOutput(matches: (name: string) => boolean): boolean {
+    for (const name of this.ranges.keys()) if (matches(name)) return true;
+    return false;
   }
 
   /**
@@ -525,10 +739,11 @@ export class RuntimeEmitBundle {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The returned array belongs to its caller and no query history is retained.
    */
   public outputs(): string[] {
-    return [...this.ranges.keys()]
-      .filter((name) => /\.(?:[cm]?js|jsx)$/i.test(name))
-      .map((name) => name.split(path.sep).join("/"))
-      .sort();
+    const names: string[] = [];
+    for (const name of this.ranges.keys())
+      if (/\.(?:[cm]?js|jsx)$/i.test(name))
+        names.push(path.sep === "/" ? name : name.replaceAll(path.sep, "/"));
+    return names.sort();
   }
 
   /**
@@ -589,13 +804,16 @@ export class RuntimeEmitBundle {
         path.join(this.root, RuntimeEmitBundle.filename),
         "r",
       );
-      RuntimeEmitBundle.reading.add(this);
+      let readers = RuntimeEmitBundle.reading.get(this.root);
+      if (readers === undefined)
+        RuntimeEmitBundle.reading.set(this.root, (readers = new Set()));
+      readers.add(this);
     }
     // The range's own hash decides: a truncated artifact fails the read and
     // changed bytes fail the hash, so the descriptor's metadata is not asked
     // again for every module.
     const fd = this.descriptor;
-    const [offset, size, expected] = range;
+    const [, offset, size, expected] = range;
     const bytes = Buffer.alloc(size);
     RuntimeEmitBundle.readAll(fd, bytes, this.dataOffset + offset);
     if (RuntimeEmitBundle.digest(bytes) !== expected)
@@ -604,23 +822,32 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Drop shared indexes and close all retained artifact descriptors. An owner
-   * that removes run storage inside the reading process calls it first, since
-   * an open file can keep its directory from being removed; a later read opens
-   * its artifact again. Close failures are ignored: the process is giving the
-   * storage up.
+   * Drop the shared index and close every reader before giving up an emit. A
+   * later read reopens the artifact. Close errors are ignored.
    *
-   * @evidence contracts/common.md#principled-implementation Every retained descriptor is registered when it is opened, so one call releases exactly the open population.
-   * @evidence contracts/common.md#clear-and-simple-design One release point serves each owner that removes storage in-process; readers reopen on demand and need no state of their own.
+   * @param root The run's pinned physical emit directory. Omit only when the
+   *   whole process gives up its bundles. Resolving a link again at retirement
+   *   could select an unrelated reader (#3309).
+   * @evidence contracts/common.md#principled-implementation Each descriptor joins its root on first read. A replacement index under that root cannot hide older readers.
+   * @evidence contracts/common.md#clear-and-simple-design One operation handles retirement of an individual emit and process shutdown.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is closed that this class did not open, and no removal is attempted here.
    * @evidence contracts/common.md#meaningful-documentation The prose states who calls it, why, and what a later read does.
    * @evidence contracts/portability.md#os-neutral-implementation Closing before removal satisfies hosts that refuse to remove a directory holding an open file and is harmless elsewhere.
-   * @evidence contracts/performance.md#efficient-algorithms One close per artifact that served a read.
+   * @evidence contracts/performance.md#efficient-algorithms Two keyed lookups and one close per open reader of this emit. Shutdown visits all readers and drops all indexes.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Releasing handles shares no computation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Both the descriptor registry and shared indexes are emptied here; process exit releases whatever no owner released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The selected index and reader group leave both maps. Other runs retain their readers until their own release or exit.
    */
-  public static release(): void {
-    for (const bundle of RuntimeEmitBundle.reading) {
+  public static release(root?: string): void {
+    if (root === undefined) {
+      for (const directory of this.reading.keys()) this.release(directory);
+      this.validated.clear();
+      return;
+    }
+    this.validated.delete(root);
+    const readers = this.reading.get(root);
+    if (readers === undefined) return;
+    this.reading.delete(root);
+    for (const bundle of readers) {
       try {
         if (bundle.descriptor !== undefined) fs.closeSync(bundle.descriptor);
       } catch {
@@ -628,8 +855,6 @@ export class RuntimeEmitBundle {
       }
       bundle.descriptor = undefined;
     }
-    RuntimeEmitBundle.reading.clear();
-    RuntimeEmitBundle.validated.clear();
   }
 
   /** Read an entire bounded range or reject truncated storage. */
@@ -660,6 +885,8 @@ export class RuntimeEmitBundle {
   /** A transported output is a normalized native private descendant. */
   private static safeRelative(name: string): boolean {
     return (
+      !name.includes("\0") &&
+      !name.endsWith(path.sep) &&
       path.normalize(name) === name &&
       path.parse(name).root === "" &&
       name !== "." &&
@@ -677,6 +904,9 @@ export class RuntimeEmitBundle {
 /** An output's name, the offset and size of its body, and its hash. */
 type OutputRange = [name: string, offset: number, size: number, hash: string];
 
+/** Unique relative names in the same order as the contiguous body ranges. */
+type OutputIndex = ReadonlyMap<string, Readonly<OutputRange>>;
+
 /** What {@link RuntimeEmitBundle.inspect} proved of a persistent document. */
 interface InspectedDocument {
   /** Owner text stored by {@link RuntimeEmitBundle.archive}. */
@@ -686,14 +916,17 @@ interface InspectedDocument {
   bundleable: boolean;
 
   /** Every stored relative output coordinate. */
-  names: string[];
+  readonly names: string[];
 
   /** The validated index, and the native file it was read from. */
   index: {
     dev: bigint;
     ino: bigint;
-    rows: OutputRange[];
+    header: Buffer;
+    rows: OutputIndex;
     size: bigint;
+    mtimeNs: bigint;
     start: number;
+    hash: string;
   };
 }

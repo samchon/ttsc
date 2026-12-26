@@ -20,26 +20,57 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * members are visited only when they moved, each source keeps which of its
  * imports no member answers, and the text stands until a source names others
  * (samchon/ttsc#2903). Of a checked source whose imports are all reported
- * nothing is kept, and its text is never made (samchon/ttsc#2895).
+ * nothing is kept. A byte scan can answer for it without decoding the text
+ * (samchon/ttsc#2895). Resuming checks releases its bindings
+ * (samchon/ttsc#3069).
  *
- * @evidence contracts/common.md#principled-implementation Whatever no member plainly answers is left to the compiler's resolution.
- * @evidence contracts/common.md#clear-and-simple-design The scan yields one comparable text; `UnresolvedImportWatch` owns the question and the places.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
- * @evidence contracts/common.md#meaningful-documentation The prose states which imports stay silent, who decides about them and what an edit costs.
- * @evidence contracts/portability.md#os-neutral-implementation Members are native paths, and `SourceImports` resolves the specifiers.
- * @evidence contracts/performance.md#efficient-algorithms One pass over each scanned text and one answer per import of a moved source.
- * @evidence contracts/performance.md#reuse-equivalent-work A source is read again only when its fingerprint moved, and its imports are answered again only then or for other members.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only the specifiers of present members that can have a silent import are kept, not their text, and one buffer.
+ * Moving the same name to another source can change where the compiler looks.
+ * The scan keeps a key grouping unanswered names by importing file alongside
+ * the list of names (samchon/ttsc#3072). Where a match could be prose, the key
+ * also keeps the prefix digest from `SourceImports` (#3360).
+ *
+ * @evidence contracts/common.md#principled-implementation Every unanswered name stays associated with its importing file and the context that can turn a speculative name into a real import.
+ * @evidence contracts/common.md#clear-and-simple-design One pass produces the list of names and the lookup key. `UnresolvedImportWatch` owns the question and the places.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts JSON preserves the boundaries of paths and names. No search location is guessed.
+ * @evidence contracts/common.md#meaningful-documentation The prose explains which imports stay silent and why the lookup key includes each source.
+ * @evidence contracts/portability.md#os-neutral-implementation The key keeps each native path as given. `SourceImports` resolves the specifiers.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over each scanned source. A manifest notification revisits the current imports without reading their sources again.
+ * @evidence contracts/performance.md#reuse-equivalent-work Successful readings serve the same fingerprint until a policy change needs bindings that were released. A new membership reuses the readings and answers the imports again.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The scan holds one buffer, current membership and specifiers, and one list and lookup key for the latest answer. A scan releases its manifest readings.
  */
 export class SilentImportScan {
   /** Where each source is read to; nearly every one fits. */
   private readonly buffer = Buffer.allocUnsafeSlow(64 * 1024);
   private files: ReadonlyMap<string, string> | undefined;
   private index: ReturnType<typeof SourceImports.index> | undefined;
+  private revisit = false;
   private jsx: string | undefined;
   private sources = new Map<string, Source>();
   /** The last answer, while no source stands for other imports. */
   private text: string | undefined;
+  private lookups = "";
+
+  /** Unanswered names grouped by importing file and candidate context. */
+  public get lookupKey(): string {
+    return this.lookups;
+  }
+
+  /**
+   * Recheck package entries on the next scan even if the Program kept the same
+   * files. A manifest can move an export between two existing files (#3071).
+   *
+   * @evidence contracts/common.md#principled-implementation The source imports and membership remain valid when only a manifest changes.
+   * @evidence contracts/common.md#clear-and-simple-design A flag defers the work until the next scan.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No timestamp decides whether a manifest moved.
+   * @evidence contracts/common.md#meaningful-documentation The summary explains why the member list alone cannot certify an entry.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted here.
+   * @evidence contracts/performance.md#efficient-algorithms Constant work per notification.
+   * @evidence contracts/performance.md#reuse-equivalent-work Several events share one scan and its manifest readings.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No event is kept.
+   */
+  public manifestChanged(): void {
+    this.revisit = true;
+  }
 
   /**
    * The unanswered silent imports of the Program.
@@ -55,8 +86,8 @@ export class SilentImportScan {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A source that cannot be read names nothing now and is read again.
    * @evidence contracts/common.md#meaningful-documentation The parameters state what each answer decides.
    * @evidence contracts/portability.md#os-neutral-implementation Members are native paths.
-   * @evidence contracts/performance.md#efficient-algorithms One visit per source, which reads and answers nothing for an unmoved one.
-   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged fingerprints keep their specifiers and the answers to them, and equal answers keep the text.
+   * @evidence contracts/performance.md#efficient-algorithms One visit per source. Stable sources reuse their answers until membership, policy or a manifest changes.
+   * @evidence contracts/performance.md#reuse-equivalent-work An unchanged fingerprint and check policy reuse successful readings. Equal answers keep the text.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Departed members are dropped with the former map.
    */
   public read(
@@ -66,14 +97,27 @@ export class SilentImportScan {
     jsx?: string,
   ): string {
     if (this.files !== files) this.admit(files);
-    if (this.jsx !== jsx) this.text = undefined;
+    const runtimeChanged = this.jsx !== jsx;
+    if (this.revisit || runtimeChanged) this.text = undefined;
     this.jsx = jsx;
-    // Every source is visited for every edit, so a visit creates no object.
-    this.sources.forEach((source) => {
-      if (this.renamed(source, fingerprintOf(source.key), unchecked))
-        this.text = undefined;
-    });
-    return (this.text ??= this.compose());
+    try {
+      // Every source is visited for every edit, so a visit creates no object.
+      this.sources.forEach((source) => {
+        if (
+          (this.revisit && source.imports !== undefined) ||
+          (runtimeChanged && source.silent && MARKUP.test(source.file))
+        )
+          source.names = undefined;
+        if (this.renamed(source, fingerprintOf(source.key), unchecked))
+          this.text = undefined;
+      });
+      const text = (this.text ??= this.compose());
+      this.revisit = false;
+      return text;
+    } finally {
+      // The membership can outlive every import it has answered (#3071).
+      if (this.index !== undefined) this.index.readings = undefined;
+    }
   }
 
   /** Whether a source now stands for other silent imports than before. */
@@ -83,10 +127,12 @@ export class SilentImportScan {
     unchecked: (file: string) => boolean,
   ): boolean {
     const { file, names, silent } = source;
+    const context = source.imports?.context;
     const asked = unchecked(file);
     const moved =
       source.plain === undefined ||
-      fingerprint === undefined ||
+      !fingerprint ||
+      source.imports?.missing === true ||
       source.fingerprint !== fingerprint;
     if (moved) {
       source.fingerprint = fingerprint;
@@ -99,16 +145,29 @@ export class SilentImportScan {
       : (source.imports ??= SourceImports.read(file));
     source.silent = asked || imports?.suppressed === true;
     if (!moved && names !== undefined && silent === source.silent) return false;
-    source.names =
-      imports === undefined
-        ? NOTHING
-        : this.unanswered(
-            source.silent
-              ? [...imports.effects, ...imports.bindings]
-              : imports.effects,
-          );
+    // A full read can prove the same thing as the byte scan, including after
+    // checking resumes. A failed read must still be retried.
+    if (!source.silent && imports?.effects.length === 0 && !imports.missing) {
+      source.plain = true;
+      source.imports = undefined;
+    }
+    if (source.plain || imports === undefined) source.names = NOTHING;
+    else if (source.silent) {
+      const all = [...imports.effects, ...imports.bindings];
+      if (MARKUP.test(file)) {
+        if (this.jsx !== undefined) all.push(this.jsx);
+        if (imports.jsx) {
+          const runtimes = this.jsx?.endsWith("/jsx-dev-runtime")
+            ? imports.jsx.dev
+            : imports.jsx.standard;
+          for (const name of runtimes) all.push(name);
+        }
+      }
+      source.names = this.unanswered(file, all);
+    } else source.names = this.unanswered(file, imports.effects);
     return (
       silent !== source.silent ||
+      (source.names.length !== 0 && context !== source.imports?.context) ||
       names?.length !== source.names.length ||
       names.some((name, index) => name !== source.names![index])
     );
@@ -117,13 +176,23 @@ export class SilentImportScan {
   /** What all sources leave unanswered, as one text. */
   private compose(): string {
     const names = new Set<string>();
-    let markup = false;
+    const groups: string[] = [];
     for (const source of this.sources.values()) {
-      for (const name of source.names!) names.add(name);
-      markup ||= source.silent! && MARKUP.test(source.file);
+      const imports = source.names!;
+      if (imports.length === 0) continue;
+      for (const name of imports) names.add(name);
+      const unique =
+        imports.length === 1 ? imports : [...new Set(imports)].sort();
+      const context = source.imports?.context;
+      groups.push(
+        JSON.stringify(
+          context === undefined
+            ? [source.file, unique]
+            : [source.file, unique, context],
+        ),
+      );
     }
-    if (markup && this.jsx !== undefined)
-      for (const name of this.unanswered([this.jsx])) names.add(name);
+    this.lookups = groups.sort().join("\n");
     return [...names].sort().join("\n");
   }
 
@@ -153,11 +222,14 @@ export class SilentImportScan {
   }
 
   /** Those no member answers. */
-  private unanswered(specifiers: readonly string[]): readonly string[] {
+  private unanswered(
+    file: string,
+    specifiers: readonly string[],
+  ): readonly string[] {
     if (specifiers.length === 0) return specifiers;
     const index = (this.index ??= SourceImports.index(this.files!.values()));
     return specifiers.filter(
-      (specifier) => !SourceImports.answered(index, specifier),
+      (specifier) => !SourceImports.answered(index, specifier, file),
     );
   }
 }
@@ -179,7 +251,9 @@ type Source = {
   silent?: boolean;
 };
 
-const MARKUP = /x$/i;
+// TypeScript-Go's fileloader.go adds the JSX runtime to JavaScript inputs
+// and TSX. A pragma can select the runtime even without a project JSX mode.
+const MARKUP = /\.(?:[cm]?jsx?|tsx)$/i;
 
 /** What every plain source leaves unanswered. */
 const NOTHING: readonly string[] = [];

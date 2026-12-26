@@ -9,6 +9,7 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
@@ -29,8 +30,10 @@ type projectEvaluation struct {
   // knows of none.
   links func(engine *Engine) *pathLinks
   // modules answers ProjectContext.ResolvedModule.
-  modules func(importer string, specifier string) (string, bool)
-  memo    *cycleMemo
+  modules       func(importer string, specifier string) (string, bool)
+  program       *shimcompiler.Program
+  moduleAnswers map[projectModuleQuery]projectModuleAnswer
+  memo          *cycleMemo
   // standing holds the answer for each rule already asked in this cycle. The
   // question can repeat every read of the rule, so a refusal is kept too.
   standing map[string]standingResult
@@ -126,6 +129,10 @@ type projectResult struct {
   sources  []*shimast.SourceFile
   // linked holds the physical paths of the sources that differ from the name.
   linked map[string]string
+  // Only a rule that asked about modules keeps the Program's resolution maps.
+  // Neither the Program nor its lookup callback survives here.
+  modules     map[projectModuleQuery]projectModuleAnswer
+  resolutions shimcompiler.ProgramResolutions
 
   trace *publicrule.ProjectInputTrace
   // proof holds the records of the trace for the host's published inputs.
@@ -138,13 +145,36 @@ type projectResult struct {
   failed   bool
 }
 
+type projectModuleQuery struct{ importer, specifier string }
+
+type projectModuleAnswer struct {
+  path string
+  ok   bool
+}
+
+// moduleAnswer shares each lookup between validation and a replacement Check.
+// Project rules run in order. A Check serializes its own concurrent questions.
+func (e *projectEvaluation) moduleAnswer(query projectModuleQuery) projectModuleAnswer {
+  if answer, known := e.moduleAnswers[query]; known {
+    return answer
+  }
+  path, ok := e.modules(query.importer, query.specifier)
+  answer := projectModuleAnswer{path, ok}
+  if e.moduleAnswers == nil {
+    e.moduleAnswers = make(map[projectModuleQuery]projectModuleAnswer)
+  }
+  e.moduleAnswers[query] = answer
+  return answer
+}
+
 func (r *projectResults) clear() {
   r.engine, r.byName = nil, nil
 }
 
 // follow applies the changes reported since the previous cycle. The recorded
 // reads are repeated unless complete certifies that changed names every change
-// and all of them are source files that no read can depend on.
+// and every source-like name is independent of all reads. Touches also
+// checks directories and intervening links with source suffixes (#3238).
 func (r *projectResults) follow(complete bool, changed []string) {
   for _, result := range r.byName {
     if result.unconfirmed {
@@ -231,16 +261,65 @@ func (r *projectResults) begin(e *projectEvaluation, context *publicrule.Project
   trace := publicrule.NewProjectInputTrace(projectInputs(proof))
   context.Inputs = trace
   r.checks++
-  return &projectResult{trace: trace, proof: proof, linked: linked}
+  result := &projectResult{trace: trace, proof: proof, linked: linked}
+  if e.modules != nil {
+    // Retain only the questions this Check asked. Validation may have
+    // consulted other names that no longer matter to the replacement.
+    var mu sync.Mutex
+    context.ResolvedModule = func(importer, specifier string) (string, bool) {
+      query := projectModuleQuery{importer, specifier}
+      mu.Lock()
+      defer mu.Unlock()
+      answer := e.moduleAnswer(query)
+      if result.modules == nil {
+        result.modules = make(map[projectModuleQuery]projectModuleAnswer)
+        if e.program != nil {
+          result.resolutions = shimcompiler.ResolutionsOf(e.program)
+        }
+      }
+      result.modules[query] = answer
+      return answer.path, answer.ok
+    }
+  }
+  return result
+}
+
+// sameModules checks the answers the rule consumed, including misses. A
+// package manifest can redirect a name between two current sources without
+// changing either file or any compiler option (#3283).
+func (r *projectResult) sameModules(e *projectEvaluation) bool {
+  if len(r.modules) == 0 {
+    return true
+  }
+  if e.modules == nil {
+    return false
+  }
+  var current shimcompiler.ProgramResolutions
+  if e.program != nil {
+    current = shimcompiler.ResolutionsOf(e.program)
+    // A rebuild creates fresh maps. ReuseProgram shares them only with
+    // the same file names, importers and package redirects.
+    if r.resolutions.Shared(current) {
+      return true
+    }
+  }
+  for query, answer := range r.modules {
+    if e.moduleAnswer(query) != answer {
+      return false
+    }
+  }
+  r.resolutions = current
+  return true
 }
 
 // store publishes the reads of a Check and keeps what it produced, before file
-// rules add their reports. An interrupted Check leaves no result.
+// rules add their reports. A check that stopped or observed conflicting answers
+// must run again even if nothing changed after it finished (#3208).
 func (r *projectResults) store(name string, result *projectResult, completed bool, setting ProjectRuleSetting, e *projectEvaluation, reporter *projectReporter) {
   if e.reader != nil {
     e.reader.mergeFrom(result.proof)
   }
-  if !completed {
+  if !completed || !result.trace.Consistent() {
     delete(r.byName, name)
     return
   }
@@ -285,7 +364,7 @@ func (r *projectResults) reuse(adapter projectRuleAdapter, setting ProjectRuleSe
   }
   sources, linked := e.sources(engine)
   changes, ok := sourceChanges(result.sources, sources, result.linked, linked)
-  if !ok {
+  if !ok || !result.sameModules(e) {
     return nil, false
   }
   next, ok := reuseProjectState(adapter, result.state, changes)

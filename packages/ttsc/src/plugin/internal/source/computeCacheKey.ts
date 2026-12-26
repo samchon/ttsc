@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import path from "node:path";
 
 import { GoToolResolution } from "./GoToolResolution";
+import type { IPluginModuleReplaceDirectory } from "./IPluginModuleReplaceDirectory";
 import type { ITtscBuildContributor } from "./ITtscBuildContributor";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
@@ -74,7 +75,7 @@ export function computeCacheKey(inputs: {
    * (`pluginBuildEnvironment`), filled with this build's, so the load reports
    * its plugin sources' states without reading the environment again.
    */
-  environmentDigests?: Map<string, string>;
+  environmentDigests?: Pick<Map<string, string>, "get" | "set">;
 
   /**
    * Witness of each reading in `environmentDigests` this load took, by
@@ -82,7 +83,10 @@ export function computeCacheKey(inputs: {
    * the key takes it instead of running Go again and copies the witness into
    * `environmentWitness`. Filled with this call's reading when it takes one.
    */
-  environmentWitnesses?: Map<string, PluginBuildEnvironmentWitness.Record>;
+  environmentWitnesses?: Pick<
+    Map<string, PluginBuildEnvironmentWitness.Record>,
+    "get" | "set"
+  >;
 
   /**
    * Receives selected native toolchain dependencies from the environment reader
@@ -103,6 +107,9 @@ export function computeCacheKey(inputs: {
    */
   identities?: PluginContentIdentities.Store;
 
+  /** The builder checks the copy against this key's replacements. */
+  onReplacements?: (rows: readonly IPluginModuleReplaceDirectory[]) => void;
+
   overlayDirs?: readonly string[];
   projectRoot?: string;
 
@@ -110,7 +117,7 @@ export function computeCacheKey(inputs: {
    * Digests of the source directories this load already read, by absolute path.
    * Read through, and filled with every directory this key covers.
    */
-  sourceDigests?: Map<string, string>;
+  sourceDigests?: Pick<Map<string, string>, "get" | "set">;
 
   ttscVersion: string;
   tsgoVersion: string;
@@ -159,10 +166,9 @@ export function computeCacheKey(inputs: {
         ),
       ]),
     );
-  // Private materialization changes native package working directories. Keep
-  // binaries produced by the former absolute-ancestry layout out of this
-  // layout's cache admissions, including callers with no SDK overlays.
-  hash.update(JSON.stringify(["external-source-layout", 1]));
+  // Earlier layouts could compile a local replacement in place (#3093).
+  // Exclude those binaries even when the module has no SDK overlays.
+  hash.update(JSON.stringify(["external-source-layout", 2]));
   hash.update(JSON.stringify(["generated-workspace-toolchain", 1]));
   const overlays = [...(inputs.overlayDirs ?? [])].sort();
   // Hash contributors in sorted-by-name order so two consumers with the
@@ -249,20 +255,31 @@ export function computeCacheKey(inputs: {
   directory("plugin", inputs.dir);
   // Local replacement targets outside the module supply separately keyed
   // sources. buildSourcePlugin snapshots and proves their copies before
-  // redirecting the Go replacement directives to the scratch tree. Go reads the
-  // manifest after the plugin's digest, so an edit made meanwhile lands between
-  // that digest and the build's copy, which `copyKeyedSource` refuses.
+  // redirecting Go to the scratch tree. A copied manifest must make exactly
+  // this selection even when another build has filled the load's digest map.
   const replacements = pluginModuleReplaceDirectories(
-    inputs.dir,
+    { moduleRoot: inputs.dir, manifestDirectory: inputs.dir },
     env,
     goBinary,
     inputs.goModReader,
   );
+  inputs.onReplacements?.(replacements);
   identities = PluginContentIdentities.outside(
     identities,
     replacements.map((replacement) => replacement.directory),
   );
   for (const replacement of replacements) {
+    if (replacement.moduleRelative !== undefined) {
+      hash.update(
+        JSON.stringify([
+          "module-replacement",
+          replacement.modulePath,
+          replacement.version,
+          replacement.moduleRelative,
+        ]),
+      );
+      continue;
+    }
     directory(
       `replace:${replacement.modulePath}${
         replacement.version === undefined ? "" : `@${replacement.version}`
@@ -289,7 +306,7 @@ function hashSourceDirectory(
   hash: crypto.Hash,
   label: string,
   root: string,
-  digests: Map<string, string> | undefined,
+  digests: Pick<Map<string, string>, "get" | "set"> | undefined,
   identities: PluginContentIdentities.Store | undefined,
 ): void {
   const directory = path.resolve(root);

@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { detachText } from "../../../internal/detachText";
+
 /**
  * Tell which packages the Program's installed members can look for
  * (samchon/ttsc#2595).
@@ -21,62 +23,68 @@ import path from "node:path";
  * @evidence contracts/portability.md#os-neutral-implementation Names are compared in lower case, which can only keep one package more.
  * @evidence contracts/performance.md#efficient-algorithms One pass over each text, then one lookup per member and asked name.
  * @evidence contracts/performance.md#reuse-equivalent-work A member is read again only when its fingerprint moved.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The names of present members are kept until `forget`, in lower case, which refers to no part of a text.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each distinct cached name is copied out of its declaration and leaves with its member or on forget.
  */
 export class InstalledNames {
-  private texts = new Map<string, Text>();
+  private readonly texts = new Map<string, Text>();
+  private members: ReadonlyMap<string, string> | undefined;
 
   /**
    * Those of the given packages an installed member can look for.
    *
    * @param names The packages, as an import names them.
-   * @param files The members by key.
+   * @param files The members by key. One map stands for one membership.
    * @param fingerprintOf What stands for a member's bytes, as last observed.
    * @evidence contracts/common.md#principled-implementation A name is dropped only when every installed member's text was read and names it nowhere.
    * @evidence contracts/common.md#clear-and-simple-design One pass over the members removes what each names from the open question.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed read answers for every name.
    * @evidence contracts/common.md#meaningful-documentation The parameters state how names and bytes are given.
    * @evidence contracts/portability.md#os-neutral-implementation Members are native paths.
-   * @evidence contracts/performance.md#efficient-algorithms The pass ends once every name is found.
-   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged members answer from the names kept.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Departed members are dropped by a pass that reaches the end.
+   * @evidence contracts/performance.md#efficient-algorithms A change of membership visits the cache once. The scan ends once every name is found.
+   * @evidence contracts/performance.md#reuse-equivalent-work Only a successful read under a known fingerprint answers a later query.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The current member map is shared with the watch. Departed entries leave before any early return.
    */
   public among(
     names: Iterable<string>,
     files: ReadonlyMap<string, string>,
     fingerprintOf: (key: string) => string | undefined,
   ): Set<string> {
+    if (this.members !== files) {
+      for (const key of this.texts.keys())
+        if (this.members?.get(key) !== files.get(key)) this.texts.delete(key);
+      this.members = files;
+    }
     const named = new Set<string>();
     const open = new Map<string, readonly string[]>();
     for (const name of names)
       if (name.toLowerCase().startsWith("@typescript/")) named.add(name);
       else open.set(name, spellingsOf(name.toLowerCase()));
-    const texts = new Map<string, Text>();
     for (const [key, file] of files) {
       if (open.size === 0) return named;
       if (!file.split(path.sep).includes("node_modules")) continue;
       const fingerprint = fingerprintOf(key);
-      let text = this.texts.get(key);
-      if (text === undefined || text.fingerprint !== fingerprint) {
-        text = { fingerprint, names: namesIn(file) };
-        if (fingerprint !== undefined) this.texts.set(key, text);
+      const prior = this.texts.get(key);
+      const hit = prior !== undefined && prior.fingerprint === fingerprint;
+      const imports = hit ? prior.names : namesIn(file, !!fingerprint);
+      if (!hit) {
+        if (fingerprint && imports !== undefined)
+          this.texts.set(key, { fingerprint, names: imports });
+        else this.texts.delete(key);
       }
-      texts.set(key, text);
-      const mapped = text.names?.has("#") === true ? manifestNames(file) : NONE;
+      const mapped = imports?.has("#") === true ? manifestNames(file) : NONE;
       for (const [name, spellings] of open)
         if (
-          text.names === undefined ||
+          imports === undefined ||
           mapped === undefined ||
           /\.[jt]sx$/i.test(file) ||
           spellings.some(
-            (spelling) => text.names!.has(spelling) || mapped.has(spelling),
+            (spelling) => imports.has(spelling) || mapped.has(spelling),
           )
         ) {
           named.add(name);
           open.delete(name);
         }
     }
-    this.texts = texts;
     return named;
   }
 
@@ -84,7 +92,7 @@ export class InstalledNames {
    * Drop the names read so far. The next question reads the members again.
    *
    * @evidence contracts/common.md#principled-implementation Nothing is asked while no package waits, so nothing has to be kept.
-   * @evidence contracts/common.md#clear-and-simple-design One assignment.
+   * @evidence contracts/common.md#clear-and-simple-design The member map and its readings leave together.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No partial state remains.
    * @evidence contracts/common.md#meaningful-documentation The summary states what the next question costs.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted.
@@ -93,14 +101,15 @@ export class InstalledNames {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every kept name is released.
    */
   public forget(): void {
-    if (this.texts.size !== 0) this.texts = new Map();
+    this.members = undefined;
+    if (this.texts.size !== 0) this.texts.clear();
   }
 }
 
-/** The packages one text names, or none known when it could not be read. */
+/** The packages one successfully read text names. */
 type Text = {
-  fingerprint: string | undefined;
-  names: ReadonlySet<string> | undefined;
+  fingerprint: string;
+  names: ReadonlySet<string>;
 };
 
 const NONE: ReadonlySet<string> = new Set();
@@ -109,7 +118,7 @@ const NONE: ReadonlySet<string> = new Set();
 const QUOTED =
   /(["'`])(#|(?:@[\w.~-]+\/)?[\w.~-]+(?![\w.~-]))[^"'`\r\n]*(?=\1)/g;
 
-function namesIn(file: string): ReadonlySet<string> | undefined {
+function namesIn(file: string, keep: boolean): ReadonlySet<string> | undefined {
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
@@ -117,8 +126,11 @@ function namesIn(file: string): ReadonlySet<string> | undefined {
     return undefined;
   }
   const names = new Set<string>();
-  // A match refers to the whole text, its lower case is a string of its own.
-  for (const match of text.matchAll(QUOTED)) names.add(match[2]!.toLowerCase());
+  // Lowercasing an already lowercase match can keep its source (#3069).
+  for (const match of text.matchAll(QUOTED)) {
+    const name = match[2]!.toLowerCase();
+    if (!names.has(name)) names.add(keep ? detachText(name) : name);
+  }
   return names;
 }
 
@@ -126,7 +138,7 @@ function namesIn(file: string): ReadonlySet<string> | undefined {
 function manifestNames(file: string): ReadonlySet<string> | undefined {
   for (let directory = path.dirname(file); ; ) {
     const manifest = path.join(directory, "package.json");
-    if (fs.existsSync(manifest)) return namesIn(manifest);
+    if (fs.existsSync(manifest)) return namesIn(manifest, false);
     const parent = path.dirname(directory);
     if (parent === directory) return NONE;
     directory = parent;

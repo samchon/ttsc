@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { Session } from "node:inspector/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -20,14 +21,14 @@ import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/interna
  * 2. Add that markdown file under a project with no rootDir, then a source in a
  *    folder below whose name begins with two dots, and assert the derived
  *    source root is unchanged.
- * 3. Add a TypeScript file in a new directory and assert the root moves.
+ * 3. Move the root with a sibling directory, then add files inside it.
  *
- * @evidence contracts/testing.md#behavioral-verification The production filter and root walk read a real temporary project.
+ * @evidence contracts/testing.md#behavioral-verification The production filter and root walk read a temporary project. The inspector counts containment checks with the same directories and different file counts.
  * @evidence contracts/testing.md#independent-expectations Selectable extensions and the common directory of the selected files are the expected answers, taken from the config the fixture writes.
  * @evidence contracts/testing.md#distinguishing-cases Inherited, own, reset and restated options, an unmatched file, and a matching file that changes the common directory are separate.
- * @evidence contracts/testing.md#execution-ownership The unit runner owns the temporary directory and removes it. No compiler starts.
+ * @evidence contracts/testing.md#execution-ownership The case disconnects the inspector and removes the temporary directory in finally blocks. No compiler starts.
  */
-export function test_compiler_root_names_skip_unmatched_files(): void {
+export async function test_compiler_root_names_skip_unmatched_files(): Promise<void> {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsx-root-names-"));
   try {
     const config = path.join(root, "tsconfig.json");
@@ -168,6 +169,41 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
       JSON.stringify({ compilerOptions: {}, include: ["src", "other"] }),
     );
     assert.notEqual(sourceRoot([config]), before);
+    const session = new Session();
+    session.connect();
+    try {
+      await session.post("Profiler.enable");
+      await session.post("Profiler.startPreciseCoverage", {
+        callCount: true,
+        detailed: false,
+      });
+      const measure = async () => {
+        const parsed = readJsoncFile(config);
+        let reads = 0;
+        await session.post("Profiler.takePreciseCoverage");
+        const common = CompilerRootNames.sourceRoot([config], () => {
+          ++reads;
+          return parsed;
+        });
+        const { result } = await session.post("Profiler.takePreciseCoverage");
+        assert.equal(common, root);
+        const checks = result
+          .filter(({ url }) => url.endsWith("/isPathWithin.ts"))
+          .flatMap(({ functions }) => functions)
+          .filter(({ functionName }) => functionName === "isPathWithin")
+          .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0);
+        assert.ok(checks > 0);
+        return { checks, reads };
+      };
+      const small = await measure();
+      for (let i = 0; i < 64; i++)
+        fs.writeFileSync(path.join(root, "other", `extra-${i}.ts`), "");
+      assert.deepEqual(await measure(), small, "root work grew per file");
+      assert.ok(small.reads <= 2);
+      await session.post("Profiler.stopPreciseCoverage");
+    } finally {
+      session.disconnect();
+    }
     fs.mkdirSync(path.join(root, "scripts"));
     fs.writeFileSync(path.join(root, "scripts", "run.js"), "");
     for (const [name, expected] of [

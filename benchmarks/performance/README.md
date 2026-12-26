@@ -42,7 +42,7 @@ The first run packs the local `ttsc` workspace into tarballs, clones each fixtur
 
 ## Comparison with the last release
 
-`release` measures the published `ttsc` and the checkout in turns on one machine, by time and by memory. Every pull request runs it in `.github/workflows/benchmark.yml`; the tables are in the job summaries and the samples in the artifacts. The job warns about a measure that became worse and does not fail.
+`release` measures time and memory. Every pull request runs two Linux x64 jobs in `.github/workflows/benchmark.yml`. One installs npm `0.41.2` and the other packs the PR head. Both run `watch` and `launch` on the same revision of the fixture. Each uploads its own samples. A job that sees both artifacts prints the comparison and warns on regressions. Different runners can affect the result even when their processor counts match.
 
 ```bash
 pnpm run build --host                                      # what the checkout variant packs
@@ -53,17 +53,39 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 | --- | --- |
 | `launch` | `ttsc --noEmit`, `ttsc` and `ttsx`, without a plugin and with `@ttsc/strip`: empty cache, nothing changed, one file edited |
 | `lint` | `ttsc check` with the lint rules of the evidence template, and `ttsc format` |
-| `watch` | `ttsc --watch --noEmit`, without a plugin and with `@ttsc/lint`: first report, edits, and the memory at the peaks and at rest |
+| `watch` | `ttsc --watch --noEmit` with and without `@ttsc/lint`, from the first report through the edit sequence below, with peak and idle memory |
 | `automovie` | `ttsc --watch --noEmit` in `packages/human` of a clone of [samchon/automovie](https://github.com/samchon/automovie), with typia, `@ttsc/lint` and `@ttsc/evidence`: first report, edits of the entry file and of a shared type, a type error and its repair, and the memory |
 | `bundler` | A build and a watch session of Rollup, webpack and Rspack with `@ttsc/unplugin` |
 | `metro` | `withTtsc`, the cache key, and one transform worker |
 | `plugin-strip`, `plugin-lint` | The first build of a Go plugin, with no Go object to start from |
 
+After timing each emitting launch, the harness checks the output for the expected edit and console call removal. The runtime entry must print one exact `RESULT {}` line. It does not import the edited file, so the line proves only that the entry ran. The launch log splits each observed peak into launcher and descendant memory in MiB.
+
+The watch session first edits one file. It then writes ten different files at 250 ms intervals without waiting for a build between writes. The first write is at 0 ms and the tenth at 2250 ms. Next it writes 100 files, all source files once and all source files three times in succession, with no pauses within each group.
+
+Each group runs first with valid edits, then with a distinct type error per file and revision. The final diagnostic report must contain exactly the final revisions together. The benchmark restores the files after each group and requires a clean build. It reports time from the first write, time after the last write and the clean rebuild separately. For the ten timed writes it also records the delay from each write to its first diagnostic. The settlement count tells the reader how many build markers to drain. The reported duration ends at the last marker and excludes the wait for the settlement message.
+
+The report lists the CPU model of each runner. In each burst total and clean rebuild, `writes` gives the median elapsed time from the start of the group through the last file write. It includes scheduled pauses and any contention with the watcher. The report keeps each turn's write span alongside its total. Verdicts still compare the full durations.
+
+Each timing turn logs completed builds, marker arrival times and the final write time in milliseconds from the start of each group. A missing start appears as `?`. Markers arriving in one stdout chunk share a timestamp. Synchronous bursts delay stdout processing until the last write. A build reported then may have begun or finished earlier.
+
+Each Linux job clears its private Go objects and plugin cache before the one lint preparation between the two watch workloads. The log shows elapsed milliseconds for that preparation and each synchronous `go build` call. The call bounds include process startup and waiting. Other work includes Go metadata queries and trace collection. Module downloads can be cached. This single observation has no verdict. Use `plugin-lint` for repeated measurements without tracing.
+
+Watch memory logs split the five-second and one-minute readings after edits by process in MiB. These details do not affect verdicts.
+
+An idle table without the original launcher's memory contributes no watch sample. If the watch exits before the harness asks it to stop, the comparison fails.
+
+For each memory turn, `editPeaks` records the edit group active when the observed process tree first reached its maximum during edits. The launcher and descendant readings come from that same sample. The group includes the pause after the edit. Memory held from earlier work can contribute to the peak.
+
+During Linux watch memory turns, a worker reads the process table independently of the writer. It waits 20 ms between reads. Each sample belongs to the edit group active when collection began, even when the harness receives it after a burst. Older runs could miss all samples during synchronous writes. Short spikes between readings can still go unseen. Timing turns run without the sampler.
+
+Each descendant at the peak also shows its memory in the last sample before edits if its process ID and start time match. These rows reuse the two existing samples. Linux supplies a short command name that may be truncated. Other systems show `unknown`. The report omits process IDs and arguments. Shared pages count once per process.
+
 - The project is a copy of `packages/ttsc/src`, except in `automovie`. There, each variant has a clone of one fixed commit, and both have the same `typescript` and `typia`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
-- On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit. `benchmark.yml` raises `kern.maxfilesperproc` for both variants and prints the limit.
+- On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit.
 - On macOS, both variants must load the optional `fsevents` package, and the run stops without it. `ttsc --watch` would otherwise fall back to `fs.watch`, which hears an edit earlier and costs other memory. The installation runs no install script, because npm drops the package over one that its tarball does not have.
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
-- The variants alternate in the order A B B A. The first turn is discarded.
+- With no variant argument, both versions run on one machine in the order A B B A. The matrix passes `release` or `candidate` to measure just that version. Both modes discard the first timing turn.
 - Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time: as many as for the time in `launch` and `lint`, one in `plugin-strip` and `plugin-lint`, and three in the other lanes. Two equal variants with three samples each lie fully apart in one comparison of ten, so repeat such a row before you explain it. Windows answers more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
 - On macOS, the memory is the physical footprint instead. There the resident memory counts pages that a process has already returned: a resting compiler host had 206 to 220 MiB of it and a footprint of 137 to 144. The run compiles a small reader for it with `cc`, which the command line tools of Xcode bring.
 - A bundler or Metro that has nothing to do is measured in two parts. Its JavaScript counts by what the heaps and buffers of all threads still hold after a forced collection, because the resident memory of an idle Node process depends on when it last collected. In one version that moved from 698 to 1242 MiB. The native processes count by their resident memory.

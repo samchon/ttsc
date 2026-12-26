@@ -38,7 +38,8 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * keeps the last list of each project as the host spelled it, and answers an
  * equal one with `programFilesHeld`, so nothing resolves, copies or compares
  * thousands of paths for one edit (samchon/ttsc#2903). What it keeps follows
- * the replies exactly as the client's lists do.
+ * the replies exactly as the client's lists do. A release ends that list
+ * even if the host includes file names in its final reply for the project.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle; invalid framing or shape retires the stream so a delayed reply cannot answer a different cycle.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
@@ -382,12 +383,19 @@ export class ResidentCheckProcessHost {
     { project, release }: PendingRequest,
     result: HostResult,
   ): HostResult {
-    if (release) this.listed.delete(project);
-    const { programFiles, ...rest } = result;
-    if (programFiles === undefined) {
+    // This is the owner's freshly decoded reply. A release has no
+    // membership to publish, even if a plugin reports one (#3438).
+    if (release) {
+      this.listed.delete(project);
+      delete result.programFiles;
+      delete result.programFilesHeld;
+      return result;
+    }
+    if (result.programFiles === undefined) {
       if (result.programFilesHeld === false) this.listed.delete(project);
       return result;
     }
+    const { programFiles, ...rest } = result;
     const last = this.listed.get(project);
     if (
       last?.length === programFiles.length &&
@@ -569,12 +577,14 @@ function parseResidentCheckResult(line: string): HostResult | undefined {
   // the topology lists the project itself, unless the client still holds the
   // host's last list. A host whose list was refused believes it is held, so the
   // client must learn of it.
+  // Only an absent list can refer to the previous one. A supplied list
+  // either passes validation below or invalidates the old list (#3438).
   const programFilesHeld =
-    value.programFilesUnchanged === true
-      ? true
-      : value.programFiles === undefined
-        ? undefined
-        : false;
+    value.programFiles !== undefined
+      ? false
+      : value.programFilesUnchanged === true
+        ? true
+        : undefined;
   const programFiles =
     Array.isArray(value.programFiles) &&
     value.programFiles.length !== 0 &&

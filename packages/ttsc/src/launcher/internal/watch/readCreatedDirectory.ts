@@ -29,6 +29,8 @@ export function readCreatedDirectory(
   extensions: ReadonlySet<string>,
   /** Suffixes the configured content mappers admit, in lower case. */
   mapped: readonly string[] = [],
+  /** Entries observed by this watch, including their native kinds. */
+  readEntries?: (directory: string) => fs.Dirent[],
 ): CreatedDirectory {
   const result: CreatedDirectory = {
     complete: true,
@@ -45,7 +47,9 @@ export function readCreatedDirectory(
   ) {
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(current, { withFileTypes: true });
+      entries =
+        readEntries?.(current) ??
+        fs.readdirSync(current, { withFileTypes: true });
     } catch (error) {
       // A directory that vanished meanwhile holds nothing.
       if ((error as NodeJS.ErrnoException).code !== "ENOENT")

@@ -39,7 +39,9 @@ export function test_compilertraceobservations_refuse_a_manifest_that_left_since
     const typed = at("node_modules", "@types", "foo", "package.json");
     const texts = {
       [config]: JSON.stringify({
-        compilerOptions: { types: ["*"] },
+        // Only the local type root is a listing input. A changed ancestor
+        // can invalidate a missing implicit type root independently (#3386).
+        compilerOptions: { types: ["*"], typeRoots: ["./node_modules/@types"] },
         files: ["lib/main.ts"],
       }),
       [source]: "export const main = 1;\n",

@@ -33,14 +33,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    cycle request, no publication to the refused watch and a reload next
  *    cycle, after which the watch lists and the next edit's check publishes
  *    through it directly.
- * 4. Throw from a first check; require settle to hand the watch the failed report,
- *    whose registration still waits for one (#2016), also when the membership
- *    revision moved during that check. Close while a registration lists;
- *    require no check, a closed watch and no registration of the queued
- *    sibling.
+ * 4. Fail creation twice, then deliver a sibling edit and allow creation. Require
+ *    just one automatic retry, reloads until registration, and a working watch
+ *    after recovery. Repeat a creation failure on a returning project and
+ *    require a separate retry for a refused refresh (#3313).
+ * 5. Throw from a first check and require settle to hand the waiting watch the
+ *    failed report (#2016), even if the membership revision moved during that
+ *    check. Close while a registration lists and require no check, a closed
+ *    watch and no registration of the queued sibling.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the production owner through `checksAsync`, `settle` and `close` with scripted session and topology operations whose calls land in one ordered log per project.
- * @evidence contracts/testing.md#independent-expectations Every expected log is authored from the issue's required order (listing, publication before reading, one check, refresh with the check's Program files) and from the coalescing contract of `PendingResidentCheckWatchChanges`, not from the implementation's output.
+ * @evidence contracts/testing.md#independent-expectations The registration contract supplies the listing, publication before reading, single check and refresh with the check's Program files. The one allowed automatic retry and two explicit edits determine the recovery request count independently of the check log.
  * @evidence contracts/testing.md#distinguishing-cases A registration after the check, an unawaited publication, a reloading second check, a second listing, a settle-time republication, a lost mid-check edit or stale input, a refresh at a moved revision, a refused registration treated as watched, a swallowed refresh failure, a registration that lists twice instead of waiting for the report, a thrown check left unlisted, also at a moved revision, and a check started after close each change a logged count or order. `test_workspace_project_watch_rechecks_across_its_registration_window` owns the synchronous verify; `test_workspace_project_watch_runs_resident_sessions_and_passes_deltas` owns later deltas and eviction.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc unit runner calls this named export with a TestProject consumer config; no compiler subprocess, sidecar or watcher thread starts.
  */
@@ -104,7 +107,11 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   >();
   const changes: string[] = [];
   const errors: string[] = [];
+  const unavailable = config("unavailable");
+  const sibling = config("sibling");
+  const refuseCreation = new Set([unavailable]);
   let sessions = 0;
+  let closedSessions = 0;
   const watch = new WorkspaceProjectWatch(
     {},
     {
@@ -158,10 +165,14 @@ export async function test_workspace_project_watch_registers_a_resident_project_
               stdout: "",
             };
           },
-          close: async () => {},
+          close: async () => {
+            ++closedSessions;
+          },
         };
       },
       createTopology: (options, callbacks) => {
+        if (refuseCreation.has(options.tsconfig!))
+          throw new Error("creation refused");
         const topology = new ScriptedTopology(
           callbacks,
           log(options.tsconfig!),
@@ -299,17 +310,19 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     .callbacks.onInputChange({ kind: "project", path: source(refused) });
   await cycle([refused]);
   await watch.settle();
-  assert.deepEqual(
-    log(refused).slice(10),
+  const afterLoss = (target: string): string[] =>
     recheck(
-      refused,
+      target,
       {
         invalidate: true,
-        changed: [source(refused)],
-        external: [source(refused)],
+        changed: [source(target)],
+        external: [source(target)],
       },
       0,
-    ),
+    );
+  assert.deepEqual(
+    log(refused).slice(10),
+    afterLoss(refused),
     "a recovered watch takes resident checks directly",
   );
   assert.deepEqual(log(failing).slice(6), [
@@ -320,7 +333,74 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     `refresh:true@0 ${source(failing)}`,
   ]);
 
-  // 4. A check that threw reported no Program, so settle hands its watch the
+  // 4. A factory that throws leaves no watch to refresh on the next cycle.
+  const requests = changes.length;
+  const failures = errors.length;
+  const pair = [unavailable, sibling];
+  await cycle(pair);
+  await watch.settle();
+  assert.equal(changes.length, requests + 1, "retry creation once");
+  await cycle(pair);
+  await watch.settle();
+  assert.equal(
+    changes.length,
+    requests + 1,
+    "repeated topology creation failure scheduled another cycle",
+  );
+  assert.deepEqual(errors.slice(failures), [
+    "unavailable: creation refused",
+    "unavailable: creation refused",
+  ]);
+  assert.deepEqual(log(unavailable), [
+    'run {"invalidate":true}',
+    "read",
+    'run {"reload":true}',
+    "read",
+  ]);
+  assert.deepEqual(log(sibling), firstCheck(sibling));
+
+  refuseCreation.delete(unavailable);
+  topologies
+    .get(sibling)!
+    .callbacks.onInputChange({ kind: "project", path: source(sibling) });
+  assert.equal(changes.length, requests + 2);
+  await cycle(pair);
+  await watch.settle();
+  assert.deepEqual(log(unavailable).slice(4), [
+    "refresh:false+reportFollows",
+    ...recheck(unavailable, { reload: true }, 0),
+  ]);
+  const recovered = topologies.get(unavailable)!;
+  recovered.callbacks.onInputChange({
+    kind: "project",
+    path: source(unavailable),
+  });
+  assert.equal(changes.length, requests + 3);
+  await cycle(pair);
+  await watch.settle();
+  assert.deepEqual(log(unavailable).slice(10), afterLoss(unavailable));
+  assert.equal(changes.length, requests + 3);
+
+  // A returning project gets its own retry. If creation then succeeds but
+  // listing fails, the attached watch still needs a cycle to recover.
+  refuseCreation.add(refused);
+  await cycle([refused]);
+  await watch.settle();
+  assert.equal(recovered.closed, true);
+  assert.equal(changes.length, requests + 4);
+  refuseCreation.delete(refused);
+  await cycle([refused]);
+  await watch.settle();
+  assert.equal(changes.length, requests + 5);
+  assert.deepEqual(errors.slice(failures + 2), [
+    "refused: creation refused",
+    "refused: listing refused",
+  ]);
+  await cycle([refused]);
+  await watch.settle();
+  assert.equal(changes.length, requests + 5);
+
+  // 5. A check that threw reported no Program, so settle hands its watch the
   // failure, which lists while the registration waits (#2016).
   await watch
     .checksAsync()(consumer, [throwing])
@@ -366,6 +446,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   assert.equal(topologies.get(closing)!.closed, true);
   assert.equal(topologies.has(queued), false);
   assert.equal(sessions, before);
+  assert.equal(closedSessions, sessions);
 }
 
 async function waitUntil(predicate: () => boolean): Promise<void> {
@@ -441,6 +522,8 @@ class ScriptedTopology implements ReturnType<
     await new Promise((resolve) => setImmediate(resolve));
     this.entries.push("setProjectInputs");
   }
+
+  public async flushNotifications(): Promise<void> {}
 
   public async whenIdle(): Promise<void> {}
 

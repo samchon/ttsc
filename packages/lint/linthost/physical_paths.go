@@ -8,6 +8,9 @@ import (
   "runtime"
   "slices"
   "strings"
+  "weak"
+
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 )
 
 // physicalPaths resolves Program files to their physical paths. Files share far
@@ -21,6 +24,11 @@ import (
 type physicalPaths struct {
   generation  uint64
   directories map[string]*physicalDirectory
+  // Only linked directories need a reverse entry. The physical spelling
+  // itself is already indexed by directories (#3231).
+  aliases map[string]map[string]*physicalDirectory
+  // A change report names edits, not the imports of the next borrowed Program.
+  borrowed weak.Pointer[shimcompiler.Program]
   // files holds the files that no directory answers: links, missing files and
   // spellings that differ from the directory entry.
   files map[string]string
@@ -44,6 +52,10 @@ type physicalPaths struct {
 // directory is listed too, so listings counts only those of the kept ones. names
 // counts the reported names asked what they are now, which a known source is not.
 type physicalPathWork struct{ directories, listings, files, components, bases, names int }
+
+// physicalEntry identifies one name in a directory reached by several paths.
+// Distinct spellings of the name can coexist on a case-sensitive volume.
+type physicalEntry struct{ directory, name string }
 
 type physicalDirectory struct {
   // generation last confirmed physical.
@@ -101,6 +113,7 @@ func (p *physicalPaths) forget(files ...string) map[string]string {
   p.settled = false
   before, known := make(map[string]string, len(files)), true
   targets, names := make(map[string]struct{}, len(files)), map[string][]string{}
+  seen := map[physicalEntry]struct{}{}
   for _, file := range files {
     if answer, ok := p.known(file); ok {
       before[file] = answer
@@ -112,7 +125,17 @@ func (p *physicalPaths) forget(files ...string) map[string]string {
     if directory := p.directories[physical]; directory != nil {
       physical = directory.physical
     }
-    names[physical] = append(names[physical], filepath.Base(file))
+    // Visit all aliases once per distinct entry (#3231). A directory
+    // without aliases needs no additional index.
+    name := filepath.Base(file)
+    if len(p.aliases[physical]) != 0 {
+      key := physicalEntry{physical, name}
+      if _, duplicate := seen[key]; duplicate {
+        continue
+      }
+      seen[key] = struct{}{}
+    }
+    names[physical] = append(names[physical], name)
   }
   for file, answer := range p.files {
     if _, through := targets[strings.ToLower(answer)]; known && !through && answer != file {
@@ -122,15 +145,57 @@ func (p *physicalPaths) forget(files ...string) map[string]string {
     p.open[file] = struct{}{}
     delete(p.files, file)
   }
-  for path, directory := range p.directories {
-    for _, name := range names[directory.physical] {
-      if _, listed := directory.plain[name]; listed {
+  for physical, reported := range names {
+    p.eachDirectory(physical, func(path string, directory *physicalDirectory) {
+      invalidate := func(name string) {
         directory.plain[name] = false
         p.open[filepath.Join(path, name)] = struct{}{}
       }
-    }
+      var ambiguous map[string]struct{}
+      for _, name := range reported {
+        if _, listed := directory.plain[name]; listed {
+          invalidate(name)
+        } else if isLintSourceFileName(name) {
+          // A watch can spell a file differently from its directory. Group
+          // these misses so one batch walks the listing at most once.
+          if ambiguous == nil {
+            ambiguous = map[string]struct{}{}
+          }
+          ambiguous[strings.ToLower(name)] = struct{}{}
+        }
+      }
+      if len(ambiguous) != 0 {
+        for name := range directory.plain {
+          if _, possible := ambiguous[strings.ToLower(name)]; possible {
+            invalidate(name)
+          }
+        }
+      }
+    })
   }
   return before
+}
+
+// eachDirectory visits exactly the spellings of one physical directory.
+func (p *physicalPaths) eachDirectory(physical string, visit func(string, *physicalDirectory)) {
+  if directory := p.directories[physical]; directory != nil && !directory.linked {
+    visit(physical, directory)
+  }
+  for path, alias := range p.aliases[physical] {
+    visit(path, alias)
+  }
+}
+
+// dropDirectory retires both directions together, including on link retargets.
+func (p *physicalPaths) dropDirectory(path string) {
+  if directory := p.directories[path]; directory != nil && directory.linked {
+    aliases := p.aliases[directory.physical]
+    delete(aliases, path)
+    if len(aliases) == 0 {
+      delete(p.aliases, directory.physical)
+    }
+  }
+  delete(p.directories, path)
 }
 
 // follow admits a report of what changed since the last use. Each named path
@@ -157,7 +222,13 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
     }
     covered[path] = true
     names = append(names, path)
-    directory := p.directories[filepath.Dir(path)]
+    parent := filepath.Dir(path)
+    directory := p.directories[parent]
+    if directory != nil && directory.linked {
+      // A replaced subtree may only have members under its physical
+      // spelling. Keep the entry name even if it disappeared (#3231).
+      covered[filepath.Join(directory.physical, filepath.Base(path))] = true
+    }
     if isLintSourceFileName(path) {
       if directory == nil {
         moved, list = true, true
@@ -165,7 +236,7 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
         moved = true
         p.work.names++
         info, err := os.Stat(path)
-        confirm = confirm || err == nil && info.IsDir()
+        confirm = confirm || err != nil || info.IsDir()
       }
       continue
     }
@@ -175,9 +246,13 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
       continue
     }
     confirm = true
-    if directory == nil && err == nil && !info.IsDir() {
-      // The directory can be another path of a known one, which lists the name.
-      names = append(names, filepath.Join(realProjectPath(filepath.Dir(path)), filepath.Base(path)))
+    if directory == nil {
+      // A parent outside the source set can alias a known directory.
+      if physical := realProjectPath(parent); physical != parent {
+        entry := filepath.Join(physical, filepath.Base(path))
+        covered[entry] = true
+        names = append(names, entry)
+      }
     }
   }
   if len(covered) == 0 && !list {
@@ -336,6 +411,44 @@ func (p *physicalPaths) current() *pathLinks {
 // directory either.
 func (p *physicalPaths) answer(files []string, workers int) {
   p.settled = false
+  if len(files) < 2 || len(p.aliases) == 0 {
+    p.answerEntries(files, workers)
+    return
+  }
+  // All callers give us a private work list. Ask one spelling of a
+  // previously ordinary entry first. Only a still-ordinary answer can
+  // settle the other spellings. Links and missing files may differ.
+  seen := map[physicalEntry]struct{}{}
+  var pending []string
+  first := files[:0]
+  for _, file := range files {
+    directory := p.directories[filepath.Dir(file)]
+    if directory != nil && directory.generation == p.generation && len(p.aliases[directory.physical]) != 0 {
+      name := filepath.Base(file)
+      if _, listed := directory.plain[name]; listed {
+        key := physicalEntry{directory.physical, name}
+        if _, duplicate := seen[key]; duplicate {
+          pending = append(pending, file)
+          continue
+        }
+        seen[key] = struct{}{}
+      }
+    }
+    first = append(first, file)
+  }
+  p.answerEntries(first, workers)
+  pending = slices.DeleteFunc(pending, func(file string) bool {
+    _, known := p.known(file)
+    return known
+  })
+  if len(pending) != 0 {
+    p.answerEntries(pending, workers)
+  }
+}
+
+// answerEntries reads each unsettled spelling once and shares a confirmed
+// ordinary entry across the listings of its physical directory.
+func (p *physicalPaths) answerEntries(files []string, workers int) {
   resolved, plain := make([]string, len(files)), make([]bool, len(files))
   runWorkers(workers, len(files), func(i int) {
     resolved[i] = realProjectPath(files[i])
@@ -346,15 +459,19 @@ func (p *physicalPaths) answer(files []string, workers int) {
   for i, file := range files {
     parent, name := filepath.Dir(file), filepath.Base(file)
     if directory := p.directories[parent]; plain[i] && directory != nil && resolved[i] == filepath.Join(directory.physical, name) {
+      if directory.plain[name] {
+        // A preceding answer in this batch already restored the entry.
+        continue
+      }
       if _, listed := directory.plain[name]; !listed {
         p.relist(parent, name)
       }
       if _, listed := directory.plain[name]; listed {
-        for _, alias := range p.directories {
-          if _, listed := alias.plain[name]; listed && alias.physical == directory.physical {
+        p.eachDirectory(directory.physical, func(_ string, alias *physicalDirectory) {
+          if _, listed := alias.plain[name]; listed {
             alias.plain[name] = true
           }
-        }
+        })
         continue
       }
     }
@@ -362,10 +479,15 @@ func (p *physicalPaths) answer(files []string, workers int) {
   }
 }
 
-// relist adds what a directory got since its listing, which holds no entry name.
-// An edit can import such a file in the same generation. Outside the listing it
-// would answer itself as a loop does, and every later report would ask it again.
-// Where the listing has the name in another letter case, no new entry is missing.
+// relist refreshes the directory when an import reaches a new ordinary file.
+// Keep outstanding questions open until their own path resolution finishes.
+// Retire deleted names on the same read so case checks and retained keys depend
+// on the current listing even when generated sources rotate forever (#3334).
+//
+// A case match skips the read but cannot establish an exact name. Leave
+// that file and files from a different generation to answerEntries.
+// Otherwise one listing serves all aliases. Each alias visits its old
+// and new names once, preserving the status of surviving entries.
 func (p *physicalPaths) relist(path, name string) {
   directory := p.directories[path]
   if directory.generation != p.generation {
@@ -378,24 +500,47 @@ func (p *physicalPaths) relist(path, name string) {
   }
   entries := plainEntries(path)
   p.work.listings++
-  for _, alias := range p.directories {
-    if alias.plain == nil || alias.physical != directory.physical {
-      continue
+  // A successful listing of a stable directory includes the ordinary file
+  // that prompted this read. An empty result can mean the read failed.
+  if len(entries) == 0 {
+    return
+  }
+  p.eachDirectory(directory.physical, func(_ string, alias *physicalDirectory) {
+    if alias.plain == nil {
+      return
+    }
+    for entry := range alias.plain {
+      if !entries[entry] {
+        delete(alias.plain, entry)
+      }
     }
     for entry := range entries {
       if _, listed := alias.plain[entry]; !listed {
         alias.plain[entry] = true
       }
     }
-  }
+  })
 }
 
 // prepare answers every file of one Program on at most workers goroutines and
 // drops the directories none of them is in.
 func (p *physicalPaths) prepare(files []string, workers int) {
+  // A borrowed membership can change within a generation. Keep only the
+  // exceptional answers and pending questions that still have a consumer.
+  var departed map[string]struct{}
+  if len(p.files)+len(p.open) != 0 {
+    departed = make(map[string]struct{}, len(p.files)+len(p.open))
+    for file := range p.files {
+      departed[file] = struct{}{}
+    }
+    for file := range p.open {
+      departed[file] = struct{}{}
+    }
+  }
   seen := make(map[string]struct{}, len(p.directories))
   var parents []string
   for _, file := range files {
+    delete(departed, file)
     parent := filepath.Dir(file)
     if _, ok := seen[parent]; !ok {
       seen[parent] = struct{}{}
@@ -405,8 +550,12 @@ func (p *physicalPaths) prepare(files []string, workers int) {
   p.confirm(parents, workers)
   for parent := range p.directories {
     if _, ok := seen[parent]; !ok {
-      delete(p.directories, parent)
+      p.dropDirectory(parent)
     }
+  }
+  for file := range departed {
+    delete(p.files, file)
+    delete(p.open, file)
   }
   var rest []string
   for _, file := range files {
@@ -489,8 +638,17 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
   p.work.directories += len(unresolved)
   for i, parent := range unresolved {
     resolved[i].generation = p.generation
+    p.dropDirectory(parent)
     p.directories[parent] = resolved[i]
     if resolved[i].linked {
+      if p.aliases == nil {
+        p.aliases = map[string]map[string]*physicalDirectory{}
+      }
+      physical := resolved[i].physical
+      if p.aliases[physical] == nil {
+        p.aliases[physical] = map[string]*physicalDirectory{}
+      }
+      p.aliases[physical][parent] = resolved[i]
       p.settled = false
     }
   }

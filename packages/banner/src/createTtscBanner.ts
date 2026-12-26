@@ -108,7 +108,8 @@ const FRAMEWORK_KEYS = new Set<string>([
  *   so creating a nearer config or a second file beside the match changes the
  *   descriptor inputs. Native evaluation validates ambiguous or invalid config;
  *   this factory supplies observations rather than treating existence as a
- *   valid banner. SHA-256 covers candidate bytes and a distinct directory marker.
+ *   valid banner. A file that hashes to the directory marker remains an input
+ *   without a hash, so its later replacement by a directory cannot pass replay.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   Registration validation, discovery observations and descriptor construction
@@ -203,7 +204,7 @@ function bannerConfigInputs(
       : path.resolve(base, configFile);
     const observed = observeConfigCandidate(file);
     return {
-      hashes: { [file]: observed.hash },
+      hashes: observed.hash === undefined ? {} : { [file]: observed.hash },
       inputs: [file],
       realpaths: { [file]: observed.realpath },
     };
@@ -228,7 +229,7 @@ function configDiscoveryInputs(
       const candidate = path.join(directory, name);
       const observed = observeConfigCandidate(candidate);
       inputs.push(candidate);
-      hashes[candidate] = observed.hash;
+      if (observed.hash !== undefined) hashes[candidate] = observed.hash;
       realpaths[candidate] = observed.realpath;
       if (observed.existsAsFile) foundFile = true;
     }
@@ -253,7 +254,7 @@ function hostInputRealpath(file: string): string | null {
  */
 function observeConfigCandidate(file: string): {
   existsAsFile: boolean;
-  hash: string | null;
+  hash?: string | null;
   realpath: string | null;
 } {
   let stat: fs.Stats;
@@ -271,6 +272,8 @@ function observeConfigCandidate(file: string): {
       .createHash("sha256")
       .update(fs.readFileSync(file))
       .digest("hex");
+    // Only a directory may publish the host's directory marker (#3343).
+    if (hash === DIRECTORY_INPUT_HASH) return { existsAsFile: true, realpath };
     return { existsAsFile: true, hash, realpath };
   } catch {
     return { existsAsFile: true, hash: null, realpath };

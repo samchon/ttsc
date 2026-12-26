@@ -441,6 +441,9 @@ func bindProjectRuleResolver(resolver RuleResolver) (RuleResolver, error) {
   }
   settings, err := resolver.ResolveProjectRules(allProjectRuleNames())
   if err != nil {
+    if store, ok := resolver.(*ConfigStore); ok {
+      return nil, failedConfig(store, err)
+    }
     return nil, err
   }
   return boundProjectRuleResolver{
@@ -1495,9 +1498,14 @@ func parseExternalConfigStore(raw any, configDir string) (*ConfigStore, error) {
 // guard so a config that `extends` itself (directly or transitively) is
 // rejected.
 func collectConfigStore(raw any, configDir, rootPath string) (*ConfigStore, error) {
-  return collectConfigStoreWithin(raw, configDir, rootPath, configDir, nil)
+  store, err := collectConfigStoreWithin(raw, configDir, rootPath, configDir, nil)
+  if err != nil {
+    return nil, err
+  }
+  return store, nil
 }
 
+// On failure the loader still needs the paths collected before the error.
 func collectConfigStoreWithin(
   raw any,
   configDir string,
@@ -1516,10 +1524,8 @@ func collectConfigStoreWithin(
     chain = []string{rootPath}
     store.paths = append(store.paths, rootPath)
   }
-  if err := collectConfigObject(store, raw, configDir, "config", chain, proofs); err != nil {
-    return nil, err
-  }
-  return store, nil
+  err := collectConfigObject(store, raw, configDir, "config", chain, proofs)
+  return store, err
 }
 
 // extendsDepthLimit caps how many `extends` hops collectConfigObject will
@@ -1863,6 +1869,28 @@ func LoadConfigResolver(entry *PluginEntry, cwd, tsconfigPath string) (RuleResol
   return loadConfigResolverForEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
 }
 
+// A failed load carries only the observed paths. Neither partial rules nor
+// evaluation proofs should outlive the load or enter the resident memo.
+type configLoadError struct {
+  error
+  inputs *ConfigStore
+}
+
+func (e *configLoadError) Unwrap() error { return e.error }
+
+func failedConfig(store *ConfigStore, err error) error {
+  return &configLoadError{err, &ConfigStore{
+    paths:            store.paths,
+    directories:      store.directories,
+    directoryEntries: store.directoryEntries,
+  }}
+}
+
+type configConflict struct {
+  error
+  directory string
+}
+
 func loadConfigResolverForEntry(
   entry *PluginEntry,
   cwd string,
@@ -1889,39 +1917,36 @@ func loadConfigResolverForEntry(
       return nil, fmt.Errorf("@ttsc/lint: \"configFile\" must not be empty")
     }
     location := resolveConfigFilePathForProject(configFile, cwd, tsconfigPath, useExplicitConfigDir)
-    return loadConfigResolver(location, resolutionRoot, proofs)
+    return loadConfigResolver(location, resolutionRoot, proofs, nil)
   }
 
-  discovered, err := findLintConfigFileForProject(cwd, tsconfigPath, useExplicitConfigDir, stat)
-  if err != nil {
-    return nil, err
-  }
+  origins := discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir)
+  discovered, err := findLintConfigFromOrigins(origins, stat)
   if discovered == "" {
-    return nil, fmt.Errorf(
-      "%w (searched upward from %s); create one or set \"configFile\" on the tsconfig plugin entry",
-      errNoLintConfigFile,
-      strings.Join(discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir), ", then from "),
-    )
+    var stop string
+    if conflict, ok := err.(*configConflict); ok {
+      stop = conflict.directory
+    } else if err == nil {
+      err = fmt.Errorf(
+        "%w (searched upward from %s); create one or set \"configFile\" on the tsconfig plugin entry",
+        errNoLintConfigFile,
+        strings.Join(origins, ", then from "),
+      )
+    }
+    store := &ConfigStore{}
+    appendConfigDiscovery(store, origins, stop)
+    return nil, failedConfig(store, err)
   }
-  resolver, err := loadConfigResolver(discovered, resolutionRoot, proofs)
-  if err != nil {
-    return nil, err
-  }
-  if store, ok := resolver.(*ConfigStore); ok {
-    appendConfigDiscovery(
-      store,
-      discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir),
-      filepath.Dir(discovered),
-    )
-  }
-  return resolver, nil
+  return loadConfigResolver(discovered, resolutionRoot, proofs, origins)
 }
 
 // appendConfigDiscovery records every directory the search for the config
 // passed, with the config names it looked for there. A config created in any of
 // them is nearer than the selected one, or competes with it.
 func appendConfigDiscovery(store *ConfigStore, origins []string, found string) {
-  found = filepath.Clean(found)
+  if found != "" {
+    found = filepath.Clean(found)
+  }
   for _, origin := range origins {
     for directory := filepath.Clean(origin); ; {
       appendConfigDirectories(
@@ -1947,10 +1972,13 @@ func loadConfigResolver(
   location string,
   resolutionRoot string,
   proofs *configProofs,
+  origins []string,
 ) (RuleResolver, error) {
   evaluated, err := loadConfigFileEvaluationWithin(location, resolutionRoot, proofs)
   if err != nil {
-    return nil, err
+    store := &ConfigStore{paths: []string{location}}
+    appendConfigDiscovery(store, origins, filepath.Dir(location))
+    return nil, failedConfig(store, err)
   }
   store, err := collectConfigStoreWithin(
     evaluated.value,
@@ -1959,11 +1987,12 @@ func loadConfigResolver(
     resolutionRoot,
     proofs,
   )
-  if err != nil {
-    return nil, err
-  }
   appendConfigPaths(store, evaluated.dependencies)
   appendConfigDirectories(store, evaluated.dependencyDirectories, evaluated.dependencyEntries)
+  appendConfigDiscovery(store, origins, filepath.Dir(location))
+  if err != nil {
+    return nil, failedConfig(store, err)
+  }
   appendResidentConfigEvaluation(store, location, evaluated)
   return store, nil
 }
@@ -2049,10 +2078,14 @@ func findLintConfigFileForProject(
   useExplicitConfigDir bool,
   stat func(string) (os.FileInfo, error),
 ) (string, error) {
+  return findLintConfigFromOrigins(discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir), stat)
+}
+
+func findLintConfigFromOrigins(origins []string, stat func(string) (os.FileInfo, error)) (string, error) {
   if stat == nil {
     stat = os.Stat
   }
-  for _, origin := range discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir) {
+  for _, origin := range origins {
     discovered, err := findLintConfigFileFromWith(origin, stat)
     if err != nil {
       return "", err
@@ -2104,7 +2137,8 @@ func findLintConfigFileFromWith(dir string, stat func(string) (os.FileInfo, erro
       for _, m := range matches {
         names = append(names, filepath.Base(m))
       }
-      return "", fmt.Errorf("@ttsc/lint: multiple lint config files found in %s (%s); set \"configFile\" explicitly", dir, strings.Join(names, ", "))
+      err := fmt.Errorf("@ttsc/lint: multiple lint config files found in %s (%s); set \"configFile\" explicitly", dir, strings.Join(names, ", "))
+      return "", &configConflict{err, dir}
     }
     if len(matches) == 1 {
       return matches[0], nil

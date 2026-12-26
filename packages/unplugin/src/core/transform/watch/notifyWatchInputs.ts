@@ -144,6 +144,7 @@ export function notifyWatchInputs(
     cached.result.type === "exception"
       ? undefined
       : cached.result.environmentInputs,
+    cached.compilerArguments?.wholeEnvironment,
   );
 }
 

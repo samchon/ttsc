@@ -27,7 +27,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    Refuse a registration for lack of watches while a closed handle still
  *    holds one. The handle is released, the registration succeeds and a
  *    possible loss is told. A refusal with nothing to release, or for another
- *    reason, throws.
+ *    reason, throws. Replace a watch during a notice. Its successor first hears
+ *    the next notice (#3132).
  * 3. Take the thread's watch of two platforms: Linux counts all its watches
  *    together, and macOS uses the system's own watch as it is.
  * 4. Edit a member of a watched project without any event of its own while other
@@ -104,6 +105,29 @@ export const test_inotify_queue_gauge_reports_a_burst_that_may_have_lost_events 
     open("sixth").close();
     refusals = ["ENOENT"];
     assert.throws(() => open("seventh"), /ENOENT/);
+    endRead();
+
+    // A notification can replace another watch before its turn.
+    const replace = gauge.watch("owner", { persistent: true }, (_, entry) => {
+      if (entry !== null) return;
+      retiring.close();
+      open("replacement");
+    });
+    const retiring = open("retiring");
+    burst(1, 4);
+    assert.deepEqual(
+      losses(),
+      ["second:null", "fourth:null"],
+      "loss reached a retired subscription",
+    );
+    replace.close();
+    endRead();
+    burst(1, 4);
+    assert.deepEqual(losses(), [
+      "second:null",
+      "fourth:null",
+      "replacement:null",
+    ]);
     endRead();
 
     // Only Linux drops events without a notice of its own.

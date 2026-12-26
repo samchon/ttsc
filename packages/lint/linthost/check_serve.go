@@ -11,6 +11,7 @@ import (
   "slices"
   "strings"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
@@ -99,12 +100,7 @@ type serveCheckResponse struct {
 type residentCheckState struct {
   LoadedProgramCheckState
   program *program
-  // retired is the Program apply dropped. It stays reachable until the next
-  // load finishes, so that load takes its unchanged files from the parse
-  // cache, as tsc's watch builds a new Program after files were added or
-  // removed, and then closes it; the per-file lint cache keyed by those files
-  // stays with them.
-  retired *program
+  retired *retiredCheckProgram
   // parsedFiles is the parse cache of the process, shared with every other
   // project it serves. A state made without one makes its own on first load,
   // so a reload still takes the files of its dropped Program.
@@ -115,17 +111,23 @@ type residentCheckState struct {
   listed []string
 }
 
+// retiredCheckProgram lends the weak parse cache strong references to the
+// current files until the replacement load finishes. Only its diagnostics
+// transfer to the new generation. Neither needs an open mapper (#3219).
+type retiredCheckProgram struct {
+  files       []*shimast.SourceFile
+  incremental shimcompiler.ResidentDiagnostics
+}
+
 func (s *residentCheckState) close() {
   s.discovery = nil
   s.ownership.clear()
-  s.importTargets = nil
-  s.projectResults.clear()
   if s.program != nil {
     s.program.close()
     s.program = nil
   }
-  s.closeRetired()
-  s.fileCache.clear()
+  s.retired = nil
+  s.listed = nil
   s.clearResidentLintState()
 }
 
@@ -135,8 +137,11 @@ func (s *residentCheckState) retire() {
   if s.program == nil {
     return
   }
-  s.closeRetired()
-  s.retired = s.program
+  s.retired = &retiredCheckProgram{
+    files:       s.program.tsProgram.SourceFiles(),
+    incremental: s.program.incremental,
+  }
+  s.program.close()
   s.program = nil
 }
 
@@ -147,13 +152,6 @@ func (s *residentCheckState) files() *shimcompiler.ParsedFileCache {
     s.parsedFiles = shimcompiler.NewParsedFileCache()
   }
   return s.parsedFiles
-}
-
-func (s *residentCheckState) closeRetired() {
-  if s.retired != nil {
-    s.retired.close()
-    s.retired = nil
-  }
 }
 
 func (s *LoadedProgramCheckState) resetEngine() {
@@ -274,9 +272,9 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported incremental compiler updates implement compatible edits and a real program reload handles topology changes instead of layered retries over stale source. Shared files are proven by their text, not by the project that parsed them.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the project selection, shared parsing, per-project working directory, serial stream ownership, Program release and exit-versus-response failures; tags are separated.
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; the working directory changes through os.Chdir to each project's native cwd; no shell command or guessed platform separator implements watch transitions.
-// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure-AST walks and directive parsing via exact SourceFile pointer caching, and unaffected files outside the reverse-reference closure also skip type-scoped rule walks while external-state, uncacheable contributor and project rules still evaluate current state. Reached sibling workspace packages lint in-process on the same Program and reuse whole-sibling results when unaffected. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
-// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result, and the first rule of a generation that needs the standalone checker builds it. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure-AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd, and type-scoped findings are reused whenever no global-scope, module-augmentation, ambient-module or transitive dependency changed. A source whose physical path moved, or whose config directory did, keeps neither. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Invalidation, incompatible transition, recovered request panic and loop exit close a Program's standalone checker and clear the caches, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced, since the parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure-AST walks and directive parsing via exact SourceFile pointer caching, and unaffected files outside the reverse-reference closure also skip type-scoped rule walks while external-state, uncacheable contributor and project rules still evaluate current state. Reached sibling workspace packages lint in-process on the same Program and reuse whole-sibling results when unaffected. In-place updates preserve file order and skip listing and comparing names. A reconstruction visits every file. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
+// @evidence contracts/performance.md#reuse-equivalent-work The last ordered list serves compatible edits even when a client loses its copy (#3260). One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result, and the first rule of a generation that needs the standalone checker builds it. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure-AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd, and type-scoped findings are reused whenever no global-scope, module-augmentation, ambient-module or transitive dependency changed. A source whose physical path moved, or whose config directory did, keeps neither. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Each project retains the last reported list of file names until replacement or close. Retirement closes the standalone checker and mapper hosts immediately. The next load borrows the files and incremental diagnostics until construction finishes or config validation fails. A compatible Program stays warm across a lint config error. That error clears the engine and file cache, retaining only a successfully validated rule resolver. A recovered panic or loop exit closes the Program and releases its loan. The parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   return theProcess.runCheckServeWithIO(in, out, os.Stderr, args)
 }
@@ -513,12 +511,19 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
 // cycle checks the project after req's changes. It leaves out a file list the
 // client says it holds.
 func (s *residentCheckState) cycle(opts *subcommandOpts, req serveCheckRequest) serveCheckResponse {
-  response := s.run(opts, s.apply(req))
+  reused := s.apply(req)
+  response := s.run(opts, reused)
   response.AnswersLookups = true
-  if req.ProgramFilesHeld && len(s.listed) != 0 && slices.Equal(response.ProgramFiles, s.listed) {
-    response.ProgramFiles, response.ProgramFilesUnchanged = nil, true
-  } else if response.ProgramFiles != nil {
-    s.listed = response.ProgramFiles
+  // An in-place update preserves membership and order even if lint config
+  // validation fails. A client without a copy can take the last list (#3260).
+  files := s.listed
+  if !reused || len(files) == 0 {
+    files = s.programFiles()
+  }
+  if req.ProgramFilesHeld && len(s.listed) != 0 && (reused || slices.Equal(files, s.listed)) {
+    response.ProgramFilesUnchanged = true
+  } else if files != nil {
+    response.ProgramFiles, s.listed = files, files
   }
   return response
 }
@@ -543,12 +548,19 @@ func (s *residentCheckState) run(
 
   engine, err := s.acquireEngine(&opts)
   if err != nil {
+    if s.retired != nil {
+      // The load that would have borrowed these files cannot start.
+      s.retired = nil
+      s.clearResidentLintState()
+    } else if s.importTargets != nil {
+      // Engine validation dropped the consumer cache before a cycle began.
+      s.importTargets.finishStandalone()
+    }
     fmt.Fprintln(&stderr, err)
     return s.response(2, stdout, stderr, false)
   }
 
   if s.program == nil {
-    retired := s.retired
     prog, parseDiags, err := loadProgram(
       opts.cwd,
       opts.tsconfig,
@@ -565,15 +577,14 @@ func (s *residentCheckState) run(
         process:            opts.process,
       },
     )
-    if err == nil && len(parseDiags) == 0 && prog != nil && retired != nil {
+    if err == nil && len(parseDiags) == 0 && prog != nil && s.retired != nil {
       // The lent files keep their per-file diagnostics, as a generation that
       // an update moves forward keeps them.
-      prog.incremental = retired.incremental
+      prog.incremental = s.retired.incremental
     }
-    s.closeRetired()
+    s.retired = nil
     if err != nil || len(parseDiags) > 0 || prog == nil {
       // The cached findings name files no Program holds any more.
-      s.fileCache.clear()
       s.clearResidentLintState()
     }
     if err != nil {
@@ -618,9 +629,7 @@ func (s *residentCheckState) run(
     // TypeScript batch is complete, so this reply needs no recovery check.
     fmt.Fprintln(&stderr, err)
     shimdw.FormatMixedDiagnostics(&stderr, astDiags, nil, opts.cwd)
-    response := s.response(2, stdout, stderr, reused)
-    response.TypeScriptDiagnosticsReported = true
-    return response
+    return s.checkedResponse(2, stdout, stderr, reused)
   }
   printLintDiagnosticsTiming(&stdout, opts.diagnostics, timing)
   if opts.diagnostics {
@@ -631,7 +640,7 @@ func (s *residentCheckState) run(
       s.programLoads,
       s.programUpdates,
       reused,
-      s.checkedFiles(),
+      s.program.checkedFiles,
     )
   }
   warnUnknownRules(&stderr, unknown)
@@ -644,10 +653,16 @@ func (s *residentCheckState) run(
   ); count > 0 {
     status = 2
   }
+  return s.checkedResponse(status, stdout, stderr, reused)
+}
+
+// checkedResponse acknowledges the complete TypeScript batch, even when lint
+// failed (#1869). Only that batch can report work for this request. An earlier
+// failure may leave a warm Program with the previous batch's count (#3279).
+func (s *residentCheckState) checkedResponse(status int, stdout, stderr bytes.Buffer, reused bool) serveCheckResponse {
   response := s.response(status, stdout, stderr, reused)
-  // The loaded Program's complete TypeScript batch is in this reply, so a
-  // failing status needs no independent recovery check (#1869).
   response.TypeScriptDiagnosticsReported = true
+  response.Telemetry.CheckedFiles = s.program.checkedFiles
   return response
 }
 
@@ -666,9 +681,7 @@ func (s *residentCheckState) response(
       ProgramLoads:   s.programLoads,
       ProgramUpdates: s.programUpdates,
       Reused:         reused,
-      CheckedFiles:   s.checkedFiles(),
     },
-    ProgramFiles:     s.programFiles(),
     WorkspaceOwner:   s.workspaceOwner(),
     WorkspaceConfigs: s.workspaceConfigs(),
     WorkspaceInputs:  s.workspaceInputs(),
@@ -683,13 +696,6 @@ func (s *residentCheckState) lookups() *shimcompiler.UnresolvedLookups {
   }
   found := shimcompiler.UnresolvedLookupsOf(s.program.tsProgram, s.program.compilerHostFS())
   return &found
-}
-
-func (s *residentCheckState) checkedFiles() int {
-  if s.program == nil {
-    return 0
-  }
-  return s.program.checkedFiles
 }
 
 func (s *residentCheckState) workspaceOwner() string {

@@ -37,6 +37,35 @@ type EmitHost = innerprinter.EmitHost
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This type declaration describes a data shape only; it opens no file, builds no path and branches on no platform.
 type EmitResolver = innerprinter.EmitResolver
 
+// TypeReferenceSerializationKind describes how to emit a type reference in
+// decorator metadata. Compare the result of GetTypeReferenceSerializationKind
+// with the constants below. Unknown calls for a runtime fallback (#3378).
+//
+// @evidence contracts/common.md#principled-implementation The alias names the exact return type of the compiler's EmitResolver method. Each constant refers to its upstream counterpart.
+// @evidence contracts/common.md#clear-and-simple-design Callers can name the method's return type and interpret its result without a conversion.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The bridge preserves the compiler's untyped constants without assigning numeric values or changing resolver behavior.
+// @evidence contracts/common.md#meaningful-documentation The comment identifies the query, the metadata it controls and the unresolved case.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The alias has no filesystem or process boundary.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The alias and constants perform no runtime operations.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work There is no computed result to reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The declarations hold no resources.
+type TypeReferenceSerializationKind = innerprinter.TypeReferenceSerializationKind
+
+const (
+  TypeReferenceSerializationKindUnknown                            = innerprinter.TypeReferenceSerializationKindUnknown
+  TypeReferenceSerializationKindTypeWithConstructSignatureAndValue = innerprinter.TypeReferenceSerializationKindTypeWithConstructSignatureAndValue
+  TypeReferenceSerializationKindVoidNullableOrNeverType            = innerprinter.TypeReferenceSerializationKindVoidNullableOrNeverType
+  TypeReferenceSerializationKindNumberLikeType                     = innerprinter.TypeReferenceSerializationKindNumberLikeType
+  TypeReferenceSerializationKindBigIntLikeType                     = innerprinter.TypeReferenceSerializationKindBigIntLikeType
+  TypeReferenceSerializationKindStringLikeType                     = innerprinter.TypeReferenceSerializationKindStringLikeType
+  TypeReferenceSerializationKindBooleanType                        = innerprinter.TypeReferenceSerializationKindBooleanType
+  TypeReferenceSerializationKindArrayLikeType                      = innerprinter.TypeReferenceSerializationKindArrayLikeType
+  TypeReferenceSerializationKindESSymbolType                       = innerprinter.TypeReferenceSerializationKindESSymbolType
+  TypeReferenceSerializationKindPromise                            = innerprinter.TypeReferenceSerializationKindPromise
+  TypeReferenceSerializationKindTypeWithCallSignature              = innerprinter.TypeReferenceSerializationKindTypeWithCallSignature
+  TypeReferenceSerializationKindObjectType                         = innerprinter.TypeReferenceSerializationKindObjectType
+)
+
 // EmitTextWriter is the sink the printer emits into; String() yields the text.
 //
 // @evidence contracts/common.md#principled-implementation The upstream writer interface alias preserves printing operations and text extraction as one compatible sink contract.

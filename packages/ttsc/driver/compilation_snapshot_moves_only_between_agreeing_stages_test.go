@@ -2,6 +2,7 @@ package driver
 
 import (
   "encoding/json"
+  "fmt"
   "os"
   "path/filepath"
   "slices"
@@ -69,6 +70,8 @@ func emptySnapshot(disk vfs.FS, id string) *compilationSnapshotFS {
 //     under both names of the file, or a refusal that leaves the view unmoved.
 //  2. Renew a moved view for one file: require that file's old text, every answer
 //     of the invocation, and the disk's state for everything else.
+//  3. Edit a target, add an alias and renew with a different link. Check stat
+//     answers under each spelling and the work of repeated single edits.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the advance and renewal of the snapshot view over a memory disk and a document another view wrote.
 // @evidence contracts/testing.md#independent-expectations The authored texts and links before and after the change state each answer.
@@ -226,10 +229,12 @@ func TestCompilationSnapshotMovesOnlyBetweenAgreeingStages(t *testing.T) {
   if _, moved := held.advance(filepath.Join(root, "absent.json"), nil, disk); moved {
     t.Error("a missing document moved the view")
   }
-  t.Setenv("TTSC_COMPILATION_SNAPSHOT_PUBLISH", "1")
-  if _, moved := held.advance(next, nil, disk); moved {
-    t.Error("a stage that publishes moved the view")
-  }
+  t.Run("publishing stage", func(t *testing.T) {
+    t.Setenv("TTSC_COMPILATION_SNAPSHOT_PUBLISH", "1")
+    if _, moved := held.advance(next, nil, disk); moved {
+      t.Error("a stage that publishes moved the view")
+    }
+  })
 
   disk.files[root+"/b.ts"], disk.files[root+"/c.ts"], disk.files[root+"/none.ts"] = "b2", "c2", "made"
   disk.links[root+"/b.ts"], disk.links[root+"/link.ts"] = root+"/c.ts", root+"/c.ts"
@@ -256,4 +261,74 @@ func TestCompilationSnapshotMovesOnlyBetweenAgreeingStages(t *testing.T) {
   if held.data.ID != "next" || held.data.Version != 1 {
     t.Errorf("renewed: the view is %q of version %d", held.data.ID, held.data.Version)
   }
+
+  t.Run("alias metadata", func(t *testing.T) {
+    disk := newLinkedDisk(root)
+    held := emptySnapshot(disk, "held")
+    held.ReadFile(file("a.ts"))
+    next := document(emptySnapshot(disk, "next"))
+    size := func(name string, length int64) {
+      disk.times[root+"/"+name] = &compilationSnapshotInfo{Filename: name, Length: length}
+    }
+    expect := func(name string, want int64) {
+      t.Helper()
+      if info := held.Stat(path(name)); info == nil || info.Size() != want {
+        t.Errorf("stale snapshot stat for %s: %v, want size %d", name, info, want)
+      }
+    }
+    move := func(name string) {
+      t.Helper()
+      if _, ok := held.advance(next, []tspath.RootedFilePath{file(name)}, disk); !ok {
+        t.Fatal("refused body edit")
+      }
+    }
+    size("link.ts", 1)
+    size("b.ts", 1)
+    for _, name := range []string{"a.ts", "link.ts", "b.ts"} {
+      expect(name, 1)
+      size(name, 3)
+    }
+    edit(disk)
+    move("a.ts")
+    expect("a.ts", 3)
+    expect("link.ts", 3)
+    expect("b.ts", 1)
+    disk.links[root+"/more.ts"] = root + "/a.ts"
+    size("more.ts", 3)
+    expect("more.ts", 3)
+    size("more.ts", 4)
+    disk.files[root+"/a.ts"] = "four"
+    move("a.ts")
+    expect("more.ts", 4)
+    held.renew(nil)
+    disk.links[root+"/more.ts"] = root + "/b.ts"
+    for _, name := range []string{"a.ts", "link.ts", "b.ts", "more.ts"} {
+      held.Stat(path(name))
+    }
+    size("more.ts", 5)
+    disk.files[root+"/b.ts"] = "three"
+    move("b.ts")
+    expect("more.ts", 5)
+  })
+  t.Run("alias work", func(t *testing.T) {
+    disk := newLinkedDisk(root)
+    disk.folds = true
+    next := document(emptySnapshot(disk, "next"))
+    work := func(count int) float64 {
+      held := emptySnapshot(disk, "held")
+      for i := range count {
+        name := fmt.Sprintf("Other%d.ts", i)
+        disk.files[root+"/"+name] = "x"
+        held.ReadFile(file(name))
+      }
+      return testing.AllocsPerRun(5, func() {
+        if _, ok := held.advance(next, []tspath.RootedFilePath{file("a.ts")}, disk); !ok {
+          t.Fatal("refused equal save")
+        }
+      })
+    }
+    if small, large := work(0), work(512); large > small+8 {
+      t.Errorf("single edit revisited unrelated names: %.0f vs %.0f allocations", small, large)
+    }
+  })
 }

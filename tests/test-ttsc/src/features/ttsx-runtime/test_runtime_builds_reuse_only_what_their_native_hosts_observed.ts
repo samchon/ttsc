@@ -20,7 +20,8 @@ import type { answerCommands } from "../../internal/answerCommands";
  * (samchon/ttsc#2350).
  *
  * 1. Build with a check host and a transform host, then again: nothing starts.
- * 2. Change each kind of input alone, those read and those not read.
+ * 2. Change each kind of input alone, including a compiler question only the
+ *    checker asked (#3290).
  * 3. Fail the check, and require no compile, no stored result and its state in the
  *    next check.
  * 4. Withhold or break each part of a report, and require every later run to build
@@ -29,7 +30,7 @@ import type { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification The production build finds, proves, runs, stores and restores over real files; the two hosts and the plugin load alone are answered.
  * @evidence contracts/testing.md#independent-expectations The authored output names the source, the rule and the variable it was built from, so a stale build shows as another text and a needless one as a started host.
- * @evidence contracts/testing.md#distinguishing-cases A read and an unread variable, a rule file, a descriptor, a source, a failed and a killed check, and one row for every part a report can lack or falsify.
+ * @evidence contracts/testing.md#distinguishing-cases Separate paths and different predicates at one path distinguish the two compiler records. Empty keys, malformed refusals and a legacy witness the other host appears to cover prevent hits until repair. Changes to a variable, a rule, a descriptor and a source exercise independent proofs. Failed checks and incomplete or conflicting reports must cost reuse.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no host, compiler or Node starts.
  */
 export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(): void {
@@ -298,6 +299,108 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
   const withValue =
     (value: Report) =>
     (report: Report): Report => ({ ...report, ...value });
+  // A check host can ask a resolution question that emit skips. In the
+  // second case both compilers ask about that path, but only the checker
+  // distinguishes a file from absence. The graph uses relative keys.
+  const candidate = at("candidate.ts");
+  for (const shared of [false, true]) {
+    edit();
+    const phases: IVariant = {
+      lint: (report) => {
+        const answer = { fileExists: fs.existsSync(candidate) };
+        return {
+          ...report,
+          compilerObservations: {
+            ...(report.compilerObservations as Report),
+            [candidate]: answer,
+          },
+          graph: {
+            configs: [at("tsconfig.json")],
+            inputObservations: { "candidate.ts": answer },
+          },
+        };
+      },
+      compile: (report) =>
+        shared
+          ? {
+              ...report,
+              compilerObservations: {
+                ...(report.compilerObservations as Report),
+                [candidate]: { directoryExists: false },
+              },
+            }
+          : report,
+    };
+    assert.deepEqual(run({}, phases).started, both);
+    assert.deepEqual(run({}, phases).started, [], "unchanged check input");
+    write("candidate.ts", "export {};");
+    assert.deepEqual(
+      run({}, phases).started,
+      both,
+      "check-only compiler input did not invalidate the emit",
+    );
+    assert.deepEqual(run({}, phases).started, [], "unchanged added input");
+    fs.unlinkSync(candidate);
+    assert.deepEqual(run({}, phases).started, both, "removed check input");
+  }
+  // A complete report must name every path, including the ones only one
+  // phase observed. A valid neighbor cannot stand for a lost entry (#3297).
+  for (const phase of ["lint", "compile"] as const) {
+    edit();
+    const malformed: IVariant = {
+      [phase]: (report: Report) => ({
+        ...report,
+        compilerObservations: {
+          ...(report.compilerObservations as Report),
+          "": { fileExists: false },
+        },
+      }),
+    };
+    assert.deepEqual(run({}, malformed).started, both, phase);
+    assert.deepEqual(
+      run().started,
+      both,
+      "an empty compiler path admitted a runtime hit",
+    );
+    assert.deepEqual(run().started, [], phase);
+  }
+  // A valid neighboring predicate or the other host's answer must not
+  // replace lost evidence from this phase (#3305).
+  const source = at("src/main.ts");
+  const current = sha(edit());
+  for (const phase of ["lint", "compile"] as const) {
+    for (const changes of [
+      { inputProofFailures: { "": "unobserved" } },
+      { inputProofFailures: { [source]: "NOT SAFE" } },
+      {
+        inputObservations: [],
+        inputHashes: { [source]: current },
+      },
+      {
+        inputObservations: undefined,
+        inputHashes: { [source]: sha("older") },
+        inputRealpaths: { [source]: source },
+      },
+    ]) {
+      const attempt = run(
+        {},
+        {
+          [phase]: (report: Report) => ({
+            ...report,
+            graph: { ...(report.graph as Report), ...changes },
+          }),
+        },
+      );
+      assert.equal(attempt.result.status, 0, phase);
+      assert.deepEqual(
+        attempt.started,
+        both,
+        "a lost graph proof allowed a hit",
+      );
+    }
+  }
+  assert.deepEqual(run().started, both, "a lost graph proof allowed a hit");
+  assert.deepEqual(run().started, [], "a repaired graph permits reuse");
   const older = {
     [at("src/main.ts")]: { readFile: { hash: sha("older"), ok: true } },
   };
@@ -306,6 +409,29 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
       lint: withValue({ observationsComplete: false }),
     },
     "a check without a graph": { lint: without("graph") },
+    "a check without compiler observations": {
+      lint: without("compilerObservationsComplete"),
+    },
+    "a check with a conflicting compiler answer": {
+      lint: withValue({ compilerObservations: older }),
+    },
+    "a check with a graph predicate outside its compiler proof": {
+      lint: withValue({
+        graph: {
+          configs: [at("tsconfig.json")],
+          inputObservations: { "candidate.ts": { fileExists: false } },
+        },
+      }),
+    },
+    "a check with only a legacy witness for another path": {
+      lint: withValue({
+        graph: {
+          configs: [at("tsconfig.json")],
+          inputHashes: { "candidate.ts": null },
+          inputRealpaths: { "candidate.ts": null },
+        },
+      }),
+    },
     "a check of an older source": {
       lint: withValue({
         graph: {
@@ -373,7 +499,7 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
   // The inputs stay as they are, so a build kept from one row serves the next.
   // Other plugins can name another build, so those rows follow themselves.
   const rows = Object.entries(unproved);
-  assert.equal(rows.length, 15);
+  assert.equal(rows.length, 19);
   edit();
   // The failed checks above asked the compiler for its own diagnostics.
   compiler.taken();

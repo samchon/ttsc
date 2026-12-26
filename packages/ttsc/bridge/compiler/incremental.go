@@ -15,6 +15,8 @@ package compiler
 
 import (
   "context"
+  "encoding/base64"
+  "maps"
   "reflect"
   "slices"
   "strings"
@@ -28,6 +30,7 @@ import (
   "github.com/microsoft/TypeScript/tsc/internal/core"
   innerdiagnostics "github.com/microsoft/TypeScript/tsc/internal/diagnostics"
   "github.com/microsoft/TypeScript/tsc/internal/json"
+  "github.com/microsoft/TypeScript/tsc/internal/locale"
   "github.com/microsoft/TypeScript/tsc/internal/module"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -206,7 +209,19 @@ func emitPastRefusals(ctx context.Context, inc *incremental.Program, options Emi
   return result, true
 }
 
-// buildInfoPastRefusals reads build information, but not one that records an
+// A decoded cache document can still contain invalid file numbers or null
+// entries. TypeScript-Go indexes them while constructing its snapshot (#3227).
+// Decline only the import. Checking and emitting run outside this boundary.
+func readBuildInfoProgram(parsed *innertsoptions.ParsedCommandLine, reader incremental.BuildInfoReader, host innercompiler.CompilerHost) (program *incremental.Program) {
+  defer func() {
+    if recover() != nil {
+      program = nil
+    }
+  }()
+  return incremental.ReadBuildInfoProgram(parsed, reader, host)
+}
+
+// buildInfoPastRefusals declines unreadable diagnostics and any report of an
 // output that could not be written. tsc repeats that report and never writes
 // the output while its source stays the same (samchon/ttsc#2764).
 type buildInfoPastRefusals struct {
@@ -215,16 +230,41 @@ type buildInfoPastRefusals struct {
 
 func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedCommandLine) *incremental.BuildInfo {
   info := r.BuildInfoReader.ReadBuildInfo(config)
-  if info == nil {
+  if info == nil || !info.IsValidVersion() {
     return nil
   }
+  for _, stored := range info.SemanticDiagnosticsPerFile {
+    // A lone file id records a file with no cached diagnostics yet.
+    if stored == nil || stored.FileId == 0 && (stored.Diagnostics == nil || !readableDiagnostics(stored.Diagnostics.Diagnostics, false)) {
+      return nil
+    }
+  }
   for _, stored := range info.EmitDiagnosticsPerFile {
-    // Of the reports an emit stores, only that one has no location.
-    if slices.ContainsFunc(stored.Diagnostics, func(diagnostic *incremental.BuildInfoDiagnostic) bool { return diagnostic.NoFile }) {
+    if stored == nil || !readableDiagnostics(stored.Diagnostics, true) {
       return nil
     }
   }
   return info
+}
+
+// Upstream resolves a diagnostic key only when displaying its message. Ask
+// the same formatter inside readBuildInfoProgram's recovery boundary so bad
+// keys, arguments and categories cannot escape in a lazy result (#3227).
+func readableDiagnostics(stored []*incremental.BuildInfoDiagnostic, emit bool) bool {
+  for _, diagnostic := range stored {
+    // Only a write refusal has no location among top-level emit reports.
+    if diagnostic == nil || emit && diagnostic.NoFile {
+      return false
+    }
+    diagnostic.Category.Name()
+    if diagnostic.MessageText == "" {
+      innerdiagnostics.Localize(locale.Default, nil, diagnostic.MessageKey, diagnostic.MessageArgs...)
+    }
+    if !readableDiagnostics(diagnostic.MessageChain, false) || !readableDiagnostics(diagnostic.RelatedInformation, false) {
+      return false
+    }
+  }
+  return true
 }
 
 // EmitFromBuildInfo runs upstream's incremental diagnostic and emit pipeline
@@ -235,7 +275,9 @@ func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedComman
 // outdated it is found and written again (samchon/ttsc#2913).
 //
 // Reading buildInfoBytes from memory keeps the transient build-info file out of
-// the Program's observed host filesystem. Returns the emit result, sorted
+// the Program's observed host filesystem. A supplied writer receives a JSON
+// record with optional spelling and binding evidence so a host may parse and
+// relocate the document before returning it. Returns the emit result, sorted
 // whole-program diagnostics and the exact number of files whose semantic
 // diagnostics were computed in this call (0 when NoCheck is enabled).
 //
@@ -248,14 +290,16 @@ func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedComman
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid or incompatible build info yields a nil old program so upstream performs a full check and emit instead of reusing partial state.
 // @evidence contracts/common.md#meaningful-documentation Native prose states build-info seeding, who decides what is reused, observation isolation, fallback behavior and the exact meaning of the returned checked count.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path resolution and output naming remain owned by parsed options, Program.Host and upstream incremental.Program.
-// @evidence contracts/performance.md#efficient-algorithms Hashes loaded sources and checks and emits only the files a change reaches when buildInfoBytes matches; falls back to linear whole-program work on a miss.
+// @evidence contracts/performance.md#efficient-algorithms Validates stored diagnostic trees and hashes loaded sources. Only an emitted record orders ambiguous bindings and the resulting proof digests. Matching evidence limits checking and emission to the files a change reaches.
 // @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream's per-file semantic diagnostics and emit state across processes under upstream's version, reference, signature and option proof and the state's own.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state and its snapshot live only for this call; emitted files transfer through options.WriteFile and returned results belong to the caller.
 func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) (*EmitResult, []*innerast.Diagnostic, int) {
   state := ResidentDiagnostics{Report: report}
   if parsed != nil && len(buildInfoBytes) > 0 && parsed.CompilerOptions() != nil && parsed.CompilerOptions().TsBuildInfoFile != "" {
-    state.restore(readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, buildInfoBytes))
-    // Upstream wrote these bytes, which do not say how the names were spelled.
+    reader := &bytesBuildInfoReader{data: buildInfoBytes}
+    state.restore(readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, reader))
+    state.proofs = reader.proofs
+    // An emit can record stripped declarations even with binding evidence.
     state.plain = true
   }
   diagnostics := state.Diagnostics(ctx, program)
@@ -264,6 +308,18 @@ func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsopt
   // The next process has no old text to compute a signature from. A cold start
   // resets them all, so this waits until the changes are settled.
   completeSerializedDeclarationSignatures(ctx, program, state.wrapper)
+  if write := options.WriteFile; write != nil {
+    options.WriteFile = func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+      // The runtime relocates this JSON object. Add the private payload to
+      // upstream's compact object without encoding the entire record again.
+      if data != nil && data.BuildInfo != nil && strings.HasSuffix(text, "}") {
+        if packed := packedFileProofs(program); len(packed) != 0 {
+          text = text[:len(text)-1] + `,"ttscFileProofs":"` + base64.StdEncoding.EncodeToString(packed) + `"}`
+        }
+      }
+      return write(name, text, data)
+    }
+  }
   emitResult := emitPastWithheld(ctx, state.wrapper, options, report)
   if emitResult != nil && len(emitResult.Diagnostics) > 0 {
     diagnostics = append(diagnostics, emitResult.Diagnostics...)
@@ -387,9 +443,9 @@ func (r ProgramResolutions) Shared(next ProgramResolutions) bool {
 }
 
 // Same reports whether the file filed under path asks for the same names in
-// next and each resolves to the same file name.
+// next and keeps each resolution's target and TypeScript extension origin.
 //
-// @evidence contracts/common.md#principled-implementation Name, resolution mode and resolved file name decide which file an import reaches.
+// @evidence contracts/common.md#principled-implementation Name and mode identify the lookup. The target alone cannot establish where a TypeScript extension came from.
 // @evidence contracts/common.md#clear-and-simple-design One helper compares both maps.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A name missing on either side is a difference.
 // @evidence contracts/common.md#meaningful-documentation Native prose defines the comparison.
@@ -404,11 +460,30 @@ func (r ProgramResolutions) Same(next ProgramResolutions, path tspath.PathKey) b
     resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, true)
 }
 
-// Agree reports whether each name the file filed under path asks for in both
-// generations resolves to the same file name. Names only one of them asks for
-// are not compared.
+// SameBindings compares the targets of the names of a retained source. Use
+// each generation's BoundReferences view when present. Details of a failed
+// resolution can affect compiler diagnostics but bind no Program file.
 //
-// @evidence contracts/common.md#principled-implementation A declaration text that names the same modules means the same thing only if those names still reach the same files.
+// @evidence contracts/common.md#principled-implementation Every name and mode must resolve to the same file or be unbound in both generations.
+// @evidence contracts/common.md#clear-and-simple-design The ordinary resolution comparison supplies the traversal.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Equal target sets cannot hide exchanged bindings.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes failed lookups from loaded targets.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The comparison uses the compiler's own file names.
+// @evidence contracts/performance.md#efficient-algorithms One lookup per name.
+// @evidence contracts/performance.md#reuse-equivalent-work A disk change outside the Program leaves the remaining bindings reusable.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The comparison retains nothing.
+func (r ProgramResolutions) SameBindings(next ProgramResolutions, path tspath.PathKey) bool {
+  return len(r.modules[path]) == len(next.modules[path]) &&
+    len(r.typeReferences[path]) == len(next.typeReferences[path]) &&
+    resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleName, true) &&
+    resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, true)
+}
+
+// Agree reports whether each name the file filed under path asks for in both
+// generations keeps its target and TypeScript extension origin. Names only one
+// of them asks for are not compared.
+//
+// @evidence contracts/common.md#principled-implementation Unchanged imports can reach another file or start supplying an extension themselves. Either can change a diagnostic.
 // @evidence contracts/common.md#clear-and-simple-design One helper compares both maps.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Unequal resolutions are never excused by an equal package name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states which names are left out.
@@ -443,10 +518,10 @@ func (r ProgramResolutions) droppedTargets(next ProgramResolutions, program *Pro
   return dropped
 }
 
-func resolutionsAgree[T any](previous, next module.ModeAwareCache[T], name func(T) string, all bool) bool {
+func resolutionsAgree[T any, R comparable](previous, next module.ModeAwareCache[T], outcome func(T) R, all bool) bool {
   for key, before := range previous {
     after, kept := next[key]
-    if !kept && all || kept && name(before) != name(after) {
+    if !kept && all || kept && outcome(before) != outcome(after) {
       return false
     }
   }
@@ -460,14 +535,19 @@ func resolvedModuleName(resolved *module.ResolvedModule) string {
   return string(resolved.ResolvedFileName)
 }
 
-// resolvedModuleOutcome is the resolved file name, or what a failed resolution
-// still found, which the report names: declarations that `exports` hides, or a
-// file no content mapper includes.
-func resolvedModuleOutcome(resolved *module.ResolvedModule) string {
+// Keep the extension origin separate so comparing successful lookups needs
+// no temporary strings, even for imports with explicit extensions (#3320).
+type moduleOutcome struct {
+  target                string
+  tsExtensionFromImport bool
+}
+
+// Failed resolutions can still name hidden declarations or unmapped files.
+func resolvedModuleOutcome(resolved *module.ResolvedModule) moduleOutcome {
   if name := resolvedModuleName(resolved); name != "" || resolved == nil {
-    return name
+    return moduleOutcome{target: name, tsExtensionFromImport: resolved != nil && resolved.ResolvedUsingTsExtension}
   }
-  return "\x00" + string(resolved.AlternateResult) + "\x00" + string(resolved.UnclaimedContentMapperFile)
+  return moduleOutcome{target: "\x00" + string(resolved.AlternateResult) + "\x00" + string(resolved.UnclaimedContentMapperFile)}
 }
 
 func resolvedTypeReferenceName(resolved *module.ResolvedTypeReferenceDirective) string {
@@ -497,6 +577,28 @@ func resolvedTypeReferenceName(resolved *module.ResolvedTypeReferenceDirective) 
 // @evidence contracts/performance.md#reuse-equivalent-work Loaded resolutions are read; nothing is resolved again.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned slice belongs to the caller and names files the Program already holds.
 func GetResolvedReferences(program *Program, file *innerast.SourceFile) (references []*innerast.SourceFile, missing bool) {
+  references, missing, _ = ResolutionsOf(program).references(program, file, false)
+  return references, missing
+}
+
+// BoundReferences reads the same references as GetResolvedReferences from
+// program's resolutions. If a resolved name has no Program file, it also
+// returns a view for this file alone that treats such names as unresolved.
+// A nil view means the original maps already describe the bindings.
+//
+// @evidence contracts/common.md#principled-implementation Only a successful resolution with no loaded target after redirects is masked. The unchanged names and modes still distinguish exchanged targets.
+// @evidence contracts/common.md#clear-and-simple-design The reference walk already knows whether the Program holds each target.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The Program owns target lookup. No extension decides whether the file was loaded.
+// @evidence contracts/common.md#meaningful-documentation The caller uses the optional view only for this file.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The Program owns paths and redirects.
+// @evidence contracts/performance.md#efficient-algorithms One reference walk and at most one shallow copy per affected name table of this file.
+// @evidence contracts/performance.md#reuse-equivalent-work Every file with complete bindings uses the original maps.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The view holds only this file's resolution entries. The caller owns the returned files.
+func (r ProgramResolutions) BoundReferences(program *Program, file *innerast.SourceFile) ([]*innerast.SourceFile, bool, *ProgramResolutions) {
+  return r.references(program, file, true)
+}
+
+func (r ProgramResolutions) references(program *Program, file *innerast.SourceFile, mask bool) (references []*innerast.SourceFile, missing bool, view *ProgramResolutions) {
   add := func(target *innerast.SourceFile, name string) {
     if target != nil {
       references = append(references, target)
@@ -504,12 +606,20 @@ func GetResolvedReferences(program *Program, file *innerast.SourceFile) (referen
       missing = true
     }
   }
-  for _, resolved := range program.GetResolvedModules()[file.PathKey()] {
+  path := file.PathKey()
+  for key, resolved := range r.modules[path] {
     if name := resolvedModuleName(resolved); name != "" {
-      add(program.GetSourceFileForResolvedModule(resolved), name)
+      target := program.GetSourceFileForResolvedModule(resolved)
+      add(target, name)
+      if mask && target == nil {
+        if view == nil {
+          view = &ProgramResolutions{modules: map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedModule]{path: maps.Clone(r.modules[path])}}
+        }
+        view.modules[path][key] = nil
+      }
     }
   }
-  for _, resolved := range program.GetResolvedTypeReferenceDirectives()[file.PathKey()] {
+  for key, resolved := range r.typeReferences[path] {
     if name := resolvedTypeReferenceName(resolved); name != "" {
       target := program.GetSourceFile(resolved.ResolvedFileName)
       if target == nil {
@@ -518,12 +628,29 @@ func GetResolvedReferences(program *Program, file *innerast.SourceFile) (referen
         }
       }
       add(target, name)
+      if mask && target == nil {
+        if view == nil {
+          view = &ProgramResolutions{}
+        }
+        if view.typeReferences == nil {
+          view.typeReferences = map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedTypeReferenceDirective]{path: maps.Clone(r.typeReferences[path])}
+        }
+        view.typeReferences[path][key] = nil
+      }
+    }
+  }
+  if view != nil {
+    if view.modules == nil && len(r.modules[path]) != 0 {
+      view.modules = map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedModule]{path: r.modules[path]}
+    }
+    if view.typeReferences == nil && len(r.typeReferences[path]) != 0 {
+      view.typeReferences = map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedTypeReferenceDirective]{path: r.typeReferences[path]}
     }
   }
   for _, reference := range file.ReferencedFiles {
     add(getSourceFileFromReference(program, file, reference), reference.FileName)
   }
-  return references, missing
+  return references, missing, view
 }
 
 // getSourceFileFromReference extends TypeScript-Go's resident-file lookup with

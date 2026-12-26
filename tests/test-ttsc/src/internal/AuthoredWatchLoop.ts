@@ -74,6 +74,7 @@ export namespace AuthoredWatchLoop {
     root: string,
     argv: string[] = [],
     checkOnly: boolean = false,
+    backend?: ConstructorParameters<typeof WatchTopology>[10],
   ) {
     const source = path.join(root, "src");
     const at = (file: string) => path.join(source, file);
@@ -152,7 +153,7 @@ export namespace AuthoredWatchLoop {
                 handler,
                 () =>
                   recorded.active &&
-                  (location === source || (recursive && location === root)),
+                  (recursive ? location === root : location === source),
               ),
           };
         },
@@ -172,6 +173,7 @@ export namespace AuthoredWatchLoop {
           ++located;
           return { files: members(), places: [] };
         },
+        backend,
       );
     const thread = Object.assign(new EventEmitter(), {
       postMessage: (opening: WatchTopologyWorkerProtocol.Opening): void => {

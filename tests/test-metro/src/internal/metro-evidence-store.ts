@@ -15,35 +15,12 @@ import {
 } from "../../../../packages/unplugin/src/api";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
+import { FactPackFixture } from "./FactPackFixture";
 
-interface MemoryStore {
-  /** Encoded values by hexadecimal key. */
-  entries: Map<string, string>;
-  name: string;
-  get(key: Buffer): unknown | Promise<unknown>;
-  set(key: Buffer, value: unknown): void | Promise<void>;
-  clear(): void;
-}
+type MemoryStore = FactPackFixture.MemoryStore;
+const { createMemoryStore, evidence } = FactPackFixture;
 
 const ENV_NAME = "TTSC_METRO_STORE_EVIDENCE_TEST";
-
-function createMemoryStore(): MemoryStore {
-  const entries = new Map<string, string>();
-  return {
-    entries,
-    name: "memory",
-    get(key) {
-      const stored = entries.get(key.toString("hex"));
-      return stored === undefined ? null : JSON.parse(stored);
-    },
-    set(key, value) {
-      entries.set(key.toString("hex"), JSON.stringify(value));
-    },
-    clear() {
-      entries.clear();
-    },
-  };
-}
 
 function observedInput(
   file: string,
@@ -259,21 +236,6 @@ async function assertSharedFacts(root: string): Promise<void> {
   full = false;
   await recovering.set(Buffer.from("m3"), result("m3"));
   assert.deepEqual((await hits(recovering)).hits, ["m3"]);
-}
-
-/** Evidence whose facts are told apart by their names alone. */
-function evidence(...names: string[]) {
-  return buildTransformEvidence(
-    names.map((name) => ({
-      file: path.resolve(name),
-      evidence: {
-        identity: name,
-        missing: false,
-        state: { codec: "host" as const, hash: name },
-      },
-    })),
-    undefined,
-  );
 }
 
 /**
@@ -773,7 +735,10 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
       {},
       valid,
       { version: 2, facts: stored.facts },
+      { ...stored, version: 2 },
       { ...stored, environment: [] },
+      { ...stored, wholeEnvironment: undefined },
+      { ...stored, wholeEnvironment: "invalid" },
       { ...stored, facts: "not-a-record" },
       { ...stored, facts: [[0]] },
       { ...stored, facts: { [pack!]: "0" } },

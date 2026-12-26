@@ -51,10 +51,12 @@ export interface ITtscPlugin {
    * Use a lowercase 64-digit digest for a file observed during descriptor
    * evaluation and `null` for a missing candidate. Ttsc's generated resolution
    * loaders also digest the stable kind marker for an existing directory
-   * candidate, so replacing that directory with a file invalidates the
-   * generation. The map is optional: ttsc still watches unhashed inputs, but
-   * persistent adapters conservatively decline narrow generation reuse because
-   * a later host snapshot cannot prove which state produced the descriptor.
+   * candidate. Reserve the digest of `ttsc:host-input:directory` followed by
+   * one NUL byte for directories. Omit the fingerprint of a file with that
+   * digest and keep its name in {@link hostInputs}. The map is optional: ttsc
+   * still watches unhashed inputs, but persistent adapters conservatively
+   * decline narrow generation reuse because a later host snapshot cannot prove
+   * which state produced the descriptor.
    *
    * Returning the map also declares that its files are every file the factory
    * read outside its module graph; `{}` declares that it read none. Only such a

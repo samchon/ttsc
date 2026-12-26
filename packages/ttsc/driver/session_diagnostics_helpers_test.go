@@ -95,6 +95,18 @@ func (d *memoryFS) DirectoryExists(path shimtspath.RootedDirectoryPath) bool {
   return len(entries.Files)+len(entries.Directories) != 0
 }
 
+// The missed lookup index asks whether a spelling still names a file
+// before it resolves a possible link (#3373). This disk has no clock.
+func (d *memoryFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
+  if text, ok := d.ReadFile(shimtspath.RootedFilePathFromPath(path)); ok {
+    return &compilationSnapshotInfo{Filename: shimtspath.GetBaseFileName(string(path)), Length: int64(len(text)), Bits: 0o644}
+  }
+  if d.DirectoryExists(shimtspath.RootedDirectoryPathFromPath(path)) {
+    return &compilationSnapshotInfo{Filename: shimtspath.GetBaseFileName(string(path)), Bits: os.ModeDir | 0o755}
+  }
+  return nil
+}
+
 func (d *memoryFS) GetAccessibleEntries(path shimtspath.RootedDirectoryPath) vfs.Entries {
   d.mu.RLock()
   defer d.mu.RUnlock()

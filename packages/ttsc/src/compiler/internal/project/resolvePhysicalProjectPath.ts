@@ -2,6 +2,12 @@ import fs from "node:fs";
 
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 
+type Owner =
+  | "selected config"
+  | "extended config"
+  | "project root"
+  | "bundled Go executable";
+
 /**
  * Resolve a project path before a reader uses its physical spelling. An
  * unavailable lookup retains the selected spelling. A POSIX physical path
@@ -22,27 +28,48 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
  */
 export function resolvePhysicalProjectPath(
   location: string,
-  owner:
-    | "selected config"
-    | "extended config"
-    | "project root"
-    | "bundled Go executable",
+  owner: Owner,
   realpath: (location: string) => string = nativeRealpath,
 ): string {
-  let physical: string;
-  try {
-    physical = realpath(location);
-  } catch {
-    return location;
+  return (
+    resolvePhysicalProjectPath.lookup(location, owner, realpath) ?? location
+  );
+}
+
+/**
+ * Let a watch distinguish an unavailable config from a resolved direct path.
+ *
+ * @evidence contracts/common.md#principled-implementation A failed lookup has no physical spelling. An unrepresentable native path still raises the project path error.
+ * @evidence contracts/common.md#clear-and-simple-design Readers and watchers use one lookup. Only readers that need a spelling substitute the selected name.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The result distinguishes success from failure even when the selected name matches the resolved path.
+ * @evidence contracts/common.md#meaningful-documentation The lookup documents the unavailable result and the separate encoding error.
+ * @evidence contracts/portability.md#os-neutral-implementation Native realpath follows links and the POSIX byte witness keeps undecodable paths distinct.
+ * @evidence contracts/performance.md#efficient-algorithms One realpath attempt supplies both the target and its availability without a separate existence check.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each visit needs the current target.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The lookup retains no state or handles.
+ */
+export namespace resolvePhysicalProjectPath {
+  /** Return null on lookup failure. Reject a known non-UTF-8 target. */
+  export function lookup(
+    location: string,
+    owner: Owner,
+    realpath: (location: string) => string = nativeRealpath,
+  ): string | null {
+    let physical: string;
+    try {
+      physical = realpath(location);
+    } catch {
+      return null;
+    }
+    if (physical.includes("\0"))
+      throw Object.assign(
+        new Error(`ttsc: ${owner} has no UTF-8 physical path: ${location}`),
+        {
+          code: "TTSC_UNREPRESENTABLE_PROJECT_PATH",
+        },
+      );
+    return physical;
   }
-  if (physical.includes("\0"))
-    throw Object.assign(
-      new Error(`ttsc: ${owner} has no UTF-8 physical path: ${location}`),
-      {
-        code: "TTSC_UNREPRESENTABLE_PROJECT_PATH",
-      },
-    );
-  return physical;
 }
 
 /** The host's physical path, as a byte witness where a string cannot hold it. */

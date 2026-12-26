@@ -3,15 +3,19 @@ package linthost
 import (
   "bytes"
   "context"
+  "crypto/sha256"
   "encoding/json"
   "errors"
   "fmt"
   "maps"
   "path/filepath"
   "slices"
+  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -132,6 +136,7 @@ func (s *editorLintState) loadOptions(options loadProgramOptions) loadProgramOpt
     return options
   }
   options.fs = s.overlay
+  options.recordEditorDocuments = true
   if options.parsedFiles == nil {
     options.parsedFiles = s.parsed
   }
@@ -245,12 +250,11 @@ func (s *editorLintState) bindEditorCycle(prog *program, engine *Engine, format 
 
 // syncOverlays makes the resident overlay match the editor's dirty buffers.
 // A buffer whose text is already parsed does not build a generation. A path
-// the Program does not contain is kept on the overlay for the next load and
-// is not treated as a topology change.
+// the Program never queried stays on the overlay for the next load.
 //
 // held names further dirty buffers whose text an earlier request brought. The
 // result is false when one of them is not here, so its text is missing. The
-// cached programs follow the buffers of files they already contain.
+// cached programs follow their sources and the documents they resolved with.
 func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays []serveOverlay, held ...string) bool {
   if s == nil || s.overlay == nil {
     return false
@@ -282,9 +286,19 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
       changed = append(changed, s.discard(path)...)
     }
   }
+  discarded := len(changed) != 0
   for path, text := range want {
     held, known := s.overlaid[path]
     if known && held.text == text {
+      if discarded {
+        // A removed direct buffer may have shadowed this spelling. The
+        // discard already queued it for the Program update below.
+        for _, spelling := range held.paths {
+          if _, present := s.overlay.Get(spelling); !present {
+            s.overlay.Set(spelling, text)
+          }
+        }
+      }
       continue
     }
     var spellings []string
@@ -323,6 +337,9 @@ func (s *editorLintState) hold(path, text string, spellings []string) []string {
     }
   }
   for _, spelling := range paths {
+    if _, direct := s.overlaid[spelling]; direct && spelling != path {
+      continue
+    }
     s.overlay.Set(spelling, text)
   }
   s.overlaid[path] = overlaidBuffer{text: text, paths: paths}
@@ -332,11 +349,49 @@ func (s *editorLintState) hold(path, text string, spellings []string) []string {
 // discard removes the buffer of path under every spelling, and returns them.
 func (s *editorLintState) discard(path string) []string {
   held := s.overlaid[path]
-  for _, spelling := range held.paths {
-    s.overlay.Unset(spelling)
-  }
   delete(s.overlaid, path)
+  for _, spelling := range held.paths {
+    if direct, keep := s.overlaid[spelling]; keep {
+      s.overlay.Set(spelling, direct.text)
+    } else {
+      s.overlay.Unset(spelling)
+    }
+  }
   return held.paths
+}
+
+// Before a new load, remove spellings learned from retired Programs. A link
+// can now lead elsewhere, so waiting until after the load would already have
+// supplied another source's buffer (#3162). Keep all direct editor names.
+func (s *editorLintState) resetProgramSpellings(live map[string]*program) {
+  if s == nil {
+    return
+  }
+  reset := false
+  for path, held := range s.overlaid {
+    if len(held.paths) <= 1 {
+      continue
+    }
+    for _, alias := range held.paths[1:] {
+      s.overlay.Unset(alias)
+    }
+    held.paths = []string{path}
+    s.overlaid[path] = held
+    reset = true
+  }
+  if !reset {
+    return
+  }
+  // A retired spelling can also be a direct name under the disk's case
+  // policy. Restore those names after all removals.
+  for path, held := range s.overlaid {
+    s.overlay.Set(path, held.text)
+    for _, prog := range live {
+      if names := overlayPathsForProgram(prog, path); len(names) > 1 {
+        s.hold(path, held.text, names[1:])
+      }
+    }
+  }
 }
 
 // alignOverlays puts the held buffers over the spellings of a Program that was
@@ -372,10 +427,88 @@ func (c *residentProgramCache) spellings(path string) []string {
   return names
 }
 
-// applyKnownSources updates cached programs for paths they already contain.
-// An unknown path stays on the overlay until a load can see it; it does not
-// drop the Program the way a config edit does. A buffer of a known file that
-// decides resolution, such as an imported package.json, does drop it.
+// editorDocuments records the queries an overlay can change. Each canonical
+// name holds a presence answer until a document read supplies a digest. The
+// config keeps its own answers across graph replacements without retaining a
+// compiler host. Each replacement releases the previous graph's queries.
+type editorDocuments struct {
+  sensitivity shimtspath.CaseSensitivity
+  files       sync.Map // canonical overlay name -> bool or [sha256.Size]byte
+}
+
+// editorDocumentFS observes file queries through a single compiler cache.
+type editorDocumentFS struct {
+  vfs.FS
+  config bool
+  reads  *editorDocuments
+}
+
+func recordEditorDocuments(fs vfs.FS, config bool) (vfs.FS, *editorDocuments) {
+  reads := &editorDocuments{sensitivity: vfs.CaseSensitivityOf(fs)}
+  return editorDocumentFS{FS: fs, config: config, reads: reads}, reads
+}
+
+func (d *editorDocuments) key(path string) string {
+  return shimtspath.Canonicalize(d.sensitivity, shimtspath.NormalizePath(path))
+}
+
+// Resolution can skip a candidate without reading it. An unsaved file can
+// satisfy that query even though the directory on disk has not changed
+// (#3355). A later existence check must keep a recorded document digest.
+func (fs editorDocumentFS) FileExists(path shimtspath.RootedFilePath) bool {
+  exists := fs.FS.FileExists(path)
+  fs.reads.files.LoadOrStore(fs.reads.key(string(path)), exists)
+  return exists
+}
+
+// Config parsing can open a base under any name. During module resolution
+// the source index covers successful code reads. Record misses even when
+// the compiler read directly without checking existence first.
+func (fs editorDocumentFS) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
+  text, ok := fs.FS.ReadFile(path)
+  if !ok {
+    // A readable overlay also supersedes a failed read after a positive
+    // existence check. Every override supplies both presence and text.
+    fs.reads.files.Store(fs.reads.key(string(path)), false)
+  } else if fs.config || isJSONDocument(string(path)) {
+    key := fs.reads.key(string(path))
+    previous, _ := fs.reads.files.Load(key)
+    if _, recorded := previous.([sha256.Size]byte); !recorded {
+      fs.reads.files.Store(key, sha256.Sum256([]byte(text)))
+    }
+  }
+  return text, ok
+}
+
+// changedEditorDocument checks only this changed name. A presence probe in
+// one phase cannot stand for a content read in the other.
+func (p *program) changedEditorDocument(path string) bool {
+  if p.editorConfig == nil {
+    return false
+  }
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
+  if !ok {
+    return false
+  }
+  key := p.editorConfig.key(path)
+  for _, queries := range []*editorDocuments{p.editorConfig, p.editorModules} {
+    before, known := queries.files.Load(key)
+    if !known {
+      continue
+    }
+    if present, probe := before.(bool); probe {
+      if p.sourceDisk().FileExists(name) != present {
+        return true
+      }
+    } else if text, ok := p.readSource(name); !ok || sha256.Sum256([]byte(text)) != before.([sha256.Size]byte) {
+      return true
+    }
+  }
+  return false
+}
+
+// applyKnownSources updates cached programs for sources and inputs that
+// selected their options or modules, even without a JSON import (#3324).
 func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   if c == nil || len(paths) == 0 {
     return nil
@@ -387,7 +520,7 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   for key, prog := range c.entries {
     known := make([]string, 0, len(paths))
     for _, path := range paths {
-      if prog.sourceFileByPath(path) == nil {
+      if prog.sourceFileByPath(path) == nil && !prog.changedEditorDocument(path) {
         continue
       }
       known = append(known, path)
@@ -464,7 +597,7 @@ func lspOverlayCommand(
       converged = true
       break
     }
-    if err := opts.resident.editor.setOverlayText(prog, target, next); err != nil {
+    if err := setCommandText(prog, target, next); err != nil {
       fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
       return nil, 2
     }
@@ -497,23 +630,43 @@ func borrowOverlayProgram(
   release = func() {}
   if editor := opts.resident.editor; opts.resident.programs != nil && editor != nil && editor.overlay != nil {
     acquired, diags, _, err := acquireProgram(opts, engine.needsStandalone)
-    if err == nil && len(diags) == 0 && acquired != nil && acquired.sourceFS != nil {
-      prev, had := editor.overlay.Get(target)
+    if err == nil && len(diags) == 0 && acquired != nil && acquired.sourceFS == editor.overlay {
       putBack := acquired.rememberGeneration()
-      if err := editor.setOverlayText(acquired, target, start); err != nil {
-        return nil, restore, release, 2
+      paths := overlayPathsForProgram(acquired, target)
+      type override struct {
+        text string
+        set  bool
       }
-      acquired.applyChange(target)
+      previous := make([]override, len(paths))
+      for i, path := range paths {
+        previous[i].text, previous[i].set = editor.overlay.Get(path)
+      }
+      // The caller cannot defer restoration until this first update returns.
+      ready := false
+      defer func() {
+        if !ready {
+          restore()
+        }
+      }()
       restore = func() {
-        if had {
-          _ = editor.setOverlayText(acquired, target, prev)
-        } else {
-          editor.unsetOverlayText(acquired, target)
+        for i, path := range paths {
+          if previous[i].set {
+            editor.overlay.Set(path, previous[i].text)
+          } else {
+            editor.overlay.Unset(path)
+          }
         }
         putBack()
-        // The saved text can have moved while the command ran.
-        acquired.applyChange(target)
+        if ready {
+          // The saved text can have moved while the command ran.
+          acquired.applyChange(target)
+        }
       }
+      for _, path := range paths {
+        editor.overlay.Set(path, start)
+      }
+      acquired.applyChange(target)
+      ready = true
       return acquired, restore, release, 0
     }
   }
@@ -587,42 +740,17 @@ func overlayPathsForProgram(prog *program, path string) []string {
   return paths
 }
 
-// setOverlayText stores text for the path the compiler reads. The resident
-// overlay and a private program's source filesystem are the same OverlayFS
-// the host was loaded over. The state keeps the buffer when the overlay is its
-// own.
-func (s *editorLintState) setOverlayText(prog *program, path string, text string) error {
+// setCommandText writes only the temporary compiler view. A spelling with
+// an override may belong to another dirty buffer (#3163).
+func setCommandText(prog *program, path string, text string) error {
   overlay, ok := prog.sourceFS.(*driver.OverlayFS)
   if !ok || overlay == nil {
     return errOverlayMissing
   }
-  paths := overlayPathsForProgram(prog, path)
-  if s != nil && s.overlay == overlay {
-    s.hold(path, text, paths)
-    return nil
-  }
-  for _, entry := range paths {
+  for _, entry := range overlayPathsForProgram(prog, path) {
     overlay.Set(entry, text)
   }
   return nil
-}
-
-// unsetOverlayText removes every spelling setOverlayText wrote for path.
-func (s *editorLintState) unsetOverlayText(prog *program, path string) {
-  if prog == nil {
-    return
-  }
-  overlay, ok := prog.sourceFS.(*driver.OverlayFS)
-  if !ok || overlay == nil {
-    return
-  }
-  if s != nil && s.overlay == overlay {
-    s.discard(path)
-    return
-  }
-  for _, entry := range overlayPathsForProgram(prog, path) {
-    overlay.Unset(entry)
-  }
 }
 
 var errOverlayMissing = fmt.Errorf("@ttsc/lint: command program has no overlay filesystem")

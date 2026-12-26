@@ -320,8 +320,11 @@ export type RunBuildOptions = TtscBuildOptions & {
    */
   editedFiles?: readonly string[];
 
-  /** Retire upstream incremental state when a workspace host takes over emit. */
-  onWorkspaceEmit?: () => void;
+  /** Join the compiler and discard its state before a workspace transform emits. */
+  onWorkspaceEmit?: () => void | Promise<void>;
+
+  /** Join the resident transform before a compiler or one-shot host emits. */
+  retireTransformHost?: () => void | Promise<void>;
 
   /** Include owner Go sources in the watch's plugin reload population. */
   onWorkspaceSources?: TtscPluginSourceInputsHandler;

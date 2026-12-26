@@ -6,7 +6,6 @@ import (
 
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
-  shimtsoptions "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
@@ -44,7 +43,9 @@ type Session struct {
   prog    *Program
   // missed are the files of the Program that its resolutions did not find.
   missed shimcompiler.MissedMembers
-  // overridden holds the paths whose text ApplyAll put into the overlay.
+  // manifests indexes renamed package.json targets on the first JSON query.
+  manifests ManifestAliases
+  // overridden holds the overlay keys installed by this session (#3107).
   overridden map[string]struct{}
   // advancing is true while AdvanceContent applies its edits.
   advancing bool
@@ -111,18 +112,20 @@ func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Sessi
   return session
 }
 
-// rememberMissed takes from the observations of the last construction which
-// files of the Program its resolutions looked for and did not find.
+// rememberMissed refreshes the lookups that belong to this construction.
+// Misses come from its observations. Manifest aliases wait for a JSON edit.
 func (s *Session) rememberMissed() {
   s.missed = shimcompiler.MissedMembers{}
+  s.manifests = ManifestAliases{}
   if s.prog == nil || s.prog.TSProgram == nil {
     return
   }
   missed := s.prog.missedLookups()
+  s.manifests.Graph = missed.Manifests
   s.missed = missed.Members(s.prog.TSProgram, s.overlay.disk())
 }
 
-// missedLookups lists the paths that the last construction did not find. A
+// missedLookups lists absent paths and manifest reads of the construction. A
 // projecting Program is built through sourceInputs, whose answers join the
 // observer's only when it is checked, so both are asked (samchon/ttsc#2925).
 func (p *Program) missedLookups() shimcompiler.MissedLookups {
@@ -139,7 +142,12 @@ func (p *Program) missedLookups() shimcompiler.MissedLookups {
     for _, key := range observer.observationOrder {
       observed, before := observer.observations[key], listed[key]
       noFile, noDirectory := observed.noFile && !before.noFile, observed.noDirectory && !before.noDirectory
-      if !noFile && !noDirectory {
+      // The config parse and the module resolver have separate package
+      // caches. Both leave their manifest reads here, even after renew (#3370).
+      manifest := observed.proof.ReadFile != nil && observed.proof.ReadFile.OK &&
+        (before.proof.ReadFile == nil || !before.proof.ReadFile.OK) &&
+        strings.EqualFold(shimtspath.GetBaseFileName(key), "package.json")
+      if !noFile && !noDirectory && !manifest {
         continue
       }
       // A key is spelled in lower case only where the disk ignores case.
@@ -152,6 +160,9 @@ func (p *Program) missedLookups() shimcompiler.MissedLookups {
       }
       if noDirectory {
         missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
+      }
+      if manifest {
+        missed.Manifests = append(missed.Manifests, shimtspath.RootedFilePathFromPath(path))
       }
     }
     listed = observer.observations
@@ -194,6 +205,12 @@ func (s *Session) Apply(absPath, content string) bool {
   return loads == 0
 }
 
+// MaxBatchReplacements limits how often one batch can copy the whole Program's
+// file list and path index. Keep 64 body edits incremental even with
+// stripInternal, bounding the copied payload per project file to 64 pointers
+// and 64 index entries (about 2 KiB on a 64-bit host, samchon/ttsc#3076).
+const MaxBatchReplacements = 64
+
 // ApplyAll sets the in-memory content of every edited file and moves the
 // resident Program to them, replacing its generation-specific fields. The
 // driver facade itself remains stable.
@@ -204,7 +221,8 @@ func (s *Session) Apply(absPath, content string) bool {
 // nothing else meanwhile therefore reconstructs the Program at most once. The
 // checker is acquired once, over the last generation, and only when one was
 // built. Each edit whose path is no longer a member, because an earlier update
-// in the batch dropped it, is skipped.
+// in the batch dropped it, is skipped. More than MaxBatchReplacements
+// distinct changed members go directly to one reconstruction.
 //
 // A reconstruction asks the disk again for every file, directory and link, so
 // it meets what was created, deleted or relinked meanwhile. The text of a file
@@ -216,39 +234,67 @@ func (s *Session) Apply(absPath, content string) bool {
 //
 // @evidence contracts/common.md#principled-implementation All overrides are installed before the first update runs, so no generation combines new and old texts of one batch; a reconstruction keeps no answer of an earlier generation, and the replacement checker and host belong to the last one.
 // @evidence contracts/common.md#clear-and-simple-design One operation owns buffer updates, incremental compiler updates and checker-lease replacement for any number of files.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler's update result determines reuse, and a file is skipped only when the text it was parsed from equals the text the host would read now.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Only compiler-approved replacements count as reuse of a changed member. Equal saves consume no replacements.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the install order, the single reconstruction and checker, the skipped members and both counts.
 // @evidence contracts/portability.md#os-neutral-implementation Resident member spelling, the Program's base directory and its case policy produce the native path key; these are lexical compiler keys, not independent physical-alias or directory capability proofs.
-// @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, one indexed lookup and one text comparison. A changed text adds one native update, which re-parses the member and copies the file list, or reconstructs the Program, which resolves every import again and reads every member's text but parses only members whose text changed or that this generation lacked. One checker is built per batch.
+// @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, indexed membership checks and a text comparison. A batch copies the file list and path index at most MaxBatchReplacements times. A reconstruction resolves imports again and borrows unchanged trees when the Program can lend them. Only the final generation acquires a checker.
 // @evidence contracts/performance.md#reuse-equivalent-work Native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse; a member a reconstruction already read at its new text is not updated again.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. The overlay holds one text per edited member, and generations a later edit of the batch replaces become collectable at once.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. The overlay holds one text per edited member. An exact match found during comparison reuses parsed storage.
 func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
-  members := make([]bool, len(edits))
+  members := make([]*ast.SourceFile, len(edits))
+  for index, edit := range edits {
+    // SourceFile would dispatch a pending ProgramPlugin and mutate the
+    // generation being updated. Use the raw index throughout the batch.
+    members[index] = s.sourceFile(edit.Path)
+  }
+  s.install(edits)
+  return s.applyInstalled(edits, members)
+}
+
+// install publishes the entire batch before any observation or compiler read.
+func (s *Session) install(edits []SessionEdit) {
   if s.overridden == nil {
     s.overridden = map[string]struct{}{}
   }
-  for index, edit := range edits {
-    s.overlay.Set(edit.Path, edit.Content)
-    s.overridden[edit.Path] = struct{}{}
-    members[index] = s.Contains(edit.Path)
+  for _, edit := range edits {
+    key := s.overlay.set(edit.Path, edit.Content)
+    s.overridden[key] = struct{}{}
   }
+}
+
+// applyInstalled receives the original member for each installed edit.
+func (s *Session) applyInstalled(edits []SessionEdit, members []*ast.SourceFile) (updates, loads int) {
+  changes, rebuild := s.planReplacements(edits, members)
   replaced := false
   for index, edit := range edits {
-    // The raw lookup runs no linked hook: Program.SourceFile would dispatch a
-    // pending ProgramPlugin and mutate the very generation being updated.
-    file := s.sourceFile(edit.Path)
-    if file == nil && members[index] {
+    file := members[index]
+    if loads != 0 && file != nil {
+      // The construction saw the final overlay. A dropped member no longer
+      // contributes an update.
+      if s.Contains(edit.Path) {
+        updates++
+      }
       continue
     }
-    if file != nil && s.parsedCurrentText(file) {
-      updates++
-      continue
+    if changes != nil && file != nil {
+      if !changes[index] {
+        updates++
+        continue
+      }
+    } else {
+      if replaced && !s.advancing {
+        file = s.sourceFile(edit.Path)
+      }
+      if file != nil && s.parsedCurrentText(file, edit) {
+        updates++
+        continue
+      }
     }
     name := edit.Path
     if file != nil {
       name = string(file.FileName())
     }
-    built, reused := s.update(name)
+    built, reused := s.update(name, rebuild)
     replaced = replaced || built
     if reused {
       updates++
@@ -266,14 +312,78 @@ func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
   return updates, loads
 }
 
+// planReplacements compares the final overlay once per distinct member when
+// the batch could exceed the copy budget. Only the first occurrence of a
+// changed file calls update. Smaller batches compare as they go (#3147).
+func (s *Session) planReplacements(edits []SessionEdit, members []*ast.SourceFile) (changes []bool, rebuild bool) {
+  if len(members) <= MaxBatchReplacements {
+    return nil, false
+  }
+  var seen map[*ast.SourceFile]struct{}
+  if !s.advancing {
+    seen = make(map[*ast.SourceFile]struct{}, MaxBatchReplacements+1)
+  }
+  changes = make([]bool, len(members))
+  count := 0
+  for i, file := range members {
+    if file == nil {
+      continue
+    }
+    if seen != nil {
+      if _, repeated := seen[file]; repeated {
+        continue
+      }
+      seen[file] = struct{}{}
+    }
+    if !s.parsedCurrentText(file, edits[i]) {
+      changes[i] = true
+      count++
+      if count > MaxBatchReplacements {
+        return changes, true
+      }
+    }
+  }
+  return changes, false
+}
+
 // parsedCurrentText reports whether file was parsed from the text the session's
 // filesystem returns now. A save that left the text as parsed changes nothing;
 // a new generation would only re-parse the file and withdraw diagnostic reuse
 // (#2011). The disk read that parsed it dropped a UTF-8 byte order mark the
 // buffer may keep.
-func (s *Session) parsedCurrentText(file *ast.SourceFile) bool {
-  text, ok := s.prog.compilerFS().ReadFile(file.FileName())
-  return ok && parsedFrom(file, text)
+func (s *Session) parsedCurrentText(file *ast.SourceFile, edit SessionEdit) bool {
+  // AdvanceContent supplies one unmapped text per admitted member. Its
+  // observers already refreshed their proofs from that text (#3155).
+  // ApplyAll can overwrite an earlier edit, so it needs the final view.
+  text := edit.Content
+  if s.advancing {
+    if s.prog.SourcePreamble != "" {
+      return s.matchesContent(file, text)
+    }
+  } else {
+    var ok bool
+    if text, ok = s.prog.compilerFS().ReadFile(file.FileName()); !ok {
+      return false
+    }
+  }
+  parsed := ast.SourceFileInputText(file)
+  if len(parsed) != len(text) {
+    // A BOM can make equal compiler inputs distinct override bytes.
+    return parsedFrom(file, text)
+  }
+  if parsed != text {
+    return false
+  }
+  // Only replace a buffer that supplied these exact bytes. A preamble,
+  // mapping or snapshot can make the compiler see another value (#3249).
+  key := s.overlay.key(string(file.FileName()))
+  if raw, ok := s.overlay.overrides[key]; ok && raw == text {
+    s.overlay.overrides[key] = parsed
+  }
+  if snapshot := s.prog.compilationSnapshot; s.advancing && snapshot != nil {
+    snapshot.shareText(key, text, parsed)
+  }
+  return true
 }
 
 // parsedFrom reports whether file was parsed from text, whose byte order mark
@@ -286,7 +396,8 @@ func parsedFrom(file *ast.SourceFile, text string) bool {
 // whether that file was parsed from content, the file's text without the source
 // preamble, while no lookup that missed it finds it by now. A host asks it with
 // what the disk holds now, which neither an applied edit nor a file read long
-// ago has to equal (samchon/ttsc#2881, samchon/ttsc#2884).
+// ago has to equal (samchon/ttsc#2881, samchon/ttsc#2884). A redirected
+// package path is indexed but cannot prove its text from another installation.
 //
 // @evidence contracts/common.md#principled-implementation The parsed text itself is compared, after the preamble that every read of the Program adds is added to content, and MissedMembers asks the failed lookups again.
 // @evidence contracts/common.md#clear-and-simple-design One lookup, one comparison and one question to the missed lookups; the caller reads the file.
@@ -297,30 +408,21 @@ func parsedFrom(file *ast.SourceFile, text string) bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The question coordinates no shared computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question acquires and retains nothing.
 func (s *Session) Holds(absPath, content string) (member, same bool) {
-  file := s.sourceFile(absPath)
+  file, redirected := s.indexedSource(absPath)
   if file == nil {
     return false, false
   }
-  return true, parsedFrom(file, ApplySourcePreambleToFile(string(file.FileName()), content, s.prog.SourcePreamble)) && !s.misses(absPath)
-}
-
-// misses reports whether a lookup of the resident Program that did not find one
-// of its members absPaths finds it by now.
-func (s *Session) misses(absPaths ...string) bool {
-  members := make([]shimtspath.PathKey, 0, len(absPaths))
-  for _, path := range absPaths {
-    if file := s.sourceFile(path); file != nil {
-      members = append(members, file.PathKey())
-    }
+  if redirected {
+    return true, false
   }
-  return s.missed.Has(s.overlay.disk(), members...)
+  return true, s.matchesContent(file, content) && !s.missed.Has(s.overlay.disk(), file.PathKey())
 }
 
 // update replaces the resident generation after the file called name changed.
-// It reports whether a new generation was installed and whether it reused the
-// old one's data, and leaves the session without a checker lease.
-func (s *Session) update(name string) (built, reused bool) {
-  changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
+// With rebuild it skips the in-place attempt. It reports whether a generation
+// was installed and whether it reused the old one's data, and leaves the
+// session without a checker lease.
+func (s *Session) update(name string, rebuild bool) (built, reused bool) {
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
   newHost := projectHost(s.prog.hosts, s.cwd, s.prog.compilerFS())
@@ -328,7 +430,11 @@ func (s *Session) update(name string) (built, reused bool) {
   // this generation parsed that still reads the same, as tsc's watch does,
   // rather than parsing the whole Program again.
   updateHost, endLending := s.prog.lend(countSourceLoads(newHost, s.prog.parses))
-  newProg, reused := shimcompiler.ReuseProgram(s.prog.TSProgram, changed, updateHost)
+  var newProg *shimcompiler.Program
+  if !rebuild {
+    changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
+    newProg, reused = shimcompiler.ReuseProgram(s.prog.TSProgram, changed, updateHost)
+  }
   if !reused {
     s.renew()
     newProg, _ = shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(s.prog.ParsedConfig, updateHost, true))
@@ -349,6 +455,7 @@ func (s *Session) update(name string) (built, reused bool) {
   // The previous generation's answer and transforms would keep its Program
   // reachable.
   s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
+  s.prog.ResetSourceProjection()
   for _, projection := range s.prog.sourceProjections {
     projection.project, projection.bound = nil, nil
   }
@@ -393,10 +500,10 @@ func (s *Session) renew() {
 // dropDepartedOverrides ends the override of every file that left the Program.
 // Its later changes are reported to nobody, so a return reads the disk.
 func (s *Session) dropDepartedOverrides() {
-  for path := range s.overridden {
-    if !s.Contains(path) {
-      s.overlay.Unset(path)
-      delete(s.overridden, path)
+  for key := range s.overridden {
+    if !s.Contains(key) {
+      delete(s.overlay.overrides, key)
+      delete(s.overridden, key)
     }
   }
 }
@@ -425,23 +532,36 @@ func (s *Session) Contains(absPath string) bool {
 // loads a Program for such an edit (samchon/ttsc#2220). It keeps the imports as
 // well, so a member that was gone when they were resolved is refused once it is
 // back, also with the text the Program holds (samchon/ttsc#2884). A host asks
-// once for all files of a request.
+// once for all files of a request. A package redirect requires resolution
+// again because the indexed tree belongs to another installation (#3077).
 //
-// @evidence contracts/common.md#principled-implementation The refused files are the members the module resolver reads as manifests, those the project's configs, their extends chains and their references were parsed from, and those a failed lookup finds by now.
+// @evidence contracts/common.md#principled-implementation Only a tree indexed by its own compiler path can take an edit. Manifests, project configs, their bases and references, and members a failed lookup now finds require another resolution.
 // @evidence contracts/common.md#clear-and-simple-design One predicate serves every host that applies edits.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A config is known by the parsed project and never by its file name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why such a member exists and what the host does instead.
-// @evidence contracts/portability.md#os-neutral-implementation Configs are compared by the physical path the session's filesystem reports, under the Program's case policy.
-// @evidence contracts/performance.md#efficient-algorithms Two indexed lookups for each file, and one existence question for each package directory the load lacked, however many files are asked about; only a JSON member is compared with the configs.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work A membership query coordinates no shared computation.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query acquires and retains nothing.
+// @evidence contracts/portability.md#os-neutral-implementation Configs and manifests use the physical paths the session's filesystem reports under the Program's case policy.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. Only JSON members need config comparisons and a lazy pass over package entries.
+// @evidence contracts/performance.md#reuse-equivalent-work Edits that preserve resolutions keep the manifest index. A member supplies its key for lookup probes and its file name for a certified advance.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The manifest spellings and renamed targets remain indexed until the next Program construction.
 func (s *Session) Accepts(absPaths ...string) bool {
+  return s.accepts(absPaths, nil)
+}
+
+// collect gathers the Program's members during admission (#3108, #3155).
+// Only a successful batch authorizes its caller to use them.
+func (s *Session) accepts(absPaths []string, collect func(*ast.SourceFile)) bool {
+  members := make([]shimtspath.PathKey, 0, len(absPaths))
   for _, path := range absPaths {
-    if file := s.sourceFile(path); file == nil || s.configures(file) {
+    file, redirected := s.indexedSource(path)
+    if file == nil || redirected || s.configures(file) {
       return false
     }
+    members = append(members, file.PathKey())
+    if collect != nil {
+      collect(file)
+    }
   }
-  return !s.misses(absPaths...)
+  return !s.missed.Has(s.overlay.disk(), members...)
 }
 
 // configures reports whether file, a member of the Program, also decides what
@@ -451,36 +571,26 @@ func (s *Session) configures(file *ast.SourceFile) bool {
   if !shimtspath.FileExtensionIs(name, ".json") {
     return false
   }
-  if strings.EqualFold(shimtspath.GetBaseFileName(name), "package.json") {
-    return true
-  }
-  program := s.prog.TSProgram
-  identity := func(path shimtspath.RootedFilePath) shimtspath.PathKey {
-    return shimcompiler.ProgramPathKey(program, shimtspath.RootedFilePath(s.overlay.Realpath(shimtspath.RootedPath(path))))
-  }
-  member, configures := identity(file.FileName()), false
-  visit := func(config *shimtsoptions.ParsedCommandLine) {
-    if config == nil || config.ConfigFile == nil {
-      return
-    }
-    for _, path := range append([]shimtspath.RootedFilePath{config.ConfigName()}, config.ExtendedSourceFiles()...) {
-      configures = configures || identity(path) == member
-    }
-  }
-  visit(s.prog.ParsedConfig)
-  program.RangeResolvedProjectReference(func(_ shimtspath.PathKey, config *shimtsoptions.ParsedCommandLine, _ *shimtsoptions.ParsedCommandLine, _ int) bool {
-    visit(config)
-    return true
-  })
-  return configures
+  return s.manifests.IsResolutionInput(s.prog.TSProgram, s.prog.ParsedConfig, s.overlay, file.FileName())
 }
 
 // sourceFile looks absPath up in the current generation without hooks.
 func (s *Session) sourceFile(absPath string) *ast.SourceFile {
+  file, _ := s.indexedSource(absPath)
+  return file
+}
+
+// indexedSource keeps redirected entries visible to Contains so an external
+// input cannot bypass resolution. It reports whether the tree belongs to a
+// different compiler path, even when both declarations have identical text.
+func (s *Session) indexedSource(absPath string) (file *ast.SourceFile, redirected bool) {
   if s.prog == nil || s.prog.TSProgram == nil || absPath == "" {
-    return nil
+    return nil, false
   }
-  return s.prog.TSProgram.GetSourceFile(shimtspath.ToRootedFilePath(absPath, s.prog.TSProgram.GetCurrentDirectory()))
+  program := s.prog.TSProgram
+  key := shimcompiler.ProgramPathKey(program, shimtspath.ToRootedFilePath(absPath, program.GetCurrentDirectory()))
+  file = program.GetSourceFileByPath(key)
+  return file, file != nil && file.PathKey() != key
 }
 
 // Program returns the resident driver facade, reflecting every Apply so far.

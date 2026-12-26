@@ -26,7 +26,7 @@ import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheF
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unavailable, unseparable or moved observations read real content, a file that moves during its read fails the capture, and compiler selection is never inferred from recorded paths.
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes content reuse from source selection, states the regression this shape prevents and the metadata authority and fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Native lstat, realpath and bigint metadata retain physical targets and device-specific stamp authority, without platform case guesses.
- * @evidence contracts/performance.md#efficient-algorithms A capture reads one record and performs one native metadata request per selected path plus one physical resolution per distinct directory; it reads the bytes only of files whose row no longer holds.
+ * @evidence contracts/performance.md#efficient-algorithms A capture opens at most two records. It resolves each non-link parent once. A miss and any requested projection share one read. A digest hit needs bytes only for a requested projection.
  * @evidence contracts/performance.md#reuse-equivalent-work Captures in any process share a file's hash while that file's separable metadata and physical path equal the row's; an edit, replacement, retarget or fresh stamp withdraws that row alone.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The collected identity store owns one record per subject, rewritten to the rows of the latest population only when a row changed, and one per shared directory, bounded by its files; a session's maps live until it closes, and no handle is retained.
  */
@@ -66,37 +66,41 @@ export namespace RuntimeInputContents {
   export interface Session {
     /**
      * Witness `inputs` and return their rows in the given order. A path already
-     * witnessed in this session returns its first row without another read.
+     * witnessed in this session returns its first row. A projection can ask for
+     * the bytes of a present file. Consume them synchronously without modifying
+     * them. Only digests survive across calls (#3389).
      *
      * @evidence contracts/common.md#principled-implementation One capture states one answer per path, so a path asked for twice gets the witness already taken instead of a second observation that could disagree.
      * @evidence contracts/common.md#clear-and-simple-design Batches let a caller derive later paths from earlier rows while the session keeps the single-witness rule.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed witness throws; no row is returned for a path that could not be observed.
      * @evidence contracts/common.md#meaningful-documentation The prose states order and repeat behavior.
      * @evidence contracts/portability.md#os-neutral-implementation Paths are native absolute spellings witnessed by the session's native metadata and resolution.
-     * @evidence contracts/performance.md#efficient-algorithms One map lookup per path, and one witness for each path not yet seen.
+     * @evidence contracts/performance.md#efficient-algorithms One witness per path. A projection sees the witness bytes immediately, or one read verified against a reused hash.
      * @evidence contracts/performance.md#reuse-equivalent-work A repeated path reuses this session's row; cross-capture reuse is the record's.
      * @evidence contracts/performance.md#bound-retention-and-release-resources Rows are retained for the session and returned by reference; no handle is held.
      */
-    observe(inputs: readonly string[]): Row[];
+    observe(inputs: readonly string[], projection?: Projection): Row[];
 
     /**
      * In a settled session, require `directory`'s entries to have last moved
      * before the clock reference, so a listing taken before this call is the
      * one a compile after the reference read. Adding, removing or renaming an
      * entry restamps its directory; editing an entry does not. It throws
-     * {@link UnsettledInput} as a file's witness does, and asks nothing of an
-     * unsettled session or a directory that does not exist.
+     * {@link UnsettledInput} as a file's witness does. Unstamped sessions ask
+     * nothing. A missing directory is ignored unless `nearest` requests the
+     * closest existing ancestor to witness a missing child (#3287). Pass the
+     * missing name itself so a dangling link cannot be skipped (#3386).
      *
      * @evidence contracts/common.md#principled-implementation A directory's stamps move with its entries, so stamps that end before the reference show its current entries are those of that instant, as a file's show its bytes are.
      * @evidence contracts/common.md#clear-and-simple-design The same reference and refusal serve directories and files.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts An unordered listing is refused, never recorded as the compile's.
      * @evidence contracts/common.md#meaningful-documentation The prose states what restamps a directory, the call order and the refusal.
      * @evidence contracts/portability.md#os-neutral-implementation Native bigint stat stamps and device numbers, compared per device as files are.
-     * @evidence contracts/performance.md#efficient-algorithms One metadata request per listed directory.
+     * @evidence contracts/performance.md#efficient-algorithms One lstat per level. Only a link needs a stat of its target too.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The check grants no reuse; the recorded listing does.
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
      */
-    settleDirectory(directory: string): void;
+    settleDirectory(directory: string, nearest?: boolean): void;
 
     /**
      * In a settled session, require every link and folder on the way to a
@@ -196,9 +200,9 @@ export namespace RuntimeInputContents {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing, foreign or malformed records and rows mean a real read, never an empty or guessed hash; a non-missing native error never becomes absence.
    * @evidence contracts/common.md#meaningful-documentation The prose states the witness method per entry kind, the absence rule and each failure effect.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat identifies links, including Windows junctions; realpath.native resolves directories and links, and device references stay per native device.
-   * @evidence contracts/performance.md#efficient-algorithms N selected paths cost N metadata requests and D directory resolutions for D distinct directories, one record parse, and B bytes only for the files whose row does not hold. The record is serialized once, only when a row changed.
+   * @evidence contracts/performance.md#efficient-algorithms Each distinct path needs a metadata check. Misses share bytes with projections. A requested projection of a digest hit costs one verified read. Each record is parsed at most once.
    * @evidence contracts/performance.md#reuse-equivalent-work A row is reused across captures and processes under equal physical path and separable signature; rows are independent, so one file's change leaves every other row valid.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Directory and row maps are session-local; the published record keeps only this population's rows, and synchronous reads retain no handle.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A complete capture drops unselected project rows. Partial captures and shared library records preserve other rows. The maps last one session and no handle is retained.
    */
   export function open(
     subject: string,
@@ -229,8 +233,8 @@ export namespace RuntimeInputContents {
         reused: false,
       };
     };
-    const own = ledger(subject);
-    // Read with the first file it holds, so a session without one never pays.
+    // A partial proof can stop before it needs either record (#3143).
+    let own: Ledger | undefined;
     let common: Ledger | undefined;
     const directories = new Map<string, string>();
     const observed = new Map<string, Row>();
@@ -260,7 +264,7 @@ export namespace RuntimeInputContents {
       try {
         const entry = fs.lstatSync(file, { bigint: true });
         if (entry.isSymbolicLink()) {
-          linked.add(file);
+          if (stamped !== false) linked.add(file);
           return {
             physical: fs.realpathSync.native(file),
             stats: fs.statSync(file, { bigint: true }),
@@ -278,7 +282,26 @@ export namespace RuntimeInputContents {
         return null;
       }
     };
-    const witness = (file: string): Row => {
+    const deliver = (
+      row: Row,
+      projection?: Projection,
+      bytes?: Buffer,
+    ): Row => {
+      const [file, , hash] = row;
+      if (hash !== null && projection?.needs(file, hash)) {
+        // A ledger hit carries no bytes. Only project a second reading if
+        // it still has the witnessed digest (#3389).
+        if (bytes === undefined) {
+          bytes = fs.readFileSync(file);
+          ++contentReads;
+          if (codec.digest(bytes) !== hash)
+            throw new Error("Compiler input changed before projection.");
+        }
+        projection.take(file, bytes);
+      }
+      return row;
+    };
+    const witness = (file: string, projection?: Projection): Row => {
       const before = stat(file);
       if (before === null) {
         // The compile may have read what left since.
@@ -287,12 +310,12 @@ export namespace RuntimeInputContents {
             `Input left after the reference: ${file}`,
             false,
           );
-        signatures.set(file, null);
+        if (stamped !== false) signatures.set(file, null);
         return [file, null, null];
       }
       const state = signature(before.stats, store);
-      signatures.set(file, state.signature);
       if (stamped !== false) {
+        signatures.set(file, state.signature);
         const references = clock();
         if (!references.has(before.stats.dev))
           throw new UnsettledInput(
@@ -309,21 +332,27 @@ export namespace RuntimeInputContents {
       // named by its physical path.
       const isShared =
         shared !== undefined && before.physical.startsWith(shared + path.sep);
-      const record = isShared ? (common ??= ledger(shared)) : own;
+      // The recording process proved its own clock. This capture must also
+      // be able to order the file against the current device reference.
+      const record = !state.separable
+        ? undefined
+        : isShared
+          ? (common ??= ledger(shared))
+          : (own ??= ledger(subject));
       const name = isShared ? before.physical : file;
-      // A row was written only when the clock had left the file's stamps, so any
-      // later write moved one of them.
-      const row = record.known.get(name);
+      const row = record?.known.get(name);
       if (
+        record !== undefined &&
         row !== undefined &&
         row[0] === before.physical &&
         row[1] === state.signature
       ) {
         record.reused = true;
-        record.current.set(name, row);
-        return [file, before.physical, row[2]];
+        if (!isShared) record.current.set(name, row);
+        return deliver([file, before.physical, row[2]], projection);
       }
-      const hash = codec.digest(fs.readFileSync(file));
+      const bytes = fs.readFileSync(file);
+      const hash = codec.digest(bytes);
       contentReads++;
       const after = stat(file);
       if (
@@ -332,23 +361,49 @@ export namespace RuntimeInputContents {
         signature(after.stats, store).signature !== state.signature
       )
         throw new Error("Compiler input changed during observation.");
-      if (state.separable) {
-        record.current.set(name, [before.physical, state.signature, hash]);
+      if (record !== undefined) {
+        // A shared record keeps every project's rows. Update it directly
+        // so another spelling in this capture can reuse the same proof.
+        const rows = isShared ? record.known : record.current;
+        rows.set(name, [before.physical, state.signature, hash]);
         record.changed = true;
       }
-      return [file, before.physical, hash];
+      return deliver([file, before.physical, hash], projection, bytes);
     };
 
     return {
-      settleDirectory: (location) => {
+      settleDirectory: (location, nearest = false) => {
         if (stamped === false) return;
-        let stats: fs.BigIntStats;
+        let entry: fs.BigIntStats | undefined;
+        for (;;) {
+          try {
+            entry = fs.lstatSync(location, {
+              bigint: true,
+              throwIfNoEntry: false,
+            });
+          } catch (error) {
+            if (!missing(error)) throw error;
+          }
+          if (entry !== undefined) break;
+          if (!nearest) return;
+          const parent = path.dirname(location);
+          if (parent === location)
+            throw new UnsettledInput(`No parent for ${location}`, false);
+          location = parent;
+        }
+        let stats = entry;
         try {
-          stats = fs.statSync(location, { bigint: true });
+          // A dangling link lost its target outside the lexical parent.
+          // The parent stamp cannot order that loss (#3386).
+          if (entry.isSymbolicLink())
+            stats = fs.statSync(location, { bigint: true });
           directory(location);
         } catch (error) {
-          if (missing(error)) return;
-          throw error;
+          if (!missing(error)) throw error;
+          throw new UnsettledInput(
+            `Unresolved input after the reference: ${location}`,
+            false,
+          );
         }
         const references = clock();
         if (!references.has(stats.dev))
@@ -397,13 +452,12 @@ export namespace RuntimeInputContents {
           if (fs.lstatSync(location, { bigint: true }).ctimeNs !== changed)
             refuse(location);
       },
-      observe: (inputs) =>
+      observe: (inputs, projection) =>
         inputs.map((file) => {
-          let row = observed.get(file);
-          if (row === undefined) {
-            row = witness(file);
-            observed.set(file, row);
-          }
+          const prior = observed.get(file);
+          if (prior !== undefined) return deliver(prior, projection);
+          const row = witness(file, projection);
+          observed.set(file, row);
           return row;
         }),
       close: (complete = false) => {
@@ -414,7 +468,8 @@ export namespace RuntimeInputContents {
         // the record with the few rows a failed proof reached made the next
         // capture read every file again (samchon/ttsc#1859). One project never
         // selects the whole shared population, so that record only gains rows.
-        publish(own, store, complete);
+        if (complete) own ??= ledger(subject);
+        if (own !== undefined) publish(own, store, complete);
         if (common !== undefined) publish(common, store, false);
         E2ETrace.capabilityResolution("runtime-input-content", {
           project: subject,
@@ -570,6 +625,12 @@ export namespace RuntimeInputContents {
     digest(bytes: Buffer): string;
   }
 
+  /** A synchronous consumer of selected compiler inputs (#3389). */
+  interface Projection {
+    needs(file: string, hash: string): boolean;
+    take(file: string, bytes: Buffer): void;
+  }
+
   /** SHA-256 of the exact bytes. */
   const RAW: Codec = {
     name: "raw",
@@ -667,7 +728,8 @@ export namespace RuntimeInputContents {
       if (ledger.reused) recordCacheFileUse(location);
       return;
     }
-    const rows = complete ? current : new Map([...known, ...current]);
+    if (!complete) for (const [file, row] of current) known.set(file, row);
+    const rows = complete ? current : known;
     try {
       fs.mkdirSync(path.dirname(location), { recursive: true });
       SourceBuildCacheLayout.replaceCacheMetadataFile(

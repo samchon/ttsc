@@ -138,8 +138,6 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
         return code
       }
       state.clearResidentLintState()
-      state.fileCache.clear()
-      state.projectResults.clear()
     }
   }
   if !cascadeConverged {

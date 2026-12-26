@@ -11,8 +11,48 @@ import (
   tsctransformers "github.com/microsoft/TypeScript/tsc/shim/transformers"
 )
 
+func ConvertBindingPatternToAssignmentPattern(p0 *tscprinter.EmitContext, p1 *tscast.BindingPattern) *tscast.Expression {
+  return tsctransformers.ConvertBindingPatternToAssignmentPattern(p0, p1)
+}
+
+func ConvertVariableDeclarationToAssignmentExpression(p0 *tscprinter.EmitContext, p1 *tscast.VariableDeclaration) *tscast.Expression {
+  return tsctransformers.ConvertVariableDeclarationToAssignmentExpression(p0, p1)
+}
+
+func FindSuperStatementIndexPath(p0 []*tscast.Statement, p1 int) []int {
+  return tsctransformers.FindSuperStatementIndexPath(p0, p1)
+}
+
+func GetSuperCallFromStatement(p0 *tscast.Statement) *tscast.Node {
+  return tsctransformers.GetSuperCallFromStatement(p0)
+}
+
+func IsExportName(p0 *tscprinter.EmitContext, p1 *tscast.IdentifierNode) bool {
+  return tsctransformers.IsExportName(p0, p1)
+}
+
 func IsGeneratedIdentifier(p0 *tscprinter.EmitContext, p1 *tscast.Node) bool {
   return tsctransformers.IsGeneratedIdentifier(p0, p1)
+}
+
+func IsHelperName(p0 *tscprinter.EmitContext, p1 *tscast.IdentifierNode) bool {
+  return tsctransformers.IsHelperName(p0, p1)
+}
+
+func IsIdentifierReference(p0 *tscast.IdentifierNode, p1 *tscast.Node) bool {
+  return tsctransformers.IsIdentifierReference(p0, p1)
+}
+
+func IsLocalName(p0 *tscprinter.EmitContext, p1 *tscast.IdentifierNode) bool {
+  return tsctransformers.IsLocalName(p0, p1)
+}
+
+func IsSimpleCopiableExpression(p0 *tscast.Expression) bool {
+  return tsctransformers.IsSimpleCopiableExpression(p0)
+}
+
+func IsSimpleInlineableExpression(p0 *tscast.Expression) bool {
+  return tsctransformers.IsSimpleInlineableExpression(p0)
 }
 
 type Transformer = tsctransformers.Transformer

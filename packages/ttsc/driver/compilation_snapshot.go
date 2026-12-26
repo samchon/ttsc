@@ -35,6 +35,10 @@ type compilationSnapshotFS struct {
   // invocation holds the document advance opened until the Program followed it.
   invocation compilationSnapshotData
   dirty      bool
+  // Realpaths grows by first answers until renew replaces the whole view.
+  // Index only alternate spellings when an edit first needs them.
+  indexedPaths int
+  aliases      map[string][]string
   // publish is false when no later stage will read the document. The
   // in-memory answers and their identifier stay; save writes nothing
   // (samchon/ttsc#2165).
@@ -167,31 +171,92 @@ func (s *compilationSnapshotFS) advance(document string, paths []shimtspath.Root
   defer s.mu.Unlock()
   moved := map[string]struct{}{}
   texts := make([]string, len(paths))
+  targets := make([]string, len(paths))
   for index, path := range paths {
     text, ok := next.ReadFile(path)
-    if !ok || string(next.realpath(shimtspath.RootedPath(path))) != string(s.realpath(shimtspath.RootedPath(path))) {
+    if !ok {
+      return nil, false
+    }
+    physical := s.realpath(shimtspath.RootedPath(path))
+    if next.realpath(shimtspath.RootedPath(path)) != physical {
       return nil, false
     }
     texts[index] = text
-    moved[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = struct{}{}
+    targets[index] = s.key(string(physical))
+    moved[targets[index]] = struct{}{}
   }
   if !s.agrees(next, moved) {
     return nil, false
   }
-  // Every spelling of a moved file holds its text, so all of them go.
-  for key := range s.data.Reads {
-    if _, stale := moved[s.physicalKey(key)]; stale {
-      delete(s.data.Reads, key)
-    }
-  }
+  s.forgetMoved(moved, next)
   for index, path := range paths {
     value := compilationSnapshotRead{Text: texts[index], OK: true}
     s.data.Reads[s.key(string(path))] = value
-    s.data.Reads[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = value
+    s.data.Reads[targets[index]] = value
   }
   s.path, s.publish, s.data.ID, s.writes = next.path, next.publish, next.data.ID, 0
   s.invocation = next.data
   return texts, true
+}
+
+// shareText reuses the parsed storage of an equal advance (#3249). A
+// reconstruction can restore invocation answers over the current reads, so
+// both views must release the copy. Preserve any other spelling's own answer.
+func (s *compilationSnapshotFS) shareText(key, observed, parsed string) {
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  share := func(name string) {
+    for _, reads := range []map[string]compilationSnapshotRead{s.data.Reads, s.invocation.Reads} {
+      if value := reads[name]; value.OK && value.Text == observed {
+        value.Text = parsed
+        reads[name] = value
+      }
+    }
+  }
+  share(key)
+  if target := s.physicalKey(key); target != key {
+    share(target)
+  }
+}
+
+// forgetMoved retires old text and metadata together. A spelling may have
+// answered Stat without a ReadFile. Repeated saves under the same identities
+// visit only the targets and their aliases (samchon/ttsc#3151).
+func (s *compilationSnapshotFS) forgetMoved(moved map[string]struct{}, next *compilationSnapshotFS) {
+  if len(moved) == 0 {
+    return
+  }
+  if s.indexedPaths != len(s.data.Realpaths) {
+    s.aliases = nil
+    for key, physical := range s.data.Realpaths {
+      if key == physical {
+        continue
+      }
+      if target := s.key(physical); target != key {
+        if s.aliases == nil {
+          s.aliases = make(map[string][]string)
+        }
+        s.aliases[target] = append(s.aliases[target], key)
+      }
+    }
+    s.indexedPaths = len(s.data.Realpaths)
+  }
+  for target := range moved {
+    delete(s.data.Reads, target)
+    delete(s.data.Stats, target)
+    for _, alias := range s.aliases[target] {
+      delete(s.data.Reads, alias)
+      delete(s.data.Stats, alias)
+    }
+  }
+  for key, info := range next.data.Stats {
+    if _, changed := moved[next.physicalKey(key)]; changed {
+      s.data.Stats[key] = info
+      if physical, found := next.data.Realpaths[key]; found {
+        s.data.Realpaths[key] = physical
+      }
+    }
+  }
 }
 
 // renew forgets the answers a rebuilt Program asks again, so it finds what was
@@ -203,6 +268,7 @@ func (s *compilationSnapshotFS) renew(files []shimtspath.RootedFilePath) {
   s.mu.Lock()
   defer s.mu.Unlock()
   held := s.data
+  s.indexedPaths, s.aliases = 0, nil
   s.data = compilationSnapshotData{
     Version: held.Version, ID: held.ID,
     Reads: map[string]compilationSnapshotRead{}, Files: map[string]bool{}, Directories: map[string]bool{},
@@ -215,6 +281,14 @@ func (s *compilationSnapshotFS) renew(files []shimtspath.RootedFilePath) {
     }
     if physical, found := held.Realpaths[key]; found {
       s.data.Realpaths[key] = physical
+      // The Program can keep only a link. A new spelling of its target
+      // must still see the same text without reopening the file (#3269).
+      if physical != string(file) {
+        target := s.key(physical)
+        if text, captured := held.Reads[target]; captured {
+          s.data.Reads[target] = text
+        }
+      }
     }
   }
   maps.Copy(s.data.Reads, s.invocation.Reads)
@@ -228,6 +302,9 @@ func (s *compilationSnapshotFS) renew(files []shimtspath.RootedFilePath) {
 // agrees reports whether every answer next holds about something this view
 // answered is the same answer, except the text of the moved files.
 func (s *compilationSnapshotFS) agrees(next *compilationSnapshotFS, moved map[string]struct{}) bool {
+  if s.caseSensitivity != next.caseSensitivity {
+    return false
+  }
   for key, value := range next.data.Reads {
     if _, changed := moved[s.physicalKey(key)]; changed {
       continue
@@ -239,9 +316,23 @@ func (s *compilationSnapshotFS) agrees(next *compilationSnapshotFS, moved map[st
   return sharedEntriesEqual(s.data.Files, next.data.Files, equalValue[bool]) &&
     sharedEntriesEqual(s.data.Directories, next.data.Directories, equalValue[bool]) &&
     sharedEntriesEqual(s.data.Realpaths, next.data.Realpaths, equalValue[string]) &&
-    sharedEntriesEqual(s.data.Entries, next.data.Entries, func(left, right vfs.Entries) bool {
-      return slices.Equal(left.Files, right.Files) && slices.Equal(left.Directories, right.Directories)
-    })
+    sharedEntriesEqual(s.data.Stats, next.data.Stats, sameSnapshotInfo) &&
+    sharedEntriesEqual(s.data.Entries, next.data.Entries, sameSnapshotEntries)
+}
+
+func sameSnapshotInfo(left, right *compilationSnapshotInfo) bool {
+  if left == nil || right == nil {
+    return left == right
+  }
+  return left.Filename == right.Filename && left.Length == right.Length &&
+    left.Bits == right.Bits && left.Modified.Equal(right.Modified)
+}
+
+func sameSnapshotEntries(left, right vfs.Entries) bool {
+  // A nil map means link information was unavailable. An empty map proves
+  // that no listed name was a link (samchon/ttsc#3150).
+  return slices.Equal(left.Files, right.Files) && slices.Equal(left.Directories, right.Directories) &&
+    (left.Symlinks == nil) == (right.Symlinks == nil) && maps.Equal(left.Symlinks, right.Symlinks)
 }
 
 func equalValue[T comparable](left, right T) bool { return left == right }
@@ -320,7 +411,8 @@ func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string
     s.mu.Unlock()
     return value.Text, value.OK
   }
-  if cached, ok := s.data.Realpaths[key]; ok {
+  cached, known := s.data.Realpaths[key]
+  if known {
     physicalKey := s.key(cached)
     if value, found := s.data.Reads[physicalKey]; found {
       s.data.Reads[key] = value
@@ -333,19 +425,21 @@ func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string
   // The disk read stays outside the lock so two files do not wait for each
   // other. The first store wins if they race on one path (samchon/ttsc#2165).
   physical := s.FS.Realpath(shimtspath.RootedPath(path))
+  physicalKey := s.key(string(physical))
+  if physicalKey != key && (!known || cached != string(physical)) {
+    // A newly discovered link can already have a captured target (#3153).
+    // A direct read still takes only the initial and final locks.
+    s.mu.Lock()
+    value, found := s.capturedRead(key, physicalKey, string(physical))
+    s.mu.Unlock()
+    if found {
+      return value.Text, value.OK
+    }
+  }
   text, ok := s.FS.ReadFile(path)
   s.mu.Lock()
   defer s.mu.Unlock()
-  if value, found := s.data.Reads[key]; found {
-    return value.Text, value.OK
-  }
-  physicalKey := s.key(string(physical))
-  if value, found := s.data.Reads[physicalKey]; found {
-    s.data.Reads[key] = value
-    s.dirty = true
-    if _, seen := s.data.Realpaths[key]; !seen {
-      s.data.Realpaths[key] = string(physical)
-    }
+  if value, found := s.capturedRead(key, physicalKey, string(physical)); found {
     return value.Text, value.OK
   }
   value := compilationSnapshotRead{Text: text, OK: ok}
@@ -358,6 +452,23 @@ func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string
     s.data.Reads[physicalKey] = value
   }
   return text, ok
+}
+
+// capturedRead gives the original spelling priority and records an alias
+// when only the target was read before. The caller holds s.mu.
+func (s *compilationSnapshotFS) capturedRead(key, target, physical string) (compilationSnapshotRead, bool) {
+  if value, found := s.data.Reads[key]; found || key == target {
+    return value, found
+  }
+  value, found := s.data.Reads[target]
+  if found {
+    s.data.Reads[key] = value
+    if _, seen := s.data.Realpaths[key]; !seen {
+      s.data.Realpaths[key] = physical
+    }
+    s.dirty = true
+  }
+  return value, found
 }
 
 func (s *compilationSnapshotFS) FileExists(path shimtspath.RootedFilePath) bool {
@@ -383,8 +494,15 @@ func (s *compilationSnapshotFS) DirectoryExists(path shimtspath.RootedDirectoryP
 }
 
 func (s *compilationSnapshotFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
+  if info := s.stat(path); info != nil {
+    return info
+  }
+  return nil
+}
+
+func (s *compilationSnapshotFS) stat(path shimtspath.RootedPath) *compilationSnapshotInfo {
   stats := func(data *compilationSnapshotData) map[string]*compilationSnapshotInfo { return data.Stats }
-  value := snapshotAnswer(s, string(path), stats, func() *compilationSnapshotInfo {
+  return snapshotAnswer(s, string(path), stats, func() *compilationSnapshotInfo {
     info := s.FS.Stat(path)
     if info == nil {
       return nil
@@ -392,10 +510,6 @@ func (s *compilationSnapshotFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
     s.Realpath(path)
     return &compilationSnapshotInfo{Filename: info.Name(), Length: info.Size(), Bits: info.Mode(), Modified: info.ModTime()}
   })
-  if value == nil {
-    return nil
-  }
-  return value
 }
 
 func (s *compilationSnapshotFS) GetAccessibleEntries(path shimtspath.RootedDirectoryPath) vfs.Entries {
@@ -404,18 +518,13 @@ func (s *compilationSnapshotFS) GetAccessibleEntries(path shimtspath.RootedDirec
     entries := s.FS.GetAccessibleEntries(path)
     entries.Files = append([]string{}, entries.Files...)
     entries.Directories = append([]string{}, entries.Directories...)
+    entries.Symlinks = maps.Clone(entries.Symlinks)
     return entries
   })
   // The compiler owns its returned slices and may sort them in place.
   value.Files = append([]string{}, value.Files...)
   value.Directories = append([]string{}, value.Directories...)
-  if value.Symlinks != nil {
-    copied := make(map[string]struct{}, len(value.Symlinks))
-    for key := range value.Symlinks {
-      copied[key] = struct{}{}
-    }
-    value.Symlinks = copied
-  }
+  value.Symlinks = maps.Clone(value.Symlinks)
   return value
 }
 

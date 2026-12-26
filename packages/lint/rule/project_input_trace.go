@@ -28,11 +28,14 @@ import (
 type ProjectInputTrace struct {
   inner ProjectInputReader
 
-  mu        sync.Mutex
-  reads     map[tracedRead]tracedAnswer
-  order     []tracedRead
-  withdrawn bool
-  touched   map[string]struct{}
+  mu          sync.Mutex
+  reads       map[tracedRead]tracedAnswer
+  order       []tracedRead
+  withdrawn   bool
+  unavailable bool
+  // A true entry names a read. A false entry is only an ancestor, so a
+  // change to a sibling of the read cannot select it (#3238).
+  touched map[string]bool
 }
 
 type tracedOperation uint8
@@ -86,7 +89,7 @@ func NewProjectInputTrace(inner ProjectInputReader) *ProjectInputTrace {
 // @evidence contracts/common.md#meaningful-documentation The comment states what the repeated reads mean for a recording host.
 // @evidence contracts/portability.md#os-neutral-implementation The same native operations run with the same spelling.
 // @evidence contracts/performance.md#efficient-algorithms One read per distinct record, whose file bytes are hashed once.
-// @evidence contracts/performance.md#reuse-equivalent-work A standing trace saves the caller the work that consumed the reads.
+// @evidence contracts/performance.md#reuse-equivalent-work A standing trace saves the work that consumed the reads. Its physical names must be resolved again because equality of answers does not imply equality of link targets.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Returned contents are dropped after hashing.
 func (t *ProjectInputTrace) Stands(inner ProjectInputReader) bool {
   if inner == nil {
@@ -123,43 +126,102 @@ func (t *ProjectInputTrace) Stands(inner ProjectInputReader) bool {
       return false
     }
   }
+  // The caller can keep the result but cannot certify a read that its rule
+  // could not record. Only the reader taking that result inherits it (#3207).
+  if t.unavailable {
+    inner.Unavailable()
+  }
+  // Equal answers can come from a new target. The next edit must be
+  // compared with the spellings of this observation (#3206).
+  t.touched = nil
   t.inner = inner
   return true
 }
 
-// Touches reports whether a recorded read can depend on the source file at
-// path: the file itself, or the listing of its directory.
+// Consistent reports whether repeated reads of each name by the same
+// operation agreed. It says nothing about changes since those reads.
 //
-// @evidence contracts/common.md#principled-implementation A file decides its own reads and its directory's listing; both spellings of every read count, the one the rule used and the physical one.
-// @evidence contracts/common.md#clear-and-simple-design One set lookup answers for the file and for its directory.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The method answers for files alone; a moved directory or link needs Stands.
-// @evidence contracts/common.md#meaningful-documentation The comment names the two ways a file can matter.
-// @evidence contracts/portability.md#os-neutral-implementation Names are absolute native paths; physical spellings follow Windows junctions as well as symbolic links.
-// @evidence contracts/performance.md#efficient-algorithms The first call resolves each recorded name once; every call takes four lookups.
-// @evidence contracts/performance.md#reuse-equivalent-work The name set is kept until another read is recorded.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The set holds at most two names per record.
+// @evidence contracts/common.md#principled-implementation The recorder remembers a disagreement even when a later answer returns to the first value.
+// @evidence contracts/common.md#clear-and-simple-design The method reads the same flag that prevents replay.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A missing notification cannot validate contradictory observations.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes admission of a finished check from revalidation in a later cycle.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Only recorded comparison state is inspected.
+// @evidence contracts/performance.md#efficient-algorithms One locked flag read avoids replaying the inputs at publication.
+// @evidence contracts/performance.md#reuse-equivalent-work Each read already compared its answer with the first one.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This query retains nothing.
+func (t *ProjectInputTrace) Consistent() bool {
+  t.mu.Lock()
+  defer t.mu.Unlock()
+  return !t.withdrawn
+}
+
+// Touches reports whether replacing path can change a recorded read.
+// A source suffix can name a directory or an intermediate link (#3238).
+//
+// @evidence contracts/common.md#principled-implementation A change can name the read, an ancestor of any spelling on its link chain, or a child of a directory the rule listed.
+// @evidence contracts/common.md#clear-and-simple-design One map distinguishes reads from their ancestors. Only direct reads select child changes.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A suffix cannot establish the entry kind. A match requires replay before the result can stand.
+// @evidence contracts/common.md#meaningful-documentation The comment explains why a source edit can affect descendants.
+// @evidence contracts/portability.md#os-neutral-implementation Native absolute paths follow junctions and symbolic links. Case variants can request replay but never authorize reuse.
+// @evidence contracts/performance.md#efficient-algorithms Index link spellings once per observed name and stop at a shared ancestor. Resolve a changed path only after a lexical miss.
+// @evidence contracts/performance.md#reuse-equivalent-work The name set is kept until another read is recorded or a replay accepts a new observation.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One entry per distinct read spelling, link substitution and ancestor lasts until the trace changes.
 func (t *ProjectInputTrace) Touches(path string) bool {
   t.mu.Lock()
   defer t.mu.Unlock()
+  if len(t.order) == 0 {
+    return false
+  }
   if t.touched == nil {
-    t.touched = make(map[string]struct{}, 2*len(t.order))
-    for _, read := range t.order {
-      name := absoluteInput(read.name)
-      t.touched[name] = struct{}{}
-      if physical := configevaluations.PhysicalPath(name); physical != nil {
-        t.touched[*physical] = struct{}{}
+    t.touched = make(map[string]bool, 2*len(t.order))
+    index := func(name string) {
+      name = strings.ToLower(name)
+      if t.touched[name] {
+        return
+      }
+      t.touched[name] = true
+      for parent := filepath.Dir(name); ; parent = filepath.Dir(parent) {
+        if _, known := t.touched[parent]; known {
+          break
+        }
+        t.touched[parent] = false
       }
     }
+    seen := make(map[string]struct{}, len(t.order))
+    for _, read := range t.order {
+      name := absoluteInput(read.name)
+      if _, known := seen[name]; known {
+        continue
+      }
+      seen[name] = struct{}{}
+      index(name)
+      // This index can be built before creation or after deletion. A
+      // missing read still depends on the location behind a link (#3211).
+      configevaluations.VisitPhysicalLocations(name, index)
+    }
+  }
+  recorded := func(name string) bool {
+    key := strings.ToLower(name)
+    _, ok := t.touched[key]
+    return ok || t.touched[filepath.Dir(key)]
   }
   path = absoluteInput(path)
-  spellings := []string{path, filepath.Dir(path)}
-  if directory := configevaluations.PhysicalPath(spellings[1]); directory != nil && *directory != spellings[1] {
-    spellings = append(spellings, filepath.Join(*directory, filepath.Base(path)), *directory)
+  parent := filepath.Dir(path)
+  if recorded(path) {
+    return true
   }
-  for _, spelling := range spellings {
-    if _, ok := t.touched[spelling]; ok {
+  // A file link can point outside the directory that holds the link.
+  if file := configevaluations.PhysicalLocation(path); file != nil {
+    if *file == path {
+      return false
+    }
+    if recorded(*file) {
       return true
     }
+  }
+  // A missing child can still change a listing through a directory link.
+  if directory := configevaluations.PhysicalPath(parent); directory != nil && *directory != parent {
+    return recorded(filepath.Join(*directory, filepath.Base(path)))
   }
   return false
 }
@@ -172,14 +234,16 @@ func absoluteInput(name string) string {
 }
 
 func (t *ProjectInputTrace) record(operation tracedOperation, name string, answer tracedAnswer) {
-  // A path may alias the caller's larger buffer.
-  read := tracedRead{operation: operation, name: strings.Clone(name)}
+  read := tracedRead{operation: operation, name: name}
   t.mu.Lock()
   defer t.mu.Unlock()
   if prior, known := t.reads[read]; known {
     t.withdrawn = t.withdrawn || prior != answer
     return
   }
+  // Only a new question outlives this call. Its name may be a slice of
+  // the caller's larger buffer (#3212).
+  read.name = strings.Clone(name)
   t.reads[read] = answer
   t.order = append(t.order, read)
   t.touched = nil
@@ -329,18 +393,25 @@ func (t *ProjectInputTrace) WalkDir(root string, visit fs.WalkDirFunc) error {
   return WalkProjectInputs(t, root, visit)
 }
 
-// Unavailable withdraws the proof the host publishes. It leaves the trace as it
-// is: a rule that keeps results across cycles answers for such reads itself.
+// Unavailable withdraws the proof for the current reader and every reader that
+// later accepts this result. A rule that keeps results across cycles still
+// answers for such reads itself.
 //
-// @evidence contracts/common.md#principled-implementation An unavailable read concerns the host proof, which the inner reader owns.
-// @evidence contracts/common.md#clear-and-simple-design One forwarding call.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The trace does not claim to hold the read it cannot compare.
+// @evidence contracts/common.md#principled-implementation An unsupported observation prevents every host publishing this result from claiming a complete proof.
+// @evidence contracts/common.md#clear-and-simple-design A sticky flag records the withdrawal independently of equality of recorded answers.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A successful replay cannot restore authority to a new reader.
 // @evidence contracts/common.md#meaningful-documentation The comment separates the host proof from a rule kept across cycles.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation No native operation runs here.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Constant forwarding.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The method withdraws a proof and grants no reuse.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
-func (t *ProjectInputTrace) Unavailable() { t.inner.Unavailable() }
+// @evidence contracts/performance.md#bound-retention-and-release-resources One flag lasts for the trace lifetime. No past reader is kept.
+func (t *ProjectInputTrace) Unavailable() {
+  t.mu.Lock()
+  t.unavailable = true
+  inner := t.inner
+  t.mu.Unlock()
+  inner.Unavailable()
+}
 
 // WalkProjectInputs is filepath.WalkDir over the Lstat and ReadDir of a reader.
 // It neither lists a skipped directory nor follows a linked entry.

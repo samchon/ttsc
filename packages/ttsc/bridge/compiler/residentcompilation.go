@@ -6,6 +6,7 @@ package compiler
 
 import (
   "context"
+  "slices"
   "strings"
   "sync/atomic"
   "time"
@@ -87,7 +88,7 @@ type ResidentProcess interface {
   // @evidenceExclude contracts/portability.md#os-neutral-implementation Upstream keys the cache by its own paths.
   // @evidenceExclude contracts/performance.md#efficient-algorithms The method returns a held value.
   // @evidence contracts/performance.md#reuse-equivalent-work A config that several configs extend is parsed once for each compile.
-  // @evidence contracts/performance.md#bound-retention-and-release-resources The cache ends with the process, so a later compile reads the configs again.
+  // @evidence contracts/performance.md#bound-retention-and-release-resources The Program's host can retain this cache independently of the process. Each new compile starts with a fresh cache.
   ExtendedConfigs() innertsoptions.ExtendedConfigCache
   // Emit checks and writes the Program, and returns tsc's exit status and what
   // tsc prints.
@@ -99,7 +100,7 @@ type ResidentProcess interface {
   // @evidenceExclude contracts/portability.md#os-neutral-implementation The Program writes through the filesystem it was given.
   // @evidenceExclude contracts/performance.md#efficient-algorithms Upstream owns the check and the emit.
   // @evidence contracts/performance.md#reuse-equivalent-work The view in the record answers for files that did not change.
-  // @evidence contracts/performance.md#bound-retention-and-release-resources The record and the output end with the compile.
+  // @evidence contracts/performance.md#bound-retention-and-release-resources The record ends with the compile. The caller owns the output string.
   Emit(ctx context.Context, emit ResidentEmit) (status int, output string)
 }
 
@@ -126,7 +127,7 @@ type ResidentEmit struct {
 // ResidentChange names what changed since the previous compile.
 //
 // @evidence contracts/common.md#principled-implementation Only a complete list of changes proves that every other file is as it was.
-// @evidence contracts/common.md#clear-and-simple-design Four fields, one per fact a watch knows about its events.
+// @evidence contracts/common.md#clear-and-simple-design The watch supplies its event facts and the ordered list its client can reuse.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The zero value claims nothing, so a caller that knows nothing gets a full load.
 // @evidence contracts/common.md#meaningful-documentation Each field says what it promises.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The type holds data.
@@ -143,6 +144,9 @@ type ResidentChange struct {
   Complete bool
   // Invalidate asks for a load whatever Paths says.
   Invalidate bool
+  // ListedFiles is the ordered file list the caller still holds. A load
+  // can omit an identical nonempty list. It cannot skip the load itself.
+  ListedFiles []string
 }
 
 // ResidentCompilationResult is the answer of one compile.
@@ -163,8 +167,9 @@ type ResidentCompilationResult struct {
   Status int
   // Output is what tsc prints to its standard output.
   Output string
-  // ProgramFiles names the files of a loaded Program in its own order. An
-  // update in place keeps them and leaves this empty.
+  // ProgramFiles names the files of a loaded Program in its own order.
+  // It is nil for an update in place or an exact match with a nonempty
+  // ListedFiles. A load that removes the last file returns an empty slice.
   ProgramFiles []string
   // Loaded says that a Program was built instead of updated in place.
   Loaded bool
@@ -177,9 +182,15 @@ type ResidentCompilationResult struct {
 // as `tsc --watch` does, and reports and emits through the same upstream
 // functions the command itself calls. So an edit costs the files it affects.
 //
-// A compile that knows every change updates the Program in place. Any other one
-// reads the config again and builds a Program, which takes every file that
-// still reads the same from the previous one.
+// A compile that knows every change updates a small set of sources in place.
+// A large edit or a change of imports builds one Program over the same config.
+// An incomplete change reads the config again. Each build takes every file
+// that still reads the same from the previous Program.
+//
+// An invalidation, an incomplete list, recovery from a missing or unreadable
+// config or a report naming the project's build information reads that
+// document again even if its metadata did not move.
+// A complete source-only change needs just the metadata checks.
 //
 // The incremental state also serves a project that keeps no build information.
 // Only affected files are written then, as with `tsc --watch`: an output that
@@ -232,14 +243,21 @@ type ResidentCompilation struct {
   command *innertsoptions.ParsedCommandLine
   config  *innertsoptions.ParsedCommandLine
   program *Program
-  // missed are the files of program that its resolutions did not find.
-  missed MissedMembers
-  state  ResidentDiagnostics
+  // A graph rebuild can keep the parsed config. Match its earlier misses
+  // against the new members (#3396) and keep its manifest reads (#3370).
+  configLookups  MissedLookups
+  missed         MissedMembers
+  graphManifests []tspath.RootedFilePath
+  manifests      map[tspath.PathKey]struct{}
+  state          ResidentDiagnostics
   // broken is true after a config that could not be read. The held Program then
   // belongs to the config before it.
   broken bool
   // rested is true while the held Program has made no checker since Rest.
   rested bool
+  // In-place updates preserve check eligibility. Count only until no
+  // in-place batch can replace every checked source (#3424).
+  checkedSources int
   // recorded is the project's own build information as the last compile left it.
   recorded fileStamp
 }
@@ -264,17 +282,17 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // Compile answers the command for the disk as it is now. change names what
 // moved since the previous call; the first call loads whatever it says.
 //
-// @evidence contracts/common.md#principled-implementation The held Program is updated only when every change is known and is the text of one of its sources that its resolutions found; the report and the emit then run over upstream's incremental state.
+// @evidence contracts/common.md#principled-implementation Updates require known source changes and recheck missed resolutions. Reading the config proved that its spelling names a file, so the command's directory probe cannot identify a missing alias while that config holds.
 // @evidence contracts/common.md#clear-and-simple-design Follow or load, take the generation over, report and emit: four steps in one place.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms An edit of a source costs its parse, one hash and reference pass over the Program, and the check and emit of the files the edit reaches; a load adds the config, every resolution and one read per file.
-// @evidence contracts/performance.md#reuse-equivalent-work A file that no change reaches is neither parsed nor checked nor written again, and one that only a moved declaration reaches is not parsed.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
+// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing and counts checked sources while listing names. Small edits copy the index once per changed text up to a fixed limit. Only those edits need inspection for complete replacement. Larger batches resolve the graph once and can detach old trees in two linear passes. A fixed check counts replaced texts while collecting pending signatures. Above the replacement limit it scans current files and prior edges at most once if any signature remains. It queues each pending module at most once to skip old emits with no surviving reader. Leaving a fixed check materializes deferred outputs in one pass unless upstream supplied a fresh or restored snapshot.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal text shares its held parse across the replacement limit. A reload compares an acknowledged list in order and copies its prefix only at the first mismatch. In-place edits preserve membership, script kinds and check directives. A fixed check can keep the loaded graph and start fresh when no checked text survives or a full semantic restart is already known. Partial updates compare declarations only while results can survive. Fixed checks skip the extra script walk.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement. Its reading table holds at most one entry per prior source until construction finishes. A fixed check keeps the pending queue only while declaration checks can still need it.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
-  c.rested = false
+  wasFixed := c.state.fixedCheckOnly
   recorder := RecordMissedLookups(c.options.FS)
   disk := cachedvfs.From(recorder)
   defer disk.DisableAndClearCache()
@@ -285,34 +303,77 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   // config and prints none for it.
   emit, started := ResidentEmit{}, process.Now()
   since := func() time.Duration { return process.Now().Sub(started) }
-  program, loaded := c.follow(ctx, change, host)
+  // A late addition or removal can require fresh configuration after the
+  // first edits were read. Keep those observations for this compile (#3139).
+  var program *Program
+  var loaded bool
+  var replaced []*innerast.SourceFile
+  var readings map[tspath.PathKey]sourceReading
+  // A complete report covers only the interval since the previous call.
+  // After a declined config load both the Program and its build information
+  // predate that interval. configure clears broken on recovery (#3156).
+  if c.broken {
+    change.Complete = false
+  }
+  if c.program != nil && change.Complete && !change.Invalidate {
+    if len(change.Paths) != 0 {
+      readings = make(map[tspath.PathKey]sourceReading)
+    }
+    program, loaded, replaced = c.follow(ctx, change, host, readings)
+  }
   if program == nil {
     started = process.Now()
     if !c.configure(disk, process.ExtendedConfigs()) {
       return ResidentCompilationResult{Declined: true}
     }
+    c.configLookups = recorder.TakeConfig()
+    // The command asks whether -p names a directory before reading the
+    // config. Its exact file spelling cannot be a dangling directory while
+    // this config holds. Keep every other alias for member edits (#3229).
+    config := c.config.ConfigName().AsPath()
+    c.configLookups.Directories = slices.DeleteFunc(c.configLookups.Directories, func(directory tspath.RootedDirectoryPath) bool {
+      return directory.AsPath() == config
+    })
     emit.ConfigTime = since()
     started = process.Now()
-    program, loaded = loadOver(ctx, c.config, c.program, host), true
+    program, loaded = loadOver(ctx, c.config, c.program, host, readings), true
   }
   emit.ParseTime = since()
   // An update keeps every resolution, and so what they missed.
   if missed := recorder.Settle(); loaded {
-    c.missed = missed.Members(program, c.options.FS)
+    c.missed = missed.MembersWithConfig(program, c.options.FS, c.configLookups)
+    c.graphManifests = missed.Manifests
+    c.manifests = nil
   }
 
   started = process.Now()
-  restored := c.buildInfo() != c.recorded
+  restored := c.restoreRequired(program, change, loaded, disk)
   if restored {
-    c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
+    replaced = nil
+    c.state.restore(readBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
+  } else if (loaded && replacesEveryCheckedSource(c.program, program)) || c.replacedAllChecks(replaced) {
+    replaced = nil
+    c.state.restore(nil)
   }
   read := since()
   c.program = program
+  c.rested = false
   started = process.Now()
-  c.state.begin(ctx, program)
+  c.state.begin(ctx, program, replaced...)
   if restored {
     c.state.forgetStrippedSignatures()
+  } else if wasFixed && !c.state.fixedCheckOnly && !c.state.initial {
+    // Build information can become visible without a file to restore.
+    // Recreate the current queue as computeProgramFileChanges does, including
+    // declaration checks in case a new error blocks them (#3292, #3306).
+    if kinds := incremental.GetFileEmitKind(program.Options()); kinds != 0 {
+      snapshot := snapshotOf(c.state.wrapper)
+      snapshot.pendingEmit.Clear()
+      for _, file := range program.GetSourceFiles() {
+        snapshot.markOutputs(file.PathKey(), kinds, nil)
+      }
+    }
   }
   if c.config.CompilerOptions().IsIncremental() {
     emit.BuildInfoReadTime, emit.ChangesComputeTime = read, since()
@@ -321,19 +382,45 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   view := &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state}
   emit.Program, emit.View, emit.Command, emit.Config = program, view, c.command, c.config
   status, output := process.Emit(ctx, emit)
+  // Only Diagnostics clients ask for paths and moved declarations. Here
+  // recovery and script scheduling have already taken what they need (#3263).
+  c.state.checkedPaths, c.state.moved = nil, nil
+  // writeMoved has finished comparing the extra outputs (#3268).
+  c.state.reached = nil
   c.recorded = c.buildInfo()
   checked := c.state.Checked()
   if view.refused {
     // The state counts the output as written.
     c.state.restore(nil)
+  } else if c.state.fixedCheckOnly && (!program.Options().GetEmitDeclarations() || view.declarationsChecked) {
+    // The declaration pass consumed DtsErrors and kept the diagnostics in
+    // their own cache. Only unwritable outputs remain. An earlier error can
+    // skip that pass, leaving checks for the repair (#3292, #3306).
+    snapshotOf(c.state.wrapper).pendingEmit.Clear()
   }
 
   var names []string
   if loaded {
     files := program.GetSourceFiles()
-    names = make([]string, len(files))
+    // A reload can keep the same files even when every text changed.
+    // Compare while counting and copy the matched prefix only on a miss.
+    if len(change.ListedFiles) == 0 || len(change.ListedFiles) != len(files) {
+      names = make([]string, len(files))
+    }
+    c.checkedSources = 0
+    count := c.state.fixedCheckOnly && !program.Options().NoCheck.IsTrue()
     for index, file := range files {
-      names[index] = file.FileName().AsString()
+      name := file.FileName().AsString()
+      if names == nil && change.ListedFiles[index] != name {
+        names = make([]string, len(files))
+        copy(names, change.ListedFiles[:index])
+      }
+      if names != nil {
+        names[index] = name
+      }
+      if count && c.checkedSources <= maxFileReplacements && !program.SkipTypeChecking(file, true) {
+        c.checkedSources++
+      }
     }
   }
   return ResidentCompilationResult{
@@ -346,35 +433,120 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
 }
 
+// A successful ReuseProgram keeps the same check directives, script kinds
+// and project membership. Each replaced source occurs once. A skipped edit
+// cannot stand for a checked source that kept its old text (#3424).
+func (c *ResidentCompilation) replacedAllChecks(replaced []*innerast.SourceFile) bool {
+  remaining := c.checkedSources
+  if remaining == 0 || len(replaced) < remaining {
+    return false
+  }
+  for _, file := range replaced {
+    if !c.program.SkipTypeChecking(file, true) {
+      remaining--
+    }
+  }
+  return remaining == 0
+}
+
+// A check with no output or build information can start from the loaded
+// Program when no checked text survives. Comparing declarations then has
+// no diagnostics to save and can rebuild the previous checkers after Rest
+// (#3138). A reported path alone says nothing about whether its text moved.
+func replacesEveryCheckedSource(previous, current *Program) bool {
+  options := current.Options()
+  if previous == nil || !options.NoEmit.IsTrue() || options.IsIncremental() || options.Build.IsTrue() || options.NoCheck.IsTrue() {
+    return false
+  }
+  checked := false
+  for _, file := range current.GetSourceFiles() {
+    if current.SkipTypeChecking(file, true) {
+      continue
+    }
+    checked = true
+    old := previous.GetSourceFileByPath(file.PathKey())
+    if old == file || old != nil && old.Text() == file.Text() {
+      return false
+    }
+  }
+  return checked
+}
+
 // Holds reports whether the held Program can answer for path, and whether it
-// read that file as the disk has it now: it was parsed from the same text, and
-// no lookup that missed the file finds it by now.
+// read that file as the disk has it now: its spelling and text still match,
+// and no lookup that missed the file finds it by now.
 //
-// member is false for a path outside the Program, and for a package.json or a
-// config that an import made a member: more than its text depends on it. After a
-// config that could not be read, the held Program belongs to another one and
-// answers for no path.
+// member is false for a path outside the Program, a path redirected to another
+// installation of a package, and a package.json or config that an import made
+// a member. After a config that could not be read, the held Program belongs to
+// another one and answers for no path.
 //
 // @evidence contracts/common.md#principled-implementation The parsed text is compared with a new read of the uncached disk, and MissedMembers asks the failed lookups again.
 // @evidence contracts/common.md#clear-and-simple-design One lookup, one read and two comparisons; nothing held changes.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text, and a file that cannot be read is not the same.
 // @evidence contracts/common.md#meaningful-documentation Native prose states both results, the members it does not answer for and the broken config.
 // @evidence contracts/portability.md#os-neutral-implementation The path is converted by the compiler's own rooted conversion and looked up under its case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and the read of one file; only a JSON member is compared with the configs.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is about the disk as it is now, so none is kept.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and at most one read. Only JSON needs config comparisons and a lazy pass over package entries.
+// @evidence contracts/performance.md#reuse-equivalent-work Membership shares the manifest index while the Program keeps its resolutions.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only the current config and graph retain manifest names. The next load retires the index of renamed targets.
 func (c *ResidentCompilation) Holds(path string) (member, same bool) {
-  name, ok := tspath.TryRootedFilePathFromAbsolute(path)
-  if !ok || c.program == nil || c.broken {
+  return c.Membership([]string{path})
+}
+
+// Membership answers one question about several paths. A changed member
+// decides the answer even beside an unknown path. Otherwise the answer is
+// known only when the Program can answer for every path (#3133).
+//
+// @evidence contracts/common.md#principled-implementation The held spelling and text must still agree and a previously missed lookup must still fail.
+// @evidence contracts/common.md#clear-and-simple-design Holds and the compile server use the same decision for one path or many.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A known change outweighs an unknown candidate in either order.
+// @evidence contracts/common.md#meaningful-documentation The summary states which mixed batches have a known answer.
+// @evidence contracts/portability.md#os-neutral-implementation Distinct rooted spellings still reach the compiler's own case and redirect checks.
+// @evidence contracts/performance.md#efficient-algorithms Read each distinct eligible name once. Probe missed lookups in one batch across both resolution phases. Only the first ordinary JSON query walks recorded manifest reads.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal names share their source read. Siblings share ancestor probes across both phases. JSON members share the manifest index.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Candidate names and keys live only for this question. Renamed manifest targets remain indexed until the next load.
+func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
+  if c.program == nil || c.broken || len(paths) == 0 {
     return false, false
   }
-  key := c.program.PathKeyForFileName(name)
-  file := c.program.GetSourceFileByPath(key)
-  if file == nil || c.configures(file) {
-    return false, false
+  known = true
+  var one [1]tspath.PathKey
+  members := one[:0]
+  var seen map[tspath.RootedFilePath]struct{}
+  if len(paths) > 1 {
+    members = make([]tspath.PathKey, 0, len(paths))
+    seen = make(map[tspath.RootedFilePath]struct{}, len(paths))
   }
-  text, ok := c.options.FS.ReadFile(file.FileName())
-  return true, ok && text == file.OriginalText() && !c.missed.Has(c.options.FS, key)
+  for _, path := range paths {
+    name, ok := tspath.TryRootedFilePathFromAbsolute(path)
+    if !ok {
+      known = false
+      continue
+    }
+    if seen != nil {
+      if _, found := seen[name]; found {
+        continue
+      }
+      seen[name] = struct{}{}
+    }
+    key := c.program.PathKeyForFileName(name)
+    file := c.program.GetSourceFileByPath(key)
+    if file == nil || !c.canFollow(key, file) {
+      known = false
+      continue
+    }
+    if c.respelled(file, name) {
+      return true, false
+    }
+    if text, ok := c.options.FS.ReadFile(file.FileName()); !ok || text != file.OriginalText() {
+      return true, false
+    }
+    members = append(members, key)
+  }
+  if c.missed.Has(c.options.FS, members...) {
+    return true, false
+  }
+  return known, known
 }
 
 // UnresolvedLookups says where the compiler looks now for the imports the held
@@ -443,98 +615,172 @@ func withoutCheckers(program *Program) *Program {
   return nil
 }
 
+// Each upstream ReuseProgram copies the file list and path index. Limit those
+// copies to 32 pointers and 32 index entries per project file across a batch
+// (about 1 KiB of payload per file on a 64-bit host). Beyond that, resolve the
+// graph once from the same readings (samchon/ttsc#3066).
+const maxFileReplacements = 32
+
 // follow moves the held Program to change, or returns nil when only the config
-// can say what the Program is now. loaded reports that it had to be built,
-// which an edit of the imports asks for.
-func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange, host *parsingHost) (next *Program, loaded bool) {
-  if c.program == nil || c.broken || change.Invalidate || !change.Complete {
-    return nil, false
-  }
+// can say what the Program is now. Only a successful series of plain
+// file replacements supplies the old files to the signature comparison.
+func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange, host *parsingHost, readings map[tspath.PathKey]sourceReading) (next *Program, loaded bool, replaced []*innerast.SourceFile) {
   external := make(map[string]struct{}, len(change.External))
   for _, path := range change.External {
     external[path] = struct{}{}
   }
-  type edit struct {
-    options innerast.SourceFileParseOptions
-    text    string
-  }
-  var edited []edit
+  mapped := false
   var members []tspath.PathKey
   for _, path := range change.Paths {
     name, ok := tspath.TryRootedFilePathFromAbsolute(path)
     if !ok {
-      return nil, false
+      return nil, false, nil
     }
     key := c.program.PathKeyForFileName(name)
+    // Coalesce exact repeats. Two spellings of one key need a new listing
+    // even when the first notification still named the held file.
+    if reading, read := readings[key]; read {
+      if reading.name != name {
+        return nil, false, nil
+      }
+      continue
+    }
     file := c.program.GetSourceFileByPath(key)
     if file == nil {
       if _, foreign := external[path]; foreign && !tspath.FileExtensionIs(name.AsString(), ".json") {
         continue
       }
-      return nil, false
+      return nil, false, nil
     }
-    if c.configures(file) || c.respelled(file, name) {
-      return nil, false
+    if !c.canFollow(key, file) || c.respelled(file, name) {
+      return nil, false, nil
     }
     members = append(members, key)
     text, ok := host.FS().ReadFile(file.FileName())
     if !ok {
-      return nil, false
+      return nil, false, nil
     }
-    if text != file.Text() {
-      edited = append(edited, edit{file.ParseOptions(), text})
+    // Compare before storing the reading so equal disk copies can go
+    // immediately (#3197, #3411). The loader then reuses the decision.
+    // Only the replacement list stops at the reload boundary (#3106).
+    reading := sourceReading{file: file, name: file.FileName(), text: text}
+    if held := file.Text(); text == held {
+      reading.text = held
+    } else {
+      if file.ContentMapper() == "" {
+        reading.file = nil
+      } else {
+        mapped = true
+      }
+      if len(replaced) <= maxFileReplacements {
+        replaced = append(replaced, file)
+      }
     }
+    readings[key] = reading
   }
   // An update keeps the resolutions that missed a file, whatever its text.
   if c.missed.Has(c.options.FS, members...) {
-    return nil, false
+    return nil, false, nil
+  }
+  if len(replaced) > maxFileReplacements {
+    if c.state.fixedCheckOnly && replacesHeldTexts(c.program, readings) {
+      // Rest still shares every old tree. A private check with no surviving
+      // checked text has no comparison or output to carry over (#3307, #3369).
+      // Lend the skipped files directly, including any the batch did not read.
+      for _, file := range c.program.GetSourceFiles() {
+        key := file.PathKey()
+        if _, ok := readings[key]; !ok {
+          readings[key] = sourceReading{file: file}
+        }
+      }
+      replaced = nil
+      c.state.restore(nil)
+      c.program = nil
+    }
+    return loadOver(ctx, c.config, c.program, host, readings), true, nil
   }
   next = c.program
-  for _, change := range edited {
+  for _, file := range replaced {
+    key := file.PathKey()
     // The next Program takes this parse instead of reading the file again.
-    parsedHost := &parsedFileHost{CompilerHost: host, file: host.parse(change.options, change.text)}
-    if reused, _, ok := next.ReuseProgram(change.options.PathKey, parsedHost, nil, nil); ok {
+    reading := readings[key]
+    reading.file = host.parse(file.ParseOptions(), reading.text)
+    readings[key] = reading
+    parsedHost := &parsedFileHost{CompilerHost: host, file: reading.file}
+    if reused, _, ok := next.ReuseProgram(key, parsedHost, nil, nil); ok {
       next = reused
       continue
     }
-    // A Program built now reads every later edit of this change as well.
-    return loadOver(ctx, c.config, next, parsedHost), true
+    return loadOver(ctx, c.config, next, host, readings), true, nil
   }
-  return next, false
+  // A content mapper can replace supplemental files as well.
+  if mapped {
+    replaced = nil
+  }
+  return next, false, replaced
 }
 
-// respelled reports whether file's name changed in letter case alone, which a
-// disk that ignores case shows as the same file with the same text. The compiler
-// reports names and compares import spellings by case. Not every system's
-// Realpath answers with the spelling on the disk, so the reported one counts too.
-func (c *ResidentCompilation) respelled(file *innerast.SourceFile, reported tspath.RootedFilePath) bool {
-  held := file.FileName().BaseName()
-  for _, now := range []string{
-    reported.BaseName(),
-    tspath.RootedFilePathFromPath(c.options.FS.Realpath(file.FileName().AsPath())).BaseName(),
-  } {
-    if now != held && strings.EqualFold(now, held) {
-      return true
-    }
-  }
-  return false
-}
-
-// configures reports whether file, a member of the Program, also decides what
-// the Program is: a package.json, or a config the project was parsed from. An
-// update in place would keep what it decided.
-func (c *ResidentCompilation) configures(file *innerast.SourceFile) bool {
-  name := file.FileName()
-  if !tspath.FileExtensionIs(name.AsString(), ".json") {
+// replacesHeldTexts checks the old membership before a large batch loads.
+// A mapped file needs the mapper's own read, even when checking skips it.
+func replacesHeldTexts(program *Program, readings map[tspath.PathKey]sourceReading) bool {
+  if program.Options().NoCheck.IsTrue() {
     return false
   }
-  if strings.EqualFold(name.BaseName(), "package.json") {
+  checked := false
+  for _, file := range program.GetSourceFiles() {
+    if file.ContentMapper() != "" {
+      return false
+    }
+    if program.SkipTypeChecking(file, true) {
+      continue
+    }
+    // Before the first parse, a reading without a tree proves an edit.
+    reading, read := readings[file.PathKey()]
+    if !read || reading.name != file.FileName() || reading.file != nil {
+      return false
+    }
+    checked = true
+  }
+  return checked
+}
+
+// respelled compares the whole path because a parent rename also changes the
+// compiler's file list. The caller has already matched the reported key. On a
+// disk that folds case either the report or Realpath may still use the old
+// spelling. A link target with a different key is no evidence of a rename.
+func (c *ResidentCompilation) respelled(file *innerast.SourceFile, reported tspath.RootedFilePath) bool {
+  if !c.program.CaseSensitivity().IsCaseInsensitive() {
+    return false
+  }
+  held := file.FileName()
+  if reported != held {
     return true
+  }
+  physical := tspath.RootedFilePathFromPath(c.options.FS.Realpath(held.AsPath()))
+  return physical != held && c.program.PathKeyForFileName(physical) == file.PathKey()
+}
+
+// canFollow reports whether the source text can answer for key. A package
+// redirect indexes another installation's file under this key (#3067).
+// A manifest or config decides more than the source text alone.
+func (c *ResidentCompilation) canFollow(key tspath.PathKey, file *innerast.SourceFile) bool {
+  if file.PathKey() != key {
+    return false
+  }
+  name := file.FileName()
+  if !tspath.FileExtensionIs(name.AsString(), ".json") {
+    return true
+  }
+  if strings.EqualFold(name.BaseName(), "package.json") {
+    return false
   }
   identity := func(path tspath.RootedFilePath) tspath.PathKey {
     return c.program.PathKeyForFileName(tspath.RootedFilePathFromPath(c.options.FS.Realpath(path.AsPath())))
   }
   member, found := identity(name), false
+  if strings.EqualFold(member.BaseName(), "package.json") {
+    return false
+  }
   visit := func(config *innertsoptions.ParsedCommandLine) {
     if config == nil || config.ConfigFile == nil {
       return
@@ -545,11 +791,30 @@ func (c *ResidentCompilation) configures(file *innerast.SourceFile) bool {
     }
   }
   visit(c.config)
-  c.program.RangeResolvedProjectReference(func(_ tspath.PathKey, config *innertsoptions.ParsedCommandLine, _ *innertsoptions.ParsedCommandLine, _ int) bool {
-    visit(config)
-    return true
-  })
-  return found
+  if !found {
+    c.program.RangeResolvedProjectReference(func(_ tspath.PathKey, config *innertsoptions.ParsedCommandLine, _ *innertsoptions.ParsedCommandLine, _ int) bool {
+      visit(config)
+      return !found
+    })
+  }
+  if found {
+    return false
+  }
+  // An imported JSON member can itself be the target of a package.json
+  // link. Only the first JSON query per resolution needs this walk (#3331).
+  if c.manifests == nil {
+    c.manifests = make(map[tspath.PathKey]struct{})
+    for _, paths := range [][]tspath.RootedFilePath{c.configLookups.Manifests, c.graphManifests} {
+      for _, path := range paths {
+        target := identity(path)
+        if !strings.EqualFold(target.BaseName(), "package.json") {
+          c.manifests[target] = struct{}{}
+        }
+      }
+    }
+  }
+  _, manifest := c.manifests[member]
+  return !manifest
 }
 
 // configure parses the command and its config as upstream's command does. It
@@ -584,6 +849,12 @@ func (c *ResidentCompilation) configure(disk innervfs.FS, extended innertsoption
     return c.decline()
   }
   c.command, c.config, c.broken = command, parsed, false
+  // Only the command can rule out future script writes. A config or
+  // response file can enable them again. Build information also carries
+  // pending writes to other commands, even under noEmit (#3289).
+  c.state.fixedCheckOnly = options.NoEmit.IsTrue() && parsed.CompilerOptions().NoEmit.IsTrue() &&
+    !parsed.CompilerOptions().IsIncremental() &&
+    !slices.ContainsFunc(c.options.Args, func(arg string) bool { return strings.HasPrefix(arg, "@") })
   return true
 }
 
@@ -618,17 +889,120 @@ func servesOptions(options *innercore.CompilerOptions) bool {
 
 // loadOver builds the Program of config, taking every file previous parsed that
 // still reads the same.
-func loadOver(ctx context.Context, config *innertsoptions.ParsedCommandLine, previous *Program, host innercompiler.CompilerHost) *Program {
+func loadOver(ctx context.Context, config *innertsoptions.ParsedCommandLine, previous *Program, host *parsingHost, readings map[tspath.PathKey]sourceReading) *Program {
   lending, release := LendParsedFiles(previous, host)
   defer release()
+  if len(readings) != 0 {
+    batch := &batchHost{CompilerHost: lending, parser: host, readings: readings}
+    defer func() { batch.readings = nil }()
+    lending = batch
+  }
   // The context is never cancelled, the only error this call reports.
   program, _ := innercompiler.NewProgram(ctx, NewProgramOptions(config, lending, false))
   return program
 }
 
-// fileStamp tells two states of one file apart. The zero value is no file.
+// sourceReading holds the exact spelling and bytes observed for a path key.
+// A plain file is present only when its parse matches those bytes. Changed
+// text has no parse until the host makes one. A mapped file directs the
+// loader back to its mapper. An empty name lends an unread candidate whose
+// text still needs checking.
+type sourceReading struct {
+  file *innerast.SourceFile
+  name tspath.RootedFilePath
+  text string
+}
+
+// batchHost lends the readings until construction ends. A file the new graph
+// omits costs no parse. A different name needs its own read. A new module
+// detection mode needs a new parse of the same observation (#3196).
+type batchHost struct {
+  innercompiler.CompilerHost
+  parser   *parsingHost
+  readings map[tspath.PathKey]sourceReading
+}
+
+func (h *batchHost) GetSourceFile(options innerast.SourceFileParseOptions) *innerast.SourceFile {
+  reading, ok := h.readings[options.PathKey]
+  if !ok || reading.file != nil && reading.file.ContentMapper() != "" {
+    return h.CompilerHost.GetSourceFile(options)
+  }
+  if reading.name == "" {
+    if reading.file.ParseOptions() != options {
+      return h.CompilerHost.GetSourceFile(options)
+    }
+    var read sourceRead
+    read.observe(h.parser, options)
+    if read.exists && read.text == reading.file.Text() {
+      return reading.file
+    }
+    return read.load(h.parser, options)
+  }
+  if reading.name != options.FileName {
+    return h.CompilerHost.GetSourceFile(options)
+  }
+  if reading.file != nil && reading.file.ParseOptions() == options {
+    return reading.file
+  }
+  return h.parser.parse(options, reading.text)
+}
+
+// fileStamp records the selected document and its metadata. A matching stamp
+// alone cannot prove that another writer left the contents intact.
 type fileStamp struct {
+  name           tspath.RootedFilePath
   size, modified int64
+}
+
+// restoreRequired honors change reports even when a writer preserved both
+// the size and timestamp (samchon/ttsc#3081). A project without a document
+// keeps its in-memory state unless a previously recorded document disappeared.
+func (c *ResidentCompilation) restoreRequired(program *Program, change ResidentChange, loaded bool, disk innervfs.FS) bool {
+  current := c.buildInfo()
+  if current != c.recorded {
+    return true
+  }
+  if current.name == "" {
+    return false
+  }
+  if change.Invalidate || !change.Complete {
+    return true
+  }
+  if len(change.Paths) == 0 {
+    return false
+  }
+  key := program.PathKeyForFileName(current.name)
+  // A successful in-place update already proved every non-external path is
+  // a member. Usually the build information is outside the source graph.
+  if !loaded && len(change.External) == 0 && program.GetSourceFileByPath(key) == nil {
+    return false
+  }
+  // A watcher can report the target of a linked directory or a second
+  // spelling of it. Resolve only paths outside the source graph, using the
+  // current compile's realpath cache for both sides of the comparison.
+  var document tspath.PathKey
+  resolved := false
+  for _, path := range change.Paths {
+    name, ok := tspath.TryRootedFilePathFromAbsolute(path)
+    if !ok {
+      return true
+    }
+    reported := program.PathKeyForFileName(name)
+    if reported == key {
+      return true
+    }
+    if program.GetSourceFileByPath(reported) != nil {
+      continue
+    }
+    if !resolved {
+      document = disk.CaseSensitivity().PathKey(disk.Realpath(current.name.AsPath()))
+      resolved = true
+    }
+    if disk.CaseSensitivity().PathKey(disk.Realpath(name.AsPath())) == document {
+      return true
+    }
+  }
+  return false
 }
 
 // buildInfo stamps the build information the project keeps for itself, asking
@@ -642,20 +1016,21 @@ func (c *ResidentCompilation) buildInfo() fileStamp {
   if info == nil {
     return fileStamp{}
   }
-  return fileStamp{size: info.Size(), modified: info.ModTime().UnixNano()}
+  return fileStamp{name: name, size: info.Size(), modified: info.ModTime().UnixNano()}
 }
 
 // incrementalProgram names the embedded field below. Under its own name it
 // would hide the Program method compiler.ProgramLike asks for.
 type incrementalProgram = incremental.Program
 
-// residentProgram is upstream's incremental Program with the two stages that
-// read the held state replaced by the state's own.
+// residentProgram serves the command from its held incremental state.
 type residentProgram struct {
   *incrementalProgram
   state *ResidentDiagnostics
   // refused says that the emit left out an output that could not be written.
   refused bool
+  // declarationsChecked records a full pass even when it found errors.
+  declarationsChecked bool
 }
 
 func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
@@ -666,8 +1041,23 @@ func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *inne
   return found
 }
 
+func (p *residentProgram) GetDeclarationDiagnostics(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+  found := p.incrementalProgram.GetDeclarationDiagnostics(ctx, file)
+  if p.state.fixedCheckOnly && file == nil && ctx.Err() == nil && p.state.Settled() {
+    p.declarationsChecked = true
+  }
+  return found
+}
+
 func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOptions) (result *innercompiler.EmitResult) {
   p.state.settleChanges(ctx)
+  // The compiler's ordinary noEmit path may write build information, but
+  // cannot write source outputs or replace their declaration signatures.
+  // Pending files can span the whole project on every save (#3092).
+  if p.Options().NoEmit.IsTrue() && !options.ForceEmit && options.EmitOnly != innercompiler.EmitOnlyBuilderSignature {
+    result, p.refused = emitPastRefusals(ctx, p.incrementalProgram, options)
+    return result
+  }
   if len(p.state.reached) != 0 {
     options.WriteFile = p.writeMoved(options.WriteFile)
   }

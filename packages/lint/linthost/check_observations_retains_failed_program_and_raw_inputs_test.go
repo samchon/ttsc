@@ -9,6 +9,7 @@ import (
   "os"
   "path/filepath"
   "reflect"
+  "slices"
   "testing"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -39,14 +40,16 @@ func (r observedProjectInputRule) Check(ctx *publicrule.ProjectContext) {
   }{body, err})
 }
 
-// TestCheckObservationsRetainsFailedProgramAndRawInputs exercises the actual
-// standalone check entry, same-Program publisher and generation reader. It
-// creates no installed consumer or native child. Typed configuration encoding
-// and missing/unsupported input authority remain independent of diagnostics.
+// Verifies that a failed check retains the inputs needed to invalidate it.
+//
+//  1. Publish a diagnostic with its source graph and configuration evidence.
+//  2. Compare raw and decoded bytes and their distinct directory queries.
+//  3. Keep a file containing the directory marker without granting it a hash.
+//  4. Refuse unsupported reads, contradictory predicates and a stale graph.
 //
 // @evidence contracts/testing.md#behavioral-verification RunCheckWithIO selects the explicitly configured JSON through the authored lint plugin manifest and returns status2 and TS2322 while its private result retains the loaded source graph and actual JSON config fingerprint. Direct reader calls preserve BOM bytes, compiler decoding remains distinct, WalkDir sorts and skips, raw ReadDir membership is separately encoded from actual compiler AccessibleEntries and both survive the same-generation graph, failed listings withdraw authority, nil generations publish false, unsupported input contributors withdraw authority, and an updated Program cannot inherit the prior graph.
 // @evidence contracts/testing.md#independent-expectations The authored number/string assignment must report TS2322, the authored import must map index.ts to the actual dependency.ts source, raw BOM bytes and SHA256 are independently authored, nil authority must be false, and literal WalkDir visit names prescribe traversal. The independently encoded a/file and skip/directory records require the exact native directory digest; a raw query must not create an AccessibleEntries predicate, and a later real compiler query must retain its own lists. The JSON file fingerprint must retain version1, file kind, watch scope and stable identity.
-// @evidence contracts/testing.md#distinguishing-cases Failed check with valid Program differs from nil Program; supported actual-read contributor retains raw bytes/authority while topology-only unsupported contributor withdraws it; raw and decoded BOM hashes differ; relative native reads retain absolute wire coordinates; skipped children are absent; raw and compiler directory queries remain distinct, while a failed native listing remains incomplete; the file fingerprint retains its raw-byte encoding; update invalidates the old generation.
+// @evidence contracts/testing.md#distinguishing-cases Failed check with valid Program differs from nil Program; supported actual-read contributor retains raw bytes/authority while topology-only unsupported contributor withdraws it; raw and decoded BOM hashes differ; relative native reads retain absolute wire coordinates; skipped children are absent; raw and compiler directory queries remain distinct, while a failed native listing remains incomplete; the file fingerprint retains its raw-byte encoding; update invalidates the old generation. The linked and standalone projections retain raw marker paths without hashes and preserve other proofs.
 // @evidence contracts/testing.md#execution-ownership This Go unit invokes the owning standalone host APIs in-process with temporary files, buffers and one loaded Program. Its reading contributor lives in a registry of the test, and it closes the Program, with no CLI process, extra compiler generation for proof or E2E fixture loop.
 func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   root := t.TempDir()
@@ -224,6 +227,27 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   })
   if !ok || state.Err != nil || !bytes.Equal(state.Body, raw) || prog.inputReader.incomplete {
     t.Fatalf("actual supported reader lost authority or consumed bytes: %#v", state)
+  }
+
+  marker := filepath.Join(root, "marker.txt")
+  write("marker.txt", []byte("ttsc:host-input:directory\x00"))
+  if body, err := prog.inputReader.ReadFile(marker); err != nil || string(body) != "ttsc:host-input:directory\x00" {
+    t.Fatalf("raw marker input: %q %v", body, err)
+  }
+  linked := prog.loadedProgramCheckObservations()
+  if _, ok := linked.HostInputHashes[marker]; ok {
+    t.Fatal("lint published the directory marker for a file")
+  }
+  if linked.Complete || linked.HostInputRealpaths[marker] == nil || linked.HostInputHashes[document] == nil {
+    t.Fatal("linked check lost the marker path or unrelated file proof")
+  }
+  if err := prog.writeCheckObservations(output); err != nil {
+    t.Fatal(err)
+  }
+  read(output)
+  if _, ok := envelope.HostInputHashes[marker]; ok || !slices.Contains(envelope.HostInputs, marker) ||
+    envelope.ObservationsComplete == nil || *envelope.ObservationsComplete || envelope.HostInputHashes[document] == nil {
+    t.Fatal("standalone check lost the marker path or granted it proof")
   }
 
   // The existing topology-only contributor performs no observed reads.

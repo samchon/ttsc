@@ -7,6 +7,7 @@ package core
 
 import (
   tsccore "github.com/microsoft/TypeScript/tsc/shim/core"
+  tsctspath "github.com/microsoft/TypeScript/tsc/shim/tspath"
 )
 
 func ApplyDebugStackLimit() {
@@ -20,6 +21,10 @@ func ComputeECMALineStarts(p0 string) tsccore.ECMALineStarts {
 }
 
 type ECMALineStarts = tsccore.ECMALineStarts
+
+func EnsureScriptKindFromFileName(p0 tsctspath.RootedFilePath) tsccore.ScriptKind {
+  return tsccore.EnsureScriptKindFromFileName(p0)
+}
 
 type JsxEmit = tsccore.JsxEmit
 
@@ -83,6 +88,10 @@ func NewTextRange(p0 int, p1 int) tsccore.TextRange {
   return tsccore.NewTextRange(p0, p1)
 }
 
+func NewWorkGroup(p0 int) tsccore.WorkGroup {
+  return tsccore.NewWorkGroup(p0)
+}
+
 type ResolutionMode = tsccore.ResolutionMode
 
 const ResolutionModeCommonJS = tsccore.ResolutionModeCommonJS
@@ -104,6 +113,10 @@ const ScriptKindTS = tsccore.ScriptKindTS
 const ScriptKindTSX = tsccore.ScriptKindTSX
 
 const ScriptKindUnknown = tsccore.ScriptKindUnknown
+
+func StringifyJson(p0 any, p1 string, p2 string) (string, error) {
+  return tsccore.StringifyJson(p0, p1, p2)
+}
 
 const TSFalse = tsccore.TSFalse
 
@@ -128,6 +141,8 @@ func UndefinedTextRange() tsccore.TextRange {
 func Version() string {
   return tsccore.Version()
 }
+
+type WorkGroup = tsccore.WorkGroup
 
 func WorkGroupConcurrency(p0 bool) int {
   return tsccore.WorkGroupConcurrency(p0)

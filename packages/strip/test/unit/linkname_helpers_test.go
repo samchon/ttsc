@@ -8,7 +8,6 @@ import (
   "context"
   "os"
   "os/exec"
-  "strings"
   _ "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -97,6 +96,7 @@ type stripRewriter struct {
   calls         []stripCallPattern
   stripDebugger bool
   check         func()
+  maxParts      int
 }
 
 type stripCallPattern struct {
@@ -112,14 +112,7 @@ func stripApply(s *stripRewriter, file *shimast.SourceFile)
 
 // stripMatchesCall reports whether the driver removes the statement `name()`.
 func stripMatchesCall(s *stripRewriter, name string) bool {
-  factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
-  parts := strings.Split(name, ".")
-  callee := factory.NewIdentifier(parts[0])
-  for _, part := range parts[1:] {
-    callee = factory.NewPropertyAccessExpression(callee, nil, factory.NewIdentifier(part), shimast.NodeFlagsNone)
-  }
-  call := factory.NewCallExpression(callee, nil, nil, factory.NewNodeList(nil), shimast.NodeFlagsNone)
-  return stripShouldStripStatement(factory.NewExpressionStatement(call), s)
+  return stripShouldStripStatement(stripCallStatement(name), s)
 }
 
 //go:linkname stripParseCallPattern github.com/samchon/ttsc/packages/strip/driver.parseCallPattern
@@ -130,6 +123,9 @@ func stripShouldStripStatement(node *shimast.Node, strip *stripRewriter) bool
 
 //go:linkname stripFilterChildStatements github.com/samchon/ttsc/packages/strip/driver.filterChildStatements
 func stripFilterChildStatements(node *shimast.Node, strip *stripRewriter)
+
+//go:linkname stripFilterStatements github.com/samchon/ttsc/packages/strip/driver.filterStatements
+func stripFilterStatements(list *shimast.NodeList, strip *stripRewriter)
 
 // registeredPlugins reads the registrations of this test process. The strip
 // driver is the first, because this package imports it.

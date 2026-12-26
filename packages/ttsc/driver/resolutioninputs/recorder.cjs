@@ -452,6 +452,8 @@ function contentOf(file, before) {
     hash,
     realpath,
     signature:
+      // Only a directory can publish this host fingerprint (#3343).
+      !(before.kind === "file" && hash === DIRECTORY_STATE) &&
       before.metadata !== undefined &&
       before.metadata === inspect(file).metadata
         ? `:${before.metadata}`

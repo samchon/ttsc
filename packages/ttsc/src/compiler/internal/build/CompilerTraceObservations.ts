@@ -3,11 +3,13 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
+import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
+import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
-import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { packageManifestProjection } from "../input/packageManifestProjection";
 import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
+import { projectReferenceConfig } from "../project/projectReferenceConfig";
 import { readJsoncFile } from "../project/readJsoncFile";
 import { readProjectConfig } from "../project/readProjectConfig";
 import { CompilerRootNames } from "./CompilerRootNames";
@@ -32,35 +34,38 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * Four questions the trace does not print are answered from the project's own
  * declarations, each conservatively:
  *
- * - Root membership: the compiler expands `include` by listing directories. The
- *   listing of every directory below each include base is recorded, so any
- *   entry added or removed there is a changed answer. A listing is taken after
- *   the compile, so a directory whose entries moved after the clock reference
- *   minted before the compile leaves nothing recorded: its listing may hold an
- *   entry that compile never read. Descent skips only what the compiler's
- *   matcher never enters below a wildcard: hidden and package directories,
- *   unless a later literal of an include names one, and directories a literal
- *   `exclude` names.
+ * - Root membership: a literal file include needs only the file's presence. The
+ *   compiler expands the other includes by listing directories. The listing of
+ *   every directory below each include base is recorded, so any entry added or
+ *   removed there is a changed answer. A listing is taken after the compile, so
+ *   a directory whose entries moved after the clock reference minted before the
+ *   compile leaves nothing recorded: its listing may hold an entry that compile
+ *   never read. Descent skips only what the compiler's matcher never enters
+ *   below a wildcard: hidden and package directories, unless a later literal of
+ *   an include names one, and directories a literal `exclude` names.
  * - Module format: the nearest `package.json` of every file decides it, so each
  *   ancestor `package.json`, present or absent, is recorded. Beside the whole
  *   text of each manifest read as package metadata, the members the compiler
  *   reads are hashed (`packageManifestProjection`), so an edit to any other
  *   member, such as `scripts`, is not a changed answer. A `package.json` the
- *   Program itself lists, imported as a JSON module, is checked and emitted
- *   whole, so it gets no projection and any edit to it is a changed answer. No
- *   trace line tells that a manifest was read, so one that may have left since
- *   the compile began leaves nothing recorded ({@link absentManifests}).
+ *   Program lists as a JSON module or reads as a project config keeps its whole
+ *   text, so any edit to it is a changed answer. No trace line tells that a
+ *   manifest was read, so one that may have left since the compile began leaves
+ *   nothing recorded ({@link absentManifests}).
  * - Automatic type inclusion: when `types` holds `"*"`, the compiler lists each
  *   type root, the declared `typeRoots` or else every ancestor
  *   `node_modules/@types`, and reads the manifest of each package there, so
  *   those listings and manifests, or their absence, are recorded. Any other
  *   `types` value names its packages, whose resolution the trace reports.
- * - Project references: a single-project compile (`-p`, never `--build`) does not
- *   build referenced projects, but reads their configs and file membership to
- *   map project-reference redirects. Every transitive referenced config chain,
- *   explicit `files` entry, and `include` directory listing is recorded, and
- *   absent targets record their missing predicate; an incomplete referenced
- *   chain returns undefined so caching stays conservative.
+ * - Project references: a single-project compile records transitive config
+ *   inputs, missing targets and the redirects it uses. In TypeScript 7.1 each
+ *   config fixes the source root. Other compiler lines also retain a derived
+ *   root when the config does not explicitly fix one. A parent whose file count
+ *   gates a reference diagnostic keeps its includes. Listed declaration outputs
+ *   keep the possible source names that can redirect their imports, including
+ *   those reached through preserved package links. Each reference keeps the
+ *   selected config path for relative lookups. An incomplete chain or an
+ *   expanding link cycle prevents publication.
  *
  * Paths are witnessed after the compile too, so a link that moved, or a folder
  * renamed into place, after the clock reference leaves nothing recorded: the
@@ -74,7 +79,7 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, directory listings are recorded whole, and a descent is skipped only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state what the compiler reports, what it does not, how each gap is covered, and why recording replaces the per-run query.
  * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve; directory kinds follow links as the compiler's enumeration does, and names are compared as returned.
- * @evidence contracts/performance.md#efficient-algorithms One pass over the query output; one listing per directory below the include bases; one content witness per read file through the shared session, which reuses rows of unchanged files.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over the output and one content witness per read file. Each include base needs a directory walk or a literal file check. Distinct declaration spellings share the observed real paths and visit their ancestors to find matching outputs. Linked configs check the displaced ancestors of their own branch. Fixed references avoid walking unrelated source trees.
  * @evidence contracts/performance.md#reuse-equivalent-work The returned population is stored with the emit and replayed by every later run in place of a compiler query.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The population grows with the Program's files, probes and include directories and transfers to the caller; no handle is retained.
  */
@@ -86,28 +91,33 @@ export namespace CompilerTraceObservations {
    * @param props.output Standard output of the emitting `tsc -p <config>
    *   --listFiles --traceResolution` run with the build's own arguments.
    * @param props.configPaths The project's config chain, base configs first.
+   * @param props.rootSelection Effective root declarations of a resolved
+   *   project.
+   * @param props.configFiles The declarations that supplied that selection.
    * @param props.configInputs Further files the config chain read.
    * @param props.compilerArgs The build's compiler arguments; restating the
    *   type options leaves the population unrecorded.
    * @param props.contents The content session hashing files as compiler text.
    * @param props.manifests Receives, by path, the projection of each
-   *   `package.json` read as package metadata and not listed in the Program,
-   *   taken from the bytes its recorded hash names.
-   * @param props.manifestLine The line of the pinned compiler whose decoder
-   *   read those manifests; without it no projection is taken, since only a
-   *   pinned decoder's members are known.
-   * @evidence contracts/common.md#principled-implementation Every recorded predicate is one the compiler answered or a whole listing of a directory it could have read; files the Program read carry their compiler-text hash and physical path.
+   *   `package.json` read only as package metadata, taken from the bytes its
+   *   recorded hash names.
+   * @param props.manifestLine The audited compiler line that read the manifests
+   *   and project references. Without it, retain whole manifests and check
+   *   potentially inferred source roots.
+   * @evidence contracts/common.md#principled-implementation The report supplies reads and resolution probes. Literal file kinds and directory listings cover root membership. Files the Program read carry their compiler-text hash and physical path.
    * @evidence contracts/common.md#clear-and-simple-design Parsing, listing and hashing are local steps of one projection whose result the replay consumes unchanged.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty file list, an unreadable listed file or an unrecognized output shape returns undefined, so the caller keeps its slower proof instead of storing a partial one.
    * @evidence contracts/common.md#meaningful-documentation Parameters state the expected query and the role of each input.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler paths are converted with path.resolve; listings use native readdir and following stat.
    * @evidence contracts/performance.md#efficient-algorithms Linear in output lines, include directories and read files.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The projection itself shares nothing; its result is what later runs reuse.
+   * @evidence contracts/performance.md#reuse-equivalent-work Include walks share lexical directory listings for one synchronous pass. A settlement pass always reads fresh entries.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local maps; the returned record transfers to the caller.
    */
   export function observe(props: {
     output: string;
     configPaths: readonly string[];
+    rootSelection?: ITtscParsedProjectConfig["rootSelection"];
+    configFiles?: ITtscParsedProjectConfig["configFiles"];
     configInputs: readonly string[];
     compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
@@ -140,19 +150,18 @@ export namespace CompilerTraceObservations {
   export function* observeSteps(props: {
     output: string;
     configPaths: readonly string[];
+    rootSelection?: ITtscParsedProjectConfig["rootSelection"];
+    configFiles?: ITtscParsedProjectConfig["configFiles"];
     configInputs: readonly string[];
     compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
     /**
      * Receives, by path, the projection of each `package.json` read as package
-     * metadata and not listed in the Program, taken from the bytes its recorded
-     * hash names (`packageManifestProjection`) under {@link manifestLine}.
+     * metadata alone, taken from the bytes its recorded hash names
+     * (`packageManifestProjection`) under {@link manifestLine}.
      */
     manifests?: Record<string, string>;
-    /**
-     * The line of the pinned compiler that read the manifests, without which
-     * none is projected.
-     */
+    /** The audited compiler line for manifest projections and reference roots. */
     manifestLine?: CompilerTarget.Line;
   }): Generator<
     void,
@@ -165,7 +174,7 @@ export namespace CompilerTraceObservations {
     const at = (file: string): ITtscCompilerTransformation.IInputObservation =>
       (observations[path.resolve(file)] ??= {});
     const listed: string[] = [];
-    const redirectConfigs: string[] = [];
+    const redirectConfigs = new Set<string>();
     for (const raw of props.output.split(/\r?\n/)) {
       const line = raw.trim();
       if (line.length === 0) continue;
@@ -203,7 +212,7 @@ export namespace CompilerTraceObservations {
             line,
           ))
       )
-        redirectConfigs.push(path.resolve(match[1]!));
+        redirectConfigs.add(path.resolve(match[1]!));
       else if (path.isAbsolute(line) && /\.(?:[cm]?[jt]sx?|json)$/i.test(line))
         listed.push(path.resolve(line));
     }
@@ -217,12 +226,22 @@ export namespace CompilerTraceObservations {
         configs.set(file, (config = readJsoncFile(file)));
       return config;
     };
+    // Execution can resolve a different config from the one a later trace
+    // reads. Never bind an earlier root selection to the later config bytes.
+    if (props.rootSelection !== undefined)
+      for (const file of props.configPaths)
+        if (!isDeepStrictEqual(props.configFiles?.get(file), configOf(file)))
+          return undefined;
     const project = compilerIncludeDirectories(
       props.configPaths,
       props.compilerArgs,
       configOf,
+      props.rootSelection,
     );
     if (project === undefined) return undefined;
+    // TypeScript 7.1 sets ConfigFilePath in tsoptions.parseJsonConfigFileContentWorker.
+    // outputpaths.GetCommonSourceDirectory then uses rootDir or the config
+    // directory without consulting any source names (#3291).
     const referenced = collectProjectReferences(
       props.configPaths[props.configPaths.length - 1]!,
       configs,
@@ -231,17 +250,24 @@ export namespace CompilerTraceObservations {
     if (referenced === undefined) return undefined;
     for (const missingDir of referenced.missingDirectories)
       at(missingDir).directoryExists = false;
-    for (const missingFile of referenced.missingFiles)
+    for (const missingFile of referenced.missingFiles) {
+      // References are reconstructed after the emitting run. A config may
+      // have disappeared along with its whole project since then (#3386).
+      props.contents.settleDirectory(missingFile, true);
       at(missingFile).fileExists = false;
+    }
 
     // The files the Program read, the config chain, transitive referenced
     // configs and every package.json the compiler found carry their content
     // and physical path.
+    const candidates = new Set([
+      ...props.configInputs.map((file) => path.resolve(file)),
+      ...referenced.readFiles,
+    ]);
     const read = new Set([
       ...listed,
       ...props.configPaths.map((file) => path.resolve(file)),
-      ...props.configInputs.map((file) => path.resolve(file)),
-      ...referenced.readFiles,
+      ...candidates,
       ...redirectConfigs,
       ...Object.keys(observations).filter(
         (file) =>
@@ -261,21 +287,44 @@ export namespace CompilerTraceObservations {
     }
     for (const manifest of typed) read.add(manifest);
     const members = new Set(listed);
+    // Imports and configs use fields outside the manifest decoder (#3358).
+    // Derive metadata from the same bytes as the content proof (#3389).
+    const { manifests, manifestLine } = props;
+    const projection =
+      manifests === undefined || manifestLine === undefined
+        ? undefined
+        : {
+            needs: (file: string) =>
+              path.basename(file) === "package.json" &&
+              !members.has(file) &&
+              !configs.has(file) &&
+              !redirectConfigs.has(file),
+            take: (file: string, bytes: Buffer) => {
+              const value = packageManifestProjection(bytes, manifestLine);
+              if (value !== undefined) manifests[file] = value;
+            },
+          };
     const population = [...read];
     for (let start = 0; start < population.length; start += 256) {
       yield;
       for (const [file, physical, hash] of props.contents.observe(
         population.slice(start, start + 256),
+        projection,
       )) {
         if (hash === null) {
           // What the compiler listed or found was there when it read it. Only
           // a candidate it never named may have been absent all along.
-          if (members.has(file) || observations[file]?.fileExists === true)
+          if (
+            members.has(file) ||
+            configs.has(file) ||
+            redirectConfigs.has(file) ||
+            observations[file]?.fileExists === true
+          )
             return undefined;
-          // The manifest of a type package is read without a word, so its
-          // folder must show that it did not leave since.
-          if (typed.has(file))
-            props.contents.settleDirectory(path.dirname(file));
+          // The compiler never reports optional config and type package
+          // lookups. Their absence also needs a clock witness (#3386).
+          if (typed.has(file) || candidates.has(file))
+            props.contents.settleDirectory(file, true);
           at(file).fileExists = false;
           continue;
         }
@@ -286,40 +335,155 @@ export namespace CompilerTraceObservations {
         observation.readFile = { ok: true, hash };
         observation.realpath = { ok: true, path: physical! };
         delete observation.fileExists;
-        // A manifest the Program imports as a module is checked and emitted
-        // whole, so only its whole text stands for it.
-        if (
-          props.manifests !== undefined &&
-          props.manifestLine !== undefined &&
-          path.basename(file) === "package.json" &&
-          !members.has(file)
-        )
-          recordManifest(file, hash, props.manifestLine, props.manifests);
       }
     }
 
-    // Root membership is the derived root set of this project. A referenced
-    // project's tree is not listed: its config chain and the redirect facts of
-    // files this program resolves are already recorded, and its derived source
-    // root is recorded when the config does not fix it (samchon/ttsc#2154).
-    const extensions = CompilerRootNames.extensions(
-      props.configPaths,
-      props.compilerArgs,
-      configOf,
-    );
-    for (const { base, recursive } of project.includes)
-      list(
-        base,
-        recursive ? project.descends : undefined,
-        at,
-        props.contents,
-        extensions,
-      );
-    for (const configPaths of referenced.configChains) {
-      const root = CompilerRootNames.sourceRoot(configPaths, configOf);
-      if (root !== undefined)
-        at(configPaths[configPaths.length - 1]!).sourceRoot = root;
+    const listings = [
+      {
+        groups: project,
+        extensions: CompilerRootNames.extensions(
+          props.configPaths,
+          props.compilerArgs,
+          configOf,
+          props.rootSelection,
+        ),
+      },
+    ];
+    const literals = new Set<string>();
+    const declarations = new Set<string>();
+    if (referenced.configChains.length !== 0) {
+      // With preserveSymlinks, getRedirectForResolution also tries the
+      // physical declaration for a node_modules file (#3354). The report
+      // can list another extension. Reuse the path witnessed with its text.
+      const declaration = /\.d\.[cm]?ts$/i;
+      const packages = path.sep + "node_modules" + path.sep;
+      for (const file of members) {
+        if (declaration.test(file)) declarations.add(file);
+        const target = observations[file]?.realpath;
+        if (
+          target?.ok &&
+          target.path !== file &&
+          file.includes(packages) &&
+          declaration.test(target.path)
+        )
+          declarations.add(target.path);
+      }
     }
+    // Each output directory points to its possible source directories and
+    // whether any of their projects can map JavaScript to declarations.
+    const redirects = new Map<string, Map<string, boolean>>();
+    for (const chain of referenced.configChains) {
+      const { configPaths, rootSelection } = chain;
+      const config = configPaths[configPaths.length - 1]!;
+      const inferred =
+        props.manifestLine === "7.1"
+          ? undefined
+          : CompilerRootNames.sourceRoot(configPaths, configOf, rootSelection);
+      if (inferred !== undefined) at(config).sourceRoot = inferred;
+      if (!chain.checkMembership && declarations.size === 0) continue;
+      if (rootSelection.files && !rootSelection.include) continue;
+      const groups = compilerIncludeDirectories(
+        configPaths,
+        [],
+        configOf,
+        rootSelection,
+      );
+      if (groups === undefined) return undefined;
+      if (groups.includes.length === 0) continue;
+      const options = rootSelection.options;
+      const source =
+        typeof options.rootDir === "string"
+          ? options.rootDir
+          : (inferred ?? path.dirname(config));
+      const output = options.declarationDir ?? options.outDir;
+      const extensions = CompilerRootNames.extensions(
+        configPaths,
+        [],
+        configOf,
+        rootSelection,
+      );
+      // verifyProjectReferences tests whether the parent has any files
+      // (#3338). An explicit file already fixes that answer. A source above
+      // rootDir can also escape the output tree via .., so keep its listing.
+      if (
+        (chain.checkMembership && groups.files.length === 0) ||
+        (typeof output === "string" &&
+          groups.includes.some(({ base }) => !isPathWithin(base, source)))
+      ) {
+        listings.push({ groups, extensions });
+        continue;
+      }
+      if (declarations.size === 0) continue;
+      for (const { base, recursive } of groups.includes) {
+        if (!recursive || groups.mixedLiterals?.has(base)) literals.add(base);
+        if (!recursive) continue;
+        const destination =
+          typeof output === "string"
+            ? path.resolve(output, path.relative(source, base))
+            : base;
+        // A source can also displace a same-stem declaration directly in
+        // the include tree, independently of where outputs are written.
+        for (const directory of destination === base
+          ? [base]
+          : [base, destination]) {
+          const key = directory.toLowerCase();
+          let sources = redirects.get(key);
+          if (sources === undefined) redirects.set(key, (sources = new Map()));
+          if (sources.get(base) !== true)
+            sources.set(base, extensions?.includes(".js") ?? true);
+        }
+      }
+    }
+    if (redirects.size !== 0)
+      for (const file of declarations)
+        addRedirectSources(file, redirects, literals);
+    const roots = (into: typeof at): void => {
+      // The settlement pass must ask again. Within either pass a second
+      // project can select more entries from the same reading (#3399).
+      const shared: Parameters<typeof walkCompilerDirectories>[3] =
+        listings.length > 1 || project.includes.length > 1
+          ? new Map()
+          : undefined;
+      for (const { groups, extensions } of listings)
+        for (const { base, recursive } of groups.includes) {
+          if (recursive) {
+            list(
+              base,
+              groups.descends,
+              into,
+              props.contents,
+              extensions,
+              shared,
+            );
+            if (!groups.mixedLiterals?.has(base)) continue;
+          }
+          literals.add(base);
+        }
+      let parents: Set<string> | undefined;
+      for (const base of literals) {
+        // A content witness already proves presence. For any other literal,
+        // order its name against the compile and replay its kind (#3287).
+        if (observations[base]?.readFile?.ok) continue;
+        const entry = fs.lstatSync(base, { throwIfNoEntry: false });
+        const stat = entry?.isSymbolicLink()
+          ? fs.statSync(base, { throwIfNoEntry: false })
+          : entry;
+        if (entry !== undefined && into(base).accessibleEntries === undefined)
+          props.contents.settleDirectory(base);
+        into(base).stat =
+          stat === undefined
+            ? "missing"
+            : stat.isDirectory()
+              ? "directory"
+              : "file";
+        const parent = path.dirname(base);
+        (parents ??= new Set()).add(parent);
+      }
+      if (parents !== undefined)
+        for (const parent of parents)
+          props.contents.settleDirectory(parent, true);
+    };
+    roots(at);
     // After every read, so no path moved between two of them either.
     props.contents.settlePaths(() => {
       const again: typeof observations = Object.create(null);
@@ -329,20 +493,14 @@ export namespace CompilerTraceObservations {
         (again[path.resolve(file)] ??= {});
       for (const root of project.typeRoots)
         list(root, undefined, into, props.contents, undefined);
-      for (const { base, recursive } of project.includes)
-        list(
-          base,
-          recursive ? project.descends : undefined,
-          into,
-          props.contents,
-          extensions,
-        );
+      roots(into);
       return Object.entries(again).every(([file, listing]) =>
         isDeepStrictEqual(
-          [listing.directoryExists, listing.accessibleEntries],
+          [listing.directoryExists, listing.accessibleEntries, listing.stat],
           [
             observations[file]?.directoryExists,
             observations[file]?.accessibleEntries,
+            observations[file]?.stat,
           ],
         ),
       );
@@ -430,29 +588,6 @@ export namespace CompilerTraceObservations {
         scopes.add(directory);
         yield path.join(directory, "package.json");
       }
-  }
-
-  /**
-   * Record the projection of the manifest at `file` under `line` when the bytes
-   * read now are the ones `hash` names. A manifest that moved since its hash
-   * was taken, or that cannot be read, gets none, and its whole text alone
-   * stands for it.
-   */
-  function recordManifest(
-    file: string,
-    hash: string,
-    line: CompilerTarget.Line,
-    manifests: Record<string, string>,
-  ): void {
-    let bytes: Buffer;
-    try {
-      bytes = fs.readFileSync(file);
-    } catch {
-      return;
-    }
-    if (compilerInputTextHash(bytes) !== hash) return;
-    const projection = packageManifestProjection(bytes, line);
-    if (projection !== undefined) manifests[file] = projection;
   }
 
   /**
@@ -583,36 +718,91 @@ export namespace CompilerTraceObservations {
     at: (file: string) => ITtscCompilerTransformation.IInputObservation,
     contents: RuntimeInputContents.Session,
     extensions: readonly string[] | undefined,
+    listings?: Parameters<typeof walkCompilerDirectories>[3],
   ): void {
     for (const {
       directory,
       entries,
       physical,
       returns,
-    } of walkCompilerDirectories(root, descends)) {
-      contents.settleDirectory(directory);
+      reused,
+    } of walkCompilerDirectories(root, descends, undefined, listings)) {
+      if (!reused) contents.settleDirectory(directory, true);
       if (entries === undefined) {
         at(directory).directoryExists = false;
         continue;
       }
       const observation = at(directory);
-      observation.accessibleEntries = {
-        directories: entries.directories,
-        files: CompilerRootNames.select(entries.files, extensions),
-      };
-      if (extensions !== undefined) observation.rootExtensions = extensions;
       // Nothing below a returning link is listed, so the link itself must stay.
       if (returns) observation.realpath = { ok: true, path: physical! };
+      // An overlapping project can accept more extensions. Keep the union
+      // and let an unfiltered listing (e.g. an automatic type root) win.
+      const prior = observation.rootExtensions;
+      if (
+        observation.accessibleEntries !== undefined &&
+        (prior === undefined ||
+          extensions?.every((extension) => prior.includes(extension)))
+      )
+        continue;
+      const selected =
+        observation.accessibleEntries === undefined
+          ? extensions
+          : prior === undefined || extensions === undefined
+            ? undefined
+            : [...new Set([...prior, ...extensions])];
+      observation.accessibleEntries = {
+        directories: entries.directories,
+        files: CompilerRootNames.select(entries.files, selected),
+      };
+      if (selected !== undefined) observation.rootExtensions = selected;
+      else delete observation.rootExtensions;
     }
   }
 
   /**
-   * Collect transitive project `references` starting from `entryConfig` so
-   * plain `tsgo` builds witness every referenced config chain, explicit `files`
-   * entry, include directory listing, and missing reference target. Returns
-   * `undefined` when any referenced config chain is incomplete or unreadable,
-   * keeping caching conservative. The configs it parses are added to `configs`,
-   * which `configOf` answers from.
+   * GetRedirectForResolution can resolve imports from the selected source of a
+   * listed declaration. Index include bases by their output directory so only
+   * matching ancestors supply candidates. An unrelated new sibling cannot
+   * produce this declaration (#2154, #3338).
+   */
+  function addRedirectSources(
+    file: string,
+    redirects: ReadonlyMap<string, ReadonlyMap<string, boolean>>,
+    literals: Set<string>,
+  ): void {
+    const extension = path.extname(file).toLowerCase();
+    const typed = extension === ".ts" ? [".ts", ".tsx"] : [extension];
+    const scripts =
+      extension === ".ts" ? [".js", ".jsx"] : [extension.replace("ts", "js")];
+    for (let directory = path.dirname(file); ; ) {
+      const sources = redirects.get(directory.toLowerCase());
+      if (sources !== undefined) {
+        const relative = path.relative(directory, file);
+        const stem = relative.slice(0, -(".d" + extension).length);
+        for (const [source, allowJs] of sources) {
+          for (const suffix of typed)
+            literals.add(path.resolve(source, stem + suffix));
+          if (allowJs)
+            for (const suffix of scripts)
+              literals.add(path.resolve(source, stem + suffix));
+        }
+      }
+      const parent = path.dirname(directory);
+      if (parent === directory) return;
+      directory = parent;
+    }
+  }
+
+  /** The declarations that can affect membership in one referenced project. */
+  interface ReferenceRoots {
+    configPaths: readonly string[];
+    rootSelection: NonNullable<ITtscParsedProjectConfig["rootSelection"]>;
+    checkMembership: boolean;
+  }
+
+  /**
+   * Collect each transitive config chain and missing reference target. Return
+   * `undefined` if any chain is incomplete or unreadable.
    */
   function collectProjectReferences(
     entryConfig: string,
@@ -623,19 +813,23 @@ export namespace CompilerTraceObservations {
         readFiles: string[];
         missingFiles: string[];
         missingDirectories: string[];
-        /** Config chain of each referenced project, base configs first. */
-        configChains: string[][];
+        configChains: ReferenceRoots[];
       }
     | undefined {
     const readFiles = new Set<string>();
     const missingFiles = new Set<string>();
     const missingDirectories = new Set<string>();
-    const configChains: string[][] = [];
-    const visited = new Set<string>([path.resolve(entryConfig)]);
-    const queue = [path.resolve(entryConfig)];
+    const configChains: ReferenceRoots[] = [];
+    const projects = new Map<string, ReferenceRoots>();
+    const entry = path.resolve(entryConfig);
+    const visited = new Set<string>([entry]);
+    type Link = { physical: string; parent: Link | undefined };
+    const queue: { current: string; linked: Link | undefined }[] = [
+      { current: entry, linked: undefined },
+    ];
 
     while (queue.length !== 0) {
-      const current = queue.pop()!;
+      const { current, linked } = queue.pop()!;
       let declared: { references?: unknown };
       try {
         declared = configOf(current);
@@ -645,62 +839,70 @@ export namespace CompilerTraceObservations {
       if (!Array.isArray(declared.references)) continue;
       const baseDir = path.dirname(current);
       for (const ref of declared.references) {
-        if (
-          typeof ref !== "object" ||
-          ref === null ||
-          typeof (ref as { path?: unknown }).path !== "string"
-        )
-          continue;
-        const target = path.resolve(baseDir, (ref as { path: string }).path);
-        const stat = fs.statSync(target, { throwIfNoEntry: false });
-        let refConfig: string;
-        if (stat === undefined) {
-          if (target.toLowerCase().endsWith(".json")) {
-            missingFiles.add(target);
-          } else {
-            missingDirectories.add(target);
-            missingFiles.add(path.join(target, "tsconfig.json"));
-          }
+        const resolvedRef = projectReferenceConfig(baseDir, ref);
+        if (resolvedRef === undefined) continue;
+        if (visited.has(resolvedRef)) {
+          checkParent(current, projects.get(resolvedRef));
           continue;
         }
-        if (stat.isFile()) {
-          refConfig = target;
-        } else if (stat.isDirectory()) {
-          refConfig = path.join(target, "tsconfig.json");
-          if (!fs.statSync(refConfig, { throwIfNoEntry: false })?.isFile()) {
-            missingFiles.add(refConfig);
-            continue;
-          }
-        } else {
-          continue;
-        }
-        const resolvedRef = path.resolve(refConfig);
-        if (visited.has(resolvedRef)) continue;
         visited.add(resolvedRef);
+        if (!fs.statSync(resolvedRef, { throwIfNoEntry: false })?.isFile()) {
+          missingFiles.add(resolvedRef);
+          const parent = path.dirname(resolvedRef);
+          if (fs.statSync(parent, { throwIfNoEntry: false }) === undefined)
+            missingDirectories.add(parent);
+          continue;
+        }
 
         let refProject: ReturnType<typeof readProjectConfig>;
         try {
           refProject = readProjectConfig({
             cwd: path.dirname(resolvedRef),
             tsconfig: resolvedRef,
+            reference: true,
           });
         } catch {
           return undefined;
         }
-        if (refProject.configInputsComplete !== true) return undefined;
-        visited.add(path.resolve(refProject.path));
-        for (const [file, config] of refProject.configFiles ?? [])
+        if (
+          refProject.configInputsComplete !== true ||
+          refProject.rootSelection === undefined
+        )
+          return undefined;
+        // A directory link back into this graph can produce a fresh spelling
+        // on every visit. Check only linked ancestors of this branch. Sibling
+        // aliases may select distinct relative inputs (#3357).
+        const physical = refProject.identity.physicalConfigPath;
+        let parent = linked;
+        if (physical !== resolvedRef) {
+          for (let link = linked; link; link = link.parent)
+            if (link.physical === physical) return undefined;
+          parent = { physical, parent: linked };
+        }
+        for (const [file, config] of refProject.configFiles ?? []) {
+          // A custom mapper can introduce arbitrary source extensions.
+          if (
+            Array.isArray(config.contentMappers) &&
+            config.contentMappers.length !== 0
+          )
+            return undefined;
           configs.set(file, config);
+        }
 
         for (const file of refProject.configPaths)
           readFiles.add(path.resolve(file));
         for (const file of refProject.configInputs ?? [])
           readFiles.add(path.resolve(file));
 
-        // The config chain is the proof. Unimported `files` entries and the
-        // include tree are not inputs of this program (samchon/ttsc#2154).
-        configChains.push([...refProject.configPaths]);
-        queue.push(path.resolve(refProject.path));
+        const chain: ReferenceRoots = {
+          configPaths: refProject.configPaths,
+          rootSelection: refProject.rootSelection,
+          checkMembership: false,
+        };
+        configChains.push(chain);
+        projects.set(resolvedRef, chain);
+        checkParent(current, chain);
+        queue.push({ current: resolvedRef, linked: parent });
       }
     }
 
@@ -710,5 +912,17 @@ export namespace CompilerTraceObservations {
       missingDirectories: [...missingDirectories],
       configChains,
     };
+
+    /** Shared children can be visited first through another parent. */
+    function checkParent(
+      current: string,
+      child: ReferenceRoots | undefined,
+    ): void {
+      if (child === undefined) return;
+      const options = child.rootSelection.options;
+      if (options.composite === true && options.noEmit !== true) return;
+      const parent = projects.get(current);
+      if (parent !== undefined) parent.checkMembership = true;
+    }
   }
 }

@@ -24,22 +24,50 @@ const strayStagingAge = 24 * time.Hour
 // errPreparationHeld reports a guard another preparation holds.
 var errPreparationHeld = errors.New("artifact preparation is held by another process")
 
+func preparationGuardPath(name string) string {
+  return filepath.ToSlash(filepath.Join("base", "staging", name+preparationGuardSuffix))
+}
+
 // holdPreparation locks the guard of one partial download without waiting.
 // Closing the returned file frees it.
 func holdPreparation(store *artifactStore, name string) (*os.File, error) {
-  guard := filepath.ToSlash(filepath.Join("base", "staging", name+preparationGuardSuffix))
-  // Opening and creating are two steps, because macOS can answer one call for
-  // both with "no such file" when another process creates the file meanwhile. A
-  // guard is never removed, so one that exists can be opened.
-  file, err := store.root.OpenFile(guard, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-  if errors.Is(err, os.ErrExist) {
-    file, err = store.root.OpenFile(guard, os.O_RDWR, 0600)
+  file, _, err := lockPreparation(store, name, nil)
+  return file, err
+}
+
+// lockPreparation runs reserve before creating a permanent guard (#3341).
+// Only the exclusive creator can use that reservation. If a peer created
+// the guard meanwhile, the caller must check publication and reserve again
+// under its lock. Cleanup and marker retirement supply no transfer.
+func lockPreparation(store *artifactStore, name string, reserve func() error) (*os.File, bool, error) {
+  guard := preparationGuardPath(name)
+  file, err := store.root.OpenFile(guard, os.O_RDWR, 0600)
+  created := false
+  if errors.Is(err, os.ErrNotExist) {
+    var refusal error
+    if reserve != nil {
+      refusal = reserve()
+    }
+    // macOS can report "no such file" for a combined open-or-create
+    // racing another creator. Keep the create exclusive.
+    if refusal == nil {
+      file, err = store.root.OpenFile(guard, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+      created = err == nil
+    }
+    if refusal != nil || errors.Is(err, os.ErrExist) {
+      // A peer's stage can itself have caused the refusal. Give that
+      // peer the usual chance to publish before returning a budget error.
+      file, err = store.root.OpenFile(guard, os.O_RDWR, 0600)
+      if refusal != nil && errors.Is(err, os.ErrNotExist) {
+        return nil, false, refusal
+      }
+    }
   }
   if err != nil {
     if artifactEntryDeletePending(store.root, guard, err) {
-      return nil, errPreparationHeld
+      return nil, false, errPreparationHeld
     }
-    return nil, err
+    return nil, false, err
   }
   info, err := store.root.Lstat(guard)
   if err == nil && !info.Mode().IsRegular() {
@@ -50,9 +78,9 @@ func holdPreparation(store *artifactStore, name string) (*os.File, error) {
   }
   if err != nil {
     file.Close()
-    return nil, err
+    return nil, false, err
   }
-  return file, nil
+  return file, created, nil
 }
 
 // sweepStaging removes what killed processes left in the staging directories,
@@ -65,23 +93,30 @@ func sweepStaging(store *artifactStore) {
     if err != nil {
       continue
     }
-    entries, _ := opened.ReadDir(-1)
-    opened.Close()
-    for _, entry := range entries {
-      child := directory + "/" + entry.Name()
-      if strings.HasSuffix(entry.Name(), preparationGuardSuffix) {
-        continue
-      }
-      if name, staged := strings.CutSuffix(entry.Name(), preparationStageSuffix); staged {
-        if guard, err := holdPreparation(store, name); err == nil {
-          _ = store.root.RemoveAll(child)
-          guard.Close()
+    // This walk precedes the entry limit in accounting. Bound its memory
+    // even when previous preparations have left more entries than allowed.
+    for {
+      entries, readErr := opened.ReadDir(256)
+      for _, entry := range entries {
+        child := directory + "/" + entry.Name()
+        if strings.HasSuffix(entry.Name(), preparationGuardSuffix) {
+          continue
         }
-        continue
+        if name, staged := strings.CutSuffix(entry.Name(), preparationStageSuffix); staged {
+          if guard, err := holdPreparation(store, name); err == nil {
+            _ = store.root.RemoveAll(child)
+            guard.Close()
+          }
+          continue
+        }
+        if info, err := store.root.Lstat(child); err == nil && time.Since(info.ModTime()) > strayStagingAge {
+          _ = store.root.RemoveAll(child)
+        }
       }
-      if info, err := store.root.Lstat(child); err == nil && time.Since(info.ModTime()) > strayStagingAge {
-        _ = store.root.RemoveAll(child)
+      if readErr != nil {
+        break
       }
     }
+    opened.Close()
   }
 }

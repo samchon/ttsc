@@ -38,10 +38,10 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  * (`DiscoveryManifestProjection`): this capture accepts it so, and names it
  * with those members for the native host to hold the same way.
  *
- * A regular file with a recorded content proof is read once: its digest and its
- * proof come from the same bytes. Other non-deferred inputs are fingerprinted,
- * then recorded content/target proofs and plugin-source states are checked
- * again. Only paths with a recorded proof participate in that proof comparison.
+ * A regular file cannot confirm a directory proof. For a file with a recorded
+ * content proof, one read supplies both the digest and the proof. Other
+ * non-deferred inputs are fingerprinted before the recorded proofs and plugin
+ * source states are checked. Only paths with a recorded proof participate.
  * These sequential observations reject detected drift; unavailable markers or
  * changes between reads are not a proof that the complete filesystem stayed
  * fixed throughout capture.
@@ -52,12 +52,12 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  *   load reported, which asks the Go tool.
  * @returns The inputs, or `undefined` when the load no longer describes the
  *   filesystem and the selection has to be loaded again.
- * @evidence contracts/common.md#principled-implementation The manifest groups ordinary candidate and source-file digests by directory and carries POSIX byte paths separately. Workspace metadata is projected separately and published only while the original witness holds. Recorded content and physical-target proofs and all plugin-source states are compared again before return; a manifest the load recorded a discovery projection for holds by that projection, the load's own rule, and travels with the discovery member set.
+ * @evidence contracts/common.md#principled-implementation The manifest groups candidate and source digests by directory and carries POSIX byte paths separately. The known regular file kind rules out a directory proof before any byte comparison. The remaining observations check content, physical targets, source states and workspace witnesses. Discovery manifests use the member projection recorded at load.
  * @evidence contracts/common.md#clear-and-simple-design Candidate filtering, source enumeration and proof comparison remain separate; the private recorder owns basename insertion into prototype-free maps, including names such as __proto__.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Source omission rules come from the binary builder's shared constants; stale proofs return undefined instead of replacing a loaded selection with guessed current evidence.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain selection versus program refresh, deferred config inputs and the startup race; parameter/result documentation and separated tags follow the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native path operations retain declared spellings, including encoded POSIX physical bytes. Volume roots have no basename and are left out of file-entry maps. Native realpath observations detect retargeting independently of content equality.
- * @evidence contracts/performance.md#efficient-algorithms Path filtering and source walks retain candidate arrays, digest maps and temporary read buffers. Workspace entries pay one metadata projection per key and a separate witness comparison, with no extra SDK content reads. Source-state proof retains its own native and toolchain costs.
+ * @evidence contracts/performance.md#efficient-algorithms Workspace observations share a metadata row per path and operation. A single witness comparison checks each distinct fallback's file bytes or sorted listing and the wire carries its original digest. Descriptor filtering and source walks retain candidate arrays, digest maps and temporary read buffers. Source-state proof retains its own native and toolchain costs.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This capture validates a particular completed load against current filesystem state; retained plugin/binary reuse belongs to that load's owner, and cached post-load readings would miss drift.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned maps transfer to the session builder. Supported readers and source-state helpers own their native acquisition/release boundaries; this mapper stores no cross-call capture or running task, and local output has no independent population or byte ceiling.
@@ -123,6 +123,9 @@ export function captureLSPPluginSelectionInputs(
   for (const file of proven)
     try {
       if (!fs.lstatSync(file).isFile()) continue;
+      // The marker bytes themselves can occur in a regular file (#3415).
+      const hash = loaded.hostInputHashes[file];
+      if (hash === HostInputObservationPhase.DIRECTORY_HASH) return undefined;
       const bytes = RuntimeFilesystem.readObservedRegularFile(file, true);
       if (bytes !== undefined) provenBytes.set(file, bytes);
     } catch {
@@ -226,18 +229,25 @@ type PolledFile = NonNullable<
   ILSPPluginSelectionInputs["workspaceFiles"]
 >[number];
 
-/** Project held metadata witnesses onto the native session's polling lane. */
+/** Keep each required digest on the same polling row as its stat (#3382). */
 function capturePolledFiles(
   entries: readonly (readonly [string, string])[],
 ): PolledFile[] | undefined {
   const snapshots = new Map<string, PolledFile>();
-  for (const [key] of entries) {
-    const entry = PluginBuildEnvironmentWitness.pathOf(key);
+  for (const [key, recorded] of entries) {
+    const entry = PluginBuildEnvironmentWitness.pathOf(key, recorded);
     if (entry === undefined) continue;
     const { file, kind } = entry;
     // Content and metadata witnesses share one native polling entry.
     const coordinate = kind === "stat" ? file : key;
-    if (snapshots.has(coordinate)) continue;
+    const prior = snapshots.get(coordinate);
+    if (prior !== undefined) {
+      if (entry.digest !== undefined) {
+        if (prior.mode === undefined) return undefined;
+        prior.digest = entry.digest;
+      }
+      continue;
+    }
     const raw = RuntimeFilesystem.rawRealpath(file);
     if (raw === undefined && !path.isAbsolute(file)) continue;
     const native = raw ?? file;
@@ -245,6 +255,7 @@ function capturePolledFiles(
       path: Buffer.from(native).toString("base64"),
       kind,
     };
+    if (entry.digest !== undefined) snapshot.digest = entry.digest;
     try {
       const stat =
         kind === "link"
@@ -278,11 +289,13 @@ function capturePolledFiles(
         snapshot.group = stat.gid.toString();
       }
     } catch {
+      if (snapshot.digest !== undefined) return undefined;
       // The original witness uses the same unavailable-state rule.
     }
     snapshots.set(coordinate, snapshot);
   }
-  if (!PluginBuildEnvironmentWitness.holds(entries)) return undefined;
+  if (!PluginBuildEnvironmentWitness.holds(entries, undefined, new Map()))
+    return undefined;
   return [...snapshots.values()];
 }
 

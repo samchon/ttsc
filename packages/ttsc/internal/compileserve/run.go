@@ -26,6 +26,8 @@ type request struct {
   Changed    []string `json:"changed,omitempty"`
   External   []string `json:"external,omitempty"`
   Complete   bool     `json:"complete,omitempty"`
+  // ProgramFilesHeld confirms the client can reuse the last list on a reload.
+  ProgramFilesHeld bool `json:"programFilesHeld,omitempty"`
   // Candidates asks, in place of a compile, whether the held Program read these
   // absolute paths otherwise than the disk has them (samchon/ttsc#2881).
   Candidates []string `json:"candidates,omitempty"`
@@ -62,8 +64,8 @@ type response struct {
   AnswersLookups bool `json:"answersLookups,omitempty"`
   // Lookups answers Lookups. A host that holds no Program leaves it out.
   Lookups *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
-  // ProgramFiles names the files of a Program that was loaded. An update keeps
-  // them, so its answer has ProgramFilesUnchanged instead.
+  // ProgramFiles names a loaded Program. ProgramFilesUnchanged covers
+  // updates in place and reloads matching the acknowledged list in order.
   ProgramFiles          []string `json:"programFiles,omitempty"`
   ProgramFilesUnchanged bool     `json:"programFilesUnchanged,omitempty"`
 }
@@ -79,8 +81,8 @@ type state struct {
   compilation *shimcompiler.ResidentCompilation
   loads       int
   updates     int
-  // named is true when the answer to the last load named files.
-  named bool
+  // listed is the last list sent to this client. No Program is held for it.
+  listed []string
 }
 
 // Run serves the command until in ends. args are the installed compiler's
@@ -103,8 +105,8 @@ type state struct {
 // @evidence contracts/common.md#meaningful-documentation Native prose states the arguments, the protocol, the declined command and the exit statuses.
 // @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
 // @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
-// @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle of a watch.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation. Once it idles, the compilation gives up its checkers and the freed memory returns to the system.
+// @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle. On a reload the compiler compares acknowledged file names in order before constructing or sending another list.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. An idle compilation gives up its checkers.
 func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
   if len(args) < 4 {
     fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
@@ -216,6 +218,9 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
       fmt.Fprintf(stderr, "ttsc compile-serve: request panicked: %v\n", recovered)
       s.compilation, answer = nil, response{Declined: true}
     }
+    if answer.Declined {
+      s.listed = nil
+    }
     answer.Telemetry.PID = os.Getpid()
     answer.Telemetry.ProgramLoads = s.loads
     answer.Telemetry.ProgramUpdates = s.updates
@@ -238,18 +243,24 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
   if s.compilation == nil {
     s.compilation = shimcompiler.NewResidentCompilation(s.options)
   }
-  result := s.compilation.Compile(shimcompiler.ResidentChange{
+  change := shimcompiler.ResidentChange{
     Paths:      asked.Changed,
     External:   asked.External,
     Complete:   asked.Complete,
     Invalidate: asked.Invalidate,
-  })
+  }
+  if asked.ProgramFilesHeld {
+    change.ListedFiles = s.listed
+  }
+  result := s.compilation.Compile(change)
   if result.Declined {
     return response{Declined: true}
   }
   if result.Loaded {
     s.loads++
-    s.named = len(result.ProgramFiles) != 0
+    if result.ProgramFiles != nil {
+      s.listed = result.ProgramFiles
+    }
   } else {
     s.updates++
   }
@@ -259,7 +270,7 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
     AnswersCandidates:     true,
     AnswersLookups:        true,
     ProgramFiles:          result.ProgramFiles,
-    ProgramFilesUnchanged: !result.Loaded && s.named,
+    ProgramFilesUnchanged: result.ProgramFiles == nil && len(s.listed) != 0,
     Telemetry: telemetry{
       Reused:       !result.Loaded,
       ParsedFiles:  result.Parsed,
@@ -277,15 +288,14 @@ func (s *state) membership(candidates []string) string {
   if s.compilation == nil {
     return "unknown"
   }
-  answer := "same"
-  for _, path := range candidates {
-    if member, same := s.compilation.Holds(path); !member {
-      answer = "unknown"
-    } else if !same {
-      return "moved"
-    }
+  known, same := s.compilation.Membership(candidates)
+  if !known {
+    return "unknown"
   }
-  return answer
+  if !same {
+    return "moved"
+  }
+  return "same"
 }
 
 // lookups asks the held compilation what its Program left unresolved, or

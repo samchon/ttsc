@@ -116,7 +116,7 @@ export namespace WatchPaths {
    *
    * @param directories Watch keys to directory spellings.
    * @param identities The decision's lexical identity transaction.
-   * @param platform Separator semantics; defaults to the host platform.
+   * @param platform Separator semantics, defaulting to the identity context.
    * @param linked Whether the entry at a path is a link. Asked only about the
    *   path components between an entry and its nearest containing entry;
    *   without it every contained entry counts as heard.
@@ -132,7 +132,7 @@ export namespace WatchPaths {
   export function outermostDirectories(
     directories: ReadonlyMap<string, string>,
     identities: ProjectInputPathIdentityContext,
-    platform: NodeJS.Platform = process.platform,
+    platform: NodeJS.Platform = identities.platform,
     linked: (location: string) => boolean = () => false,
   ): Set<string> {
     const separator = platform === "win32" ? path.win32.sep : path.posix.sep;
@@ -193,6 +193,7 @@ export namespace WatchPaths {
     return isFilesystemPathIdentityWithin(
       identities.lexicalKey(root),
       identities.lexicalKey(candidate),
+      identities.platform,
     );
   }
 

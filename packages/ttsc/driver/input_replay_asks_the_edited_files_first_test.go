@@ -34,13 +34,13 @@ func (d askedDisk) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
 //  1. Record a text and forty absent files for a Program.
 //  2. Move the text and name it as edited: the replay refuses and asks no other
 //     file.
-//  3. Name it without a change, and name a file the Program never read: the
-//     Program is kept, and only after every file was asked.
+//  3. Repeat an unchanged edit or name an unread file. Every recorded file
+//     must be asked exactly once (#3234).
 //  4. Name the unmoved text while another file appeared: the replay refuses.
 //
 // @evidence contracts/testing.md#behavioral-verification The replay runs over a disk that counts what it is asked.
 // @evidence contracts/testing.md#independent-expectations The authored change decides the answer, and forty other files make an accidental order that asks none of them unlikely in every run.
-// @evidence contracts/testing.md#distinguishing-cases A moved, an unmoved and an unknown edited file stand beside a change nobody named.
+// @evidence contracts/testing.md#distinguishing-cases Repeated edits expose duplicate replay. An unreported change still rejects a batch of equal edits.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a disk in memory; it starts no process.
 func TestInputReplayAsksTheEditedFilesFirst(t *testing.T) {
   base := shimtspath.NormalizePath(t.TempDir())
@@ -68,10 +68,22 @@ func TestInputReplayAsksTheEditedFilesFirst(t *testing.T) {
       disk.files[string(name(step.moved))] = "moved"
     }
     clear(counted.asked)
-    if kept := program.InputsAreCurrent(counted, string(name(step.edited))); kept != step.kept {
+    edits := make([]string, 1024)
+    for index := range edits {
+      edits[index] = string(name(step.edited))
+    }
+    if kept := program.InputsAreCurrent(counted, edits...); kept != step.kept {
       t.Errorf("%s: the Program is kept=%t, want %t", step.name, kept, step.kept)
     }
+    if reads := counted.asked[name("a.ts")]; reads != 1 {
+      t.Errorf("%s: edited source reads = %d, want 1", step.name, reads)
+    }
     delete(counted.asked, name("a.ts"))
+    for path, calls := range counted.asked {
+      if calls != 1 {
+        t.Errorf("%s: %s asked %d times", step.name, path, calls)
+      }
+    }
     if others := len(counted.asked); step.moved == step.edited && others != 0 || step.wholly && others != 40 {
       t.Errorf("%s: %d other files were asked", step.name, others)
     }

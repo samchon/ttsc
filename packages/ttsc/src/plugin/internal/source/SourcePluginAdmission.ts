@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { pluginSourceCovers } from "./pluginSourceCovers";
+import { pluginSourceCacheConflict } from "./pluginSourceCacheConflict";
 
 /**
  * Reject source-build input conflicts at their existing admission points.
@@ -46,31 +46,31 @@ export namespace SourcePluginAdmission {
 
   /**
    * Refuse caches among source directories included by the key's path policy.
-   * Excluded directories such as node_modules retain that policy's meaning;
-   * this lexical containment is not proof of physical alias identity.
+   * Both the declared path and its current target must stay outside the
+   * selection. A nested node_modules is excluded in either comparison.
    *
    * @evidence contracts/common.md#principled-implementation Each cache/source pair uses the same directory-kind pluginSourceCovers policy as source inclusion, rejecting a cache that would mutate its keyed source.
-   * @evidence contracts/common.md#clear-and-simple-design One guard owns pair ordering and the diagnostic naming the conflicting cache/source.
+   * @evidence contracts/common.md#clear-and-simple-design The shared search orders the pairs and the guard names the conflicting cache and source.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No key or compiler output is assumed valid merely because a path passes lexical containment.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states source inclusion, excluded-directory behavior and the physical-identity limitation.
+   * @evidence contracts/common.md#meaningful-documentation States the two path checks and the directory exclusion.
    * @evidence contracts/portability.md#os-neutral-implementation Native path.resolve and pluginSourceCovers preserve the current native path grammar without universal case folding.
    * @evidence contracts/performance.md#efficient-algorithms Up to C times S pair checks delegate path-relative/component scans; an admitted population performs all pairs and the first conflict throws, without filesystem enumeration.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Current supplied roots are checked directly; this guard does not cache source keys or compiled results.
+   * @evidence contracts/performance.md#reuse-equivalent-work The shared search resolves each distinct root once per admission.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Pair traversal retains no root history or native handle; diagnostic/result lifetime belongs to the caller.
    */
   export function requireCachesOutsideSources(
     caches: readonly string[],
     sources: readonly string[],
   ): void {
-    for (const cache of caches)
-      for (const source of sources)
-        if (pluginSourceCovers(source, path.resolve(cache), "directory"))
-          throw new Error(
-            `ttsc: the cache ${cache} lies inside the plugin source ${source}, ` +
-              `which the plugin's binary is keyed on, so every build would change ` +
-              `the source it was keyed on. Place the cache outside the plugin's ` +
-              `sources; the default one, in node_modules, already is.`,
-          );
+    const conflict = pluginSourceCacheConflict(caches, sources);
+    if (conflict === undefined) return;
+    const { cache, source } = conflict;
+    throw new Error(
+      `ttsc: the cache ${cache} lies inside the plugin source ${source}, ` +
+        `which the plugin's binary is keyed on, so every build would change ` +
+        `the source it was keyed on. Place the cache outside the plugin's ` +
+        `sources; the default one, in node_modules, already is.`,
+    );
   }
 
   /**

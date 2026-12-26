@@ -25,7 +25,8 @@ import { readSourceBuildFile } from "./readSourceBuildFile";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The namespace retains no resource or in-memory state.
  */
 export namespace GoWorkspaceEnvironment {
-  const KIND = "go-workspace-environment-v4";
+  // Earlier proofs can omit SDK membership on an open tick (#3371).
+  const KIND = "go-workspace-environment-v9";
 
   /**
    * Skip a generated workspace probe only when the explicit local setting has
@@ -127,10 +128,13 @@ export namespace GoWorkspaceEnvironment {
    * @evidence contracts/common.md#meaningful-documentation Specifies the caller's responsibility to compare the materialized inputs against the key.
    * @evidence contracts/portability.md#os-neutral-implementation The native reader supplies both ordinary and raw POSIX byte paths by default. An injected ordinary reader keeps its own byte-path policy.
    * @evidence contracts/performance.md#efficient-algorithms One native environment-hash operation and one bounded iteration over its witness qualify the answer. The SDK digest owner can reuse observed file bytes.
-   * @evidence contracts/performance.md#reuse-equivalent-work The SDK reader can retain qualified byte identities; the workspace itself is observed live.
+   * @evidence contracts/performance.md#reuse-equivalent-work The SDK reader can retain qualified byte identities. A build can keep the final native observations for immediate key validation.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns scratch lifecycle and the returned observation.
    */
   export function observe(opts: {
+    /** Receives only the observations made after the workspace reading. */
+    currentReadings?: Map<string, string>;
+
     directory: string;
     env: NodeJS.ProcessEnv;
     filesystem?: Partial<SourceBuildFilesystemOperations>;
@@ -173,7 +177,11 @@ export namespace GoWorkspaceEnvironment {
         )
       : acquire();
     const value = hash.digest("hex");
-    const qualified = PluginBuildEnvironmentWitness.reusable(witness);
+    opts.currentReadings?.clear();
+    const qualified = PluginBuildEnvironmentWitness.reusable(
+      witness,
+      opts.currentReadings,
+    );
     return {
       value,
       witness,
@@ -186,14 +194,15 @@ export namespace GoWorkspaceEnvironment {
   /**
    * Save local workspace evidence after the caller proves the generated inputs
    * match its key. Keep external evidence beyond the scratch directory's life.
+   * Only the same synchronous validation can supply `currentReadings`.
    *
    * @evidence contracts/common.md#principled-implementation Only local workspace observations that still hold qualify. The caller proves the content identity before invoking publication.
    * @evidence contracts/common.md#clear-and-simple-design The observation owner delegates durable publication to the caller's content-validation boundary.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The three disposable observations are dropped only after live validation. External SDK evidence remains validated by the store.
    * @evidence contracts/common.md#meaningful-documentation States the caller's precondition and why scratch observations are removed.
    * @evidence contracts/portability.md#os-neutral-implementation Native joined paths identify the two generated selectors, and the witness checks native metadata.
-   * @evidence contracts/performance.md#efficient-algorithms Checks the live observations before copying the witness map and removing scratch selectors. The store validates the external entries again at publication.
-   * @evidence contracts/performance.md#reuse-equivalent-work Equal generation inputs can replay the persisted local proof under unchanged external observations.
+   * @evidence contracts/performance.md#efficient-algorithms The store validates all live entries once and serializes only external rows. Without a store no validation or projection runs.
+   * @evidence contracts/performance.md#reuse-equivalent-work Equal generation inputs can replay the persisted local proof under unchanged external observations. Immediate publication shares native checks with the caller's validation.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The shared answer store retains the persisted record and the caller owns the scratch directory.
    */
   export function remember(
@@ -201,19 +210,18 @@ export namespace GoWorkspaceEnvironment {
     identity: unknown,
     directory: string,
     observation: ReturnType<typeof observe>,
+    currentReadings?: Map<string, string>,
   ): void {
-    if (
-      !observation.replayable ||
-      !observation.qualified ||
-      !PluginBuildEnvironmentWitness.reusable(observation.witness)
-    )
+    if (!identities || !observation.replayable || !observation.qualified)
       return;
     WitnessedLoadAnswers.write(
       identities,
       KIND,
       identity,
       observation.value,
-      externalWitness(directory, observation.witness),
+      observation.witness,
+      generatedInputs(directory),
+      currentReadings,
     );
   }
 
@@ -236,11 +244,18 @@ export namespace GoWorkspaceEnvironment {
     env?: NodeJS.ProcessEnv,
   ): PluginBuildEnvironmentWitness.Record {
     const external = new Map(witness);
-    external.delete(`\0directory:${directory}`);
-    external.delete(path.join(directory, "go.mod"));
-    external.delete(path.join(directory, "go.work"));
+    for (const key of generatedInputs(directory)) external.delete(key);
     return env === undefined
       ? external
       : projectWorkspaceGoEnvironmentFile(directory, env, external);
+  }
+
+  /** The generated inputs whose content the workspace owner proves. */
+  function generatedInputs(directory: string): ReadonlySet<string> {
+    return new Set([
+      `\0directory:${directory}`,
+      path.join(directory, "go.mod"),
+      path.join(directory, "go.work"),
+    ]);
   }
 }

@@ -185,6 +185,8 @@ class RecordingTopology implements ReturnType<
     this.calls.push(`setProjectInputs:${inputs.files.join(",")}`);
   }
 
+  public async flushNotifications(): Promise<void> {}
+
   public async whenIdle(): Promise<void> {}
 
   public async close(): Promise<void> {

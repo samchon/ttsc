@@ -3,7 +3,6 @@ package banner
 import (
   "bytes"
   "context"
-  "crypto/sha256"
   _ "embed"
   "encoding/json"
   "errors"
@@ -320,8 +319,13 @@ func loadBannerConfigFileWithInputs(edge configLoaderEdge, location, resolutionR
       return unread, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
     }
     value, err := parseBannerJSONConfigFile(location, body)
-    digest := fmt.Sprintf("%x", sha256.Sum256(body))
-    return configevaluations.Evaluation{Complete: true, Hashes: map[string]*string{location: &digest}, Inputs: []string{location}, Realpaths: map[string]*string{location: configevaluations.PhysicalPath(location)}, Value: value}, err
+    return configevaluations.Evaluation{
+      Complete:  true,
+      Hashes:    configevaluations.FileHashes(location, body),
+      Inputs:    []string{location},
+      Realpaths: map[string]*string{location: configevaluations.PhysicalPath(location)},
+      Value:     value,
+    }, err
   case ".js", ".cjs", ".mjs":
     return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
       output, err := edge.run(bannerScriptConfigLoaderCommand(location))

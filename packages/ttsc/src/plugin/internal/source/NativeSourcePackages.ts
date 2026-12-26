@@ -190,7 +190,7 @@ export namespace NativeSourcePackages {
    * @evidence contracts/portability.md#os-neutral-implementation Native copy/path and selected tool/environment owners preserve platform identity; contribution target containment is checked.
    * @evidence contracts/performance.md#efficient-algorithms Copies admitted host/contributor bytes and enumerates entries; workspace setup reads manifests and one list command skips dependencies.
    * @evidence contracts/performance.md#reuse-equivalent-work All entries share one prepared context; optional readers are scoped to one load and the same selected tool/effective environment. A supplied record store answers an equal selection without copying or running Go, under the content identity of the module, contributors, overlays, proposal manifests, toolchain/environment digest, Go variables, entries and command; an answer is recorded only when the copies matched their keyed digests, no package reported an error and the overlays and proposal manifests still held their digests after Go ran.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Finally releases the owned scratch, unless a command was lost; capture cleanup remains delegated.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Finally releases the owned scratch, unless a command was lost. Capture cleanup remains delegated. The source and workspace checks share one observation per distinct input from the end of Go list through publication.
    */
   export function inspect(opts: {
     source: string;
@@ -350,14 +350,15 @@ export namespace NativeSourcePackages {
           else fs.rmSync(target, { force: true });
         }
       }
-      for (const input of opts.packages) {
+      for (const [index, input] of opts.packages.entries()) {
         if (input.source === undefined) continue;
         const contributor = { source: input.source, name: input.name! };
         SourcePluginAdmission.requireContributorPackage(
           opts.pluginName,
           contributor,
         );
-        const target = path.resolve(scratch, input.entry);
+        const entry = input.entry;
+        const target = path.resolve(scratch, entry);
         if (!isPathWithin(target, scratch) || target === scratch)
           throw new Error("ttsc: invalid package selection target");
         if (fs.existsSync(target))
@@ -365,9 +366,9 @@ export namespace NativeSourcePackages {
             `ttsc: package selection target already exists: ${target}`,
           );
         const digest = SourcePluginWorkspace.materialize(input.source, target);
-        copiesKeyed &&=
-          digest ===
-          identity?.entries.find((entry) => entry[0] === input.entry)?.[2];
+        // The identity records every request in order, including the host.
+        const keyed = identity?.entries[index];
+        copiesKeyed &&= keyed?.[0] === entry && keyed[2] === digest;
       }
       const reader = SourcePluginWorkspace.createGoModReader(
         goBinary,
@@ -418,6 +419,10 @@ export namespace NativeSourcePackages {
         projectRoot: opts.projectRoot,
         additionalProjectRoots: sourceRoots,
       });
+      // Go can change the SDK. Start fresh and compare both witnesses with
+      // the same native observations through workspace publication (#3264).
+      const current =
+        workspace === undefined ? undefined : new Map<string, string>();
       // Go read the overlays in place, unlike the copied module, so they are
       // observed once more. Copying them would cost more than this comparison.
       if (
@@ -428,10 +433,10 @@ export namespace NativeSourcePackages {
           JSON.stringify(selection.identity.overlays) &&
         JSON.stringify(manifestDigests(hostModule)) ===
           JSON.stringify(selection.identity.manifests) &&
-        PluginBuildEnvironmentWitness.reusable(selection.witness) &&
+        PluginBuildEnvironmentWitness.reusable(selection.witness, current) &&
         (useOrigin ||
           (workspace !== undefined &&
-            PluginBuildEnvironmentWitness.reusable(workspace.witness)))
+            PluginBuildEnvironmentWitness.reusable(workspace.witness, current)))
       ) {
         if (freshWorkspace !== undefined)
           GoWorkspaceEnvironment.remember(
@@ -439,6 +444,7 @@ export namespace NativeSourcePackages {
             workspaceIdentity,
             scratch,
             freshWorkspace,
+            current,
           );
         PluginLoadAnswers.write(
           opts.identities,
@@ -599,16 +605,18 @@ export namespace NativeSourcePackages {
   }
 
   /**
-   * Read metadata in an already prepared workspace, including cold builds.
+   * Read metadata in an already prepared workspace, including cold builds. The
+   * optional realpath reader must resolve directories synchronously like the
+   * default `fs.realpathSync.native` and propagate filesystem errors.
    *
    * @evidence contracts/common.md#principled-implementation Actual Go list uses the supplied pinned tool, effective build environment and builder flags; results are matched to requested physical directories.
    * @evidence contracts/common.md#clear-and-simple-design One command handles distinct entries, framing delegates to parse, and physical lookup restores requested order.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Nonzero status, launch failure and missing package records propagate; no dependency compilation or fabricated success replaces Go output.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states this operation's authority and delegated boundaries; fields retain separate native comments.
-   * @evidence contracts/portability.md#os-neutral-implementation The existing Go spawn owner supports native tools/wrappers, while native realpath matches package identities.
-   * @evidence contracts/performance.md#efficient-algorithms Deduplication and result indexing scan entry/record populations; full output capture/framing and native physical-path lookups add byte/lookup costs.
-   * @evidence contracts/performance.md#reuse-equivalent-work Duplicate entry requests share one command result within this prepared context; no result survives a subsequent read.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Capture cleanup belongs to spawnGoTool; returned records and decoded output are invocation-local, with no independent byte ceiling.
+   * @evidence contracts/common.md#meaningful-documentation The prose describes the prepared workspace and the default and supplied readers.
+   * @evidence contracts/portability.md#os-neutral-implementation spawnGoTool receives an argument array. Native realpath determines physical identity without folding case or treating path separators as URL syntax.
+   * @evidence contracts/performance.md#efficient-algorithms The matching pass scans the records and requests once each after framing the output. Each distinct directory spelling requires one physical lookup.
+   * @evidence contracts/performance.md#reuse-equivalent-work Records and requests share resolutions by exact path after Go exits. The prepared workspace must stay stable during matching. A later read resolves links again (#3380).
+   * @evidence contracts/performance.md#bound-retention-and-release-resources spawnGoTool releases the capture. The two local indexes retain at most one entry per distinct spelling and physical directory respectively. Output bytes have no independent limit here.
    */
   export function read(opts: {
     cwd: string;
@@ -618,6 +626,7 @@ export namespace NativeSourcePackages {
     pluginName: string;
     projectRoot?: string;
     additionalProjectRoots?: readonly string[];
+    realpath?: (directory: string) => string;
   }): Package[] {
     const entries = [...new Set(opts.entries)];
     if (entries.length === 0) return [];
@@ -656,15 +665,21 @@ export namespace NativeSourcePackages {
       throw new Error(
         `ttsc: selecting Go packages for plugin "${opts.pluginName}" failed:\n${goCommandFailure(result)}`,
       );
-    const packages = parse(result.stdout);
-    const selected = new Map(
-      packages.map((input) => [
-        input.Dir === undefined ? undefined : fs.realpathSync.native(input.Dir),
-        input,
-      ]),
-    );
+    const realpath: (directory: string) => string =
+      opts.realpath ?? fs.realpathSync.native;
+    const resolved = new Map<string, string>();
+    const physical = (directory: string): string => {
+      const known = resolved.get(directory);
+      if (known !== undefined) return known;
+      const target = realpath(directory);
+      resolved.set(directory, target);
+      return target;
+    };
+    const selected = new Map<string, Package>();
+    for (const input of parse(result.stdout))
+      if (input.Dir !== undefined) selected.set(physical(input.Dir), input);
     return opts.entries.map((entry) => {
-      const dir = fs.realpathSync.native(path.resolve(opts.cwd, entry));
+      const dir = physical(path.resolve(opts.cwd, entry));
       const input = selected.get(dir);
       if (input === undefined)
         throw new Error(`ttsc: Go returned no package metadata for ${dir}`);
@@ -744,23 +759,7 @@ export namespace NativeSourcePackages {
       else if (token === "{") depth += 1;
       else if (token === "}" && --depth === 0) {
         const input: unknown = JSON.parse(output.slice(start, offset + 1));
-        if (typeof input !== "object" || input === null || Array.isArray(input))
-          throw new Error("ttsc: invalid Go package metadata object");
-        const record = input as Package;
-        if (
-          (record.Dir !== undefined && typeof record.Dir !== "string") ||
-          (record.Name !== undefined && typeof record.Name !== "string") ||
-          [record.GoFiles, record.CgoFiles].some(
-            (files) =>
-              files !== undefined &&
-              (!Array.isArray(files) ||
-                files.some((file) => typeof file !== "string")),
-          ) ||
-          (record.Error !== undefined &&
-            (record.Error === null || typeof record.Error.Err !== "string"))
-        )
-          throw new Error("ttsc: invalid Go package metadata fields");
-        packages.push(record);
+        packages.push(packageRecord(input));
         start = -1;
       }
     }
@@ -768,6 +767,31 @@ export namespace NativeSourcePackages {
       throw new Error("ttsc: incomplete Go package metadata stream");
     return packages;
   }
+}
+
+/** Check the same fields in a Go response and a decoded cache entry (#3053). */
+function packageRecord(input: unknown): NativeSourcePackages.Package {
+  if (typeof input !== "object" || input === null || Array.isArray(input))
+    throw new Error("ttsc: invalid Go package metadata object");
+  const record = input as NativeSourcePackages.Package;
+  if (
+    (record.Dir !== undefined && typeof record.Dir !== "string") ||
+    (record.Name !== undefined && typeof record.Name !== "string") ||
+    !validFiles(record.GoFiles) ||
+    !validFiles(record.CgoFiles) ||
+    (record.Error !== undefined &&
+      (record.Error === null || typeof record.Error.Err !== "string"))
+  )
+    throw new Error("ttsc: invalid Go package metadata fields");
+  return record;
+}
+
+/** Go can omit either list when it selects no files of that kind. */
+function validFiles(files: unknown): boolean {
+  return (
+    files === undefined ||
+    (Array.isArray(files) && files.every((file) => typeof file === "string"))
+  );
 }
 
 /** The maintained generic host supplies source-only proposal manifests. */
@@ -869,16 +893,10 @@ function selectionIdentity(
         mode: opts.proposal === true ? "proposal" : "actual",
         module: directory(moduleRoot),
         environment,
-        variables: Object.entries(
+        variables: GoSourceInputs.commandVariables(
           GoSourceInputs.goBuildEnv(goBinary, undefined, env),
-        )
-          .filter(
-            (entry): entry is [string, string] =>
-              entry[1] !== undefined && /^(GO|CGO_)/i.test(entry[0]),
-          )
-          .sort(([left], [right]) =>
-            left < right ? -1 : left > right ? 1 : 0,
-          ),
+          "command",
+        ),
         manifests: manifestDigests(hostModule),
         overlays: (readings.overlays ?? selectionOverlayDirs(env)).map(
           directory,
@@ -949,19 +967,17 @@ function recallSelection(
   moduleRoot: string,
   count: number,
 ): NativeSourcePackages.Package[] | undefined {
-  if (!Array.isArray(value)) return undefined;
+  if (!Array.isArray(value) || value.length !== count) return undefined;
   try {
-    const packages = NativeSourcePackages.parse(
-      value.map((input) => JSON.stringify(input)).join("\n"),
-    );
-    if (packages.length !== count) return undefined;
-    return packages.map((input) => ({
-      ...input,
-      Dir:
-        input.Dir === undefined
-          ? undefined
-          : path.resolve(moduleRoot, input.Dir),
-    }));
+    const packages: NativeSourcePackages.Package[] = [];
+    for (const item of value) {
+      const input = packageRecord(item);
+      // Only successful selections with a matching directory are recorded.
+      if (input.Dir === undefined || input.Error !== undefined)
+        return undefined;
+      packages.push({ ...input, Dir: path.resolve(moduleRoot, input.Dir) });
+    }
+    return packages;
   } catch {
     return undefined;
   }

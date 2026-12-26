@@ -272,7 +272,10 @@ function resolveWithinProject(
           cwd,
           tsconfig,
           env,
-          identities: identities(),
+          identities: PluginContentIdentities.outside(
+            identities(),
+            Object.keys(answer.pluginSources),
+          ),
         }) === authority) &&
       loaded.descriptorReadsDeclared &&
       loaded.discoveryInputsComplete &&

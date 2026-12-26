@@ -127,6 +127,58 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
       stage,
     });
 
+    // Count the caller and destination separately. An invocation may observe
+    // the caller again, but its channels must share that observation.
+    const caller = { TTSC_SEMANTIC_CONFIG_PATH: "/first" };
+    let reads = 0;
+    const counted = new Proxy(caller, {
+      ownKeys(target) {
+        ++reads;
+        return Reflect.ownKeys(target);
+      },
+    });
+    assert.equal(inherit(counted).TTSC_SEMANTIC_CONFIG_PATH, "/first");
+    assert.equal(reads, 1, "one caller scan including the merge");
+    caller.TTSC_SEMANTIC_CONFIG_PATH = "/second";
+    let destinations = 0;
+    const target = new Proxy<NodeJS.ProcessEnv>(
+      { ttsc_semantic_config_path: "/stale", OTHER: "keep" },
+      {
+        ownKeys(value) {
+          ++destinations;
+          return Reflect.ownKeys(value);
+        },
+      },
+    );
+    reads = 0;
+    const composed = BuildExecution.composeNativePluginEnv(
+      target,
+      counted,
+      execution,
+      "/selected/node",
+      plugin("transform"),
+    );
+    assert.equal(composed, target);
+    assert.equal(composed.OTHER, "keep");
+    assert.equal(composed.TTSC_SEMANTIC_CONFIG_PATH, "/second");
+    const windows = process.platform === "win32";
+    assert.equal(
+      composed.ttsc_semantic_config_path,
+      windows ? undefined : "/stale",
+    );
+    assert.equal(reads, windows ? 1 : 0, "caller names");
+    assert.equal(destinations, windows ? 1 : 0, "destination aliases");
+    const aliases = inherit({
+      ttsc_tsgo_args: "lower",
+      TTSC_TSGO_ARGS: "",
+      ttsc_tsgo_args_cwd: "other",
+      TTSC_TSGO_ARGS_CWD: undefined,
+    });
+    assert.equal(aliases.TTSC_TSGO_ARGS, "");
+    assert.equal(Object.hasOwn(aliases, "TTSC_TSGO_ARGS_CWD"), false);
+    assert.equal(aliases.ttsc_tsgo_args, windows ? undefined : "lower");
+    assert.equal(aliases.ttsc_tsgo_args_cwd, windows ? undefined : "other");
+
     for (const stage of ["check", "transform"] as const) {
       const env = BuildExecution.composeNativePluginEnv(
         SidecarEnvironment.merge(inherited, {
@@ -254,12 +306,11 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
       TTSC_LINKED_CHECK_DIAGNOSTICS: "outer",
     };
     publishLinkedTransformPlugins(
-      named,
-      {
+      SidecarEnvironment.channels(named, {
         TTSC_LINKED_PLUGINS_JSON: "[]",
         TTSC_LINKED_TRANSFORM_PROJECTS: "current.json",
         TTSC_LINKED_CHECK_DIAGNOSTICS: "1",
-      },
+      }),
       [],
     );
     assert.equal(named.TTSC_LINKED_PLUGINS_JSON, "[]");
@@ -271,7 +322,7 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
       TTSC_LINKED_TRANSFORM_PROJECTS: "outer.json",
       TTSC_LINKED_CHECK_DIAGNOSTICS: "1",
     };
-    publishLinkedTransformPlugins(own, undefined, [
+    publishLinkedTransformPlugins(SidecarEnvironment.channels(own, undefined), [
       {
         binary: "/selected/linked-host",
         source: "/selected/linked-source",

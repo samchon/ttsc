@@ -17,7 +17,7 @@ import {
  * 2. Read from another consumer and through package/import-map inheritance.
  * 3. Change ancestor bytes and retarget an alias before fresh invocations.
  *
- * @evidence contracts/testing.md#behavioral-verification Direct reads assert exact lexical/missing configInputs, canonical postorder configPaths, completeness, inherited options, plugin origins, empty replacement and null reset. Further reads observe changed ancestor content, a different final configDir and a retargeted native alias.
+ * @evidence contracts/testing.md#behavioral-verification Direct reads assert exact lexical/missing configInputs, canonical configPaths in order of last application, completeness, inherited options, plugin origins, empty replacement and null reset. Further reads observe changed ancestor content, a different final configDir and a retargeted native alias.
  * @evidence contracts/testing.md#independent-expectations Authored alias targets, missing extensionless candidates, preset declarations and explicit array order determine literal path/value expectations. Native realpath supplies fixture identity; package.json mappings independently specify package and import-map targets.
  * @evidence contracts/testing.md#distinguishing-cases Contrasts shared physical presets reached under distinct spellings, reversed branches, an omitted plugins declaration, two consumers, complete package and incomplete import-map authority, a package lookup through a link, changed bytes, newly created higher-priority candidates and redirected aliases. Ordinary chains and malformed presets remain owned by the existing reader family and the separate cycle/error test.
  * @evidence contracts/testing.md#execution-ownership One source unit authors private files and native directory links (junctions on Windows), then calls readProjectConfig in process. No compiler, installed consumer or native producer is involved; the shared fixture helper owns exit cleanup.
@@ -79,9 +79,9 @@ export function test_readprojectconfig_preserves_shared_ancestor_observations():
     () => {
       const result = read();
       assert.deepEqual(result.configPaths, [
+        path.join(project, "left.json"),
         path.join(shared, "foundation.json"),
         path.join(shared, "base.json"),
-        path.join(project, "left.json"),
         path.join(project, "right.json"),
         path.join(project, "entry.json"),
       ]);

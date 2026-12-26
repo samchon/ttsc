@@ -5,6 +5,7 @@ import { refreshFilesystemClockReference } from "../clock/refreshFilesystemClock
 import { reportDivergentDelivery } from "../diagnostics/reportDivergentDelivery";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
+import { InputStateHash } from "../inputs/InputStateHash";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
 import { toProjectKey } from "../project/toProjectKey";
 import { hashText } from "../utils/hashText";
@@ -134,7 +135,8 @@ export function matchesCachedSource(
     // (samchon/ttsc#1394).
     if (
       expected === undefined ||
-      hostInputStateHash(file, resultFilesystem(cached.result)) !== expected
+      hostInputStateHash(file, resultFilesystem(cached.result)) !==
+        InputStateHash.file(expected)
     ) {
       return false;
     }
