@@ -91,16 +91,33 @@ export namespace RuntimeManifestRegistry {
       environmentManifestCache = null;
       return environmentManifestCache;
     }
-    if (!isRuntimeManifestShape(value)) {
-      environmentManifestCache = null;
-    } else if (!RuntimeEmitProvenance.isRecord(value.emittedSources)) {
+    environmentManifestCache = takeInheritedManifest(value);
+    return environmentManifestCache;
+  }
+
+  /**
+   * Take ownership of the JSON a direct ttsx child just parsed.
+   * Unrecognized metadata yields null. A recognized build without compiler
+   * provenance throws so the child can retry a corrected manifest.
+   *
+   * @internal
+   * @evidence contracts/common.md#principled-implementation The wire grammar distinguishes malformed metadata from a recognized checked build. Only the latter requires an absolute output-to-source record.
+   * @evidence contracts/common.md#clear-and-simple-design This decoder owns the parsed value. The environment reader owns file access and memoization.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The shared provenance validator rejects missing observations without inferring ownership from output names.
+   * @evidence contracts/common.md#meaningful-documentation The caller transfers a fresh parse and can distinguish absence from a retryable provenance failure.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path checks apply to compiler coordinates and preserve the relative output list's slash separators.
+   * @evidence contracts/performance.md#efficient-algorithms Validation and snapshot copying visit each output, source and diagnostic, plus path text. The snapshot copies each list and the source record.
+   * @evidence contracts/performance.md#reuse-equivalent-work The environment reader shares a successful decode and ordinary absence. An invalid provenance record leaves no cached result.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The returned snapshot keeps one build's metadata. A rejected value leaves no retained state or open file in this decoder.
+   */
+  export function takeInheritedManifest(value: unknown): RuntimeManifest | null {
+    if (!isRuntimeManifestShape(value)) return null;
+    if (!RuntimeEmitProvenance.isRecord(value.emittedSources)) {
       throw new Error(
         "ttsx: inherited runtime manifest has no valid compiler emit provenance; prepare the entry again with this ttsc version",
       );
-    } else {
-      environmentManifestCache = snapshotManifest(value as RuntimeManifest);
     }
-    return environmentManifestCache;
+    return snapshotManifest(value as RuntimeManifest);
   }
 
   /**
