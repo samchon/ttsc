@@ -171,7 +171,9 @@ export function buildUnderPluginLock(props: {
               live.ino !== entry.ino ||
               LockRecord.generation(current) !== held.generation
             )
-              throw new Error(`ttsc: plugin build lost its lease at ${cacheDir}`);
+              throw new Error(
+                `ttsc: plugin build lost its lease at ${cacheDir}`,
+              );
           };
           if (published) {
             props.validateAdoption();
