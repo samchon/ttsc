@@ -57,14 +57,15 @@ export namespace RuntimeBuildInputs {
    * emit-input sidecar. Check hosts need their declared observation protocol
    * and complete descriptor discovery; a build without plugins traces its own
    * compile. Custom selections are reusable only when they name that same
-   * package-backed compiler.
+   * package-backed compiler. A private record needs only native predicates
+   * from a covered graph. The caller keeps the fresh graph for this run.
    *
    * @evidence contracts/common.md#principled-implementation Eligibility requires a private emitting request with provenance, complete descriptor selection and supported check witnesses; the replay after a build brackets what its compiler read, and result admission requires complete emitted-source ownership.
    * @evidence contracts/common.md#clear-and-simple-design Identity names the request, record conservatively merges original descriptor observations into the fresh generation, and admission with the replay checks its complete proof. Missing or conflicting declarations stay unavailable.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Native transforms without complete emit observations and arbitrary external-code or profiling modes decline reuse rather than inventing input completeness. Custom compiler overrides need matching installed package identity, including inherited dependency hints; the original build remains the fallback.
    * @evidence contracts/common.md#meaningful-documentation Native prose states current producer support and private-runtime scope, including why fresh transformation remains necessary.
    * @evidence contracts/portability.md#os-neutral-implementation Tracing uses the original working directory and argv. File observations bracket native reads. SidecarEnvironment.merge folds Windows names before the exact runtime prefix check, preserving distinct POSIX names (#3002).
-   * @evidence contracts/performance.md#efficient-algorithms An identity costs executable proofs and one observation per declared host input. Recording checks graph coverage in one pass over its predicates and answer bytes. Replay costs one metadata request per recorded path with one physical resolution per directory. A file whose proof moved adds its own byte hashing. Only a build marked for it, or one with a language of its own, traces in a compiler run apart from its emit.
+   * @evidence contracts/performance.md#efficient-algorithms An identity costs executable proofs and one observation per declared host input. The graph coverage pass also selects native predicates for storage. A hit therefore visits only those graph entries alongside the separate compiler replay. A file whose proof moved adds its own byte hashing. Only a build marked for it, or one with a language of its own, traces in a compiler run apart from its emit.
    * @evidence contracts/performance.md#reuse-equivalent-work Equal identities retain compiler arguments, versions, resolved native plugins and the environment variables their processes read (runtimeBuildEnvironment), never the whole environment unless a host left its reads undeclared. Descriptor reads are validated currently and recorded with the fresh result for later admission, so discovery-cache temperature changes no execution key; the replay, graph and host witnesses separately gate reuse.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The resolved context and closures belong to one build; each content session closes with its replay or record, with no resident process or historical map retained.
    */
@@ -674,9 +675,11 @@ export namespace RuntimeBuildInputs {
       tracedManifests = undefined;
       // Replay takes compiler questions from the combined report. Confirm
       // this covers the graph once, before storing it (#3290).
-      if (!coversGraph(result, execution.projectRoot))
+      const graph = replayGraph(result, execution.projectRoot);
+      if (graph === false)
         return { ...result, observationsComplete: false };
-      if (loaded === undefined) return result;
+      if (loaded === undefined)
+        return graph === result.graph ? result : { ...result, graph };
       // Evaluation-time reads differ between a cold typed configuration and
       // its validated cached answer. Preserve their original proof with the
       // result instead of making discovery-cache temperature a program key.
@@ -716,6 +719,7 @@ export namespace RuntimeBuildInputs {
       };
       return {
         ...result,
+        ...(graph === undefined ? {} : { graph }),
         hostInputs,
         hostInputHashes: merge("hostInputHashes"),
         hostInputRealpaths: merge("hostInputRealpaths"),
@@ -812,19 +816,25 @@ export namespace RuntimeBuildInputs {
   }
 
   /**
-   * The graph uses project-relative or absolute keys. A compiler record
-   * uses absolute paths. Only native predicates have an independent replay.
-   * A legacy projection without the underlying predicates cannot prove a hit.
+   * Check coverage and select the graph questions a private runtime hit asks
+   * (#3293). Only native predicates have an independent replay. No launcher
+   * follows reference edges. Keep the full graph on the fresh result.
+   * Return false for uncovered answers, including legacy-only entries.
+   * A missing input map must stay missing, since a native host owes one.
    */
-  function coversGraph(result: TtscBuildResult, root: string): boolean {
+  function replayGraph(
+    result: TtscBuildResult,
+    root: string,
+  ): TtscBuildResult["graph"] | false {
     const { graph, compilerObservations: compiler } = result;
-    if (graph === undefined || compiler === undefined) return true;
+    if (graph === undefined || compiler === undefined) return graph;
     const inputs = graph.inputObservations;
     for (const name of Object.keys(graph.inputHashes ?? {}))
       if (inputs === undefined || !Object.hasOwn(inputs, name)) return false;
     for (const name of Object.keys(graph.inputRealpaths ?? {}))
       if (inputs === undefined || !Object.hasOwn(inputs, name)) return false;
-    if (inputs === undefined) return true;
+    if (inputs === undefined) return graph;
+    const native: NonNullable<typeof inputs> = Object.create(null);
     for (const name of Object.keys(inputs)) {
       const input = inputs[name]!;
       const answer = compiler[path.resolve(root, name)];
@@ -832,8 +842,16 @@ export namespace RuntimeBuildInputs {
         if (field === "nativePredicates") continue;
         if (!isDeepStrictEqual(input[field], answer?.[field])) return false;
       }
+      if (input.nativePredicates !== undefined)
+        native[name] = { nativePredicates: input.nativePredicates };
     }
-    return true;
+    return {
+      edges: {},
+      globals: [],
+      configs: [],
+      inputObservations: native,
+      inputProofFailures: graph.inputProofFailures,
+    };
   }
 
   /**
