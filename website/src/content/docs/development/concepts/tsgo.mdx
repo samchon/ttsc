@@ -445,9 +445,11 @@ The AST-to-Checker flow usually looks like this:
 
 ### Keeping symbol bindings when building names
 
-Use `shimast.GetClassExtendsHeritageElement` to find a class's base. Check for `nil` before calling `shimast.GetHeritageClauseElementName` on the result.
+Use `shimast.GetClassExtendsHeritageElement` to find a class's base. It returns `nil` when the class has no base. Use `shimast.GetImplementsHeritageClauseElements` for the implemented types.
 
-To look up the symbol behind a synthesized identifier, pass a writable `map[*shimast.IdentifierNode]*shimast.Symbol` to `shimchecker.NewNodeBuilderEx`. Look up the returned identifier by node identity. Two builders can produce different nodes with the same text. Use `shimchecker.NewNodeBuilder` when you do not need access to the map.
+Pass each element to `shimast.GetHeritageClauseElementName`. It extracts the expression from a class's `extends` clause or the type name from an `implements` clause. Pass that node to `checker.GetSymbolAtLocation` to resolve its symbol.
+
+To look up the symbol behind a synthesized identifier, pass a writable `map[*shimast.IdentifierNode]*shimast.Symbol` to `shimchecker.NewNodeBuilderEx`. After calling `SymbolToEntityName`, use the identifier node as the key. For a qualified name, look up its individual identifiers. Two builders can produce different nodes with the same text. Use `shimchecker.NewNodeBuilder` when you do not need access to the map.
 
 Keep the checker locked and the emit context alive while using the builder. The [builder unit](https://github.com/samchon/ttsc/blob/master/packages/lint/linthost/new_node_builder_keeps_its_emit_context_test.go) shows how to keep bindings separate.
 
