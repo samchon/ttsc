@@ -199,7 +199,7 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only successful complete emits are published; malformed, oversized, damaged or unproved documents fall through to the caller's real producer without changing compiler selection.
    * @evidence contracts/common.md#meaningful-documentation Native prose states what names and what proves a build, producer-root coordinates, callback error policy and recoverable cache IO.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links. Relocation uses native separators and requires a normalized absolute path before resolving an alternate spelling. Distinct keys cannot relocate to one output.
-   * @evidence contracts/performance.md#efficient-algorithms A hit checks membership while relocating each provenance key once. A bundle supplies its index. Parked adoption and seeding index regular names during the move check without reading bodies. Publication uses its own output listing.
+   * @evidence contracts/performance.md#efficient-algorithms Only a record that passes admission and replay needs a delivery index. A hit checks membership while relocating each provenance key once. A compiler can separately seed a rebuild from a refused record. Parked adoption and seeding index regular names during the move check without reading bodies. Publication uses its own output listing.
    * @evidence contracts/performance.md#reuse-equivalent-work A format-and-identity digest names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second replay could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Only compiler emit seeds retain parsed candidates across lookup. A retry, a refused receipt, adoption, seeding or build completion clears them. Publication checks each record and bundle against its byte ceiling. Partial restores roll back and staging removal is attempted in finally. Collector failures can retain files.
    */
@@ -523,16 +523,16 @@ export namespace RuntimeBuildCache {
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes)
           throw new Error("unusable runtime cache document");
         const { record, entry } = readDocument(file, stat, parseRecord);
-        const document = RuntimeEmitBundle.inspect(bodies);
-        // A bundle published for another record, or left by an interrupted
-        // publication, never supplies this record's outputs.
-        if (document.annex !== record.hash)
-          throw new Error("runtime cache outputs belong to another record");
         if (!answers(entry)) throw new Error("unproved runtime cache document");
         operation = "input-proof";
         const refused = unrestorable(entry.result, entry.emitDir);
         if (refused !== undefined) throw new Error(refused);
+        // A stale input takes precedence over a damaged bundle. Record it for
+        // the next replay before spending work on any output names (#3329).
         operation = "document-validation";
+        const document = RuntimeEmitBundle.inspect(bodies);
+        if (document.annex !== record.hash)
+          throw new Error("runtime cache outputs belong to another record");
         const names = document.index.rows;
         if (entry.result.checkFailed === true) {
           if (names.size !== 0)
