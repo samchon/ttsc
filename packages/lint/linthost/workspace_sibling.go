@@ -99,16 +99,16 @@ func (s *siblingLintState) acquireEngine(rules RuleResolver, generation uint64, 
   if s == nil {
     return engine, nil
   }
+  // A replacement may delegate before any local rule prepares its cache.
+  // Retire the old engine's results now, including its import readers (#3300).
+  s.resetEngine()
   s.engineBuilds++
   if generation != 0 {
     s.engine = engine
     s.engineGeneration = generation
     s.engineSerial = serial
     s.engineCwd = siblingDir
-  } else {
-    s.resetEngine()
   }
-  s.clearWholeCache()
   return engine, nil
 }
 
@@ -151,15 +151,13 @@ func loadSiblings(
       continue
     }
     entry, enabled, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
-    if err != nil {
-      entryErr = err
-      break
-    }
-    if !enabled {
-      // Sibling does not have @ttsc/lint enabled: skip linting its files
-      // without applying consumer rules and without delegating it.
-      if prog.siblingStates != nil {
-        delete(prog.siblingStates, config)
+    if err != nil || !enabled {
+      // Leave the state for finishLintCycle to release with the other
+      // packages that no longer own their cached findings (#3300).
+      delete(prog.reachedSiblings, config)
+      if err != nil {
+        entryErr = err
+        break
       }
       continue
     }
