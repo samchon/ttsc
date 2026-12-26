@@ -154,8 +154,8 @@ type checkServeState struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Incremental updates use the upstream ReuseProgram through driver.Session; hooks that mutate ASTs never see a reused Program.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the request semantics, the residency limit and the exit statuses.
 // @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read through the compiler's filesystem, which decodes them as a load does; Program file names pass through as the compiler spells them.
-// @evidence contracts/performance.md#efficient-algorithms A resident cycle re-parses each changed member and re-checks through the compiler's updated Program; diagnostics and file listing are linear in Program files. A reload costs one full load.
-// @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
+// @evidence contracts/performance.md#efficient-algorithms A resident cycle applies each changed member and checks affected files. A reload constructs the ordered file list in one pass. A held list costs constant work on in-place edits.
+// @evidence contracts/performance.md#reuse-equivalent-work Compatible cycles keep one Program and the file list its unchanged structure proves.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits, and beside a failing load the dropped one the next load may borrow from; a successful load and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); the end of the stream cancels one that waits and does not join one that runs, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   return serveChecks("check-serve", in, out, os.Stderr, args, nil, newAnswerMemory())
@@ -264,7 +264,7 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
   reused := s.apply(req)
   response = s.check(reused)
   response.AnswersCandidates, response.AnswersLookups = true, true
-  if req.ProgramFilesHeld && len(s.listed) != 0 && slices.Equal(response.ProgramFiles, s.listed) {
+  if req.ProgramFilesHeld && len(s.listed) != 0 && (reused || slices.Equal(response.ProgramFiles, s.listed)) {
     response.ProgramFiles, response.ProgramFilesUnchanged = nil, true
   } else if response.ProgramFiles != nil {
     s.listed = response.ProgramFiles
@@ -308,7 +308,8 @@ func (s *checkServeState) membership(candidates []string) string {
 // driver.Session.Accepts refuses and that is not an external input outside the
 // Program, a change that cannot be read, or a change of something the source
 // preamble was made from. Those inputs are compared with the disk only when the
-// request leaves a change unnamed or names one that may be such an input.
+// request leaves a change unnamed, names a possible input or lacks a complete
+// preamble proof. Environment reads are checked even on an empty batch.
 // The fresh load still takes every file the dropped Program parsed that reads
 // the same.
 func (s *checkServeState) apply(req checkServeRequest) bool {
@@ -334,7 +335,7 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   // filesystem decodes the text as a load does (samchon/ttsc#2221).
   disk := driver.DefaultFS()
   members := make([]string, 0, len(req.Changed))
-  suspect := !req.Complete
+  suspect := !req.Complete || s.session.Program().PreambleReads("")
   for _, location := range req.Changed {
     resolved, err := filepath.Abs(location)
     if err != nil {
@@ -421,10 +422,13 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     prog = s.session.Program()
     diags = prog.Diagnostics()
   }
-  response := checkServeResponse{
-    ProgramFiles:                  programFileNames(prog),
-    TypeScriptDiagnosticsReported: true,
+  // In-place updates preserve membership and order. A client without a
+  // copy still receives these names, even when we did not rebuild (#3234).
+  files := s.listed
+  if !reused || len(files) == 0 {
+    files = programFileNames(prog)
   }
+  response := checkServeResponse{ProgramFiles: files, TypeScriptDiagnosticsReported: true}
   response.Telemetry.Reused = reused
   response.Telemetry.CheckedFiles = prog.CheckedFiles()
   if emits {

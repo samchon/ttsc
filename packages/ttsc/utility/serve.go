@@ -73,7 +73,8 @@ type serveUpdateResponse struct {
 //   - {"update":"<path>","content":"<text>"} applies new content for the file
 //     and re-transforms, so subsequent transform requests reflect the edit.
 //   - {"updates":[{"file":"<path>","content":"<text>"}]} applies several files
-//     as one generation, accepted or rejected as a whole.
+//     as one generation, accepted or rejected as a whole. An empty array
+//     revalidates the generation without changing the overlay.
 //
 // One resident process answers a request stream without recompiling the project
 // per call and reflects edits without respawning the host. Each rebuild loads a
@@ -181,7 +182,7 @@ func (s *serveState) handle(line string, encoder *json.Encoder) error {
   if req.Update != "" {
     req.Updates = append(req.Updates, serveFileEdit{File: req.Update, Content: req.Content})
   }
-  if len(req.Updates) != 0 {
+  if req.Updates != nil {
     return encoder.Encode(s.update(req.Updates))
   }
   key := apiOutputKey(s.opts.cwd, resolveServePath(s.opts.cwd, req.File))

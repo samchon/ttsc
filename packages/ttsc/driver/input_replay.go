@@ -5,7 +5,6 @@ import (
   "encoding/hex"
   "os"
   "path/filepath"
-  "slices"
   "strings"
 
   "github.com/microsoft/typescript-go/shim/tspath"
@@ -31,24 +30,32 @@ import (
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An unrecorded, conflicting or mapped input answers false, which loads.
 // @evidence contracts/common.md#meaningful-documentation The comment states the inputs and the caller's choice.
 // @evidence contracts/portability.md#os-neutral-implementation Plugin inputs are hashed from raw bytes and resolved with the platform realpath.
-// @evidence contracts/performance.md#efficient-algorithms A moved edited path costs its own predicates. Every other answer is linear in the recorded predicates and inputs, plus their bytes.
-// @evidence contracts/performance.md#reuse-equivalent-work A true answer keeps the Program instead of loading an identical one.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The fresh observer is dropped when the replay returns.
+// @evidence contracts/performance.md#efficient-algorithms A moved edited path costs its own predicates. Full replay is linear in the edit names, recorded predicates, plugin inputs and their bytes.
+// @evidence contracts/performance.md#reuse-equivalent-work Each normalized edit is asked once, before the remaining predicates. Physical aliases keep their own lexical proofs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The fresh observer and the set of proven edit spellings live only for this replay.
 func (p *Program) InputsAreCurrent(fs vfs.FS, edited ...string) bool {
   if p == nil || p.mapped || p.inputObserver == nil || p.PluginObservationsIncomplete() {
     return false
   }
   // A fresh observer answers in the recorded form, so equality is the proof.
   current := newInputObservationFS(fs)
+  replayed := map[tspath.RootedPath]struct{}{}
   for _, name := range edited {
     path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(name))
     if !ok {
       continue
     }
+    if _, asked := replayed[path]; asked {
+      continue
+    }
     recorded, failure := p.inputObserver.predicateProof(filepath.FromSlash(string(path)))
-    if failure == "" && !current.replay(path, recorded) {
+    if failure != "" {
+      continue
+    }
+    if !current.replay(path, recorded) {
       return false
     }
+    replayed[path] = struct{}{}
   }
   observations, complete := p.CompilerObservations()
   if !complete {
@@ -56,7 +63,10 @@ func (p *Program) InputsAreCurrent(fs vfs.FS, edited ...string) bool {
   }
   for name, recorded := range observations {
     path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(name))
-    if !ok || !current.replay(path, recorded) {
+    if !ok {
+      return false
+    }
+    if _, asked := replayed[path]; !asked && !current.replay(path, recorded) {
       return false
     }
   }
@@ -66,7 +76,18 @@ func (p *Program) InputsAreCurrent(fs vfs.FS, edited ...string) bool {
       return false
     }
   }
-  for name, recorded := range p.PluginEnvironmentInputs() {
+  return p.plugins.inputs.environmentIsCurrent()
+}
+
+// The first read fixes a variable for all hooks in the generation, even
+// when a later transform request supplies a different environment (#3228).
+func (inputs *pluginHostInputScopes) environmentIsCurrent() bool {
+  if inputs == nil {
+    return true
+  }
+  inputs.mu.Lock()
+  defer inputs.mu.Unlock()
+  for name, recorded := range inputs.environment {
     value, found := os.LookupEnv(name)
     if found != (recorded != nil) || found && value != *recorded {
       return false
@@ -109,30 +130,50 @@ func (fs *inputObservationFS) replay(path tspath.RootedPath, recorded TransformI
   return failure == "" && answer.Equal(recorded)
 }
 
-// PreambleReads reports whether path may be a file a source preamble hook read.
-// It compares base names, so it can name a file that is not one, and a caller
-// then asks PreambleIsCurrent.
+// PreambleReads reports whether an edit may affect a source preamble.
+// Ask with an empty path once per batch for changes outside its file list.
+// A possible match requires PreambleIsCurrent before keeping the Program.
 //
-// @evidence contracts/common.md#principled-implementation The files are the ones the preamble hooks of this Program reported.
-// @evidence contracts/common.md#clear-and-simple-design A cheap filter precedes the one comparison with the disk.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The answer only widens what is compared and never decides that an input stands.
-// @evidence contracts/common.md#meaningful-documentation The comment states the approximation and the caller's next question.
-// @evidence contracts/portability.md#os-neutral-implementation Base names are folded, so no spelling of a directory or a case-insensitive volume hides an input.
-// @evidence contracts/performance.md#efficient-algorithms One pass over the reported names without a filesystem call.
+// @evidence contracts/common.md#principled-implementation Reported and physical names both select a replay. Missing or contradictory observations always select it.
+// @evidence contracts/common.md#clear-and-simple-design The batch check covers the generation environment even when the request names no file.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A possible match asks for actual disk comparisons.
+// @evidence contracts/common.md#meaningful-documentation The comment states the batch check and the caller's next question.
+// @evidence contracts/portability.md#os-neutral-implementation Both native base names are case folded. Environment names use the process lookup rules.
+// @evidence contracts/performance.md#efficient-algorithms One pass over the recorded files without copying maps or reading disk. The batch check also visits the recorded variables.
 // @evidence contracts/performance.md#reuse-equivalent-work An ordinary edit reads no preamble input again.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query acquires and retains nothing.
 func (p *Program) PreambleReads(path string) bool {
   if p == nil {
     return false
   }
-  base := filepath.Base(path)
+  base := ""
+  if path != "" {
+    base = filepath.Base(path)
+  } else if !p.plugins.inputs.environmentIsCurrent() {
+    return true
+  }
   for _, scope := range p.plugins.inputs.preambleScopes() {
-    files := map[string]struct{}{}
-    scope.copyFilesInto(files)
-    for file := range files {
-      if strings.EqualFold(filepath.Base(file), base) {
-        return true
-      }
+    if scope.mayRead(base) {
+      return true
+    }
+  }
+  return false
+}
+
+func (inputs *pluginHostInputs) mayRead(base string) bool {
+  inputs.mu.Lock()
+  defer inputs.mu.Unlock()
+  if inputs.observationIncomplete {
+    return true
+  }
+  for file := range inputs.files {
+    hash, physical := inputs.hashes[file], inputs.realpaths[file]
+    if !hash.known || !physical.known || (hash.hash == nil) != (physical.hash == nil) {
+      return true
+    }
+    if base != "" && (strings.EqualFold(filepath.Base(file), base) ||
+      physical.hash != nil && strings.EqualFold(filepath.Base(*physical.hash), base)) {
+      return true
     }
   }
   return false
@@ -143,21 +184,24 @@ func (p *Program) PreambleReads(path string) bool {
 // loaded, so a host that keeps the Program has to load one on false. An input
 // without a proof, or a hook that could not observe all of its inputs, is false.
 //
-// What the checking hooks of a kept Program read does not count, since they run
-// again for each answer. The caller must not have applied a mutating
-// ProgramPlugin to p.
+// Checking hooks run again for each answer, so their file reads do not count.
+// Environment reads belong to the whole generation. The caller must not have
+// applied a mutating ProgramPlugin to p.
 //
-// @evidence contracts/common.md#principled-implementation The recorded content and physical path of each input are compared with the disk as it is now.
+// @evidence contracts/common.md#principled-implementation The generation's environment and each preamble input's content and physical path must match their records.
 // @evidence contracts/common.md#clear-and-simple-design One comparison per input serves this query and InputsAreCurrent.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An unproven or incomplete observation answers false, which loads.
 // @evidence contracts/common.md#meaningful-documentation The comment states the scope of the answer and what the caller owes.
-// @evidence contracts/portability.md#os-neutral-implementation Inputs are hashed from raw bytes and resolved with the platform realpath.
-// @evidence contracts/performance.md#efficient-algorithms Linear in the inputs of the preamble hooks and their bytes.
+// @evidence contracts/portability.md#os-neutral-implementation Native variable lookup distinguishes unset from empty. Files use raw bytes and platform realpath.
+// @evidence contracts/performance.md#efficient-algorithms Linear in the recorded variables, preamble inputs and their bytes.
 // @evidence contracts/performance.md#reuse-equivalent-work A true answer keeps the Program and its preamble.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query retains nothing.
 func (p *Program) PreambleIsCurrent() bool {
   if p == nil {
     return true
+  }
+  if !p.plugins.inputs.environmentIsCurrent() {
+    return false
   }
   for _, scope := range p.plugins.inputs.preambleScopes() {
     if !scope.isCurrent() {
@@ -175,7 +219,8 @@ func (inputs *pluginHostInputScopes) preambleScopes() []*pluginHostInputs {
   }
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
-  return slices.Clone(inputs.scopes)
+  // Program scopes are append-only. A reader borrows the prefix present now.
+  return inputs.scopes[:len(inputs.scopes):len(inputs.scopes)]
 }
 
 func (inputs *pluginHostInputs) isCurrent() bool {
@@ -184,18 +229,9 @@ func (inputs *pluginHostInputs) isCurrent() bool {
   if inputs.observationIncomplete {
     return false
   }
-  known := func(observations map[string]pluginHostInputHash) map[string]*string {
-    values := map[string]*string{}
-    for file, observation := range observations {
-      if observation.known {
-        values[file] = observation.hash
-      }
-    }
-    return values
-  }
-  hashes, realpaths := known(inputs.hashes), known(inputs.realpaths)
   for file := range inputs.files {
-    if !hostInputIsCurrent(file, hashes, realpaths) {
+    hash, physical := inputs.hashes[file], inputs.realpaths[file]
+    if !hash.known || !physical.known || !hostInputMatches(file, hash.hash, physical.hash) {
       return false
     }
   }
@@ -204,26 +240,28 @@ func (inputs *pluginHostInputs) isCurrent() bool {
 
 func hostInputIsCurrent(input string, hashes, realpaths map[string]*string) bool {
   hash, proven := hashes[input]
-  if !proven {
+  realpath, resolved := realpaths[input]
+  return proven && resolved && hostInputMatches(input, hash, realpath)
+}
+
+func hostInputMatches(input string, hash, realpath *string) bool {
+  if (hash == nil) != (realpath == nil) {
     return false
+  }
+  if hash == nil {
+    _, err := os.Stat(input)
+    return os.IsNotExist(err)
   }
   content, err := os.ReadFile(input)
   if err != nil {
-    if hash == nil {
-      return os.IsNotExist(err)
-    }
     if stat, statErr := os.Stat(input); statErr != nil || !stat.IsDir() || *hash != observedDirectoryDigest {
       return false
     }
   } else {
     digest := sha256.Sum256(content)
-    if hash == nil || *hash != hex.EncodeToString(digest[:]) {
+    if *hash != hex.EncodeToString(digest[:]) {
       return false
     }
-  }
-  realpath, proven := realpaths[input]
-  if !proven || realpath == nil {
-    return false
   }
   resolved := configevaluations.PhysicalPath(input)
   return resolved != nil && *resolved == filepath.Clean(*realpath)
