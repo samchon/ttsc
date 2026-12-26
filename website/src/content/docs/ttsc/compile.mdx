@@ -61,7 +61,7 @@ Compiler response files participate in project selection and the watch session. 
 
 On POSIX, a selected config and its project root must have physical paths that can be represented as UTF-8. A symlink to a path containing invalid UTF-8 bytes produces a configuration error before the config is read.
 
-Each cycle resolves the config of every delegated workspace project. If a link now selects another config, the watch checks the new target and follows the projects it reports. The check still uses the workspace path.
+Each cycle resolves the config of every delegated workspace project. The watch rechecks the project if its config disappears, becomes available again or resolves to a different target. The check uses the workspace path and follows the projects it reports.
 
 Save UTF-16 sources with a byte order mark. The watch uses the compiler's decoding rules when it checks an edit for new imports.
 

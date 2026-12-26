@@ -32,12 +32,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the owner they are for. A session is asked nothing after a check that ran
  *    once in its place. A lost plugin watch requires a fresh execution. A
  *    retired registration cannot fail its replacement or use its session, even
- *    while another departing project is still closing. A retargeted link
- *    replaces the old session and delegations before any event arrives.
+ *    while another departing project is still closing. Retargeting a link or
+ *    removing and restoring a direct config replaces stale delegations and
+ *    sessions before any event arrives.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
- * @evidence contracts/testing.md#distinguishing-cases Compare resident and one-shot checks, changed and unchanged inputs, plugin and ordinary coverage loss, and late callbacks and idle failures with the same events on a live registration.
+ * @evidence contracts/testing.md#distinguishing-cases Compare resident and one-shot checks, changed and unchanged inputs, plugin and ordinary coverage loss, and late callbacks and idle failures with the same events on a live registration. A direct config keeps one spelling across removal and restoration.
  * @evidence contracts/testing.md#execution-ownership The unit supplies the checks, sessions and watches. Real config links live in the unit's temporary folder. No process, thread or watcher starts.
  */
 export async function test_workspace_project_watch_answers_for_every_part_it_joins(): Promise<void> {
@@ -49,6 +50,7 @@ export async function test_workspace_project_watch_answers_for_every_part_it_joi
     ...questions(root),
     ...cycles(root),
     ...retargeted(root),
+    ...removed(root),
     ...publications(root),
     ...pluginWorkspaces(root),
     ...seconds(root),
@@ -242,6 +244,65 @@ function cycles(root: string): Rows {
       },
     ],
   ];
+}
+
+/** A missing direct config retains its selected spelling (#3416). */
+function removed(root: string): Rows {
+  return (["resident", "one-shot"] as const).map((lane) => [
+    `a quiet ${lane} project reused a removed config`,
+    async () => {
+      const reports = (report: Report) =>
+        lane === "resident" ? [report] : [report, report];
+      const watch = open(path.join(root, `direct-${lane}`), lane, {
+        direct: [
+          ...reports({ delegates: ["old"] }),
+          ...reports({ status: 2, stderr: "missing\n" }),
+          ...reports({ delegates: ["new"] }),
+        ],
+        old: reports({ stdout: "old child\n" }),
+        new: reports({ stdout: "new child\n" }),
+      });
+      const file = watch.config("direct");
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const cycle = async (status: number, child?: string) => {
+        const result = await watch.cycle(["direct", "direct"]);
+        assert.equal(result.status, status);
+        assert.equal(result.stderr, status ? `ttsc: ${file}\nmissing\n` : "");
+        assert.equal(
+          result.stdout,
+          child ? `ttsc: ${watch.config(child)}\n${child} child\n` : "",
+        );
+        await watch.watch.settle();
+        const lines = watch.take();
+        const hearing = watch.hearing("direct");
+        assert.deepEqual(await watch.cycle(["direct"]), result);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take(), []);
+        assert.equal(watch.hearing("direct"), hearing);
+        return lines.filter((line) => line.startsWith("direct "));
+      };
+      try {
+        fs.writeFileSync(file, "{}");
+        await cycle(0, "old");
+        const previous = watch.hearing("direct");
+        fs.unlinkSync(file);
+        const missing = await cycle(2);
+        const absent = watch.hearing("direct");
+        assert.notEqual(absent, previous);
+        fs.writeFileSync(file, "{}");
+        const restored = await cycle(0, "new");
+        assert.notEqual(watch.hearing("direct"), absent);
+        for (const log of [missing, restored]) {
+          const closes = log.filter((line) => line === "direct close");
+          assert.equal(closes.length, 1);
+          if (lane === "resident")
+            assert.deepEqual(log.slice(0, 2), ["direct close", "direct leave"]);
+        }
+      } finally {
+        await watch.watch.close();
+      }
+    },
+  ]);
 }
 
 /** The queue has already resolved this cycle's link target (#3381). */

@@ -22,6 +22,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    watch during a check and discard both late output and rejection.
  * 4. Report a member outside the workspace by its link and by its target, and
  *    require both queues to check the link once with its full physical path.
+ *    An unavailable path still claims the reported name.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production hook factory with a recording check and compares the configs it was asked to check and the returned result.
  * @evidence contracts/testing.md#independent-expectations Literal per-config reports fix the expected assembly and order. The target directory and file name come from creating the project before linking it.
@@ -129,11 +130,11 @@ export async function test_workspace_project_checks_visit_each_reached_config_on
   fs.writeFileSync(physical, "{}");
   fs.symlinkSync(target, path.dirname(logical), "junction");
   const visited: string[] = [];
-  const resolved: string[] = [];
+  const resolved: (string | null)[] = [];
   const visit = (
     target: string,
     enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
-    claimed: string,
+    claimed: string | null,
   ): TtscBuildResult => {
     visited.push(target);
     resolved.push(claimed);
@@ -152,4 +153,21 @@ export async function test_workspace_project_checks_visit_each_reached_config_on
     [physical, physical],
     "the queue lost the physical config",
   );
+  const asked: string[] = [];
+  const lookup = (name: string) => {
+    asked.push(name);
+    return name === consumer ? consumer : null;
+  };
+  const missing = createWorkspaceProjectChecks(
+    {},
+    (target, _enqueue, claimed) => {
+      assert.equal(target, a);
+      assert.equal(claimed, null, "the queue lost the failed lookup");
+      return outputs[a]!;
+    },
+    lookup,
+  );
+  const absent = missing(consumer, [a, owner, a], owner);
+  assert.equal(absent.stdout, `ttsc: ${a}\na ok\n`);
+  assert.deepEqual(asked, [consumer, owner, a]);
 }

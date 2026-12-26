@@ -24,10 +24,10 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  *
  * A cycle's hook checks each reached config with the same options a one-shot
  * check uses. A project keeps its last result and delegations while its config
- * resolves to the same path and its watch covers unchanged inputs. A change
- * of target retires the whole project even before its watch reports the change
- * (#3381). A project dropped by a completed cycle stops delivering callbacks
- * before any departing topology closes (#3222).
+ * has the same lookup result and its watch covers unchanged inputs. A changed
+ * target, removal or recovery retires the project even before its watch reports
+ * the change (#3381, #3416). A project dropped by a completed cycle stops
+ * delivering callbacks before any departing topology closes (#3222).
  *
  * After an error of its watch, an edit of the project may go unreported. Every
  * later cycle therefore checks that project again and loads its Program anew.
@@ -58,7 +58,7 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state reuse, replay, closing, the registration order of resident checks and the registration window the second check closes for the others.
  * @evidence contracts/portability.md#os-neutral-implementation Each project's watch is an AsyncWatchTopology, which owns native identity and backend policy; this owner handles config paths as the checks report them.
  * @evidence contracts/performance.md#efficient-algorithms A cycle runs a delegated check only for a new or changed project; an unchanged project costs one replay. A new project in an asynchronous cycle costs one resident check, whose report answers its root project's first membership, while a project it references lists once at registration, and again only when the registered directories hold an entry its listing never read (#2016); elsewhere a project's second check runs once per registration or changed publication.
- * @evidence contracts/performance.md#reuse-equivalent-work The reported spelling selects the check options. The queue's physical config must also match before the watch can reuse a result, delegations or the session. A resident check's reported Program files stand in for the topology's post-check listing.
+ * @evidence contracts/performance.md#reuse-equivalent-work The reported spelling selects the check options. The queue's physical config and its availability must match before the watch can reuse a result, delegations or the session. A resident check's reported Program files stand in for the topology's post-check listing.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Each reached project owns one result, session and topology. Replaced owners leave before the next resident check or at settlement after a synchronous check. Shutdown joins both attached and retiring owners.
  */
 export class WorkspaceProjectWatch {
@@ -355,7 +355,7 @@ export class WorkspaceProjectWatch {
   }
 
   /** A link can move before the old watch hears about it (#3381). */
-  private reach(config: string, physical: string): Unit {
+  private reach(config: string, physical: string | null): Unit {
     if (this.closed) throw new Error("ttsc: workspace project watch closed");
     this.reached.add(config);
     const previous = this.units.get(config);
@@ -375,7 +375,7 @@ export class WorkspaceProjectWatch {
   private check(
     config: string,
     enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
-    physical: string,
+    physical: string | null,
   ): TtscBuildResult {
     const unit = this.reach(config, physical);
     if (stands(unit)) {
@@ -419,7 +419,7 @@ export class WorkspaceProjectWatch {
   private async checkAsync(
     config: string,
     enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
-    physical: string,
+    physical: string | null,
   ): Promise<TtscBuildResult> {
     const unit = this.reach(config, physical);
     if (stands(unit)) {
@@ -1040,7 +1040,7 @@ interface Captured {
 interface Unit {
   captured?: Captured;
   readonly config: string;
-  readonly physical: string;
+  readonly physical: string | null;
   delegated: readonly string[];
   dirty: boolean;
   /** The watch registered, so a resident check publishes through it. */
