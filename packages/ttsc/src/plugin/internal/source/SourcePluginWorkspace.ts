@@ -444,9 +444,9 @@ export namespace SourcePluginWorkspace {
    * `go.mod`. A recorded parse is keyed by the manifest bytes, the content
    * identities of the launcher and of the `GOROOT/bin/go` the live `go env
    * -json GOROOT` reports, the `GOENV` file's bytes, and every `GO*`/`CGO_*`
-   * variable the command receives. It is consulted and written only under the
-   * same qualified tool witness that admits in-load sharing, so the live
-   * witness query still runs on every load.
+   * variable the command receives. Reuse and publication both require proof
+   * of toolchain selection. Without it, Go must parse the current bytes and
+   * the reader still checks for changes during that command.
    *
    * A manifest this package ships, recognized by its bytes, needs no Go at all
    * ({@link shippedGoModSyntax}, #2301).
@@ -584,7 +584,9 @@ export namespace SourcePluginWorkspace {
               ? witness
               : undefined;
           toolIdentity =
-            toolWitness === undefined || identities === undefined
+            toolWitness === undefined ||
+            identities === undefined ||
+            !PluginBuildEnvironmentWitness.hasToolchainProof(toolWitness)
               ? undefined
               : goModToolIdentity(
                   goBinary,
@@ -604,11 +606,12 @@ export namespace SourcePluginWorkspace {
         // WARNING (#1729): a new process asks the record store before running
         // Go on bytes this exact command already parsed. Never key this on a
         // path or on the reader's metadata witness alone.
+        // Version 2 admitted parses without proof of toolchain selection (#3277).
         const answer =
           toolIdentity === undefined
             ? undefined
             : [
-                2,
+                3,
                 toolIdentity,
                 crypto.createHash("sha256").update(bytes).digest("hex"),
               ];
@@ -657,7 +660,7 @@ export namespace SourcePluginWorkspace {
         // Neither can one of which a hard link moved the change time.
         if (
           toolWitness !== undefined &&
-          PluginBuildEnvironmentWitness.holds(toolWitness)
+          PluginBuildEnvironmentWitness.reusable(toolWitness)
         ) {
           cache.set(byteKey, info);
           if (answer !== undefined)

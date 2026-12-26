@@ -383,7 +383,10 @@ export namespace GoEnvironmentReading {
       const changed = reported !== named;
       if (changed && provisional !== undefined) witness?.delete(provisional);
       const activeRoot = parsed.GOROOT;
-      const activeVersion = parsed.GOVERSION;
+      // An empty version names no delegated executable. Looking it up would
+      // witness PATH directories as tools and allow reuse without proof (#3277).
+      const activeVersion =
+        parsed.GOVERSION === "" ? undefined : parsed.GOVERSION;
       if (
         process.platform !== "win32" &&
         typeof activeRoot === "string" &&
@@ -854,7 +857,7 @@ export namespace GoEnvironmentReading {
   }
 
   /** Answer family of {@link recorded} (`WitnessedLoadAnswers`). */
-  const RECORDED_READING = "go-environment-reading-v6";
+  const RECORDED_READING = "go-environment-reading-v7";
 
   // A wrong hint is safe: the reading compares it with the `GOENV` Go reports
   // and runs again with the reported file witnessed.
