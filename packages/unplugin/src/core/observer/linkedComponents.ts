@@ -15,8 +15,8 @@ import path from "node:path";
  * @evidence contracts/common.md#clear-and-simple-design The caller shares link classifications and owns target resolution.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Native lstat determines links. Failed observations stop the walk.
  * @evidence contracts/common.md#meaningful-documentation The prose explains link retargeting, memo ownership, and the stopping condition that keeps the walk bounded by path depth.
- * @evidence contracts/portability.md#os-neutral-implementation OS-neutral component traversal uses native relative/absolute boundaries, lstat link classification, and the caller's directory-policy key, rather than guessing links from names or separators.
- * @evidence contracts/performance.md#efficient-algorithms Each ancestor up to the first failed observation costs path construction, a policy key and a lookup. Only an uncached component needs lstat.
+ * @evidence contracts/portability.md#os-neutral-implementation Native path boundaries and lstat classify each exact spelling. A link and a directory can reach the same target while requiring different watches.
+ * @evidence contracts/performance.md#efficient-algorithms Each ancestor up to the first failed observation costs path construction and a lookup. Only an uncached component needs lstat.
  * @evidence contracts/performance.md#reuse-equivalent-work A shared memo reuses each component classification until the observer invalidates it on a topology or ownership change.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The observer clears the memo of traversed components on removal and disposal. The walk retains no handles.
  */
@@ -24,7 +24,6 @@ export function linkedComponents(
   file: string,
   root: string,
   cached: Map<string, boolean | null>,
-  keyOf: (file: string) => string,
 ): string[] | undefined {
   const relative = path.relative(root, file);
   if (
@@ -38,8 +37,7 @@ export function linkedComponents(
   let current = path.resolve(root);
   for (const component of relative.split(path.sep).slice(0, -1)) {
     current = path.join(current, component);
-    const key = keyOf(current);
-    let linked = cached.get(key);
+    let linked = cached.get(current);
     if (linked === undefined) {
       try {
         linked = fs.lstatSync(current).isSymbolicLink();
@@ -48,7 +46,7 @@ export function linkedComponents(
         if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
         linked = null;
       }
-      cached.set(key, linked);
+      cached.set(current, linked);
     }
     if (linked === null) break;
     if (linked) output.push(current);

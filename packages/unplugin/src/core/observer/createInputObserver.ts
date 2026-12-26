@@ -1,6 +1,9 @@
-import fs from "node:fs";
 import path from "node:path";
-import { createFilesystemPathIdentityContext } from "ttsc/path-identity";
+import {
+  createCaseSensitivityObservations,
+  createFilesystemPathIdentityContext,
+  filesystemPathIdentityKey,
+} from "ttsc/path-identity";
 import {
   PluginBuildEnvironmentWitness,
   pluginSourceCovers,
@@ -10,6 +13,7 @@ import { isClockProbePath } from "../transform/clock/isClockProbePath";
 import { refreshProcessClockReference } from "../transform/clock/refreshProcessClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscProjectSpellings } from "../transform/filesystem/TtscProjectSpellings";
+import { normalizeHostInputName } from "../transform/filesystem/normalizeHostInputName";
 import { pathIsWithin } from "../transform/filesystem/pathIsWithin";
 import { relativeToProject } from "../transform/filesystem/relativeToProject";
 import { inputMetadataEvidence } from "../transform/inputs/inputMetadataEvidence";
@@ -126,14 +130,11 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *
  * @evidence contracts/portability.md#os-neutral-implementation
  *   Filesystem identity comes from ttsc/path-identity and directory
- *   capabilities rather than a universal lowercase path. Unknown case policy
- *   keeps exact identity, routes both case candidates and requires polling;
- *   an observed or supplied insensitive-directory answer folds registration
- *   aliases. Event history includes all alias key forms without claiming that
- *   their spellings identify the same filesystem object.
- *   The actual host chooses the default broker on Windows/macOS and Linux
- *   recursive backend otherwise; the injected platform selects identity grammar,
- *   not a foreign filesystem implementation. Native path reads remain native.
+ *   capabilities. Each parent can authorize ASCII folding of its child alone.
+ *   Unknown policy preserves spelling and requires polling at the input.
+ *   Folded event names select candidates for proof without granting coverage.
+ *   The host chooses its watcher and supplies native paths. A supplied
+ *   platform selects the identity grammar and the default case probe.
  *   Native failures and uncovered link topology motivate the shared polling
  *   boundary, whose behavior remains owned by the observer.
  *
@@ -157,12 +158,13 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   Native event waves also bound entries per turn, retaining their fixed
  *   population and owner-result maps until completion or disposal. Poll scope
  *   and link fanout beyond the immediate slice joins that yielding queue.
- *   Named-event history uses at most three lexical keys per path without native
+ *   Named-event history uses one candidate per path without native
  *   namespace queries. Each replacement validates at most 17 native
  *   roots once before binding inputs; each poll and native callback validates
  *   its current locations afresh. An external registration scans the bounded scope
  *   population for exact lexical ancestors, validating their current identity
- *   and physical containment before sharing native coverage.
+ *   and physical containment before sharing native coverage. A different
+ *   spelling of a scope also requires the same native directory identity.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Owners with the same resolved lexical input and recorded condition key
@@ -177,8 +179,9 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   A moved link renews its dependent subscriptions before the next proof,
  *   in the same bounded slices as condition checks. A spelling can hold
  *   several conditions for one owner. Replacement releases
- *   every key that owner dropped. Rename, removal and reattachment retire
- *   stale path memos. Unnamed events also retire component observations.
+ *   every key that owner dropped. Replacing an input with a sibling retains
+ *   the parent's case answer. Removal after a rename and reattachment clear
+ *   these answers. Unnamed events also retire component observations.
  *   Siblings under one scope share an ancestor walk per slice. A content or
  *   plugin-tree check or a clock rollback needs one clock reference. A new
  *   condition, retargeted link, failed scope or reattachment clears the
@@ -200,8 +203,9 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   Conditions and owners still require input-proportional memory, and a capped
  *   scope count does not bound the number of admitted descendant subscriptions
  *   or input/path/evidence bytes. Change history clears above 100,000 keys;
- *   unknown-case ancestor memos live until their reset boundary. Named events
- *   retain history keys without adding unrelated directories to those memos.
+ *   directory policies last at most until the last contributing alias leaves.
+ *   Registration shares a temporary identity context through the current batch.
+ *   Named events add no directories to the retained observations.
  *   Dispose clears registrations/timers but retains the opened root and permits
  *   later delivery to reacquire scopes. Callback/proof/poll-construction
  *   exceptions can escape; this operation provides no general rollback of
@@ -264,81 +268,69 @@ export function createInputObserver(
   const contentFilesystem =
     operations.filesystem ?? DEFAULT_FILESYSTEM_OPERATIONS;
   const clockMoved = operations.clockMoved ?? wallClockMovedBack();
-  const createCaseIdentities = () =>
-    createFilesystemPathIdentityContext({
-      ...(operations.caseSensitive === undefined
-        ? {}
-        : { caseSensitive: operations.caseSensitive }),
+  // Keep only the policies of live directories between registrations (#3402).
+  // Register the new aliases before withdrawing the old ones so a sibling
+  // replacement never pays for a second Windows case query (#1443).
+  const directoryOwners = new Map<string, number>();
+  const directoryFacts = new Map<
+    string,
+    { key?: string; sensitive: boolean | undefined }
+  >();
+  const createCaseIdentities = () => {
+    const probe =
+      operations.caseSensitive ??
+      createCaseSensitivityObservations({ platform });
+    return createFilesystemPathIdentityContext({
+      caseSensitive(directory) {
+        const known = directoryFacts.get(directory);
+        if (known !== undefined) return known.sensitive;
+        const sensitive = probe(directory);
+        // A prefix above the scope root needs no admission key of its own.
+        if (directoryOwners.has(directory))
+          directoryFacts.set(directory, { sensitive });
+        return sensitive;
+      },
       platform,
       throwOnRealpathError: false,
     });
-  let caseIdentities = createCaseIdentities();
-  const directoryCaseSensitivity = new Map<string, boolean | undefined>();
+  };
+  let caseIdentities: ReturnType<typeof createCaseIdentities> | undefined;
   let pathIdentityMemosDirty = false;
-  // Whether a rename has been heard since the memos were last reset. Only a
-  // rename can make a remembered path fact wrong, so only a removal that
-  // follows one resets them; a removal for a registration that replaced its
-  // inputs keeps them, which on Windows spares one `fsutil` query per
-  // directory (samchon/ttsc#1443).
+  // A rename calls for rediscovery even for directories still in use.
   let topologyChanged = false;
 
   /** Drop path facts after topology or ownership changes make them stale. */
   const resetPathIdentityMemos = (): void => {
-    caseIdentities = createCaseIdentities();
-    directoryCaseSensitivity.clear();
+    caseIdentities = undefined;
+    directoryFacts.clear();
     pathIdentityMemosDirty = false;
     topologyChanged = false;
   };
 
-  /** Lexical event key under the nearest existing directory's case policy. */
+  // Share the directory prefix and its child policy across sibling inputs.
+  // Admission outside registration cannot retain an unrelated directory.
+  const factsFor = (directory: string) => {
+    const known = directoryFacts.get(directory);
+    if (known?.key !== undefined) return known;
+    const identities = caseIdentities ?? createCaseIdentities();
+    const facts = {
+      sensitive: identities.caseSensitive(directory),
+      key: identities.lexicalKey(directory),
+    };
+    if (directoryOwners.has(directory)) directoryFacts.set(directory, facts);
+    return facts;
+  };
+
+  // A child's case policy cannot fold a sensitive ancestor (#3401).
   const watchPathKey = (file: string): string => {
-    const absolute = path.resolve(file);
-    let current = path.dirname(absolute);
-    const traversed: string[] = [];
-    let sensitive: boolean | undefined;
-    for (;;) {
-      const cacheKey = current;
-      sensitive = directoryCaseSensitivity.get(cacheKey);
-      if (directoryCaseSensitivity.has(cacheKey)) break;
-      traversed.push(cacheKey);
-      try {
-        if (fs.statSync(current).isDirectory()) {
-          sensitive = caseIdentities.caseSensitive(current);
-          break;
-        }
-      } catch {
-        // A missing suffix inherits the nearest existing ancestor's policy.
-      }
-      const parent = path.dirname(current);
-      if (parent === current) {
-        // An unmeasured policy remains unknown, preserving exact spelling.
-        sensitive = caseIdentities.caseSensitive(current);
-        break;
-      }
-      current = parent;
-    }
-    for (const directory of traversed) {
-      directoryCaseSensitivity.set(directory, sensitive);
-    }
-    return sensitive === false ? absolute.toLowerCase() : absolute;
-  };
-
-  /** Unknown case policy broadens event candidates, never identity equality. */
-  const watchEventKeys = (file: string): string[] => {
-    const absolute = path.resolve(file);
-    const key = watchPathKey(absolute);
-    return directoryCaseSensitivity.get(path.dirname(absolute)) === undefined
-      ? [key, `unknown-case\0${absolute.toLowerCase()}`]
-      : [key];
-  };
-
-  /**
-   * Candidate history covers every registration key without querying its case
-   * policy. Extra matches only request proof; they never establish identity.
-   */
-  const watchChangeKeys = (absolute: string): string[] => {
-    const folded = absolute.toLowerCase();
-    return [absolute, folded, `unknown-case\0${folded}`];
+    const parent = path.dirname(file);
+    if (parent === file) return filesystemPathIdentityKey(file, platform);
+    const { key, sensitive } = factsFor(parent);
+    const name = normalizeHostInputName(
+      path.basename(file),
+      sensitive !== false,
+    );
+    return `${key}\0${name}`;
   };
 
   /** The policies of an entry's membership conditions. */
@@ -398,10 +390,7 @@ export function createInputObserver(
   };
 
   const closeScope = (scope: WatchScope): void => {
-    // The root's case policy may have changed with its physical location.
-    // Retire by owned scope identity rather than recomputing its old map key.
-    for (const [key, candidate] of scopes)
-      if (candidate === scope) scopes.delete(key);
+    if (scopes.get(scope.root) === scope) scopes.delete(scope.root);
     const watcher = scope.watcher;
     scope.watcher = undefined;
     try {
@@ -443,25 +432,16 @@ export function createInputObserver(
   const recordChange = (eventType: string, file: string): void => {
     const absolute = path.resolve(file);
     const parent = path.dirname(absolute);
-    const direct = new Set<string>();
-    const parents = new Set<string>();
     if (eventType === "rename") {
-      // Keep the active identity context until affected entries are removed.
-      // Their alias and scope indexes were built with that context; changing
-      // only the resolver here could make later events unable to reach them.
-      // `check()` resets the memos atomically if this topology change removes
-      // an entry, while unrelated renames leave still-valid indexes intact.
+      // Keep admission keys and their case answers together until removal.
       componentLinks.clear();
       topologyChanged = true;
     }
     changeSequence += 1;
-    for (const key of watchChangeKeys(absolute)) direct.add(key);
-    for (const key of watchChangeKeys(parent)) parents.add(key);
-    for (const key of direct) {
-      componentLinks.delete(key);
-      changes.set(key, changeSequence);
-    }
-    for (const key of parents) changes.set(key, changeSequence);
+    componentLinks.delete(absolute);
+    // A candidate can request an extra proof, never authorize a shared scope.
+    changes.set(absolute.toLowerCase(), changeSequence);
+    changes.set(parent.toLowerCase(), changeSequence);
     if (changes.size > (operations.historyLimit ?? MAX_CHANGE_HISTORY)) {
       changes.clear();
       historyFloor = changeSequence;
@@ -476,6 +456,14 @@ export function createInputObserver(
     memberships.delete(entry);
     trees.delete(entry);
     polled.delete(entry);
+    for (const alias of entry.aliases) {
+      const directory = path.dirname(alias);
+      const remaining = directoryOwners.get(directory)! - 1;
+      if (remaining === 0) {
+        directoryOwners.delete(directory);
+        directoryFacts.delete(directory);
+      } else directoryOwners.set(directory, remaining);
+    }
     entry.aliases.clear();
     for (const scope of entry.scopes) {
       for (const key of entry.scopeDirectories.get(scope) ?? []) {
@@ -778,7 +766,10 @@ export function createInputObserver(
   };
 
   const bindAlias = (entry: InputEntry, alias: string): void => {
-    for (const key of watchEventKeys(alias)) entry.aliases.add(key);
+    if (entry.aliases.has(alias)) return;
+    entry.aliases.add(alias);
+    const directory = path.dirname(alias);
+    directoryOwners.set(directory, (directoryOwners.get(directory) ?? 0) + 1);
   };
 
   const bindRenameAncestors = (entry: InputEntry, file: string): void => {
@@ -797,10 +788,20 @@ export function createInputObserver(
     pinned = false,
   ): WatchScope | undefined => {
     root = path.resolve(root);
-    const key = watchPathKey(root);
-    let scope =
-      scopes.get(key) ??
-      [...scopes.values()].find((candidate) => candidate.root === root);
+    let scope = scopes.get(root);
+    if (external && scope === undefined) {
+      const key = watchPathKey(root);
+      scope = [...scopes.values()].find(
+        (candidate) =>
+          !candidate.failed &&
+          candidate.identity !== undefined &&
+          candidate.root.length === root.length &&
+          watchPathKey(candidate.root) === key &&
+          watchLocationIdentity(root, DEFAULT_FILESYSTEM_OPERATIONS) ===
+            candidate.identity &&
+          scopeLocationHolds(candidate),
+      );
+    }
     if (external && scope === undefined) {
       // A recursive observer can admit more descendants without another
       // native handle. Require exact lexical descent as well as current
@@ -869,13 +870,13 @@ export function createInputObserver(
         lastEventAt: 0,
         startedAt: changeSequence,
       };
-      scopes.set(key, scope);
+      scopes.set(root, scope);
       try {
         const owned = scope;
         scope.watcher = open(
           root,
           (eventType, file) => {
-            if (scopes.get(key) !== owned || owned.failed) return;
+            if (scopes.get(root) !== owned || owned.failed) return;
             if (!scopeLocationHolds(owned)) {
               failScope(owned);
               updatePoller();
@@ -899,7 +900,7 @@ export function createInputObserver(
             );
           },
           () => {
-            if (scopes.get(key) !== owned || owned.failed) return;
+            if (scopes.get(root) !== owned || owned.failed) return;
             failScope(owned);
             updatePoller();
           },
@@ -954,7 +955,13 @@ export function createInputObserver(
     const scope = ensureScope(root, external, !external);
     if (scope === undefined) return false;
     if (external && file === entry.file) entry.externalRoot = scope.root;
-    if (external && scope.root !== path.resolve(root)) {
+    if (external && scope.root !== root) {
+      // A backend tracks names under the spelling it opened. Keep the
+      // registration's spelling for link checks and future reattachment.
+      if (!root.startsWith(`${scope.root}${path.sep}`)) {
+        if (file === entry.file) entry.externalRoot = root;
+        file = path.resolve(scope.root, path.relative(root, file));
+      }
       // Admission is new even though the ancestor handle predates the
       // compilation. Replay this entry's condition over that subscription
       // window; later deliveries can share the established coverage.
@@ -1096,12 +1103,7 @@ export function createInputObserver(
         if (root === undefined) continue;
         const key = root + "\0" + path.dirname(entry.file);
         if (!siblings.has(key)) {
-          const files = linkedComponents(
-            entry.file,
-            root,
-            components,
-            watchPathKey,
-          );
+          const files = linkedComponents(entry.file, root, components);
           siblings.set(key, files);
         }
         const current = siblings.get(key);
@@ -1183,6 +1185,7 @@ export function createInputObserver(
       }
     }
     scopesToPrune.clear();
+    caseIdentities = undefined;
     const needed =
       links.size !== 0 || polled.size !== 0 || verifiableScopes().length !== 0;
     if (!needed) {
@@ -1264,13 +1267,24 @@ export function createInputObserver(
   const namedInProject = (file: string): string | undefined => {
     if (projectRoot === undefined || project === undefined) return undefined;
     const below = relativeToProject(file, project);
-    return below === undefined ? undefined : path.join(projectRoot, below);
+    if (below === undefined) return undefined;
+    const named = path.join(projectRoot, below);
+    if (file === named) return named;
+    const physical = path.join(project.physical, below);
+    if (file === physical) return named;
+    // Win32 relative paths can cross a case-sensitive sibling. Confirm the
+    // differing prefix under its own directory policies before routing it.
+    const key = watchPathKey(file);
+    return key === watchPathKey(named) || key === watchPathKey(physical)
+      ? named
+      : undefined;
   };
 
   const observe = (entry: InputEntry): void => {
+    caseIdentities ??= createCaseIdentities();
     bindAlias(entry, entry.file);
     bindRenameAncestors(entry, entry.file);
-    if (directoryCaseSensitivity.get(path.dirname(entry.file)) === undefined)
+    if (factsFor(path.dirname(entry.file)).sensitive === undefined)
       requirePolling(entry);
     const root = projectRoot;
     const named = namedInProject(entry.file);
@@ -1301,7 +1315,11 @@ export function createInputObserver(
       if (target !== entry.file) entry.physical = target;
       bindAlias(entry, target);
       bindRenameAncestors(entry, target);
-      if (watchPathKey(entry.file) !== watchPathKey(target)) {
+      if (
+        entry.alias === "symbolic" ||
+        (target !== entry.file &&
+          watchPathKey(entry.file) !== watchPathKey(target))
+      ) {
         let link = links.get(entry.file);
         if (link === undefined) {
           link = { target, inputs: new Set() };
@@ -1330,12 +1348,7 @@ export function createInputObserver(
     }
     const anchor = componentRoot(entry);
     if (root !== undefined && anchor !== undefined) {
-      const directories = linkedComponents(
-        entry.file,
-        anchor,
-        componentLinks,
-        watchPathKey,
-      );
+      const directories = linkedComponents(entry.file, anchor, componentLinks);
       if (directories === undefined) return requirePolling(entry);
       for (const linkedFile of directories) {
         bindAlias(entry, linkedFile);
@@ -1482,6 +1495,7 @@ export function createInputObserver(
       polled.clear();
       links.clear();
       retargeted.clear();
+      directoryOwners.clear();
       componentLinks.clear();
       changes.clear();
       linkIterator = undefined;
@@ -1663,7 +1677,7 @@ export function createInputObserver(
               added.has(entry) &&
               someSet(
                 entry.aliases,
-                (alias) => (changes.get(alias) ?? 0) > startedAt,
+                (alias) => (changes.get(alias.toLowerCase()) ?? 0) > startedAt,
               );
             if (
               someSet(
