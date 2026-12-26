@@ -264,21 +264,49 @@ export class TtscBenchmarkPerformanceRelease {
     const ttsc = installation.file(variant, "ttsc", "lib/launcher/ttsc.js");
     const ttsx = installation.file(variant, "ttsc", "lib/launcher/ttsx.js");
     const project = installation.project(variant, kind);
+    const source = TtscBenchmarkPerformanceReleaseInstallation.EDITED;
+    const output = path.join(
+      project,
+      "lib",
+      path.posix.relative("src", source).replace(/\.ts$/, ".js"),
+    );
+    const edit = "one file edited";
     for (const [name, arguments_] of [
       ["ttsc --noEmit", [ttsc, "--noEmit", "-p", "tsconfig.json"]],
       ["ttsc", [ttsc, "-p", "tsconfig.json"]],
       ["ttsx", [ttsx, "src/entry.ts"]],
     ] as const) {
-      const run = async (state: string): Promise<void> =>
-        this.finish(
-          record,
-          `${name}, ${kind}, ${state}`,
-          await installation.run(variant, kind, arguments_, observed),
+      const run = async (state: string): Promise<void> => {
+        const label = `${name}, ${kind}, ${state}`;
+        const result = await installation.run(
+          variant,
+          kind,
+          arguments_,
+          observed,
         );
+        // The timer and sampler have stopped. Reject a cached earlier emit
+        // before its time or memory can enter the comparison (#3244).
+        if (name === "ttsc") {
+          const text = fs.readFileSync(output, "utf8");
+          const edited = state === edit;
+          if (
+            !text.includes("function serializeCompilerError(") ||
+            text.includes("probe-1-end") !== edited ||
+            text.includes("strip-me-1") !== (edited && kind === "plain")
+          )
+            throw new Error(`Unexpected emit for ${variant} ${label}`);
+        } else if (name === "ttsx") {
+          // The entry does not import the edited source.
+          const lines = result.stdout.match(/^RESULT[^\r\n]*/gm);
+          if (lines?.length !== 1 || lines[0] !== "RESULT {}")
+            throw new Error(`Unexpected runtime result for ${variant} ${label}`);
+        }
+        this.finish(record, label, result);
+      };
       installation.empty(variant);
       await run("empty cache");
       await run("nothing changed");
-      await this.edited(project, () => run("one file edited"));
+      await this.edited(project, () => run(edit));
     }
   }
 
