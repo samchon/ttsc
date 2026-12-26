@@ -59,13 +59,17 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 | `metro` | `withTtsc`, the cache key, and one transform worker |
 | `plugin-strip`, `plugin-lint` | The first build of a Go plugin, with no Go object to start from |
 
+After timing each emitting launch, the harness checks the output for the expected edit and console call removal. The runtime entry must print one exact `RESULT {}` line. It does not import the edited file, so the line proves only that the entry ran. The launch log splits each observed peak into launcher and descendant memory in MiB.
+
 The watch session first edits one file. It then writes ten different files at 250 ms intervals without waiting for a build between writes. The first write is at 0 ms and the tenth at 2250 ms. Next it writes 100 files, all source files once and all source files three times in succession, with no pauses within each group.
 
 Each group runs first with valid edits, then with a distinct type error per file and revision. The final diagnostic report must contain exactly the final revisions together. The benchmark restores the files after each group and requires a clean build. It reports time from the first write, time after the last write and the clean rebuild separately. For the ten timed writes it also records the delay from each write to its first diagnostic. The settlement count tells the reader how many build markers to drain. The reported duration ends at the last marker and excludes the wait for the settlement message.
 
 The report lists the CPU model of each runner. In each burst total and clean rebuild, `writes` gives the median elapsed time from the start of the group through the last file write. It includes scheduled pauses and any contention with the watcher. The report keeps each turn's write span alongside its total. Verdicts still compare the full durations.
 
-Each timing turn also logs the number of completed builds per group and the arrival times of their start and end markers, in milliseconds from the start of the group. A missing start appears as `?`. Markers arriving in one stdout chunk share a timestamp. These offsets help distinguish repeated builds from one long wait. They include output delivery time and do not measure compiler CPU time.
+Each timing turn logs completed builds, marker arrival times and the final write time in milliseconds from the start of each group. A missing start appears as `?`. Markers arriving in one stdout chunk share a timestamp. Synchronous bursts delay stdout processing until the last write. A build reported then may have begun or finished earlier.
+
+The log includes the duration of the installation's existing lint preparation. It can reuse Go objects and does not replace the cold `plugin-lint` measurement. Watch memory logs split the five-second and one-minute readings after edits by process in MiB. These details do not affect verdicts.
 
 For each memory turn, `editPeaks` records the edit group active when the observed process tree first reached its maximum during edits. The launcher and descendant readings come from that same sample. The group includes the pause after the edit. Memory held from earlier work can contribute to the peak.
 

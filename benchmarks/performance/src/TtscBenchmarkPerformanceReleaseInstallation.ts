@@ -257,13 +257,20 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   public async prepare(
     kind: ITtscBenchmarkPerformanceRelease.Kind,
   ): Promise<void> {
-    for (const variant of this.variants)
-      await this.run(variant, kind, [
+    for (const variant of this.variants) {
+      const run = await this.run(variant, kind, [
         this.file(variant, "ttsc", "lib/launcher/ttsc.js"),
         "prepare",
         "-p",
         "tsconfig.json",
       ]);
+      // One installation's preparation can reuse objects from earlier work.
+      // The separate cold plugin lane empties those caches (#3012).
+      if (kind === "lint")
+        process.stdout.write(
+          `${variant} lint preparation ${run.wall.toFixed(1)} ms\n`,
+        );
+    }
   }
 
   /**
@@ -383,6 +390,8 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     return {
       wall,
       peak,
+      // A host's idle message ends its peak before the sampler stops.
+      breakdown: rested ? undefined : memory?.breakdown,
       stdout,
       ...rested,
     };

@@ -30,8 +30,8 @@ export interface ITtscBenchmarkPerformanceRelease {
 
 /** Types shared by the modules of the release comparison. */
 export namespace ITtscBenchmarkPerformanceRelease {
-  /** One process table at the largest observed total in a measurement. */
-  export interface IPeak {
+  /** A process table selected at a peak or an idle checkpoint. */
+  export interface IReading {
     /** Work in progress at the sample, empty outside watch edits. */
     phase: string;
 
@@ -44,16 +44,16 @@ export namespace ITtscBenchmarkPerformanceRelease {
     /** Resident memory of all other tree members in the same sample in MiB. */
     descendants: number;
 
-    /** One row per descendant, absent for peaks without a pre-edit sample. */
+    /** One row per descendant, absent without a pre-edit sample. */
     processes?: IProcessMemory[];
   }
 
-  /** A descendant present at the observed maximum of the whole tree. */
+  /** A descendant present in the selected process table. */
   export interface IProcessMemory {
     /** Sanitized command name, "unknown" if unavailable. */
     command: string;
 
-    /** Resident memory at the tree maximum in MiB. */
+    /** Resident memory in the selected sample in MiB. */
     resident: number;
 
     /** Resident memory in MiB before edits, absent for a new process. */
@@ -61,7 +61,7 @@ export namespace ITtscBenchmarkPerformanceRelease {
   }
 
   /** Peak of one watch edit turn, tagged for the paired report. */
-  export interface IEditPeak extends IPeak {
+  export interface IEditPeak extends IReading {
     /** Watch project measured in this turn. */
     kind: Kind;
 
@@ -147,6 +147,9 @@ export namespace ITtscBenchmarkPerformanceRelease {
      * when the command says it is idle.
      */
     peak: number | undefined;
+
+    /** Process split at the launch peak in MiB, absent on timing turns. */
+    breakdown?: IReading;
 
     /**
      * Resident memory of those processes that are not Node's, when the command

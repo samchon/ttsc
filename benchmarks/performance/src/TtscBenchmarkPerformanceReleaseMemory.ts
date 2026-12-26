@@ -26,7 +26,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   private taken: number = 0;
   private current: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
     [];
-  private largest: Report.IPeak | undefined;
+  private largest: Report.IReading | undefined;
   /** Last table before edits, absent until the first reset. */
   private before?: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[];
   /** First table at the edit maximum, empty until a positive reading. */
@@ -153,7 +153,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   }
 
   /** Breakdown at the first observation of the maximum since reset. */
-  public get breakdown(): Report.IPeak | undefined {
+  public get breakdown(): Report.IReading | undefined {
     if (!this.largest || !this.before) return this.largest;
     return {
       ...this.largest,
@@ -165,15 +165,15 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     };
   }
 
-  /** Match peak descendants to their last readings before edits. */
+  /** Match sampled descendants to their last readings before edits. */
   public static descendants(
     root: number,
     before: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
-    peak: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
+    sampled: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
   ): Report.IProcessMemory[] {
     const prior = new Map(before.map((row) => [row.pid, row]));
     const processes: Report.IProcessMemory[] = [];
-    for (const row of peak) {
+    for (const row of sampled) {
       if (row.pid === root) continue;
       const entry: Report.IProcessMemory = {
         command: row.command?.replace(/[^a-zA-Z0-9_.+-]/g, "_") || "unknown",
@@ -188,11 +188,11 @@ export class TtscBenchmarkPerformanceReleaseMemory {
 
   /** Keep both readings from the first table with the largest sum. */
   public static maximum(
-    previous: Report.IPeak | undefined,
+    previous: Report.IReading | undefined,
     root: number,
     members: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
     phase: string,
-  ): Report.IPeak | undefined {
+  ): Report.IReading | undefined {
     const total = this.sum(members);
     if (total <= (previous?.total ?? 0)) return previous;
     const launcher = members.find((row) => row.pid === root)?.resident ?? 0;
@@ -205,6 +205,34 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    * @param except Identifiers of the processes that do not count.
    */
   public async now(except: readonly number[] = []): Promise<number> {
+    const table = await this.next();
+    return TtscBenchmarkPerformanceReleaseMemory.sum(
+      table.filter((entry) => !except.includes(entry.pid)),
+    );
+  }
+
+  /** Split idle memory, matching processes by PID and start time (#3063). */
+  public async idle(): Promise<Report.IReading | undefined> {
+    const table = await this.next();
+    const reading = TtscBenchmarkPerformanceReleaseMemory.maximum(
+      undefined,
+      this.root,
+      table,
+      "",
+    );
+    if (reading && this.before)
+      reading.processes = TtscBenchmarkPerformanceReleaseMemory.descendants(
+        this.root,
+        this.before,
+        table,
+      );
+    return reading;
+  }
+
+  /** Take one complete table that started after the request. */
+  private async next(): Promise<
+    readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[]
+  > {
     // The table being read now may have begun before the call.
     const wanted: number = this.taken + 2;
     const after = this.worker ? this.clock() : 0n;
@@ -212,9 +240,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       if (this.failure !== undefined) throw this.failure;
       await sleep(5);
     }
-    return TtscBenchmarkPerformanceReleaseMemory.sum(
-      this.current.filter((entry) => !except.includes(entry.pid)),
-    );
+    return this.current;
   }
 
   /** Forgets the peak, so that the next one belongs to what follows. */

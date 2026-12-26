@@ -6,14 +6,14 @@ import { TtscBenchmarkPerformanceRelease as Release } from "../../../../../bench
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a successful command must produce the expected launch result (#3244).
+ * Verifies each measured command produces its launch result (#3244).
  *
  * 1. Run the plain and strip turns with authored process results.
  * 2. Return stale JavaScript, the wrong transform or a missing runtime result.
  * 3. Check sample admission and source restoration after each failure.
  *
  * @evidence contracts/testing.md#behavioral-verification The production turn edits a temporary source and records samples from a supplied runner.
- * @evidence contracts/testing.md#independent-expectations Three commands in three states each contribute time and peak. Only the edited plain emit keeps the console call.
+ * @evidence contracts/testing.md#independent-expectations Three commands in three states each contribute time and a 20 MiB peak split between launcher and child. Only the edited plain emit keeps the console call.
  * @evidence contracts/testing.md#distinguishing-cases Zero exit status cannot distinguish a stale emit, retained or lost call, or malformed runtime output. The entry proves execution only.
  * @evidence contracts/testing.md#execution-ownership The runner supplies all outputs in the unit's own directory without installing packages or starting processes.
  */
@@ -28,14 +28,24 @@ export async function test_benchmark_launch_verifies_the_measured_output(): Prom
     fs.writeFileSync(source, original);
     const turn = async (
       kind: "plain" | "strip",
-      fault?: "stale" | "call" | "empty" | "late" | "runtime" | "duplicate",
+      fault?:
+        | "stale"
+        | "call"
+        | "empty"
+        | "late"
+        | "runtime"
+        | "missing"
+        | "duplicate",
     ) => {
       let calls = 0;
       let samples = 0;
+      const breakdown = { total: 20, phase: "", launcher: 4, descendants: 16 };
       try {
         await Release.launchTurn(
           {
-            empty: () => fs.rmSync(output, { force: true }),
+            empty: () => {
+              if (fs.existsSync(output)) fs.unlinkSync(output);
+            },
             project: () => root,
             file: (_, __, name) => name,
             run: async (_, __, args) => {
@@ -45,6 +55,7 @@ export async function test_benchmark_launch_verifies_the_measured_output(): Prom
               let stdout = "";
               if (args[0] === "lib/launcher/ttsx.js") {
                 stdout = "RESULT {}\r\n";
+                if (fault === "missing") stdout = "";
                 if (fault === "runtime") stdout = "RESULT {} trailing\n";
                 if (fault === "duplicate") stdout += stdout;
               } else if (!args.includes("--noEmit")) {
@@ -56,12 +67,17 @@ export async function test_benchmark_launch_verifies_the_measured_output(): Prom
                 }
                 fs.writeFileSync(output, text);
               }
-              return { wall: 10, peak: 20, stdout };
+              return { wall: 10, peak: 20, stdout, breakdown };
             },
           },
           "candidate",
           kind,
-          () => ++samples,
+          (_, unit, value, __, detail) => {
+            ++samples;
+            assert.equal(value, unit === "ms" ? 10 : 20);
+            if (!fault)
+              assert.equal(detail, unit === "MiB" ? breakdown : undefined);
+          },
           true,
         );
         assert.equal(calls, 9);
@@ -82,7 +98,7 @@ export async function test_benchmark_launch_verifies_the_measured_output(): Prom
       await turn(kind);
       for (const fault of ["call", "empty", "late"] as const)
         await assert.rejects(turn(kind, fault), /Unexpected emit/);
-      for (const fault of ["runtime", "duplicate"] as const)
+      for (const fault of ["runtime", "missing", "duplicate"] as const)
         await assert.rejects(turn(kind, fault), /Unexpected runtime result/);
     }
   } finally {

@@ -183,25 +183,34 @@ export class TtscBenchmarkPerformanceRelease {
         const order = turn % 2 === 0 ? variants : [...variants].reverse();
         for (const variant of order) {
           const said: string[] = [];
-          const waves: string[] = [];
+          const details: string[] = [];
           await task(
             variant,
-            (name, unit, value, writeSpan, builds) => {
+            (name, unit, value, writeSpan, detail) => {
               if ((unit === "MiB") !== observed) return;
               if (value === undefined) {
                 said.push(`${name} not read`);
                 return;
               }
               said.push(`${name} ${value.toFixed(1)} ${unit}`);
-              if (builds) waves.push(`${name} ${builds}`);
+              if (typeof detail === "string") {
+                // Synchronous bursts delay stdout delivery until the final
+                // write. These are arrival times, even for earlier builds.
+                const span =
+                  writeSpan === undefined
+                    ? ""
+                    : ` (writes through ${writeSpan.toFixed(1)} ms)`;
+                details.push(`markers: ${name} ${detail}${span}`);
+              } else if (detail)
+                details.push(`memory: ${name} ${JSON.stringify(detail)}`);
               if (turn >= 0)
                 this.report.record(name, unit, variant, value, writeSpan);
             },
             observed,
           );
           process.stdout.write(`${turn} ${variant}: ${said.join(", ")}\n`);
-          for (const wave of waves)
-            process.stdout.write(`${turn} ${variant} markers: ${wave}\n`);
+          for (const detail of details)
+            process.stdout.write(`${turn} ${variant} ${detail}\n`);
         }
       }
     }
@@ -214,7 +223,7 @@ export class TtscBenchmarkPerformanceRelease {
     run: ITtscBenchmarkPerformanceRelease.IRun,
   ): void {
     record(name, "ms", run.wall);
-    record(`${name}, peak`, "MiB", run.peak);
+    record(`${name}, peak`, "MiB", run.peak, undefined, run.breakdown);
   }
 
   /** Runs `task` while a source of the project holds an edit. */
@@ -290,7 +299,7 @@ export class TtscBenchmarkPerformanceRelease {
           const text = fs.readFileSync(output, "utf8");
           const edited = state === edit;
           if (
-            !text.includes("function serializeCompilerError(") ||
+            !/\bfunction\s+serializeCompilerError\s*\(/.test(text) ||
             text.includes("probe-1-end") !== edited ||
             text.includes("strip-me-1") !== (edited && kind === "plain")
           )
@@ -299,7 +308,7 @@ export class TtscBenchmarkPerformanceRelease {
           // The entry does not import the edited source.
           const lines = result.stdout.match(/^RESULT[^\r\n]*/gm);
           if (lines?.length !== 1 || lines[0] !== "RESULT {}")
-            throw new Error(`Unexpected runtime result for ${variant} ${label}`);
+            throw new Error(`Unexpected runtime result (${variant} ${label})`);
         }
         this.finish(record, label, result);
       };
@@ -408,10 +417,20 @@ export class TtscBenchmarkPerformanceRelease {
         record(`${name}, peak of the edits`, "MiB", memory.peak);
         const peak = memory.breakdown;
         if (peak) this.editPeaks.push({ kind, variant, ...peak });
+        const idle = async (when: string) => {
+          const table = await memory.idle();
+          record(
+            `${name}, ${when} after the edits`,
+            "MiB",
+            table?.total ?? 0,
+            undefined,
+            table,
+          );
+        };
         await session.settle(4_500);
-        record(`${name}, 5 s after the edits`, "MiB", await memory.now());
+        await idle("5 s");
         await sleep(55_000);
-        record(`${name}, a minute after the edits`, "MiB", await memory.now());
+        await idle("a minute");
       } finally {
         try {
           await memory?.stop();
@@ -577,15 +596,15 @@ export class TtscBenchmarkPerformanceRelease {
 export namespace TtscBenchmarkPerformanceRelease {
   /**
    * Takes one sample. It ignores a unit that the present turn does not measure,
-   * and a value that could not be read counts as no sample. Optional build
-   * marker offsets in ms go to the turn log only.
+   * and a value that could not be read counts as no sample. Marker offsets
+   * in ms and process splits in MiB go to the turn log only.
    */
   export type Recorder = (
     name: string,
     unit: ITtscBenchmarkPerformanceRelease.Unit,
     value: number | undefined,
     writeSpan?: number,
-    builds?: string,
+    detail?: string | ITtscBenchmarkPerformanceRelease.IReading,
   ) => void;
 
   /** One edit of a watch session. */
