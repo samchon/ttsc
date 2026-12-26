@@ -761,7 +761,20 @@ func forEachSignature(count int, singleThreaded bool, emit func(int)) {
   }
   var remaining atomic.Int64
   remaining.Store(int64(count))
+  var first sync.Once
+  var failure any
   visit := func() {
+    // A worker's panic cannot reach the request handler on its own.
+    // Stop assigning files and let every active emit leave the shared
+    // declaration options before propagating the failure (#3215).
+    defer func() {
+      if fault := recover(); fault != nil {
+        first.Do(func() {
+          remaining.Store(0)
+          failure = fault
+        })
+      }
+    }()
     for {
       index := remaining.Add(-1)
       if index < 0 {
@@ -774,8 +787,12 @@ func forEachSignature(count int, singleThreaded bool, emit func(int)) {
   for worker := 1; worker < workers; worker++ {
     group.Go(visit)
   }
-  // A panic on the caller must not restore stripInternal under a worker.
-  defer group.Wait()
+  defer func() {
+    group.Wait()
+    if failure != nil {
+      panic(failure)
+    }
+  }()
   visit()
 }
 
