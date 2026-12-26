@@ -237,6 +237,17 @@ func CompilationFileInfo(c *ResidentCompilation, name string) *incremental.FileI
   return HeldFileInfo(&c.state, name)
 }
 
+// CompilationStartedFresh reports whether the last wrapper was built
+// without passing upstream an older snapshot.
+//
+// @evidenceExclude contracts/testing.md#behavioral-verification Only reads the generation chosen by Compile.
+// @evidenceExclude contracts/testing.md#independent-expectations The caller decides whether any results could survive.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The caller supplies the edit.
+// @evidence contracts/testing.md#execution-ownership No state leaves the unit.
+func CompilationStartedFresh(c *ResidentCompilation) bool {
+  return c.state.initial
+}
+
 // HeldProgram shows the cases of package compiler_test what c keeps between two
 // compiles: its Program, whether that Program's changes were compared, and how
 // many replacements of its host lie on each other. Those cases stand outside

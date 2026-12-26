@@ -766,12 +766,28 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
   if previous != nil && !fromBuildInfo && previous.GetProgram() == program {
     return
   }
-  if previous == nil {
-    s.restart = true
-  } else if innertsoptions.CompilerOptionsAffectSemanticDiagnostics(previous.Options(), program.Options()) {
-    s.restart = true
-  } else if !fromBuildInfo {
-    s.recordDeclarationSignatures(ctx, program, previous, replaced)
+  // A restart cannot use comparisons with the old declarations. Decide
+  // the cases visible from the loaded graph before waking old checkers
+  // (#3431). A successful replacement cannot remove a global file.
+  s.restart = s.restart || previous == nil || innertsoptions.CompilerOptionsAffectSemanticDiagnostics(previous.Options(), program.Options())
+  var prior *Program
+  if previous != nil && !fromBuildInfo {
+    prior = previous.GetProgram()
+    if !ResolutionsOf(prior).Shared(ResolutionsOf(program)) {
+      s.suggestions = true
+      s.restart = s.restart || spellsFilesAnew(prior, program)
+    }
+    if !s.restart && len(replaced) == 0 {
+      s.restart = snapshotOf(previous).lostGlobal(program)
+    }
+    if !s.restart {
+      s.recordDeclarationSignatures(ctx, program, previous, replaced)
+    } else if s.fixedCheckOnly && !program.Options().NoCheck.IsTrue() {
+      // Only a private check can discard the output history as well.
+      s.restore(nil)
+      s.restart = true
+      previous, prior = nil, nil
+    }
   }
   s.wrapper = incremental.NewProgram(program, previous, incremental.CreateHost(program.Host()), time.Now, false)
   s.initial = previous == nil && !program.Options().Build.IsTrue()
@@ -781,25 +797,18 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
   }
   old, next := snapshotOf(previous), snapshotOf(s.wrapper)
   s.recordUnlocated(program, old, fromBuildInfo)
-  var prior *Program
   if fromBuildInfo {
-    s.restart = s.restart || (!s.plain || s.proofs != nil) && !s.proofs.spell(program, old)
+    s.restart = s.restart || (!s.plain || s.proofs != nil) && !s.proofs.spell(program, old) || old.lostGlobal(program)
     // WriteBuildInfo records signatures that count internal members.
     if s.plain && previous.Options().StripInternal.IsTrue() {
       next.withdrawStrippedSignatures(program, old)
     }
     s.plain = false
     next.dropUnprovenResults(ctx, program, old)
-  } else {
-    prior = previous.GetProgram()
-    if !ResolutionsOf(prior).Shared(ResolutionsOf(program)) {
-      s.suggestions = true
-      s.restart = s.restart || spellsFilesAnew(prior, program)
-    }
   }
   next.withdrawMovedSignatures(program, old, prior, s.proofs)
   s.proofs = nil
-  s.trackGlobals(old, next, len(replaced) != 0)
+  s.trackGlobals(old, next)
 }
 
 // usesDeclarationSignature follows upstream's updateShapeSignature. JSON and
@@ -1015,22 +1024,23 @@ func completeSerializedDeclarationSignatures(ctx context.Context, program *Progr
   }
 }
 
-// trackGlobals records the changes of next over previous that can move the
-// global scope. A removed global file has no signature to compare, so it
-// restarts; a new one is recorded without a signature, which nothing equals.
-func (s *ResidentDiagnostics) trackGlobals(previous, next incrementalSnapshot, sameMembers bool) {
-  // ReuseProgram can change a global declaration but cannot remove its file.
-  if !sameMembers && !s.restart {
-    previous.fileInfos.Range(func(path tspath.PathKey, info *incremental.FileInfo) bool {
-      if info.AffectsGlobalScope() {
-        if _, kept := next.fileInfos.Load(path); !kept {
-          s.restart = true
-          return false
-        }
-      }
-      return true
-    })
-  }
+// A removed global has no new signature to compare. A redirect to another
+// file does not retain the old key in the next snapshot's file records.
+func (s incrementalSnapshot) lostGlobal(program *Program) bool {
+  lost := false
+  s.fileInfos.Range(func(path tspath.PathKey, info *incremental.FileInfo) bool {
+    if info.AffectsGlobalScope() {
+      file := program.GetSourceFileByPath(path)
+      lost = file == nil || file.PathKey() != path
+    }
+    return !lost
+  })
+  return lost
+}
+
+// trackGlobals records changes that can move global scope. A new global
+// has no old signature, which nothing equals.
+func (s *ResidentDiagnostics) trackGlobals(previous, next incrementalSnapshot) {
   next.changedFiles.Range(func(path tspath.PathKey) bool {
     old, existed := previous.fileInfos.Load(path)
     current, exists := next.fileInfos.Load(path)
