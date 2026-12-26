@@ -45,18 +45,7 @@ export class WatchBatch {
     ) => NodeJS.Timeout = setTimeout,
   ) {}
 
-  /**
-   * Whether a batch waits or is being delivered, so a change joins it.
-   *
-   * @evidence contracts/common.md#principled-implementation The timer's handle stays until completion, so delivery belongs to the batch.
-   * @evidence contracts/common.md#clear-and-simple-design One handle stands for the whole life of a batch.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The state is read, not guessed from elapsed time.
-   * @evidence contracts/common.md#meaningful-documentation The prose includes delivery in the answer.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation The answer is held in memory.
-   * @evidence contracts/performance.md#efficient-algorithms One comparison.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Nothing is computed.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
-   */
+  /** Whether a batch waits or is being delivered, so a change joins it. */
   public get open(): boolean {
     return this.timer !== null;
   }
