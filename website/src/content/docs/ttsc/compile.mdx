@@ -87,6 +87,8 @@ When a project adds many files at once, its watcher uses up to four readers to f
 
 When the installed `typescript` matches the compiler commit in `ttsc`, a resident process called `ttsc-compile` can handle checks and emits. This includes projects without plugins, runs with `--no-plugins` and compilation after `@ttsc/lint`. The process keeps the Program in memory between edits. It can release type checkers while idle and recreate them as needed.
 
+When a different host takes over emit, watch waits for the previous writer to exit. If watch cannot confirm that exit, it refuses further builds in the session to prevent overlapping writes.
+
 For non-incremental projects, passing `--noEmit` directly without a response file lets `ttsc-compile` discard the pending output list between checks. If the project requests declarations, the compiler keeps the list until it finishes checking them. This preserves pending declaration checks when an earlier error interrupts the build. Enabling incremental builds restores pending work from build information or queues the current outputs if no record exists.
 
 With the same `--noEmit` settings, a complete batch above the limit can replace every checked source. If no content mapper is involved, the compiler releases the replaced syntax trees before loading their replacements. Unchanged libraries can still reuse their parses.

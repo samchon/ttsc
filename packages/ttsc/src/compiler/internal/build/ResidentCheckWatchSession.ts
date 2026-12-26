@@ -243,7 +243,7 @@ export class ResidentCheckWatchSession {
    * @evidence contracts/portability.md#os-neutral-implementation Native binary existence and cache freshness use filesystem helpers; all commands preserve selected cwd and use native process/environment abstractions without shell interpolation.
    * @evidence contracts/performance.md#efficient-algorithms Warm cycles stat the files that decided the compiler and avoid project/plugin re-resolution until a replaced compiler, a missing binary or changed subscribed topology resets selection. Check-stage sidecars stay resident on both analysis and emitting cycles, direct `tsgo` checks and emits reuse private incremental build info, and only emitting transform hosts without `residentBuild` still run whole-program native work; existence/cache touches, optional onProjectInputs discovery, command/key construction, per-entry unions/sorts, delegated host work and output normalization/merging retain their actual entry/text/byte costs.
    * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capable check hosts survive stable cycles. Shared analysis runs both stages on one Program; a change request updates it or a standalone resident according to the actual watch delta. Direct `tsgo` checks and emits carry private incremental state. An emitting transform host is asked through `build-serve` or loads a fresh Program. Reload and topology transitions reset selection. A delegated-only change reuses the root's own result and current outputs within the same generation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The session retains active sidecars and per-entry pending changes; transport failure retires its process and awaits actual close before fallback. Reset clears active state but not unknown retiring ownership or its rejection. Unconsumed path sets collapse into an invalidation past a fixed count while an earlier entry repeatedly fails; child close does not certify descendants.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The session joins a failed or displaced host before replacement or fallback. Reset clears active state but retains unconfirmed ownership and its rejection. Unconsumed path sets collapse into an invalidation past a fixed count while an earlier entry repeatedly fails. Child close does not certify descendants.
    */
   public async run(
     options: RunBuildOptions,
@@ -277,6 +277,7 @@ export class ResidentCheckWatchSession {
       edges: {
         ...this.edges,
         spawn: (...command) => {
+          this.assertOpen();
           // Nobody can ask it afterwards which texts it read.
           this.readers = undefined;
           return (this.edges?.spawn ?? spawnNative)(...command);
@@ -551,11 +552,16 @@ export class ResidentCheckWatchSession {
 
       // The upstream emit state describes outputs only its own emit wrote, so
       // a transforming emitter that rewrites them retires it.
-      const retireCompilerState = (): void => {
+      const retireCompilerState = (): Promise<void> | undefined => {
         this.buildInfo.discard("emit.tsbuildinfo");
-        this.retireCompilerHost();
+        if (this.compilerHostKey !== undefined)
+          return this.retireHost(this.compilerHostKey, generation);
+        return undefined;
       };
-      if (compilers.length !== 0) retireCompilerState();
+      if (compilers.length !== 0) {
+        const retiring = retireCompilerState();
+        if (retiring) await retiring;
+      }
       const emitBuildInfo =
         compilers.length === 0
           ? this.buildInfo.file(
@@ -564,7 +570,6 @@ export class ResidentCheckWatchSession {
               "emit.tsbuildinfo",
             )
           : undefined;
-      let asked = false;
       let scanned = false;
       let finished = false;
       const pending = this.pendingChanges.get(EMIT_HOST_ENTRY);
@@ -577,6 +582,10 @@ export class ResidentCheckWatchSession {
               watchWriteIfChanged: true,
               watchBuildInfoFile: emitBuildInfo,
               onWorkspaceEmit: retireCompilerState,
+              retireTransformHost: () =>
+                this.emitHostKey === undefined
+                  ? undefined
+                  : this.retireHost(this.emitHostKey, generation),
               residentCompile,
               editedFiles:
                 pending?.complete === true && pending.invalidate !== true
@@ -589,15 +598,8 @@ export class ResidentCheckWatchSession {
                   files,
                 );
               },
-              residentBuild: (selected, context) => {
-                asked = true;
-                return this.runResidentBuild(
-                  selected,
-                  context,
-                  timing,
-                  generation,
-                );
-              },
+              residentBuild: (selected, context) =>
+                this.runResidentBuild(selected, context, timing, generation),
               residentPlanFile: (name) =>
                 this.buildInfo.file(
                   execution.projectRoot,
@@ -618,9 +620,6 @@ export class ResidentCheckWatchSession {
         if (!scanned || !finished) this.joining.forget();
       }
       this.assertOpen(generation);
-      // An emit another producer owns needs no host, and nothing else would
-      // take the changes kept for one.
-      if (!asked) this.retireEmitHost();
       if (this.emitHostKey === undefined)
         this.pendingChanges.delete(EMIT_HOST_ENTRY);
       own.emitted = emitted.status === 0;
@@ -1330,7 +1329,8 @@ export class ResidentCheckWatchSession {
     generation: number,
   ): Promise<TtscBuildResult | undefined> {
     const plan = planTransformHost(options, execution);
-    if (plan?.key !== this.emitHostKey) this.retireEmitHost();
+    if (this.emitHostKey !== undefined && plan?.key !== this.emitHostKey)
+      await this.retireHost(this.emitHostKey, generation);
     if (plan?.key === undefined) return undefined;
     this.emitHostKey = plan.key;
     return this.requestResident({
@@ -1363,16 +1363,6 @@ export class ResidentCheckWatchSession {
     });
   }
 
-  /** End the emitting host, which has answered everything it was asked. */
-  private retireEmitHost(): void {
-    const key = this.emitHostKey;
-    this.emitHostKey = undefined;
-    const host = key === undefined ? undefined : this.processes.get(key);
-    if (host === undefined) return;
-    this.processes.delete(key!);
-    void this.trackRetirement(host);
-  }
-
   /**
    * Answer one run of the installed compiler from a host that keeps its Program
    * (samchon/ttsc#2601), or return undefined when the compiler itself must
@@ -1393,7 +1383,9 @@ export class ResidentCheckWatchSession {
     const { binary, gitHead, version } = execution.tsgo;
     if (!this.compilerHostServes || gitHead === undefined) return undefined;
     const key = `compile\0${JSON.stringify(command.args)}\0${command.cwd}`;
-    if (key !== this.compilerHostKey) this.retireCompilerHost();
+    if (this.compilerHostKey !== undefined && key !== this.compilerHostKey)
+      await this.retireHost(this.compilerHostKey, generation);
+    this.assertOpen(generation);
     let host = this.processes.get(key);
     const first = host === undefined;
     if (host === undefined) {
@@ -1429,8 +1421,7 @@ export class ResidentCheckWatchSession {
             entryIndex: COMPILER_HOST_ENTRY,
           })}\n`,
         );
-      await this.replaceFailedHost(key, host, generation);
-      this.compilerHostKey = undefined;
+      await this.retireHost(key, generation);
       this.compilerHostServes = !first;
       return undefined;
     }
@@ -1446,7 +1437,7 @@ export class ResidentCheckWatchSession {
       );
     if (reply.declined === true) {
       this.compilerHostServes = false;
-      this.retireCompilerHost();
+      await this.retireHost(key, generation);
       return undefined;
     }
     this.readers?.add(host);
@@ -1475,24 +1466,19 @@ export class ResidentCheckWatchSession {
     );
   }
 
-  /** End the compiler host, whose state no longer describes the outputs. */
-  private retireCompilerHost(): void {
-    const key = this.compilerHostKey;
-    this.compilerHostKey = undefined;
-    this.pendingChanges.delete(COMPILER_HOST_ENTRY);
-    const host = key === undefined ? undefined : this.processes.get(key);
+  /**
+   * A replacement or fallback must wait for the former writer's exit (#3423).
+   * Keep a rejected join on the session so later cycles cannot bypass it.
+   */
+  private async retireHost(key: string, generation: number): Promise<void> {
+    this.assertOpen(generation);
+    const host = this.processes.get(key);
+    if (this.compilerHostKey === key) {
+      this.compilerHostKey = undefined;
+      this.pendingChanges.delete(COMPILER_HOST_ENTRY);
+    }
+    if (this.emitHostKey === key) this.emitHostKey = undefined;
     if (host === undefined) return;
-    this.processes.delete(key!);
-    void this.trackRetirement(host);
-  }
-
-  /** Dispose a host whose transport failed and wait until it is gone. */
-  private async replaceFailedHost(
-    key: string,
-    host: ResidentCheckProcessPool.Process,
-    generation: number,
-  ): Promise<void> {
-    host.dispose();
     this.processes.delete(key);
     if (this.membershipHost === host) this.membershipHost = undefined;
     const previousRetirement = this.retirement;
@@ -1530,6 +1516,7 @@ export class ResidentCheckWatchSession {
     timing: BuildTiming.BuildTiming;
     timingLabel: string;
   }): Promise<TtscBuildResult | Fallback> {
+    this.assertOpen(props.generation);
     const { execution, key, plugin } = props;
     const verb = props.args[0] === "build" ? "build-serve" : "check-serve";
     const startedAt = process.hrtime.bigint();
@@ -1623,7 +1610,7 @@ export class ResidentCheckWatchSession {
           })}\n`,
         );
       }
-      await this.replaceFailedHost(key, resident, props.generation);
+      await this.retireHost(key, props.generation);
       // The one-shot fallback observes the complete current filesystem, and a
       // later sidecar starts cold, so neither needs old deltas. A
       // capability-aware host may still disappear or violate framing; the
