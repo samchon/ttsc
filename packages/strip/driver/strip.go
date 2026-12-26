@@ -121,6 +121,8 @@ type stripRewriter struct {
   // check has the checker infer the types of the file at hand. It is asked
   // before the first removal of a statement that keepTypes finds in need of it.
   check func()
+  // The longest named prefix and one segment to distinguish a longer call.
+  maxParts int
 }
 
 // callPattern represents a parsed call-expression stripping rule such as
@@ -150,13 +152,14 @@ func parseStrip(config map[string]any) (*stripRewriter, error) {
   if err != nil {
     return nil, fmt.Errorf("@ttsc/strip: %w", err)
   }
-  out := &stripRewriter{}
+  out := &stripRewriter{calls: make([]callPattern, 0, len(calls))}
   for _, call := range calls {
     pattern, err := parseCallPattern(call)
     if err != nil {
       return nil, fmt.Errorf("@ttsc/strip: %w", err)
     }
     out.calls = append(out.calls, pattern)
+    out.maxParts = max(out.maxParts, len(pattern.parts)+1)
   }
   for _, statement := range statements {
     switch statement {
@@ -377,23 +380,40 @@ func (s *stripRewriter) matchesCallExpression(expr *shimast.Node) bool {
     }
     return callee != nil && callee.Kind == shimast.KindIdentifier && callee.Text() == parts[0]
   }
+  // The walk sees the tail first. Once the buffer fills, overwrite the
+  // oldest name. No pattern can inspect a name beyond maxParts (#3272).
   var buf [8]string
   parts := buf[:0]
-  for callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
-    prop := callee.AsPropertyAccessExpression()
-    if prop.Name() == nil {
+  oldest := 0
+  for {
+    name := callee
+    if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
+      prop := callee.AsPropertyAccessExpression()
+      name, callee = prop.Name(), prop.Expression
+      if name == nil || callee == nil {
+        return false
+      }
+    } else if callee != nil && callee.Kind == shimast.KindIdentifier {
+      callee = nil
+    } else {
       return false
     }
-    parts = append(parts, prop.Name().Text())
-    callee = prop.Expression
+    if len(parts) < s.maxParts {
+      parts = append(parts, name.Text())
+    } else {
+      parts[oldest] = name.Text()
+      oldest++
+      if oldest == len(parts) {
+        oldest = 0
+      }
+    }
+    if callee == nil {
+      break
+    }
   }
-  if callee == nil || callee.Kind != shimast.KindIdentifier {
-    return false
-  }
-  parts = append(parts, callee.Text())
-  for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
-    parts[i], parts[j] = parts[j], parts[i]
-  }
+  // The two runs on either side of the wrap are both in reverse order.
+  slices.Reverse(parts[:oldest])
+  slices.Reverse(parts[oldest:])
   for _, pattern := range s.calls {
     if pattern.matchesParts(parts) {
       return true

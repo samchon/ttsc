@@ -97,6 +97,7 @@ type stripRewriter struct {
   calls         []stripCallPattern
   stripDebugger bool
   check         func()
+  maxParts      int
 }
 
 type stripCallPattern struct {
@@ -112,6 +113,11 @@ func stripApply(s *stripRewriter, file *shimast.SourceFile)
 
 // stripMatchesCall reports whether the driver removes the statement `name()`.
 func stripMatchesCall(s *stripRewriter, name string) bool {
+  return stripShouldStripStatement(stripCallStatement(name), s)
+}
+
+// stripCallStatement builds the statement `name()` for a dotted name.
+func stripCallStatement(name string) *shimast.Node {
   factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
   parts := strings.Split(name, ".")
   callee := factory.NewIdentifier(parts[0])
@@ -119,7 +125,7 @@ func stripMatchesCall(s *stripRewriter, name string) bool {
     callee = factory.NewPropertyAccessExpression(callee, nil, factory.NewIdentifier(part), shimast.NodeFlagsNone)
   }
   call := factory.NewCallExpression(callee, nil, nil, factory.NewNodeList(nil), shimast.NodeFlagsNone)
-  return stripShouldStripStatement(factory.NewExpressionStatement(call), s)
+  return factory.NewExpressionStatement(call)
 }
 
 //go:linkname stripParseCallPattern github.com/samchon/ttsc/packages/strip/driver.parseCallPattern
