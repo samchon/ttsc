@@ -141,8 +141,8 @@ export namespace ProjectRootFiles {
     return { files, takenAt, complete };
   }
 
-  /** Earlier keys could omit roots inherited through a shared base (#3274). */
-  const ROOT_FILES = "project-root-files-v3";
+  /** Earlier keys could omit roots inherited across branches (#3274, #3288). */
+  const ROOT_FILES = "project-root-files-v4";
 
   /** A partial list cannot decide ownership. */
   function isFileList(value: unknown): value is string[] {
@@ -184,12 +184,18 @@ export namespace ProjectRootFiles {
       const texts = configTextPremises(config, project);
       if (texts === undefined) return undefined;
       const read = (file: string) => project.configFiles!.get(file)!;
-      const groups = compilerIncludeDirectories(project.configPaths, [], read);
+      const groups = compilerIncludeDirectories(
+        project.configPaths,
+        [],
+        read,
+        project.rootSelection,
+      );
       if (groups === undefined) return undefined;
       const extensions = CompilerRootNames.extensions(
         project.configPaths,
         [],
         read,
+        project.rootSelection,
       );
       const directories: unknown[][] = [];
       for (const { base, recursive } of groups.includes)

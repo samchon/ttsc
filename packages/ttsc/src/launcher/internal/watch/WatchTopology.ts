@@ -930,7 +930,12 @@ export class WatchTopology {
     const mapped = this.resolved?.mapped ?? [];
     const ownWrites = this.ownWriteDirectories();
     const hears = this.heardBy(this.directoryWatchers);
-    const declared = compilerIncludeDirectories(project.configPaths, []);
+    const declared = compilerIncludeDirectories(
+      project.configPaths,
+      [],
+      undefined,
+      project.rootSelection,
+    );
     const awaited = [...(declared?.files ?? [])];
     const flat = new Set<string>();
     let level = this.backend.platform === "win32" ? [] : [project.root];

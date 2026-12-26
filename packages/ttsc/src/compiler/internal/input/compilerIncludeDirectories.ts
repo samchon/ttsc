@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
+import { applyRootDeclarations } from "../project/applyRootDeclarations";
 import { readJsoncFile } from "../project/readJsoncFile";
 import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath";
 
@@ -8,9 +10,8 @@ import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath"
  * declares them, or undefined when the compiler arguments restate the type
  * options, whose values only a compiler query could tell.
  *
- * Each declaration is taken from the config nearest the project that has it,
- * whatever its value, and `include`, `exclude` and `files` take effect only as
- * arrays, as the compiler merges them through `extends`. Their paths resolve
+ * Each config can reset an inherited declaration. Only arrays pass on to
+ * another branch in the compiler's `extends` merge. Their paths resolve
  * against the owning config's directory, or against the project's own one for a
  * `${configDir}` template, as the compiler resolves them. An include base is
  * listed, and below a wildcard, or below a directory an include names, every
@@ -25,6 +26,8 @@ import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath"
  * @param compilerArgs The compiler arguments the project is compiled with.
  * @param read Gives the parsed config of a path; a caller that has just parsed
  *   the chain passes its own.
+ * @param selection Effective declarations from the project reader. Omit only
+ *   for a linear chain.
  * @returns The entries of `files`, the include bases with the descent below
  *   them, and the listed type roots.
  * @evidence contracts/common.md#principled-implementation Include, exclude, types and typeRoots are read from the config that owns each under the compiler's `extends` merge, resolved as the compiler resolves them; descent is refused only where the compiler's matcher provably never enters.
@@ -32,7 +35,7 @@ import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath"
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Restated type options and wildcard excludes are never guessed: the former returns undefined, and the latter refuse no descent.
  * @evidence contracts/common.md#meaningful-documentation The prose states which config owns each declaration, what the descent skips and when type roots are listed.
  * @evidence contracts/portability.md#os-neutral-implementation Both separators split wildcard segments and resolve literal config paths through resolveCompilerOptionPath. Package names compare case-insensitively.
- * @evidence contracts/performance.md#efficient-algorithms Read each config once and scan its include segments once. Map and set lookups are expected constant time apart from the path text.
+ * @evidence contracts/performance.md#efficient-algorithms The project supplies the effective declarations. A manual chain reads each config once. Each include segment is scanned once.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal resolved bases share a walk. Recursive descent wins in either order and every pattern can admit hidden or package directories.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The result holds the include bases, the literal excludes and the type roots, and transfers to the caller.
  */
@@ -40,6 +43,7 @@ export function compilerIncludeDirectories(
   configPaths: readonly string[],
   compilerArgs: readonly string[],
   read: (file: string) => unknown = readJsoncFile,
+  selection?: ITtscParsedProjectConfig["rootSelection"],
 ):
   | {
       files: string[];
@@ -53,30 +57,9 @@ export function compilerIncludeDirectories(
     compilerArgs.some((arg) => /^--?(?:types|typeRoots)(?:=|$)/i.test(arg))
   )
     return undefined;
-  const chain = [...configPaths].reverse().map((file) => {
-    let config: unknown;
-    try {
-      config = read(file);
-    } catch {
-      config = undefined;
-    }
-    const declared = (
-      typeof config === "object" && config !== null ? config : {}
-    ) as {
-      include?: unknown;
-      exclude?: unknown;
-      files?: unknown;
-      compilerOptions?: unknown;
-    };
-    const options = (
-      typeof declared.compilerOptions === "object" &&
-      declared.compilerOptions !== null
-        ? declared.compilerOptions
-        : {}
-    ) as { types?: unknown; typeRoots?: unknown };
-    return { directory: path.dirname(path.resolve(file)), declared, options };
-  });
-  const configDir = chain[0]!.directory;
+  const configDir = path.dirname(path.resolve(configPaths.at(-1)!));
+  const { include, exclude, files, options, typeRootsDirectory } =
+    selection ?? linearSelection(configPaths, read);
   const resolve = (spec: string, directory: string): string =>
     resolveCompilerOptionPath(directory, configDir, spec);
   const strings = (value: unknown): string[] =>
@@ -84,25 +67,16 @@ export function compilerIncludeDirectories(
       ? value.filter((entry): entry is string => typeof entry === "string")
       : [];
 
-  // The nearest config that has a member owns it, whatever its value, and
-  // only an array value takes effect.
-  const owner = (member: "include" | "exclude" | "files") => {
-    const found = chain.find(({ declared }) => member in declared);
-    return found !== undefined && Array.isArray(found.declared[member])
-      ? found
-      : undefined;
-  };
-  const includeOwner = owner("include");
   const specs =
-    includeOwner !== undefined
-      ? strings(includeOwner.declared.include)
-      : owner("files") !== undefined
+    include !== undefined
+      ? strings(include.entries)
+      : files !== undefined
         ? []
         : ["**/*"];
   // All callers walk the same bases. Merge their depth here, after accounting
   // for the literal segments of every pattern (samchon/ttsc#3058).
   const bases = new Map<string, boolean>();
-  const includeDir = (includeOwner ?? chain[0]!).directory;
+  const includeDir = include?.directory ?? configDir;
   let allowHidden = false;
   let allowPackages = false;
   for (const spec of specs) {
@@ -122,25 +96,20 @@ export function compilerIncludeDirectories(
       allowPackages ||= PACKAGE_FOLDERS.has(segment.toLowerCase());
     }
   }
-  const excludeOwner = owner("exclude");
   const excluded = new Set(
-    excludeOwner === undefined
+    exclude === undefined
       ? []
-      : strings(excludeOwner.declared.exclude)
+      : strings(exclude.entries)
           .map((spec) => spec.replace(/(?:[\\/]\*\*)+[\\/]?$/, ""))
           .filter((spec) => !/[*?]/.test(spec))
-          .map((spec) => resolve(spec, excludeOwner.directory)),
+          .map((spec) => resolve(spec, exclude.directory)),
   );
 
-  const typesOwner = chain.find(({ options }) => options.types !== undefined);
-  const rootsOwner = chain.find(
-    ({ options }) => options.typeRoots !== undefined,
-  );
   const typeRoots: string[] = [];
-  if (strings(typesOwner?.options.types).includes("*"))
-    if (Array.isArray(rootsOwner?.options.typeRoots))
-      for (const root of strings(rootsOwner.options.typeRoots))
-        typeRoots.push(resolve(root, rootsOwner.directory));
+  if (strings(options.types).includes("*"))
+    if (Array.isArray(options.typeRoots))
+      for (const root of strings(options.typeRoots))
+        typeRoots.push(resolve(root, typeRootsDirectory!));
     else
       for (let directory = configDir; ; ) {
         typeRoots.push(path.join(directory, "node_modules", "@types"));
@@ -149,14 +118,11 @@ export function compilerIncludeDirectories(
         directory = parent;
       }
 
-  const filesOwner = owner("files");
   return {
     files:
-      filesOwner === undefined
+      files === undefined
         ? []
-        : strings(filesOwner.declared.files).map((spec) =>
-            resolve(spec, filesOwner.directory),
-          ),
+        : strings(files.entries).map((spec) => resolve(spec, files.directory)),
     includes: Array.from(bases, ([base, recursive]) => ({ base, recursive })),
     descends: (directory, name) =>
       (allowHidden || !name.startsWith(".")) &&
@@ -164,6 +130,36 @@ export function compilerIncludeDirectories(
       !excluded.has(path.join(directory, name)),
     typeRoots,
   };
+}
+
+/** Read a linear chain where a local reset always drops the previous value. */
+function linearSelection(
+  files: readonly string[],
+  read: (file: string) => unknown,
+): NonNullable<ITtscParsedProjectConfig["rootSelection"]> {
+  const options: Record<string, unknown> = {};
+  const selection: NonNullable<ITtscParsedProjectConfig["rootSelection"]> = {
+    options,
+  };
+  for (const file of files) {
+    let config: unknown;
+    try {
+      config = read(file);
+    } catch {
+      continue;
+    }
+    if (typeof config !== "object" || config === null) continue;
+    const directory = path.dirname(path.resolve(file));
+    const declared = config as Record<string, unknown>;
+    applyRootDeclarations(selection, declared, directory);
+    const own = declared.compilerOptions as Record<string, unknown> | null;
+    if (own?.types !== undefined) options.types = own.types;
+    if (own?.typeRoots !== undefined) {
+      options.typeRoots = own.typeRoots;
+      selection.typeRootsDirectory = directory;
+    }
+  }
+  return selection;
 }
 
 /** The package directories no include wildcard enters. */

@@ -4,6 +4,7 @@ import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectPluginConfig";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { ITtscProjectLocatorOptions } from "../../../structures/internal/ITtscProjectLocatorOptions";
+import { applyRootDeclarations } from "./applyRootDeclarations";
 import { readJsoncFile } from "./readJsoncFile";
 import { resolveCompilerOptionPath } from "./resolveCompilerOptionPath";
 import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
@@ -40,8 +41,8 @@ import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
  * same bytes instead of the disk again (samchon/ttsc#2456).
  *
  * A shared config appears once in `configPaths`, at its last position in the
- * merge. A caller replaying declarations such as `include` therefore sees the
- * same precedence as an option inherited through the last branch.
+ * merge. The list records dependencies. Use `rootSelection` for declarations
+ * whose resets depend on the edges between those files (#3288).
  *
  * @param opts Config selection, invocation directory and optional project root.
  * @param overlayTemplateOptions Receives the options an overlay must restate.
@@ -113,6 +114,21 @@ export function readProjectConfig(
       resolveOverlayTemplateOptions(compilerOptions, path.dirname(tsconfig)),
     );
   }
+  const options: ITtscParsedProjectConfig["compilerOptions"] = {
+    ...compilerOptions.options,
+    outDir:
+      typeof compilerOptions.options.outDir === "string"
+        ? compilerOptions.options.outDir
+        : undefined,
+    plugins: compilerOptions.plugins,
+  };
+  // A standalone jsconfig applies its default before any extends merge.
+  if (
+    path.basename(tsconfig) === "jsconfig.json" &&
+    compilerOptions.bases.length === 0 &&
+    options.allowJs === null
+  )
+    options.allowJs = true;
   return {
     configInputs: [
       ...new Set([
@@ -134,16 +150,12 @@ export function readProjectConfig(
     configFiles: new Map(
       [...completed].map(([file, { parsed }]) => [file, parsed]),
     ),
-    compilerOptions: {
-      ...compilerOptions.options,
-      // A null reset merges as `null`, exactly as the compiler reads it; the
-      // parsed shape states an unset output directory as `undefined`.
-      outDir:
-        typeof compilerOptions.options.outDir === "string"
-          ? compilerOptions.options.outDir
-          : undefined,
-      plugins: compilerOptions.plugins,
+    rootSelection: {
+      ...compilerOptions.roots,
+      options,
+      typeRootsDirectory: compilerOptions.optionBaseDirs.typeRoots,
     },
+    compilerOptions: options,
     identity,
     path: tsconfig,
     pluginBaseDirs: compilerOptions.pluginBaseDirs,
@@ -249,6 +261,10 @@ type MergedCompilerOptions = {
 type ResolvedCompilerOptions = MergedCompilerOptions & {
   file: string;
   bases: ResolvedCompilerOptions[];
+  roots: Pick<
+    NonNullable<ITtscParsedProjectConfig["rootSelection"]>,
+    "include" | "exclude" | "files"
+  >;
 };
 
 /** A finished config of the chain: its merged options and its own text. */
@@ -349,6 +365,23 @@ function readResolvedCompilerOptions(
       optionBaseDirs,
       configDir,
     );
+    // TypeScript-Go's mergeCompilerOptions clears explicitly null fields.
+    // Its next consumer sees only this config's own explicit nulls (#3288).
+    if (bases.length !== 0)
+      for (const key in options)
+        if (options[key] === null && own?.[key] !== null) {
+          delete options[key];
+          delete optionBaseDirs[key];
+        }
+    if (
+      path.basename(canonical) === "jsconfig.json" &&
+      own?.allowJs === undefined
+    )
+      options.allowJs = true;
+
+    const roots: ResolvedCompilerOptions["roots"] = {};
+    for (const base of bases) Object.assign(roots, base.roots);
+    applyRootDeclarations(roots, parsed, ownBaseDir);
     const ownPlugins = own?.plugins;
     const pluginsDeclared = Array.isArray(ownPlugins);
     const plugins = pluginsDeclared
@@ -357,6 +390,7 @@ function readResolvedCompilerOptions(
     const resolved: ResolvedCompilerOptions = {
       file: canonical,
       bases,
+      roots,
       optionBaseDirs,
       options,
       pluginBaseDirs: pluginsDeclared

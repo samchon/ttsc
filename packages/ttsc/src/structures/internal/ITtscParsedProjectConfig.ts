@@ -50,6 +50,19 @@ export interface ITtscParsedProjectConfig {
    */
   configFiles?: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
 
+  /**
+   * Root declarations after each branch has applied its own resets (#3288).
+   * Paths use the declaring directory except for `${configDir}` templates.
+   * Manual records can supply just a linear chain instead.
+   */
+  rootSelection?: {
+    include?: { directory: string; entries: readonly unknown[] };
+    exclude?: { directory: string; entries: readonly unknown[] };
+    files?: { directory: string; entries: readonly unknown[] };
+    options: Readonly<Record<string, unknown>>;
+    typeRootsDirectory?: string;
+  };
+
   /** Compiler options after extends inheritance has been applied. */
   compilerOptions: {
     /** Absolute output directory when configured. */

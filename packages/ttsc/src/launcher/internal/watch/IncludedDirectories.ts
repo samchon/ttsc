@@ -66,6 +66,7 @@ export class IncludedDirectories {
         project.configPaths,
         [],
         (file) => project.configFiles?.get(file) ?? readJsoncFile(file),
+        project.rootSelection,
       );
       if (declared === undefined) continue;
       for (const file of declared.files) named.add(file);
