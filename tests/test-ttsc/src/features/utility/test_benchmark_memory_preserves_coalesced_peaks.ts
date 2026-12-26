@@ -91,8 +91,8 @@ export async function test_benchmark_memory_preserves_coalesced_peaks(): Promise
   for (const pipe of [false, true]) {
     const early = open();
     const failure = new Error("collector unavailable");
-    const source = pipe ? early.child.stdout : early.child;
-    source.emit("error", failure);
+    if (pipe) early.child.stdout.emit("error", failure);
+    else early.child.emit("error", failure);
     await assert.rejects(early.ready, (error) => error === failure);
   }
   const late = open();
