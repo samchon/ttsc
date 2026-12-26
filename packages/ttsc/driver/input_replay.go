@@ -1,8 +1,6 @@
 package driver
 
 import (
-  "crypto/sha256"
-  "encoding/hex"
   "os"
   "path/filepath"
   "strings"
@@ -250,7 +248,7 @@ func (inputs *pluginHostInputs) isCurrent() bool {
   }
   for file := range inputs.files {
     hash, physical := inputs.hashes[file], inputs.realpaths[file]
-    if !hash.known || !physical.known || !hostInputMatches(file, hash.hash, physical.hash) {
+    if !hash.known || !physical.known || !configevaluations.HostInputMatches(file, hash.hash, physical.hash) {
       return false
     }
   }
@@ -260,31 +258,5 @@ func (inputs *pluginHostInputs) isCurrent() bool {
 func hostInputIsCurrent(input string, hashes, realpaths map[string]*string) bool {
   hash, proven := hashes[input]
   realpath, resolved := realpaths[input]
-  return proven && resolved && hostInputMatches(input, hash, realpath)
-}
-
-func hostInputMatches(input string, hash, realpath *string) bool {
-  if (hash == nil) != (realpath == nil) {
-    return false
-  }
-  if hash == nil {
-    _, err := os.Stat(input)
-    return os.IsNotExist(err)
-  }
-  if *hash == observedDirectoryDigest {
-    if stat, err := os.Stat(input); err != nil || !stat.IsDir() {
-      return false
-    }
-  } else {
-    content, err := os.ReadFile(input)
-    if err != nil {
-      return false
-    }
-    digest := sha256.Sum256(content)
-    if *hash != hex.EncodeToString(digest[:]) {
-      return false
-    }
-  }
-  resolved := configevaluations.PhysicalPath(input)
-  return resolved != nil && *resolved == filepath.Clean(*realpath)
+  return proven && resolved && configevaluations.HostInputMatches(input, hash, realpath)
 }

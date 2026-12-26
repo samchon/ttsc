@@ -5,8 +5,11 @@ package configevaluations
 
 import (
   "crypto/sha256"
+  "encoding/base64"
+  "encoding/hex"
   "errors"
   "fmt"
+  "io"
   "io/fs"
   "os"
   "path/filepath"
@@ -15,6 +18,7 @@ import (
   "strings"
   "sync"
   "syscall"
+  "unicode/utf8"
 )
 
 // DirectoryDigest is the host protocol's SHA-256 of "ttsc:host-input:directory\x00".
@@ -207,19 +211,37 @@ func (e Evaluation) Current() bool {
   for _, input := range e.Inputs {
     hash, hashed := e.Hashes[input]
     realpath, resolved := e.Realpaths[input]
-    if !hashed || !resolved || (hash == nil) != (realpath == nil) || !inputIsCurrent(input, hash, realpath) {
+    // The config recorder inspects the entry itself. A dangling link is
+    // present even when its target is missing.
+    if !hashed || !resolved || !inputIsCurrent(input, hash, realpath, os.Lstat) {
       return false
     }
   }
   return true
 }
 
-// inputIsCurrent compares one path with its observation: absent, or a file or
-// directory of that digest at that physical path.
-func inputIsCurrent(input string, hash, realpath *string) bool {
-  if hash == nil || realpath == nil {
-    // A link without a target is not absent: Lstat still finds it.
-    _, err := os.Lstat(input)
+// HostInputMatches checks one reported digest and physical path. Pass two
+// nil values only for an observed missing target. Driver discovery follows
+// links even for a missing candidate (#3395).
+//
+// @evidence contracts/common.md#principled-implementation Stat repeats discovery's target lookup. A present answer requires the recorded kind, content and physical identity.
+// @evidence contracts/common.md#clear-and-simple-design Driver and config replay share one comparison and differ only in how they observed absence.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A partial pair, an unreadable path or a nonregular file cannot certify reuse.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes a missing target from an unavailable observation.
+// @evidence contracts/portability.md#os-neutral-implementation Native missing errors include ENOTDIR. Unix opens without waiting for a pipe writer. Every platform checks the open handle before reading.
+// @evidence contracts/performance.md#efficient-algorithms Missing targets cost one stat. Existing inputs need physical resolution and regular files add a single pass over their bytes.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Every call observes the current filesystem.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The call closes its file and releases its bounded read buffer and path strings.
+func HostInputMatches(input string, hash, realpath *string) bool {
+  return inputIsCurrent(input, hash, realpath, os.Stat)
+}
+
+func inputIsCurrent(input string, hash, realpath *string, probeMissing func(string) (os.FileInfo, error)) bool {
+  if (hash == nil) != (realpath == nil) {
+    return false
+  }
+  if hash == nil {
+    _, err := probeMissing(input)
     return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
   }
   stat, err := os.Stat(input)
@@ -233,11 +255,51 @@ func inputIsCurrent(input string, hash, realpath *string) bool {
     if !stat.Mode().IsRegular() {
       return false
     }
-    body, err := os.ReadFile(input)
-    if err != nil || fmt.Sprintf("%x", sha256.Sum256(body)) != *hash {
+    if !regularFileMatches(input, stat, *hash) {
       return false
     }
   }
   physical := PhysicalPath(input)
-  return physical != nil && *physical == filepath.Clean(*realpath)
+  if physical == nil {
+    return false
+  }
+  recorded := filepath.Clean(*realpath)
+  return *physical == recorded || PhysicalPathWitness(*physical) == recorded
+}
+
+func regularFileMatches(input string, before os.FileInfo, hash string) bool {
+  file, err := os.OpenFile(input, os.O_RDONLY|inputOpenFlags, 0)
+  if err != nil {
+    return false
+  }
+  defer file.Close()
+  opened, err := file.Stat()
+  if err != nil || !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
+    return false
+  }
+  // Use ReadFile's minimum for virtual files and cap at io.Copy's ordinary
+  // buffer size. Hide WriteTo so small manifests use the supplied buffer.
+  size := min(max(opened.Size(), 512), 32*1024)
+  digest := sha256.New()
+  _, err = io.CopyBuffer(digest, struct{ io.Reader }{file}, make([]byte, size))
+  return err == nil && hex.EncodeToString(digest.Sum(nil)) == hash
+}
+
+// PhysicalPathWitness returns the JSON spelling of an absolute native
+// physical path. Only POSIX paths outside UTF-8 need the recorder's byte
+// encoding. Keep the native name for filesystem calls (#3395).
+//
+// @evidence contracts/common.md#principled-implementation The recorder uses unpadded base64url for the full native byte string when UTF-8 would lose information.
+// @evidence contracts/common.md#clear-and-simple-design Reporting and replay share the conversion at the host protocol boundary.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts NUL cannot occur in a native path, so ordinary names cannot alias the reserved prefix.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes native paths from their JSON witnesses.
+// @evidence contracts/portability.md#os-neutral-implementation Windows keeps native text. POSIX filenames can contain bytes outside UTF-8.
+// @evidence contracts/performance.md#efficient-algorithms UTF-8 validation and any needed encoding take linear time in the path length.
+// @evidence contracts/performance.md#reuse-equivalent-work A valid string or an already encoded witness passes through unchanged.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only the witness escapes and no file is opened.
+func PhysicalPathWitness(physical string) string {
+  if runtime.GOOS == "windows" || utf8.ValidString(physical) {
+    return physical
+  }
+  return "/\x00ttsc-raw/" + base64.RawURLEncoding.EncodeToString([]byte(physical))
 }

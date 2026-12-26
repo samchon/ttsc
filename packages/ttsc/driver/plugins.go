@@ -13,6 +13,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // LinkedPluginsEnv is the environment variable ttsc sets to pass the JSON
@@ -374,14 +375,14 @@ func (ctx PluginContext) ReportHostInputHash(file string, hash *string) {
 // a missing candidate. Conflicting observations remain host inputs but are
 // omitted from PluginHostInputRealpaths so adapters cannot attach an earlier
 // result to a retargeted symlink or junction.
-// This method validates supplied path syntax; it does not call Realpath or
-// independently verify physical resolution, absence or alias equivalence.
+// POSIX targets outside UTF-8 use the recorder's byte witness in JSON.
+// The caller supplies the resolution. This method checks absolute syntax only.
 //
 // @evidence contracts/common.md#principled-implementation Consumption-time identity becomes unknown when invalid rather than defaulting to lexical identity.
 // @evidence contracts/common.md#clear-and-simple-design Normalize and validate before delivering one ledger observation.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a later realpath read nor the lexical filename substitutes for missing proof.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains absolute identity and retarget safety following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation File spellings resolve against Cwd with native Join/Clean; supplied nonnil identity must have native absolute-path syntax and is cleaned without resolving links or guessing case policy. Nil is the caller's absence report, not a new stat result, and accepted absolute spelling alone does not authenticate physical identity.
+// @evidence contracts/portability.md#os-neutral-implementation Native Join and Clean resolve file names against Cwd. An absolute target retains its native spelling or the lossless POSIX byte witness. Nil is the caller's absence report.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Normalized file/identity strings transfer to the caller-owned hook ledger, whose callback copies pointer values and folds repeated-path conflicts into unknown state. Distinct paths retain keys and identity metadata without a cap imposed here. No native handle is acquired; scope lifetime and any separately retained context callbacks remain outside this reporter's disposal control.
 // @evidence contracts/performance.md#efficient-algorithms Trimming, native absolute/path checks and Join/Clean process file/cwd/identity text; ledger delivery adds locking, key hashing and string comparison/value copying. There is no filesystem traversal or native identity query, but path-length work is not a fixed number of byte operations.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Reporting supplied identity metadata is not sharing an artifact computation; the ledger merges evidence and reuse consumers own validation/admission. This reporter caches no native query or output from a previous filesystem generation.
@@ -402,7 +403,7 @@ func (ctx PluginContext) ReportHostInputRealpath(file string, realpath *string) 
       }
       return
     }
-    resolved := filepath.Clean(*realpath)
+    resolved := configevaluations.PhysicalPathWitness(filepath.Clean(*realpath))
     realpath = &resolved
   }
   ctx.reportHostInputRealpath(file, realpath)
