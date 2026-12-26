@@ -7,6 +7,9 @@ permissions:
 jobs:
   units:
     runs-on: ubuntu-latest
+    env:
+      # Historical fragments need the callers and fixtures they were tested with.
+      BATCH_BASE: 8cf0d7628a5166862a833baed3e78760d6631ba2
     steps:
       - uses: actions/checkout@v7
         with:
@@ -117,12 +120,15 @@ jobs:
       - name: Prepare Metro unit dependencies
         id: deps
         if: always()
+        shell: pwsh
         run: |
-          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
-          pnpm --filter ttsc exec node build/pack.cjs
-          pnpm --filter @ttsc/unplugin exec tsc
-          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
-          pnpm --filter @ttsc/metro exec tsc
+          $PSNativeCommandUseErrorActionPreference = $true
+          $log = Join-Path $env:RUNNER_TEMP 'deps.log'
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck 2>&1 | Tee-Object -FilePath $log -Append
+          pnpm --filter ttsc exec node build/pack.cjs 2>&1 | Tee-Object -FilePath $log -Append
+          pnpm --filter @ttsc/unplugin exec tsc 2>&1 | Tee-Object -FilePath $log -Append
+          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs 2>&1 | Tee-Object -FilePath $log -Append
+          pnpm --filter @ttsc/metro exec tsc 2>&1 | Tee-Object -FilePath $log -Append
       - name: Reproduce batch failure on the second required native read
         id: batch_read_before
         if: always()
@@ -515,7 +521,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/src/launcher/internal/watch/SharedWatchTopologyThread.ts
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- "$file" tests/test-ttsc/src/features/watch/test_watch_topology_worker_is_shared_by_many_topologies.ts' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- tests/test-ttsc/src/features/watch/test_watch_topology_worker_is_shared_by_many_topologies.ts
           git restore --source=73a38f32c8782e7aa3aa648063ad099440891afe --worktree -- "$file"
           log="$RUNNER_TEMP/transfer_before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_worker_is_shared_by_many_topologies >"$log" 2>&1; then
@@ -572,7 +579,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch.ts
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- "$file" tests/test-ttsc/src/features/watch/test_workspace_project_watch_answers_for_every_part_it_joins.ts' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- tests/test-ttsc/src/features/watch/test_workspace_project_watch_answers_for_every_part_it_joins.ts
           git restore --source=685fe14bc95e65c81e4678dfeeee321a7b029281 --worktree -- "$file"
           log="$RUNNER_TEMP/evicted_before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=workspace_project_watch_answers_for_every_part_it_joins >"$log" 2>&1; then
@@ -660,7 +668,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/src/launcher/internal/watch/runWatch.ts
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- "$file" tests/test-ttsc/src/features/watch/test_watch_loop_answers_for_every_part_it_joins.ts' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- tests/test-ttsc/src/features/watch/test_watch_loop_answers_for_every_part_it_joins.ts
           git restore --source=6c9c2cf459fb3d9829a69b9ab3bb38dd601a2511 --worktree -- "$file"
           log="$RUNNER_TEMP/debug_before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=watch_loop_answers_for_every_part_it_joins >"$log" 2>&1; then
@@ -2029,7 +2038,8 @@ jobs:
         shell: bash
         run: |
           files=(packages/ttsc/src/compiler/internal/project/{ProjectRootFiles,resolveOwningProjectConfig}.ts)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}" tests/test-ttsc/src/features/project/test_owning_project_lookup_asks_the_compiler_only_what_moved.ts' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- tests/test-ttsc/src/features/project/test_owning_project_lookup_asks_the_compiler_only_what_moved.ts
           git restore --source=d7b27e4cc17e5b1c43b5eaa173e4ef477177918a --worktree -- "${files[@]}"
           for unit in project_root_lists owning_project_lookup; do
             log="$RUNNER_TEMP/$unit.log"
@@ -2314,7 +2324,8 @@ jobs:
         run: |
           # The historical membership check calls the host's misses method.
           files=(packages/lint/linthost/program_membership.go packages/lint/linthost/host.go)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler
           git restore --source=127317d87d5e0eca0197417d6bd1b137b0f8ee54 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/lint_membership_before.log"
           if go test -count=1 -v -run '^Test(MembershipSharesPackageProbes|UnrelatedProgramLookupsShareComparisons|ProgramLookupsKeepLinkMetadata|JSONDocumentChecksOnlyTheSuffix)$' ./packages/lint/linthost >"$log" 2>&1; then
@@ -2358,7 +2369,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentcompilation.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=49b86314ca2b7680a06e57224e2fc96e5d7f5ea7 --worktree -- "$file"
           log="$RUNNER_TEMP/parse_mode_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationKeepsTextAcrossParseModes$' . >"$log" 2>&1; then
@@ -2374,7 +2386,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/neutral.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=cc9bd3141ff94a044711942097397acd9e1ac229 --worktree -- "$file"
           log="$RUNNER_TEMP/parse_read_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^Test(ResidentCompilationReadsAParseMissOnce|ParsedFileCacheSharesConcurrentParses|ParsedFileCacheDropsFilesNobodyKeeps)$' . >"$log" 2>&1; then
@@ -2393,7 +2406,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentcompilation.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=9ab84ed083ddc3482a8699a479c8f17bf37bc2d4 --worktree -- "$file"
           log="$RUNNER_TEMP/equal_readings_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationSharesEqualReadings$' . >"$log" 2>&1; then
@@ -2411,7 +2425,8 @@ jobs:
         run: |
           file=packages/ttsc/bridge/compiler/residentcompilation.go
           observations=(packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "$file" "${observations[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=cc9bd3141ff94a044711942097397acd9e1ac229 --worktree -- "$file" "${observations[@]}"
           log="$RUNNER_TEMP/replacement_signatures_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(SkipsSpentComparisons|ReadsAParseMissOnce|RevalidatesBuildInformation)$' . >"$log" 2>&1; then
@@ -2433,7 +2448,8 @@ jobs:
         run: |
           file=packages/ttsc/bridge/compiler/residentcompilation.go
           observations=(packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "$file" "${observations[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=73fa111e2cdc311922e82424bb5333e99659eff5 --worktree -- "$file" "${observations[@]}"
           log="$RUNNER_TEMP/copies_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationBoundsBatchCopies$' . >"$log" 2>&1; then
@@ -2450,7 +2466,8 @@ jobs:
         run: |
           file=packages/ttsc/bridge/compiler/residentcompilation.go
           observations=(packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "$file" "${observations[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=d49f9d43bcab572ea9288c457aa6f8cc9a382f55 --worktree -- "$file" "${observations[@]}"
           log="$RUNNER_TEMP/redirect_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationDistinguishesRedirectedPackages$' . >"$log" 2>&1; then
@@ -2467,7 +2484,8 @@ jobs:
         run: |
           file=packages/ttsc/bridge/compiler/residentcompilation.go
           observations=(packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "$file" "${observations[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=1ae44ada483144c28df4b163f7b936539f7dbc91 --worktree -- "$file" "${observations[@]}"
           log="$RUNNER_TEMP/information_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationRevalidatesBuildInformation$' . >"$log" 2>&1; then
@@ -2483,7 +2501,8 @@ jobs:
         run: |
           file=packages/ttsc/bridge/compiler/residentcompilation.go
           observations=(packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "$file" "${observations[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=39990607920af92ad22fe1d089305033fa1356a4 --worktree -- "$file" "${observations[@]}"
           log="$RUNNER_TEMP/spelling_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(FollowsPathSpelling|CostsWhatTheEditMoved)$' . >"$log" 2>&1; then
@@ -2499,7 +2518,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/missedlookups.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=e68980b8cac4234a3b6216fb4c6a2726f035f6ad --worktree -- "$file"
           log="$RUNNER_TEMP/missed_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationKeepsEachMissedSpelling$' . >"$log" 2>&1; then
@@ -2516,7 +2536,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentchanges.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=938e6ae3eb5e82574f5914b1201bb949160497ae --worktree -- "$file"
           log="$RUNNER_TEMP/rediscovery_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationVisitsOnlyReplacedSources$' . >"$log" 2>&1; then
@@ -2531,7 +2552,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentscripts.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=7d88ad7c1e2929d398e7077cbe2deb45eba3b753 --worktree -- "$file"
           log="$RUNNER_TEMP/scripts_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationIndexesReachedScripts$' . >"$log" 2>&1; then
@@ -2546,7 +2568,8 @@ jobs:
         shell: bash
         run: |
           files=(packages/ttsc/bridge/compiler/resident{compilation,diagnostics}.go packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=cb205f3116e34fd818ec2937a394cc1293ad35b3 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/backups_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationLimitsInternalBackups$' . >"$log" 2>&1; then
@@ -2564,7 +2587,8 @@ jobs:
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
           caller=packages/ttsc/bridge/compiler/residentcompilation.go
           observations=(packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "$file" "$caller" "${observations[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=42f6880bbf5ac957509f3fdf1ca15200f56e767e --worktree -- "$caller" "${observations[@]}"
           git restore --source=cb205f3116e34fd818ec2937a394cc1293ad35b3 --worktree -- "$file"
           log="$RUNNER_TEMP/initial_before.log"
@@ -2580,7 +2604,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=3de1737738b0aae1da06b8374b505ca7c8fdb091 --worktree -- "$file"
           log="$RUNNER_TEMP/pending_outputs_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationReusesPendingOutputs$' . >"$log" 2>&1; then
@@ -2595,7 +2620,8 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=3de1737738b0aae1da06b8374b505ca7c8fdb091 --worktree -- "$file"
           log="$RUNNER_TEMP/checked_paths_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(KeepsInitialOutputs|DefersFullPathLists)$' . >"$log" 2>&1; then
@@ -2613,7 +2639,8 @@ jobs:
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
           caller=packages/ttsc/bridge/compiler/residentcompilation.go
           observations=(packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "$file" "$caller" "${observations[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=42f6880bbf5ac957509f3fdf1ca15200f56e767e --worktree -- "$caller" "${observations[@]}"
           git restore --source=cb205f3116e34fd818ec2937a394cc1293ad35b3 --worktree -- "$file"
           log="$RUNNER_TEMP/locations_before.log"
@@ -2635,7 +2662,8 @@ jobs:
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
           caller=packages/ttsc/bridge/compiler/residentcompilation.go
           observations=(packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "$file" "$caller" "${observations[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=42f6880bbf5ac957509f3fdf1ca15200f56e767e --worktree -- "$caller" "${observations[@]}"
           git restore --source=1ae44ada483144c28df4b163f7b936539f7dbc91 --worktree -- "$file"
           log="$RUNNER_TEMP/json_versions_before.log"
@@ -2653,7 +2681,8 @@ jobs:
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
           caller=packages/ttsc/bridge/compiler/residentcompilation.go
           observations=(packages/ttsc/bridge/compiler/resident_compilation_{observations,shares_equal_readings}_test.go)
-          trap 'git restore --source=HEAD --worktree -- "$file" "$caller" "${observations[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=42f6880bbf5ac957509f3fdf1ca15200f56e767e --worktree -- "$caller" "${observations[@]}"
           git restore --source=f036caeffc40eb82ac206c80a55c687fc38c9355 --worktree -- "$file"
           log="$RUNNER_TEMP/signatures_before.log"
@@ -2663,7 +2692,7 @@ jobs:
           fi
           cat "$log"
           grep -F 'concurrent declaration emits =' "$log"
-          git restore --source=HEAD --worktree -- "$caller" "${observations[@]}"
+          git restore --source="$BATCH_BASE" --worktree -- "$caller" "${observations[@]}"
           git restore --source=3b37cd08a99e387e41495d3b01f7b7e0e01848d0 --worktree -- "$file"
           if GOMAXPROCS=2 GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationJoinsFailedSignatures$' . >>"$log" 2>&1; then
             cat "$log"
@@ -2848,7 +2877,8 @@ jobs:
         shell: bash
         run: |
           files=(packages/ttsc/driver/{session,session_content,session_membership}.go)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/driver' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver
           git restore --source=9d929de91ac5485ddb1c2a65d1c06cf211800472 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/driver_members_before.log"
           if go test -count=1 -v -run '^TestSessionMembershipSharesProbes$' ./packages/ttsc/driver >"$log" 2>&1; then
@@ -2868,7 +2898,8 @@ jobs:
         shell: bash
         run: |
           files=(packages/ttsc/driver/{session,session_content}.go)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/driver' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver
           git restore --source=cec851325e800d72b0a2a2fa40df7405a9170580 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/admission_before.log"
           if go test -count=1 -v -run '^TestSessionResolvesEachAdmissionOnce$' ./packages/ttsc/driver >"$log" 2>&1; then
@@ -2888,7 +2919,8 @@ jobs:
         shell: bash
         run: |
           files=(packages/ttsc/driver/{session,session_content,overlay}.go)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/driver' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver
           git restore --source=0800a63c5cabb65682add736138030695c1663c9 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/overlay_keys_before.log"
           if go test -count=1 -v -run '^TestSessionKeepsOneRecordPerOverlayKey$' ./packages/ttsc/driver >"$log" 2>&1; then
@@ -2904,7 +2936,8 @@ jobs:
         run: |
           files=(packages/ttsc/driver/session.go packages/ttsc/driver/session_content.go packages/lint/linthost/host.go packages/lint/linthost/program_membership.go)
           membership=packages/ttsc/driver/session_membership.go
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}" "$membership"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler
           git restore --source=9d929de91ac5485ddb1c2a65d1c06cf211800472 --worktree -- "$membership"
           git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/batch_copies_before.log"
@@ -2923,7 +2956,8 @@ jobs:
         shell: bash
         run: |
           files=(packages/lint/linthost/host.go packages/lint/linthost/lsp_editor.go packages/lint/linthost/serve.go packages/ttsc/driver/session.go packages/ttsc/driver/session_content.go packages/ttsc/driver/program.go packages/ttsc/driver/source_transform.go)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler
           git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/lint_batch_reads_before.log"
           if go test -count=1 -v -run '^Test(ChangedSourcesShareBatchReads|ChangedSourcesRespectReferencedConfigs|EditorReleasesRetiredSpellings|BorrowOverlayProgramPreservesBufferOwners|ChangedSourcesReselectDeletedRoots|SessionPlansLargeBatches|SessionComparesCertifiedEditsOnce|ProjectedSourcesFollowSessionGeneration|SourceProjectionReleasesSpentCallbacks)$' ./packages/lint/linthost ./packages/ttsc/driver >"$log" 2>&1; then
@@ -2958,7 +2992,8 @@ jobs:
         shell: bash
         run: |
           file=packages/lint/linthost/host.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler
           git restore --source=939f40bf7a1a8b1071431006515cdf5ddc03a150 --worktree -- "$file"
           log="$RUNNER_TEMP/lint_equal_before.log"
           if go test -count=1 -v -run '^TestChangedSourcesShareEqualText$' ./packages/lint/linthost >"$log" 2>&1; then
@@ -2978,7 +3013,8 @@ jobs:
         shell: bash
         run: |
           file=packages/lint/rule/project_input_trace.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/lint/rule packages/ttsc/driver/configevaluations' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/lint/rule packages/ttsc/driver/configevaluations
           git restore --source=fd2ddfd94a6f306155462972d77ba1b5845fc31c --worktree -- "$file"
           log="$RUNNER_TEMP/trace_links_before.log"
           if go test -count=1 -v -run '^TestProjectInputTrace(FollowsFileLinks|PreservesUnavailableProofs)$' ./packages/lint/rule >"$log" 2>&1; then
@@ -2996,7 +3032,8 @@ jobs:
         shell: bash
         run: |
           file=packages/lint/rule/project_input_trace.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/lint/rule packages/ttsc/driver/configevaluations' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/lint/rule packages/ttsc/driver/configevaluations
           git restore --source=6eb56f6fd59a51b120873d960405aae04bec174b --worktree -- "$file"
           log="$RUNNER_TEMP/trace_absent_before.log"
           if go test -count=1 -v -run '^TestProjectInputTrace(KeepsMissingLocations|OwnsEachQuestionOnce)$' ./packages/lint/rule >"$log" 2>&1; then
@@ -3018,7 +3055,8 @@ jobs:
         shell: bash
         run: |
           file=packages/lint/linthost/project_reuse.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/lint/linthost packages/lint/rule packages/ttsc/driver packages/ttsc/bridge/compiler
           git restore --source=8bb4f23c4a860a1dc8a97ed97d02909343937686 --worktree -- "$file"
           log="$RUNNER_TEMP/trace_conflict_before.log"
           if go test -count=1 -v -run '^TestProjectResultRejectsConflictingReads$' ./packages/lint/linthost >"$log" 2>&1; then
@@ -3055,7 +3093,8 @@ jobs:
         shell: bash
         run: |
           files=(packages/ttsc/driver/compilation_snapshot.go packages/ttsc/driver/source_transform.go packages/ttsc/driver/input_observation.go)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/driver' EXIT
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver
           git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/snapshot_metadata_before.log"
           if go test -count=1 -v -run '^Test(CompilationSnapshot(ComparesMetadata|ReadsNewAliasesFromTheTarget|MovesOnlyBetweenAgreeingStages)|InputObservationIndexesChangedAliases)$' ./packages/ttsc/driver >"$log" 2>&1; then
@@ -3076,67 +3115,152 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run '^Test(CompilationSnapshot(ComparesMetadata|ReadsNewAliasesFromTheTarget|MovesOnlyBetweenAgreeingStages|AsksTheDiskWithoutWaiting)|SourceProgramIsReusedOnlyForEqualInputs|InputObservation(IndexesChangedAliases|FollowsLinksAndRenewals))$' ./packages/ttsc/driver 2>&1 | tee "$RUNNER_TEMP/snapshot_metadata_after.log"
-      - name: Report individual campaign results
+      - name: Reproduce the audited failures together and run the same units on HEAD
+        id: audit
         if: always()
-        env:
-          STEP_RESULTS: ${{ toJSON(steps) }}
-        shell: bash
+        shell: pwsh
         run: |
-          report() {
-            echo "$1 = $2"
-            if [[ "$2" != failure ]]; then return; fi
-            shift 2
-            for file in "$@"; do
-              if [[ -f "$RUNNER_TEMP/$file" ]]; then
-                grep -E 'FAIL|Error|error|expected|actual|\.go:[0-9]+|^  [+-]' "$RUNNER_TEMP/$file" | head -n 15 | cut -c1-220 || true
-              fi
-            done
+          # One invocation per package and revision. An unrecovered worker
+          # panic terminates its process, so exercise it separately.
+          $cases = @'
+          unit|name|reason
+          compiler|TestResidentCompilationTracksExchangedTargets|exchange lost
+          compiler|TestResidentCompilationDeclinesCorruptSnapshots|corrupt snapshot panicked
+          compiler|TestResidentCompilationDefersEscalatedPaths|escalation retained
+          compiler|TestResidentCompilationFollowsMissedDirectoryAliases|lost restored file behind
+          compiler|TestResidentCompilationTracesOnlyUnloadedTargets|loaded imports raised trace allocations
+          lint/linthost|TestLintTracksExchangedTargets|lint missed exchanged targets
+          lint/linthost|TestCheckServeDropsAbandonedPrograms|retired program survived invalid configuration
+          lint/linthost|TestBorrowedPathsRetireDepartedImports|retained the departed import directory
+          lint/linthost|TestPhysicalPathsWithdrawEquivalentSpellings|kept a possible case alias
+          lint/linthost|TestProjectResultsFollowSourceNamedDirectories|ignored a source-named directory
+          lint/linthost|TestResidentObservationsRetireUnclaimedImports|retired import still observed
+          lint/linthost|TestImportTargetsShareOverlappingQuestions|cold directory readings
+          lint/linthost|TestResidentObservationsFollowTheActiveSibling|retired: sibling proof present = true, want false
+          lint/rule|TestProjectInputTraceFollowsIntermediateLinks|missed an intermediate link
+          panic|TestLintWorkersJoinBeforeRecovery|panic: lint worker interrupted
+          ttsc/driver|TestPreambleReplay|kept a changed environment
+          ttsc/driver|TestInputReplayAsksTheEditedFilesFirst|edited source reads
+          ttsc/driver|TestSessionSharesEqualBuffers|overlay retained a second copy
+          ttsc/utility|TestCheckServeNamesItsFilesOnce|rebuilt the file list
+          ttsc/utility|TestServeDistinguishesEmptyUpdates|empty update reply
+          ttsc/utility|TestTransformServeDistinguishesPrintModes|a mode change omitted the replacement output
+          ttsc/cmd/ttsc-cache|TestOverlayActionBinding|copied action accepted
+          ttsc/cmd/ttsc-cache|TestPrepareGuardedBudget|charged a waiting peer;marker missing from retained bytes
+          test-ttsc|watch_topology_rechecks_folded_directories|folded directory retained its case policy
+          test-ttsc|watch_topology_follows_replaced_owners|missing member after directory loss
+          test-ttsc|watch_topology_rebinds_changed_file_links|file watch stayed with the old owner
+          test-ttsc|watch_topology_observes_delegated_workspace_metadata|equivalent publication postponed the reading
+          test-ttsc|watch_link_index_invalidates_sparse_descendants|sparse replacement kept an old listing
+          test-ttsc|watch_link_index_bounds_event_history|retained ordinary event names
+          test-ttsc|watch_plugin_loss_reloads_execution|plugin loss did not reach the launcher
+          test-ttsc|watch_loop_answers_for_every_part_it_joins|lost plugin coverage
+          test-ttsc|workspace_project_watch_answers_for_every_part_it_joins|evicted project
+          test-ttsc|watch_topology_worker_is_shared_by_many_topologies|shared failure stopped before the last owner
+          test-ttsc|resident_transform_serve_host_retires_incomplete_pipes|incomplete pipe left a pending generation
+          test-ttsc|transform_envelope_requires_complete_dependency_lists|malformed dependencies narrowed watch inputs
+          test-ttsc|owning_project_lookup_asks_the_compiler_only_what_moved|a refreshed list followed stale references
+          test-ttsc|plugin_observations_expire_on_go_commands|accepted a pre-command observation
+          test-ttsc|plugin_environment_rejects_partial_sdk_reads|qualified a partial SDK reading
+          test-ttsc|plugin_build_shares_only_requested_readings|copied unrelated load readings
+          test-ttsc|plugin_build_proves_nested_overlays_once|nested overlays copied twice
+          test-ttsc|plugin_cache_rejects_redirected_payloads|published through an answers alias
+          test-ttsc|ttsx_releases_admission_when_launch_is_abandoned|abandoned runtime admission
+          test-ttsc|dependency_prebuild_keeps_complete_observations|interrupted run replaced the last complete list
+          test-ttsc|source_package_artifacts_fall_back_to_ordinary_go_unless_everything_is_proven|six requests for one download
+          test-ttsc|benchmark_launch_verifies_the_measured_output|accepted stale JavaScript
+          test-unplugin|input_observer_reanchors|recheck after switching to native observation
+          test-unplugin|input_observer_releases_overlapping|withdrawn membership still admitted a directory
+          test-unplugin|input_observer_limits_link|one realpath per live link up to the poll limit
+          test-unplugin|shared_compile_store_charges_only_unpinned_content|the exact history budget lost a shared payload
+          '@ | ConvertFrom-Csv -Delimiter '|' | Group-Object unit
+          $nearby = @{
+            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ImportTargets|ResidentObservations|ResidentBoundaryRules|WorkspaceSiblingResultStandsForWhatItRead).*'
+            'lint/rule' = 'TestProjectInputTrace.*'
+            'ttsc/driver' = 'TestHostInputReplayAcceptsOnlyTheRecordedState'
+            'ttsc/utility' = 'Test(Build|Transform)ServeFollowsWhatItsPreambleRead'
+            'ttsc/cmd/ttsc-cache' = 'Test(RetainedPackBytes|PreparePolicies)'
+            'test-unplugin' = 'input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile'
+            'test-ttsc' = @(
+              'watch_paths_select_outermost_directories_by_prefix,watch_topology_follows_links_and_replaced_directories'
+              'watch_topology_hears_a_package_it_watches_leave,watch_topology_hears_edits_before_the_streams_deliver_them'
+              'compiler_tracked_files_index_bounds_leaf_queries,resident_check_watch_change_forwards_program_invalidation'
+              'resident_transform_serve_host,transform_envelope,resident_transform_lineage,benchmark_memory'
+              'buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources,plugin_cache_admission_checks_physical_source_coverage'
+              'plugin_load_prepares_shared_work_once,dependency_prebuild,managed_dependency_cache,ttsx_starts_only_a_proven'
+              'prepared_runs_follow,runtimeemitbundle_stops,single_root_kept_config_use'
+            ) -join ','
           }
-          # A separate expression per result exceeded the expression limit.
-          jq -r 'to_entries[] | [.key, .value.outcome] | @tsv' <<< "$STEP_RESULTS" > "$RUNNER_TEMP/outcomes.tsv"
-          while IFS=$'\t' read -r id outcome; do
-            case "$id" in
-              overlay_before) report "$id" "$outcome" overlay-before.log ;;
-              put_before) report "$id" "$outcome" put-before.log ;;
-              pins_before) report "$id" "$outcome" pins-before.log ;;
-              recovery_before) report "$id" "$outcome" repair-before.log ;;
-              format_before) report "$id" "$outcome" format-before.log ;;
-              pack_before) report "$id" "$outcome" metro-before.log ;;
-              clear_before) report "$id" "$outcome" clear-before.log ;;
-              library_before) report "$id" "$outcome" library-before.log ;;
-              ranges_before) report "$id" "$outcome" ranges-before.log ;;
-              owner_before) report "$id" "$outcome" owner-before.log ;;
-              budget_before) report "$id" "$outcome" budget-before.log ;;
-              variables_before) report "$id" "$outcome" go_mod_reader_reuses_a_recorded_parse.log native_source_selection_reuses_recorded_answers.log ;;
-              discovery_before) report "$id" "$outcome" go_environment_readings_ask_only_for_what_moved.log ;;
-              snapshots_before) report "$id" "$outcome" snapshots_pluginsourcestate_holds_only_while.log snapshots_build_environment_preparation_settles_every_request.log ;;
-              hint_before) report "$id" "$outcome" go_environment_keeps_independent_evidence.log ;;
-              displaced_before) report "$id" "$outcome" plugin_load_answers_reject_displaced_records.log ;;
-              rows_before) report "$id" "$outcome" witnessed_load_answers_shares_observations.log ;;
-              publish_before) report "$id" "$outcome" go_workspace_environment_validates_once.log ;;
-              launcher_before) report "$id" "$outcome" go_mod_reader_qualifies_each_executable_once.log ;;
-              replacement_before) report "$id" "$outcome" runtimeemitbundle_rechecks_the_inspected_index.log ;;
-              decode_before) report "$id" "$outcome" ttsx_inline_source_map_keeps_its_latest_rewrites.log mode-before.log ;;
-              map_before) report "$id" "$outcome" runtimeemitbundle_refuses_every_document_it_cannot_prove.log ;;
-              tuple_before) report "$id" "$outcome" runtimeemitbundle_requires_exact_output_ranges.log ;;
-              creation_before) report "$id" "$outcome" watch_topology_distinguishes_creation_from_a_later_edit.log ;;
-              sibling_before) report "$id" "$outcome" ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps.log ;;
-              contributors_before) report "$id" "$outcome" contributors_native_source_selection_reuses_recorded_answers.log contributors_buildsourceplugin_publishes_only.log ;;
-              roots_before) report "$id" "$outcome" project_root_lists.log owning_project_lookup.log ;;
-              separators_before) report "$id" "$outcome" separators_compiler_include_directories.log separators_project_root_lists.log ;;
-              separators_after) report "$id" "$outcome" selection_fixture.log separators_after.log ;;
-              overflow_before) report "$id" "$outcome" overflow_before.log editor_before.log ;;
-              work_group) report "$id" "$outcome" work_group_before.log work_group_after.log ;;
-              function_exports) report "$id" "$outcome" function_exports_before.log function_exports_after.log ;;
-              *) report "$id" "$outcome" "$id.log" ;;
-            esac
-          done < "$RUNNER_TEMP/outcomes.tsv"
-          grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
-          grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
-          grep -hF 'processors=' "$RUNNER_TEMP"/{signatures_before,copies_after}.log || true
-          grep -hF 'first comparison allocations:' "$RUNNER_TEMP"/{initial_before,copies_after}.log || true
-          grep -hF 'comparison with checked paths:' "$RUNNER_TEMP"/{checked_paths_before,copies_after}.log || true
-          grep -hF 'noEmit allocations:' "$RUNNER_TEMP"/{backups_before,copies_after}.log || true
+          $errorsFound = [Collections.Generic.List[string]]::new()
+          $log = Join-Path $env:RUNNER_TEMP 'audit.log'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $env:GOMAXPROCS = '2'
+          function Invoke-AuditedUnits([bool] $before) {
+            $phase = if ($before) { 'baseline' } else { 'HEAD' }
+            foreach ($group in $cases) {
+              $unit = $group.Name
+              $typescript = $unit.StartsWith('test-')
+              $names = @($group.Group.name)
+              if (!$before -and $nearby.ContainsKey($unit)) { $names += $nearby[$unit] }
+              $env:GOWORK = if ($unit -eq 'compiler') { 'off' } else { $null }
+              if ($typescript) {
+                $program = 'pnpm'
+                $options = @('--filter', "@ttsc/$unit", 'start', "--include=$($names -join ',')")
+              } else {
+                $program = 'go'
+                $options = @('test', '-count=1', '-v', '-run', "^($($names -join '|'))$")
+                if ($unit -eq 'compiler') {
+                  $options = @('-C', 'packages/ttsc/bridge/compiler') + $options + '.'
+                } elseif ($unit -eq 'panic') {
+                  $options += './packages/lint/linthost'
+                } else {
+                  $options += "./packages/$unit"
+                }
+              }
+              Write-Host "[$phase] $program $options"
+              $output = & $program @options 2>&1 | Tee-Object -FilePath $log -Append
+              $code = $LASTEXITCODE
+              $output | Out-Host
+              $body = ($output -join [Environment]::NewLine) -replace '\x1b\[[0-9;]*m', ''
+              if (($code -ne 0) -ne $before) { $errorsFound.Add("[$phase] $unit exit $code") }
+              foreach ($case in $group.Group) {
+                $name = $case.name
+                $result = if ($typescript) {
+                  if ($before) { "test_$($name): FAILED" } else { "test_$($name): [0-9.,]+ ms" }
+                } elseif ($before -and $unit -eq 'panic') {
+                  "=== RUN +$name\b"
+                } elseif ($before) {
+                  "--- FAIL: $name "
+                } else {
+                  "--- PASS: $name "
+                }
+                if ($body -cnotmatch $result) { $errorsFound.Add("[$phase] missing $result") }
+                foreach ($reason in $case.reason.Split(';')) {
+                  if ($before -and !$body.Contains($reason)) { $errorsFound.Add("[$phase] $name missing '$reason'") }
+                }
+              }
+            }
+          }
+          # Keep the tests and their new helper modules throughout. The launch
+          # seam and pack accounting helper let units exercise the old consumers.
+          $release = 'benchmarks/performance/src/TtscBenchmarkPerformanceRelease.ts'
+          $files = @(git diff --diff-filter=M --name-only $env:BATCH_BASE HEAD -- 'packages/**/*.ts' 'packages/**/*.go' ':!*_test.go' ':!packages/ttsc/cmd/ttsc-cache/account.go')
+          if ($LASTEXITCODE -ne 0 -or !$files.Count) { throw 'No audited sources' }
+          try {
+            git restore --source=$env:BATCH_BASE --worktree -- @files
+            if ($LASTEXITCODE) { throw 'Cannot restore campaign sources' }
+            git restore --source=3ae5f48f49acf50992a2d33469f454cc0777c042 --worktree -- $release
+            if ($LASTEXITCODE) { throw 'Cannot restore launch seam' }
+            Invoke-AuditedUnits $true
+          } finally {
+            git restore --source=HEAD --worktree -- $release @files
+            if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
+          }
+          Invoke-AuditedUnits $false
+          if ($errorsFound.Count) {
+            $errorsFound | Tee-Object -FilePath $log -Append
+            throw "$($errorsFound.Count) unexpected results"
+          }
       - name: Generate public facades for the final tree comparison
         if: always()
         shell: bash
@@ -3151,3 +3275,75 @@ jobs:
         run: |
           pnpm format >"$RUNNER_TEMP/format.log" || { tail -n 30 "$RUNNER_TEMP/format.log"; exit 1; }
           git diff --unified=1 --exit-code
+      - name: Report unsuccessful checks and label before and after measurements
+        if: always()
+        env:
+          STEP_RESULTS: ${{ toJSON(steps) }}
+        shell: pwsh
+        run: |
+          $files = @{
+            overlay_before = 'overlay-before.log'
+            put_before = 'put-before.log'
+            pins_before = 'pins-before.log'
+            recovery_before = 'repair-before.log'
+            format_before = 'format-before.log'
+            pack_before = 'metro-before.log'
+            clear_before = 'clear-before.log'
+            library_before = 'library-before.log'
+            ranges_before = 'ranges-before.log'
+            owner_before = 'owner-before.log'
+            budget_before = 'budget-before.log'
+            variables_before = 'go_mod_reader_reuses_a_recorded_parse.log native_source_selection_reuses_recorded_answers.log'
+            discovery_before = 'go_environment_readings_ask_only_for_what_moved.log'
+            snapshots_before = 'snapshots_pluginsourcestate_holds_only_while.log snapshots_build_environment_preparation_settles_every_request.log'
+            hint_before = 'go_environment_keeps_independent_evidence.log'
+            displaced_before = 'plugin_load_answers_reject_displaced_records.log'
+            rows_before = 'witnessed_load_answers_shares_observations.log'
+            publish_before = 'go_workspace_environment_validates_once.log'
+            launcher_before = 'go_mod_reader_qualifies_each_executable_once.log'
+            replacement_before = 'runtimeemitbundle_rechecks_the_inspected_index.log'
+            decode_before = 'ttsx_inline_source_map_keeps_its_latest_rewrites.log mode-before.log'
+            map_before = 'runtimeemitbundle_refuses_every_document_it_cannot_prove.log'
+            tuple_before = 'runtimeemitbundle_requires_exact_output_ranges.log'
+            creation_before = 'watch_topology_distinguishes_creation_from_a_later_edit.log'
+            sibling_before = 'ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps.log'
+            contributors_before = 'contributors_native_source_selection_reuses_recorded_answers.log contributors_buildsourceplugin_publishes_only.log'
+            roots_before = 'project_root_lists.log owning_project_lookup.log'
+            separators_before = 'separators_compiler_include_directories.log separators_project_root_lists.log'
+            separators_after = 'selection_fixture.log separators_after.log'
+            overflow_before = 'overflow_before.log editor_before.log'
+            work_group = 'work_group_before.log work_group_after.log'
+            function_exports = 'function_exports_before.log function_exports_after.log'
+            c_search = 'c_mode.log c_search.log'
+          }
+          foreach ($stage in 'before', 'after') {
+            foreach ($prefix in 'imports', 'copies', 'signatures', 'initial', 'checked_paths', 'backups') {
+              $file = Join-Path $env:RUNNER_TEMP "$($prefix)_$stage.log"
+              if (Test-Path -LiteralPath $file) {
+                Select-String -LiteralPath $file -Pattern 'bytes stayed|bytes for .* characters|allocated bytes for|processors=|first comparison allocations:|comparison with checked paths:|noEmit allocations:' |
+                  ForEach-Object { "[$($_.Filename)] $($_.Line)" }
+              }
+            }
+          }
+          # Keep failure details last. The host can truncate the beginning
+          # of a long log, especially after printing the formatter's patch.
+          $outcomes = $env:STEP_RESULTS | ConvertFrom-Json -AsHashtable
+          $failed = @($outcomes.Keys | Where-Object { $outcomes[$_].outcome -ne 'success' })
+          foreach ($id in $failed) {
+            $names = if ($files.ContainsKey($id)) { $files[$id].Split(' ') } else { "$id.log" }
+            foreach ($name in $names) {
+              $file = Join-Path $env:RUNNER_TEMP $name
+              if (!(Test-Path -LiteralPath $file)) { continue }
+              "[$id] $name"
+              if ($id -eq 'audit') {
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|HEAD)\]' |
+                  ForEach-Object { $_.Line }
+              }
+              $lines = @(Select-String -LiteralPath $file -Pattern 'FAIL|Error|expected|actual|\.go:[0-9]+|^  [+-]|panic:' |
+                Select-Object -Last 15 -ExpandProperty Line)
+              if (!$lines.Count) { $lines = Get-Content -LiteralPath $file -Tail 6 }
+              $lines | ForEach-Object { $_.Substring(0, [Math]::Min(220, $_.Length)) }
+            }
+          }
+          "$($outcomes.Count - $failed.Count) of $($outcomes.Count) named steps succeeded"
+          foreach ($id in $failed) { "$id = $($outcomes[$id].outcome)" }
