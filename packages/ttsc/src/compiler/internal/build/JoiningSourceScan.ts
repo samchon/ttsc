@@ -13,7 +13,9 @@ import { SourceImports } from "../input/SourceImports";
  * of membership or resolution, which the watch calls an invalidation or names
  * by a path that is no member, or through a new import in an edited member.
  *
- * An import the source had at the last emit brings in nothing new. Of a source
+ * An import the source had at the last emit brings in nothing new. The same
+ * text in a comment can turn into a real import, so a speculative match also
+ * needs the same prefix through the last candidate (#3360). Of a source
  * that was not read yet, one that a member plainly answers does not either. Any
  * other import makes the caller list the Program, and is known from then on, as
  * long as the source stays a member and every emit reads its changes here. A
@@ -25,12 +27,15 @@ import { SourceImports } from "../input/SourceImports";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An import nobody plainly answers is never taken for a harmless one.
  * @evidence contracts/common.md#meaningful-documentation The prose states both ways a source joins and what is remembered.
  * @evidence contracts/portability.md#os-neutral-implementation Changed paths and members are compared as native paths; another spelling of a member only lists once more.
- * @evidence contracts/performance.md#efficient-algorithms Only changed files are read, and the members are indexed only for an import not seen before.
- * @evidence contracts/performance.md#reuse-equivalent-work Imports known from the last emit ask nothing again, so an unanswered one lists the Program once.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only the imports of edited members of the present Program are kept, until an emit whose changes were not read here.
+ * @evidence contracts/performance.md#efficient-algorithms Only changed files are read. Only a new name or context needs a member index.
+ * @evidence contracts/performance.md#reuse-equivalent-work The same imports in the same context ask nothing after a body edit.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each edited member keeps its imports and at most one prefix digest until an emit whose changes were not read here.
  */
 export class JoiningSourceScan {
-  private readonly known = new Map<string, ReadonlySet<string>>();
+  private readonly known = new Map<
+    string,
+    { imports: ReadonlySet<string>; context?: string }
+  >();
 
   /**
    * Whether the changes may bring in a source the known members lack.
@@ -43,7 +48,7 @@ export class JoiningSourceScan {
    * @evidence contracts/common.md#meaningful-documentation The parameters state which emit each belongs to.
    * @evidence contracts/portability.md#os-neutral-implementation Paths are normalized before they are compared.
    * @evidence contracts/performance.md#efficient-algorithms One reading per changed member and at most one index.
-   * @evidence contracts/performance.md#reuse-equivalent-work Imports the member already had are not looked up.
+   * @evidence contracts/performance.md#reuse-equivalent-work A known name skips lookup only while the evidence for its occurrence holds.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The index is dropped on return, and the imports of a source that is no member any more before the comparison.
    */
   public joins(
@@ -73,10 +78,11 @@ export class JoiningSourceScan {
         ...source.references,
       ]);
       const last = this.known.get(file);
-      this.known.set(file, imports);
+      this.known.set(file, { imports, context: source.context });
       for (const specifier of imports) {
         if (joins) break;
-        if (last?.has(specifier) === true) continue;
+        if (last?.context === source.context && last?.imports.has(specifier))
+          continue;
         index ??= SourceImports.index(members);
         joins = !SourceImports.answered(index, specifier, file);
       }

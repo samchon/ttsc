@@ -26,9 +26,10 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  *
  * Moving the same name to another source can change where the compiler looks.
  * The scan keeps a key grouping unanswered names by importing file alongside
- * the list of names (samchon/ttsc#3072).
+ * the list of names (samchon/ttsc#3072). Where a match could be prose, the
+ * key also keeps the prefix digest from `SourceImports` (#3360).
  *
- * @evidence contracts/common.md#principled-implementation Every unanswered name stays associated with its importing file for the compiler's lookup.
+ * @evidence contracts/common.md#principled-implementation Every unanswered name stays associated with its importing file and the context that can turn a speculative name into a real import.
  * @evidence contracts/common.md#clear-and-simple-design One pass produces the list of names and the lookup key. `UnresolvedImportWatch` owns the question and the places.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts JSON preserves the boundaries of paths and names. No search location is guessed.
  * @evidence contracts/common.md#meaningful-documentation The prose explains which imports stay silent and why the lookup key includes each source.
@@ -49,7 +50,7 @@ export class SilentImportScan {
   private text: string | undefined;
   private lookups = "";
 
-  /** The last scan's unanswered names grouped by importing file. */
+  /** Unanswered names grouped by importing file and candidate context. */
   public get lookupKey(): string {
     return this.lookups;
   }
@@ -126,6 +127,7 @@ export class SilentImportScan {
     unchecked: (file: string) => boolean,
   ): boolean {
     const { file, names, silent } = source;
+    const context = source.imports?.context;
     const asked = unchecked(file);
     const moved =
       source.plain === undefined ||
@@ -157,6 +159,7 @@ export class SilentImportScan {
     } else source.names = this.unanswered(file, imports.effects);
     return (
       silent !== source.silent ||
+      (source.names.length !== 0 && context !== source.imports?.context) ||
       names?.length !== source.names.length ||
       names.some((name, index) => name !== source.names![index])
     );
@@ -172,7 +175,14 @@ export class SilentImportScan {
       for (const name of imports) names.add(name);
       const unique =
         imports.length === 1 ? imports : [...new Set(imports)].sort();
-      groups.push(JSON.stringify([source.file, unique]));
+      const context = source.imports?.context;
+      groups.push(
+        JSON.stringify(
+          context === undefined
+            ? [source.file, unique]
+            : [source.file, unique, context],
+        ),
+      );
     }
     this.lookups = groups.sort().join("\n");
     return [...names].sort().join("\n");

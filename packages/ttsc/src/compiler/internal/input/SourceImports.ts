@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { isBuiltin } from "node:module";
 import path from "node:path";
@@ -27,14 +28,15 @@ import { readJsonFile } from "../project/readJsonFile";
  */
 export namespace SourceImports {
   /**
-   * The modules a source names, relative ones as absolute paths.
+   * The modules a source may name, relative ones as absolute paths. Compare
+   * `context` as well as names before reusing a previous compiler answer.
    *
-   * @evidence contracts/common.md#principled-implementation The source is read as it is now, and each form of import is told by its own words.
+   * @evidence contracts/common.md#principled-implementation A name can occur in prose. The prefix through the last candidate distinguishes an edit that turns prose into code. Bare side-effect declarations need only their names. Acorn reads escaped literal values without evaluating them.
    * @evidence contracts/common.md#clear-and-simple-design One reading serves callers that need all imports and those that need only the silent ones.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A source that cannot be read names nothing and is told as missing.
    * @evidence contracts/common.md#meaningful-documentation The returned fields state what each kind means.
    * @evidence contracts/portability.md#os-neutral-implementation Native path functions resolve a relative specifier from the source's directory.
-   * @evidence contracts/performance.md#efficient-algorithms The word search advances independently of the comment scan. Overlapping comments share their terminator and resume together, so each character is visited a bounded number of times.
+   * @evidence contracts/performance.md#efficient-algorithms The word search advances independently of the comment scan. Overlapping comments share their terminator and resume together. A quote search stops by the next unescaped delimiter of its kind. One prefix digest covers all speculative matches.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller knows whether the source moved.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy, which refers neither to the text nor to the folders a path was joined of.
    */
@@ -67,7 +69,13 @@ export namespace SourceImports {
     // template. Stop skipping at a possible closer or substitution.
     const word =
       /^[^\S\r\n\u2028\u2029]*\/\/[^*"'$`\r\n\u2028\u2029]*|\b(import|from|require)\b\s*/gm;
-    const quoted = /(["'`])([^"'`\r\n]+)\1/y;
+    // A candidate's delimiter is the only quote which ends its name (#3361).
+    // A word followed by a quote cannot start at an escaped delimiter.
+    const string = /(["'])((?:(?!\1)[^\\\r\n]|\\(?:\r\n|[\s\S]))+)\1/y;
+    const template = /(`)((?:[^`\\]|\\[\s\S])+)`/y;
+    const bare = /[\s;]*import\s*/y;
+    let direct = true;
+    let through = 0;
     const scan = { until: Infinity, line: -1, block: -1 };
     // A comment that spans another word waits for its end. All line
     // comments in flight end at the same newline. Blocks share the next
@@ -110,23 +118,43 @@ export namespace SourceImports {
         waiting.set(at, (waiting.get(at) ?? 0) | kinds);
         continue;
       }
+      const quoted = text[at] === "`" ? template : string;
       quoted.lastIndex = at;
       const name = quoted.exec(text);
       if (name) {
-        const module = located(name[2]!);
+        // Consecutive bare imports at the start cannot be inside prose.
+        // Other candidates need the text leading up to them (#3360).
+        if (direct) {
+          bare.lastIndex = through;
+          direct =
+            quoted === string && bare.test(text) && bare.lastIndex === at;
+        }
+        through = Math.max(through, quoted.lastIndex);
+        const module = located(literalName(name[0], name[2]!));
         if ((kinds & EFFECT) !== 0) effects.add(module);
         if ((kinds & (BINDING | CALL)) !== 0) bindings.add(module);
       }
     }
     const references = new Set<string>();
-    for (const [, kind, , name] of text.matchAll(REFERENCE))
+    for (const line of text.matchAll(DIRECTIVE)) {
+      const match = REFERENCE.exec(line[0]);
+      if (!match) continue;
+      const [, kind, , name] = match;
       references.add(
         detachText(kind === "path" ? path.resolve(directory, name!) : name!),
       );
-    for (const [, name] of text.matchAll(JSX_SOURCE))
-      references.add(detachText(`${name!}/jsx-runtime`));
+      through = Math.max(through, line.index + match[0].length);
+    }
+    for (const match of text.matchAll(JSX_SOURCE)) {
+      references.add(detachText(`${match[1]!}/jsx-runtime`));
+      through = Math.max(through, match.index + match[0].length);
+    }
     return {
       bindings: [...bindings],
+      context:
+        direct && references.size === 0
+          ? undefined
+          : createHash("sha256").update(text.slice(0, through)).digest("hex"),
       effects: [...effects],
       missing: false,
       references: [...references],
@@ -264,6 +292,8 @@ export namespace SourceImports {
 type Imports = {
   /** Those that bind what they import. */
   bindings: readonly string[];
+  /** Prefix digest for candidates that could have been prose (#3360). */
+  context?: string;
   /** Those imported for their effects alone, silent in every source. */
   effects: readonly string[];
   /** Whether the source could not be read. */
@@ -293,8 +323,11 @@ const EFFECT = 1;
 const BINDING = 2;
 const CALL = 4;
 
+// Keep the whitespace searches on one line even at U+2028 and U+2029.
+const DIRECTIVE = /^[^\S\r\n\u2028\u2029]*\/\/\/.*$/gm;
+
 const REFERENCE =
-  /^[^\S\r\n]*\/\/\/\s*<reference\s[^>\r\n]*?\b(path|types)\s*=\s*(["'])([^"'\r\n]+)\2/gm;
+  /^\s*\/\/\/\s*<reference\s[^>]*?\b(path|types)\s*=\s*(["'])([^"']+)\2/;
 
 const JSX_SOURCE = /@jsxImportSource\s+([^\s*]+)/g;
 
@@ -303,6 +336,23 @@ const SUPPRESSION = /@ts-(?:expect-error|ignore|nocheck)\b/;
 const SUPPRESSION_START = Buffer.from("@ts-");
 
 const IMPORT_WORD = Buffer.from("import");
+
+/** Decode escapes and normalize template line endings. Prose may be invalid. */
+function literalName(literal: string, raw: string): string {
+  if (!raw.includes("\\"))
+    return literal[0] === "`" ? raw.replace(/\r\n?/g, "\n") : raw;
+  const { parseExpressionAt }: typeof import("acorn") = require("acorn");
+  try {
+    const node = parseExpressionAt(literal, 0, { ecmaVersion: "latest" });
+    if (node.type === "Literal" && typeof node.value === "string")
+      return node.value;
+    if (node.type === "TemplateLiteral" && node.expressions.length === 0)
+      return node.quasis[0]!.value.cooked ?? raw;
+  } catch {
+    // Keep the original spelling for a conservative compiler question.
+  }
+  return raw;
+}
 
 /** Single-byte white space matched by the import word search. */
 function isBlank(byte: number): boolean {
@@ -330,7 +380,7 @@ function entryStands(
   specifier: string,
   file: string,
 ): boolean {
-  const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/.exec(specifier)!;
+  const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/s.exec(specifier)!;
   const scopes = answers.packages.get(name!);
   if (!scopes) return false;
   // A nearer installation with another entry leaves the question open.
