@@ -29,7 +29,7 @@ type artifactAccounting struct {
 // walk. Ignore entries that have disappeared or are pending deletion on
 // Windows. Enforce the depth, count, size and alias policies on retained work.
 func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
-  return accountRetained(store, 0, nil)
+  return accountRetained(store, 0, "", nil)
 }
 
 // accountBeforePack counts the population that remains beside the incoming
@@ -37,12 +37,13 @@ func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
 // intact ones. A repair also replaces directories blocking those destinations.
 // Unrelated files in the same pack remain chargeable.
 func accountBeforePack(store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action) (artifactAccounting, error) {
-  final := "base/packs/" + pack.Name + "-" + pack.SHA256
+  name := pack.Name + "-" + pack.SHA256
+  final := "base/packs/" + name
   prefix := final + "/"
   var outputs map[string]bool
-  // The guard remains in staging. Reserve the pack directory, bodies
-  // directory, marker and one file per distinct output (#3321).
-  return accountRetained(store, pack.FileCount+3, func(name string) bool {
+  // Reserve both directories, the marker, the permanent guard and each
+  // distinct output (#3321, #3341). An existing guard keeps its bytes.
+  return accountRetained(store, pack.FileCount+4, preparationGuardPath(name), func(name string) bool {
     if name == final {
       return true
     }
@@ -73,7 +74,7 @@ func accountBeforePack(store *artifactStore, pack packageartifacts.Pack, actions
 
 // accountRetained bounds the walk independently of the population that
 // will remain after admission. A replacement still costs a directory visit.
-func accountRetained(store *artifactStore, incoming int, covered func(string) bool) (artifactAccounting, error) {
+func accountRetained(store *artifactStore, incoming int, reservedGuard string, covered func(string) bool) (artifactAccounting, error) {
   var result artifactAccounting
   var entries, retained int
   var walk func(string, *os.File, int, *int64, *int64) error
@@ -108,7 +109,7 @@ func accountRetained(store *artifactStore, incoming int, covered func(string) bo
           return err
         }
         replaced := covered != nil && covered(child)
-        if !replaced {
+        if !replaced && child != reservedGuard {
           retained++
         }
         if info.IsDir() && info.Mode()&os.ModeSymlink == 0 {

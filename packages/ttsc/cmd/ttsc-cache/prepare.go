@@ -30,6 +30,10 @@ type preparationReceipt struct {
   ExtractMillis   int64              `json:"extractMillis"`
   AdmissionMillis int64              `json:"admissionMillis"`
   TotalMillis     int64              `json:"totalMillis"`
+
+  // A peer can win the first guard after this selection swept staging.
+  // In that case DownloadedPacks is still zero at the next pack (#3341).
+  swept bool
 }
 
 const maxSelectedCompressedBytes int64 = 512 << 20
@@ -98,17 +102,43 @@ func exceedsRetainedBytes(accounting artifactAccounting, pack packageartifacts.P
 
 func prepareSelectedPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt) (bool, error) {
   deadline := time.Now().Add(120 * time.Second)
+  name := pack.Name + "-" + pack.SHA256
+  stage := filepath.ToSlash(filepath.Join("base", "staging", name+preparationStageSuffix))
+  reserve := func() error {
+    if !receipt.swept {
+      sweepStaging(store)
+      receipt.swept = true
+    }
+    accounting, err := accountBeforePack(store, pack, actions)
+    if err != nil {
+      return fmt.Errorf("accounting for artifact admission: %w", err)
+    }
+    if exceedsRetainedBytes(accounting, pack) {
+      return errors.New("artifact storage exceeds preparation byte policy")
+    }
+    return nil
+  }
   for {
     if err := ctx.Err(); err != nil {
       return false, err
     }
-    guard, err := holdPreparation(store, pack.Name+"-"+pack.SHA256)
+    guard, created, err := lockPreparation(store, name, reserve)
     if err == nil {
       defer guard.Close()
       if admittedPack(store, pack, actions) {
         return false, nil
       }
-      if err := downloadAndAdmitPack(ctx, store, pack, actions, receipt); err != nil {
+      if err := store.root.RemoveAll(stage); err != nil {
+        return false, err
+      }
+      // An existing guard may have protected a peer's staged copy.
+      // Recheck under the lock after removing any abandoned copy (#3246).
+      if !created {
+        if err := reserve(); err != nil {
+          return false, err
+        }
+      }
+      if err := downloadAndAdmitPack(ctx, store, pack, actions, receipt, stage); err != nil {
         return false, err
       }
       return true, nil
@@ -153,25 +183,9 @@ func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []pa
   return len(seen) == pack.FileCount && store.checkPackMarker(name, pack) == nil
 }
 
-// downloadAndAdmitPack requires the pack's guard. The guard makes the staging
-// folder's fixed name safe, so what a killed holder left is replaced here.
-func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt) error {
-  stage := filepath.ToSlash(filepath.Join("base", "staging", pack.Name+"-"+pack.SHA256+preparationStageSuffix))
-  if err := store.root.RemoveAll(stage); err != nil {
-    return err
-  }
-  // Only a holder that still needs a transfer reserves space. A waiter
-  // must not charge its peer's staged copy again.
-  if receipt.DownloadedPacks == 0 {
-    sweepStaging(store)
-  }
-  accounting, err := accountBeforePack(store, pack, actions)
-  if err != nil {
-    return fmt.Errorf("accounting for artifact admission: %w", err)
-  }
-  if exceedsRetainedBytes(accounting, pack) {
-    return errors.New("artifact storage exceeds preparation byte policy")
-  }
+// downloadAndAdmitPack requires the pack's guard, an empty staging path
+// and a reservation for the transfer and final publication.
+func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt, stage string) error {
   if err := store.root.Mkdir(stage, 0700); err != nil {
     return err
   }
