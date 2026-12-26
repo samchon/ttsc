@@ -123,13 +123,15 @@ export class WorkspaceProjectWatch {
    * check, and every check of a listed project publishes its inputs through it;
    * `settle` then hands the watch the check's Program files and neither
    * publishes nor checks the project again. A refused registration is reported,
-   * and the project is checked again with a reload next cycle.
+   * and the project is checked again with a reload next cycle. If creating
+   * the watch keeps failing, only the first such check requests another
+   * cycle. Later attempts wait for a change elsewhere (#3313).
    *
    * @returns An async hook that checks a new or changed project through its
    *   resident session and replays unchanged projects.
    * @evidence contracts/common.md#principled-implementation Shares the cycle-claiming queue with `checks` while running each dirty project through its own resident session with the coalesced watch changes it observed. A new project's watch registers before the session reads its inputs and receives each publication before the read it covers, as the consumer's `runWatch` orders its own topology and build.
    * @evidence contracts/common.md#clear-and-simple-design Reuses `createWorkspaceProjectChecks.async`, `ResidentCheckWatchSession` and `PendingResidentCheckWatchChanges` instead of duplicating residency logic; the session already proves workspace-ownership inputs through `onStaleWatchInputs`.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unregistered or dirty projects always run their real check; a refused registration leaves the project marked for a reload instead of trusting the check; resident sessions close when a project leaves delegation or the watch closes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed factory requests at most one automatic retry per project lifetime. Every refusal still marks the project for a real reload, and a failed first refresh keeps its own recovery cycle. Sessions close when a project leaves delegation or the watch closes.
    * @evidence contracts/common.md#meaningful-documentation Native prose states resident per-project sessions, registration before a new project's check, refusal handling and unchanged replay.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and process lifecycles remain owned by `ResidentCheckWatchSession` and `AsyncWatchTopology`.
    * @evidence contracts/performance.md#efficient-algorithms Unchanged projects replay in O(1); dirty projects apply incremental `UpdateProgram` updates in their resident check session and feed `programFiles` to topology refresh. A new project costs one resident check, whose report answers its root project's first membership (a referenced project lists at registration, and again only when the registered directories hold an entry its listing never read), where registering after the check cost a listing, a second plugin resolution and a second Program load, check and lint.
@@ -459,13 +461,17 @@ export class WorkspaceProjectWatch {
       result,
     });
     if (registration === "refused") {
-      // Without a registered watch, only a fresh reload can stand for it, and
-      // settle publishes nothing to a topology whose registration failed. The next
-      // cycle runs that reload; the refused watch is not registered again.
+      // The watch cannot vouch for this check's reads. Reload next time.
       unit.captured = undefined;
       unit.dirty = true;
       unit.pending.push(undefined, true);
-      this.callbacks.onChange();
+      // A refused refresh leaves a watch for settle to repair next cycle.
+      // A thrown factory leaves none, so retrying it unconditionally would
+      // schedule cycles forever without an edit (#3313).
+      if (unit.topology !== undefined || !unit.registrationRetryRequested) {
+        unit.registrationRetryRequested = true;
+        this.callbacks.onChange();
+      }
     } else if (direct) {
       // `settle` hands the watch this check's Program after the cycle's output,
       // as the consumer's watch does, so no sibling check waits for it.
@@ -479,8 +485,8 @@ export class WorkspaceProjectWatch {
    * Create a new project's watch and register it before its first check, whose
    * report answers the project's first membership.
    *
-   * @returns Whether the watch registered; a refusal is reported here and
-   *   leaves the topology for later cycles to publish to.
+   * @returns Whether the watch registered. After a failed creation there is
+   *   no watch. After a refused refresh the watch stays attached.
    */
   private async register(
     config: string,
@@ -1044,6 +1050,8 @@ interface Unit {
     pluginRoots?: readonly string[];
     pluginWorkspace?: Parameters<AsyncWatchTopology["setExtraInputs"]>[2];
   };
+  /** A check requested a retry while this project had no working watch. */
+  registrationRetryRequested?: boolean;
   result?: TtscBuildResult;
   revision?: number;
   session?: WorkspaceSession;
