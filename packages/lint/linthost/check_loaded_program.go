@@ -118,6 +118,11 @@ func (s *LoadedProgramCheckState) clearResidentLintState() {
   // they still justify these findings, even for identical files (#3278).
   s.fileCache.clear()
   s.projectResults.clear()
+  // A validated Engine can survive the failed load. Its last selection
+  // also holds the previous Program's files, including ignored sources.
+  if s.engine != nil {
+    s.engine.projectSelection = projectSourceSelection{}
+  }
   for key, sibling := range s.siblings {
     sibling.clear()
     delete(s.siblings, key)

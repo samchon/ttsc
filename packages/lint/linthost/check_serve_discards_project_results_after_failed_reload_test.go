@@ -39,7 +39,8 @@ func TestCheckServeDiscardsProjectResultsAfterFailedReload(t *testing.T) {
   state := &residentCheckState{}
   defer state.close()
   first := state.cycle(opts, serveCheckRequest{})
-  if !strings.Contains(first.Stderr, "the alias of left.ts") || state.projectResults.byName[claimedSources.Name()] == nil {
+  if !strings.Contains(first.Stderr, "the alias of left.ts") || state.projectResults.byName[claimedSources.Name()] == nil ||
+    state.engine == nil || len(state.engine.projectSelection.sources) == 0 {
     t.Fatalf("missing initial project result: %s", first.Stderr)
   }
 
@@ -50,6 +51,9 @@ func TestCheckServeDiscardsProjectResultsAfterFailedReload(t *testing.T) {
   }
   if len(state.projectResults.byName) != 0 {
     t.Error("failed reload retained project results")
+  }
+  if state.engine != nil && (state.engine.projectSelection.files != nil || state.engine.projectSelection.sources != nil) {
+    t.Error("failed reload retained the previous source selection")
   }
 
   alias("right.ts")
