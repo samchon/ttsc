@@ -19,7 +19,8 @@ import { ProcessOwner } from "../utils/ProcessOwner";
  * The prune moves payloads aside first and lists the manifests afterwards. One
  * of the two sees the other, so the publisher writes a moved payload again or
  * the prune puts it back. A failed return leaves a complete file for the next
- * prune.
+ * prune. An admitted reader can still verify a moved file by its content
+ * key during that interval.
  *
  * @evidence contracts/common.md#principled-implementation Opposite write-then-list orders make a concurrent publication or removal visible to at least one side without comparing file times.
  * @evidence contracts/common.md#clear-and-simple-design One owner writes, restores, reads and retires payloads; manifests, locks and budgets stay with the claim.
@@ -184,7 +185,8 @@ export namespace SharedCompilePayloads {
 
   /**
    * A record whose entries read and verify their payload each time they are
-   * used.
+   * used. A prune can move a file between adoption and delivery. Until it
+   * puts the file back, the complete saved copy can answer the same read.
    *
    * @param keys Content key of each entry.
    * @param decode Turns the verified text into the entry, or throws.
@@ -195,9 +197,9 @@ export namespace SharedCompilePayloads {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed read throws its own error type and never yields an empty module.
    * @evidence contracts/common.md#meaningful-documentation The parameters state decoding and refusal.
    * @evidence contracts/portability.md#os-neutral-implementation Entries are defined as own properties, so no file name can reach a prototype.
-   * @evidence contracts/performance.md#efficient-algorithms Building the record reads nothing; one use reads one payload.
+   * @evidence contracts/performance.md#efficient-algorithms Building the record reads nothing. Only a missing name costs a directory listing, verification of complete candidates for that key and, if none match, one check for a concurrent return.
    * @evidence contracts/performance.md#reuse-equivalent-work The verified key is memoized for the reader.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The record retains paths and keys, not texts, and holds no descriptor.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The record retains paths and keys and holds no descriptor. A missing name uses one transient listing and one saved payload at a time.
    */
   export function lazy<T>(
     store: string,
@@ -210,14 +212,7 @@ export namespace SharedCompilePayloads {
       const file = locate(store, key);
       const get = (): T => {
         try {
-          const bytes = fs.readFileSync(file);
-          if (digest(bytes) !== key) {
-            // A publication keeps a stored payload unread. Removing this one
-            // lets the next publication write it again.
-            fs.rmSync(file, { force: true });
-            throw new Error("the content does not match its key");
-          }
-          return decode(bytes.toString("utf8"));
+          return decode(read(file, key).toString("utf8"));
         } catch (error) {
           refuse();
           throw new TtscSharedPayloadError(file, error);
@@ -232,6 +227,40 @@ export namespace SharedCompilePayloads {
       });
     }
     return record;
+  }
+
+  /** Read a verified payload without taking ownership from a concurrent prune. */
+  function read(file: string, key: string): Buffer {
+    let bytes: Buffer;
+    try {
+      bytes = fs.readFileSync(file);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      // An adoption after the first marker listing can finish before the
+      // rename. The second listing will protect its keys, but delivery can
+      // already be reading them (#3353). Ignore writers' partial files.
+      const directory = path.dirname(file);
+      for (const entry of fs.readdirSync(directory)) {
+        if (!entry.startsWith(key) || !RETIRED.test(entry)) continue;
+        const saved = path.join(directory, entry);
+        try {
+          if (!fs.lstatSync(saved).isFile()) continue;
+          const copy = fs.readFileSync(saved);
+          if (digest(copy) === key) return copy;
+        } catch {
+          // A different prune may have already returned or removed this copy.
+        }
+      }
+      // Restoration can finish before the listing or while we read a copy.
+      bytes = fs.readFileSync(file);
+    }
+    if (digest(bytes) !== key) {
+      // A publication keeps a stored payload unread. Removing this one
+      // lets the next publication write it again.
+      fs.rmSync(file, { force: true });
+      throw new Error("the content does not match its key");
+    }
+    return bytes;
   }
 
   /**

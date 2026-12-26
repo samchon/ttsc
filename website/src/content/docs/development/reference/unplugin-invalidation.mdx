@@ -289,7 +289,7 @@ Pruning skips files that disappeared during inspection and removes malformed man
 
 A publish and a prune can run at the same time in different processes. The publish renames its manifest into place and lists the payloads afterwards. The prune renames unnamed payloads aside and lists the manifests afterwards. The publisher writes a missing payload again, or the prune restores it.
 
-If the second listing fails, the prune tries to restore every moved payload. A competing file must match the content key before the prune discards the saved copy. When restoration fails, the next prune checks the saved copy against the surviving manifests again (samchon/ttsc#3284).
+During the move a lazy reader can use the complete saved file if its bytes match the requested content key (samchon/ttsc#3353). If the second listing fails, the prune tries to restore every moved payload. A competing file must match the content key before the prune discards the saved copy. When restoration fails, the next prune checks the saved copy against the surviving manifests again (samchon/ttsc#3284).
 
 The publication rule, in `generation/captureTransformGeneration.ts`: a success is published only when its whole snapshot is reusable as captured, the graph's own proofs included, since an envelope whose graph proof fails here fails it in every adopter too and a pool would then compile nothing else until its attempts ran out; a compile that ended in diagnostics only when the project held still; an exception never.
 
