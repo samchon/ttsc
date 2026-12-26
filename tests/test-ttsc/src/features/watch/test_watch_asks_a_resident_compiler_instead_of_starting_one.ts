@@ -730,15 +730,22 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await listed.close();
   }
 
-  // Wake the caller before the resolved reply reaches the session.
-  const requested = Promise.withResolvers<void>();
-  const late = open({ plugins: "lint", requested: requested.resolve });
+  // Queue shutdown before the resolved reply reaches the session.
+  let closing: Promise<void> | undefined;
+  const late = open({
+    plugins: "lint",
+    requested: () =>
+      queueMicrotask(() => {
+        closing ??= late.close();
+      }),
+  });
   late.answer("lint", { answersLookups: true });
-  const pending = late.run({});
-  await requested.promise;
-  const closing = late.close();
-  await assert.rejects(pending, /session closed/);
-  await closing;
+  try {
+    await assert.rejects(late.run({}), /session closed/);
+    assert.ok(closing);
+  } finally {
+    await late.close();
+  }
   const calls = late.log.length;
   await late.lookups();
   assert.equal(late.log.length, calls, "a queued reply restored a closed host");
