@@ -3508,6 +3508,8 @@ jobs:
           unit|name|reason
           compiler|TestResidentCompilationRestoresWithoutWriteMarks|diagnostic client retained write comparisons before checking;diagnostic client retained write comparisons after restore;diagnostic client retained write comparisons on repeat
           ttsc/internal/compileserve|TestReloadKeepsAcknowledgedFiles|large edit sent the acknowledged list again: 34 paths;same config sent the acknowledged list again: 34 paths;shorter list sent the acknowledged list again: 33 paths
+          test-ttsc|resident_check_process_keeps_the_last_file_list_of_its_host|release reinstalled a project list
+          test-ttsc|resident_check_process_owner_sends_an_unchanged_file_list_once|invalid list over unchanged marker;release carrying a list;first list after release
           '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain|FollowsNestedFileLinks|KeepsEachMissedSpelling|RestsAcrossEditWaves|RestartsSemanticDiagnostics|FollowsPathSpelling)'
@@ -3831,6 +3833,8 @@ jobs:
             if ($LASTEXITCODE) { throw 'Cannot install the diagnostic client restore unit' }
             git restore --source=HEAD --staged --worktree -- packages/ttsc/internal/compileserve/reload_keeps_acknowledged_files_test.go
             if ($LASTEXITCODE) { throw 'Cannot install the resident file list unit' }
+            git restore --source=HEAD --staged --worktree -- tests/test-ttsc/src/features/compiler/test_resident_check_process_keeps_the_last_file_list_of_its_host.ts tests/test-ttsc/src/features/compiler/test_resident_check_process_owner_sends_an_unchanged_file_list_once.ts
+            if ($LASTEXITCODE) { throw 'Cannot install the project release units' }
             Invoke-AuditedUnits 'restoreMarks' $restoreMarks
           } finally {
             git restore --source=HEAD --staged --worktree -- @trees

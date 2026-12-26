@@ -36,7 +36,7 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * owner answers so for a host that names every file each time
  * (samchon/ttsc#2903). Replies arrive in request order, so the kept list is
  * always the one the host or the owner means. A released project and a retired
- * host leave no list.
+ * host leave no list. A release reply cannot start the next project's list.
  *
  * @evidence contracts/common.md#principled-implementation The independent loop owns every observation needed for retirement, and only its actual child-close receipt permits replacement, keeping parent event-loop blocking outside shutdown timing.
  * @evidence contracts/common.md#clear-and-simple-design The client owns caller serialization and settlement; its worker owns the native transport and shutdown state machine.
@@ -100,8 +100,7 @@ export class ResidentCheckProcess {
         if (pending === undefined) return;
         this.pending.delete(reply.id);
         if (reply.kind === "result") {
-          if (pending.release) this.programFiles.delete(pending.project);
-          pending.resolve(this.withProgramFiles(reply.result, pending.project));
+          pending.resolve(this.withProgramFiles(reply.result, pending));
         } else {
           pending.reject(reply.error);
           this.fail(reply.error);
@@ -250,15 +249,20 @@ export class ResidentCheckProcess {
   /** Keep a reply's file list, or put the kept one into a reply that means it. */
   private withProgramFiles(
     reply: ResidentCheckResult & { programFilesHeld?: boolean },
-    project: string,
+    { project, release }: { project: string; release: boolean },
   ): ResidentCheckResult {
     const { programFilesHeld, ...result } = reply;
+    if (release) {
+      this.programFiles.delete(project);
+      delete result.programFiles;
+      return result;
+    }
     if (result.programFiles !== undefined)
       this.programFiles.set(project, result.programFiles);
     else if (programFilesHeld === false) this.programFiles.delete(project);
     else if (programFilesHeld === true) {
       const programFiles = this.programFiles.get(project);
-      if (programFiles !== undefined) return { ...result, programFiles };
+      if (programFiles !== undefined) result.programFiles = programFiles;
     }
     return result;
   }

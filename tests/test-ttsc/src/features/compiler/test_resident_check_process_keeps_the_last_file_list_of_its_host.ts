@@ -20,13 +20,13 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * 2. Require the claim each request makes and the very array each caller gets.
  * 3. Send two requests at once, whose answers replace the list in between. Do the
  *    same for two projects of one process, release one of them, and ask for it
- *    again before its release was answered.
+ *    again before its release was answered. Include files on a release reply.
  * 4. Retire the client, and require a later request to be refused and the client
  *    of the next host to claim nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against the owner thread it is given; the posted lines and the resolved results are observed.
  * @evidence contracts/testing.md#independent-expectations Each row authors one answer, the claim before it and the list its caller must get.
- * @evidence contracts/testing.md#distinguishing-cases A failed load without a list keeps the held one, a refused list ends it, and an answer that means a list the client lost carries none.
+ * @evidence contracts/testing.md#distinguishing-cases A failed load keeps the held list. A release cannot install another one, and a subsequent reuse marker cannot bring it back.
  * @evidence contracts/testing.md#execution-ownership The case starts no process and no thread.
  */
 export async function test_resident_check_process_keeps_the_last_file_list_of_its_host(): Promise<void> {
@@ -111,6 +111,21 @@ export async function test_resident_check_process_keeps_the_last_file_list_of_it
   thread.answer(reopened.id, { programFiles: second });
   assert.equal((await Promise.all(overlapping))[1]!.programFiles, second);
   assert.deepEqual(await ask({ project }, same), [true, second]);
+
+  const releasedFiles = await ask(
+    { project, release: true },
+    { programFiles: own },
+  );
+  const afterRelease = await ask({ project }, same);
+  assert.deepEqual(
+    [releasedFiles, afterRelease],
+    [
+      [true, undefined],
+      [undefined, undefined],
+    ],
+    "release reinstalled a project list",
+  );
+  assert.deepEqual(await ask({}, same), [true, second]);
 
   const closing = client.close();
   thread.emit("message", { kind: "terminal" });

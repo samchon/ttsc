@@ -17,10 +17,11 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * 1. Let a host answer one request after another, for two projects, with the same
  *    list, another one, none, one nobody can use, and after a release.
  * 2. Require a list exactly where the client holds another one or none.
+ * 3. Send conflicting reports and a list on release. Reopen the project.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner runs against a host that lives in this process, and its results are compared.
  * @evidence contracts/testing.md#independent-expectations Each row authors one answer and what the client must be told after the rows before it.
- * @evidence contracts/testing.md#distinguishing-cases A list with one file more, fewer or renamed is sent; an answer without a list keeps the held one, while an unusable list and a release end it for their project alone.
+ * @evidence contracts/testing.md#distinguishing-cases An absent list can confirm reuse. An unusable list overrides that claim and a release overrides even a valid list for its project alone.
  * @evidence contracts/testing.md#execution-ownership The case starts no process and no thread.
  */
 export async function test_resident_check_process_owner_sends_an_unchanged_file_list_once(): Promise<void> {
@@ -51,7 +52,7 @@ export async function test_resident_check_process_owner_sends_an_unchanged_file_
   const held = { programFilesHeld: true };
   const refused = { programFilesHeld: false };
   const ledger = new TestFailureLedger();
-  for (const [name, project, told, expected] of [
+  for (const [name, project, told, expected, release] of [
     ["the first answer", "", files(library, a), listed(library, a)],
     ["an edit", "", files(library, a), held],
     ["a new source", "", files(library, a, b), listed(library, a, b)],
@@ -64,15 +65,33 @@ export async function test_resident_check_process_owner_sends_an_unchanged_file_
     ["an unusable list", "", { programFiles: ["a.ts"] }, refused],
     ["the list after it", "", files(library, a), listed(library, a)],
     ["an edit beside it", "/y", files(library, a), held],
-    ["a release", "/y", {}, {}],
+    ["a release", "/y", {}, {}, true],
     ["the project again", "/y", files(library, a), listed(library, a)],
+    [
+      "invalid list over unchanged marker",
+      "/y",
+      { programFiles: [], programFilesUnchanged: true },
+      refused,
+    ],
+    ["after a conflict", "/y", files(library, a), listed(library, a)],
+    [
+      "valid list over unchanged marker",
+      "/y",
+      { ...files(b), programFilesUnchanged: true },
+      listed(b),
+    ],
+    ["release carrying a list", "/y", files(b), {}, true],
+    ["first list after release", "/y", files(b), listed(b)],
+    ["release with marker", "/y", { programFilesUnchanged: true }, {}, true],
+    ["first list after confirmation", "/y", files(b), listed(b)],
     ["the first project", "", files(library, a), held],
   ] as const)
     await ledger.rowAsync(name, async () => {
       answer = told;
       assert.deepEqual(
-        await owner.request("x\n", project, name === "a release"),
+        await owner.request("x\n", project, release),
         { ...reply, diagnostics: [], ...expected },
+        name,
       );
     });
   await owner.close();
