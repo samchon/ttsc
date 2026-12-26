@@ -9,6 +9,7 @@ import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories"
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { packageManifestProjection } from "../input/packageManifestProjection";
 import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
+import { projectReferenceConfig } from "../project/projectReferenceConfig";
 import { readJsoncFile } from "../project/readJsoncFile";
 import { readProjectConfig } from "../project/readProjectConfig";
 import { CompilerRootNames } from "./CompilerRootNames";
@@ -682,38 +683,16 @@ export namespace CompilerTraceObservations {
       if (!Array.isArray(declared.references)) continue;
       const baseDir = path.dirname(current);
       for (const ref of declared.references) {
-        if (
-          typeof ref !== "object" ||
-          ref === null ||
-          typeof (ref as { path?: unknown }).path !== "string"
-        )
-          continue;
-        const target = path.resolve(baseDir, (ref as { path: string }).path);
-        const stat = fs.statSync(target, { throwIfNoEntry: false });
-        let refConfig: string;
-        if (stat === undefined) {
-          if (target.toLowerCase().endsWith(".json")) {
-            missingFiles.add(target);
-          } else {
-            missingDirectories.add(target);
-            missingFiles.add(path.join(target, "tsconfig.json"));
-          }
-          continue;
-        }
-        if (stat.isFile()) {
-          refConfig = target;
-        } else if (stat.isDirectory()) {
-          refConfig = path.join(target, "tsconfig.json");
-          if (!fs.statSync(refConfig, { throwIfNoEntry: false })?.isFile()) {
-            missingFiles.add(refConfig);
-            continue;
-          }
-        } else {
-          continue;
-        }
-        const resolvedRef = path.resolve(refConfig);
-        if (visited.has(resolvedRef)) continue;
+        const resolvedRef = projectReferenceConfig(baseDir, ref);
+        if (resolvedRef === undefined || visited.has(resolvedRef)) continue;
         visited.add(resolvedRef);
+        if (!fs.statSync(resolvedRef, { throwIfNoEntry: false })?.isFile()) {
+          missingFiles.add(resolvedRef);
+          const parent = path.dirname(resolvedRef);
+          if (fs.statSync(parent, { throwIfNoEntry: false }) === undefined)
+            missingDirectories.add(parent);
+          continue;
+        }
 
         let refProject: ReturnType<typeof readProjectConfig>;
         try {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LexicalResolverThread } from "../../../compiler/internal/project/LexicalResolverThread";
+import { projectReferenceConfig } from "../../../compiler/internal/project/projectReferenceConfig";
 import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile";
 
 /**
@@ -74,18 +75,11 @@ export function workspaceReferenceDependencies(
     if (!Array.isArray(declared.references)) continue;
     const baseDir = path.dirname(current);
     for (const ref of declared.references) {
-      if (
-        typeof ref !== "object" ||
-        ref === null ||
-        typeof (ref as { path?: unknown }).path !== "string"
-      )
-        continue;
-      const resolved = resolveReferencedConfig(
-        path.resolve(baseDir, (ref as { path: string }).path),
-      );
+      const resolved = projectReferenceConfig(baseDir, ref);
       if (resolved === undefined || visited.has(resolved)) continue;
       visited.add(resolved);
       if (containsNodeModulesSegment(resolved)) continue;
+      if (!fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) continue;
       queue.push(resolved);
       if (packageExportsTypeScriptSource(path.dirname(resolved), conditionSets))
         discovered.push(resolved);
@@ -93,19 +87,6 @@ export function workspaceReferenceDependencies(
   }
 
   return discovered;
-}
-
-/** Resolve a tsconfig `references[].path` target to its existing config file. */
-function resolveReferencedConfig(target: string): string | undefined {
-  const stat = fs.statSync(target, { throwIfNoEntry: false });
-  if (stat === undefined) return undefined;
-  if (stat.isFile()) return path.resolve(target);
-  if (stat.isDirectory()) {
-    const candidate = path.join(target, "tsconfig.json");
-    if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile())
-      return path.resolve(candidate);
-  }
-  return undefined;
 }
 
 /** Whether `filePath` traverses a `node_modules` path segment. */

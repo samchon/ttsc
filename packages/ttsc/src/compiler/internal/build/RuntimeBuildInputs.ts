@@ -459,9 +459,8 @@ export namespace RuntimeBuildInputs {
         // Only private destination values are normalized. The relative layout
         // remains in the identity because source maps are output-relative.
         return (identified = JSON.stringify({
-          // Format 5 could lose check-only inputs, unnamed predicates and
-          // failed graph observations before storage (#3290, #3297, #3305).
-          format: 6,
+          // Older traces could omit referenced configs on POSIX (#3323).
+          format: 7,
           version: identities.version,
           compiler,
           args: inspected.args.map(privately),

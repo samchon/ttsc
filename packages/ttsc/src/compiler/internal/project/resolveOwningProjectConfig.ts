@@ -4,6 +4,7 @@ import path from "node:path";
 import { createFilesystemPathIdentityContext } from "../../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { ProjectRootFiles } from "./ProjectRootFiles";
+import { projectReferenceConfig } from "./projectReferenceConfig";
 import { readJsoncFile } from "./readJsoncFile";
 import { selectReferencedProject } from "./selectReferencedProject";
 
@@ -256,18 +257,10 @@ function readReferences(
   const files = (reading.files ??= []);
   const out: string[] = [];
   reading.targets.forEach((target, index) => {
-    const file = (files[index] ??= configFileOf(target));
+    const file = (files[index] ??= isFile(target) ? target : undefined);
     if (file !== undefined) out.push(file);
   });
   return out;
-}
-
-/** The config file a declared reference path names now, if any. */
-function configFileOf(target: string): string | undefined {
-  const file = isDirectory(target)
-    ? path.join(target, "tsconfig.json")
-    : target;
-  return isFile(file) ? file : undefined;
 }
 
 /**
@@ -313,10 +306,12 @@ function declaredReferences(
     return { targets: [] };
   }
   const targets: string[] = [];
-  for (const reference of Array.isArray(references) ? references : []) {
-    const spelled = (reference as { path?: unknown } | null)?.path;
-    if (typeof spelled === "string")
-      targets.push(path.resolve(path.dirname(config), spelled));
+  if (Array.isArray(references)) {
+    const directory = path.dirname(config);
+    for (const reference of references) {
+      const target = projectReferenceConfig(directory, reference);
+      if (target !== undefined) targets.push(target);
+    }
   }
   if (
     props.configs === undefined ||
@@ -345,22 +340,6 @@ function configSignature(config: string): string | undefined {
     ].join(":");
   } catch {
     return undefined;
-  }
-}
-
-/**
- * Whether a native reference path currently names a directory. Stat failures
- * supply no positive classification; compiler diagnostics own them.
- *
- * Node stat follows symlinks and reads the directory bit without traversing
- * contents. Classification is current rather than inferred from separators or
- * cached across mutations, and the synchronous request retains no descriptor.
- */
-function isDirectory(location: string): boolean {
-  try {
-    return fs.statSync(location).isDirectory();
-  } catch {
-    return false;
   }
 }
 
