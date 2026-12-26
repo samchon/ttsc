@@ -1,6 +1,8 @@
 package driver
 
 import (
+  "strings"
+
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/tsoptions"
   "github.com/microsoft/typescript-go/shim/tspath"
@@ -20,6 +22,46 @@ import (
 // @evidence contracts/performance.md#reuse-equivalent-work Resolve the candidate at most once and only when a lexical comparison is insufficient.
 // @evidence contracts/performance.md#bound-retention-and-release-resources No path or Program survives the lookup through this function.
 func IsProjectConfig(program *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, disk vfs.FS, name tspath.RootedFilePath) bool {
+  return projectInput(program, parsed, disk, name, nil)
+}
+
+// ManifestAliases indexes the renamed package.json targets of one set of
+// module resolutions (#3331). Start with the zero value. Keep it across source
+// replacements and reset it when the Program resolves imports again.
+//
+// @evidence contracts/common.md#principled-implementation A source edit can change a manifest through a link whose name appears only in the package cache.
+// @evidence contracts/common.md#clear-and-simple-design The host owns this index alongside its resolution lifetime.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A physical path identifies the supplied file independently of its text.
+// @evidence contracts/common.md#meaningful-documentation The summary specifies initialization and invalidation.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type stores compiler path keys. IsResolutionInput supplies the filesystem.
+// @evidenceExclude contracts/performance.md#efficient-algorithms IsResolutionInput owns the lookup.
+// @evidence contracts/performance.md#reuse-equivalent-work Nil targets mean no query has needed the index. A populated index covers the current resolutions.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One key per distinct renamed target, with no retained Program or file text.
+type ManifestAliases struct {
+  targets map[tspath.PathKey]struct{}
+}
+
+// IsResolutionInput reports whether a JSON edit needs a project reload.
+// A manifest and its aliases can change bindings even when the imported JSON
+// keeps the same shape. Configs include inherited and referenced projects.
+//
+// @evidence contracts/common.md#principled-implementation Check the candidate against both the parsed configs and the manifests that supplied package information.
+// @evidence contracts/common.md#clear-and-simple-design Lint and Session share one comparison for both kinds of input.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The package cache supplies the manifest paths. Equal content establishes no identity.
+// @evidence contracts/common.md#meaningful-documentation The summary names the JSON inputs and the effect on reuse.
+// @evidence contracts/portability.md#os-neutral-implementation Both spellings use the supplied disk's real paths and the Program's case policy.
+// @evidence contracts/performance.md#efficient-algorithms Visit configs at most once per candidate. Only the first ordinary JSON query walks package entries and resolves each present manifest.
+// @evidence contracts/performance.md#reuse-equivalent-work Share the member identity between config and manifest comparisons and the manifest index across JSON members.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only renamed targets enter the index. No Program or text survives the call through this method.
+func (aliases *ManifestAliases) IsResolutionInput(program *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, disk vfs.FS, name tspath.RootedFilePath) bool {
+  return projectInput(program, parsed, disk, name, aliases)
+}
+
+// A nil index limits the lookup to configs for IsProjectConfig.
+func projectInput(program *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, disk vfs.FS, name tspath.RootedFilePath, aliases *ManifestAliases) bool {
+  if aliases != nil && strings.EqualFold(name.BaseName(), "package.json") {
+    return true
+  }
   if program == nil {
     return false
   }
@@ -59,5 +101,28 @@ func IsProjectConfig(program *shimcompiler.Program, parsed *tsoptions.ParsedComm
     found = path == key || uses(config)
     return !found
   })
+  if found || aliases == nil {
+    return found
+  }
+  if physical == "" {
+    physical = identity(name)
+  }
+  if strings.EqualFold(physical.BaseName(), "package.json") {
+    return true
+  }
+  // A package.json link can point at an ordinary JSON member. The resolver
+  // records the link's name even when the member has no link of its own.
+  if aliases.targets == nil {
+    aliases.targets = make(map[tspath.PathKey]struct{})
+    for _, info := range program.PackageJsonCacheEntries {
+      if info.Exists() {
+        target := identity(info.PackageDirectory.ResolveFile("package.json"))
+        if !strings.EqualFold(target.BaseName(), "package.json") {
+          aliases.targets[target] = struct{}{}
+        }
+      }
+    }
+  }
+  _, found = aliases.targets[physical]
   return found
 }

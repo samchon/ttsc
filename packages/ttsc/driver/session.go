@@ -43,6 +43,8 @@ type Session struct {
   prog    *Program
   // missed are the files of the Program that its resolutions did not find.
   missed shimcompiler.MissedMembers
+  // manifests indexes renamed package.json targets on the first JSON query.
+  manifests ManifestAliases
   // overridden holds the overlay keys installed by this session (#3107).
   overridden map[string]struct{}
   // advancing is true while AdvanceContent applies its edits.
@@ -110,10 +112,11 @@ func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Sessi
   return session
 }
 
-// rememberMissed takes from the observations of the last construction which
-// files of the Program its resolutions looked for and did not find.
+// rememberMissed refreshes the lookups that belong to this construction.
+// Misses come from its observations. Manifest aliases wait for a JSON edit.
 func (s *Session) rememberMissed() {
   s.missed = shimcompiler.MissedMembers{}
+  s.manifests = ManifestAliases{}
   if s.prog == nil || s.prog.TSProgram == nil {
     return
   }
@@ -527,10 +530,10 @@ func (s *Session) Contains(absPath string) bool {
 // @evidence contracts/common.md#clear-and-simple-design One predicate serves every host that applies edits.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A config is known by the parsed project and never by its file name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why such a member exists and what the host does instead.
-// @evidence contracts/portability.md#os-neutral-implementation Configs are compared by the physical path the session's filesystem reports, under the Program's case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. Only JSON members need config comparisons.
-// @evidence contracts/performance.md#reuse-equivalent-work A member supplies its key for lookup probes and its file name for a certified advance without another lookup.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query acquires and retains nothing.
+// @evidence contracts/portability.md#os-neutral-implementation Configs and manifests use the physical paths the session's filesystem reports under the Program's case policy.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. Only JSON members need config comparisons and a lazy pass over package entries.
+// @evidence contracts/performance.md#reuse-equivalent-work Edits that preserve resolutions keep the manifest index. A member supplies its key for lookup probes and its file name for a certified advance.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only renamed manifest targets remain indexed until the next Program construction.
 func (s *Session) Accepts(absPaths ...string) bool {
   return s.accepts(absPaths, nil)
 }
@@ -559,10 +562,7 @@ func (s *Session) configures(file *ast.SourceFile) bool {
   if !shimtspath.FileExtensionIs(name, ".json") {
     return false
   }
-  if strings.EqualFold(shimtspath.GetBaseFileName(name), "package.json") {
-    return true
-  }
-  return IsProjectConfig(s.prog.TSProgram, s.prog.ParsedConfig, s.overlay, file.FileName())
+  return s.manifests.IsResolutionInput(s.prog.TSProgram, s.prog.ParsedConfig, s.overlay, file.FileName())
 }
 
 // sourceFile looks absPath up in the current generation without hooks.

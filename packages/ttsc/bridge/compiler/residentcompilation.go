@@ -241,7 +241,9 @@ type ResidentCompilation struct {
   program *Program
   // missed are the files of program that its resolutions did not find.
   missed MissedMembers
-  state  ResidentDiagnostics
+  // manifests holds renamed package.json targets for these resolutions.
+  manifests map[tspath.PathKey]struct{}
+  state     ResidentDiagnostics
   // broken is true after a config that could not be read. The held Program then
   // belongs to the config before it.
   broken bool
@@ -330,6 +332,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
       return directory.AsPath() == config
     })
     c.missed = missed.Members(program, c.options.FS)
+    c.manifests = nil
   }
 
   started = process.Now()
@@ -439,9 +442,9 @@ func replacesEveryCheckedSource(previous, current *Program) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text, and a file that cannot be read is not the same.
 // @evidence contracts/common.md#meaningful-documentation Native prose states both results, the members it does not answer for and the broken config.
 // @evidence contracts/portability.md#os-neutral-implementation The path is converted by the compiler's own rooted conversion and looked up under its case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and at most one read. Only a case-insensitive disk needs a spelling probe, and only JSON needs config comparisons.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is about the disk as it is now, so none is kept.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and at most one read. Only JSON needs config comparisons and a lazy pass over package entries.
+// @evidence contracts/performance.md#reuse-equivalent-work Membership shares the manifest index while the Program keeps its resolutions.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only renamed manifest targets remain indexed until the next load.
 func (c *ResidentCompilation) Holds(path string) (member, same bool) {
   return c.Membership([]string{path})
 }
@@ -455,9 +458,9 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A known change outweighs an unknown candidate in either order.
 // @evidence contracts/common.md#meaningful-documentation The summary states which mixed batches have a known answer.
 // @evidence contracts/portability.md#os-neutral-implementation Distinct rooted spellings still reach the compiler's own case and redirect checks.
-// @evidence contracts/performance.md#efficient-algorithms One read per distinct eligible name and one batch of missed lookup probes.
-// @evidence contracts/performance.md#reuse-equivalent-work Equal names and shared missed directories are checked once per question.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The names and member keys live only for this question.
+// @evidence contracts/performance.md#efficient-algorithms One read per distinct eligible name and one batch of missed lookup probes. The first ordinary JSON query checks each present manifest once.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal names and shared missed directories are checked once per question. JSON members share the manifest index.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Candidate names and keys live only for this question. Renamed manifest targets remain indexed until the next load.
 func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
   if c.program == nil || c.broken || len(paths) == 0 {
     return false, false
@@ -713,6 +716,9 @@ func (c *ResidentCompilation) canFollow(key tspath.PathKey, file *innerast.Sourc
     return c.program.PathKeyForFileName(tspath.RootedFilePathFromPath(c.options.FS.Realpath(path.AsPath())))
   }
   member, found := identity(name), false
+  if strings.EqualFold(member.BaseName(), "package.json") {
+    return false
+  }
   visit := func(config *innertsoptions.ParsedCommandLine) {
     if config == nil || config.ConfigFile == nil {
       return
@@ -723,11 +729,30 @@ func (c *ResidentCompilation) canFollow(key tspath.PathKey, file *innerast.Sourc
     }
   }
   visit(c.config)
-  c.program.RangeResolvedProjectReference(func(_ tspath.PathKey, config *innertsoptions.ParsedCommandLine, _ *innertsoptions.ParsedCommandLine, _ int) bool {
-    visit(config)
-    return true
-  })
-  return !found
+  if !found {
+    c.program.RangeResolvedProjectReference(func(_ tspath.PathKey, config *innertsoptions.ParsedCommandLine, _ *innertsoptions.ParsedCommandLine, _ int) bool {
+      visit(config)
+      return !found
+    })
+  }
+  if found {
+    return false
+  }
+  // An imported JSON member can itself be the target of a package.json
+  // link. Only the first JSON query per resolution needs this walk (#3331).
+  if c.manifests == nil {
+    c.manifests = make(map[tspath.PathKey]struct{})
+    for _, info := range c.program.PackageJsonCacheEntries {
+      if info.Exists() {
+        target := identity(info.PackageDirectory.ResolveFile("package.json"))
+        if !strings.EqualFold(target.BaseName(), "package.json") {
+          c.manifests[target] = struct{}{}
+        }
+      }
+    }
+  }
+  _, manifest := c.manifests[member]
+  return !manifest
 }
 
 // configure parses the command and its config as upstream's command does. It
