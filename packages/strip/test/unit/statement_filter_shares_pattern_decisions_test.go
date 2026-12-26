@@ -12,12 +12,13 @@ import (
 // does not require matching the list twice (#3145).
 //
 //  1. Count allocations for a long callee under a single exact pattern.
-//  2. Compare an untouched list with one pass of its wildcard matcher.
+//  2. Compare an untouched list with one pass of a long wildcard matcher,
+//     with and without a pending checker.
 //  3. Remove sparse and dense calls. The checker must see the original list
 //     before compaction, and the retained entries must stay in order.
 //
 // @evidence contracts/testing.md#behavioral-verification The unit drives the driver's matcher and list filter over synthetic call expressions.
-// @evidence contracts/testing.md#independent-expectations A single exact comparison needs no heap buffer. The wildcard allowance comes from asking the matcher once for each statement.
+// @evidence contracts/testing.md#independent-expectations A single exact comparison needs no heap buffer. A long wildcard falls outside the local buffer. Require a measurable cost for one pass before comparing the filter to it.
 // @evidence contracts/testing.md#distinguishing-cases Deep and shallow names, a wrong root, a nonmatching tail, retained neighbours and a late arguments reference separate the work and ordering requirements.
 // @evidence contracts/testing.md#execution-ownership The unit owns one syntax factory and all lists. It uses allocation counts without clocks, files or processes.
 func TestStatementFilterSharesPatternDecisions(t *testing.T) {
@@ -51,21 +52,30 @@ func TestStatementFilterSharesPatternDecisions(t *testing.T) {
     t.Errorf("exact match allocated a callee buffer: %.0f", n)
   }
 
-  wildcard := rewriter("console.*")
+  // Short patterns keep only a bounded prefix in the local buffer (#3272).
+  // Make the wildcard itself deep enough to expose a second pass.
+  miss := rewriter("service." + strings.Repeat("child.", 16) + "other.*")
   unchanged := factory.NewNodeList(slices.Repeat([]*shimast.Node{long}, 32))
   once := testing.AllocsPerRun(20, func() {
     for _, stmt := range unchanged.Nodes {
-      stripShouldStripStatement(stmt, wildcard)
+      stripShouldStripStatement(stmt, miss)
     }
   })
-  filtered := testing.AllocsPerRun(20, func() { stripFilterStatements(unchanged, wildcard) })
-  if filtered > once {
-    t.Errorf("list repeated pattern work: %.0f allocations for one pass of %.0f", filtered, once)
+  if once == 0 {
+    t.Fatal("the wildcard probe cannot distinguish a repeated pass")
   }
-  if len(unchanged.Nodes) != 32 {
-    t.Fatal("unrelated call disappeared")
+  for _, check := range []func(){nil, func() { t.Fatal("unmatched call requested a checker") }} {
+    miss.check = check
+    filtered := testing.AllocsPerRun(20, func() { stripFilterStatements(unchanged, miss) })
+    if filtered > once {
+      t.Errorf("list repeated pattern work: %.0f allocations for one pass of %.0f, pending checker: %t", filtered, once, check != nil)
+    }
+    if len(unchanged.Nodes) != 32 {
+      t.Fatal("unrelated call disappeared")
+    }
   }
 
+  wildcard := rewriter("console.*")
   dense := slices.Repeat([]*shimast.Node{call("console.log")}, 512)
   batch := factory.NewNodeList(slices.Clone(dense))
   if n := testing.AllocsPerRun(20, func() {

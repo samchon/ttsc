@@ -3,6 +3,8 @@ package strip_test
 import (
   "strings"
   "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 // TestCallPatternsBoundTemporaryNames verifies that a long tail costs no
@@ -54,4 +56,16 @@ func TestCallPatternsBoundTemporaryNames(t *testing.T) {
       }
     }
   }
+}
+
+// stripCallStatement builds the statement `name()` for a dotted name.
+func stripCallStatement(name string) *shimast.Node {
+  factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
+  parts := strings.Split(name, ".")
+  callee := factory.NewIdentifier(parts[0])
+  for _, part := range parts[1:] {
+    callee = factory.NewPropertyAccessExpression(callee, nil, factory.NewIdentifier(part), shimast.NodeFlagsNone)
+  }
+  call := factory.NewCallExpression(callee, nil, nil, factory.NewNodeList(nil), shimast.NodeFlagsNone)
+  return factory.NewExpressionStatement(call)
 }

@@ -10,6 +10,7 @@ jobs:
     env:
       # Historical fragments need the callers and fixtures they were tested with.
       BATCH_BASE: 8cf0d7628a5166862a833baed3e78760d6631ba2
+      REVIEW_BASE: ff5a8ea4b49c0ce083a35abc93188553a355c47a
     steps:
       - uses: actions/checkout@v7
         with:
@@ -187,19 +188,28 @@ jobs:
       - name: Reproduce duplicated strip pattern work and callee buffers
         id: strip_match_before
         if: always()
-        shell: bash
+        shell: pwsh
         run: |
-          file=packages/strip/driver/strip.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
-          git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "$file"
-          log="$RUNNER_TEMP/strip_match_before.log"
-          if go test -count=1 -v -run '^TestStatementFilterSharesPatternDecisions$' ./packages/strip/test/unit >"$log" 2>&1; then
-            cat "$log"
-            exit 1
-          fi
-          cat "$log"
-          grep -F 'exact match allocated a callee buffer' "$log"
-          grep -F 'list repeated pattern work' "$log"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $driver = 'packages/strip/driver/strip.go'
+          $mirror = 'packages/strip/test/unit/linkname_helpers_test.go'
+          $log = Join-Path $env:RUNNER_TEMP 'strip_match_before.log'
+          try {
+            git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- $driver
+            if ($LASTEXITCODE) { throw 'Cannot restore the original strip driver' }
+            # The linkname mirror must match the driver before maxParts.
+            git restore --source=$env:REVIEW_BASE --worktree -- $mirror
+            if ($LASTEXITCODE) { throw 'Cannot restore the original strip mirror' }
+            go test -count=1 -v -run '^TestStatementFilterSharesPatternDecisions$' ./packages/strip/test/unit 2>&1 | Tee-Object -FilePath $log
+            if (!$LASTEXITCODE) { throw 'The original matcher passed' }
+            $body = Get-Content -Raw -LiteralPath $log
+            foreach ($reason in 'exact match allocated a callee buffer', 'list repeated pattern work') {
+              if (!$body.Contains($reason)) { throw "Missing strip failure '$reason'" }
+            }
+          } finally {
+            git restore --source=HEAD --worktree -- $driver $mirror
+            if ($LASTEXITCODE) { throw 'Cannot restore the strip driver and tests' }
+          }
       - name: Verify strip call matching and statement compaction
         id: strip_match_after
         if: always()
@@ -3073,20 +3083,30 @@ jobs:
       - name: Reproduce and verify pending path retention across cached diagnostics
         id: pending_reports
         if: always()
-        shell: bash
+        shell: pwsh
         run: |
-          file=packages/ttsc/driver/program.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
-          git restore --source=7aefb5e08ef3417be2ba8466cfc49958a2ce9202 --worktree -- "$file"
-          log="$RUNNER_TEMP/pending_reports.log"
-          if go test -count=1 -v -run '^TestLinkedChecksCoalescePendingPaths$' ./packages/ttsc/driver >"$log" 2>&1; then
-            cat "$log"
-            exit 1
-          fi
-          cat "$log"
-          grep -F 'pending paths after cached queries = 1024, want 1' "$log"
-          git restore --source=HEAD --worktree -- "$file"
-          go test -count=1 -v -run '^TestLinkedChecks(CoalescePendingPaths|LearnWhatMovedSinceTheLastOne)$' ./packages/ttsc/driver 2>&1 | tee -a "$log"
+          $PSNativeCommandUseErrorActionPreference = $false
+          # Keep both callers with the Program that predates eachSourceFile.
+          $files = @(
+            'packages/ttsc/driver/program.go'
+            'packages/ttsc/driver/emit_generation.go'
+            'packages/ttsc/driver/resolve_imports.go'
+          )
+          $log = Join-Path $env:RUNNER_TEMP 'pending_reports.log'
+          try {
+            git restore --source=7aefb5e08ef3417be2ba8466cfc49958a2ce9202 --worktree -- @files
+            if ($LASTEXITCODE) { throw 'Cannot restore the original driver' }
+            go test -count=1 -v -run '^TestLinkedChecksCoalescePendingPaths$' ./packages/ttsc/driver 2>&1 | Tee-Object -FilePath $log
+            if (!$LASTEXITCODE) { throw 'The original driver passed' }
+            if (!(Get-Content -Raw -LiteralPath $log).Contains('pending paths after cached queries = 1024, want 1')) {
+              throw 'Missing pending path failure'
+            }
+          } finally {
+            git restore --source=HEAD --worktree -- @files
+            if ($LASTEXITCODE) { throw 'Cannot restore the driver' }
+          }
+          go test -count=1 -v -run '^TestLinkedChecks(CoalescePendingPaths|LearnWhatMovedSinceTheLastOne)$' ./packages/ttsc/driver 2>&1 | Tee-Object -FilePath $log -Append
+          exit $LASTEXITCODE
       - name: Reproduce conflicting snapshot metadata and borrowed listings
         id: snapshot_metadata_before
         if: always()
@@ -3119,6 +3139,35 @@ jobs:
         id: audit
         if: always()
         shell: pwsh
+        env:
+          REGRESSIONS: |
+            unit|name|reason
+            compiler|TestResidentCompilationReleasesOutputMarks|retained script write comparisons
+            compiler|TestResidentCompilationSkipsUnusedScriptHistory|fixed check-only command tracked a moved declaration
+            lint/linthost|TestImportTargetsRetireShadowedIndexes|shadowed index still resolved the import
+            lint/linthost|TestCheckServeDiscardsProjectResultsAfterFailedReload|failed reload retained project results;failed reload retained the previous source selection
+            lint/linthost|TestCheckServeResetsCheckedFilesBeforeRuleLoading|rule load failure reported previously checked files
+            lint/linthost|TestProjectResultsFollowResolvedModules|project result ignored a changed module answer
+            strip/test/unit|TestCallPatternsBoundTemporaryNames|allocated for discarded callee segments
+            ttsc/cmd/ttsc-cache|TestArtifactLookupDuringRepair|served a pack after marker withdrawal;served the replacement path
+            ttsc/driver|TestCompilationSnapshotKeepsRetainedTargets|renewal discarded a retained target
+            ttsc/driver|TestPluginPreparationBorrowsSourceLists|import preparation rebuilt the source list;re-export preparation rebuilt the source list
+            ttsc/utility|TestUtilityServeAdmitsEachChangedPathOnce|one changed path triggered 3 updates
+            test-metro|evidence_cache_declines_invalid_worker_records|published unsupported worker evidence
+            test-metro|evidence_cache_pairs_each_module_with_its_facts|module changed during publication
+            test-ttsc|build_defers_runtime_cache|plain build loaded runtime cache modules
+            test-ttsc|build_environment_declines_conflicting_toolchains|conflicting toolchains displaced a reusable environment
+            test-ttsc|build_environment_preparation_settles_every_request|unproved toolchains displaced a reusable environment
+            test-ttsc|compilertraceobservations_track_literal_include_membership|runtime hit missed an added literal include
+            test-ttsc|go_mod_reader_requires_proven_toolchain_for_recorded_syntax|unproved toolchain reused a manifest parse
+            test-ttsc|readprojectconfig_preserves_diamond_root_precedence|shared base lost root precedence
+            test-ttsc|readprojectconfig_preserves_sibling_root_declarations|a null branch hid a sibling root
+            test-ttsc|runtime_check_seed_preserves_existing_build_info|check seed overwrote an occupied build-info path
+            test-ttsc|runtimeemitbundle_rolls_back_created_directories|rejected bundle left output directories
+            test-ttsc|watch_topology_retires_superseded_rewrites|a direct edit left a delayed rewrite
+            test-unplugin|shared_compile_retirement_preserves_named_payloads|refused return discarded a named payload
+            test-unplugin|shared_compile_store_survives_refused_operations|a refused manifest stat must preserve a live publication
+            test-unplugin|watch_input_baselines_require_complete_proofs|empty predicates accepted by path identity
         run: |
           # One invocation per package and revision. An unrecovered worker
           # panic terminates its process, so exercise it separately.
@@ -3217,14 +3266,18 @@ jobs:
           test-ttsc|package_selection_shares_its_final_sdk_observations|repeated SDK observations after go list
           test-ttsc|a_build_under_automatic_toolchains_asks_its_workspace_once|repeated SDK observations before go build
           '@ | ConvertFrom-Csv -Delimiter '|'
+          $regressions = $env:REGRESSIONS | ConvertFrom-Csv -Delimiter '|'
+          if (!$regressions.Count) { throw 'Missing regression controls' }
           $nearby = @{
-            'compiler' = 'TestResidentCompilation(DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs)'
-            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
+            'compiler' = 'TestResidentCompilation(DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
+            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
             'lint/rule' = 'TestProjectInputTrace.*'
-            'ttsc/driver' = 'TestHostInputReplayAcceptsOnlyTheRecordedState'
-            'ttsc/test/driver' = 'TestEmitIncrementalOutdatesWhatAnEditReaches'
-            'ttsc/utility' = 'Test(Build|Transform)ServeFollowsWhatItsPreambleRead'
-            'ttsc/cmd/ttsc-cache' = 'Test(RetainedPackBytes|PreparePolicies)'
+            'strip/test/unit' = 'Test(StatementFilterSharesPatternDecisions|ConfigAndPatternHelpers)'
+            'ttsc/driver' = 'Test(HostInputReplayAcceptsOnlyTheRecordedState|CompilationSnapshot.*|EmitGenerationChecksWhatAOneShotBuildChecks|ProjectedSourcesFollowSessionGeneration|SourceProjectionReleasesSpentCallbacks)'
+            'ttsc/test/driver' = 'Test(EmitIncrementalOutdatesWhatAnEditReaches|UncheckedProgramsResolveImportsBeforeThePlugins)'
+            'ttsc/utility' = 'Test((Build|Transform)ServeFollowsWhatItsPreambleRead|CheckServeReloadTakesUnchangedFiles|CheckServeTellsWhenTheDiskDiffersFromItsProgram)'
+            'ttsc/cmd/ttsc-cache' = 'Test(RetainedPackBytes|PreparePolicies|ArtifactStoreMarker|PutVerification|RepairChangedContents|ArtifactStoreChangedPin|UnpublishedPins)'
+            'test-metro' = 'evidence_cache_stores_fail_closed,evidence_cache_clear_stops_pending_publications,evidence_cache_rewrap_uses_the_new_context,fact_pack_'
             'test-unplugin' = 'input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags'
             'test-ttsc' = @(
               'watch_paths_select_outermost_directories_by_prefix,watch_topology_follows_links_and_replaced_directories'
@@ -3237,6 +3290,12 @@ jobs:
               'prepared_runs_follow,runtimeemitbundle_stops,single_root_kept_config_use'
               'watch_loop_,watch_topology_worker_,go_workspace_environment_validates_once_before_publication'
               'runtimebuildcache_serves_a_stored_build_only_when_every_part_holds,runtimebuildcache_preserves_fresh_build_after_a_failed_restore'
+              'runtimeemitbundle_rolls_back_only_owned_files,runtimeemitbundle_documents_restore_by_copy_or_extraction'
+              'watch_topology_drops_a_late_notification_for_an_admitted_file,go_mod_reader'
+              'readprojectconfig_reuses_completed_diamond_ancestors,readprojectconfig_preserves_shared_ancestor_observations,readprojectconfig_names_the_config_it_refuses'
+              'project_root_lists_outlive_the_run_that_asked_for_them'
+              'compilertraceobservations_,runtimebuildinputs_'
+              'one_shot_build_follows,runtime_builds_reuse_only,runtime_serve_path_loads_no_build_chain'
             ) -join ','
           }
           $errorsFound = [Collections.Generic.List[string]]::new()
@@ -3332,16 +3391,26 @@ jobs:
               }
             }
           }
-          # Keep new helper modules and the launch seam. Go compiles even
-          # unselected tests, so introduce later tests with their prerequisites.
+          # Replay each older control with the files it had on ff5a8ea4b.
+          # Go compiles unselected tests too, including their private helpers.
+          $changes = @(git diff --name-only --no-renames --diff-filter=AM $env:REVIEW_BASE HEAD -- 'packages/**/*.go' 'packages/**/*.ts' 'tests/**/*.ts')
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify changes since the previous review' }
+          # Keep the strip driver's matching linkname mirror until HEAD.
+          $tests = @($changes | Where-Object {
+            $_ -match '^tests/|_test\.go$' -and $_ -ne 'packages/strip/test/unit/linkname_helpers_test.go'
+          })
+          if (!$tests.Count) { throw 'No regression tests since the previous review' }
           $integrated = 'a7470b08e8858f6ddba3f37fbd37b3dd3df92f0b'
-          $later = @(git diff --diff-filter=A --name-only $integrated HEAD -- 'packages/**/*_test.go')
+          $later = @(git diff --diff-filter=A --name-only $integrated $env:REVIEW_BASE -- 'packages/**/*_test.go')
           if ($LASTEXITCODE -ne 0 -or !$later.Count) { throw 'No integrated review tests' }
           $release = 'benchmarks/performance/src/TtscBenchmarkPerformanceRelease.ts'
           $memory = 'benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.ts'
-          $files = @(git diff --diff-filter=M --name-only $env:BATCH_BASE HEAD -- 'packages/**/*.ts' 'packages/**/*.go' $release $memory ':!*_test.go' ':!packages/ttsc/cmd/ttsc-cache/account.go')
+          $files = @(git diff --diff-filter=M --name-only $env:BATCH_BASE $env:REVIEW_BASE -- 'packages/**/*.ts' 'packages/**/*.go' $release $memory ':!*_test.go' ':!packages/ttsc/cmd/ttsc-cache/account.go')
           if ($LASTEXITCODE -ne 0 -or !$files.Count) { throw 'No audited sources' }
+          $restore = @(($files + $later + $changes) | Sort-Object -CaseSensitive -Unique)
           try {
+            git restore --source=$env:REVIEW_BASE --worktree -- @changes
+            if ($LASTEXITCODE) { throw 'Cannot restore previous review' }
             git restore --source=$env:BATCH_BASE --worktree -- @files @later
             if ($LASTEXITCODE) { throw 'Cannot restore campaign sources' }
             git restore --source=3ae5f48f49acf50992a2d33469f454cc0777c042 --worktree -- $release
@@ -3349,7 +3418,7 @@ jobs:
             Invoke-AuditedUnits 'baseline' $cases
             git restore --source=$integrated --worktree -- @files
             if ($LASTEXITCODE) { throw 'Cannot restore integrated sources' }
-            git restore --source=HEAD --worktree -- @later
+            git restore --source=$env:REVIEW_BASE --worktree -- @later
             if ($LASTEXITCODE) { throw 'Cannot restore integrated tests' }
             Invoke-AuditedUnits 'integrated' $review
             git restore --source=0d6a80a5bd1a6dc0a157b5d26c3edd5dcb34e37d --worktree -- @files
@@ -3358,11 +3427,16 @@ jobs:
             git restore --source=c4f5274cd62c1fc08bfdb9899641117031ad71f1 --worktree -- @files
             if ($LASTEXITCODE) { throw 'Cannot restore collector control' }
             Invoke-AuditedUnits 'collector' $collector
+            git restore --source=$env:REVIEW_BASE --worktree -- @files
+            if ($LASTEXITCODE) { throw 'Cannot restore regression control' }
+            git restore --source=HEAD --worktree -- @tests
+            if ($LASTEXITCODE) { throw 'Cannot install regression tests' }
+            Invoke-AuditedUnits 'previous' $regressions
           } finally {
-            git restore --source=HEAD --worktree -- @files @later
+            git restore --source=HEAD --worktree -- @restore
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

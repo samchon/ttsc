@@ -8,7 +8,6 @@ import (
   "context"
   "os"
   "os/exec"
-  "strings"
   _ "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -114,18 +113,6 @@ func stripApply(s *stripRewriter, file *shimast.SourceFile)
 // stripMatchesCall reports whether the driver removes the statement `name()`.
 func stripMatchesCall(s *stripRewriter, name string) bool {
   return stripShouldStripStatement(stripCallStatement(name), s)
-}
-
-// stripCallStatement builds the statement `name()` for a dotted name.
-func stripCallStatement(name string) *shimast.Node {
-  factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
-  parts := strings.Split(name, ".")
-  callee := factory.NewIdentifier(parts[0])
-  for _, part := range parts[1:] {
-    callee = factory.NewPropertyAccessExpression(callee, nil, factory.NewIdentifier(part), shimast.NodeFlagsNone)
-  }
-  call := factory.NewCallExpression(callee, nil, nil, factory.NewNodeList(nil), shimast.NodeFlagsNone)
-  return factory.NewExpressionStatement(call)
 }
 
 //go:linkname stripParseCallPattern github.com/samchon/ttsc/packages/strip/driver.parseCallPattern
