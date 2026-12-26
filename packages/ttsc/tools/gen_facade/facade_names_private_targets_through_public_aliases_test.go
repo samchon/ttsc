@@ -10,9 +10,9 @@ import (
 // Verifies that a private compiler name shared by two exported aliases
 // cannot prevent a facade from spelling a forwarding function (#3420).
 //
-//  1. Expose Table and accept its sibling Ref in the bridge.
-//  2. Require a typed forwarder through Table for both kinds of target.
-//  3. Remove Table and require the fallback for an unnameable signature.
+//  1. Accept a compiler alias in a bridge function.
+//  2. Require the fallback while the bridge exposes no name for its type.
+//  3. Expose its sibling as Table and require a typed forwarder.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs the alias index and renderer on two compiler names that share a private type.
 // @evidence contracts/testing.md#independent-expectations Table and Ref denote the same Go type. Only Table has an exported bridge name. Without it the facade cannot spell the signature.
