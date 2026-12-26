@@ -3204,8 +3204,22 @@ jobs:
           lint/linthost|TestLintTracksExchangedTargets|excluded affected barrel.ts;restored affected barrel.ts
           test-ttsc|plugin_load_builds_each_host_from_exactly_its_packages|check,host;3 !== 2
           '@ | ConvertFrom-Csv -Delimiter '|'
+          # The control is 74acf0173 with the collector argument added so
+          # the unit can send process tables without starting a collector.
+          $collector = @'
+          unit|name|reason
+          compiler|TestResidentCompilationReleasesRequestData|the command copied its report;held Program retained the command process;retained private checked paths;retained private moved declarations
+          lint/linthost|TestCheckServeReusesProgramFileNames|compatible edit rebuilt the file list
+          test-ttsc|benchmark_memory_preserves_coalesced_peaks|coalesced tables lost the 90 MiB peak
+          test-ttsc|runtimebuildcache_validates_provenance_before_delivery|rejected provenance reached the run
+          test-ttsc|watch_loop_answers_for_every_part_it_joins|started before the worker delivered the batch
+          test-ttsc|compiler_project_selection_preserves_argument_order_and_cwd|direct project required 2 identity resolutions, expected 1
+          test-ttsc|package_selection_shares_its_final_sdk_observations|repeated SDK observations after go list
+          test-ttsc|a_build_under_automatic_toolchains_asks_its_workspace_once|repeated SDK observations before go build
+          '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
-            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
+            'compiler' = 'TestResidentCompilation(DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs)'
+            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
             'lint/rule' = 'TestProjectInputTrace.*'
             'ttsc/driver' = 'TestHostInputReplayAcceptsOnlyTheRecordedState'
             'ttsc/test/driver' = 'TestEmitIncrementalOutdatesWhatAnEditReaches'
@@ -3221,6 +3235,8 @@ jobs:
               'capabilityresolutioncache,runtime_probe_is_sent_exactly,resolution_input_recorder_requires_positive'
               'plugin_load_prepares_shared_work_once,dependency_prebuild,managed_dependency_cache,ttsx_starts_only_a_proven'
               'prepared_runs_follow,runtimeemitbundle_stops,single_root_kept_config_use'
+              'watch_loop_,watch_topology_worker_,go_workspace_environment_validates_once_before_publication'
+              'runtimebuildcache_serves_a_stored_build_only_when_every_part_holds,runtimebuildcache_preserves_fresh_build_after_a_failed_restore'
             ) -join ','
           }
           $errorsFound = [Collections.Generic.List[string]]::new()
@@ -3339,11 +3355,14 @@ jobs:
             git restore --source=0d6a80a5bd1a6dc0a157b5d26c3edd5dcb34e37d --worktree -- @files
             if ($LASTEXITCODE) { throw 'Cannot restore mixed binding control' }
             Invoke-AuditedUnits 'mixed' $mixed
+            git restore --source=c4f5274cd62c1fc08bfdb9899641117031ad71f1 --worktree -- @files
+            if ($LASTEXITCODE) { throw 'Cannot restore collector control' }
+            Invoke-AuditedUnits 'collector' $collector
           } finally {
             git restore --source=HEAD --worktree -- @files @later
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
