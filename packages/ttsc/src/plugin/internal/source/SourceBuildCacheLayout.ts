@@ -5,9 +5,6 @@ import path from "node:path";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import type { ITtscSourceBuildCachePaths } from "./ITtscSourceBuildCachePaths";
-import { pruneCacheFileRoot } from "./pruneCacheFileRoot";
-import { pruneGoBuildCacheRoot } from "./pruneGoBuildCacheRoot";
-import { prunePluginCacheRoot } from "./prunePluginCacheRoot";
 
 /**
  * The layout of ttsc's source-plugin cache and the file operations its
@@ -133,16 +130,16 @@ export namespace SourceBuildCacheLayout {
    * the default workspace-local location. A root the caller named through
    * `cacheDir` or `TTSC_CACHE_DIR` is theirs, and this opportunistic
    * maintenance skips it. Explicit clean requests follow the separate cleanup
-   * contract.
+   * contract. Reading cache paths alone loads no collector (#3374).
    *
    * @evidence contracts/common.md#principled-implementation Pruning is admitted only for an unoverridden workspace root, and Go objects are admitted only when their provenance is ttsc-cache.
    * @evidence contracts/common.md#clear-and-simple-design This ownership gate dispatches to dedicated binary, object and file collectors without duplicating their eviction policy.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Effective environment injection is a supported host boundary; explicit user-owned roots are deliberately protected.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain default-root ownership and why overrides suppress maintenance; prose and tags are visibly separated.
    * @evidence contracts/portability.md#os-neutral-implementation The gate reads injected environment values with Windows case-insensitive names and uses path-aware collector APIs without separator assumptions.
-   * @evidence contracts/performance.md#efficient-algorithms A fixed ownership branch reads the injected environment; Windows name matching scans its keys and text. Admitted collectors additionally perform native metadata/ownership scans, optional entry sorts and recursive deletion, with path/text and retained-entry costs. Delegated ownership retries can lack a deadline; fixed dispatch count does not bound collector work.
+   * @evidence contracts/performance.md#efficient-algorithms The ownership gate precedes collector loading. Windows name matching scans environment keys and text. Admitted collectors perform native metadata and ownership scans, optional entry sorts and recursive deletion. Costs depend on path lengths and retained entries. Ownership retries can lack a deadline.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work This dispatch does not produce or validate a reusable computation result.
+   * @evidence contracts/performance.md#reuse-equivalent-work The module loader shares each requested collector. Each invocation checks current cache ownership and the collectors decide whether maintenance is due.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources Default binary and answer collectors attempt opportunistic reclamation; explicit roots remain caller-owned. Live or unknown owners, protected entries, failures and future-invocation pacing can retain payloads or ownership records without a finite bound; this dispatch acquires no independent handle.
    */
@@ -157,8 +154,14 @@ export namespace SourceBuildCacheLayout {
     // environment so a programmatic caller that pins `TTSC_CACHE_DIR` only in
     // `context.env` is honored without leaning on the shared `process.env`.
     if (!cacheDir && !SidecarEnvironment.read(env, "TTSC_CACHE_DIR")) {
+      const {
+        prunePluginCacheRoot,
+      }: typeof import("./prunePluginCacheRoot") = require("./prunePluginCacheRoot");
       prunePluginCacheRoot(paths.pluginRoot);
       if (paths.goBuildRootSource === "ttsc-cache") {
+        const {
+          pruneGoBuildCacheRoot,
+        }: typeof import("./pruneGoBuildCacheRoot") = require("./pruneGoBuildCacheRoot");
         pruneGoBuildCacheRoot(paths.goBuildRoot);
       }
       pruneCacheFiles(paths.root);
@@ -174,13 +177,18 @@ export namespace SourceBuildCacheLayout {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The part list is the persisted layout contract, not a list of recognized projects or expected answers.
    * @evidence contracts/common.md#meaningful-documentation The native comment identifies the collected population and references the owning layout constant; tags follow a blank comment line.
    * @evidence contracts/portability.md#os-neutral-implementation path.join constructs native children; directory checks and deletion policy stay in the collector.
-   * @evidence contracts/performance.md#efficient-algorithms Dispatch visits the fixed part list and constructs native child paths with work proportional to their text. Admitted collectors additionally pay their metadata/filename scans and optional entry sorts; payload population is not bounded by the part count.
+   * @evidence contracts/performance.md#efficient-algorithms Dispatch requests the collector once for the fixed part list. Native child paths cost their text length. Admitted collectors scan metadata and names and may sort entries. The part count does not bound the payload population.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A maintenance pass has filesystem effects and cannot be reused merely because it returns void.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each serialized-answer population receives age/size reclamation, with recent-use protection and failed deletes explicitly allowed to defer reclamation.
    */
   export function pruneCacheFiles(root: string): void {
+    // Idle lock recovery reaches the runtime bundle reader. Keep that chain
+    // out of every plain compiler launch that only needs the layout (#3374).
+    const {
+      pruneCacheFileRoot,
+    }: typeof import("./pruneCacheFileRoot") = require("./pruneCacheFileRoot");
     for (const name of CACHE_FILE_DIRNAMES)
       pruneCacheFileRoot(path.join(root, name));
   }
