@@ -49,6 +49,7 @@ export function keptConfigBuild(
             ) => {
               deferred = true;
               runtime.defer!({
+                abandon: () => publication.abandon(),
                 step: () => {
                   const progress = publication.step();
                   if (progress === true) use();

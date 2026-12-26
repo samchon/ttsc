@@ -45,10 +45,10 @@ import { runtimeEmitProfile } from "./runtimeEmitProfile";
  * Discovery uses the caller's spelling while emit ownership uses filesystem
  * identity. The result transfers the process-owned runtime directory to the
  * caller for execution and cleanup. After context creation returns, preparation
- * failure attempts relinquishment and removal here; native lock or cleanup
- * failure can prevent release. Context construction owns its acquisition
- * failures. Successful execution must release the transferred directory through
- * the runtime directory protocol.
+ * failure releases deferred build admissions and attempts directory removal.
+ * Native lock or cleanup failure can prevent release. Context construction
+ * owns its acquisition failures. Successful execution must release the
+ * transferred directory through the runtime directory protocol.
  *
  * Source ownership comes from the completed compiler's output-to-source record;
  * a producer without that record is unsupported for checked execution. An
@@ -62,7 +62,7 @@ import { runtimeEmitProfile } from "./runtimeEmitProfile";
  * @evidence contracts/portability.md#os-neutral-implementation Native path/identity helpers preserve lexical discovery separately from best-effort native source/cache coordinates. Cooperating directory locks serialize ownership mutations without pinning filesystem objects; the private output layout encodes distinct volume roots through native path operations rather than shell commands, and creates no link to or copy of a user file.
  * @evidence contracts/performance.md#efficient-algorithms Delegated config discovery, effective-options preparation and compilation precede native output inventory and provenance-shape inspection. Each nonempty entry lookup builds an EmitOwnershipIndex with record/path/identity costs; an empty inventory or unowned entry selects the additional checked build. No user file is linked or copied into the private layout, so preparation adds no per-entry work over the project's own directories.
  * @evidence contracts/performance.md#reuse-equivalent-work A context retains the accepted producer record and output inventory for lookup and transfer, without synthesizing ownership or re-reading producer observations. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering within this context; changed lowered arguments and completed-emit provenance keep their separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation; the context keeps the profile of its first reader.
- * @evidence contracts/performance.md#bound-retention-and-release-resources A returned context owns one claimed generation at the resolved cache coordinate. Later failures attempt relinquishment and recursive removal under its cooperative lock; cleanup errors are swallowed to preserve the initiating failure and can retain storage. Success transfers cleanupDir and runtimeCacheDir to the caller, while delegated compilers, identity contexts and construction failures retain their own lifecycle responsibilities.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources At most two deferred publications transfer with the claimed run directory. Failure abandons both before attempting directory removal under the cooperative lock. Native cleanup failures can retain storage.
  */
 export function prepareExecution(
   entryFile: string,
@@ -253,6 +253,9 @@ export function prepareExecution(
       rootDir: context.runtimeRootDir,
     };
   } catch (error) {
+    // A project build can already hold admission when the entry build or
+    // ownership check fails. No caller will receive these handles (#3239).
+    for (const publication of context.publications) publication.abandon();
     removeRuntimeOutput(
       context.processDir,
       context.cacheDir,

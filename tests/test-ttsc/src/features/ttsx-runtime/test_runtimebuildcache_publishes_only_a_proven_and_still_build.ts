@@ -19,7 +19,7 @@ interface Edges {
   /** Runs inside the build, after its outputs were written. */
   after: (emitDir: string, edges: Edges) => void;
   change: (result: TtscBuildResult, emitDir: string) => TtscBuildResult;
-  defer: boolean;
+  defer: boolean | "refuse";
 }
 
 /**
@@ -34,8 +34,8 @@ interface Edges {
  *    Ask for another request's build, for a build whose input moved, without a
  *    name and without a store: each builds, and only the moved one is
  *    replaced.
- * 2. Rewrite the outputs between two reads of a deferred publication, and let one
- *    fail: both report it, finish and free the request.
+ * 2. Refuse the transfer, rewrite outputs between two deferred reads or fail
+ *    a read. Each failure frees the request.
  * 3. Follow the order in which moved inputs are asked first.
  * 4. Restore and adopt a build, compare each path with the new folder, and rewrite
  *    the restored output: the store keeps its own. Park a build whose outputs
@@ -89,7 +89,12 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       admit: () => edges.admitted,
       record: (fresh) => edges.record(fresh),
       recordParked: (parked) => parked,
-      defer: edges.defer ? (value) => (publication = value) : undefined,
+      defer: edges.defer
+        ? (value) => {
+            if (edges.defer === "refuse") throw new Error("transfer refused");
+            publication = value;
+          }
+        : undefined,
       onDecision: ({ outcome, reason }) =>
         decisions.push(reason === undefined ? outcome : `${outcome} ${reason}`),
       build: () => {
@@ -284,6 +289,21 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       first.publication!.park();
       assert.equal(request(directory).built, true);
     });
+
+  ledger.row("a refused publication transfer releases admission", () => {
+    const directory = store();
+    assert.throws(
+      () => request(directory, { defer: "refuse" }),
+      /transfer refused/,
+    );
+    const name = fs
+      .readdirSync(directory)
+      .find((file) => file.endsWith(".lock"));
+    assert.ok(name);
+    const held = RuntimeBuildAdmission.tryEnter(path.join(directory, name));
+    assert.ok(held, "refused transfer kept the request");
+    held.release();
+  });
 
   // 3. The inputs that moved last are asked first, by any later request.
   ledger.row("the order of moved inputs", () => {

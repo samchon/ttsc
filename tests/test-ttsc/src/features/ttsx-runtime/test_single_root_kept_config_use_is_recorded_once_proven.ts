@@ -50,6 +50,7 @@ export function test_single_root_kept_config_use_is_recorded_once_proven(): void
   const awaited = Promise.resolve();
   const steps = [false, awaited, true];
   stored.options.deferRuntimePublication!({
+    abandon: () => undefined,
     step: () => steps.shift()!,
     park: () => undefined,
     request: () => undefined,

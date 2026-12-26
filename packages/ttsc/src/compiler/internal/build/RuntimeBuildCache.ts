@@ -142,7 +142,7 @@ export namespace RuntimeBuildCache {
     /**
      * Take a fresh build's publication instead of running it before return. The
      * caller advances it while the program executes and parks what is left when
-     * the program ends first.
+     * the program ends first. A caller unable to launch must abandon the build.
      */
     defer?: (publication: Publication) => void;
     /** Owned run directory whose launcher parks this process's builds. */
@@ -181,16 +181,16 @@ export namespace RuntimeBuildCache {
    * store.
    *
    * A miss is produced by one run at a time. The producer holds the request's
-   * admission from the miss until its build is stored or parked: inline, when
-   * its publication settles, or when it parks. A build refused for its size
-   * releases it at once, since it is findable only once parked at program end.
+   * admission from the miss until its build is stored, parked or abandoned.
+   * A build refused for its size releases it at once, since it is findable
+   * only once parked at program end.
    * A run that misses meanwhile waits and looks again, once: when it misses
    * again, because the build failed or was not stored, it builds at once
    * without waiting for another producer. A `parkIn` build, whose launcher
    * parks it only when the program ends, publishes at once when a run is
    * waiting for it, and is left to the launcher when that refuses it for size
    * alone. A run that adopts a parked build holds the admission, when free,
-   * until it is stored or parked again.
+   * until it is stored, parked again or abandoned.
    *
    * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
    * @evidence contracts/common.md#clear-and-simple-design Identity, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
@@ -860,6 +860,10 @@ export namespace RuntimeBuildCache {
         props.parkIn !== undefined && props.defer !== undefined;
       let withdraw: (() => void) | undefined;
       const pending: Publication = {
+        abandon: () => {
+          settled = true;
+          admission?.release();
+        },
         step: () => {
           if (settled || parkable) return true;
           try {
@@ -1011,10 +1015,18 @@ export namespace RuntimeBuildCache {
               },
             };
       }
-      if (props.parkIn === undefined) {
-        props.defer!(pending);
+      // The recipient owns the lock only once it accepts the publication.
+      // Adoption and a fresh build can both reach this transfer (#3239).
+      const transfer = (): boolean => {
+        try {
+          props.defer!(pending);
+        } catch (error) {
+          pending.abandon();
+          throw error;
+        }
         return true;
-      }
+      };
+      if (props.parkIn === undefined) return transfer();
       if (publishing && markerProofs === undefined) {
         // A prebuild worker stores its builds after building them. Until a
         // build is stored, the request saved for it, or the receipt its
@@ -1051,8 +1063,7 @@ export namespace RuntimeBuildCache {
             /* Parked again, the build is adopted and stored by a later run. */
           }
         };
-        props.defer!(pending);
-        return true;
+        return transfer();
       }
       try {
         // The launcher parks this build only when its program ends. A run
@@ -1558,7 +1569,6 @@ export namespace RuntimeBuildCache {
       // What parking needs is taken now, before a step consumes it.
       const parkedState = props.parked?.();
       // The publication releases the lock once the build is findable.
-      handed = true;
       defer(
         result,
         record,
@@ -1569,6 +1579,7 @@ export namespace RuntimeBuildCache {
         markerProofs,
         admission,
       );
+      handed = true;
       return result;
     } finally {
       if (!handed) admission?.release();
@@ -1580,15 +1591,30 @@ export namespace RuntimeBuildCache {
    * (`run`'s `defer`).
    *
    * @evidence contracts/common.md#principled-implementation Steps run the same proof, read and write as an inline publication; parking keeps the unrecorded result, its outputs and the proof state for a later request instead of dropping the work.
-   * @evidence contracts/common.md#clear-and-simple-design Two operations: advance one bounded step, or set the rest aside.
+   * @evidence contracts/common.md#clear-and-simple-design The caller advances, parks or abandons the publication according to whether the program runs, ended or failed to start.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A step never publishes before the build's proof holds, and parking never claims a record.
    * @evidence contracts/common.md#meaningful-documentation Members state when to call them and what they do with the outputs.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The interface performs no native operation.
    * @evidenceExclude contracts/performance.md#efficient-algorithms The interface runs no algorithm; run states the steps.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The interface grants no reuse.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the publication until it finishes or parks, and must do one or the other before its output directory goes.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Before removing outputs the caller must await outstanding reads and finish, park or abandon each publication.
    */
   export interface Publication {
+    /**
+     * Release admission without moving outputs after a failed preparation or
+     * launch. Await any read returned by step first. Repeated calls are safe.
+     *
+     * @evidence contracts/common.md#principled-implementation The release retires only the held generation and prevents later steps or parking.
+     * @evidence contracts/common.md#clear-and-simple-design The caller needs no access to the lock or its generation.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts Abandonment neither certifies nor publishes the outputs.
+     * @evidence contracts/common.md#meaningful-documentation States the join requirement and idempotence.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The admission owner handles native locks.
+     * @evidence contracts/performance.md#efficient-algorithms One release delegates lock retirement to the admission owner.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work An abandoned build supplies no new answer.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources The admission leaves the process ledger. The caller still owns the run directory.
+     */
+    abandon(): void;
+
     /**
      * Run one bounded step: true once the publication finished, with or without
      * a record; false to be called again; or a promise of reads on the thread
