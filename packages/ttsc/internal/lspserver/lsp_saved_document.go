@@ -77,15 +77,23 @@ func (p *Proxy) rememberSave(uri string) {
 //
 // The file must be as that save left it. A later write shows in its time, its
 // size or its text, and a creation or a deletion is never a save told twice.
-func (p *Proxy) watcherRepeatsSave(uri string, changeType *int) bool {
+// The editor pump shares each disk check within one decoded batch (#3376).
+func (p *Proxy) watcherRepeatsSave(uri string, changeType *int, echoes map[string]bool) bool {
   saved, known := p.savedDocuments[uri]
+  if !known || changeType == nil || *changeType != fileChangeTypeChanged {
+    return false
+  }
+  if repeated, checked := echoes[uri]; checked {
+    return repeated
+  }
   path, local := filePathFromURI(uri)
-  if !known || !local || changeType == nil || *changeType != fileChangeTypeChanged {
+  if !local {
     return false
   }
   file, err := os.Stat(path)
-  return err == nil &&
+  echoes[uri] = err == nil &&
     file.ModTime().Equal(saved.file.ModTime()) &&
     file.Size() == saved.file.Size() &&
     documentTextMatchesDisk(uri, saved.text)
+  return echoes[uri]
 }
