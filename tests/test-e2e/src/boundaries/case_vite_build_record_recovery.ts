@@ -18,7 +18,6 @@ import { projectSignals } from "../../../../packages/unplugin/lib/core/bridge/pr
 import { readProjectRecordFile } from "../../../../packages/unplugin/lib/core/bridge/readProjectRecordFile.mjs";
 import { waitFor } from "../../../utils/src/internal/waitFor";
 import { OwnedE2eEntry } from "../batch/OwnedE2eEntry";
-import { MYTYPE_V2 } from "../internal/unplugin/internal/adapter-webpack/MYTYPE_V2";
 import { createTypeEdgeProject } from "../internal/unplugin/internal/adapter-webpack/createTypeEdgeProject";
 import { programRuns } from "../internal/unplugin/internal/real-native-envelope/programRuns";
 
@@ -34,6 +33,11 @@ import { programRuns } from "../internal/unplugin/internal/real-native-envelope/
  * 3. Edit only a compiler input with the fallback active, then restore the primary
  *    and confirm another compiler-only edit uses the restored channel.
  * 4. Close each build result and the watcher, then observe the worker's exit.
+ *
+ * A build that is already running may read an edit by itself. The bridge then
+ * moves no signal, since the output is current, and the edit proves nothing
+ * about one. Such a build follows each change of the record, so an edit it took
+ * is repeated with another field until one arrives through the signal.
  *
  * @evidence contracts/testing.md#behavioral-verification One public Vite watch build receives real host-file and signal invalidations. Rollup exposes the invalidation of the exact path before the accepted build starts, along with the build's watch files and cached transform dependencies.
  * @evidence contracts/testing.md#independent-expectations Authored interface fields determine output markers. The scripted native fixture appends one byte per transform. Equal output and the same count prove the host-only edit reused the generation.
@@ -86,7 +90,16 @@ export namespace case_vite_build_record_recovery {
   }
 
   interface Phase {
+    /** The file whose invalidation must start the accepted build. */
     invalidated?: string;
+    /** The signal's text before the edit, for a phase that waits for one. */
+    signal?: string;
+    /** The output of the latest edit. */
+    output: RegExp;
+    /** Write another edit, after a running build took the last one. */
+    repeat?: () => void;
+    /** Each build that ended meanwhile, for a phase that fails. */
+    builds: string[];
     result?: Observation;
   }
 
@@ -113,7 +126,8 @@ export namespace case_vite_build_record_recovery {
     const vite = await TestUnpluginRuntime.loadUnpluginAdapter("vite");
     const failures = new TestFailureLedger();
     const failure = "Vite record watch and retirement";
-    let phase: Phase = {};
+    let phase: Phase = { builds: [], output: /ID: STRING/ };
+    let repeated = 0;
     let invalidations = new Set<string>();
     let active:
       | {
@@ -187,13 +201,25 @@ export namespace case_vite_build_record_recovery {
       } else if (event.code === "END") {
         const ended = active;
         active = undefined;
-        if (
-          ended?.output &&
-          ended.phase === phase &&
-          (phase.invalidated === undefined ||
-            ended.invalidations.has(phase.invalidated))
-        )
-          phase.result ??= ended.output;
+        if (ended?.output === undefined || phase.result !== undefined) return;
+        const current = phase.output.test(ended.output.code);
+        phase.builds.push(
+          `${ended.output.runs} transforms, ${current ? "current" : "earlier"} output, started by ${[...ended.invalidations].map((file) => path.basename(file)).join(", ") || "nothing"}`,
+        );
+        if (!current) return;
+        failures.capture(() => {
+          if (
+            phase.signal !== undefined &&
+            fs.readFileSync(phase.invalidated!, "utf8") === phase.signal
+          )
+            phase.repeat!();
+          else if (
+            ended.phase === phase &&
+            (phase.invalidated === undefined ||
+              ended.invalidations.has(phase.invalidated))
+          )
+            phase.result = ended.output;
+        });
       } else if (event.code === "BUNDLE_END" || event.code === "ERROR") {
         if (event.code === "BUNDLE_END") {
           failures.capture(() => {
@@ -220,9 +246,41 @@ export namespace case_vite_build_record_recovery {
       }
     });
 
-    const expectInvalidation = (file: string): void => {
-      phase = { invalidated: file };
+    const expectInvalidation = (file: string, next: Partial<Phase>): void => {
+      phase = {
+        builds: [],
+        invalidated: file,
+        output: phase.output,
+        ...next,
+      };
       invalidations.clear();
+    };
+    /** Edit the declaration alone, and accept only a build `signal` starts. */
+    const editDeclaration = (
+      signal: string,
+      field: string,
+      type: "boolean" | "number" | "string",
+      before?: () => void,
+    ): void => {
+      let edits = 0;
+      const write = (): void => {
+        const name = edits++ === 0 ? field : `${field}${edits}`;
+        phase.output = new RegExp(`${name}: ${type}`.toUpperCase());
+        fs.writeFileSync(
+          declaration,
+          `export interface MyType { ${name}: ${type} }\n`,
+        );
+      };
+      expectInvalidation(signal, {
+        signal: fs.readFileSync(signal, "utf8"),
+        repeat: () => {
+          repeated += 1;
+          console.log(`Vite watch: a running build took the edit of ${field}`);
+          write();
+        },
+      });
+      before?.();
+      write();
     };
     // A later watch phase settles in seconds; two minutes absorbs a loaded
     // host. The initial build may also compile the native producer from a cold
@@ -233,8 +291,7 @@ export namespace case_vite_build_record_recovery {
       name: string,
       record: string,
       signals: readonly string[],
-      output: RegExp,
-      runs: number,
+      transforms: number,
       timeout: number = phaseTimeout,
     ): Promise<Buffer> => {
       await waitFor(
@@ -246,10 +303,16 @@ export namespace case_vite_build_record_recovery {
           // whole-case abort.
           signal: AbortSignal.timeout(timeout),
         },
-      );
+      ).catch((cause: unknown) => {
+        throw new Error(
+          `Vite watch ${name} saw these builds:\n${phase.builds.join("\n") || "none"}`,
+          { cause },
+        );
+      });
       failures.throwIfFailed(failure);
       const { code, watchFiles, runs: observed } = phase.result!;
-      assert.match(code, output, name);
+      assert.match(code, phase.output, name);
+      const runs = transforms + repeated;
       assert.deepEqual(
         [primary, fallback, primarySignal, fallbackSignal].filter((file) =>
           watchFiles.includes(file),
@@ -273,13 +336,12 @@ export namespace case_vite_build_record_recovery {
           "initial",
           primary,
           [primarySignal],
-          /ID: STRING/,
           1,
           coldBuildTimeout,
         );
         assert.equal(fs.existsSync(fallback), false);
 
-        expectInvalidation(probe);
+        expectInvalidation(probe, {});
         // Rollup END can precede native watch readiness for new paths.
         let attempts = 0;
         await waitFor(
@@ -300,75 +362,54 @@ export namespace case_vite_build_record_recovery {
           "Vite host-only invalidation",
           { check: () => failures.throwIfFailed(failure) },
         );
-        const warm = await verifyBuild(
-          "warm",
-          primary,
-          [primarySignal],
-          /ID: STRING/,
-          1,
-        );
+        const warm = await verifyBuild("warm", primary, [primarySignal], 1);
         assert.deepEqual(warm, original);
 
-        expectInvalidation(primarySignal);
-        fs.writeFileSync(
-          declaration,
-          "export interface MyType { initial: boolean }\n",
-        );
+        editDeclaration(primarySignal, "initial", "boolean");
         const primaryNotified = await verifyBuild(
           "primary notification",
           primary,
           [primarySignal],
-          /INITIAL: BOOLEAN/,
           2,
         );
         assert.notDeepEqual(primaryNotified, original);
 
         // Only the record is blocked. The signal the last build watched still
         // moves, and the build it starts delivers into the fallback.
-        expectInvalidation(primarySignal);
-        fs.renameSync(primary, held);
-        fs.mkdirSync(primary);
-        fs.writeFileSync(declaration, MYTYPE_V2);
+        editDeclaration(primarySignal, "age", "number", () => {
+          fs.renameSync(primary, held);
+          fs.mkdirSync(primary);
+        });
         const backedUp = await verifyBuild(
           "fallback",
           fallback,
           // A build watches every signal the watcher was handed so far.
           [primarySignal, fallbackSignal],
-          /AGE: NUMBER/,
           3,
         );
         assert.deepEqual(fs.readFileSync(held), primaryNotified);
         assert.equal(fs.statSync(primary).isDirectory(), true);
         assert.notDeepEqual(backedUp, original);
 
-        expectInvalidation(fallbackSignal);
-        fs.writeFileSync(
-          declaration,
-          "export interface MyType { active: boolean }\n",
-        );
+        editDeclaration(fallbackSignal, "active", "boolean");
         const notified = await verifyBuild(
           "fallback notification",
           fallback,
           [primarySignal, fallbackSignal],
-          /ACTIVE: BOOLEAN/,
           4,
         );
         assert.notDeepEqual(notified, backedUp);
         const fallbackProof = readProjectRecordFile(fallback);
         assert.ok(fallbackProof);
 
-        expectInvalidation(fallbackSignal);
-        fs.rmdirSync(primary);
-        fs.renameSync(held, primary);
-        fs.writeFileSync(
-          declaration,
-          "export interface MyType { name: string }\n",
-        );
+        editDeclaration(fallbackSignal, "name", "string", () => {
+          fs.rmdirSync(primary);
+          fs.renameSync(held, primary);
+        });
         const repaired = await verifyBuild(
           "restored primary",
           primary,
           [primarySignal, fallbackSignal],
-          /NAME: STRING/,
           5,
         );
         assert.notDeepEqual(repaired, original);
@@ -379,16 +420,13 @@ export namespace case_vite_build_record_recovery {
           fallbackProof.inputs[declaration],
         );
 
-        expectInvalidation(primarySignal);
-        fs.writeFileSync(
-          declaration,
-          "export interface MyType { ready: boolean }\n",
-        );
+        // The fallback's signal moves once more now that the primary record
+        // has the module, and starts a build that this edit may meet.
+        editDeclaration(primarySignal, "ready", "boolean");
         const published = await verifyBuild(
           "restored primary notification",
           primary,
           [primarySignal, fallbackSignal],
-          /READY: BOOLEAN/,
           6,
         );
         assert.notDeepEqual(published, repaired);
@@ -413,7 +451,11 @@ export namespace case_vite_build_record_recovery {
             signal: AbortSignal.timeout(phaseTimeout),
           });
           if (restored)
-            assert.equal(programRuns(runLog), 6, "native runs after close");
+            assert.equal(
+              programRuns(runLog),
+              6 + repeated,
+              "native runs after close",
+            );
         },
       ],
       failure,
