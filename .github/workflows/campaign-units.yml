@@ -1319,6 +1319,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=project_input_alias_retirement_preserves_invalidation,watch_topology_reconciles_project_inputs_after_registration,project_input_match_holders_share_one_reverse_lookup 2>&1 | tee "$RUNNER_TEMP/alias_drop_after.log"
+      - name: Reproduce the hidden config spelling on a folded key
+        id: member_alias_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/hasWatchMemberAliases.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=0e7371a51e77cbd2a10d9065b62822633eea6e1a --worktree -- "$file"
+          log="$RUNNER_TEMP/member_alias_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_member_aliases_account_for_both_pinned_and_listed_spellings >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'missed a pinned spelling hidden by the compiler' "$log"
+      - name: Verify spelling ownership across pinned and listed paths
+        id: member_alias_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_member_aliases_account_for_both_pinned_and_listed_spellings 2>&1 | tee "$RUNNER_TEMP/member_alias_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
