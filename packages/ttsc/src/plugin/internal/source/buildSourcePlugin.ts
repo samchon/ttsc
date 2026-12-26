@@ -81,7 +81,9 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * bounded build owner starts again.
  *
  * Each command ends placement reuse before the next cache write, including
- * artifact preparation and cleanup (#3335).
+ * artifact preparation and cleanup (#3335). A build that uses workspace
+ * package artifacts takes the workspace lease even when the caller supplies
+ * a separate Go object cache (#3391).
  *
  * Where nothing but change times moved, the toolchain is not changed yet:
  * another installation that links the same file of a package store moves them
@@ -705,6 +707,7 @@ function buildSourcePluginAttempt(
           label,
           goBuildCacheRoot: paths.goBuildRoot,
           manageGoBuildCache,
+          manageArtifacts: managePluginCache,
           overlayDirs,
           pluginName: opts.pluginName,
           quiet,
@@ -949,6 +952,7 @@ function compileSourcePlugin(opts: {
   goBinary: string;
   goBuildCacheRoot: string;
   manageGoBuildCache: boolean;
+  manageArtifacts: boolean;
   normalizeGoToolPermissions: boolean;
   preparedDirectory?: string;
   claimPreparedDirectory?: () => void;
@@ -1000,7 +1004,23 @@ function compileSourcePlugin(opts: {
     opts.validatePlacement();
     const scratchBinaryName =
       process.platform === "win32" ? ".ttsc-plugin.exe" : ".ttsc-plugin";
-    let attemptedGoBuildCacheRoot: string | undefined;
+    // A Go override redirects objects only. Package preparation, the helper
+    // and the collector still share the workspace's coordination records.
+    const useArtifacts =
+      opts.manageArtifacts &&
+      SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACTS") === "1" &&
+      !SidecarEnvironment.read(opts.env, "GOCACHEPROG") &&
+      SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACT_RECORD_DIR") ===
+        undefined;
+    const needsWorkspaceLease = opts.manageGoBuildCache || useArtifacts;
+    const coordinationRoot =
+      useArtifacts && !opts.manageGoBuildCache
+        ? path.join(
+            path.dirname(opts.artifactRoot),
+            SourceBuildCacheLayout.GO_BUILD_CACHE_DIRNAME,
+          )
+        : opts.goBuildCacheRoot;
+    let attemptedLeaseRoot: string | undefined;
     let publisherRecording: ReturnType<typeof SourcePackageArtifacts.record> =
       null;
     // Receipt removal and pruning run even on failure. Refuse both on a
@@ -1020,11 +1040,11 @@ function compileSourcePlugin(opts: {
     };
     try {
       withGoBuildCacheLease(
-        opts.goBuildCacheRoot,
-        opts.manageGoBuildCache,
-        (goBuildCacheRoot) => {
+        coordinationRoot,
+        needsWorkspaceLease,
+        (canonicalLeaseRoot) => {
           OwnedSynchronousProcess.checkpoint();
-          attemptedGoBuildCacheRoot = goBuildCacheRoot;
+          attemptedLeaseRoot = canonicalLeaseRoot;
           requireBuildEnvironment(
             opts.environmentWitness,
             opts.pluginName,
@@ -1041,9 +1061,7 @@ function compileSourcePlugin(opts: {
               },
             );
           }
-          opts.validatePlacement(
-            opts.manageGoBuildCache ? "untracked" : undefined,
-          );
+          opts.validatePlacement(needsWorkspaceLease ? "untracked" : undefined);
           const { recording, artifacts, env } = SourcePackageArtifacts.forBuild(
             {
               artifactRoot: opts.artifactRoot,
@@ -1051,7 +1069,9 @@ function compileSourcePlugin(opts: {
               entry: opts.entry,
               env: opts.env,
               goBinary: opts.goBinary,
-              goBuildCacheRoot,
+              goBuildCacheRoot: opts.manageGoBuildCache
+                ? canonicalLeaseRoot
+                : opts.goBuildCacheRoot,
               key: opts.key,
               pluginName: opts.pluginName,
               projectRoot: opts.projectRoot,
@@ -1123,8 +1143,8 @@ function compileSourcePlugin(opts: {
       if (
         !OwnedSynchronousProcess.cancelled() &&
         SourceNativeRetirement.canRelease() &&
-        opts.manageGoBuildCache &&
-        attemptedGoBuildCacheRoot !== undefined &&
+        needsWorkspaceLease &&
+        attemptedLeaseRoot !== undefined &&
         canMaintain()
       ) {
         // The daily pre-build pass cannot see objects the build is about to
@@ -1132,16 +1152,18 @@ function compileSourcePlugin(opts: {
         // size policy after every actual cold-build attempt so churn cannot
         // grow the cache unchecked behind a fresh daily marker. Cancellation
         // still releases the lease and scratch, but admits no new maintenance.
-        pruneGoBuildCacheRoot(attemptedGoBuildCacheRoot, { grown: true });
+        if (opts.manageGoBuildCache)
+          pruneGoBuildCacheRoot(attemptedLeaseRoot, { grown: true });
         prunePackageArtifactRoot(
-          attemptedGoBuildCacheRoot,
+          attemptedLeaseRoot,
           opts.artifactRoot,
           undefined,
           {
             // Only a build that asks for package artifacts can have added some.
-            force:
-              SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACTS") ===
-              "1",
+            force: useArtifacts,
+            external: opts.manageGoBuildCache
+              ? undefined
+              : { project: opts.projectRoot, objects: opts.goBuildCacheRoot },
           },
         );
       }
