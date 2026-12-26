@@ -465,9 +465,9 @@ export namespace RuntimeBuildInputs {
         // Only private destination values are normalized. The relative layout
         // remains in the identity because source maps are output-relative.
         return (identified = JSON.stringify({
-          // Older traces could miss referenced configs or changes to their
-          // source membership (#3323, #3338).
-          format: 8,
+          // Older traces could miss source redirects through package links,
+          // relative config inputs and manifest options (#3354, #3357, #3358).
+          format: 9,
           version: identities.version,
           compiler,
           args: inspected.args.map(privately),

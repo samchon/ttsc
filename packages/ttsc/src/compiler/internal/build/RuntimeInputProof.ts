@@ -536,6 +536,7 @@ export namespace RuntimeInputProof {
       const project = readProjectConfig({
         cwd: path.dirname(file),
         tsconfig: file,
+        reference: true,
       });
       return CompilerRootNames.sourceRoot(
         project.configPaths,

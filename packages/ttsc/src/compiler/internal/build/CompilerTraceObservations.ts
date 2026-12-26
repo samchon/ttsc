@@ -65,7 +65,8 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *   count gates a reference diagnostic keeps its includes. Listed declaration
  *   outputs keep the possible source names that can redirect their imports,
  *   including those reached through preserved package links.
- *   An incomplete chain prevents publication.
+ *   Each reference keeps the selected config path for relative lookups.
+ *   An incomplete chain or an expanding link cycle prevents publication.
  *
  * Paths are witnessed after the compile too, so a link that moved, or a folder
  * renamed into place, after the clock reference leaves nothing recorded: the
@@ -79,7 +80,7 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, directory listings are recorded whole, and a descent is skipped only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state what the compiler reports, what it does not, how each gap is covered, and why recording replaces the per-run query.
  * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve; directory kinds follow links as the compiler's enumeration does, and names are compared as returned.
- * @evidence contracts/performance.md#efficient-algorithms One pass over the output and one content witness per read file. Each include base needs a directory walk or a literal file check. Declaration paths visit their ancestor directories to find matching reference outputs. Fixed references avoid walking unrelated source trees.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over the output and one content witness per read file. Each include base needs a directory walk or a literal file check. Distinct declaration spellings share the observed real paths and visit their ancestors to find matching outputs. Linked configs check the displaced ancestors of their own branch. Fixed references avoid walking unrelated source trees.
  * @evidence contracts/performance.md#reuse-equivalent-work The returned population is stored with the emit and replayed by every later run in place of a compiler query.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The population grows with the Program's files, probes and include directories and transfers to the caller; no handle is retained.
  */
@@ -801,11 +802,15 @@ export namespace CompilerTraceObservations {
     const missingDirectories = new Set<string>();
     const configChains: ReferenceRoots[] = [];
     const projects = new Map<string, ReferenceRoots>();
-    const visited = new Set<string>([path.resolve(entryConfig)]);
-    const queue = [path.resolve(entryConfig)];
+    const entry = path.resolve(entryConfig);
+    const visited = new Set<string>([entry]);
+    type Link = { physical: string; parent: Link | undefined };
+    const queue: { current: string; linked: Link | undefined }[] = [
+      { current: entry, linked: undefined },
+    ];
 
     while (queue.length !== 0) {
-      const current = queue.pop()!;
+      const { current, linked } = queue.pop()!;
       let declared: { references?: unknown };
       try {
         declared = configOf(current);
@@ -835,6 +840,7 @@ export namespace CompilerTraceObservations {
           refProject = readProjectConfig({
             cwd: path.dirname(resolvedRef),
             tsconfig: resolvedRef,
+            reference: true,
           });
         } catch {
           return undefined;
@@ -844,7 +850,16 @@ export namespace CompilerTraceObservations {
           refProject.rootSelection === undefined
         )
           return undefined;
-        visited.add(path.resolve(refProject.path));
+        // A directory link back into this graph can produce a fresh spelling
+        // on every visit. Check only linked ancestors of this branch. Sibling
+        // aliases may select distinct relative inputs (#3357).
+        const physical = refProject.identity.physicalConfigPath;
+        let parent = linked;
+        if (physical !== resolvedRef) {
+          for (let link = linked; link; link = link.parent)
+            if (link.physical === physical) return undefined;
+          parent = { physical, parent: linked };
+        }
         for (const [file, config] of refProject.configFiles ?? []) {
           // A custom mapper can introduce arbitrary source extensions.
           if (
@@ -867,9 +882,8 @@ export namespace CompilerTraceObservations {
         };
         configChains.push(chain);
         projects.set(resolvedRef, chain);
-        projects.set(path.resolve(refProject.path), chain);
         checkParent(current, chain);
-        queue.push(path.resolve(refProject.path));
+        queue.push({ current: resolvedRef, linked: parent });
       }
     }
 
