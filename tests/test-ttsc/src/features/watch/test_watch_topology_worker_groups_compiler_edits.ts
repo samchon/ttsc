@@ -32,7 +32,9 @@ export async function test_watch_topology_worker_groups_compiler_edits(): Promis
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-edit-port-"));
   const tsconfig = path.join(root, "tsconfig.json");
   fs.writeFileSync(tsconfig, '{"compilerOptions":{"noEmit":true}}');
-  const files = Array.from({ length: 10 }, (_, i) => path.join(root, `${i}.ts`));
+  const files = Array.from({ length: 10 }, (_, i) =>
+    path.join(root, `${i}.ts`),
+  );
   for (const file of files) fs.writeFileSync(file, "export default 0;");
   const recorded = recordWatchers(watchDirectoryThroughFsWatch);
   const sent: string[] = [];

@@ -10,8 +10,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 
 /**
- * Verifies that adding compiler questions does not grow the stored graph.
- * The runtime already replays those questions from its compiler record (#3293).
+ * Verifies that adding compiler questions does not grow the stored graph. The
+ * runtime already replays those questions from its compiler record (#3293).
  *
  * 1. Record a native build with mixed compiler and plugin questions.
  * 2. Grow the compiler population and compare serialized graph sizes.
@@ -140,7 +140,7 @@ export function test_runtimebuildinputs_store_only_native_graph_questions(): voi
     assert.equal(proof.admit(stored, emit), false);
     fs.writeFileSync(rules, "first");
     assert.equal(proof.admit(stored, emit), true);
-    const accepts = (changes: Partial<typeof graph>) =>
+    const accepts = (changes: Partial<typeof graph>): boolean =>
       proof.admit(record({ ...fresh, graph: { ...graph, ...changes } }), emit);
     const empty = { inputHashes: {}, inputRealpaths: {} };
     assert.equal(accepts({ ...empty, inputObservations: {} }), true);

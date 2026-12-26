@@ -17,8 +17,8 @@ import type { RuntimeManifest } from "./RuntimeManifest";
  * and a later call repeats the read.
  *
  * An inherited manifest without actual emit provenance cannot be recovered from
- * this process's unknown preparation inputs and is rejected explicitly.
- * The child freezes its parsed ownership lists in place. Registered callback
+ * this process's unknown preparation inputs and is rejected explicitly. The
+ * child freezes its parsed ownership lists in place. Registered callback
  * results are copied on admission so later caller mutation cannot replace the
  * build metadata behind an ownership index.
  *
@@ -96,9 +96,9 @@ export namespace RuntimeManifestRegistry {
   }
 
   /**
-   * Take ownership of the JSON a direct ttsx child just parsed.
-   * Unrecognized metadata yields null. A recognized build without compiler
-   * provenance throws so the child can retry a corrected manifest.
+   * Take ownership of the JSON a direct ttsx child just parsed. Unrecognized
+   * metadata yields null. A recognized build without compiler provenance throws
+   * so the child can retry a corrected manifest.
    *
    * @internal
    * @evidence contracts/common.md#principled-implementation The wire grammar distinguishes malformed metadata from a recognized checked build. Only the latter requires an absolute output-to-source record.
@@ -110,7 +110,9 @@ export namespace RuntimeManifestRegistry {
    * @evidence contracts/performance.md#reuse-equivalent-work The environment reader shares a successful decode and ordinary absence. An invalid provenance record leaves no cached result.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The returned snapshot keeps one build's metadata. A rejected value leaves no retained state or open file in this decoder.
    */
-  export function takeInheritedManifest(value: unknown): RuntimeManifest | null {
+  export function takeInheritedManifest(
+    value: unknown,
+  ): RuntimeManifest | null {
     if (!isRuntimeManifestShape(value)) return null;
     const { emittedSources, emittedSourceProofFailures, ...metadata } = value;
     if (!RuntimeEmitProvenance.isRecord(emittedSources)) {

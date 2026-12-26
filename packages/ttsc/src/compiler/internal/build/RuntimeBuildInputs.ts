@@ -57,8 +57,8 @@ export namespace RuntimeBuildInputs {
    * emit-input sidecar. Check hosts need their declared observation protocol
    * and complete descriptor discovery; a build without plugins traces its own
    * compile. Custom selections are reusable only when they name that same
-   * package-backed compiler. A private record needs only native predicates
-   * from a covered graph. The caller keeps the fresh graph for this run.
+   * package-backed compiler. A private record needs only native predicates from
+   * a covered graph. The caller keeps the fresh graph for this run.
    *
    * @evidence contracts/common.md#principled-implementation Eligibility requires a private emitting request with provenance, complete descriptor selection and supported check witnesses; the replay after a build brackets what its compiler read, and result admission requires complete emitted-source ownership.
    * @evidence contracts/common.md#clear-and-simple-design Identity names the request, record conservatively merges original descriptor observations into the fresh generation, and admission with the replay checks its complete proof. Missing or conflicting declarations stay unavailable.
@@ -682,8 +682,7 @@ export namespace RuntimeBuildInputs {
       // Replay takes compiler questions from the combined report. Confirm
       // this covers the graph once, before storing it (#3290).
       const graph = replayGraph(result, execution.projectRoot);
-      if (graph === false)
-        return { ...result, observationsComplete: false };
+      if (graph === false) return { ...result, observationsComplete: false };
       if (loaded === undefined)
         return graph === result.graph ? result : { ...result, graph };
       // Evaluation-time reads differ between a cold typed configuration and

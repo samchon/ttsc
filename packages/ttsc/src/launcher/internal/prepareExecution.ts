@@ -282,8 +282,8 @@ export function prepareExecution(
  */
 export namespace prepareExecution {
   /**
-   * Give up an unpublished preparation, including a failed manifest write.
-   * The caller retains the error and owns any workers it started.
+   * Give up an unpublished preparation, including a failed manifest write. The
+   * caller retains the error and owns any workers it started.
    *
    * @evidence contracts/common.md#principled-implementation No consumer received the emit. Its index and admissions can go even if a worker still holds the directory.
    * @evidence contracts/common.md#clear-and-simple-design Preparation and registration use the same rollback before transferring ownership to a program.

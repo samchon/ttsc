@@ -13,8 +13,8 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
 
 /**
- * Verifies that delegated projects deliver their own batches before a build.
- * A reply from the root port cannot order another port's messages (#3294).
+ * Verifies that delegated projects deliver their own batches before a build. A
+ * reply from the root port cannot order another port's messages (#3294).
  *
  * 1. Expire the timer between two edits on one port and let the root reply.
  * 2. Join another project during delivery. Keep the third project quiet.

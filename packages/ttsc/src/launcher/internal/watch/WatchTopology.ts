@@ -499,8 +499,8 @@ export class WatchTopology {
   private reloadFiles = new Map<string, string>();
 
   /**
-   * One delivery awaiting the other watch lane per compiler reload file.
-   * On macOS the recursive project notification can arrive after the reload
+   * One delivery awaiting the other watch lane per compiler reload file. On
+   * macOS the recursive project notification can arrive after the reload
    * started by the file watcher. Project-only inputs have no such counterpart
    * and their paths can turn over without bound.
    */
@@ -3369,7 +3369,11 @@ export class WatchTopology {
           );
           continue;
         }
-        this.decideCompilerDirectoryNotification(notification, refreshes, batch);
+        this.decideCompilerDirectoryNotification(
+          notification,
+          refreshes,
+          batch,
+        );
       }
     } finally {
       // Finish before membership questions or a delivery barrier (#3304).
@@ -4588,9 +4592,9 @@ export class WatchTopology {
 
   /**
    * A new project baseline already covers earlier compiler deliveries. The
-   * compiler watcher can still owe a delivery for a project announcement,
-   * even after the project withdrew that file. A new baseline observing
-   * different bytes or a different owner supersedes that announcement too.
+   * compiler watcher can still owe a delivery for a project announcement, even
+   * after the project withdrew that file. A new baseline observing different
+   * bytes or a different owner supersedes that announcement too.
    */
   private reconcileConfigAnnouncements(): void {
     for (const [key, pending] of this.announcedConfigStates) {

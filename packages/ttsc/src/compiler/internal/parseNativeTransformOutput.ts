@@ -383,8 +383,8 @@ function parseGraphEdges(value: unknown): Record<string, string[]> | undefined {
  * entries that are not arrays are dropped, and non-string list members are
  * filtered. Empty arrays remain as graph nodes because leaf membership binds
  * compiler input proof. A section carrying nothing usable supplies no graph.
- * Losing a proof entry withdraws reuse even when another entry survives.
- * A later report cannot restore an earlier host's lost answer (#3305).
+ * Losing a proof entry withdraws reuse even when another entry survives. A
+ * later report cannot restore an earlier host's lost answer (#3305).
  *
  * Optional resolver-input members are left off when empty. A consumer that
  * narrows on their declared optional types therefore sees the same shape from
@@ -399,9 +399,7 @@ function parseGraphEdges(value: unknown): Record<string, string[]> | undefined {
  * @evidence contracts/performance.md#bound-retention-and-release-resources Temporary enumeration arrays and parsed maps are call-owned; the returned DTO transfers to its caller without a historical cache, descriptor or task. The input wire value remains caller-owned and no byte or member cap is added.
  * @evidence contracts/portability.md#os-neutral-implementation Logical graph keys retain compiler protocol spelling; delegated physical/predicate decoding uses native path validation, and reported case policy is preserved rather than inferred from the OS. Decoding performs no filesystem observation or fixture-specific path substitution.
  */
-export function parseReferenceGraph(
-  value: unknown,
-): {
+export function parseReferenceGraph(value: unknown): {
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   observationsComplete?: false;
 } {
@@ -562,8 +560,8 @@ export function parseReferenceGraph(
  * Parse path-keyed predicate observations and retain malformed entries as
  * failures. The native compile envelope's complete observation population uses
  * the same predicate grammar as a graph's, so it is parsed here too. A
- * malformed container is distinct from an omitted map. It has no entry
- * under which to report the lost evidence (#3305).
+ * malformed container is distinct from an omitted map. It has no entry under
+ * which to report the lost evidence (#3305).
  *
  * @evidence contracts/common.md#principled-implementation Each entry is admitted only when every member it carries has the predicate grammar; a malformed or self-contradictory entry is reported as a failure under its key instead of being dropped, so a consumer cannot mistake a partial population for a complete one.
  * @evidence contracts/common.md#clear-and-simple-design One parser serves the graph section and the complete population, which share one wire shape.

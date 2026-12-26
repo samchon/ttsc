@@ -15,8 +15,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies a readmitted config can return to previously announced bytes.
  *
  * Withdrawing a reload file lets its contents change without a project event.
- * The next publication reads those new contents, so the old announcement
- * cannot identify the next write even when the physical owner stays put.
+ * The next publication reads those new contents, so the old announcement cannot
+ * identify the next write even when the physical owner stays put.
  *
  * 1. Write a project-only file, withdraw it and change it before publication.
  * 2. Deliver a stale event, then restore the earlier bytes in place.

@@ -22,8 +22,8 @@ import { authorTransformServe } from "../../internal/authorTransformServe";
  *
  * 1. Decode the recorded transform, check and compile results and require every
  *    member in the decoded value. Add an empty path to a complete compile
- *    report and require the output to survive without its proof. A graph
- *    keeps its other observations alongside the failure.
+ *    report and require the output to survive without its proof. A graph keeps
+ *    its other observations alongside the failure.
  * 2. Ask a resident host with every reuse grant, require the recorded request, and
  *    read the recorded reply.
  *
@@ -102,7 +102,10 @@ export async function test_host_messages_survive_the_launcher(): Promise<void> {
   );
   const graph = {
     configs: ["tsconfig.json"],
-    inputObservations: { "main.ts": { fileExists: true }, "": { stat: "file" } },
+    inputObservations: {
+      "main.ts": { fileExists: true },
+      "": { stat: "file" },
+    },
   };
   const decoded = parseNativeTransformOutput(
     JSON.stringify({ typescript: {}, graph }),

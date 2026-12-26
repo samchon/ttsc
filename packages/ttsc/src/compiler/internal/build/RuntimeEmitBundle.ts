@@ -822,8 +822,8 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Drop the shared index and close every reader before giving up an emit.
-   * A later read reopens the artifact. Close errors are ignored.
+   * Drop the shared index and close every reader before giving up an emit. A
+   * later read reopens the artifact. Close errors are ignored.
    *
    * @param root The run's pinned physical emit directory. Omit only when the
    *   whole process gives up its bundles. Resolving a link again at retirement

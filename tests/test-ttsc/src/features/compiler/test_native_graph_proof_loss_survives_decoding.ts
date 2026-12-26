@@ -8,8 +8,8 @@ import { runNativeCheckWithObservations } from "../../../../../packages/ttsc/src
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a usable graph cannot hide a lost proof (#3305). Another phase
- * can report the same path without having seen the earlier host's input.
+ * Verifies a usable graph cannot hide a lost proof (#3305). Another phase can
+ * report the same path without having seen the earlier host's input.
  *
  * 1. Decode malformed proof maps beside valid predicates and source output.
  * 2. Deliver each through the check and emit channels with complete reads.

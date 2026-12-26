@@ -73,8 +73,8 @@ import { publishHostInputs } from "./publishHostInputs";
  * inputs or outputs across watch and one-shot runs.
  *
  * An ordinary project needs neither runtime output recovery nor external
- * ownership probes. Both reach the bundle reader, so load each at its first
- * use and let the module loader share it across builds (#3308).
+ * ownership probes. Both reach the bundle reader, so load each at its first use
+ * and let the module loader share it across builds (#3308).
  *
  * @evidence contracts/common.md#principled-implementation Resolution, preparation and ordered execution share selected project/plugin semantics, with independent failed-plugin diagnostic recovery preserving the original failure.
  * @evidence contracts/common.md#clear-and-simple-design The grouping owns build phase policy while native argv, flag classification, diagnostic normalization and watch lifetime remain separate responsibilities.

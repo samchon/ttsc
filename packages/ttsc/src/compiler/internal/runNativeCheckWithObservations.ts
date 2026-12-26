@@ -30,8 +30,8 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * or cleanup retain the original build result with incomplete observations, so
  * loss of caching cannot turn a fresh successful emit into failure. Workspace
  * project paths are decoded only for checks that requested them. A complete
- * compiler report must support its own legacy graph witnesses before the
- * check and emit phases can share a proof (#3305).
+ * compiler report must support its own legacy graph witnesses before the check
+ * and emit phases can share a proof (#3305).
  *
  * The callback receives only additional transport arguments. This operation
  * owns their accepted canonical private directory and attempts file and empty

@@ -12,9 +12,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Adopt a project and give its marker a separate live process identity.
  * 2. Replace the same state under a different plugin environment. Read both
- *    versions and their maps for the first time after pruning, including a
- *    map moved aside by an interrupted prune. Recreate the first marker
- *    between inspection and retirement.
+ *    versions and their maps for the first time after pruning, including a map
+ *    moved aside by an interrupted prune. Recreate the first marker between
+ *    inspection and retirement.
  * 3. Expire the old marker and keep the shared module and current bytes.
  * 4. Keep two live names with identical contents under zero history.
  *

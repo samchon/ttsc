@@ -25,8 +25,8 @@ interface Entry {
  * 1. Store one build and serve an intact forgery of it without building.
  * 2. Break one part of the record or the bundle, with outputs restored as files
  *    and as one bundle: the request builds and keeps no restored file.
- * 3. Park a build and serve it. Damage one part at a time and require a
- *    fresh build, including when incremental seeding is enabled.
+ * 3. Park a build and serve it. Damage one part at a time and require a fresh
+ *    build, including when incremental seeding is enabled.
  * 4. Refuse malformed verdicts and diagnostics in both forms. Ask a publisher
  *    to store a park that lost a listed map.
  *

@@ -811,8 +811,8 @@ export namespace WorkspaceProjectWatch {
      *
      * @param change What its watch heard, when that asks for the cycle. It
      *   tells when the wait of the batch began.
-     * @param flush The same function for every notification from one watch.
-     *   A cycle requested by a check has no worker batch to deliver.
+     * @param flush The same function for every notification from one watch. A
+     *   cycle requested by a check has no worker batch to deliver.
      * @evidence contracts/common.md#principled-implementation Only watch notifications supply a delivery request. A retired watch cannot delay a new batch or fail its replacement.
      * @evidence contracts/common.md#clear-and-simple-design The launcher's trigger already coalesces requests into one cycle.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts Every observed change is forwarded; none is dropped as redundant here.

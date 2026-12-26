@@ -897,10 +897,10 @@ async function prunePublications(
 }
 
 /**
- * The manifest's fingerprint and keys, with no keys for a malformed file.
- * A publication replaces a manifest by renaming a new file over it, so its
- * file identity, creation time and size name its content. A marked use changes
- * none of them.
+ * The manifest's fingerprint and keys, with no keys for a malformed file. A
+ * publication replaces a manifest by renaming a new file over it, so its file
+ * identity, creation time and size name its content. A marked use changes none
+ * of them.
  */
 async function manifestKeys(
   file: string,
@@ -991,13 +991,17 @@ async function writePayloads(
  * Mark a publication used, so the store keeps the ones its processes still
  * adopt. Its time orders the others. The marker keeps it until this module's
  * thread exits or the module selects another state of its identity. Publish the
- * marker before confirming the lazy payloads. A concurrent prune then sees
- * the marker on its second listing or the reader observes the move (#3299).
+ * marker before confirming the lazy payloads. A concurrent prune then sees the
+ * marker on its second listing or the reader observes the move (#3299).
  */
 async function markUsed(
   store: string,
   file: string,
-  reader?: { fingerprint: string; keys: string[]; io: SharedCompilePayloads.IO },
+  reader?: {
+    fingerprint: string;
+    keys: string[];
+    io: SharedCompilePayloads.IO;
+  },
 ): Promise<boolean> {
   const now = new Date();
   await fs.promises.utimes(file, now, now).catch(() => undefined);
@@ -1064,8 +1068,8 @@ async function markUsed(
 
 /**
  * Read a publication, or `undefined` when it is absent or unusable or was
- * refused by this process. Marking confirms payload availability. Its texts
- * and maps stay in the store until they are used.
+ * refused by this process. Marking confirms payload availability. Its texts and
+ * maps stay in the store until they are used.
  */
 async function readPublication(
   store: string,
