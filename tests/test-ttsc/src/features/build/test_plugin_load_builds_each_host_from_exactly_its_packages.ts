@@ -28,10 +28,10 @@ import type { answerCommands } from "../../internal/answerCommands";
  *    may come of either, and the next load builds again.
  * 3. Transform with the check alone, and compare the request to its host with the
  *    answer for each status.
- * 4. Count how often an unchanged load asks the disk for a large SDK.
+ * 4. Count SDK observations, then edit the SDK in the caller's decision.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader runs whole over real descriptors, sources and cache. The authored build reads the workspace the product composed and writes what it found as the binary.
- * @evidence contracts/testing.md#independent-expectations Entries, package names and their order are literals of the host contract.
+ * @evidence contracts/testing.md#independent-expectations Entries, package names and their order are literals of the host contract. Each finished key needs a fresh check. A later SDK edit changes the contributor's environment but cannot rewrite the host's key.
  * @evidence contracts/testing.md#distinguishing-cases A linked transform, an executable with and without the capability, both, a declined omission, a warm load, a failed build, a library that is a program, and a passed and failed check.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: Go, the descriptor runtime and the resident host are answered here.
  */
@@ -176,6 +176,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
         ]),
       ),
       sources: Object.keys(loaded.pluginSources),
+      states: loaded.pluginSources,
     };
   };
   const adapter = [
@@ -346,9 +347,8 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
   }
 
   // 4. An SDK that is no ttsc package is proven file by file. An unchanged load
-  // asks the disk for it once for all selections and the report of its sources,
-  // and once for each finished key. It grows last, since every load after that
-  // reads it.
+  // asks the disk for it once for all selections and once for each finished
+  // key. The source report shares the final cache admission's observations.
   const population = 600;
   for (let index = 0; index < population; ++index)
     fs.writeFileSync(file(`sdk/src/runtime/unit${index}.go`), "package x\n");
@@ -368,4 +368,16 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
       names.join(),
     );
   }
+
+  // A callback ends that sharing even if it never runs Go (#3242).
+  const before = load(["check", "host"]).states;
+  const after = load(["check", "host"], () => {
+    fs.appendFileSync(file("sdk/src/runtime/unit0.go"), "// edited\n");
+    return true;
+  }).states;
+  assert.ok(before[file("rules")]);
+  assert.ok(after[file("rules")]);
+  assert.notEqual(after[file("rules")], before[file("rules")]);
+  assert.ok(before[file("host")]);
+  assert.equal(after[file("host")], before[file("host")]);
 }

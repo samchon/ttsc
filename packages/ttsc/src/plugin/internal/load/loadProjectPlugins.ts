@@ -123,7 +123,7 @@ import { validatePluginSource } from "./validatePluginSource";
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains result provenance, environment and path options; helper comments explain input races, conservative proof omission, fallback authority and cleanup. Member/tag spacing and separated concepts follow the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native path handling and hidden spawn with explicit argv/environment implement OS-neutral selection and process execution. Physical identities are preserved separately from lexical candidates; Bun-specific differences are capability decisions, not OS guesses.
  * @evidence contracts/performance.md#efficient-algorithms Input merging and conflicts use Sets/maps and sorted path populations, with path/key/value byte costs. Discovery selects configs and packages twice over one reading of their files, and hashes them again when the load closes; the lookup of an entry observes only what the resolver reads before the file it selects; descriptor work includes runtime probes, full observation/JSON processing and possibly synchronous evaluation. Watch-only preliminary publication can temporarily digest/watch the full admitted module as well as its package before kind is known; callbacks delegate topology reconciliation. Load-local replacement readings serve preliminary and final publication. Package selection groups equivalent module contexts and batches entries through Go list without dependency compilation; per-load selected-tool manifest readers share overlay readings. Builds delegate source/environment hashing, copying, cold materialized ownership admission and Go execution; per-load digest maps share selected work. Composition can be quadratic in configured plugins/aliases, and native lookup/file/output bytes are not bounded by plugin count alone.
- * @evidence contracts/performance.md#reuse-equivalent-work Descriptor hits require the cache's context/environment/runtime/version identity and matching recorded projections, subject to producer declarations and sequential-observation limits; post-evaluation verification shares one per-entry observation map across parsed, runtime and merged host-input checks, and the recorded answers of a load share one until a descriptor is evaluated. Bracketed project-host discovery, its hashes and the entry resolver take one reading of each config and manifest, one resolution of each direct dependency and one lookup of each plugin specifier. Synchronous multi-directory package-selection and plugin-source loops share a loop-local witness observation map without crossing yields or builds. Per-load source/environment maps share directory-keyed digests between package selection and builds, and one selected transform host serves linked contributors. Across processes, the record store opened here proves unchanged sources, toolchain and runtime from separable metadata and answers equal package selections and runtime probes (#1721, #1722, #1723); a store whose root lies inside a plugin source is withdrawn before any source is proven. These identities do not certify every undeclared read or atomic filesystem stability.
+ * @evidence contracts/performance.md#reuse-equivalent-work Descriptor hits require the cache's context/environment/runtime/version identity and matching recorded projections, subject to producer declarations and sequential-observation limits; post-evaluation verification shares one per-entry observation map across parsed, runtime and merged host-input checks, and the recorded answers of a load share one until a descriptor is evaluated. Bracketed project-host discovery, its hashes and the entry resolver take one reading of each config and manifest, one resolution of each direct dependency and one lookup of each plugin specifier. Each finished key checks its own witness. Contributor reports can reuse the last cache admission's native observations until a Go command, caller callback or handoff. Detached workspaces get a fresh comparison. Per-load source/environment maps share directory-keyed digests between package selection and builds, and one selected transform host serves linked contributors. Across processes, the record store opened here proves unchanged sources, toolchain and runtime from separable metadata and answers equal package selections and runtime probes (#1721, #1722, #1723); a store whose root lies inside a plugin source is withdrawn before any source is proven. These identities do not certify every undeclared read or atomic filesystem stability.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Finally restores injected environment locators, attempts evaluator directory removal and closes direct-evaluator diagnostic descriptors. Close/removal can fail; synchronous completion concerns the selected evaluator and does not certify arbitrary descendants are gone. Generation maps/results scale with observed data, and disk diagnostics/result/observation files have no independent byte ceiling here. Default disk pruning has its own interval/protection/failure policy; explicit roots remain caller-owned.
  */
 export function loadProjectPlugins(options: {
@@ -713,10 +713,15 @@ export namespace loadProjectPlugins {
     // same content admits without asking Go again (#2779).
     const selections = new Map<string, NativeSourcePackages.Package>();
     const workspaceWitnesses: PluginBuildEnvironmentWitness.Record[] = [];
+    let reportReadings: Map<string, string> | undefined;
     const onWorkspaceEnvironment: NonNullable<
       Parameters<typeof buildSourcePlugin>[0]["onWorkspaceEnvironment"]
-    > = ({ matchesSource, witness }) => {
+    > = ({ matchesSource, witness }, currentReadings) => {
       if (!matchesSource) workspaceWitnesses.push(witness);
+      // A deferred workspace link runs after the loader returned its report.
+      if (!options.workspaceOwner)
+        reportReadings =
+          workspaceWitnesses.length === 0 ? currentReadings : undefined;
       onWorkspaceFailure?.(witness);
     };
     const compilerDeclaration =
@@ -1265,12 +1270,12 @@ export namespace loadProjectPlugins {
         };
       });
       const ordered = orderNativePlugins(selected);
-      if (
-        standalone !== undefined &&
-        options.skipStandaloneCheck !== true &&
-        !options.skipStandaloneCheck?.(ordered)
-      )
-        ordered.find((plugin) => plugin.linkedCheck)!.binary = standalone();
+      if (standalone !== undefined && options.skipStandaloneCheck !== true) {
+        // The caller can change SDK inputs before returning its decision.
+        reportReadings = undefined;
+        if (!options.skipStandaloneCheck?.(ordered))
+          ordered.find((plugin) => plugin.linkedCheck)!.binary = standalone();
+      }
       return ordered;
     };
     const paths = cache.select();
@@ -1290,16 +1295,19 @@ export namespace loadProjectPlugins {
             project.root,
           );
     const workspaceInputs = environment();
-    if (selectedWatchInputs !== undefined)
+    if (selectedWatchInputs !== undefined) {
+      reportReadings = undefined;
       yield options.onWatchInputs?.(
         selectedWatchInputs,
         effectiveSourceIdentities,
         workspaceInputs ?? {},
       );
+    }
     const finalPhase = HostInputObservationPhase.create();
-    // Even a build that ran no command could have waited for another host.
-    // Workspace and source publication share a fresh batch after that wait.
-    const currentWorkspaceReadings = new Map<string, string>();
+    // Contributor reports can share the last cache admission's SDK checks,
+    // never a pre-build selection. Detached workspaces need fresh proof.
+    const currentWorkspaceReadings =
+      reportReadings ?? new Map<string, string>();
     const workspacesQualified = workspaceWitnesses.every((witness) =>
       PluginBuildEnvironmentWitness.holds(
         witness,
