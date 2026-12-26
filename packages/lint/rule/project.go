@@ -541,22 +541,22 @@ type ProjectSourceChanges struct {
 // while its inputs stand. The host then skips Check and reports the findings of
 // the previous Check again.
 //
-// Implementing it promises that Check depends on nothing but its severity, its
-// options, its project's identity without LifecycleID, the compiler options of
-// the Program, the reads it made through ProjectContext.Inputs and the sources
-// ReuseProjectState answers for, which include a module that enters. The host
-// confirms all but the last. A rule that uses the checker cannot promise this,
-// so the host asks only a rule whose NeedsTypeChecker returns false and whose
-// UsesProjectInputReader returns true.
+// Check may depend only on the inputs the host and rule confirm. The host
+// checks severity, rule options, project identity without LifecycleID and
+// compiler options. It confirms reads through ProjectContext.Inputs and
+// answers from ProjectContext.ResolvedModule, including unresolved names.
+// ReuseProjectState answers for the sources the rule consumed and for any
+// new source that might change its result. The host asks only a rule whose
+// NeedsTypeChecker returns false and whose UsesProjectInputReader returns true.
 //
 // @evidence contracts/common.md#principled-implementation The host compares what it can observe, and the rule answers for the sources it selected, which only it knows.
 // @evidence contracts/common.md#clear-and-simple-design One optional method extends ProjectRule; other rules keep running in every cycle.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The marker is no proof: the host repeats the recorded reads before it keeps a result.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A new resolution map can redirect an import between two unchanged files. The host compares the actual answers before reusing the result.
 // @evidence contracts/common.md#meaningful-documentation Native prose lists every dependency the promise covers and who confirms it.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The interface performs no native operation.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The interface declares no algorithm.
-// @evidence contracts/performance.md#reuse-equivalent-work A result stands exactly while none of its inputs moved.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The host keeps one result per rule and project.
+// @evidence contracts/performance.md#reuse-equivalent-work Shared compiler resolution maps preserve module answers. After a rebuild, the host checks only the queries each rule made.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The host keeps one result per rule and project. Its module records hold names and resolution maps, without the Program or lookup callback.
 type ProjectResultReuseRule interface {
   ProjectRule
 
@@ -632,8 +632,8 @@ func (c *ProjectContext) DecodeOptions(out interface{}) error {
 
 // SetState attaches one contributor-owned value to this rule's evaluated
 // result. The exact value is returned to file rules in the same Program cycle;
-// contributors own any synchronization needed inside it. The host does not
-// serialize the value or retain it for a later watch or LSP rebuild.
+// contributors own any synchronization needed inside it. A resident host may
+// pass the value to ProjectResultReuseRule.ReuseProjectState on a later cycle.
 //
 // @evidence contracts/common.md#principled-implementation Only an active context with a state-setter capability publishes the exact supplied value into the current evaluated cycle.
 // @evidence contracts/common.md#clear-and-simple-design The context delegates state ownership to the host and keeps contributor synchronization explicit.

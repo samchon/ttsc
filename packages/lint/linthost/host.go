@@ -1743,6 +1743,7 @@ func (p *program) projectEvaluation(identity publicrule.ProjectIdentity, files [
   if p.tsProgram != nil {
     evaluation.physical = p.physicalSource
     evaluation.modules = p.resolvedModule
+    evaluation.program = p.tsProgram
     evaluation.links = func(engine *Engine) *pathLinks {
       p.prepareWorkspacePaths()
       return p.linksFor(engine, files)
