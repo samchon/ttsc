@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { GoToolRuns } from "./GoToolRuns";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import { windowsGoEnvironment } from "./windowsGoEnvironment";
 
@@ -35,7 +36,7 @@ import { windowsGoEnvironment } from "./windowsGoEnvironment";
  *
  * @evidenceExclude contracts/performance.md#efficient-algorithms This namespace defines the record and operations; add and holds own observation/validation processing.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Consumers own environment reuse; the namespace itself retains no reading.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Witness maps are created and released by callers, not retained by this namespace.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each live observation map has one weakly keyed command count. Its caller owns the entries and the lifetime of the map.
  */
 export namespace PluginBuildEnvironmentWitness {
   /**
@@ -395,10 +396,10 @@ export namespace PluginBuildEnvironmentWitness {
    * found in `currentReadings`. An optional observation label separates
    * preparation and build epochs in that trace; it does not change validation
    * or authorize publication. A supplied native observation map belongs to one
-   * synchronous batch only; never reuse it after an await, delivery,
-   * environment mutation or publication boundary. `host` carries the ambient
-   * variables and the platform whose naming rule finds them, by default those
-   * of this process.
+   * synchronous batch only. A Go command expires its entries even within a
+   * loop. Callers must clear it after an await, delivery, environment mutation
+   * or publication boundary. `host` carries the ambient variables and the
+   * platform whose naming rule finds them, by default those of this process.
    *
    * @evidence contracts/common.md#principled-implementation Universal comparison requires every dependency to match its pre-read signature and immediately rejects a refused or changed path.
    * @evidence contracts/common.md#clear-and-simple-design Validation uses the same signature helper as capture, keeping identity and timestamp policy in one place.
@@ -407,8 +408,8 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidence contracts/portability.md#os-neutral-implementation Validation reads actual Node metadata using the same link-following semantics as capture.
    * @evidence contracts/performance.md#efficient-algorithms Validation stops on mismatch. Windows aliases share one lazy name index per validation. Native path and value bytes contribute cost, and unsettled executables require a byte read and digest per distinct path per batch.
    *
-   * @evidence contracts/performance.md#reuse-equivalent-work A caller-owned synchronous batch may share current native observations, comparing each witness against its own expected state; ordinary calls and all later observation phases establish new validity.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Validation retains no handles or additional historical state.
+   * @evidence contracts/performance.md#reuse-equivalent-work One launch count check per supplied batch map prevents sharing across Go commands. Each witness compares its own expected state with the current observations.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The weak key records one count per live batch. Only the caller retains the map and its observations.
    */
   export function holds(
     witness: Iterable<readonly [string, string]>,
@@ -417,6 +418,14 @@ export namespace PluginBuildEnvironmentWitness {
     references?: ReadonlyMap<bigint, bigint>,
     host: Pick<NodeJS.Process, "env" | "platform"> = process,
   ): boolean {
+    // A single selection loop can run Go between two answers (#3242).
+    if (currentReadings !== undefined) {
+      const runs = GoToolRuns.count();
+      if (batchRuns.get(currentReadings) !== runs) {
+        if (currentReadings.size !== 0) currentReadings.clear();
+        batchRuns.set(currentReadings, runs);
+      }
+    }
     const read = environmentReader(host);
     let observed = 0;
     for (const [file, recorded] of witness) {
@@ -479,6 +488,7 @@ export namespace PluginBuildEnvironmentWitness {
   }
 
   let nativeObservations = 0;
+  const batchRuns = new WeakMap<Map<string, string>, number>();
 
   /**
    * Carry records over files of which nothing but the change time moved.

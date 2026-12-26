@@ -51,8 +51,8 @@ export function readPluginBuildEnvironment(
   projectRoot?: string,
 ): string {
   const identity = [
-    // Earlier answers could stop at a non-executable PATH entry.
-    10,
+    // Earlier answers could omit SDK content after a failed read (#3247).
+    11,
     goBinary ?? null,
     directory,
     path.isAbsolute(directory) ? null : process.cwd(),

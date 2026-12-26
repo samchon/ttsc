@@ -25,8 +25,8 @@ import { readSourceBuildFile } from "./readSourceBuildFile";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The namespace retains no resource or in-memory state.
  */
 export namespace GoWorkspaceEnvironment {
-  // Generated workspaces also need the executable PATH selection rule.
-  const KIND = "go-workspace-environment-v6";
+  // Discard local proofs that could omit unreadable SDK content (#3247).
+  const KIND = "go-workspace-environment-v7";
 
   /**
    * Skip a generated workspace probe only when the explicit local setting has

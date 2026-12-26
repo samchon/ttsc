@@ -28,7 +28,6 @@ import { pluginDescriptorProcessFailure } from "../pluginDescriptorProcessFailur
 import { CompilerLine } from "../source/CompilerLine";
 import { CompilerTarget } from "../source/CompilerTarget";
 import { GoEnvironmentReading } from "../source/GoEnvironmentReading";
-import { GoToolRuns } from "../source/GoToolRuns";
 import { NativeSourcePackages } from "../source/NativeSourcePackages";
 import { PluginBuildEnvironmentWitness } from "../source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../source/PluginContentIdentities";
@@ -762,26 +761,15 @@ export namespace loadProjectPlugins {
         );
       throw error;
     }
+    // Handoffs end this load's batch. The witness checks the Go launch count
+    // at each use, including commands inside a selection loop (#3242).
     const readings = {
       sources: sourceDigests,
       environments: environmentDigests,
       witnesses: environmentWitnesses,
       overlays: overlayDirs,
       selections,
-    };
-    // Every selection of this load, and its report of the sources, checks the
-    // same toolchain, thousands of files where the SDK is not a ttsc package.
-    // Steps that nothing separates share one observation of it; a handoff or a
-    // Go command between two of them ends the sharing. A build does not take
-    // part: it observes the toolchain after its key was read.
-    let settled = new Map<string, string>();
-    let settledRuns = GoToolRuns.count();
-    const selectionReadings = () => {
-      if (settledRuns !== GoToolRuns.count()) {
-        settled = new Map();
-        settledRuns = GoToolRuns.count();
-      }
-      return { ...readings, currentWitnessReadings: settled };
+      currentWitnessReadings: new Map<string, string>(),
     };
     // Records describing sources must never land inside one, so the store is
     // admitted for source proofs only once every source of the load is known.
@@ -858,7 +846,7 @@ export namespace loadProjectPlugins {
       effectiveEnv,
       packageReaders,
       sourceIdentities,
-      selectionReadings(),
+      readings,
       project.root,
     );
     const linkedName = (index: number) =>
@@ -991,7 +979,7 @@ export namespace loadProjectPlugins {
         selectedWatchInputs,
         effectiveSourceIdentities,
       );
-      settled = new Map();
+      readings.currentWitnessReadings.clear();
     }
     const keyedDirectories = new Set(buildDirectories);
     // Every host compiles the linked sources under its own module/tool context.
@@ -1015,7 +1003,6 @@ export namespace loadProjectPlugins {
           contexts.set(moduleRoot, { moduleRoot, source, label, records: [] });
       for (const record of transformHosts)
         contexts.get(record.moduleRoot)!.records.push(record);
-      const hostReadings = selectionReadings();
       for (const host of contexts.values()) {
         const moduleHosts = host.records;
         const hostEntries = moduleHosts.map(({ entry }) => ({ entry }));
@@ -1036,7 +1023,7 @@ export namespace loadProjectPlugins {
           readers: packageReaders,
           identities: effectiveSourceIdentities,
           readings: {
-            ...hostReadings,
+            ...readings,
             overlays: includesSharedCheck
               ? hostOverlays(host.moduleRoot)
               : overlayDirs,
@@ -1083,7 +1070,7 @@ export namespace loadProjectPlugins {
       effectiveEnv,
       packageReaders,
       effectiveSourceIdentities,
-      selectionReadings(),
+      readings,
       project.root,
     );
     standaloneCandidates.forEach((candidate, index) => {
@@ -1296,15 +1283,15 @@ export namespace loadProjectPlugins {
             project.root,
           );
     const workspaceInputs = environment();
-    if (selectedWatchInputs !== undefined) {
+    if (selectedWatchInputs !== undefined)
       yield options.onWatchInputs?.(
         selectedWatchInputs,
         effectiveSourceIdentities,
         workspaceInputs ?? {},
       );
-      settled = new Map();
-    }
     const finalPhase = HostInputObservationPhase.create();
+    // Even a build that ran no command could have waited for another host.
+    // Workspace and source publication share a fresh batch after that wait.
     const currentWorkspaceReadings = new Map<string, string>();
     const workspacesQualified = workspaceWitnesses.every((witness) =>
       PluginBuildEnvironmentWitness.holds(
@@ -1375,32 +1362,27 @@ export namespace loadProjectPlugins {
       // directories are reported. A directory no build read the environment of
       // is answered from the observations of the same step: like the builds'
       // own readings, its state is the one this load started from.
-      pluginSources: (() => {
-        const { currentWitnessReadings } = selectionReadings();
-        return Object.fromEntries(
-          [...sourceDigests]
-            .filter(([directory]) => keyedDirectories.has(directory))
-            .sort(([left], [right]) =>
-              left < right ? -1 : left > right ? 1 : 0,
-            )
-            .map(([directory, sourceDigest]) => [
-              directory,
-              pluginSourceState(directory, {
-                env: effectiveEnv,
-                sourceDigest,
-                environment:
-                  environmentDigests.get(directory) ??
-                  pluginBuildEnvironment(
-                    directory,
-                    effectiveEnv,
-                    undefined,
-                    effectiveSourceIdentities,
-                    currentWitnessReadings,
-                  ),
-              }),
-            ]),
-        );
-      })(),
+      pluginSources: Object.fromEntries(
+        [...sourceDigests]
+          .filter(([directory]) => keyedDirectories.has(directory))
+          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .map(([directory, sourceDigest]) => [
+            directory,
+            pluginSourceState(directory, {
+              env: effectiveEnv,
+              sourceDigest,
+              environment:
+                environmentDigests.get(directory) ??
+                pluginBuildEnvironment(
+                  directory,
+                  effectiveEnv,
+                  undefined,
+                  effectiveSourceIdentities,
+                  currentWorkspaceReadings,
+                ),
+            }),
+          ]),
+      ),
       project,
     };
   }

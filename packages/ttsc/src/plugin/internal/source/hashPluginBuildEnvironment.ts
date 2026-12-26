@@ -53,8 +53,8 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * @param identities Record store that lets a new process prove the GOROOT
  *   corpus and executable bytes from their metadata (`PluginContentIdentities`,
  *   #1722); without it every process reads them.
- * @returns Whether the settings probe established that the launcher handled the
- *   command without delegating.
+ * @returns Whether the launcher handled the command without delegating and
+ *   normalization of the reported settings completed.
  * @evidence contracts/common.md#principled-implementation Fixed artifact flags, observed compiler bytes/version, selected reported-or-fallback build values, named command executables and selected SDK files enter the same framed identity used by source-state reporting. Fallback values and metadata-qualified reuse are explicit premises, not complete observation of arbitrary toolchain inputs. GOFLAGS enters without ttsc's own build tags, so the caller's environment reproduces a 7.1 or compiler-batch load's digest; targets and compiler sources are separated by their overlay modules in the build key.
  * @evidence contracts/common.md#clear-and-simple-design Private helpers separate compiler identity, Go-reported settings, external variables and SDK content while sharing one hash sink and optional pre-read witness.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Cache signatures use observed metadata and effective Go settings. Only a matched installed platform package can stand for its SDK tree. The mutable-SDK fallback needs a complete content witness for reuse.
@@ -389,7 +389,6 @@ function resolveGoBuildEnvironment(
     )
       PluginBuildEnvironmentWitness.requireToolchainProbe(witness);
     if (reading !== undefined) {
-      local = reading.local;
       try {
         for (const key of GO_BUILD_ENV_KEYS) {
           const raw = reading.values[key];
@@ -408,9 +407,11 @@ function resolveGoBuildEnvironment(
             );
           }
         }
+        local = reading.local;
       } catch {
-        // Fall back to the effective env below; a cache key is still better
-        // than failing before `go build` can produce the actionable error.
+        // An inferred GOROOT can disappear from the fallback below. Let Go
+        // diagnose this build, but never replay the partial digest (#3247).
+        PluginBuildEnvironmentWitness.requireToolchainProbe(witness);
       }
     }
   }
