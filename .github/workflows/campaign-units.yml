@@ -1199,11 +1199,19 @@ jobs:
           fi
           cat "$log"
           grep -F 'retained departed directory keys' "$log"
+          paths=packages/ttsc/src/launcher/internal/watch/WatchPaths.ts
+          trap 'git restore --source=HEAD --worktree -- "$file" "$paths"' EXIT
+          git restore --source=3b37cd08a99e387e41495d3b01f7b7e0e01848d0 --worktree -- "$file" "$paths"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_paths_follow_the_identity_context_across_parent_walks >>"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          grep -F 'lost a descendant in the supplied path grammar' "$log"
       - name: Verify current directory keys and membership changes
         id: departed_keys_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_releases_keys_of_departed_directories,watch_topology_updates_only_what_a_membership_change_names,watch_topology_keeps_an_unmoved_membership_after_a_build,watch_topology_keeps_what_remains_of_a_moved_membership 2>&1 | tee "$RUNNER_TEMP/departed_keys_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_paths_follow_the_identity_context_across_parent_walks,watch_topology_releases_keys_of_departed_directories,watch_topology_updates_only_what_a_membership_change_names,watch_topology_keeps_an_unmoved_membership_after_a_build,watch_topology_keeps_what_remains_of_a_moved_membership 2>&1 | tee "$RUNNER_TEMP/departed_keys_after.log"
       - name: Reproduce loss of a retry after withdrawing a plugin watch
         id: retry_retired_before
         if: always()
