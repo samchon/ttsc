@@ -702,6 +702,23 @@ export class RuntimeEmitBundle {
   }
 
   /**
+   * Test native relative output names in index order until one matches.
+   *
+   * @evidence contracts/common.md#principled-implementation A presence query needs only one matching entry in the validated range index.
+   * @evidence contracts/common.md#clear-and-simple-design The caller supplies the suffix rule. Inventory ordering stays in outputs.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts This query operates only on admitted entries and does not infer a source owner.
+   * @evidence contracts/common.md#meaningful-documentation Specifies the name representation and stopping condition.
+   * @evidence contracts/portability.md#os-neutral-implementation The native spellings come directly from the bundle index.
+   * @evidence contracts/performance.md#efficient-algorithms Visits only the prefix through the first match without sorting or copying names.
+   * @evidence contracts/performance.md#reuse-equivalent-work The existing range index answers the query without opening another document.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Neither the predicate nor any name list is retained.
+   */
+  public someOutput(matches: (name: string) => boolean): boolean {
+    for (const name of this.ranges.keys()) if (matches(name)) return true;
+    return false;
+  }
+
+  /**
    * Relative JavaScript inventory in protocol order; it supplies no provenance.
    *
    * @evidence contracts/common.md#principled-implementation Only validated names with supported JavaScript suffixes enter the inventory.
@@ -714,10 +731,11 @@ export class RuntimeEmitBundle {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The returned array belongs to its caller and no query history is retained.
    */
   public outputs(): string[] {
-    return [...this.ranges.keys()]
-      .filter((name) => /\.(?:[cm]?js|jsx)$/i.test(name))
-      .map((name) => name.split(path.sep).join("/"))
-      .sort();
+    const names: string[] = [];
+    for (const name of this.ranges.keys())
+      if (/\.(?:[cm]?js|jsx)$/i.test(name))
+        names.push(path.sep === "/" ? name : name.replaceAll(path.sep, "/"));
+    return names.sort();
   }
 
   /**
