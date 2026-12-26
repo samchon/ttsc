@@ -3330,18 +3330,24 @@ export class WatchTopology {
     // The transaction just begun observes the disk after every notification of
     // the batch arrived, so it stands for each of them until one acts.
     const batch: ProjectInputBatch = { admission: {} };
-    for (const notification of pending) {
-      if (notification.lane === "project-input") {
-        this.refreshProjectInputs(
-          notification.location,
-          notification.changed,
-          false,
-          batch,
-          !notification.rename && !notification.gap,
-        );
-        continue;
+    const finish = this.callbacks.beginNotificationBatch?.();
+    try {
+      for (const notification of pending) {
+        if (notification.lane === "project-input") {
+          this.refreshProjectInputs(
+            notification.location,
+            notification.changed,
+            false,
+            batch,
+            !notification.rename && !notification.gap,
+          );
+          continue;
+        }
+        this.decideCompilerDirectoryNotification(notification, refreshes, batch);
       }
-      this.decideCompilerDirectoryNotification(notification, refreshes, batch);
+    } finally {
+      // Finish before membership questions or a delivery barrier (#3304).
+      finish?.();
     }
     if (refreshes.length === 0 || this.closed) return;
     this.requestMembership(refreshes);
@@ -4526,15 +4532,16 @@ export class WatchTopology {
         ? (this.resolved!.members.keys.get(location) ?? this.pathKey(location))
         : undefined,
     );
-    if (this.classifyCompilerInput(location) === "compiler") {
+    let kind = this.classifyCompilerInput(location);
+    if (kind === "compiler") {
       if (fs.existsSync(location)) {
         if (this.projectInputMatches.size !== 0) {
           const key = this.lexicalIdentities.resolve(location).key;
-          if (
-            this.projectInputMatches.has(key) &&
-            this.refreshProjectInputs(path.dirname(location), location)
-          )
-            return;
+          if (this.projectInputMatches.has(key)) {
+            if (this.refreshProjectInputs(path.dirname(location), location))
+              return;
+            kind = this.classifyCompilerInput(location);
+          }
         }
       } else {
         this.requestMembership([
@@ -4546,9 +4553,9 @@ export class WatchTopology {
           !this.files.has(this.pathKey(location))
         )
           return;
+        kind = this.classifyCompilerInput(location);
       }
     }
-    const kind = this.classifyCompilerInput(location);
     if (kind === "config") this.reportConfigChange(location, "compiler");
     else this.callbacks.onInputChange({ kind, path: location });
   }
@@ -6480,6 +6487,8 @@ type WatchTopologyOptions = Pick<
 };
 
 type WatchTopologyCallbacks = {
+  /** Group delivery during one synchronous decision loop. Return its flush. */
+  beginNotificationBatch?(): () => void;
   onDebug?(text: string): void;
   /** Lost configuration or plugin coverage requires execution selection (#3218). */
   onError(location: string, error: unknown, reload?: true): void;

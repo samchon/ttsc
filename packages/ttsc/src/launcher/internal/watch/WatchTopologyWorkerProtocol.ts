@@ -50,7 +50,10 @@ export namespace WatchTopologyWorkerProtocol {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Callback declarations grant no event reuse; terminal failure belongs to one lifecycle.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Signatures acquire no resources; callback implementations own session retention and cleanup.
    */
-  export type Callbacks = ConstructorParameters<typeof WatchTopology>[1] & {
+  export type Callbacks = Omit<
+    ConstructorParameters<typeof WatchTopology>[1],
+    "beginNotificationBatch"
+  > & {
     /** Terminal thread loss requires the launcher to retire its watch session. */
     onFailure(error: unknown): void;
     /**
@@ -151,6 +154,8 @@ export namespace WatchTopologyWorkerProtocol {
     | { id: number; ok: true }
     | { id: number; ok: false; error: unknown }
     | { event: "input"; change: WatchInputChange; membershipRevision: number }
+    /** Consecutive named compiler edits after the first, in arrival order. */
+    | { event: "edits"; paths: string[]; membershipRevision: number }
     | { event: "rewrite"; change: WatchInputChange; changedAt: number }
     | { event: "topology"; membershipRevision: number }
     | { event: "candidates"; question: number; paths: readonly string[] }

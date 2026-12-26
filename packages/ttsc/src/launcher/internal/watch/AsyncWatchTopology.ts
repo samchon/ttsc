@@ -15,6 +15,7 @@ import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
 import { unresolvedImportsOf } from "./unresolvedImportsOf";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * How long after a build an edit made during it may still be undelivered. A
@@ -45,6 +46,8 @@ const LONGEST_DELAY_MS = 2 ** 31 - 1;
  * the notifications its barrier observed have reached the launcher (#1756). A
  * build captures the delivered membership revision before it starts. Its report
  * can replace watch membership only while that revision holds in the worker.
+ * Consecutive edits may share a message. Each path still retires its own
+ * pending rewrites and requests its own change, even if a listener throws.
  *
  * @evidence contracts/common.md#principled-implementation One worker owns topology decisions on cloned options while callbacks stay in the launcher. One FIFO channel orders notifications before correlated completion replies, and the worker checks a build report against the revision it observed.
  * @evidence contracts/common.md#clear-and-simple-design The facade separates option capture, reply dispatch and worker lifetime; the synchronous core retains filesystem policy and watcher ownership.
@@ -163,6 +166,12 @@ export class AsyncWatchTopology {
         case "input":
           this.observedMembershipRevision = reply.membershipRevision;
           this.requestNow(reply.change);
+          break;
+        case "edits":
+          this.observedMembershipRevision = reply.membershipRevision;
+          visitWatchGroup(reply.paths, (path) =>
+            this.requestNow({ kind: "compiler", path }),
+          );
           break;
         case "topology":
           this.observedMembershipRevision = reply.membershipRevision;

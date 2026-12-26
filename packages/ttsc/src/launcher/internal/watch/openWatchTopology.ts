@@ -14,6 +14,10 @@ import { serveWatchTopologyWorker } from "./serveWatchTopologyWorker";
  * files, and each such message carries it, so a build's report is applied only
  * when nothing moved since that build began.
  *
+ * Send the first edit immediately to start the launcher's delay. Group only
+ * subsequent consecutive named compiler edits in the same synchronous loop.
+ * Every other event ends the group before it crosses the port (#3304).
+ *
  * @param options What to watch.
  * @param port The launcher's end is `AsyncWatchTopology`.
  * @param create Create the topology; the default hears the native filesystem,
@@ -23,9 +27,9 @@ import { serveWatchTopologyWorker } from "./serveWatchTopologyWorker";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Every callback of the topology reaches the launcher; none is dropped or decided here.
  * @evidence contracts/common.md#meaningful-documentation The prose states what the revision protects.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation Messages cross a Node port; the topology owns native paths.
- * @evidence contracts/performance.md#efficient-algorithms One message per callback.
+ * @evidence contracts/performance.md#efficient-algorithms A run of ordinary edits takes at most two messages and one pass over its paths. Other callbacks each take one message.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The topology keeps its own observations.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only unanswered questions are kept, and each is dropped with its answer.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One group holds paths until the next different callback or the synchronous loop's finally block. Each unanswered question stays until its answer.
  */
 export function openWatchTopology(
   options: WatchTopologyWorkerProtocol.Options,
@@ -55,9 +59,28 @@ export function openWatchTopology(
     (answer: ResidentCheckLookups | undefined) => void
   >();
   let questionSequence = 0;
-  const send = (reply: WatchTopologyWorkerProtocol.Reply): void =>
+  let grouping = false;
+  let edits:
+    | Extract<WatchTopologyWorkerProtocol.Reply, { event: "edits" }>
+    | undefined;
+  const flush = (): void => {
+    const group = edits;
+    edits = undefined;
+    if (group?.paths.length) port.postMessage(group);
+  };
+  const finish = (): void => {
+    grouping = false;
+    flush();
+  };
+  const send = (reply: WatchTopologyWorkerProtocol.Reply): void => {
+    flush();
     port.postMessage(reply);
+  };
   const topology = create(options, {
+    beginNotificationBatch: () => {
+      grouping = true;
+      return finish;
+    },
     onDebug: (text) => send({ event: "debug", text }),
     onError: (location, error, reload) =>
       send({
@@ -67,6 +90,18 @@ export function openWatchTopology(
         reload,
       }),
     onInputChange: (change) => {
+      if (
+        grouping &&
+        change.kind === "compiler" &&
+        change.invalidate === undefined &&
+        change.path !== undefined
+      ) {
+        if (edits?.membershipRevision !== membershipRevision) {
+          send({ event: "input", change, membershipRevision });
+          edits = { event: "edits", paths: [], membershipRevision };
+        } else edits.paths.push(change.path);
+        return;
+      }
       if (change.invalidate === true || change.kind === "config")
         moveMembershipRevision();
       send({ event: "input", change, membershipRevision });
