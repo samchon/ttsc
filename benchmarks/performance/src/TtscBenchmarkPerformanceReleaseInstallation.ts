@@ -358,52 +358,69 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     arguments_: readonly string[],
     observed: boolean = false,
   ): Promise<ITtscBenchmarkPerformanceRelease.IRun> {
+    type Idle = Pick<ITtscBenchmarkPerformanceRelease.IRun, "native" | "peak">;
+    const cwd: string = this.project(variant, kind);
+    const env: NodeJS.ProcessEnv = this.environment(variant);
     const memory: TtscBenchmarkPerformanceReleaseMemory | undefined = observed
       ? await TtscBenchmarkPerformanceReleaseMemory.ready()
       : undefined;
-    const started: number = performance.now();
-    const child: ChildProcess = spawn(process.execPath, arguments_, {
-      cwd: this.project(variant, kind),
-      env: this.environment(variant),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    memory?.follow(child.pid!);
     let stdout: string = "";
     let stderr: string = "";
-    let rest:
-      | Promise<Pick<ITtscBenchmarkPerformanceRelease.IRun, "native" | "peak">>
-      | undefined;
-    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
-      stdout += chunk;
-      const idle: string | undefined = /^IDLE (.*)\n/m.exec(stdout)?.[1];
-      // What the process measures after that belongs to no peak.
-      if (memory !== undefined && idle !== undefined)
-        rest ??= memory
-          .now(idle.split(" ").map(Number))
-          .then((native) => ({ native, peak: memory.peak }));
-    });
-    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
-      stderr += chunk;
-    });
-    const limit: NodeJS.Timeout = setTimeout(
-      () => child.kill("SIGKILL"),
-      1_200_000,
-    );
-    const status: number | string | null = await new Promise(
-      (resolve, reject) => {
-        child.once("error", reject);
-        child.once("close", (code, signal) => resolve(code ?? signal));
-      },
-    );
-    const wall: number = performance.now() - started;
-    clearTimeout(limit);
-    const rested = await rest;
-    const peak: number | undefined = await memory?.stop();
-    if (status !== 0)
-      throw new Error(
-        `${variant} ${kind} ${arguments_.join(" ")} ended with ${status}\n` +
-          `${stdout.slice(-3000)}\n${stderr.slice(-5000)}`,
+    let wall: number;
+    let peak: number | undefined;
+    let rested: Idle | undefined;
+    let completed = false;
+    try {
+      const started: number = performance.now();
+      const child: ChildProcess = spawn(process.execPath, arguments_, {
+        cwd,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      if (child.pid !== undefined) memory?.follow(child.pid);
+      let rest: Promise<Idle | { error: unknown }> | undefined;
+      child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+        if (!memory || rest) return;
+        const idle: string | undefined = /^IDLE (.*)\n/m.exec(stdout)?.[1];
+        // The host stays alive after IDLE. Capture the peak or failure now.
+        if (idle !== undefined)
+          rest = memory.now(idle.split(" ").map(Number)).then(
+            (native) => ({ native, peak: memory.peak }),
+            (error: unknown) => ({ error }),
+          );
+      });
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      const limit: NodeJS.Timeout = setTimeout(
+        () => child.kill("SIGKILL"),
+        1_200_000,
       );
+      const status = await new Promise<number | string | null>(
+        (resolve, reject) => {
+          child.once("error", reject);
+          child.once("close", (code, signal) => resolve(code ?? signal));
+        },
+      ).finally(() => clearTimeout(limit));
+      wall = performance.now() - started;
+      if (status !== 0)
+        throw new Error(
+          `${variant} ${kind} ${arguments_.join(" ")} ended with ${status}\n` +
+            `${stdout.slice(-3000)}\n${stderr.slice(-5000)}`,
+        );
+      const reading = await rest;
+      if (reading && "error" in reading) throw reading.error;
+      rested = reading;
+      completed = true;
+    } finally {
+      try {
+        peak = await memory?.stop();
+      } catch (error) {
+        // A sampler failure must not replace a more specific command error.
+        if (completed) throw error;
+      }
+    }
     return {
       wall,
       peak,
