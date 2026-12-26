@@ -30,7 +30,7 @@ import type { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification The production build finds, proves, runs, stores and restores over real files; the two hosts and the plugin load alone are answered.
  * @evidence contracts/testing.md#independent-expectations The authored output names the source, the rule and the variable it was built from, so a stale build shows as another text and a needless one as a started host.
- * @evidence contracts/testing.md#distinguishing-cases Separate paths and different predicates at one path distinguish the two compiler records. An empty key beside valid entries in either record prevents a hit until repair. Changes to a variable, a rule, a descriptor and a source exercise independent proofs. Failed checks and incomplete or conflicting reports must cost reuse.
+ * @evidence contracts/testing.md#distinguishing-cases Separate paths and different predicates at one path distinguish the two compiler records. Empty keys, malformed refusals and a legacy witness the other host appears to cover prevent hits until repair. Changes to a variable, a rule, a descriptor and a source exercise independent proofs. Failed checks and incomplete or conflicting reports must cost reuse.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no host, compiler or Node starts.
  */
 export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(): void {
@@ -364,6 +364,43 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
     );
     assert.deepEqual(run().started, [], phase);
   }
+  // A valid neighboring predicate or the other host's answer must not
+  // replace lost evidence from this phase (#3305).
+  const source = at("src/main.ts");
+  const current = sha(edit());
+  for (const phase of ["lint", "compile"] as const) {
+    for (const changes of [
+      { inputProofFailures: { "": "unobserved" } },
+      { inputProofFailures: { [source]: "NOT SAFE" } },
+      {
+        inputObservations: [],
+        inputHashes: { [source]: current },
+      },
+      {
+        inputObservations: undefined,
+        inputHashes: { [source]: sha("older") },
+        inputRealpaths: { [source]: source },
+      },
+    ]) {
+      const attempt = run(
+        {},
+        {
+          [phase]: (report: Report) => ({
+            ...report,
+            graph: { ...(report.graph as Report), ...changes },
+          }),
+        },
+      );
+      assert.equal(attempt.result.status, 0, phase);
+      assert.deepEqual(
+        attempt.started,
+        both,
+        "a lost graph proof allowed a hit",
+      );
+    }
+  }
+  assert.deepEqual(run().started, both, "a lost graph proof allowed a hit");
+  assert.deepEqual(run().started, [], "a repaired graph permits reuse");
   const older = {
     [at("src/main.ts")]: { readFile: { hash: sha("older"), ok: true } },
   };

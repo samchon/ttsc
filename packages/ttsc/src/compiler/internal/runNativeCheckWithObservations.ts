@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createProjectTempDirectory } from "../../internal/createProjectTempDirectory";
+import { HostInputObservationPhase } from "../../plugin/internal/load/HostInputObservationPhase";
 import type { ITtscLoadedNativePlugin } from "../../structures/internal/ITtscLoadedNativePlugin";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import { parseEnvironmentInputs } from "./parseEnvironmentInputs";
@@ -28,7 +29,9 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * error. Build metadata is optional cache evidence: unavailable setup, records
  * or cleanup retain the original build result with incomplete observations, so
  * loss of caching cannot turn a fresh successful emit into failure. Workspace
- * project paths are decoded only for checks that requested them.
+ * project paths are decoded only for checks that requested them. A complete
+ * compiler report must support its own legacy graph witnesses before the
+ * check and emit phases can share a proof (#3305).
  *
  * The callback receives only additional transport arguments. This operation
  * owns their accepted canonical private directory and attempts file and empty
@@ -206,13 +209,16 @@ function parseObservations(
       throw new Error("expected absolute native input paths");
     inputs.add(path.resolve(input));
   }
-  const graph = parseReferenceGraph(value.graph);
+  const graphReport = parseReferenceGraph(value.graph);
+  const { graph } = graphReport;
   const graphUnavailable =
+    graphReport.observationsComplete === false ||
     graph === undefined ||
     (graph.inputHashes === undefined &&
       graph.inputObservations === undefined &&
       graph.inputRealpaths === undefined &&
-      graph.inputProofFailures === undefined);
+      graph.inputProofFailures === undefined) ||
+    (value.compilerObservationsComplete === true && !legacyProofHolds(graph));
   const environmentInputs = parseEnvironmentInputs(value.environmentInputs);
   // The compiler's whole question population is proof only when the producer
   // called it complete and every entry is a well-formed predicate at an
@@ -250,14 +256,60 @@ function parseObservations(
           value.workspaceInputs,
         )
       : {}),
-    ...(graphUnavailable ? { observationsComplete: false as const } : {}),
     hostInputs: [...inputs],
     hostInputHashes: parseWitnesses(value.hostInputHashes, inputs, false),
     hostInputRealpaths: parseWitnesses(value.hostInputRealpaths, inputs, true),
-    ...(value.observationsComplete === false
+    ...(graphUnavailable || value.observationsComplete === false
       ? { observationsComplete: false as const }
       : {}),
   };
+}
+
+/**
+ * The compiler's legacy projection is paired, including two nulls for a
+ * negative lookup (driver.legacyProofFromObservation). Check it before a
+ * different phase can supply a missing predicate for the same name (#3305).
+ * Only the predicates are replayed when the runtime stores this build.
+ */
+function legacyProofHolds(
+  graph: NonNullable<TtscBuildResult["graph"]>,
+): boolean {
+  const { inputHashes, inputRealpaths, inputObservations } = graph;
+  if (inputHashes === undefined) return inputRealpaths === undefined;
+  if (inputRealpaths === undefined || inputObservations === undefined)
+    return false;
+  const names = Object.keys(inputHashes);
+  if (names.length !== Object.keys(inputRealpaths).length) return false;
+  for (const name of names) {
+    if (
+      !Object.hasOwn(inputObservations, name) ||
+      !Object.hasOwn(inputRealpaths, name)
+    )
+      return false;
+    const answer = inputObservations[name]!;
+    const hash = inputHashes[name];
+    const physical = inputRealpaths[name];
+    if (answer.readFile?.ok) {
+      if (hash !== answer.readFile.hash) return false;
+    } else if (answer.stat === "directory" || answer.directoryExists) {
+      if (hash !== HostInputObservationPhase.DIRECTORY_HASH) return false;
+    } else {
+      if (
+        hash !== null ||
+        physical !== null ||
+        answer.stat === "file" ||
+        answer.fileExists ||
+        (answer.stat !== "missing" &&
+          answer.fileExists !== false &&
+          answer.directoryExists !== false &&
+          answer.readFile?.ok !== false)
+      )
+        return false;
+      continue;
+    }
+    if (!answer.realpath?.ok || physical !== answer.realpath.path) return false;
+  }
+  return true;
 }
 
 /** Retain null witnesses and missing conflicting proofs as distinct states. */
