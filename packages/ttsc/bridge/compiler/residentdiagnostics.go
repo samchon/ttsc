@@ -26,9 +26,11 @@ import (
   "weak"
 
   innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
+  "github.com/microsoft/TypeScript/tsc/internal/checker"
   "github.com/microsoft/TypeScript/tsc/internal/collections"
   innercompiler "github.com/microsoft/TypeScript/tsc/internal/compiler"
   innercore "github.com/microsoft/TypeScript/tsc/internal/core"
+  "github.com/microsoft/TypeScript/tsc/internal/diagnostics"
   "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
   innerjson "github.com/microsoft/TypeScript/tsc/internal/json"
   "github.com/microsoft/TypeScript/tsc/internal/module"
@@ -65,6 +67,8 @@ import (
 //     extension came from the import. A plain snapshot cannot prove either.
 //   - Advice on a missing extension or an untyped package can change with
 //     nearby files and package metadata. Drop it when modules resolve again.
+//     CommonJS conversion advice can also name a different package manifest.
+//     Verify that message with the current Program before reusing it.
 //   - A file renamed only in letter case keeps its path key and its text, but
 //     messages write its name. Such a rename starts over. Build information
 //     records the key alone, so WriteBuildInfo adds how each name was spelled.
@@ -567,11 +571,11 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 //
 // @evidence contracts/common.md#principled-implementation Missing signatures are completed on the generation that still holds the old text, the wrapper replaces its predecessor before checking, and results naming replaced files are removed inside the semantic stage, so upstream checks exactly the remaining files once.
 // @evidence contracts/common.md#clear-and-simple-design Construction, comparison and query are three steps over the state's present wrapper, with upstream's own stage order around them.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts A freshly computed diagnostic is never checked again whatever file it names, and no code, message or path is special-cased.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Upstream identifies its mode advice by message key and supplies its current arguments. A mismatch withdraws the stored result so the checker decides the new one.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the cold-load equality, the release order and the stopped query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFiles; no native operation runs here.
-// @evidence contracts/performance.md#efficient-algorithms Resident updates compare recorded resolutions by name. After private restoration, ambiguous names are sorted per source to compare binding digests. Each first-edited implementation needs one declaration emit and each stored location needs a file lookup.
-// @evidence contracts/performance.md#reuse-equivalent-work Every stored result upstream proves current is reused unless it names a replaced file or a global declaration changed, and neither case runs a second query. Only a report without a location that its file no longer raises asks the remaining files.
+// @evidence contracts/performance.md#efficient-algorithms Resident updates compare recorded resolutions by name. After private restoration, ambiguous names are sorted per source to compare binding digests. Each first-edited implementation needs one declaration emit. The location walk also checks mode advice against in-memory package metadata.
+// @evidence contracts/performance.md#reuse-equivalent-work Unchanged mode advice survives a copy or restoration. Changed advice withdraws only its owner's result. A lost report without a location can require checking the remaining files too.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
   s.begin(ctx, program)
@@ -1403,20 +1407,21 @@ func heldDiagnostics(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFi
   return *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(stored), incrementalLayout().diagnostics))
 }
 
-// dropStale removes the stored results that name a SourceFile program replaced.
+// dropStale removes results with outdated locations or package advice.
 // Upstream copies an unaffected file's diagnostics with their related locations
 // unchanged, so an edit that keeps a declaration signature leaves its
 // importers' diagnostics at positions in the old text.
 func (s incrementalSnapshot) dropStale(program *Program) {
-  current := func(file *innerast.SourceFile, _ bool) bool {
-    if file == nil || program.GetSourceFileByPath(file.PathKey()) == file {
-      return true
+  current := func(diagnostic *innerast.Diagnostic, message bool) bool {
+    file := diagnostic.File()
+    if file != nil && program.GetSourceFileByPath(file.PathKey()) != file {
+      config := program.CommandLine().ConfigFile
+      return config != nil && config.SourceFile == file
     }
-    config := program.CommandLine().ConfigFile
-    return config != nil && config.SourceFile == file
+    return !message || modeAdviceMatches(program, diagnostic)
   }
   stale := func(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
-    return !locationsMatch(heldDiagnostics(stored), false, current)
+    return !diagnosticsMatch(heldDiagnostics(stored), false, current)
   }
   s.semanticDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     if stale(stored) {
@@ -1430,6 +1435,24 @@ func (s incrementalSnapshot) dropStale(program *Program) {
     }
     return true
   })
+}
+
+// The incremental builder recomputes these messages on the first copy.
+// The copy has no RepopulateInfo for a later copy or restore (#3368).
+// Check the same details the builder asks for, including the manifest path.
+func modeAdviceMatches(program *Program, message *innerast.Diagnostic) bool {
+  switch message.MessageKey() {
+  case diagnostics.To_convert_this_file_to_an_ECMAScript_module_change_its_file_extension_to_0_or_add_the_field_type_Colon_module_to_1.Key(),
+    diagnostics.To_convert_this_file_to_an_ECMAScript_module_add_the_field_type_Colon_module_to_0.Key(),
+    diagnostics.To_convert_this_file_to_an_ECMAScript_module_change_its_file_extension_to_0_or_create_a_local_package_json_file_with_type_Colon_module.Key(),
+    diagnostics.To_convert_this_file_to_an_ECMAScript_module_create_a_local_package_json_file_with_type_Colon_module.Key():
+    if message.File() == nil {
+      return false
+    }
+    details := checker.CreateModeMismatchDetails(program, message.File())
+    return details.Message.Key() == message.MessageKey() && slices.Equal(diagnostics.StringifyArgs(details.Args), message.MessageArgs())
+  }
+  return true
 }
 
 // dropUnprovenResults removes the results read from old, a snapshot from disk,
@@ -1452,7 +1475,8 @@ func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *P
     })
     return present
   })
-  unchanged := func(file *innerast.SourceFile, message bool) bool {
+  unchanged := func(diagnostic *innerast.Diagnostic, message bool) bool {
+    file := diagnostic.File()
     if file == nil {
       return message && allPresent()
     }
@@ -1461,7 +1485,8 @@ func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *P
     return existed && exists && before.Version() == current.Version()
   }
   proven := func(file *innerast.SourceFile, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
-    return file != nil && locationsMatch(incrementalGetDiagnostics(stored, program, file), false, unchanged)
+    // Decoding also stores the messages for dropStale to verify at comparison.
+    return file != nil && diagnosticsMatch(incrementalGetDiagnostics(stored, program, file), false, unchanged)
   }
   s.semanticDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     file := program.GetSourceFileByPath(path)
@@ -1511,13 +1536,13 @@ func spellsFilesAnew(prior, program *Program) bool {
   return false
 }
 
-// locationsMatch checks both branches of every diagnostic. A message can
+// diagnosticsMatch checks both branches of every diagnostic. A message can
 // carry a file of its own or related locations below it (samchon/ttsc#3088).
-func locationsMatch(diagnostics []*innerast.Diagnostic, message bool, valid func(*innerast.SourceFile, bool) bool) bool {
+func diagnosticsMatch(diagnostics []*innerast.Diagnostic, message bool, valid func(*innerast.Diagnostic, bool) bool) bool {
   for _, diagnostic := range diagnostics {
-    if !valid(diagnostic.File(), message) ||
-      !locationsMatch(diagnostic.MessageChain(), true, valid) ||
-      !locationsMatch(diagnostic.RelatedInformation(), false, valid) {
+    if !valid(diagnostic, message) ||
+      !diagnosticsMatch(diagnostic.MessageChain(), true, valid) ||
+      !diagnosticsMatch(diagnostic.RelatedInformation(), false, valid) {
       return false
     }
   }

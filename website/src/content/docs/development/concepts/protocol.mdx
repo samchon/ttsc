@@ -356,7 +356,11 @@ ttsc's own compile host, `ttsc-compile` in the platform package, answers where t
 
 The watch ends no host because no request came for a while. A host ends with the watch, after a failure, and when a changed selection needs another one. While it waits, a host should return the memory it no longer needs to the operating system.
 
-A host should re-check only the files an update affects, as `tsc --watch` does. ttsc's linked hosts wrap each generation in TypeScript-Go's incremental Program, created from the previous generation's wrapper, so files whose text, references and dependencies' declaration signatures are unchanged keep their semantic diagnostics, under the same invalidation `tsc --watch` applies. A save that leaves a file's text as parsed keeps the generation. An edit that moves imports rebuilds the Program, and a file added or removed reloads it. Either takes each file the previous generation parsed that still reads the same text under the same parse options, as `tsc --watch` takes them from its parse cache, and those files keep their semantic diagnostics. A generation asked again repeats its first answer. A host whose program hooks mutate the parsed ASTs takes no parsed file and recomputes every file.
+A host should recheck only the files an update affects. ttsc's linked hosts wrap each generation in TypeScript-Go's incremental Program using the previous generation's wrapper. A save that leaves the parsed text unchanged keeps the generation. An edit that moves imports rebuilds the Program. Adding or removing a file reloads it. Both operations reuse parsed files whose text and parse options still match.
+
+Semantic diagnostics depend on source text, references and the declaration signatures of dependencies. A diagnostic can also depend on package metadata. For example, adding a nearer `package.json` can change the compiler's advice about converting a CommonJS file to an ES module. The host checks that advice before reusing the diagnostic, even when the import still resolves to the same file.
+
+A generation asked again repeats its first answer. A host whose program hooks mutate the parsed ASTs takes no parsed file and recomputes every file.
 
 `typeScriptDiagnosticsReported` is optional. A host sets it only when `stderr` holds the loaded Program's complete TypeScript diagnostic batch, failing or not. The launcher then runs no independent recovery check after a failing reply. Omit it when the request failed before reporting a Program, for example on a load, config, or panic failure.
 
