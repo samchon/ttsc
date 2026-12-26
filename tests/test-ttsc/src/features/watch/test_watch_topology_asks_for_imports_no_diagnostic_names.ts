@@ -82,7 +82,9 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
   }).map(([name, manifest]) => {
     const folder = path.join(installed, name);
     write(path.join(folder, "package.json"), JSON.stringify(manifest));
-    return write(path.join(folder, "d", "entry.d.mts"), "export {};\n");
+    // An extensionless main can find .d.ts but never .d.mts (#3409).
+    const member = name === "by-main.js" ? "entry.d.ts" : "entry.d.mts";
+    return write(path.join(folder, "d", member), "export {};\n");
   });
   // Where the authored compiler looked, in a directory nothing else watches.
   const declarations = path.join(base, "shared", "untyped.d.ts");

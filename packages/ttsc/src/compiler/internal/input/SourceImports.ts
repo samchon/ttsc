@@ -272,12 +272,12 @@ export namespace SourceImports {
    *
    * @param specifier A module's name, or the absolute path `read` gave.
    * @param file The importing file, which determines package visibility.
-   * @evidence contracts/common.md#principled-implementation A member of another entry of the package says nothing about this one (samchon/ttsc#2517).
+   * @evidence contracts/common.md#principled-implementation The requested extension limits possible members. Every alternative export target must be accounted for because neither scan knows the active conditions (#3409).
    * @evidence contracts/common.md#clear-and-simple-design One predicate decides for paths, packages and builtin modules.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What the manifest does not plainly name stays unanswered.
    * @evidence contracts/common.md#meaningful-documentation The parameter states both forms.
    * @evidence contracts/portability.md#os-neutral-implementation Entries are resolved against native folders.
-   * @evidence contracts/performance.md#efficient-algorithms One lookup per ending a member can have, the usual ones first, and one manifest per folder of a package.
+   * @evidence contracts/performance.md#efficient-algorithms Each target needs a bounded set of member lookups. The first unanswered export ends the check.
    * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per installation scope and scan. Subpaths share the same parsed manifest.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller drops the readings or the entire index after each scan.
    */
@@ -287,7 +287,7 @@ export namespace SourceImports {
     file: string,
   ): boolean {
     if (path.isAbsolute(specifier))
-      return stands(answers, stemOf(path.normalize(specifier)));
+      return stands(answers, path.normalize(specifier));
     return isBuiltin(specifier) || entryStands(answers, specifier, file);
   }
 }
@@ -405,10 +405,7 @@ function entryStands(
   let answer = known.get(specifier);
   if (answer === undefined) {
     answer = [...folders].some((folder) =>
-      entriesOf(folder, `.${subpath ?? ""}`, texts).some((entry) => {
-        const location = path.resolve(folder, entry);
-        return stands(answers, location) || stands(answers, stemOf(location));
-      }),
+      entryAnswered(answers, folder, `.${subpath ?? ""}`, texts),
     );
     known.set(specifier, answer);
   }
@@ -416,75 +413,94 @@ function entryStands(
 }
 
 /**
- * Every path an entry of a package can lie at, whatever conditions select it.
- * One that needs more than the manifest's own words, such as a pattern, is left
- * to the compiler.
+ * Leave ambiguous targets to the compiler. In particular, the other branch
+ * of an import/require pair cannot answer for the selected one (#3409).
  *
  * @param entry `.` for the package itself, or a subpath as `./name`.
  */
-function entriesOf(
+function entryAnswered(
+  answers: Answers,
   folder: string,
   entry: string,
   texts: ParsedTexts,
-): string[] {
+): boolean {
   let manifest: unknown;
   try {
     manifest = readJsonFile(path.join(folder, "package.json"), texts);
-  } catch {
-    // Without a readable manifest the index is the entry.
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return false;
   }
-  if (typeof manifest !== "object" || manifest === null) return [entry];
-  const { exports, main, types, typings } = manifest as Record<string, unknown>;
-  if (exports === undefined || exports === null)
-    return entry === "."
-      ? [entry, ...stringsIn([main, types, typings])]
-      : [entry];
+  if (manifest === undefined) manifest = {};
+  if (typeof manifest !== "object" || manifest === null) return false;
+  const { exports, main, types, typings, typesVersions } = manifest as Record<
+    string,
+    unknown
+  >;
+  if (exports === undefined || exports === null) {
+    if (typesVersions !== undefined) return false;
+    // TypeScript-Go's getPackageFile prefers declarations to main.
+    // An unrelated index cannot vouch for a declared target.
+    const target =
+      entry === "." ? (typings ?? types ?? main ?? "index") : entry;
+    return (
+      typeof target === "string" && stands(answers, path.resolve(folder, target))
+    );
+  }
   // As in the compiler's loadModuleFromExports, only conditions, arrays and
   // strings can supply a root without an explicit dot entry (#3070).
   const own = (exports as Record<string, unknown>)[entry];
-  if (entry !== "." || own !== undefined) return stringsIn(own);
   if (
+    entry === "." &&
+    own === undefined &&
     typeof exports === "object" &&
     !Array.isArray(exports) &&
     Object.keys(exports).some((key) => key[0] === "." || key[0] === "#")
   )
-    return [];
-  return stringsIn(exports);
+    return false;
+  const pending = [entry === "." && own === undefined ? exports : own];
+  while (pending.length) {
+    const target = pending.pop();
+    if (typeof target === "string") {
+      if (
+        !target.startsWith("./") ||
+        target.includes("*") ||
+        !stands(answers, path.resolve(folder, target))
+      )
+        return false;
+    } else {
+      if (typeof target !== "object" || target === null) return false;
+      const alternatives = Object.values(target);
+      if (!alternatives.length) return false;
+      for (const alternative of alternatives) pending.push(alternative);
+    }
+  }
+  return true;
 }
 
-/** The texts at any depth of a JSON value. */
-function stringsIn(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  return typeof value === "object" && value !== null
-    ? Object.values(value).flatMap(stringsIn)
-    : [];
-}
-
-/** Whether a member has this path without its ending, or is this folder's index. */
-function stands(answers: Answers, stem: string): boolean {
-  const index = `${stem}${stem.endsWith(path.sep) ? "" : path.sep}index`;
-  return ENDINGS.some(
-    (ending) =>
-      answers.members.has(stem + ending) || answers.members.has(index + ending),
+/**
+ * TypeScript-Go's module/resolver.go tryAddingExtensions separates module
+ * families. Only an implicit ending can also name a directory index here.
+ * A more involved substitution stays a compiler question (#3409).
+ */
+function stands({ members }: Answers, location: string): boolean {
+  if (members.has(location)) return true;
+  const extension = path.extname(location);
+  if (extension === ".mjs" || extension === ".cjs") {
+    const stem = location.slice(0, -4);
+    const suffix = extension === ".mjs" ? "mts" : "cts";
+    return (
+      members.has(`${stem}.${suffix}`) || members.has(`${stem}.d.${suffix}`)
+    );
+  }
+  if (extension === ".js" || extension === ".jsx") {
+    const stem = location.slice(0, -extension.length);
+    return SCRIPT_ENDINGS.some((ending) => members.has(stem + ending));
+  }
+  if (/^\.(?:[cm]?ts|tsx|json)$/.test(extension)) return false;
+  const index = path.join(location, "index");
+  return SCRIPT_ENDINGS.some(
+    (ending) => members.has(location + ending) || members.has(index + ending),
   );
 }
 
-/** What `stemOf` takes from a member's path, the usual endings first. */
-const ENDINGS = [
-  ".ts",
-  ".d.ts",
-  ".tsx",
-  ".d.mts",
-  ".d.cts",
-  ".mts",
-  ".cts",
-  ".js",
-  ".mjs",
-  ".cjs",
-  ".jsx",
-  ".json",
-];
-
-function stemOf(location: string): string {
-  return location.replace(/(?:\.d)?\.(?:[cm]?[jt]sx?|json)$/i, "");
-}
+const SCRIPT_ENDINGS = [".ts", ".d.ts", ".tsx", ".js", ".jsx"];
