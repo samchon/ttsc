@@ -34,11 +34,10 @@ import { realpathHostInputPaths } from "./realpathHostInputPaths";
  *
  * The files a descriptor reads outside its module graph are its own to declare
  * (`hostInputHashes`), so only the answer of a descriptor supplying that
- * declaration is recorded (`declaresHostInputReads`); a declared fingerprint is
- * compared as content on a later read; a separately observed physical target
- * exists only for recorded evaluation inputs. Missing or contradictory input
- * observations refuse a write. The caller also excludes evaluations whose
- * captured diagnostics file is nonempty, since a hit replays no diagnostics.
+ * declaration is recorded (`declaresHostInputReads`). Each declared hash and
+ * any supplied physical target must still match on a later read. Missing or
+ * contradictory observations prevent publication and reuse. The caller
+ * excludes evaluations that printed diagnostics because a hit replays none.
  * Startup preloads run before these observations and cannot authorize
  * persistence merely through a stable NODE_OPTIONS string. Besides options that
  * load no code, only `--require`/`-r` preloads whose exact physical paths are
@@ -364,7 +363,9 @@ export namespace PluginDescriptorEvaluationCache {
     } catch {
       return null;
     }
-    const proof = evaluation === null ? null : proofOf(evaluation);
+    if (evaluation === null || !declaresHostInputReads(evaluation.descriptor))
+      return null;
+    const proof = proofOf(evaluation);
     if (proof === null) return null;
     const phase = HostInputObservationPhase.isPhase(observed)
       ? observed
@@ -425,7 +426,7 @@ export namespace PluginDescriptorEvaluationCache {
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain evaluation-time identity, non-persistable inputs, best-effort writing and the caller's default-root authority before the tags.
    * @evidence contracts/portability.md#os-neutral-implementation Native path operations and the shared physical-root marker precede same-directory staging/rename without OS-specific shell publication.
    * @evidence contracts/performance.md#efficient-algorithms Input path normalization/Set deduplication and declared key/value checks assemble proof without rereading source bytes. The entry names each input once, with only the observations that differ from the usual absent or ordinary file, so its bytes and the parse of every later read grow with the inputs and not with a multiple of them. Serialization, native root/marker/directory publication, staging write/rename and cleanup still cost path/context/record bytes and native queries.
-   * @evidence contracts/performance.md#reuse-equivalent-work Recorded evaluation states and producer-declared external content are persisted under the locate key. A declaration conflicting with an observed content value refuses the write; otherwise extra declared content is added without manufacturing a physical observation.
+   * @evidence contracts/performance.md#reuse-equivalent-work Each declared hash and optional physical path must agree with every observation of the same resolved input. An omitted external realpath stays unobserved.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Publication transfers the JSON entry to its cache-root owner and finally attempts temporary staging removal. Cleanup errors are tolerated and default pruning has interval/protection/failure limits; explicit roots stay caller-owned. Entry/staging bytes scale with full serialization, with no independent byte/count bound or guaranteed reclamation here.
    */
   export function write(
@@ -561,7 +562,13 @@ export namespace PluginDescriptorEvaluationCache {
       const hash: unknown = row.length === 1 ? null : row[1];
       const realpath: unknown =
         row.length === 1 ? null : row.length === 2 ? file : row[2];
-      if (typeof file !== "string" || !isState(hash) || !isState(realpath))
+      if (
+        typeof file !== "string" ||
+        !path.isAbsolute(file) ||
+        evaluation.hostInputHashes[file] !== undefined ||
+        !isState(hash) ||
+        !isState(realpath)
+      )
         return null;
       evaluation.inputs.push(file);
       evaluation.hostInputHashes[file] = hash;
@@ -571,10 +578,9 @@ export namespace PluginDescriptorEvaluationCache {
   }
 
   /**
-   * Everything that must still hold for an answer to be reused, or `null` when
-   * an input lacks one of its two observations, when the declaration is not one
-   * a proof can use or contradicts an observation, or when nothing is left to
-   * prove.
+   * After `declaresHostInputReads`, collect every declared and observed input.
+   * Return `null` for an empty proof, an incomplete evaluation input, an
+   * invalid declaration or a conflict under any resolved path.
    */
   function proofOf(evaluation: IEvaluation, publishing = false): {
     hashes: Record<string, string | null>;
@@ -591,21 +597,57 @@ export namespace PluginDescriptorEvaluationCache {
       hashes[input] = hash;
       realpaths[input] = realpath;
     }
-    const declared = declaredFingerprints(evaluation.descriptor);
-    if (declared === null) return null;
-    for (const [input, hash] of Object.entries(declared)) {
-      if (hashes[input] !== undefined && hashes[input] !== hash) return null;
+    // Keep the descriptor's own targets even when the module loader never
+    // touched those files. Equal bytes can resolve relative imports from
+    // different directories after a junction changes (#3385).
+    const declared = evaluation.descriptor as {
+      hostInputHashes: Record<string, unknown>;
+      hostInputRealpaths?: unknown;
+    };
+    for (const [file, hash] of Object.entries(declared.hostInputHashes)) {
       if (
-        publishing &&
-        hashes[input] === undefined &&
-        !HostInputObservationPhase.acceptsKind(input, hash)
+        !path.isAbsolute(file) ||
+        !isState(hash) ||
+        (hash !== null && !/^[0-9a-f]{64}$/.test(hash))
       )
         return null;
-      // The descriptor's fingerprint of a file it read itself proves its
-      // content; the physical path is proven only for what the evaluation saw.
+      const input = path.resolve(file);
+      if (hashes[input] !== undefined) {
+        if (hashes[input] !== hash) return null;
+        continue;
+      }
+      if (publishing && !HostInputObservationPhase.acceptsKind(input, hash))
+        return null;
       hashes[input] = hash;
     }
-    return Object.keys(hashes).length === 0 ? null : { hashes, realpaths };
+    const targets = declared.hostInputRealpaths;
+    if (targets !== undefined) {
+      if (
+        typeof targets !== "object" ||
+        targets === null ||
+        Array.isArray(targets)
+      )
+        return null;
+      for (const [file, target] of Object.entries(targets)) {
+        if (
+          !path.isAbsolute(file) ||
+          !isState(target) ||
+          (target !== null && !path.isAbsolute(target))
+        )
+          return null;
+        const input = path.resolve(file);
+        const resolved = target === null ? null : path.resolve(target);
+        if (
+          hashes[input] === undefined ||
+          (realpaths[input] !== undefined && realpaths[input] !== resolved)
+        )
+          return null;
+        realpaths[input] = resolved;
+      }
+    }
+    if (evaluation.inputs.length === 0 && Object.keys(hashes).length === 0)
+      return null;
+    return { hashes, realpaths };
   }
 
   /** Whether a stored value is an observation: a text, or `null` when absent. */
@@ -623,27 +665,6 @@ export namespace PluginDescriptorEvaluationCache {
     identities: PluginContentIdentities.Store | undefined,
   ): string | null {
     return runtimeExecutableIdentity(runtime, identities) ?? null;
-  }
-
-  /**
-   * The fingerprints a descriptor declared for the files it read itself
-   * (`hostInputHashes`), keyed by resolved path, or `null` when the declaration
-   * is not one a proof can use.
-   */
-  function declaredFingerprints(
-    descriptor: unknown,
-  ): Record<string, string | null> | null {
-    const declared = (
-      descriptor as { hostInputHashes?: unknown } | null | undefined
-    )?.hostInputHashes;
-    if (typeof declared !== "object" || declared === null) return null;
-    const output: Record<string, string | null> = {};
-    for (const [file, hash] of Object.entries(declared)) {
-      if (!path.isAbsolute(file) || (hash !== null && typeof hash !== "string"))
-        return null;
-      output[path.resolve(file)] = hash;
-    }
-    return output;
   }
 
   /**

@@ -16,7 +16,8 @@ import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/
  * evaluation from the caller; this unit does not execute that evaluator.
  *
  * 1. Contrast declaration presence and key coverage with value validation.
- * 2. Publish authored observations and change content, candidates and targets.
+ * 2. Retarget a link with identical bytes. Check both a module and a file
+ *    whose physical identity only the descriptor declared.
  * 3. Refuse incomplete/conflicting proofs and malformed or unreadable entries.
  *    Require a stored entry to name each ordinary input once.
  * 4. Write into a default workspace store, which is marked before its first entry,
@@ -24,7 +25,7 @@ import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual declaresHostInputReads and PluginDescriptorEvaluationCache.write/read on private files. Literal declaration booleans, exact returned evaluations, absent publication and null misses distinguish declaration, persistence and currentness.
  * @evidence contracts/testing.md#independent-expectations Independent SHA-256 over authored bytes and native realpath over owned inputs supply observations; unchanged inputs permit the exact authored answer, changed bytes/candidate existence/physical target require null. Explicit declaration tables and writer refusals are contract expectations, not outputs copied from cache helpers.
- * @evidence contracts/testing.md#distinguishing-cases Includes empty/absent/malformed declarations, missing input keys, invalid declared values, incomplete observations, conflicting declared content, empty proof, extra external content without invented realpath, unchanged hits, content movement/restoration, missing candidate appearance, identical-content directory-link retargeting, a folder and a file no read succeeds on behind a link, a dated hit against an undated miss, a marked default store against a foreign entry path and an unusable marker, prior proof-generation and foreign-format refusal, each malformed input row, a missing descriptor, corrupt entries and a directory at the entry path. Directory read refusal is not certification of permission-denied input behavior.
+ * @evidence contracts/testing.md#distinguishing-cases Compares hash-only and paired declarations, normalized conflicts in both maps, repeated rows, missing proofs and equal-byte target changes. Covers content restoration, missing candidates, directories and unreadable files, usage dates, default store ownership, old formats and damaged records. The unreadable file uses an authored observation.
  * @evidence contracts/testing.md#execution-ownership One matching source unit directly invokes production-used policies without locate, evaluator, Go, compiler, installation or product host. Native files and a Windows junction/POSIX directory link are owned inputs; failures are aggregated and final root cleanup errors retained. Authored observation completeness is a premise, not producer or atomic-snapshot certification; selection/runtime remain unexecuted.
  */
 export function test_descriptor_evaluation_cache_preserves_declared_observation_policy(): void {
@@ -43,6 +44,7 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
     crypto.createHash("sha256").update(bytes).digest("hex");
   const input = path.join(root, "descriptor.cjs");
   const external = path.join(root, "settings.json");
+  const alternate = `${root}${path.sep}.${path.sep}settings.json`;
   const missing = path.join(root, "optional.cjs");
   const bytes = "descriptor input\n";
   const settings = '{"value":"first"}\n';
@@ -124,6 +126,38 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
         "conflicting content",
         (value) => {
           value.descriptor = { hostInputHashes: { [input]: digest("other") } };
+        },
+      ],
+      [
+        "conflicting normalized hashes",
+        (value) => {
+          value.descriptor = {
+            hostInputs: [external],
+            hostInputHashes: {
+              [alternate]: digest("other"),
+              [external]: digest(settings),
+            },
+          };
+        },
+      ],
+      [
+        "conflicting normalized targets",
+        (value) => {
+          value.descriptor = {
+            hostInputs: [external],
+            hostInputHashes: { [external]: digest(settings) },
+            hostInputRealpaths: { [alternate]: null, [external]: external },
+          };
+        },
+      ],
+      [
+        "declared target contradicts evaluation",
+        (value) => {
+          value.descriptor = {
+            hostInputs: [input],
+            hostInputHashes: { [input]: digest(bytes) },
+            hostInputRealpaths: { [input]: external },
+          };
         },
       ],
       [
@@ -320,7 +354,7 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       fs.writeFileSync(external, '{"value":"second"}\n', "utf8");
       assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
     });
-    check("same bytes/different native physical target", () => {
+    check("external target changed behind equal bytes", () => {
       const first = path.join(root, "first");
       const second = path.join(root, "second");
       const alias = path.join(root, "alias");
@@ -341,6 +375,15 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       const entry = path.join(root, "physical.json");
       PluginDescriptorEvaluationCache.write(entry, value);
       assert.deepEqual(PluginDescriptorEvaluationCache.read(entry), value);
+      const declared = evaluation();
+      declared.descriptor = {
+        hostInputs: [linked],
+        hostInputHashes: value.hostInputHashes,
+        hostInputRealpaths: value.hostInputRealpaths,
+      };
+      const record = path.join(root, "declared-target.json");
+      PluginDescriptorEvaluationCache.write(record, declared);
+      assert.deepEqual(PluginDescriptorEvaluationCache.read(record), declared);
       fs.unlinkSync(alias);
       fs.symlinkSync(
         second,
@@ -353,6 +396,7 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
         value.hostInputRealpaths[linked],
       );
       assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
+      assert.equal(PluginDescriptorEvaluationCache.read(record), null);
     });
     check("invalid/unreadable entry", () => {
       const entry = path.join(root, "invalid.json");
@@ -379,6 +423,37 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       ["overlong row", { inputs: [[input, digest(bytes), input, input]] }],
       ["invalid hash", { inputs: [[input, 42]] }],
       ["invalid realpath", { inputs: [[input, digest(bytes), 42]] }],
+      [
+        "contradictory duplicate rows",
+        { inputs: [[input, digest("other")], [input, digest(bytes)]] },
+      ],
+      [
+        "unproved declared input",
+        { descriptor: { hostInputs: [external], hostInputHashes: {} } },
+      ],
+      [
+        "undeclared external target",
+        {
+          descriptor: {
+            hostInputHashes: {},
+            hostInputRealpaths: { [external]: external },
+          },
+        },
+      ],
+      [
+        "malformed target map",
+        { descriptor: { hostInputHashes: {}, hostInputRealpaths: [] } },
+      ],
+      [
+        "relative external target",
+        {
+          descriptor: {
+            hostInputs: [input],
+            hostInputHashes: { [input]: digest(bytes) },
+            hostInputRealpaths: { [input]: "descriptor.cjs" },
+          },
+        },
+      ],
       ["no descriptor", { descriptor: undefined }],
       [
         "contradicting declaration",
@@ -403,6 +478,11 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       failures.push(new Error("fixture cleanup", { cause }));
     }
   }
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "descriptor declaration/cache policy");
+  if (failures.length !== 0) {
+    const names = failures.map((error) => error.message).join(", ");
+    throw new AggregateError(
+      failures,
+      `descriptor declaration/cache policy: ${names}`,
+    );
+  }
 }
