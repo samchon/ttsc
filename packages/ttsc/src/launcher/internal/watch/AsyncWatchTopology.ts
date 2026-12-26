@@ -183,6 +183,7 @@ export class AsyncWatchTopology {
           this.callbacks.onError(
             reply.location,
             restoreCompilerError(reply.error),
+            reply.reload,
           );
           break;
         case "rewrite":
@@ -202,15 +203,19 @@ export class AsyncWatchTopology {
     this.worker.on("error", (error) => this.fail(error));
     this.exited = new Promise<void>((resolve) => {
       this.worker.once("exit", (code) => {
-        if (
-          this.closing === undefined ||
-          this.pending.size !== 0 ||
-          (code !== 0 && !this.terminating)
-        )
-          this.fail(
-            new Error(`ttsc: watch topology worker exited with code ${code}`),
-          );
-        resolve();
+        try {
+          if (
+            this.closing === undefined ||
+            this.pending.size !== 0 ||
+            (code !== 0 && !this.terminating)
+          )
+            this.fail(
+              new Error(`ttsc: watch topology worker exited with code ${code}`),
+            );
+        } finally {
+          // A throwing failure callback cannot undo the exit (#3220).
+          resolve();
+        }
       });
     });
   }

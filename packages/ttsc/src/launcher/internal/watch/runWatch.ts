@@ -49,7 +49,7 @@ import { watchChangeWaited } from "./watchChangeWaited";
  * @evidence contracts/common.md#meaningful-documentation The prose states when the call returns, what joins which build and what closing waits for.
  * @evidence contracts/portability.md#os-neutral-implementation Signals and the parent channel come from the process edge, and messages name paths through the physical path resolver.
  * @evidence contracts/performance.md#efficient-algorithms A cycle costs its build and the reconciliation of its report; changes are merged as sets, so their number does not multiply builds. The first host's owner thread starts beside the registration, so the first build does not wait for it.
- * @evidence contracts/performance.md#reuse-equivalent-work One session keeps the resident hosts across cycles, the delegated projects share its processes, and a build's Program answers the watch's membership instead of a listing.
+ * @evidence contracts/performance.md#reuse-equivalent-work Delegated projects share resident processes. A build's Program answers the watch's membership. After a plugin watch fails, each subsequent cycle selects execution again without scheduling a cycle just for the loss.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
  */
 export function runWatch(
@@ -564,8 +564,8 @@ export function runWatch(
       host.stderr.write(`${formatError(error)}\n`);
       void finish();
     },
-    onError: (location, error) => {
-      pendingChanges.lose();
+    onError: (location, error, reload) => {
+      pendingChanges.lose(reload);
       host.stderr.write(
         `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
       );

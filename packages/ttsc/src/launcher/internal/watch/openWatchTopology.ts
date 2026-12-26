@@ -59,8 +59,13 @@ export function openWatchTopology(
     port.postMessage(reply);
   const topology = create(options, {
     onDebug: (text) => send({ event: "debug", text }),
-    onError: (location, error) =>
-      send({ event: "error", location, error: serializeCompilerError(error) }),
+    onError: (location, error, reload) =>
+      send({
+        event: "error",
+        location,
+        error: serializeCompilerError(error),
+        reload,
+      }),
     onInputChange: (change) => {
       if (change.invalidate === true || change.kind === "config")
         moveMembershipRevision();

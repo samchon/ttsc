@@ -29,11 +29,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    without a change of it (samchon/ttsc#2991). Closing, waiting, the
  *    questions for a resident session and a terminal failure reach the part or
  *    the owner they are for. A session is asked nothing after a check that ran
- *    once in its place.
+ *    once in its place. A lost plugin watch requires a fresh execution. A
+ *    retired registration cannot fail its replacement or use its session.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
- * @evidence contracts/testing.md#distinguishing-cases The resident and the one-shot lane stand beside each other, each moved input beside an unmoved one, and each refusal beside the same step succeeding.
+ * @evidence contracts/testing.md#distinguishing-cases Compare resident and one-shot checks, changed and unchanged inputs, plugin and ordinary coverage loss, and late callbacks and idle failures with the same events on a live registration.
  * @evidence contracts/testing.md#execution-ownership The unit supplies the checks, sessions and watches. Its projects are names below one empty temporary folder, and no process, thread or watcher starts.
  */
 export async function test_workspace_project_watch_answers_for_every_part_it_joins(): Promise<void> {
@@ -503,6 +504,31 @@ function certainty(root: string): Rows {
     ])
     .concat([
       [
+        "lost plugin coverage in a delegated project",
+        async () => {
+          const watch = open(root, "resident");
+          await watch.cycle(["a", "b"]);
+          await watch.watch.settle();
+          const a = watch.hearing("a");
+          a.onError(watch.config("a"), new Error("lost plugin"), true);
+          a.onError(watch.config("a"), new Error("lost source"));
+          for (let turn = 0; turn < 2; ++turn) {
+            watch.take();
+            watch.edit("b");
+            await watch.cycle(["a", "b"]);
+            await watch.watch.settle();
+            assert.deepEqual(
+              watch.take().filter((line) => line.includes(" check ")),
+              [
+                'a check {"reload":true}',
+                'b check {"changed":["index.ts"],"complete":true}',
+              ],
+            );
+          }
+          await watch.watch.close();
+        },
+      ],
+      [
         // The cycle that registers after its check, before resident ones follow.
         "a late registration that was refused",
         async () => {
@@ -523,6 +549,56 @@ function certainty(root: string): Rows {
 /** 6. */
 function owners(root: string): Rows {
   return [
+    [
+      "an evicted project cannot speak for its replacement",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        const old = watch.hearing("a");
+        const stale = watch.asked[0]!.onStaleWatchInputs!;
+        const release = watch.hold("a");
+        const evicting = watch.watch.settle();
+        old.onInputChange({ kind: "compiler", path: "gone.ts" });
+        old.onTopologyChange();
+        release();
+        await evicting;
+        assert.ok(!watch.take().includes("change"));
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        watch.take();
+        stale();
+        old.onTopologyChange();
+        old.onError(watch.config("a"), new Error("late"));
+        old.onFailure(new Error("late"));
+        old.onProjectInputWatchUnavailable!(["gone"]);
+        assert.equal(await old.onRepeatedRewrite!("gone.ts"), "unknown");
+        assert.equal(await old.onMembershipCandidates!(["gone.ts"]), "unknown");
+        assert.equal(await old.onUnresolvedLookups!(), undefined);
+        assert.deepEqual(watch.take(), []);
+        watch.edit("a");
+        watch.hearing("a").onFailure(new Error("current"));
+        assert.deepEqual(watch.take(), ["change", "failure current"]);
+        await watch.watch.close();
+      },
+    ],
+    [
+      "an evicted project's rejected idle wait",
+      async () => {
+        const watch = open(root, "resident", {}, {}, ["a idle", "b idle"]);
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        const release = watch.hold("a");
+        const waiting = watch.watch.whenIdle();
+        const evicting = watch.watch.settle();
+        release();
+        await Promise.all([waiting, evicting]);
+        await watch.cycle(["b"]);
+        await watch.watch.settle();
+        await assert.rejects(watch.watch.whenIdle(), /refused/);
+        await watch.watch.close();
+      },
+    ],
     [
       "shutdown joins the evicted session",
       async () => {
@@ -806,7 +882,10 @@ function open(
       },
       setProjectInputs: async ({ files }) =>
         void log.push(`${name} inputs ${JSON.stringify(files)}`),
-      whenIdle: async () => held.get(name),
+      whenIdle: async () => {
+        await held.get(name);
+        refuse(`${name} idle`);
+      },
     };
   };
 

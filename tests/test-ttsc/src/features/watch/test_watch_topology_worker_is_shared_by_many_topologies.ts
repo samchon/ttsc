@@ -23,11 +23,12 @@ import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launc
  * 3. Refuse to send the first opening and a later one. Only a thread with another
  *    owner stays alive (#3122).
  * 4. Let one topology fail to open on the far end. Let the thread die. The other
- *    one fails too, once, and both closes reject.
+ *    one fails too, once, and both closes reject. Repeat with one or two
+ *    throwing listeners and pending requests on three connections (#3220).
  *
  * @evidence contracts/testing.md#behavioral-verification The real facade, connections and dispatcher exchange messages over real ports; threads started, operations received and failures reported are observed.
  * @evidence contracts/testing.md#independent-expectations One thread for three topologies and the independence of each follow from the required behavior, and every operation is told apart by the directory the case gave it.
- * @evidence contracts/testing.md#distinguishing-cases An early close, the last close, a topology that cannot open and a dying thread are separate steps.
+ * @evidence contracts/testing.md#distinguishing-cases An early close, the last close and a refused opening precede two kinds of thread death. Error before exit preserves one listener failure. Exit alone aggregates two in order. Neither may interrupt the remaining requests or the join.
  * @evidence contracts/testing.md#execution-ownership The unit supplies the thread's far end in process, so no thread, watcher or compiler starts.
  */
 export async function test_watch_topology_worker_is_shared_by_many_topologies(): Promise<void> {
@@ -38,14 +39,17 @@ export async function test_watch_topology_worker_is_shared_by_many_topologies():
     return thread as unknown as Worker;
   });
   const failures: string[] = [];
-  const open = (cwd: string) =>
+  const open = (cwd: string, fault?: Error) =>
     new AsyncWatchTopology(
       { cwd, files: [] },
       {
         onError: (_location, error) => {
           throw error;
         },
-        onFailure: (error) => failures.push(`${cwd}: ${message(error)}`),
+        onFailure: (error) => {
+          failures.push(`${cwd}: ${message(error)}`);
+          if (fault !== undefined) throw fault;
+        },
         onInputChange: () => undefined,
         onTopologyChange: () => undefined,
       },
@@ -118,6 +122,61 @@ export async function test_watch_topology_worker_is_shared_by_many_topologies():
   await waiting;
   assert.deepEqual(failures, ["broken: cannot open", "d: thread died"]);
   await assert.rejects(d.close(), /thread died/);
+
+  for (const event of ["error", "exit"] as const) {
+    failures.length = 0;
+    const one = new Error("first callback");
+    const two = new Error("second callback");
+    const owners = [
+      open("first", one),
+      open("second", event === "exit" ? two : undefined),
+      open("last"),
+    ];
+    const thread = threads.at(-1)!;
+    const reason = new Error("thread died");
+    const expected =
+      event === "error"
+        ? reason.message
+        : "ttsc: watch topology worker exited with code 9";
+    const requests = Promise.allSettled(
+      owners.map((owner) => owner.whenIdle()),
+    );
+    let thrown: unknown;
+    try {
+      thread.emit(event, event === "error" ? reason : 9);
+    } catch (error) {
+      thrown = error;
+    }
+    // Snapshot before a later exit could conceal an interrupted broadcast.
+    const heard = failures.slice();
+    if (event === "error") thread.emit("exit", 9);
+    const closes = Promise.allSettled(owners.map((owner) => owner.close()));
+    for (const port of thread.ports.values()) port.close();
+    assert.deepEqual(
+      heard,
+      [`first: ${expected}`, `second: ${expected}`, `last: ${expected}`],
+      "shared failure stopped before the last owner",
+    );
+    assert.deepEqual(failures, heard);
+    if (event === "error") assert.equal(thrown, one);
+    else {
+      assert.ok(thrown instanceof AggregateError);
+      assert.deepEqual(thrown.errors, [one, two]);
+    }
+    // Failure and exit are synchronous. Only promise reactions remain.
+    let joined = false;
+    const outcomes = Promise.all([requests, closes]).then((results) => {
+      joined = true;
+      return results.flat();
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(joined, "an owner never joined the failed thread");
+    for (const result of await outcomes) {
+      assert.equal(result.status, "rejected");
+      assert.equal(message(result.reason), expected);
+      if (event === "error") assert.equal(result.reason, reason);
+    }
+  }
 }
 
 /** The far end of a thread, serving recording topologies in this process. */

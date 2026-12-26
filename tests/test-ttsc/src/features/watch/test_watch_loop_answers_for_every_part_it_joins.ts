@@ -40,7 +40,8 @@ type Watch = ReturnType<typeof open>;
  *    topology hears which build may only repeat the last result. What a change
  *    waited before it was heard counts toward the 60 ms of its batch.
  * 3. A part that may have missed a change is reported. No later batch claims to be
- *    complete, and each asks for a whole Program load.
+ *    complete. Load the whole Program after a source loss and reselect the
+ *    execution after a plugin loss.
  * 4. Each failure ends the watch with its message, and keeps the status of a build
  *    that had failed already. Shutdown closes the shared process after
  *    everything that leases it.
@@ -66,6 +67,27 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
     ...cycles(root),
     ...requests(root),
     ...certainty(root),
+    [
+      "lost plugin coverage at the root",
+      async () => {
+        const watch = open(root, {});
+        try {
+          await watch.settle();
+          watch.edit();
+          watch.hearing.onError(root, new Error("lost plugin"), true);
+          assert.equal(await watch.settle(), 2);
+          watch.hearing.onError(root, new Error("lost source"));
+          watch.delegation.onChange();
+          assert.equal(await watch.settle(), 3);
+          assert.deepEqual(watch.builds.slice(1), [
+            { reload: true },
+            { reload: true },
+          ]);
+        } finally {
+          await watch.stop();
+        }
+      },
+    ] satisfies Rows[number],
     ...ends(root),
   ]) {
     try {

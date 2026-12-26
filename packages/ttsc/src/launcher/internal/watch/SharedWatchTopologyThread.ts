@@ -9,6 +9,7 @@ import {
 import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { startResidentWorker } from "../../../internal/startResidentWorker";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Let the topologies of many projects share one watch thread (#2309).
@@ -20,15 +21,16 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * from the others', and its messages keep their order.
  *
  * The thread starts with the first topology and ends with the last one, whose
- * close joins it. A thread that dies reaches every topology on it. The
- * environment is the launcher's; a topology adds its own `env` option to it.
+ * close joins it. A thread that dies reaches every topology on it before any
+ * errors from their failure callbacks are rethrown (#3220). The thread uses
+ * the launcher's environment plus each topology's own `env` option.
  *
  * @evidence contracts/common.md#principled-implementation One transferred channel per topology keeps the protocol's ordering and correlation, and thread failure or exit is passed to each connection still open.
  * @evidence contracts/common.md#clear-and-simple-design A connection looks like a worker of its own to AsyncWatchTopology, so neither the facade nor the dispatcher knows of sharing.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A port that closes without a requested close is left to the thread's own failure report instead of being taken for an orderly end.
  * @evidence contracts/common.md#meaningful-documentation The prose states the cost shared, what stays separate, the thread's lifetime and its environment.
  * @evidence contracts/portability.md#os-neutral-implementation Node's MessageChannel and Worker are used without a native path beyond the packaged entry.
- * @evidence contracts/performance.md#efficient-algorithms Opening a topology sends one message; death visits the open connections once.
+ * @evidence contracts/performance.md#efficient-algorithms Opening sends one message. Each terminal event snapshots the open connections and visits each once, retaining callback failures until delivery finishes.
  * @evidence contracts/performance.md#reuse-equivalent-work The thread and its loaded modules serve every topology open at the same time.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Each connection owns one port until it closes, and the last one ends and joins the thread.
  */
@@ -101,7 +103,7 @@ export class SharedWatchTopologyThread {
       if (this.thread === thread) this.thread = undefined;
       const open = [...thread.connections];
       if (event === "exit") thread.connections.clear();
-      for (const connection of open) connection.emit(event, value);
+      visitWatchGroup(open, (connection) => connection.emit(event, value));
     };
     thread.worker.on("error", (error) => retire("error", error));
     thread.worker.once("exit", (code) => retire("exit", code));

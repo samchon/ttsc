@@ -25,16 +25,17 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * A cycle's hook checks each reached config with the same options a one-shot
  * check uses. A project keeps its last result until its own watch topology
  * reports a change, and the result replays the configs it delegated so the
- * cycle reaches the same projects. Projects no cycle reaches are closed.
+ * cycle reaches the same projects. A project dropped by a completed cycle
+ * stops delivering callbacks before its topology and session close (#3222).
  *
  * After an error of its watch, an edit of the project may go unreported. Every
  * later cycle therefore checks that project again and loads its Program anew.
+ * Loss of a plugin watch also requires selecting the execution again (#3218).
  *
  * Delegated checks run either synchronously through `checks()` as a one-shot
  * check or asynchronously through `checksAsync()`, where each delegated project
  * retains its own `ResidentCheckWatchSession` across edits. Each project's
- * watchers live on their own worker thread, so an event during a check is
- * delivered once it returns rather than lost.
+ * watchers use a shared worker thread that can deliver events during a check.
  *
  * An asynchronous cycle registers a newly reached project's watch before the
  * project's resident check, as the consumer's own watch does. Every resident
@@ -264,20 +265,27 @@ export class WorkspaceProjectWatch {
   }
 
   /**
-   * Wait until every project topology has delivered its notifications.
+   * Wait for delivery by the current project topologies. An evicted topology
+   * can reject its wait during close. Only a current owner's failure counts.
    *
-   * @evidence contracts/common.md#principled-implementation Idleness is each topology's own delivery barrier, so a settled watch has no undelivered project change.
+   * @evidence contracts/common.md#principled-implementation Each topology owns its barrier. If it fails, the exact registration must still own the config for the failure to affect the workspace.
    * @evidence contracts/common.md#clear-and-simple-design One join over the watched projects' barriers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No timer stands in for a topology's barrier.
    * @evidence contracts/common.md#meaningful-documentation The summary states what completion means.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The topologies own native delivery.
    * @evidence contracts/performance.md#efficient-algorithms One barrier per watched project, awaited together.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each wait must observe the current deliveries.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The wait holds only the joined promises until they settle.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each wait holds its project registration until the topology settles its promise, including during close.
    */
   public async whenIdle(): Promise<void> {
     await Promise.all(
-      [...this.units.values()].map((unit) => unit.topology?.whenIdle()),
+      [...this.units.values()].map(async (unit) => {
+        try {
+          await unit.topology?.whenIdle();
+        } catch (error) {
+          if (this.owns(unit)) throw error;
+        }
+      }),
     );
   }
 
@@ -339,6 +347,7 @@ export class WorkspaceProjectWatch {
     let unit = this.units.get(config);
     if (unit === undefined) {
       unit = {
+        config,
         delegated: [],
         dirty: true,
         pending: new PendingResidentCheckWatchChanges(),
@@ -392,6 +401,7 @@ export class WorkspaceProjectWatch {
     let unit = this.units.get(config);
     if (unit === undefined) {
       unit = {
+        config,
         delegated: [],
         dirty: true,
         pending: new PendingResidentCheckWatchChanges(),
@@ -534,11 +544,11 @@ export class WorkspaceProjectWatch {
     const result = await this.runUnitCheck(unit, observed.options, {
       reload: true,
     });
-    if (this.closed || this.units.get(config) !== unit || unit.dirty) return;
+    if (!this.owns(unit) || unit.dirty) return;
     const record = observed.record();
     if (record.captured !== undefined) {
       await this.publish(unit, record.captured);
-      if (this.closed || this.units.get(config) !== unit || unit.dirty) return;
+      if (!this.owns(unit) || unit.dirty) return;
     }
     const programFilesChanged =
       result.programFiles !== undefined &&
@@ -564,7 +574,7 @@ export class WorkspaceProjectWatch {
       unit.topology.membershipRevision === revision
     ) {
       await unit.topology.refresh(true, result.programFiles, revision);
-      if (this.closed) return;
+      if (!this.owns(unit)) return;
     }
     if (resultChanged) this.callbacks.onChange();
   }
@@ -716,30 +726,40 @@ export class WorkspaceProjectWatch {
     return moved;
   }
 
+  /** The same config can return with a new session during retirement. */
+  private owns(unit: Unit): boolean {
+    return !this.closed && this.units.get(unit.config) === unit;
+  }
+
   private topologyCallbacks(unit: Unit): WatchTopologyWorkerProtocol.Callbacks {
+    const session = () => (this.owns(unit) ? unit.answering : undefined);
     return {
-      onError: (location, error) => {
-        unit.pending.lose();
+      onError: (location, error, reload) => {
+        if (!this.owns(unit)) return;
+        unit.pending.lose(reload);
         this.callbacks.onError(location, error);
       },
-      onFailure: (error) => this.callbacks.onFailure(error),
+      onFailure: (error) => {
+        if (this.owns(unit)) this.callbacks.onFailure(error);
+      },
       onInputChange: (change) => this.changed(unit, change, false),
       onMembershipCandidates: async (paths) =>
-        (await unit.answering?.membership?.(paths)) ?? "unknown",
+        (await session()?.membership?.(paths)) ?? "unknown",
       onProjectInputWatchUnavailable: (roots) => {
+        if (!this.owns(unit)) return;
         unit.pending.lose();
         this.callbacks.onProjectInputWatchUnavailable?.(roots);
       },
       onRepeatedRewrite: async (file) =>
-        (await unit.answering?.judgeRewrite?.(file)) ?? "unknown",
+        (await session()?.judgeRewrite?.(file)) ?? "unknown",
       onTopologyChange: () => this.changed(unit, undefined, true),
-      onUnresolvedLookups: async () => unit.answering?.unresolvedLookups?.(),
+      onUnresolvedLookups: async () => session()?.unresolvedLookups?.(),
     };
   }
 
   /** Mark a project changed and request a cycle. */
   private changed(unit: Unit, change?: WatchInputChange, reload = false): void {
-    if (this.closed) return;
+    if (!this.owns(unit)) return;
     unit.pending.push(change, reload);
     unit.dirty = true;
     this.callbacks.onChange(change);
@@ -978,6 +998,7 @@ interface Captured {
 /** One delegated project's stored check and watch. */
 interface Unit {
   captured?: Captured;
+  readonly config: string;
   delegated: readonly string[];
   dirty: boolean;
   /** The watch registered, so a resident check publishes through it. */
