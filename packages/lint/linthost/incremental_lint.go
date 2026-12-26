@@ -90,9 +90,9 @@ type graphNode struct {
   // to it. Only resolved references are edges, so the many files that declare
   // ambient modules cost no edge per Program file.
   global bool
-  // bound records any reference to a Program file, including a self-reference
-  // or bundled library for which the graph stores no edge.
-  bound bool
+  // bindings masks only those names whose targets the Program left out.
+  // A nil view uses the graph's own resolution maps.
+  bindings *shimcompiler.ProgramResolutions
   // missing marks a reference that resolved to a file the Program left out. The
   // file can enter later without changing this node's resolutions.
   missing   bool
@@ -323,11 +323,7 @@ func (g *residentProgramGraph) compareFiles(
     if remapped[i] || node.missing || len(node.file.ReferencedFiles) != 0 || importedRemoved {
       reread = append(reread, node)
     }
-    // Two names can exchange Program files without changing a reverse edge
-    // (#3225). With no such binding, losing an excluded script changes only
-    // the disk lookup the boundary rules already track (#2170). The reread
-    // below catches the first binding as well as a change of edges.
-    if format := program.GetSourceFileMetaData(node.key); remapped[i] && node.bound || format != node.format {
+    if format := program.GetSourceFileMetaData(node.key); format != node.format {
       node.format = format
       change.moved[node] = struct{}{}
       change.everything = change.everything || node.global
@@ -340,31 +336,53 @@ func (g *residentProgramGraph) compareFiles(
 // stayed and whose targets differ resolves elsewhere now, so its types moved.
 func (g *residentProgramGraph) readReferences(program *shimcompiler.Program, nodes []*graphNode, change *graphChange) {
   type result struct {
-    targets []*graphNode
-    bound   bool
-    missing bool
+    targets  []*graphNode
+    bindings *shimcompiler.ProgramResolutions
+    moved    bool
+    missing  bool
   }
+  resolutions := shimcompiler.ResolutionsOf(program)
   results := make([]result, len(nodes))
   index := make([]int, len(nodes))
   for i := range index {
     index[i] = i
   }
   parallelEach(program, index, func(i int) {
-    refs, missing := shimcompiler.GetResolvedReferences(program, nodes[i].file)
-    results[i] = result{targets: g.targetsOf(nodes[i], refs), bound: len(refs) != 0, missing: missing}
+    node := nodes[i]
+    refs, missing, bindings := resolutions.BoundReferences(program, node.file)
+    results[i] = result{targets: g.targetsOf(node, refs), bindings: bindings, missing: missing}
+    // Two names can exchange targets without changing the edges (#3225).
+    // A script outside the Program changes only the disk observation, even
+    // when another import in this same file binds a Program file (#2170).
+    if _, moved := change.moved[node]; moved {
+      return
+    }
+    if _, edited := change.edited[node]; edited {
+      return
+    }
+    before, after := g.resolutions, resolutions
+    if node.bindings != nil {
+      before = *node.bindings
+    }
+    if bindings != nil {
+      after = *bindings
+    }
+    results[i].moved = !before.SameBindings(after, node.key)
   })
   g.referenceReads.Add(int64(len(nodes)))
   for i, node := range nodes {
-    wasBound := node.bound
-    node.bound, node.missing = results[i].bound, results[i].missing
-    if wasBound == node.bound && slices.Equal(node.targets, results[i].targets) {
+    node.bindings, node.missing = results[i].bindings, results[i].missing
+    sameTargets := slices.Equal(node.targets, results[i].targets)
+    if !results[i].moved && sameTargets {
       continue
     }
     if _, edited := change.edited[node]; !edited || len(node.file.ReferencedFiles) != 0 || len(change.edited[node].file.ReferencedFiles) != 0 {
       change.moved[node] = struct{}{}
       change.everything = change.everything || node.global
     }
-    g.setTargets(node, results[i].targets)
+    if !sameTargets {
+      g.setTargets(node, results[i].targets)
+    }
   }
 }
 

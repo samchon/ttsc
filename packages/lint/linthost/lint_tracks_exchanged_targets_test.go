@@ -2,6 +2,7 @@ package linthost
 
 import (
   "bytes"
+  "os"
   "path/filepath"
   "strings"
   "testing"
@@ -16,10 +17,12 @@ import (
 //     function through the second. Check a caller of the first.
 //  2. Exchange only the package mappings and require a floating promise.
 //  3. Repeat without changes, then restore the original mapping.
+//  4. Also import an excluded script. Remove and restore it, then exchange
+//     the two providers again.
 //
 // @evidence contracts/testing.md#behavioral-verification The resident graph receives programs sharing parsed files. Independent check invocations share only the private incremental directory.
 // @evidence contracts/testing.md#independent-expectations The caller ignores a promise only when the first name selects the async provider. The independent source never depends on either.
-// @evidence contracts/testing.md#distinguishing-cases The same set of providers occurs in every generation. The repeated generation must not invalidate either the owner or its reader.
+// @evidence contracts/testing.md#distinguishing-cases The same set of providers occurs in every generation. Changes to an excluded script and a repeated generation leave the barrel and caller alone. Exchanging the providers moves both even with an excluded script present.
 // @evidence contracts/testing.md#execution-ownership The test owns both temporary directories, parsed files, programs, graph and buffered output. All checks run in process.
 func TestLintTracksExchangedTargets(t *testing.T) {
   root, private := realProjectPath(t.TempDir()), t.TempDir()
@@ -28,7 +31,8 @@ func TestLintTracksExchangedTargets(t *testing.T) {
   write("lint.config.json", `{"rules":{"typescript/no-floating-promises":"error"}}`)
   write("src/a.ts", "export function load(): number { return 1; }")
   write("src/b.ts", "export async function load(): Promise<number> { return 1; }")
-  write("src/barrel.ts", "export { load as first } from '#left'; export { load as second } from '#right';")
+  const barrel = "export { load as first } from '#left'; export { load as second } from '#right';"
+  write("src/barrel.ts", barrel)
   write("src/caller.ts", "import { first } from './barrel'; first();")
   write("src/other.ts", "export const other = 1;")
 
@@ -71,4 +75,14 @@ func TestLintTracksExchangedTargets(t *testing.T) {
   check("swapped", "b", "a", true)
   check("unchanged", "b", "a", false)
   check("repaired", "a", "b", true)
+  write("script.js", "export {};")
+  write("src/barrel.ts", "// @ts-ignore\nimport '../script';\n"+barrel)
+  check("mixed", "a", "b", true)
+  if err := os.Remove(filepath.Join(root, "script.js")); err != nil {
+    t.Fatal(err)
+  }
+  check("excluded", "a", "b", false)
+  write("script.js", "export {};")
+  check("restored", "a", "b", false)
+  check("mixed swap", "b", "a", true)
 }

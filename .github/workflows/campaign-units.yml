@@ -3129,7 +3129,7 @@ jobs:
           compiler|TestResidentCompilationDefersEscalatedPaths|escalation retained
           compiler|TestResidentCompilationFollowsMissedDirectoryAliases|lost restored file behind
           compiler|TestResidentCompilationTracesOnlyUnloadedTargets|loaded imports raised trace allocations
-          lint/linthost|TestLintTracksExchangedTargets|lint missed exchanged targets
+          lint/linthost|TestLintTracksExchangedTargets|swapped affected barrel.ts = false, want true;swapped affected caller.ts = false, want true;lint missed exchanged targets in the persisted check
           lint/linthost|TestCheckServeDropsAbandonedPrograms|retired program survived invalid configuration
           lint/linthost|TestBorrowedPathsRetireDepartedImports|retained the departed import directory
           lint/linthost|TestPhysicalPathsWithdrawEquivalentSpellings|kept a possible case alias
@@ -3181,7 +3181,7 @@ jobs:
           # rejection hides the second on the original baseline.
           $review = @'
           unit|name|reason
-          compiler|TestResidentCompilationRechecksUnresolvedDirectoryAliases|missed directory returned without invalidation
+          compiler|TestResidentCompilationRechecksUnresolvedDirectoryAliases|missed directory returned without invalidation;restored package hid a missed directory link;restored package hid a missed file
           compiler|TestResidentCompilationDeclinesCorruptSnapshots|accepted an invalid diagnostic
           lint/linthost|TestPhysicalPathsShareAliasReports|repeated physical file questions;kept a replaced directory listing
           ttsc/cmd/ttsc-cache|TestPrepareInterruptedRepair|interrupted repair kept the marker;grew a body before reclaiming space
@@ -3197,7 +3197,7 @@ jobs:
           test-unplugin|input_observer_follows_retargeted_missing_inputs|missed creation behind a retargeted link
           '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
-            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ImportTargets|ResidentObservations|ResidentBoundaryRules|WorkspaceSiblingResultStandsForWhatItRead).*'
+            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
             'lint/rule' = 'TestProjectInputTrace.*'
             'ttsc/driver' = 'TestHostInputReplayAcceptsOnlyTheRecordedState'
             'ttsc/test/driver' = 'TestEmitIncrementalOutdatesWhatAnEditReaches'
@@ -3328,6 +3328,13 @@ jobs:
             git restore --source=HEAD --worktree -- @later
             if ($LASTEXITCODE) { throw 'Cannot restore integrated tests' }
             Invoke-AuditedUnits 'integrated' $review
+            git restore --source=0d6a80a5bd1a6dc0a157b5d26c3edd5dcb34e37d --worktree -- @files
+            if ($LASTEXITCODE) { throw 'Cannot restore mixed binding control' }
+            Invoke-AuditedUnits 'mixed' @([pscustomobject]@{
+              unit = 'lint/linthost'
+              name = 'TestLintTracksExchangedTargets'
+              reason = 'excluded affected barrel.ts;restored affected barrel.ts'
+            })
           } finally {
             git restore --source=HEAD --worktree -- @files @later
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
@@ -3421,7 +3428,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }

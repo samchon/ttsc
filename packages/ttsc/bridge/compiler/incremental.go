@@ -16,6 +16,7 @@ package compiler
 import (
   "context"
   "encoding/base64"
+  "maps"
   "reflect"
   "slices"
   "strings"
@@ -459,6 +460,25 @@ func (r ProgramResolutions) Same(next ProgramResolutions, path tspath.PathKey) b
     resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, true)
 }
 
+// SameBindings compares the targets of the names of a retained source. Use
+// each generation's BoundReferences view when present. Details of a failed
+// resolution can affect compiler diagnostics but bind no Program file.
+//
+// @evidence contracts/common.md#principled-implementation Every name and mode must resolve to the same file or be unbound in both generations.
+// @evidence contracts/common.md#clear-and-simple-design The ordinary resolution comparison supplies the traversal.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Equal target sets cannot hide exchanged bindings.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes failed lookups from loaded targets.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The comparison uses the compiler's own file names.
+// @evidence contracts/performance.md#efficient-algorithms One lookup per name.
+// @evidence contracts/performance.md#reuse-equivalent-work A disk change outside the Program leaves the remaining bindings reusable.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The comparison retains nothing.
+func (r ProgramResolutions) SameBindings(next ProgramResolutions, path tspath.PathKey) bool {
+  return len(r.modules[path]) == len(next.modules[path]) &&
+    len(r.typeReferences[path]) == len(next.typeReferences[path]) &&
+    resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleName, true) &&
+    resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, true)
+}
+
 // Agree reports whether each name the file filed under path asks for in both
 // generations resolves to the same file name. Names only one of them asks for
 // are not compared.
@@ -552,6 +572,28 @@ func resolvedTypeReferenceName(resolved *module.ResolvedTypeReferenceDirective) 
 // @evidence contracts/performance.md#reuse-equivalent-work Loaded resolutions are read; nothing is resolved again.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned slice belongs to the caller and names files the Program already holds.
 func GetResolvedReferences(program *Program, file *innerast.SourceFile) (references []*innerast.SourceFile, missing bool) {
+  references, missing, _ = ResolutionsOf(program).references(program, file, false)
+  return references, missing
+}
+
+// BoundReferences reads the same references as GetResolvedReferences from
+// program's resolutions. If a resolved name has no Program file, it also
+// returns a view for this file alone that treats such names as unresolved.
+// A nil view means the original maps already describe the bindings.
+//
+// @evidence contracts/common.md#principled-implementation Only a successful resolution with no loaded target after redirects is masked. The unchanged names and modes still distinguish exchanged targets.
+// @evidence contracts/common.md#clear-and-simple-design The reference walk already knows whether the Program holds each target.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The Program owns target lookup. No extension decides whether the file was loaded.
+// @evidence contracts/common.md#meaningful-documentation The caller uses the optional view only for this file.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The Program owns paths and redirects.
+// @evidence contracts/performance.md#efficient-algorithms One reference walk and at most one shallow copy per affected name table of this file.
+// @evidence contracts/performance.md#reuse-equivalent-work Every file with complete bindings uses the original maps.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The view holds only this file's resolution entries. The caller owns the returned files.
+func (r ProgramResolutions) BoundReferences(program *Program, file *innerast.SourceFile) ([]*innerast.SourceFile, bool, *ProgramResolutions) {
+  return r.references(program, file, true)
+}
+
+func (r ProgramResolutions) references(program *Program, file *innerast.SourceFile, mask bool) (references []*innerast.SourceFile, missing bool, view *ProgramResolutions) {
   add := func(target *innerast.SourceFile, name string) {
     if target != nil {
       references = append(references, target)
@@ -559,12 +601,20 @@ func GetResolvedReferences(program *Program, file *innerast.SourceFile) (referen
       missing = true
     }
   }
-  for _, resolved := range program.GetResolvedModules()[file.PathKey()] {
+  path := file.PathKey()
+  for key, resolved := range r.modules[path] {
     if name := resolvedModuleName(resolved); name != "" {
-      add(program.GetSourceFileForResolvedModule(resolved), name)
+      target := program.GetSourceFileForResolvedModule(resolved)
+      add(target, name)
+      if mask && target == nil {
+        if view == nil {
+          view = &ProgramResolutions{modules: map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedModule]{path: maps.Clone(r.modules[path])}}
+        }
+        view.modules[path][key] = nil
+      }
     }
   }
-  for _, resolved := range program.GetResolvedTypeReferenceDirectives()[file.PathKey()] {
+  for key, resolved := range r.typeReferences[path] {
     if name := resolvedTypeReferenceName(resolved); name != "" {
       target := program.GetSourceFile(resolved.ResolvedFileName)
       if target == nil {
@@ -573,12 +623,29 @@ func GetResolvedReferences(program *Program, file *innerast.SourceFile) (referen
         }
       }
       add(target, name)
+      if mask && target == nil {
+        if view == nil {
+          view = &ProgramResolutions{}
+        }
+        if view.typeReferences == nil {
+          view.typeReferences = map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedTypeReferenceDirective]{path: maps.Clone(r.typeReferences[path])}
+        }
+        view.typeReferences[path][key] = nil
+      }
+    }
+  }
+  if view != nil {
+    if view.modules == nil && len(r.modules[path]) != 0 {
+      view.modules = map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedModule]{path: r.modules[path]}
+    }
+    if view.typeReferences == nil && len(r.typeReferences[path]) != 0 {
+      view.typeReferences = map[tspath.PathKey]module.ModeAwareCache[*module.ResolvedTypeReferenceDirective]{path: r.typeReferences[path]}
     }
   }
   for _, reference := range file.ReferencedFiles {
     add(getSourceFileFromReference(program, file, reference), reference.FileName)
   }
-  return references, missing
+  return references, missing, view
 }
 
 // getSourceFileFromReference extends TypeScript-Go's resident-file lookup with
