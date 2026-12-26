@@ -141,10 +141,11 @@ type ProxyOptions struct {
 // Closing a document revokes even an action that had no buffer at registration.
 // A watched file change retires edits that rely on its disk text. A formatter
 // that received the live buffer still answers for that buffer (#3376).
+// A disk reply waits for the full batch if a save needs comparison.
 // An intervening change ends the previous save's protection against duplicate
 // notifications, even if a later write restores its text and timestamp.
 //
-// @evidence contracts/common.md#principled-implementation Pending IDs distinguish strings from numbers. Both diagnostic issuers use one session sequence so retirement revokes even a first unpublished answer across reopen. Edit observations distinguish disk requests from formatting that consumes a live buffer. A command also checks the target URIs first named in its result.
+// @evidence contracts/common.md#principled-implementation Pending IDs distinguish strings from numbers. Both diagnostic issuers use one session sequence so retirement revokes even a first unpublished answer across reopen. Disk replies check observations after all changes in a batch, including a command's targets first named in its result. Live formatting depends on the buffer alone.
 // @evidence contracts/common.md#clear-and-simple-design Locks separate frame serialization, request correlation, diagnostic state and watcher reconciliation; helpers own method-specific wire handling.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts UTF-16 negotiation aligns the compiler and plugin protocols at initialization rather than applying compensating position patches per response.
 // @evidence contracts/common.md#meaningful-documentation Native prose states session scope and historical-state retention; field paragraphs identify lock ownership under the documentation skill.
@@ -240,6 +241,11 @@ type Proxy struct {
   documentGeneration          map[string]map[*editObservation]bool
   dirtyDocuments              map[string]struct{}
   dirtyVersions               map[string]*int
+
+  // The editor pump can drop diagnosticsMu to compare a saved file. Only a
+  // disk reply arriving in that interval needs a channel to await the batch.
+  comparingSaves bool
+  editsWaiting   chan struct{}
 
   // documentText caches the live editor buffer per uri so the
   // textDocument/formatting handler can format the in-memory text instead
@@ -438,7 +444,7 @@ func (p *Proxy) documentOverlays() []DocumentOverlay {
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain stream termination and the editor-exit exception, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Native disk reads and physical input matching stay behind path helpers; negotiated UTF-16 and protocol URI spelling remain distinct from native bytes and path case capability.
 // @evidence contracts/performance.md#efficient-algorithms Each pump frames and parses an envelope before routing; handlers also decode method payloads and can marshal rewritten responses. A timer exists for selections with POSIX byte paths, workspace or compiler metadata, and for plugins with a binary file. Each initialized tick checks the plugin binaries, the compiler files, the byte-path files and directory groups, including source listings, and rotates through up to 512 workspace metadata entries, stopping at the first mismatch. Text scans, producer calls, native input probes and registration reconciliation retain their input-dependent costs.
-// @evidence contracts/performance.md#reuse-equivalent-work Each watcher batch checks a saved file at most once. Pending edits and diagnostic refresh share that answer. A conflicting event retires it before another batch. The session retains live text, producer corpora and diagnostic publications under their document and producer guards. Actual cache validity and native execution remain with their owners.
+// @evidence contracts/performance.md#reuse-equivalent-work Each watcher batch checks a saved file at most once. Pending edits and diagnostic refresh share that answer. Disk replies arriving during comparison share one channel until the batch finishes checking edits. A conflicting event retires the save before another batch. The session retains live text, producer corpora and diagnostic publications under their document and producer guards. Actual cache validity and native execution remain with their owners.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Single-document requests hold one observer each. Each live command holds its argument strings and a set of distinct URIs changed during its execution. Changes visit only active commands. Completion or cancellation releases the observation even when a cancelled source keeps working. Session correlation, text and diagnostics have no general byte budget. Teardown stops timer and scheduler admission and requests source closure once. Running callbacks, copied observers and local tasks are not joined. Injected streams may block indefinitely. The editor-exit exception can return before its pump completes. Closure errors are ignored.
 func (p *Proxy) Run(ctx context.Context) error {
   stopSourceCancellation := context.AfterFunc(ctx, p.shutdownResidentPlugins)
@@ -1228,9 +1234,8 @@ func (p *Proxy) completeFormattingRequest(request context.Context, finish func()
   }
   // As with local code actions and executeCommand, serialize the generation
   // decision with the frame write, without holding document state across I/O.
-  p.writeMu.Lock()
+  p.lockEditReply(generation)
   defer p.writeMu.Unlock()
-  p.diagnosticsMu.Lock()
   if !p.documentGeneration[uri][generation] {
     edits = []LSPTextEdit{}
   }
@@ -1341,6 +1346,27 @@ func (p *Proxy) workspaceEditTargetsChangedLocked(edit *LSPWorkspaceEdit, genera
     }
   }
   return false
+}
+
+// lockEditReply takes writeMu then diagnosticsMu for the final decision.
+// An unresolved save can precede a deletion elsewhere in the same batch.
+// Release both locks while waiting so other frames and live formatting
+// can proceed. A second batch may have started before we return (#3376).
+func (p *Proxy) lockEditReply(observation *editObservation) {
+  for {
+    p.writeMu.Lock()
+    p.diagnosticsMu.Lock()
+    if !p.comparingSaves || observation.buffered {
+      return
+    }
+    if p.editsWaiting == nil {
+      p.editsWaiting = make(chan struct{})
+    }
+    done := p.editsWaiting
+    p.diagnosticsMu.Unlock()
+    p.writeMu.Unlock()
+    <-done
+  }
 }
 
 // observeEditLocked registers the exact request, including one for a URI
@@ -1838,9 +1864,8 @@ func (p *Proxy) ownDiagnosticsLocked(uri string, version *int) []json.RawMessage
 }
 
 func (p *Proxy) writeLocalCodeActionsResultIfCurrent(id json.RawMessage, actions []LSPCodeAction, pending pendingCodeActionRequest) error {
-  p.writeMu.Lock()
+  p.lockEditReply(pending.generation)
   defer p.writeMu.Unlock()
-  p.diagnosticsMu.Lock()
   if _, dirty := p.dirtyDocuments[pending.uri]; dirty || !p.documentGeneration[pending.uri][pending.generation] {
     actions = []LSPCodeAction{}
   }
@@ -1850,9 +1875,8 @@ func (p *Proxy) writeLocalCodeActionsResultIfCurrent(id json.RawMessage, actions
 }
 
 func (p *Proxy) writeAugmentedCodeActionFrameIfCurrent(pending pendingCodeActionRequest, augmented []byte, fallback []byte) error {
-  p.writeMu.Lock()
+  p.lockEditReply(pending.generation)
   defer p.writeMu.Unlock()
-  p.diagnosticsMu.Lock()
   frame := augmented
   if _, dirty := p.dirtyDocuments[pending.uri]; dirty || !p.documentGeneration[pending.uri][pending.generation] {
     frame = fallback
@@ -2676,6 +2700,7 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
           if echoes[change.URI] {
             continue
           }
+          p.comparingSaves = true
           p.diagnosticsMu.Unlock()
           repeated := saved.matches(change.URI)
           p.diagnosticsMu.Lock()
@@ -2692,6 +2717,11 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
       if len(p.documentGeneration) == 0 && len(p.savedDocuments) == 0 {
         break
       }
+    }
+    p.comparingSaves = false
+    if p.editsWaiting != nil {
+      close(p.editsWaiting)
+      p.editsWaiting = nil
     }
   }
   p.diagnosticsMu.Unlock()
@@ -3403,9 +3433,8 @@ func (p *Proxy) writeResult(id json.RawMessage, result any) error {
 }
 
 func (p *Proxy) writeExecuteCommandResultIfClean(id json.RawMessage, pending pendingExecuteCommandRequest, edit *LSPWorkspaceEdit) error {
-  p.writeMu.Lock()
+  p.lockEditReply(pending.generation)
   defer p.writeMu.Unlock()
-  p.diagnosticsMu.Lock()
   dirty := p.argumentsChangedLocked(pending) || p.workspaceEditTargetsChangedLocked(edit, pending.generation)
   p.releaseEditLocked(pending.generation)
   p.diagnosticsMu.Unlock()
@@ -3416,9 +3445,8 @@ func (p *Proxy) writeExecuteCommandResultIfClean(id json.RawMessage, pending pen
 }
 
 func (p *Proxy) writeExecuteCommandErrorIfClean(id json.RawMessage, pending pendingExecuteCommandRequest, message string) error {
-  p.writeMu.Lock()
+  p.lockEditReply(pending.generation)
   defer p.writeMu.Unlock()
-  p.diagnosticsMu.Lock()
   stale := p.argumentsChangedLocked(pending)
   if !stale && len(pending.generation.changed) != 0 {
     // A failure without a file argument has no narrower set of targets.
