@@ -328,7 +328,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   restored := c.restoreRequired(program, change, loaded, disk)
   if restored {
     replaced = nil
-    c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
+    c.state.restore(readBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
   } else if loaded && replacesEveryCheckedSource(c.program, program) {
     c.state.restore(nil)

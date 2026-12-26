@@ -206,6 +206,18 @@ func emitPastRefusals(ctx context.Context, inc *incremental.Program, options Emi
   return result, true
 }
 
+// A decoded cache document can still contain invalid file numbers or null
+// entries. TypeScript-Go indexes them while constructing its snapshot (#3227).
+// Decline only the import. Checking and emitting run outside this boundary.
+func readBuildInfoProgram(parsed *innertsoptions.ParsedCommandLine, reader incremental.BuildInfoReader, host innercompiler.CompilerHost) (program *incremental.Program) {
+  defer func() {
+    if recover() != nil {
+      program = nil
+    }
+  }()
+  return incremental.ReadBuildInfoProgram(parsed, reader, host)
+}
+
 // buildInfoPastRefusals reads build information, but not one that records an
 // output that could not be written. tsc repeats that report and never writes
 // the output while its source stays the same (samchon/ttsc#2764).
@@ -220,7 +232,7 @@ func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedComman
   }
   for _, stored := range info.EmitDiagnosticsPerFile {
     // Of the reports an emit stores, only that one has no location.
-    if slices.ContainsFunc(stored.Diagnostics, func(diagnostic *incremental.BuildInfoDiagnostic) bool { return diagnostic.NoFile }) {
+    if stored == nil || slices.ContainsFunc(stored.Diagnostics, func(diagnostic *incremental.BuildInfoDiagnostic) bool { return diagnostic == nil || diagnostic.NoFile }) {
       return nil
     }
   }

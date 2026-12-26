@@ -4,7 +4,6 @@ import (
   "runtime"
   "slices"
   "strings"
-  "sync"
   "sync/atomic"
   "weak"
 
@@ -306,22 +305,24 @@ func (g *residentProgramGraph) compareFiles(
     change.everything = change.everything || node.global
     delete(g.nodes, key)
   }
-  moved := make([]bool, len(kept))
+  remapped := make([]bool, len(kept))
   index := make([]int, len(kept))
   for i := range index {
     index[i] = i
   }
   parallelEach(program, index, func(i int) {
     node := kept[i]
-    moved[i] = node.missing || len(node.file.ReferencedFiles) != 0 || !g.resolutions.Same(resolutions, node.key)
+    remapped[i] = !g.resolutions.Same(resolutions, node.key)
   })
   reread := append(added, replaced...)
   for i, node := range kept {
     _, importedRemoved := stale[node]
-    if moved[i] || importedRemoved {
+    if remapped[i] || node.missing || len(node.file.ReferencedFiles) != 0 || importedRemoved {
       reread = append(reread, node)
     }
-    if format := program.GetSourceFileMetaData(node.key); format != node.format {
+    // Two names can exchange targets. Their sorted target set and every
+    // reverse edge stay the same, but importers can see new types (#3225).
+    if format := program.GetSourceFileMetaData(node.key); remapped[i] || format != node.format {
       node.format = format
       change.moved[node] = struct{}{}
       change.everything = change.everything || node.global
@@ -472,27 +473,18 @@ func isBundledSourceFile(file *shimast.SourceFile) bool {
 // order when program is single-threaded or the items are few.
 func parallelEach[T any](program *shimcompiler.Program, items []T, work func(T)) {
   const block = 64
-  workers := min(runtime.GOMAXPROCS(0), (len(items)+block-1)/block)
+  blocks := (len(items) + block - 1) / block
+  workers := min(runtime.GOMAXPROCS(0), blocks)
   if workers < 2 || program.SingleThreaded() {
     for _, item := range items {
       work(item)
     }
     return
   }
-  var next atomic.Int64
-  var group sync.WaitGroup
-  for range workers {
-    group.Go(func() {
-      for {
-        start := int(next.Add(block)) - block
-        if start >= len(items) {
-          return
-        }
-        for _, item := range items[start:min(start+block, len(items))] {
-          work(item)
-        }
-      }
-    })
-  }
-  group.Wait()
+  runWorkers(workers, blocks, func(index int) {
+    start := index * block
+    for _, item := range items[start:min(start+block, len(items))] {
+      work(item)
+    }
+  })
 }

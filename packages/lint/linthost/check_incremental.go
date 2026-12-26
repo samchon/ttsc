@@ -21,9 +21,9 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
-// lintIncrementalStateFormat 3 names the links of the findings. The state of an
-// older format cannot tell a source behind a link from any other.
-const lintIncrementalStateFormat = 3
+// Format 4 pairs findings with private build information that proves the
+// binding of each ambiguous name. Earlier answers may already be stale (#3225).
+const lintIncrementalStateFormat = 4
 
 // persistedLintState holds the findings of one check. The files a later check
 // must lint again are those that moved since its build information, so the
@@ -184,6 +184,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   // entries of moved sources itself once the cycle knows where the files are.
   prog.fileCache.links = persisted.Links
   changedOrNew := map[*shimast.SourceFile]struct{}{}
+  var remapped []shimtspath.PathKey
   edited := map[*shimast.SourceFile]string{}
   // A source whose name changed in letter case is the same file to its importers,
   // so its old details are found by the path key.
@@ -213,6 +214,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
     refs := session.fileRefs[key]
     if saved.MissingReference || refs.missing || !slices.Equal(saved.ResolvedReferences, refs.keys) {
       changedOrNew[sf] = struct{}{}
+      remapped = append(remapped, key)
     }
     entry := cachedFileLint{
       ignored:             saved.Ignored,
@@ -278,13 +280,21 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
     for sf := range changedOrNew {
       affected[sf] = struct{}{}
     }
+    // The private snapshot owns the name and mode proof. A swap of two
+    // targets keeps refs.keys identical, but withdraws the owner's signature
+    // and reaches importers through the compiler's affected file walk. When
+    // that walk stops early by option, finish the lint closure here (#3225).
+    moved := slices.Clone(remapped)
+    directOnly := prog.tsProgram.Options().AssumeChangesOnlyAffectDirectDependencies.IsTrue()
     for _, key := range prog.incremental.CheckedPaths() {
       if sf := prog.tsProgram.GetSourceFileByPath(key); sf != nil {
         affected[sf] = struct{}{}
+        if directOnly && len(session.fileRefs[key].keys) > 1 {
+          moved = append(moved, key)
+        }
       }
     }
     session.digestDetails(slices.Collect(maps.Keys(edited)))
-    var moved []shimtspath.PathKey
     for sf, before := range edited {
       if key := sf.PathKey(); session.details[key] != before {
         moved = append(moved, key)

@@ -7,6 +7,7 @@ package compiler
 
 import (
   "bytes"
+  "cmp"
   "context"
   "crypto/sha256"
   "encoding/base64"
@@ -30,6 +31,7 @@ import (
   innercore "github.com/microsoft/TypeScript/tsc/internal/core"
   "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
   innerjson "github.com/microsoft/TypeScript/tsc/internal/json"
+  "github.com/microsoft/TypeScript/tsc/internal/module"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
@@ -58,6 +60,8 @@ import (
 //   - A signature is a hash of declaration text, so a file that names the same
 //     modules keeps its signature although they resolve to other files now. Such
 //     a file loses its recorded signature, and its importers are checked again.
+//     The private record distinguishes names that exchange targets while
+//     keeping the same reference set. A plain snapshot cannot prove their order.
 //   - A report on a relative import that lacks its extension suggests one, from
 //     the files that lie there, although no resolution changed. Such a result is
 //     dropped when modules resolved again.
@@ -144,20 +148,20 @@ type ResidentDiagnostics struct {
   // fromBuildInfo is true while wrapper was loaded from disk build info and
   // holds no *compiler.Program yet (calling wrapper.GetProgram would panic).
   fromBuildInfo bool
-  // spellings are the file names the loaded build info was written for, nil
-  // when it does not say.
-  spellings fileSpellings
-  // plain is true while wrapper was loaded from the project's own build info,
-  // which never says it. tsc trusts that file, and so does a host in its place.
+  // proofs name the file spellings and ambiguous resolutions of the private
+  // snapshot. Plain build information has no such record.
+  proofs fileProofs
+  // plain marks the project's own build information. Follow tsc for file
+  // spelling there, but withdraw ambiguous module bindings without proof.
   plain bool
 }
 
 // Checked returns how many files the latest Diagnostics call type-checked. A
 // call that stopped before the semantic stage checked none.
 //
-// @evidence contracts/common.md#principled-implementation The number is the count of files without a stored result when the semantic query started, which is the set upstream checks.
+// @evidence contracts/common.md#principled-implementation Each pass counts files without a stored result. A second pass checks only those the first pass left out.
 // @evidence contracts/common.md#clear-and-simple-design One accessor over the value Diagnostics recorded.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts A full check starts with no stored results. Partial checks count misses in the upstream result map.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Full coverage follows either a restart or withdrawal of all remaining results. Partial checks count misses in the upstream result map.
 // @evidence contracts/common.md#meaningful-documentation Native prose defines the count and the stopped query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Reading a field performs no native operation.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Constant field read.
@@ -166,13 +170,12 @@ type ResidentDiagnostics struct {
 func (s *ResidentDiagnostics) Checked() int { return s.checked }
 
 // CheckedWholeProgram reports whether the latest Diagnostics call had no stored
-// result to reuse, because it answered a first generation or because a global
-// declaration changed.
+// result to reuse, including a second pass after a locationless report vanished.
 //
 // @evidence contracts/common.md#principled-implementation The flag is recorded where reuse is withdrawn, so it names the cause rather than inferring it from a count.
 // @evidence contracts/common.md#clear-and-simple-design One accessor over the value Diagnostics recorded.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No threshold or project size stands in for the recorded decision.
-// @evidence contracts/common.md#meaningful-documentation Native prose names both causes.
+// @evidence contracts/common.md#meaningful-documentation The flag includes escalation during a semantic query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Reading a field performs no native operation.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Constant field read.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor makes no reuse decision.
@@ -275,7 +278,7 @@ func (s *ResidentDiagnostics) LoadBuildInfo(parsed *innertsoptions.ParsedCommand
   if !ok {
     return false
   }
-  data, spellings, ok := splitFileSpellings(data)
+  data, proofs, ok := splitFileProofs(data)
   if !ok {
     return false
   }
@@ -284,7 +287,7 @@ func (s *ResidentDiagnostics) LoadBuildInfo(parsed *innertsoptions.ParsedCommand
     return false
   }
   s.restore(old)
-  s.spellings = spellings
+  s.proofs = proofs
   return true
 }
 
@@ -299,16 +302,16 @@ func (s *ResidentDiagnostics) restore(old *incremental.Program) {
 // writing to the host filesystem. Returns nil bytes when the state is not
 // Settled or upstream reports no pending build-info update. An unsettled state
 // holds changes, such as a file's new spelling, that the document cannot
-// express, so what was written before it stands. Where the filesystem ignores
-// letter case, a line after upstream's document says how the file names were
-// spelled (samchon/ttsc#2686). LoadBuildInfo reads it; tsc would not.
+// express, so what was written before it stands. A private line after upstream's
+// document records spellings on folding disks and bindings where a set of
+// targets cannot identify them (#2686, #3225). Only LoadBuildInfo reads it.
 //
 // @evidence contracts/common.md#principled-implementation Delegates build-info construction and JSON encoding to upstream incremental.Program.Emit under noEmit so the document matches tsc --incremental byte for byte.
 // @evidence contracts/common.md#clear-and-simple-design One scoped option override supplies the logical anchor and captures output through EmitOptions.WriteFile, restoring compiler options via defer.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No custom build-info serializer or field subset is constructed; upstream owns every field and version stamp, and the added line stands outside its document.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the logical anchor, filesystem isolation and both causes of a nil return.
 // @evidence contracts/portability.md#os-neutral-implementation logicalBuildInfoPath converts through tspath.TryRootedFilePathFromAbsolute; no native filesystem path is written here.
-// @evidence contracts/performance.md#efficient-algorithms Traverses the current snapshot once inside upstream snapshotToBuildInfo and encodes one JSON payload in memory.
+// @evidence contracts/performance.md#efficient-algorithms After upstream emits its JSON, the private writer orders each ambiguous source's names and the resulting digests. Scratch space follows the widest source and the number of records.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Serializes already-computed incremental state for a later process rather than caching within this call.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The serialized byte slice transfers to the caller; temporary option overrides are restored via defer before returning.
 func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildInfoPath string) ([]byte, error) {
@@ -339,15 +342,15 @@ func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildIn
       return nil
     },
   })
-  if program := s.wrapper.GetProgram(); len(captured) != 0 && program.CaseSensitivity().IsCaseInsensitive() {
-    captured = appendFileSpellings(captured, program)
+  if len(captured) != 0 {
+    captured = appendFileProofs(captured, s.wrapper.GetProgram())
   }
   return captured, nil
 }
 
-// fileSpellings holds a digest of each file name of one Program. A digest
-// keeps the record small, and a name is only ever looked up.
-type fileSpellings map[uint64]struct{}
+// fileProofs holds the private snapshot's spelling and binding digests.
+// Binding records start with a zero byte, which cannot start a file name.
+type fileProofs map[uint64]struct{}
 
 // spellingBytes is the length of one digest.
 const spellingBytes = 8
@@ -357,13 +360,75 @@ func spellingOf(name tspath.RootedFilePath) uint64 {
   return binary.BigEndian.Uint64(sum[:spellingBytes])
 }
 
-// appendFileSpellings adds a line with program's file names to document, which
-// is upstream's JSON and holds no line break.
-func appendFileSpellings(document []byte, program *Program) []byte {
+// A set of references cannot prove which of two names reached which target.
+// A path directive can also contribute the target of a module (#3225).
+func (r ProgramResolutions) ambiguous(file *innerast.SourceFile) bool {
+  path := file.PathKey()
+  names := len(r.modules[path]) + len(r.typeReferences[path])
+  return names > 1 || names == 1 && len(file.ReferencedFiles) != 0
+}
+
+// One encoder reuses the widest name list and byte buffer for a snapshot.
+type bindingEncoder struct {
+  keys []module.ModeAwareCacheKey
+  data []byte
+}
+
+// digest records a source and both sets of name, mode and outcome triples
+// in a stable order. Counts and lengths separate the kinds and their fields.
+func (e *bindingEncoder) digest(r ProgramResolutions, path tspath.PathKey) uint64 {
+  data := append(e.data[:0], 0)
+  field := func(value string) {
+    data = binary.AppendUvarint(data, uint64(len(value)))
+    data = append(data, value...)
+  }
+  field(string(path))
+  order := func(a, b module.ModeAwareCacheKey) int {
+    return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Mode, b.Mode))
+  }
+  record := func(name module.ModeAwareCacheKey, outcome string) {
+    field(name.Name)
+    data = binary.AppendUvarint(data, uint64(name.Mode))
+    field(outcome)
+  }
+  modules, directives := r.modules[path], r.typeReferences[path]
+  keys := slices.AppendSeq(e.keys[:0], maps.Keys(modules))
+  slices.SortFunc(keys, order)
+  data = binary.AppendUvarint(data, uint64(len(keys)))
+  for _, name := range keys {
+    record(name, resolvedModuleOutcome(modules[name]))
+  }
+  keys = slices.AppendSeq(keys[:0], maps.Keys(directives))
+  slices.SortFunc(keys, order)
+  data = binary.AppendUvarint(data, uint64(len(keys)))
+  for _, name := range keys {
+    record(name, resolvedTypeReferenceName(directives[name]))
+  }
+  e.data, e.keys = data, keys
+  sum := sha256.Sum256(data)
+  return binary.BigEndian.Uint64(sum[:spellingBytes])
+}
+
+// appendFileProofs adds one optional line to upstream's single-line JSON.
+func appendFileProofs(document []byte, program *Program) []byte {
+  resolutions := ResolutionsOf(program)
+  folds := program.CaseSensitivity().IsCaseInsensitive()
   files := program.GetSourceFiles()
-  digests := make([]uint64, len(files))
-  for index, file := range files {
-    digests[index] = spellingOf(file.FileName())
+  var encoder bindingEncoder
+  var digests []uint64
+  if folds {
+    digests = make([]uint64, 0, len(files))
+  }
+  for _, file := range files {
+    if folds {
+      digests = append(digests, spellingOf(file.FileName()))
+    }
+    if resolutions.ambiguous(file) {
+      digests = append(digests, encoder.digest(resolutions, file.PathKey()))
+    }
+  }
+  if len(digests) == 0 {
+    return document
   }
   // One set of names is one payload, whatever order the files came in.
   slices.Sort(digests)
@@ -374,9 +439,9 @@ func appendFileSpellings(document []byte, program *Program) []byte {
   return base64.StdEncoding.AppendEncode(append(document, '\n'), packed)
 }
 
-// splitFileSpellings takes the line appendFileSpellings added off data. The
-// spellings are nil when there is none. ok is false for a damaged line.
-func splitFileSpellings(data []byte) (document []byte, spellings fileSpellings, ok bool) {
+// splitFileProofs accepts older documents without binding records. Missing
+// evidence withdraws reuse when the next generation needs it.
+func splitFileProofs(data []byte) (document []byte, proofs fileProofs, ok bool) {
   document, line, found := bytes.Cut(data, []byte{'\n'})
   if !found {
     return data, nil, true
@@ -385,17 +450,17 @@ func splitFileSpellings(data []byte) (document []byte, spellings fileSpellings, 
   if err != nil || len(packed)%spellingBytes != 0 {
     return nil, nil, false
   }
-  spellings = make(fileSpellings, len(packed)/spellingBytes)
+  proofs = make(fileProofs, len(packed)/spellingBytes)
   for ; len(packed) != 0; packed = packed[spellingBytes:] {
-    spellings[binary.BigEndian.Uint64(packed)] = struct{}{}
+    proofs[binary.BigEndian.Uint64(packed)] = struct{}{}
   }
-  return document, spellings, true
+  return document, proofs, true
 }
 
 // spell reports whether every file of program that old knew has the name it had
 // then. A case-sensitive filesystem gives another spelling another path key, so
 // its files need no record.
-func (s fileSpellings) spell(program *Program, old incrementalSnapshot) bool {
+func (s fileProofs) spell(program *Program, old incrementalSnapshot) bool {
   if program.CaseSensitivity().IsCaseSensitive() {
     return true
   }
@@ -454,7 +519,7 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A freshly computed diagnostic is never checked again whatever file it names, and no code, message or path is special-cased.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the cold-load equality, the release order and the stopped query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFiles; no native operation runs here.
-// @evidence contracts/performance.md#efficient-algorithms Upstream hashes every file's text and resolves its references per generation; this adds one pointer comparison per file, one comparison per resolved name when the generation resolved its modules again, one declaration emit per first-edited file and one lookup per SourceFile a stored diagnostic names.
+// @evidence contracts/performance.md#efficient-algorithms Resident updates compare recorded resolutions by name. After private restoration, ambiguous names are sorted per source to compare binding digests. Each first-edited implementation needs one declaration emit and each stored location needs a file lookup.
 // @evidence contracts/performance.md#reuse-equivalent-work Every stored result upstream proves current is reused unless it names a replaced file or a global declaration changed, and neither case runs a second query. Only a report without a location that its file no longer raises asks the remaining files.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
@@ -615,20 +680,24 @@ func (s *ResidentDiagnostics) settleUnlocated(program *Program) bool {
   if len(unlocated) == 0 {
     return false
   }
+  files := program.GetSourceFiles()
+  if len(s.checkedPaths) == len(files) {
+    return false
+  }
   checked := make(map[tspath.PathKey]struct{}, len(s.checkedPaths))
   for _, path := range s.checkedPaths {
     checked[path] = struct{}{}
   }
-  for _, file := range program.GetSourceFiles() {
+  for _, file := range files {
     path := file.PathKey()
     if _, done := checked[path]; !done {
       snapshot.semanticDiagnostics.Delete(path)
-      s.checked++
-      s.checkedPaths = append(s.checkedPaths, path)
-      s.whole = true
     }
   }
-  return len(s.checkedPaths) != len(checked)
+  // A sparse prefix can start anywhere. Only CheckedPaths should expand
+  // the final full check, in source order (#3172).
+  s.checked, s.whole, s.checkedPaths = len(files), true, nil
+  return true
 }
 
 // advance wraps program over the current generation and replaces it.
@@ -655,12 +724,12 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
   s.recordUnlocated(program, old, fromBuildInfo)
   var prior *Program
   if fromBuildInfo {
-    s.restart = s.restart || !s.plain && !s.spellings.spell(program, old)
+    s.restart = s.restart || !s.plain && !s.proofs.spell(program, old)
     // WriteBuildInfo records signatures that count internal members.
     if s.plain && previous.Options().StripInternal.IsTrue() {
       next.withdrawStrippedSignatures(program, old)
     }
-    s.spellings, s.plain = nil, false
+    s.plain = false
     next.dropUnprovenResults(ctx, program, old)
   } else {
     prior = previous.GetProgram()
@@ -669,7 +738,8 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
       s.restart = s.restart || spellsFilesAnew(prior, program)
     }
   }
-  next.withdrawMovedSignatures(program, old, prior)
+  next.withdrawMovedSignatures(program, old, prior, s.proofs)
+  s.proofs = nil
   s.trackGlobals(old, next, len(replaced) != 0)
 }
 
@@ -884,9 +954,10 @@ func (s *ResidentDiagnostics) trackGlobals(previous, next incrementalSnapshot, s
 // their results. No declaration equals an absent signature.
 //
 // prior is the Program old describes, or nil when old was read from disk.
-func (s incrementalSnapshot) withdrawMovedSignatures(program *Program, old incrementalSnapshot, prior *Program) {
+func (s incrementalSnapshot) withdrawMovedSignatures(program *Program, old incrementalSnapshot, prior *Program, proofs fileProofs) {
   next := ResolutionsOf(program)
-  resolutions := next
+  var encoder bindingEncoder
+  var resolutions ProgramResolutions
   if prior != nil {
     if resolutions = ResolutionsOf(prior); resolutions.Shared(next) {
       return
@@ -899,7 +970,16 @@ func (s incrementalSnapshot) withdrawMovedSignatures(program *Program, old incre
     if !existed || !ok {
       continue
     }
-    if before.ImpliedNodeFormat() == info.ImpliedNodeFormat() && resolutions.Agree(next, path) {
+    agree := before.ImpliedNodeFormat() == info.ImpliedNodeFormat()
+    if agree && prior != nil {
+      agree = resolutions.Agree(next, path)
+    } else if agree && next.ambiguous(file) {
+      agree = false
+      if len(proofs) != 0 {
+        _, agree = proofs[encoder.digest(next, path)]
+      }
+    }
+    if agree {
       references, _ := incrementalGetReferences(old.references(), path)
       current, _ := incrementalGetReferences(s.references(), path)
       if references.Equals(current) {
@@ -1450,7 +1530,7 @@ func readBuildInfoProgramFromBytes(parsed *innertsoptions.ParsedCommandLine, hos
     opts.Incremental = prevIncremental
     opts.TsBuildInfoFile = prevBuildInfoFile
   }()
-  return incremental.ReadBuildInfoProgram(parsed, &bytesBuildInfoReader{data: data}, host)
+  return readBuildInfoProgram(parsed, &bytesBuildInfoReader{data: data}, host)
 }
 
 //go:linkname incrementalCollectAllAffectedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.collectAllAffectedFiles
