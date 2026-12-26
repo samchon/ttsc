@@ -10,6 +10,8 @@ npx ttsc
 
 Reads `tsconfig.json` from the current directory, type-checks the project, runs every configured plugin, and writes JavaScript + declaration files to `outDir`. Same as `ttsc build`.
 
+You can omit `build` before compiler options. The launcher passes those arguments directly to the build parser. A leading `--help` or `--version` ends dispatch without parsing the remaining options.
+
 A plugin build type-checks the Program once. When a check plugin that reports TypeScript's diagnostics, such as `@ttsc/lint`, has passed, the emitting compiler runs with `--noCheck`. So does the direct compiler emit after ttsc's separate `--noEmit` check has passed. The emit still reports syntax and declaration-emit diagnostics, and its build information records the semantic check as pending. A forwarded `--noCheck false` keeps the emit's own check, and a print-and-exit flag such as `--showConfig` receives no `--noCheck`.
 
 ## Type-check only

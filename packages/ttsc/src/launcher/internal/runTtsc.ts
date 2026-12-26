@@ -4,7 +4,6 @@ import path from "node:path";
 import { runBuild } from "../../compiler/internal/build/runBuild";
 import { isOutsideRelativePath } from "../../compiler/internal/isOutsideRelativePath";
 import { CompilerProjectSelection } from "../../compiler/internal/project/CompilerProjectSelection";
-import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { resolveProjectConfig } from "../../compiler/internal/project/resolveProjectConfig";
 import { getBoolean } from "../../flags/getBoolean";
 import { getString } from "../../flags/getString";
@@ -51,7 +50,7 @@ import { resolveCacheDir } from "./resolveCacheDir";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Command names and batch timing are declared CLI policy, not consumer-specific answers; completed build statuses are reported while entry exceptions map to 2 and process exit normalization remains explicit. Reuse validity belongs to maintained source-build owners rather than an assumed historical binary.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish synchronous dispatch from watch lifetime and explain cleanup authority; parameter and result descriptions are separated from acknowledgments following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native cwd resolution and physical identities anchor reporting, cache containment and deletion; environment lookup preserves native name identity, and process/watch behavior is delegated to supported package boundaries rather than shell commands.
- * @evidence contracts/performance.md#efficient-algorithms Dispatch copies argument tails and loads cleanup and positional emit helpers only for those commands. Project discovery, compiler work, identity queries and cleanup depend on input size and paths. Cleanup deduplicates accepted paths. Watch adds topology discovery, fingerprinting and serialized rebuilds.
+ * @evidence contracts/performance.md#efficient-algorithms Dispatch reads the command names and slices operands only for explicit commands that parse them. Implicit builds pass the original arguments to the parser for its snapshot. Cleanup and positional emit helpers load only on demand. Project discovery, compiler work, identity queries and cleanup depend on input size and paths. Cleanup deduplicates accepted paths. Watch adds topology discovery, fingerprinting and serialized rebuilds.
  * @evidence contracts/performance.md#reuse-equivalent-work A watch lifetime retains one resident check coordinator and batches notifications, including those received during startup. The root and delegated projects lease one process per multi-project check host and environment, whose Programs share parsed files. Compiler-only membership invalidates its Program while keeping execution selection. Selection changes reset it. A build's reported files avoid another listing while the watcher's membership revision holds.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Watch retains uncapped input/topology/pending-change state and callbacks across cycles. Close marks closed, removes owned timers/listeners, attempts topology cleanup, awaits resident/active settlements and then retires any pooled process the sessions left; cleanup rejection is reported, not successful backend/descendant closure certification. Returned setup status does not end this lifetime; cache target/identity/output collections are call-local and uncapped.
  */
@@ -65,14 +64,16 @@ export function runTtsc(
       return runCompatibleBuild([], "build", output);
     }
 
-    const [command, ...rest] = argv as [string, ...string[]];
+    // Leave the tail to the selected command. An implicit build needs the
+    // entire array and a terminal command needs only its name (#3379).
+    const command = argv[0]!;
     // A leading flag is dispatched by its schema identity, so every spelling the
     // compiler accepts (`--HELP`, `-Version`) reaches the same branch instead of
     // falling through to the build lane where nothing reads it back out.
     // `resolveFlagSpec` ignores dash-less tokens, so the bare `help` / `version`
     // subcommand words below keep their own meaning.
-    const leadingFlag = resolveFlagSpec(command)?.name;
-    switch (leadingFlag ?? command) {
+    const name = resolveFlagSpec(command)?.name ?? command;
+    switch (name) {
       case "--help":
       case "help":
         printHelp(output);
@@ -82,19 +83,16 @@ export function runTtsc(
         output.stdout.write(`${getCompilerVersionText()}\n`);
         return 0;
       case "build":
-        return runCompatibleBuild(rest, "build", output);
       case "check":
-        return runCompatibleBuild(rest, "check", output);
       case "fix":
-        return runCompatibleBuild(rest, "fix", output);
       case "format":
-        return runCompatibleBuild(rest, "format", output);
+        return runCompatibleBuild(argv.slice(1), name, output);
       case "cache":
-        return runCache(rest, host);
+        return runCache(argv, host);
       case "clean":
-        return runClean(rest, host);
+        return runClean(argv.slice(1), host);
       case "prepare":
-        return runPrepare(rest, host);
+        return runPrepare(argv.slice(1), host);
       case "--tsconfig":
         return runCompatibleBuild(argv, "build", output);
       default:
@@ -224,12 +222,12 @@ function runClean(argv: readonly string[], output: ICommandHost): number {
 }
 
 function runCache(argv: readonly string[], output: ICommandHost): number {
-  const [command, ...rest] = argv as [string | undefined, ...string[]];
+  const command = argv[1];
   const leadingFlag =
     command === undefined ? undefined : resolveFlagSpec(command)?.name;
   switch (leadingFlag ?? command) {
     case "paths":
-      return runCachePaths(rest, output);
+      return runCachePaths(argv.slice(2), output);
     case "-h":
     case "--help":
     case "help":
