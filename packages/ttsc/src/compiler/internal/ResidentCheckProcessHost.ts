@@ -38,8 +38,8 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * keeps the last list of each project as the host spelled it, and answers an
  * equal one with `programFilesHeld`, so nothing resolves, copies or compares
  * thousands of paths for one edit (samchon/ttsc#2903). What it keeps follows
- * the replies exactly as the client's lists do. A release ends that list
- * even if the host includes file names in its final reply for the project.
+ * the replies exactly as the client's lists do. A release ends that list even
+ * if the host includes file names in its final reply for the project.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle; invalid framing or shape retires the stream so a delayed reply cannot answer a different cycle.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
