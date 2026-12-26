@@ -2953,6 +2953,23 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run '^TestProjectResult(RejectsConflictingReads|StandsOnlyForAFinishedCheck)$' ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/trace_conflict_after.log"
+      - name: Reproduce and verify pending path retention across cached diagnostics
+        id: pending_reports
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/driver/program.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=7aefb5e08ef3417be2ba8466cfc49958a2ce9202 --worktree -- "$file"
+          log="$RUNNER_TEMP/pending_reports.log"
+          if go test -count=1 -v -run '^TestLinkedChecksCoalescePendingPaths$' ./packages/ttsc/driver >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'pending paths after cached queries = 1024, want 1' "$log"
+          git restore --source=HEAD --worktree -- "$file"
+          go test -count=1 -v -run '^TestLinkedChecks(CoalescePendingPaths|LearnWhatMovedSinceTheLastOne)$' ./packages/ttsc/driver 2>&1 | tee -a "$log"
       - name: Reproduce conflicting snapshot metadata and borrowed listings
         id: snapshot_metadata_before
         if: always()
