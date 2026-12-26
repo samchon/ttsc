@@ -192,10 +192,10 @@ export namespace RuntimeBuildCache {
    * build, whose launcher parks it only when the program ends, publishes at
    * once when a run is waiting for it, and is left to the launcher when that
    * refuses it for size alone. A run that adopts a parked build holds the
-   * admission, when free, until it is stored, parked again or abandoned.
-   * After a completely missing lookup, a new holder also checks for records,
-   * parks or variable sets that appeared before it acquired the request.
-   * Both paths allow one retry through the normal proofs.
+   * admission, when free, until it is stored, parked again or abandoned. After
+   * a completely missing lookup, a new holder also checks for records, parks or
+   * variable sets that appeared before it acquired the request. Both paths
+   * allow one retry through the normal proofs.
    *
    * @evidence contracts/common.md#principled-implementation Lookup admits producer inputs and replays the stored observations. Before delivery, all coordinates must relocate inside the run and every claimed output must appear in the validated index. Proof refusals carry diagnostic paths only. Publication brackets the build with a second proof.
    * @evidence contracts/common.md#clear-and-simple-design Identity, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.

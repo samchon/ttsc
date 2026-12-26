@@ -1086,8 +1086,8 @@ export class ResidentCheckWatchSession {
   /**
    * Each entry has one queue. Once a different command can consume it, a
    * displaced Program would miss edits even if its command came back (#3425).
-   * Compare the entire plan before the first check can short-circuit it.
-   * The compiler and writer each keep a separate queue across cycles.
+   * Compare the entire plan before the first check can short-circuit it. The
+   * compiler and writer each keep a separate queue across cycles.
    */
   private retireDisplacedChecks(
     generation: number,

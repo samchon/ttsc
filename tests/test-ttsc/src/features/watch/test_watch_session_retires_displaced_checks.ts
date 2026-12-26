@@ -5,8 +5,8 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
 /**
  * An old check must never resume after another command consumed its edits.
  *
- * 1. Change output directories and return to the original. Exercise both
- *    duplicate checks followed by a transform and a shared check.
+ * 1. Change output directories and return to the original. Exercise both duplicate
+ *    checks followed by a transform and a shared check.
  * 2. Keep the same command for one edit. Each configured entry still runs.
  * 3. Check between emits. The writer must hear both edits when it resumes.
  *
@@ -20,7 +20,9 @@ export async function test_watch_session_retires_displaced_checks(): Promise<voi
   const [a, b, c] = sources;
   for (const shared of [false, true]) {
     const watch = open(
-      shared ? [{ ...lint, linkedCheck: true }, compile] : [lint, lint, compile],
+      shared
+        ? [{ ...lint, linkedCheck: true }, compile]
+        : [lint, lint, compile],
     );
     try {
       watch.answer("lint", ...Array.from({ length: 8 }, () => reported));
