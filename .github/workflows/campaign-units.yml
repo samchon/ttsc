@@ -3479,6 +3479,7 @@ jobs:
           ttsc/tools/gen_facade|TestFacadeNamesPrivateTargetsThroughPublicAliases|lost the public spelling of a private alias
           test-ttsc|benchmark_release_prepares_cold_lint|lint preparation reused a prior cache
           test-ttsc|watch_asks_a_resident_compiler_instead_of_starting_one|a replacement started before the compiler exited
+          test-ttsc|watch_session_tells_its_emitting_host_every_change|the replacement emitter started before its predecessor exited
           '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
@@ -3746,6 +3747,7 @@ jobs:
               'tests/test-ttsc/src/features/utility/test_benchmark_release_prepares_cold_lint.ts'
               'tests/test-ttsc/src/internal/loadBenchmarkInstallation.ts'
               'tests/test-ttsc/src/features/watch/test_watch_asks_a_resident_compiler_instead_of_starting_one.ts'
+              'tests/test-ttsc/src/features/watch/test_watch_session_tells_its_emitting_host_every_change.ts'
             )
             git restore --source=HEAD --staged --worktree -- @revisionTests
             if ($LASTEXITCODE) { throw 'Cannot install the revision tests' }
