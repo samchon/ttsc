@@ -394,7 +394,8 @@ export namespace RuntimeBuildCache {
     // request is named, so they cannot name the request's document. Each build
     // is stored and parked under the identity and the values of exactly the
     // variables it read, and every variable set a build of this identity read
-    // is registered beside its documents, one immutable file per set. A request
+    // is registered beside its documents, one immutable file per set. Check
+    // state can be the only document a build leaves (#3362). A request
     // tries each registered set with its current values, so every value of a
     // read variable keeps its own build, a newly read variable leaves the
     // builds of other sets reachable, and concurrent runs cannot unregister one
@@ -1522,7 +1523,8 @@ export namespace RuntimeBuildCache {
         props.incremental === "check" || props.incremental === true;
       let checkSession: RuntimeIncrementalState.CheckSession | undefined;
       let seededEmit: RuntimeIncrementalState.EmitSeed | undefined;
-      let result: TtscBuildResult | undefined;
+      let result: TtscBuildResult;
+      let keep: boolean;
       try {
         let incremental: Parameters<RunRequest["build"]>[0];
         if (useIncremental) {
@@ -1560,32 +1562,47 @@ export namespace RuntimeBuildCache {
           }
         }
         result = props.build(incremental);
+        keep = storable(result);
+        if (checkSession !== undefined || (useIncremental && !keep)) {
+          // Only the completed producer knows which environment it read.
+          // A thrown build has no variant and cannot replace a candidate.
+          const names = readNames(result);
+          const inputs = result.environmentInputs;
+          const target = environmentKey(
+            identity,
+            names.map((name) => [name, inputs?.[name] ?? null]),
+          );
+          const saved = checkSession?.persist(target);
+          const standalone =
+            !keep &&
+            RuntimeIncrementalState.persistCheckBuildInfo({
+              directory,
+              key: target,
+              identity,
+              sourceBuildInfoFile: path.join(
+                props.emitDir,
+                RuntimeIncrementalState.BUILD_INFO_FILENAME,
+              ),
+              sourceDir: props.emitDir,
+              canChange: props.canChange,
+            });
+          if (saved || standalone)
+            try {
+              register(names);
+            } catch {
+              /* A refused registration cannot change the producer's answer. */
+            }
+        }
       } finally {
         documents?.clear();
-        const publishKey =
-          result === undefined ? key : keyOf(readNames(result));
-        checkSession?.persist(publishKey);
         checkSession?.cleanup();
       }
-      if (!storable(result)) {
-        if (useIncremental) {
-          RuntimeIncrementalState.persistCheckBuildInfo({
-            directory,
-            key: keyOf(readNames(result)),
-            identity,
-            sourceBuildInfoFile: path.join(
-              props.emitDir,
-              RuntimeIncrementalState.BUILD_INFO_FILENAME,
-            ),
-            sourceDir: props.emitDir,
-            canChange: props.canChange,
-          });
-          if (seededEmit !== undefined)
-            RuntimeIncrementalState.clearSeededFiles(
-              props.emitDir,
-              seededEmit.seededFiles,
-            );
-        }
+      if (!keep) {
+        if (seededEmit !== undefined)
+          RuntimeIncrementalState.clearSeededFiles(
+            props.emitDir,
+            seededEmit.seededFiles,
+          );
         report("not-recorded", "producer-failed", key);
         return result;
       }

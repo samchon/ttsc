@@ -95,6 +95,8 @@ Before adopting a parked build, `ttsx` checks that each reported output is a reg
 
 A failed dependency check can supply a verified verdict without outputs. It cannot supply a parked script. If a cached diagnostic is malformed, `ttsx` skips that result.
 
+Incremental check state uses the environment variables the producer read, even when the build failed before publishing an emit.
+
 When a script falls outside its project, the runtime releases the unused project bundle index before checking the script separately. A failed preparation also releases its index. A long-lived `ttsc/register` host keeps the builds it serves until exit.
 
 A parked build runs from its own output files. A build stored while its program ran can instead use one checksummed bundle in the run's private directory. The launcher validates the whole bundle on restore. The runtime keeps the index and verifies each JavaScript file or source map it reads. External or noncanonical source map references and names that collide with the bundle filename require ordinary files. Restoring those files still skips the completed check and transform. Cache collection cannot remove the run's copies.

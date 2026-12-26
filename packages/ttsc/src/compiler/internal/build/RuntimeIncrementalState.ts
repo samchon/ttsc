@@ -88,7 +88,8 @@ export namespace RuntimeIncrementalState {
     dir: string;
     /**
      * Atomically publish updated state back to the store under `targetKey` (or
-     * initial key).
+     * initial key). Return true only after installing the file, so the store
+     * can register its environment even if the build produced no emit.
      *
      * @evidence contracts/common.md#principled-implementation Publishes checksummed state atomically through a temporary file rename inside the native store directory and never writes a shared file in place.
      * @evidence contracts/common.md#clear-and-simple-design One callback serializes the run-private state and renames it under the chosen target key.
@@ -99,7 +100,7 @@ export namespace RuntimeIncrementalState {
      * @evidence contracts/performance.md#reuse-equivalent-work Stores validated check build-info and lint state under the key later invocations reuse.
      * @evidence contracts/performance.md#bound-retention-and-release-resources The document size is capped, the temporary file is unlinked after rename or failure and no handles are retained.
      */
-    persist: (targetKey?: string) => void;
+    persist: (targetKey?: string) => boolean;
     /**
      * Remove the run-private temporary directory.
      *
@@ -201,7 +202,7 @@ export namespace RuntimeIncrementalState {
       dir,
       persist: (targetKey?: string) => {
         try {
-          if (props.canChange?.(props.directory) === false) return;
+          if (props.canChange?.(props.directory) === false) return false;
           const publishKey = targetKey ?? props.key;
           const storeFile = path.join(
             props.directory,
@@ -209,7 +210,7 @@ export namespace RuntimeIncrementalState {
           );
           const buildInfo = readOptionalText(buildInfoTarget, MAX_CHECK_BYTES);
           const lintState = readOptionalText(lintStateTarget, MAX_CHECK_BYTES);
-          if (buildInfo === undefined && lintState === undefined) return;
+          if (buildInfo === undefined && lintState === undefined) return false;
           const payload = JSON.stringify({
             identity: props.identity,
             ...(buildInfo === undefined ? {} : { buildInfo }),
@@ -219,7 +220,7 @@ export namespace RuntimeIncrementalState {
             format: CHECK_FORMAT,
             hash: digest(payload),
           })}\n${payload}`;
-          if (Buffer.byteLength(text) > MAX_CHECK_BYTES) return;
+          if (Buffer.byteLength(text) > MAX_CHECK_BYTES) return false;
           fs.mkdirSync(props.directory, { recursive: true });
           const temp = path.join(
             props.directory,
@@ -228,6 +229,7 @@ export namespace RuntimeIncrementalState {
           try {
             fs.writeFileSync(temp, text, { encoding: "utf8", flag: "wx" });
             fs.renameSync(temp, storeFile);
+            return true;
           } finally {
             try {
               fs.unlinkSync(temp);
@@ -237,6 +239,7 @@ export namespace RuntimeIncrementalState {
           }
         } catch {
           /* Incremental-state persistence failure never alters a build result. */
+          return false;
         }
       },
       cleanup: () => {
@@ -253,6 +256,7 @@ export namespace RuntimeIncrementalState {
    * Persist a standalone check `.tsbuildinfo` written by a failed plain-tsgo
    * build into `<directory>/<key>.incremental-tsgo-check.json` so a later run
    * can reuse upstream check diagnostics without combining any outputs.
+   * Return true only after installing the file.
    *
    * @evidence contracts/common.md#principled-implementation Reads one standalone check build-info file and persists a checksummed identity-bound envelope for later check reuse without claiming that any outputs travel.
    * @evidence contracts/common.md#clear-and-simple-design One function serializes the source build-info and its directory into one bounded checksummed document.
@@ -270,11 +274,11 @@ export namespace RuntimeIncrementalState {
     sourceBuildInfoFile: string;
     sourceDir: string;
     canChange?: (directory: string) => boolean;
-  }): void {
+  }): boolean {
     try {
-      if (props.canChange?.(props.directory) === false) return;
+      if (props.canChange?.(props.directory) === false) return false;
       const raw = readOptionalText(props.sourceBuildInfoFile, MAX_CHECK_BYTES);
-      if (raw === undefined) return;
+      if (raw === undefined) return false;
       const storeFile = path.join(
         props.directory,
         props.key + TSGO_CHECK_SUFFIX,
@@ -288,7 +292,7 @@ export namespace RuntimeIncrementalState {
         format: CHECK_FORMAT,
         hash: digest(payload),
       })}\n${payload}`;
-      if (Buffer.byteLength(text) > MAX_CHECK_BYTES) return;
+      if (Buffer.byteLength(text) > MAX_CHECK_BYTES) return false;
       fs.mkdirSync(props.directory, { recursive: true });
       const temp = path.join(
         props.directory,
@@ -297,6 +301,7 @@ export namespace RuntimeIncrementalState {
       try {
         fs.writeFileSync(temp, text, { encoding: "utf8", flag: "wx" });
         fs.renameSync(temp, storeFile);
+        return true;
       } finally {
         try {
           fs.unlinkSync(temp);
@@ -306,6 +311,7 @@ export namespace RuntimeIncrementalState {
       }
     } catch {
       /* Persistence failure never alters a build result. */
+      return false;
     }
   }
 
