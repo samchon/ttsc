@@ -138,10 +138,9 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     [`${id("f")}-${id("2")}.${ProcessOwner.name()}`],
     "a process keeps one live state per identity",
   );
-  assert.equal(
+  assert.ok(
     manifests().includes(`${id("f")}-${id("1")}.json`),
-    false,
-    "the state it left is pruned within the budgets",
+    "the earlier state fits the history budget despite the large live result",
   );
 
   // An altered payload is compiled again.

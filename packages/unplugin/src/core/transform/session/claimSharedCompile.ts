@@ -35,7 +35,7 @@ const LEFT_LOCK_MS = 24 * 60 * 60 * 1000;
 /** Longest pause between two looks at the store while another worker holds it. */
 const MAX_WAIT_MS = 250;
 
-/** Publications kept per compile identity, most recently used first. */
+/** Slots per identity. Live states take priority and may exceed this count. */
 const KEPT_PUBLICATIONS = 4;
 
 /**
@@ -46,10 +46,7 @@ const KEPT_PUBLICATIONS = 4;
  */
 const KEPT_STORE_PUBLICATIONS = 32;
 
-/**
- * Maximum manifest and payload bytes retained by the shared store after
- * pruning.
- */
+/** Maximum extra manifest and payload bytes retained beyond live states. */
 const KEPT_STORE_BYTES = 256 * 1024 * 1024;
 
 /** Store format: a manifest names each module and map by its content key. */
@@ -227,10 +224,12 @@ const MARKING = new Map<string, Promise<void>>();
  *   named ones with one directory listing and reads none.
  *   Pruning materializes all N store names, launches concurrent stats for J
  *   JSON entries, sorts J last-use observations and scans names again for
- *   abandoned state. It parses only manifests, and measures only payloads, that
- *   this process's last publication did not see. Encoded bytes, native IO and removed
- *   descendants contribute beyond entry counts; transient state includes full
- *   publication text/value and O(N+J) lists/promises. Independent processes
+ *   abandoned state. A changed manifest takes one pass to collect distinct
+ *   keys. Only history needs the sizes of payloads outside the live set.
+ *   A prune remembers each size while it keeps that payload. Encoded bytes,
+ *   native IO and removed descendants contribute beyond entry counts.
+ *   Transient state includes the parsed publication, its distinct keys
+ *   and O(N+J) lists and promises. Independent processes
  *   share the inventory, so a process-local index cannot establish its contents.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
@@ -243,11 +242,11 @@ const MARKING = new Map<string, Promise<void>>();
  *   stored once per content, so states sharing module text share its bytes.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Each successful publication best-effort prunes to four publications per
- *   identity, then 32 publications and 256 MiB of manifest and payload bytes
- *   among those that are no live process's latest state of their identity.
- *   Those are kept so a running session's next claim adopts instead of
- *   compiling; each process marks one state per identity. Concurrent writes, failed removals or failed pruning
+ *   Each process marks its last state per identity. A prune keeps all such
+ *   live states, then fills vacant slots up to four states per identity.
+ *   History adds at most 32 publications and 256 MiB across the store.
+ *   Each manifest counts once, as does each distinct payload beyond those
+ *   kept live. Concurrent writes, failed removals or failed pruning
  *   can leave limits exceeded until a later successful prune. Limits do not
  *   bound live locks, partial-write bytes, waiting claims or concurrent IO.
  *   A compile claim transfers its unref'd heartbeat and lock to the caller,
@@ -567,11 +566,10 @@ function holdLock(
 }
 
 /**
- * Keep the four most recently used publications of each identity, and of those
- * the ones a live process uses and the most recently used others within the
- * store's count and byte budgets. Remove the payloads no kept manifest names,
- * unless another worker is publishing, and the locks, partial writes and use
- * markers of processes that are gone or of publications that are.
+ * Keep live publications first, then recent history within the remaining
+ * identity slots and both history budgets. Unless another worker is publishing,
+ * retire payloads no kept manifest names. Reclaim abandoned locks, partial
+ * writes and use markers.
  *
  * `SharedCompilePayloads.retire` keeps the payloads of a manifest published
  * meanwhile. `memo` spares a repeated prune the manifests and payload sizes the
@@ -630,19 +628,8 @@ async function prunePublications(
         }
       }),
   );
-  // Four states per identity by recency, live or not: a session that moves
-  // through many states of one project keeps only its latest ones.
-  dated.sort((left, right) => right.used - left.used);
-  const removed = new Set<string>();
-  const states = new Map<string, number>();
-  for (const manifest of dated) {
-    const owner = manifest.entry.slice(0, manifest.entry.indexOf("-"));
-    const count = states.get(owner) ?? 0;
-    states.set(owner, count + 1);
-    if (manifest.keys === undefined || count >= KEPT_PUBLICATIONS)
-      removed.add(manifest.file);
-  }
-  // The rest within the store's budgets, after what live processes use.
+  // A different worker may still use the oldest state. Reserve all live
+  // slots and payloads before charging anything to history (#3240).
   dated.sort(
     (left, right) =>
       Number(right.live) - Number(left.live) || right.used - left.used,
@@ -657,24 +644,38 @@ async function prunePublications(
     if (size !== undefined) memo.sizes.set(key, size);
     return size ?? 0;
   };
+  const removed = new Set<string>();
+  const states = new Map<string, number>();
   const kept = new Set<string>();
   let keptBytes = 0;
   let keptCount = 0;
   for (const manifest of dated) {
-    if (removed.has(manifest.file)) continue;
-    let added = manifest.size;
-    for (const key of manifest.keys ?? [])
-      if (!kept.has(key)) added += await sizeOf(key);
-    if (
-      !manifest.live &&
-      (keptCount >= limits.publications || added > limits.bytes - keptBytes)
-    ) {
+    if (manifest.keys === undefined) {
       removed.add(manifest.file);
       continue;
     }
-    for (const key of manifest.keys ?? []) kept.add(key);
-    keptBytes += added;
-    if (!manifest.live) keptCount++;
+    const owner = manifest.entry.slice(0, manifest.entry.indexOf("-"));
+    const count = states.get(owner) ?? 0;
+    if (!manifest.live) {
+      if (count >= KEPT_PUBLICATIONS || keptCount >= limits.publications) {
+        removed.add(manifest.file);
+        continue;
+      }
+      const available = limits.bytes - keptBytes;
+      let added = manifest.size;
+      for (const key of manifest.keys) {
+        if (added > available) break;
+        if (!kept.has(key)) added += await sizeOf(key);
+      }
+      if (added > available) {
+        removed.add(manifest.file);
+        continue;
+      }
+      keptBytes += added;
+      keptCount++;
+    }
+    states.set(owner, count + 1);
+    for (const key of manifest.keys) kept.add(key);
   }
   for (const file of removed) {
     await io.rm(file, { force: true }).catch(() => undefined);
@@ -760,13 +761,18 @@ async function manifestKeys(
   } catch {
     // A malformed manifest names nothing, and the prune removes it.
   }
-  const keys = payloadKeys(manifest);
+  // Keep a compact list between prunes. A module and a map may even name
+  // the same bytes, which occupy only one file (#3240).
+  const keys = payloadKeys(manifest, true);
   memo.manifests.set(file, { witness, keys });
   return keys;
 }
 
-/** The content keys a manifest names, or undefined when it is not one. */
-function payloadKeys(manifest: unknown): string[] | undefined {
+/**
+ * Content keys, or undefined for a bad manifest. Only pruning needs distinct
+ * keys. Adoption checks membership against the store's own set.
+ */
+function payloadKeys(manifest: unknown, distinct = false): string[] | undefined {
   if (
     !isPublicationRecord(manifest) ||
     manifest.format !== FORMAT ||
@@ -774,12 +780,15 @@ function payloadKeys(manifest: unknown): string[] | undefined {
   )
     return undefined;
   const keys: string[] = [];
+  const seen = distinct ? new Set<string>() : undefined;
   for (const field of ["typescript", "sourceMaps"] as const) {
     const section = manifest.result[field];
     if (section === undefined) continue;
     if (!isPublicationRecord(section)) return undefined;
     for (const key of Object.values(section)) {
       if (!SharedCompilePayloads.isKey(key)) return undefined;
+      if (seen?.has(key)) continue;
+      seen?.add(key);
       keys.push(key);
     }
   }
