@@ -133,8 +133,9 @@ export namespace runBuild {
     };
     if (proof === undefined)
       return BuildTiming.appendTimingOutput(build(), timing);
-    const { RuntimeBuildCache }: typeof import("./RuntimeBuildCache") =
-      require("./RuntimeBuildCache");
+    const {
+      RuntimeBuildCache,
+    }: typeof import("./RuntimeBuildCache") = require("./RuntimeBuildCache");
     const result = RuntimeBuildCache.run({
       directory: options.runtimeCacheDir,
       canChange: options.canChangeRuntimeBuild,

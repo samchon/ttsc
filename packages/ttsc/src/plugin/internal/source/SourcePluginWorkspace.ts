@@ -444,9 +444,9 @@ export namespace SourcePluginWorkspace {
    * `go.mod`. A recorded parse is keyed by the manifest bytes, the content
    * identities of the launcher and of the `GOROOT/bin/go` the live `go env
    * -json GOROOT` reports, the `GOENV` file's bytes, and every `GO*`/`CGO_*`
-   * variable the command receives. Reuse and publication both require proof
-   * of toolchain selection. Without it, Go must parse the current bytes and
-   * the reader still checks for changes during that command.
+   * variable the command receives. Reuse and publication both require proof of
+   * toolchain selection. Without it, Go must parse the current bytes and the
+   * reader still checks for changes during that command.
    *
    * A manifest this package ships, recognized by its bytes, needs no Go at all
    * ({@link shippedGoModSyntax}, #2301).

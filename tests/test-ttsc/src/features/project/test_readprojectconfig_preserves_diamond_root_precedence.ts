@@ -14,9 +14,9 @@ import {
 } from "../../internal/project-unit";
 
 /**
- * Verifies the last branch of a diamond decides which roots can change a
- * stored list. Keeping the first visit to a shared base hid new JavaScript
- * roots that the last branch inherited (samchon/ttsc#3274).
+ * Verifies the last branch of a diamond decides which roots can change a stored
+ * list. Keeping the first visit to a shared base hid new JavaScript roots that
+ * the last branch inherited (samchon/ttsc#3274).
  *
  * 1. Extend one preset twice, overriding it on the left only.
  * 2. Check the directory and extension selections in both branch orders.

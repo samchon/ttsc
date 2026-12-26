@@ -14,8 +14,8 @@ import { FactPackFixture } from "../../internal/FactPackFixture";
  *
  * 1. Replace the module's fields while the writer prepares its evidence.
  * 2. Overwrite the backing bytes of a key view during a separate write.
- * 3. Reuse a store's result after synchronous or promised delivery and check
- *    which output the environment authorizes.
+ * 3. Reuse a store's result after synchronous or promised delivery and check which
+ *    output the environment authorizes.
  *
  * @evidence contracts/testing.md#behavioral-verification Real wrappers publish to a serializing store and validate the results against a supplied environment.
  * @evidence contracts/testing.md#independent-expectations The first key must hold the first output. Only a change of MODE can authorize the second.

@@ -7,13 +7,13 @@ import { SharedCompilePayloads } from "../../../../../packages/unplugin/src/core
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that a refused return cannot discard the last named payload.
- * A lazy reader still needs its bytes after pruning (#3284).
+ * Verifies that a refused return cannot discard the last named payload. A lazy
+ * reader still needs its bytes after pruning (#3284).
  *
  * 1. Move a payload, then name it or refuse the second manifest listing.
  * 2. Deny the return rename or hard link and read the held module.
- * 3. Leave a competing file or deny both operations. Retry two prunes
- *    with and without a surviving publication or intact bytes.
+ * 3. Leave a competing file or deny both operations. Retry two prunes with and
+ *    without a surviving publication or intact bytes.
  * 4. Leave malformed names and a live partial write beside a missing result.
  *
  * @evidence contracts/testing.md#behavioral-verification The store moves real bytes. Supplied operations refuse only the selected returns. A lazy reader verifies delivery after recovery.

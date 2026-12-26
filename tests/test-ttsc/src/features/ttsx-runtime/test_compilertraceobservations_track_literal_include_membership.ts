@@ -14,8 +14,8 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 
 /**
- * Verifies that a new literal include invalidates the runtime build even
- * when no source imports it (#3287).
+ * Verifies that a new literal include invalidates the runtime build even when
+ * no source imports it (#3287).
  *
  * 1. Record an authored trace while three named files are missing.
  * 2. Add a sibling, then each named file, and replay after each edit.

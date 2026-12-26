@@ -20,8 +20,8 @@ import type { answerCommands } from "../../internal/answerCommands";
  * (samchon/ttsc#2350).
  *
  * 1. Build with a check host and a transform host, then again: nothing starts.
- * 2. Change each kind of input alone, including a compiler question only
- *    the checker asked (#3290).
+ * 2. Change each kind of input alone, including a compiler question only the
+ *    checker asked (#3290).
  * 3. Fail the check, and require no compile, no stored result and its state in the
  *    next check.
  * 4. Withhold or break each part of a report, and require every later run to build

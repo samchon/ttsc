@@ -72,8 +72,8 @@ export class RuntimeOutputDelivery {
   }
 
   /**
-   * Create an output in a prepared directory and record it before writing.
-   * The caller rolls back the attempt on any error, including a failed close.
+   * Create an output in a prepared directory and record it before writing. The
+   * caller rolls back the attempt on any error, including a failed close.
    *
    * @evidence contracts/common.md#principled-implementation Exclusive creation precedes registration, which precedes the first write. Partial files belong to this attempt.
    * @evidence contracts/common.md#clear-and-simple-design Extracted outputs and standalone check state use the same creation order.

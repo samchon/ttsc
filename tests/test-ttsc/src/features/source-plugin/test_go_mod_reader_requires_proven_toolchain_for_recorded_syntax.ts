@@ -8,8 +8,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
- * Verifies that an unproved Go dispatch cannot share manifest syntax.
- * The SDK path alone cannot establish which tool parsed the manifest.
+ * Verifies that an unproved Go dispatch cannot share manifest syntax. The SDK
+ * path alone cannot establish which tool parsed the manifest.
  *
  * 1. Omit GOVERSION or return an empty version and require fresh parses.
  * 2. Restore the version and require one parse followed by a cache hit.

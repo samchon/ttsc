@@ -10,8 +10,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Store valid check state and link a neighbor at the next build-info path.
  * 2. Refuse a parked emit there, then try the standalone check fallback.
- * 3. Verify both names still hold the original bytes. Release the target
- *    and admit the same check state once.
+ * 3. Verify both names still hold the original bytes. Release the target and admit
+ *    the same check state once.
  *
  * @evidence contracts/testing.md#behavioral-verification The real state store, parked copy and check fallback operate on a native hard link and a vacant name.
  * @evidence contracts/testing.md#independent-expectations The fixture writes distinct check and neighbor bytes. Both names must keep the latter until explicitly separated.

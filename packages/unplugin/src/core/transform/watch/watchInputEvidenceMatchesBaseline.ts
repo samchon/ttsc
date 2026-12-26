@@ -12,8 +12,8 @@ import { isWatchInputKeyBaseline } from "./isWatchInputKeyBaseline";
  * Compare generation evidence with the main process's exact key baseline.
  *
  * A codec matches only the facts the baseline actually captured. Native,
- * listing and plugin-tree observations require their optional payloads.
- * A matching identity without a supported predicate proves nothing. Root
+ * listing and plugin-tree observations require their optional payloads. A
+ * matching identity without a supported predicate proves nothing. Root
  * membership is a separate project walk and cannot match one path's baseline.
  *
  * @evidence contracts/common.md#principled-implementation Identity and every recorded codec fact must agree with a validated baseline; native predicates additionally require a supported version, stable producer identity, matching raw digest and physical target. Narrow discovery facts and absent optional native/listing/tree payloads cannot establish broader observations.
@@ -70,7 +70,9 @@ export function watchInputEvidenceMatchesBaseline(
     );
   }
   if (evidence.state.codec !== "predicates") return false;
-  const observation = normalizeGraphInputObservation(evidence.state.observation);
+  const observation = normalizeGraphInputObservation(
+    evidence.state.observation,
+  );
   if (observation === undefined) return false;
   let identities: ReturnType<typeof createHostPathIdentityContext> | undefined;
   for (const predicate of observation.nativePredicates ?? []) {

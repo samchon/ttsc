@@ -11,8 +11,8 @@ import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath"
  * options, whose values only a compiler query could tell.
  *
  * Each config can reset an inherited declaration. Only arrays pass on to
- * another branch in the compiler's `extends` merge. Their paths resolve
- * against the owning config's directory, or against the project's own one for a
+ * another branch in the compiler's `extends` merge. Their paths resolve against
+ * the owning config's directory, or against the project's own one for a
  * `${configDir}` template, as the compiler resolves them. An include base is
  * listed, and below a wildcard, or below a directory an include names, every
  * directory the compiler's matcher could enter: it never enters a hidden or

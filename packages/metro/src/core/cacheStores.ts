@@ -50,7 +50,8 @@ function canPack(value: object): value is TransformEvidence {
   const digest = (text: unknown) =>
     typeof text === "string" && /^[0-9a-f]{64}$/.test(text);
   return (
-    (record.wholeEnvironment === undefined || digest(record.wholeEnvironment)) &&
+    (record.wholeEnvironment === undefined ||
+      digest(record.wholeEnvironment)) &&
     Object.values(record.environment).every(digest)
   );
 }
@@ -137,9 +138,9 @@ function wrapStore(
  * worker transformer before returning a cached result and refuses to persist
  * results whose transform declared volatile output. The stores of one
  * configuration validate together (`TransformEvidenceValidator`), and each
- * keeps the facts its entries share once (`TransformFactStore`).
- * The wrapper takes the module's fields and the write key's bytes before
- * waiting for facts. Nested output values remain shared with Metro.
+ * keeps the facts its entries share once (`TransformFactStore`). The wrapper
+ * takes the module's fields and the write key's bytes before waiting for facts.
+ * Nested output values remain shared with Metro.
  *
  * @evidence contracts/common.md#principled-implementation Array, factory and default stores check the worker protocol before encoding. Volatile or unsupported records cannot become current entries. Reads validate each recorded input before a hit.
  * @evidence contracts/common.md#clear-and-simple-design One owner normalizes array/function/omitted cache-store shapes and connects each store to its facts and the shared validator.

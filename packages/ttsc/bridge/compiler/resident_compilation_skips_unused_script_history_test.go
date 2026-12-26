@@ -23,10 +23,10 @@ import (
 // @evidence contracts/testing.md#execution-ownership Each resident host and its fresh command oracle share only the fixture's in-memory inputs.
 func TestResidentCompilationSkipsUnusedScriptHistory(t *testing.T) {
   for _, mode := range []struct {
-    name string
-    args []string
+    name    string
+    args    []string
     options string
-    fixed bool
+    fixed   bool
   }{
     {"fixed", []string{"--noEmit"}, "", true},
     {"emit", []string{"--noEmit", "false"}, "", false},

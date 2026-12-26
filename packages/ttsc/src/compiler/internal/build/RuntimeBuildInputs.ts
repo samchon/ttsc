@@ -818,9 +818,9 @@ export namespace RuntimeBuildInputs {
   /**
    * Check coverage and select the graph questions a private runtime hit asks
    * (#3293). Only native predicates have an independent replay. No launcher
-   * follows reference edges. Keep the full graph on the fresh result.
-   * Return false for uncovered answers, including legacy-only entries.
-   * A missing input map must stay missing, since a native host owes one.
+   * follows reference edges. Keep the full graph on the fresh result. Return
+   * false for uncovered answers, including legacy-only entries. A missing input
+   * map must stay missing, since a native host owes one.
    */
   function replayGraph(
     result: TtscBuildResult,

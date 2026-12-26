@@ -17,9 +17,9 @@ import { ProcessOwner } from "../utils/ProcessOwner";
  * A prune and a publication run in different processes without a common lock.
  * The publisher writes its manifest first and lists the payloads afterwards.
  * The prune moves payloads aside first and lists the manifests afterwards. One
- * of the two sees the other, so the publisher writes a moved payload again
- * or the prune puts it back. A failed return leaves a complete file for the
- * next prune.
+ * of the two sees the other, so the publisher writes a moved payload again or
+ * the prune puts it back. A failed return leaves a complete file for the next
+ * prune.
  *
  * @evidence contracts/common.md#principled-implementation Opposite write-then-list orders make a concurrent publication or removal visible to at least one side without comparing file times.
  * @evidence contracts/common.md#clear-and-simple-design One owner writes, restores, reads and retires payloads; manifests, locks and budgets stay with the claim.
@@ -257,8 +257,8 @@ export namespace SharedCompilePayloads {
    * that are gone.
    *
    * Payloads are first renamed aside. `named` then lists the manifests again,
-   * and a payload that a manifest published meanwhile names goes back.
-   * A complete file left aside by an earlier prune gets the same decision.
+   * and a payload that a manifest published meanwhile names goes back. A
+   * complete file left aside by an earlier prune gets the same decision.
    *
    * @param kept Keys the surviving manifests name.
    * @param named Keys every manifest names at the time of the call.

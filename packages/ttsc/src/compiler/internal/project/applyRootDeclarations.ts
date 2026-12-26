@@ -2,8 +2,8 @@ import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITts
 
 /**
  * Apply one config to a private copy of its inherited root declarations.
- * TypeScript-Go's parseConfig blocks inheritance for any local declaration
- * and forwards only arrays to the next consumer (#3288).
+ * TypeScript-Go's parseConfig blocks inheritance for any local declaration and
+ * forwards only arrays to the next consumer (#3288).
  *
  * @evidence contracts/common.md#principled-implementation An omitted field keeps its owner. Null removes that owner on this branch. Arrays including empty ones carry the declaring directory.
  * @evidence contracts/common.md#clear-and-simple-design Both the graph reader and linear chain fallback apply the same three fields to their own record.

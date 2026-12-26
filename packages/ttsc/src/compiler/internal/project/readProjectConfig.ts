@@ -445,8 +445,8 @@ function mergeBaseCompilerOptions(
 }
 
 /**
- * Read the merge backwards, visiting the child before its rightmost base.
- * The first visit is then the last application of that file and all earlier
+ * Read the merge backwards, visiting the child before its rightmost base. The
+ * first visit is then the last application of that file and all earlier
  * applications of its entire subtree are redundant.
  */
 function orderedConfigPaths(project: ResolvedCompilerOptions): string[] {

@@ -10,8 +10,8 @@ import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/s
  * Verifies that a newer edit retires only the rewrites it covers (#3267).
  * Otherwise an old timer or host reply can request an extra build.
  *
- * 1. Leave a compiler rewrite undecided. Edit another file, a project input
- *    and finally the compiler file itself.
+ * 1. Leave a compiler rewrite undecided. Edit another file, a project input and
+ *    finally the compiler file itself.
  * 2. Deliver two old answers after a fresh question for the very same path.
  * 3. Contrast a compiler edit with a reload and run two generators together.
  * 4. Close or lose the worker while both retired and live answers are due.

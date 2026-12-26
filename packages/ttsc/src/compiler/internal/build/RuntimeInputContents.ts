@@ -84,9 +84,9 @@ export namespace RuntimeInputContents {
      * before the clock reference, so a listing taken before this call is the
      * one a compile after the reference read. Adding, removing or renaming an
      * entry restamps its directory; editing an entry does not. It throws
-     * {@link UnsettledInput} as a file's witness does. Unstamped sessions
-     * ask nothing. A missing directory is ignored unless `nearest` requests
-     * the closest existing ancestor to witness a missing child (#3287).
+     * {@link UnsettledInput} as a file's witness does. Unstamped sessions ask
+     * nothing. A missing directory is ignored unless `nearest` requests the
+     * closest existing ancestor to witness a missing child (#3287).
      *
      * @evidence contracts/common.md#principled-implementation A directory's stamps move with its entries, so stamps that end before the reference show its current entries are those of that instant, as a file's show its bytes are.
      * @evidence contracts/common.md#clear-and-simple-design The same reference and refusal serve directories and files.

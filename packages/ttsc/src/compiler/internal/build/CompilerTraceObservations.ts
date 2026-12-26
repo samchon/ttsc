@@ -33,16 +33,15 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * Four questions the trace does not print are answered from the project's own
  * declarations, each conservatively:
  *
- * - Root membership: a literal file include needs only the file's presence.
- *   The compiler expands the other includes by listing directories. The
- *   listing of every directory below each include base is recorded, so any
- *   entry added or removed there is a changed answer. A listing is taken after
- *   the compile, so a directory whose entries moved after the clock reference
- *   minted before the compile leaves nothing recorded: its listing may hold an
- *   entry that compile never read. Descent skips only what the compiler's
- *   matcher never enters below a wildcard: hidden and package directories,
- *   unless a later literal of an include names one, and directories a literal
- *   `exclude` names.
+ * - Root membership: a literal file include needs only the file's presence. The
+ *   compiler expands the other includes by listing directories. The listing of
+ *   every directory below each include base is recorded, so any entry added or
+ *   removed there is a changed answer. A listing is taken after the compile, so
+ *   a directory whose entries moved after the clock reference minted before the
+ *   compile leaves nothing recorded: its listing may hold an entry that compile
+ *   never read. Descent skips only what the compiler's matcher never enters
+ *   below a wildcard: hidden and package directories, unless a later literal of
+ *   an include names one, and directories a literal `exclude` names.
  * - Module format: the nearest `package.json` of every file decides it, so each
  *   ancestor `package.json`, present or absent, is recorded. Beside the whole
  *   text of each manifest read as package metadata, the members the compiler
@@ -58,10 +57,10 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *   those listings and manifests, or their absence, are recorded. Any other
  *   `types` value names its packages, whose resolution the trace reports.
  * - Project references: a single-project compile records transitive config
- *   inputs, missing targets and the redirects it uses. In TypeScript 7.1
- *   each config fixes the source root. Other compiler lines also retain a
- *   derived root when the config does not explicitly fix one. An incomplete
- *   chain prevents publication.
+ *   inputs, missing targets and the redirects it uses. In TypeScript 7.1 each
+ *   config fixes the source root. Other compiler lines also retain a derived
+ *   root when the config does not explicitly fix one. An incomplete chain
+ *   prevents publication.
  *
  * Paths are witnessed after the compile too, so a link that moved, or a folder
  * renamed into place, after the clock reference leaves nothing recorded: the
@@ -87,7 +86,8 @@ export namespace CompilerTraceObservations {
    * @param props.output Standard output of the emitting `tsc -p <config>
    *   --listFiles --traceResolution` run with the build's own arguments.
    * @param props.configPaths The project's config chain, base configs first.
-   * @param props.rootSelection Effective root declarations of a resolved project.
+   * @param props.rootSelection Effective root declarations of a resolved
+   *   project.
    * @param props.configFiles The declarations that supplied that selection.
    * @param props.configInputs Further files the config chain read.
    * @param props.compilerArgs The build's compiler arguments; restating the
@@ -156,9 +156,7 @@ export namespace CompilerTraceObservations {
      * hash names (`packageManifestProjection`) under {@link manifestLine}.
      */
     manifests?: Record<string, string>;
-    /**
-     * The audited compiler line for manifest projections and reference roots.
-     */
+    /** The audited compiler line for manifest projections and reference roots. */
     manifestLine?: CompilerTarget.Line;
   }): Generator<
     void,
@@ -642,9 +640,9 @@ export namespace CompilerTraceObservations {
   }
 
   /**
-   * Collect each transitive config chain and missing reference target.
-   * Keep the resolved declarations only for source root inference. Return
-   * `undefined` if any chain is incomplete or unreadable.
+   * Collect each transitive config chain and missing reference target. Keep the
+   * resolved declarations only for source root inference. Return `undefined` if
+   * any chain is incomplete or unreadable.
    */
   function collectProjectReferences(
     entryConfig: string,

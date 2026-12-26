@@ -102,9 +102,9 @@ export function appendBuildOutput(
 }
 
 /**
- * A check can ask questions the emitting compiler never asks. Keep each
- * answer once. A graph without its compiler record also identifies a prior
- * check that lost its proof. The initial empty result contributes neither.
+ * A check can ask questions the emitting compiler never asks. Keep each answer
+ * once. A graph without its compiler record also identifies a prior check that
+ * lost its proof. The initial empty result contributes neither.
  */
 function compilerInputs(
   left: TtscBuildResult,

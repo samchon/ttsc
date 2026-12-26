@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Retire payloads while the manifests cannot be listed, while one is named
  *    again and while a rename is refused, beside partial files of a dead and a
  *    live writer. An old payload that is moved aside counts as just written.
- * 3. Refuse the manifest's rename once and twice. Interrupt the inventory of
- *    live and damaged manifests. Read a held result after the interruption and
+ * 3. Refuse the manifest's rename once and twice. Interrupt the inventory of live
+ *    and damaged manifests. Read a held result after the interruption and
  *    require the next complete prune to remove damage and excess history.
  * 4. Wait for a held lock, and require growing pauses with an upper bound. Claim
  *    from a store that is a file, and require no claim.

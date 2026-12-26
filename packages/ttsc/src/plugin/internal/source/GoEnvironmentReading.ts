@@ -485,8 +485,8 @@ export namespace GoEnvironmentReading {
   }
 
   /**
-   * Reject the present proof and require a new selection. A refused path
-   * alone leaves synchronous readers free to keep an unusable SDK (#3280).
+   * Reject the present proof and require a new selection. A refused path alone
+   * leaves synchronous readers free to keep an unusable SDK (#3280).
    */
   function refuseToolchain(
     witness: PluginBuildEnvironmentWitness.Record | undefined,
