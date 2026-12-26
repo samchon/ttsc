@@ -2484,14 +2484,20 @@ export class WatchTopology {
     const keys = new Set(
       directories.map((directory) => this.pathKey(directory)),
     );
+    return this.atOrBelow((location) => keys.has(this.pathKey(location)));
+  }
+
+  /** Share ancestor answers across one query over paths or identity keys. */
+  private atOrBelow(
+    matches: (location: string) => boolean,
+  ): (location: string) => boolean {
     const answers = new Map<string, boolean>();
     const below = (location: string): boolean => {
       const known = answers.get(location);
       if (known !== undefined) return known;
       const parent = path.dirname(location);
       const answer =
-        keys.has(this.pathKey(location)) ||
-        (parent !== location && below(parent));
+        matches(location) || (parent !== location && below(parent));
       answers.set(location, answer);
       return answer;
     };
@@ -2731,10 +2737,14 @@ export class WatchTopology {
         created.push(key);
         return watcher;
       },
-      (location, error) => {
+      (location, error, missing) => {
         if (opening) {
           // Still wanted until a build reports the members without it.
-          if (this.endedWatches.file.has(location) && !fs.existsSync(location))
+          if (
+            missing === undefined &&
+            this.endedWatches.file.has(location) &&
+            !fs.existsSync(location)
+          )
             return;
         } else {
           const gone = this.endedWithDirectory(location, opened);
@@ -2747,11 +2757,13 @@ export class WatchTopology {
           }
           if (gone) return;
         }
-        this.callbacks.onError(
-          location,
-          error,
-          this.reloadFiles.has(this.pathKey(location)) || undefined,
-        );
+        if (missing !== undefined) {
+          for (const key of this.reloadFiles.keys())
+            if (missing(key))
+              return this.callbacks.onError(location, error, true);
+        } else if (this.reloadFiles.has(this.pathKey(location)))
+          return this.callbacks.onError(location, error, true);
+        this.callbacks.onError(location, error);
       },
       () => this.closed === false,
     );
@@ -2995,17 +3007,10 @@ export class WatchTopology {
       desired,
       "compiler",
       this.backend.platform === "win32",
-      (location, error) => {
+      (location, error, lost) => {
         // A lost config or response file can change execution selection.
-        // Only a recursive watch also covered deeper declarations (#3218).
-        const key = this.pathKey(location);
-        const recursive = this.backend.platform === "win32";
         for (const file of this.reloadFiles.keys())
-          if (
-            recursive
-              ? isProjectInputPathIdentityWithin(key, file)
-              : path.dirname(file) === key
-          )
+          if (lost(path.dirname(file)))
             return this.callbacks.onError(location, error, true);
         this.callbacks.onError(location, error);
       },
@@ -3074,7 +3079,12 @@ export class WatchTopology {
     desired: ReadonlyMap<string, string>,
     lane: PendingNotification["lane"],
     recursive: boolean,
-    onError: (location: string, error: unknown) => void,
+    onError: (
+      location: string,
+      error: unknown,
+      lost: (key: string) => boolean,
+      exhausted: boolean,
+    ) => void,
     reopen?: (location: string) => void,
   ): { complete: boolean; registered: boolean } {
     let opening = true;
@@ -3134,7 +3144,7 @@ export class WatchTopology {
         created.push(key);
         return watcher;
       },
-      (location, error) => {
+      (location, error, missing) => {
         if (lane === "project-input") this.projectInputWatchersReady = false;
         // A watched directory that was replaced can end its watch instead of
         // naming the replacement.
@@ -3143,6 +3153,7 @@ export class WatchTopology {
         if (opening) {
           // Still wanted until a build reports the members without it.
           if (
+            missing === undefined &&
             lane === "compiler" &&
             this.endedWatches[lane].has(location) &&
             !WatchPaths.isDirectory(location)
@@ -3161,7 +3172,27 @@ export class WatchTopology {
           if (this.reopensEnded(lane, location) || gone) reopen(location);
           if (gone) return;
         }
-        onError(location, error);
+        // A limit leaves every skipped registration uncovered. Query only
+        // reload declarations and their distinct recursive ancestors (#3325).
+        if (missing !== undefined)
+          return onError(
+            location,
+            error,
+            recursive ? this.atOrBelow(missing) : missing,
+            true,
+          );
+        const key =
+          lane === "compiler"
+            ? this.pathKey(location)
+            : this.projectInputIdentities().resolve(location).key;
+        onError(
+          location,
+          error,
+          recursive
+            ? (candidate) => isProjectInputPathIdentityWithin(key, candidate)
+            : (candidate) => candidate === key,
+          false,
+        );
       },
       () => !this.closed,
       // Only a recursive watch hears what lies deeper.
@@ -4922,21 +4953,27 @@ export class WatchTopology {
   }
 
   /** Only a failed registration needs to inspect the reload plans (#3218). */
-  private projectInputWatchFailed(location: string, error: unknown): void {
-    const identities = this.projectInputIdentities();
-    const key = identities.resolve(location).key;
+  private projectInputWatchFailed(
+    location: string,
+    error: unknown,
+    lane: "root" | "entry" | "link",
+    lost: (key: string) => boolean,
+  ): void {
     for (const kind of ["reload", "reload-directory"] as const)
       for (const file of this.projectInputDeclarations(kind)) {
         const plan = this.projectInputWatchPlans.get(
           projectInputDeclarationKey(kind, file),
         );
         if (plan?.key === undefined) continue;
-        // A linked file also has an entry watch on its declaring parent.
-        if (
-          isProjectInputPathIdentityWithin(key, plan.key) ||
-          (plan.link && identities.isWithin(location, plan.target))
-        )
-          return this.callbacks.onError(location, error, true);
+        // Link watches hear the declaring parent, independently of the
+        // recursive root or immediate entry that observes the declaration.
+        let key = plan.key;
+        if (lane === "link") {
+          if (!plan.link) continue;
+          key = this.projectInputIdentities().resolve(plan.target).key;
+        } else if (lane !== (plan.root === undefined ? "entry" : "root"))
+          continue;
+        if (lost(key)) return this.callbacks.onError(location, error, true);
       }
     this.callbacks.onError(location, error);
   }
@@ -5009,11 +5046,15 @@ export class WatchTopology {
       active,
       "project-input",
       true,
-      (location, error) => {
+      (location, error, lost, exhausted) => {
+        // A system limit also refuses the fallback ancestors. Retry on the
+        // next sync without rejecting every remaining root in turn (#3325).
+        if (exhausted)
+          return this.projectInputWatchFailed(location, error, "root", lost);
         const key = identities.resolve(location).key;
         const firstFailure = !this.projectInputRejectedWatchRoots.has(key);
         this.projectInputRejectedWatchRoots.add(key);
-        this.projectInputWatchFailed(location, error);
+        this.projectInputWatchFailed(location, error, "root", lost);
         if (firstFailure && !this.closed) {
           this.scheduleProjectInputWatcherRecovery();
         }
@@ -5066,8 +5107,8 @@ export class WatchTopology {
       directories,
       "project-input",
       false,
-      (location, error) => {
-        this.projectInputWatchFailed(location, error);
+      (location, error, lost) => {
+        this.projectInputWatchFailed(location, error, "entry", lost);
         if (!this.closed && !this.projectInputRecoveryScheduled)
           this.reportUnobservedProjectInputWatchRoots(
             this.projectInputRequiredWatchRoots,
@@ -5121,7 +5162,8 @@ export class WatchTopology {
       desired,
       "project-input",
       false,
-      (location, error) => this.projectInputWatchFailed(location, error),
+      (location, error, lost) =>
+        this.projectInputWatchFailed(location, error, "link", lost),
       () => this.scheduleProjectInputWatcherRecovery(),
     ).registered;
   }

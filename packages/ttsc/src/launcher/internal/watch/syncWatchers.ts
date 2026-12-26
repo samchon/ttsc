@@ -21,7 +21,8 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * once and the refused creation is tried again: they hold what it needs. A
  * second refusal ends the pass, since every later creation would fail the same
  * way and report it again (samchon/ttsc#2268). The report names the limit to
- * raise.
+ * raise. Only this report supplies a query for all desired keys still missing.
+ * Use it during the callback to account for skipped registrations (#3325).
  *
  * @param covers Whether the watcher under the first key also hears the place of
  *   the second; none does by default.
@@ -33,14 +34,18 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the order, what a failure retains, late failure, an exhausted limit and interruption following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native watcher construction is injected through one supported boundary while the shared reconciler preserves its error and close semantics.
  * @evidence contracts/performance.md#efficient-algorithms One desired-map pass and one live-map pass inspect D desired and L live entries, and at most one more live-map pass follows an exhausted limit. Each obsolete watcher is compared with the failed keys, of which there are normally none. Indexed key text, shouldContinue, create, error subscription and close callbacks contribute their own costs, including delegated native observation/lifecycle work. D/L and key text are uncapped here.
- * @evidence contracts/performance.md#reuse-equivalent-work A still-live watcher under the same desired key is reused; changed desired membership creates replacement coverage before retiring old keys.
+ * @evidence contracts/performance.md#reuse-equivalent-work A still-live watcher under the same desired key is reused. The limit report queries the desired and live maps directly without copying or scanning their remaining keys.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the live map and handles. After an uninterrupted pass it holds desired watchers and those that cover a failed place, and shutdown releases them. Backend close/callback failures can propagate; map ownership does not certify native release or uninterrupted event coverage.
  */
 export function syncWatchers<T extends SynchronizedWatcher>(
   watchers: Map<string, T>,
   desired: ReadonlyMap<string, string>,
   create: (location: string, key: string) => T,
-  onError: (location: string, error: unknown) => void,
+  onError: (
+    location: string,
+    error: unknown,
+    missing?: (key: string) => boolean,
+  ) => void,
   shouldContinue: () => boolean = () => true,
   covers: (watcher: string, place: string) => boolean = () => false,
   platform: NodeJS.Platform = process.platform,
@@ -109,7 +114,11 @@ export function syncWatchers<T extends SynchronizedWatcher>(
     } catch (error) {
       failed.push(key);
       if (isWatchLimit(error)) {
-        onError(location, watchLimitError(error, platform));
+        onError(
+          location,
+          watchLimitError(error, platform),
+          (candidate) => desired.has(candidate) && !watchers.has(candidate),
+        );
         break;
       }
       onError(location, error);
