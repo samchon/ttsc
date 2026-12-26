@@ -170,7 +170,9 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   Pinned roots follow the same identity rule. Same-root reattachment rebuilds
  *   failed coverage while retaining owner conditions; until then one shared
  *   fallback poll checks uncovered inputs.
- *   A spelling can hold several conditions for one owner. Replacement releases
+ *   A moved link renews its dependent subscriptions before the next proof,
+ *   in the same bounded slices as condition checks. A spelling can hold
+ *   several conditions for one owner. Replacement releases
  *   every key that owner dropped. Rename, removal and reattachment retire
  *   stale path memos. A content or plugin-tree check or a clock rollback
  *   needs one clock reference. A new condition, retargeted link, failed scope
@@ -219,6 +221,7 @@ export function createInputObserver(
   const trees = new Set<InputEntry>();
   const polled = new Set<InputEntry>();
   const links = new Map<string, LinkedPath>();
+  const retargeted = new Set<InputEntry>();
   const scopes = new Map<string, WatchScope>();
   const scopesToPrune = new Set<WatchScope>();
   const componentLinks = new Map<string, string | null>();
@@ -470,6 +473,7 @@ export function createInputObserver(
     entries.delete(entry.file);
     ownWriteFilter.inputsChanged();
     pending.remove(entry);
+    retargeted.delete(entry);
     memberships.delete(entry);
     trees.delete(entry);
     polled.delete(entry);
@@ -548,6 +552,19 @@ export function createInputObserver(
     const current = [...selected].filter(
       (entry) => entries.get(entry.file) === entry,
     );
+    // A missing file can stay missing across a retarget. Its proof still
+    // holds, but only the new target can report its creation (#3251).
+    // Release this slice's old scopes before claiming new ones. Rebind
+    // outside the link poll so its cursor never sees a new subscription
+    // in the same pass (#3254).
+    if (retargeted.size !== 0) {
+      const moved = current.filter((entry) => retargeted.has(entry));
+      if (moved.length !== 0) {
+        for (const entry of moved) remove(entry);
+        resetPathIdentityMemos();
+        for (const entry of moved) reattach(entry);
+      }
+    }
     const contentEntries = new Set(
       current.filter((entry) =>
         [...entry.conditions.values()].some(provesContent),
@@ -1012,7 +1029,10 @@ export function createInputObserver(
     const target = realpath(file);
     if (target === link.target) return [];
     link.target = target;
-    for (const entry of link.inputs) entry.signature = undefined;
+    for (const entry of link.inputs) {
+      entry.signature = undefined;
+      if (!polling) retargeted.add(entry);
+    }
     return link.inputs;
   };
 
@@ -1320,6 +1340,15 @@ export function createInputObserver(
     return true;
   };
 
+  const reattach = (entry: InputEntry): void => {
+    entry.fallback = false;
+    entry.physical = undefined;
+    entry.signature = undefined;
+    entries.set(entry.file, entry);
+    observe(entry);
+    for (const condition of entry.conditions.values()) cover(entry, condition);
+  };
+
   return {
     open(root, declaredPolling) {
       const nextRoot = path.resolve(root);
@@ -1355,15 +1384,7 @@ export function createInputObserver(
       };
       polling = declaredPolling;
       if (!polling) ensureScope(projectRoot, false, true);
-      for (const entry of retained) {
-        entry.fallback = false;
-        entry.physical = undefined;
-        entry.signature = undefined;
-        entries.set(entry.file, entry);
-        observe(entry);
-        for (const condition of entry.conditions.values())
-          cover(entry, condition);
-      }
+      for (const entry of retained) reattach(entry);
       ownWriteFilter.inputsChanged();
       updatePoller();
       // A reattachment can replace physical coverage without producing a
@@ -1389,6 +1410,7 @@ export function createInputObserver(
       pending.clear();
       polled.clear();
       links.clear();
+      retargeted.clear();
       componentLinks.clear();
       missingComponents.clear();
       changes.clear();
