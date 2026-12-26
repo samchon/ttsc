@@ -3143,9 +3143,14 @@ func watchedURIHasProgramInputExtension(uri string) bool {
 }
 
 func isProgramInputExtension(ext string) bool {
-  switch strings.ToLower(ext) {
-  case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
-    return true
+  // Compare without allocating a lowercase copy per scoped URI (#3349).
+  // Source suffixes are ASCII. JSON has always accepted Unicode folds too.
+  switch len(ext) {
+  case 3:
+    return strings.EqualFold(ext, ".ts") || strings.EqualFold(ext, ".js")
+  case 4:
+    return strings.EqualFold(ext, ".tsx") || strings.EqualFold(ext, ".mts") || strings.EqualFold(ext, ".cts") ||
+      strings.EqualFold(ext, ".jsx") || strings.EqualFold(ext, ".mjs") || strings.EqualFold(ext, ".cjs")
   default:
     return strings.EqualFold(ext, ".json")
   }
