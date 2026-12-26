@@ -26,9 +26,15 @@ import (
   "go.yaml.in/yaml/v3"
 )
 
-var missingOptionalWorkspaceDigest = func() string {
-  sum := sha256.Sum256([]byte("missing\x00"))
-  return hex.EncodeToString(sum[:])
+// Only links include a target after the zero byte in an entry digest.
+// Ordinary kinds can be published without asking the disk again (#3390).
+var workspaceEntryKinds = func() map[string]string {
+  kinds := map[string]string{}
+  for _, kind := range []string{"file", "directory", "other", "missing"} {
+    sum := sha256.Sum256([]byte(kind + "\x00"))
+    kinds[hex.EncodeToString(sum[:])] = kind
+  }
+  return kinds
 }()
 
 func (s *siblingLintState) canReuseWholeSibling(
@@ -396,30 +402,60 @@ func missingCompiledContributor(resolver RuleResolver, engine *Engine) bool {
   return false
 }
 
-// recordRuleConfigWorkspaceInputs publishes the sibling's watched files.
+// recordRuleConfigWorkspaceInputs publishes the sibling's watched files
+// and the exact names that can change a resolution (#3390).
 // An unavailable observation keeps a path watched and requests another
 // check if it is accessible when the watch registers (#3377).
 //
-// @evidence contracts/common.md#principled-implementation A skipped optional file has a missing digest. An existing non-file also has a physical path. Only ordinary file digests certify raw bytes.
+// @evidence contracts/common.md#principled-implementation Entry digests preserve the probed kinds and link targets. A skipped optional file has a missing digest and an existing non-file also has a physical path. Only ordinary file digests certify raw bytes.
 // @evidence contracts/common.md#clear-and-simple-design The adapter projects file observations for the watch. The resident cache keeps all dependencies.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A replacement file cannot supply bytes for a lookup that skipped it.
 // @evidence contracts/common.md#meaningful-documentation The prose explains the effect of an unavailable observation at registration.
 // @evidence contracts/portability.md#os-neutral-implementation Native stat follows links as the loader does. The consumed physical path identifies a file across an alias change.
-// @evidence contracts/performance.md#efficient-algorithms One pass over the dependencies asks for the kind only on existing skipped paths. No file content is reread.
-// @evidence contracts/performance.md#reuse-equivalent-work Siblings share one kind query per such path through this check's config proofs.
+// @evidence contracts/performance.md#efficient-algorithms One pass over dependencies and probed names asks the disk only for links and existing skipped paths. It reads no file content or directory listing.
+// @evidence contracts/performance.md#reuse-equivalent-work Siblings share kind, link and physical path queries through this check's config proofs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The check owns the observed paths and shared answers. No open handles survive a query.
 func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolver RuleResolver) {
   if consulted == nil || resolver == nil {
     return
+  }
+  recordEntry := func(name, digest string, stable bool) {
+    observation := "unavailable"
+    if stable && digest != "" {
+      if kind, ok := workspaceEntryKinds[digest]; ok {
+        observation = kind
+      } else {
+        // Confirm the link text after resolving it. A move between those
+        // steps must not certify the replacement as the original target.
+        physical := consulted.configs.realpath(name)
+        if consulted.configs.ask("workspace link", name, configEntryDigest) == digest {
+          observation = "missing"
+          if physical != nil {
+            observation = "realpath:" + *physical
+          }
+        }
+      }
+    }
+    consulted.record(name, observation, false)
   }
   state := ruleConfigState(resolver)
   for _, dep := range state.dependencies {
     if dep.Scope == configDependencyCache {
       continue
     }
+    if dep.Kind == configDependencyDir {
+      for name, digest := range dep.Entries {
+        recordEntry(filepath.Join(dep.Path, name), digest, dep.IdentityStable)
+      }
+      continue
+    }
+    if dep.Kind == configDependencyEntry {
+      recordEntry(dep.Path, dep.Digest, dep.IdentityStable)
+      continue
+    }
     if dep.Kind == configDependencyOptionalFile {
       observation := "unavailable"
-      if dep.Digest == missingOptionalWorkspaceDigest {
+      if workspaceEntryKinds[dep.Digest] == "missing" {
         observation = "missing"
         if dep.Realpath != nil {
           observation = consulted.configs.ask("optional workspace kind", dep.Path, func(name string) string {
