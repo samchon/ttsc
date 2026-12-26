@@ -154,6 +154,7 @@ type fileLint struct {
 
   entry   cachedFileLint
   cached  bool
+  reused  bool
   scopes  ruleScopes
   passes  rulePasses
   pending atomic.Int32
@@ -193,6 +194,11 @@ func (f *fileLint) prepare() {
         f.scopes |= uncacheableScope
       }
       if !f.applyOnly() {
+        return
+      }
+      if f.scopes == 0 {
+        // The package can copy the cached buckets directly into its result.
+        f.reused = true
         return
       }
       f.passes = engine.passesOf(f.scopes)
@@ -409,6 +415,15 @@ type laneStep struct {
   passes rulePasses
 }
 
+// resultBuckets returns the slices to copy in order. A file with no work
+// keeps its three cached buckets separate until the package collects them.
+func (f *fileLint) resultBuckets() [3][]*Finding {
+  if f.reused {
+    return [3][]*Finding{f.entry.astFindings, f.entry.typeFindings, f.entry.observedFindings}
+  }
+  return [3][]*Finding{f.findings}
+}
+
 // lintPackages runs the file rules of every package over one set of workers and
 // returns each package's findings in file order.
 //
@@ -417,26 +432,47 @@ type laneStep struct {
 // delays only the files of its own checker. Lanes start first because their
 // number bounds how far typed work can spread; the remaining workers walk the
 // rules that need no checker, of any file and package.
+//
+// @evidence contracts/common.md#principled-implementation Each non-nil file has one stable slot. Package slices preserve input order even when walks finish out of order.
+// @evidence contracts/common.md#clear-and-simple-design Preparation selects the walks. The last walk assembles fresh findings and the package owns the returned slice.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Cached results pass the same scope and dependency checks before the scheduler skips a walk.
+// @evidence contracts/common.md#meaningful-documentation The lane description explains checker ownership. The storage comment records why the slice cannot grow.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Scheduling uses in-memory source and checker identities.
+// @evidence contracts/performance.md#efficient-algorithms Count live inputs once to allocate exact storage. Scheduling is linear in packages and files plus the walks and returned findings.
+// @evidence contracts/performance.md#reuse-equivalent-work Each package views its own range of the batch. Reused buckets go straight into the package result.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Both worker groups join before return or panic. The batch holds one slot per live file until collection and no slots in the resident cache.
 func lintPackages(packages []*packageLint, workers int) [][]*Finding {
-  files := make([][]*fileLint, len(packages))
-  var all []*fileLint
+  count := 0
   parallel := false
-  for i, lint := range packages {
-    files[i] = make([]*fileLint, 0, len(lint.files))
+  for _, lint := range packages {
     for _, file := range lint.files {
       if file != nil {
-        files[i] = append(files[i], &fileLint{lint: lint, file: file})
+        count++
       }
     }
-    all = append(all, files[i]...)
     parallel = parallel || !lint.checkers.inOrder
+  }
+  // Never move a slot once its atomics or shared walks are in use (#3302).
+  all := make([]fileLint, count)
+  files := make([][]fileLint, len(packages))
+  next := 0
+  for i, lint := range packages {
+    start := next
+    for _, file := range lint.files {
+      if file != nil {
+        all[next].lint, all[next].file = lint, file
+        next++
+      }
+    }
+    files[i] = all[start:next:next]
   }
   if !parallel {
     workers = 1
   }
   runWorkers(workers, len(all), func(i int) { all[i].prepare() })
   // The walks read the checker at the same time, so it is there before them.
-  for _, f := range all {
+  for i := range all {
+    f := &all[i]
     if checkers := &f.lint.checkers; f.passes&typedPass != 0 && checkers.borrow == nil && checkers.standalone != nil {
       checkers.shared, checkers.standalone = checkers.standalone(), nil
     }
@@ -454,7 +490,8 @@ func lintPackages(packages []*packageLint, workers int) [][]*Finding {
     }
     steps[lane] = append(steps[lane], step)
   }
-  for _, f := range all {
+  for i := range all {
+    f := &all[i]
     if f.passes == 0 {
       continue
     }
@@ -492,17 +529,21 @@ func lintPackages(packages []*packageLint, workers int) [][]*Finding {
   })
 
   findings := make([][]*Finding, len(packages))
-  for i := range packages {
+  for i, group := range files {
     total := 0
-    for _, f := range files[i] {
-      total += len(f.findings)
+    for j := range group {
+      for _, bucket := range group[j].resultBuckets() {
+        total += len(bucket)
+      }
     }
     if total == 0 {
       continue
     }
     findings[i] = make([]*Finding, 0, total)
-    for _, f := range files[i] {
-      findings[i] = append(findings[i], f.findings...)
+    for j := range group {
+      for _, bucket := range group[j].resultBuckets() {
+        findings[i] = append(findings[i], bucket...)
+      }
     }
   }
   return findings
