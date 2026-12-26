@@ -270,6 +270,8 @@ Use `npx ttsc clean --cache-dir <dir>` to wipe an explicit plugin cache, and per
 
 Dependencies built through their own `tsconfig.json` are built once per run and shared by every process of that run. A process that builds one does not store it while the program waits for the module; it leaves a request, and the launcher parks the build in the cache once no process of the run remains, for the next run to take as described above. A process started by your program that has lost the run's manifest, because its environment dropped `TTSX_RUNTIME_MANIFEST` or because it outlived the `ttsx` launcher, builds into a directory of its own that is removed when it exits. Nothing a later run reads was built from older sources.
 
+Without a recorded dependency list, the launcher can prebuild referenced workspace packages that expose TypeScript under the active Node conditions. In an `exports` array, a null or invalid target lets the next alternative decide. A valid JavaScript target ends that search.
+
 If a system cache's dependency directory or lock directory becomes linked or overlaps a project, the runtime builds the dependency in a private directory for the current process. The private build is removed when that process exits.
 
 Before starting a program from a system cache, the launcher checks the run directory again and creates its manifest exclusively. If that directory or manifest is unavailable, the launcher stops before executing the program. A refused dependency prebuild leaves the program to build its dependencies when it imports them.
