@@ -16,6 +16,7 @@ import (
   "slices"
   "strings"
   "sync/atomic"
+  "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/bundled"
@@ -308,6 +309,13 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     fs = lookups
   }
   hosts := shimcompiler.NewProjectHosts(parsed)
+  // Until construction transfers ownership, even a panic must stop any
+  // mappers started while binding or checking the Program (#3219).
+  defer func() {
+    if hosts != nil {
+      _ = hosts.Close()
+    }
+  }()
   host := hosts.Host(cwdDir, fs, shimtspath.RootedDirectoryPath(bundled.LibPath()))
 
   var onProgramBound func()
@@ -337,7 +345,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if options.needsRuleChecker {
     checker, _ = shimchecker.NewChecker(tsProgram, nil)
   }
-  return &program{
+  loaded := &program{
     cwd:               cwd,
     inputObserver:     observer,
     inputReader:       reader,
@@ -353,7 +361,9 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     missed:            missed,
     process:           options.process,
     sourceFS:          options.fs,
-  }, nil, nil
+  }
+  hosts = nil
+  return loaded, nil, nil
 }
 
 // shareParsedFiles wraps host over cache, or returns the host of the process
@@ -1303,7 +1313,23 @@ type workspaceSourcePartition struct {
 func (p *program) prepareWorkspacePaths() {
   index := p.physicalIndex()
   if index.ready() {
-    return
+    // A borrowed Program can exchange imports without changing a single
+    // reported directory. Compare names without keeping the lease (#3231).
+    if !p.borrowedChecker {
+      return
+    }
+    previous := index.borrowed.Value()
+    if previous == p.tsProgram {
+      return
+    }
+    if previous != nil && slices.EqualFunc(previous.SourceFiles(), p.tsProgram.SourceFiles(), func(a, b *shimast.SourceFile) bool {
+      return a == b || a != nil && b != nil && a.FileName() == b.FileName()
+    }) {
+      index.borrowed = weak.Make(p.tsProgram)
+      return
+    }
+    // Sibling match bases follow the packages reached by these imports.
+    clear(index.bases)
   }
   var files []string
   for _, file := range p.tsProgram.SourceFiles() {
@@ -1319,6 +1345,9 @@ func (p *program) prepareWorkspacePaths() {
     workers = 1
   }
   index.prepare(files, workers)
+  if p.borrowedChecker {
+    index.borrowed = weak.Make(p.tsProgram)
+  }
   p.sharePhysicalPaths()
 }
 

@@ -33,7 +33,9 @@ type ProjectInputTrace struct {
   order       []tracedRead
   withdrawn   bool
   unavailable bool
-  touched     map[string]struct{}
+  // A true entry names a read. A false entry is only an ancestor, so a
+  // change to a sibling of the read cannot select it (#3238).
+  touched map[string]bool
 }
 
 type tracedOperation uint8
@@ -153,17 +155,17 @@ func (t *ProjectInputTrace) Consistent() bool {
   return !t.withdrawn
 }
 
-// Touches reports whether a recorded read can depend on the source file at
-// path: the file itself, or the listing of its directory.
+// Touches reports whether replacing path can change a recorded read.
+// A source suffix can name a directory or an intermediate link (#3238).
 //
-// @evidence contracts/common.md#principled-implementation A file decides its own reads and its directory's listing; both spellings of every read count, the one the rule used and the physical one.
-// @evidence contracts/common.md#clear-and-simple-design The same set answers for the reported file, its parent and their physical spellings.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The method answers for files alone; a moved directory or link needs Stands.
-// @evidence contracts/common.md#meaningful-documentation The comment names the two ways a file can matter.
-// @evidence contracts/portability.md#os-neutral-implementation Names are absolute native paths; physical spellings follow Windows junctions as well as symbolic links.
-// @evidence contracts/performance.md#efficient-algorithms Index each unique read spelling once per observation. Empty traces need no lookup. After lexical misses resolve the file and, for aliases or missing files, its parent.
+// @evidence contracts/common.md#principled-implementation A change can name the read, an ancestor of any spelling on its link chain, or a child of a directory the rule listed.
+// @evidence contracts/common.md#clear-and-simple-design One map distinguishes reads from their ancestors. Only direct reads select child changes.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A suffix cannot establish the entry kind. A match requires replay before the result can stand.
+// @evidence contracts/common.md#meaningful-documentation The comment explains why a source edit can affect descendants.
+// @evidence contracts/portability.md#os-neutral-implementation Native absolute paths follow junctions and symbolic links. Case variants can request replay but never authorize reuse.
+// @evidence contracts/performance.md#efficient-algorithms Index link spellings once per observed name and stop at a shared ancestor. Resolve a changed path only after a lexical miss.
 // @evidence contracts/performance.md#reuse-equivalent-work The name set is kept until another read is recorded or a replay accepts a new observation.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The set holds at most two names per record.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One entry per distinct read spelling, link substitution and ancestor lasts until the trace changes.
 func (t *ProjectInputTrace) Touches(path string) bool {
   t.mu.Lock()
   defer t.mu.Unlock()
@@ -171,27 +173,41 @@ func (t *ProjectInputTrace) Touches(path string) bool {
     return false
   }
   if t.touched == nil {
-    t.touched = make(map[string]struct{}, 2*len(t.order))
+    t.touched = make(map[string]bool, 2*len(t.order))
+    index := func(name string) {
+      name = strings.ToLower(name)
+      if t.touched[name] {
+        return
+      }
+      t.touched[name] = true
+      for parent := filepath.Dir(name); ; parent = filepath.Dir(parent) {
+        if _, known := t.touched[parent]; known {
+          break
+        }
+        t.touched[parent] = false
+      }
+    }
+    seen := make(map[string]struct{}, len(t.order))
     for _, read := range t.order {
       name := absoluteInput(read.name)
-      if _, known := t.touched[name]; known {
+      if _, known := seen[name]; known {
         continue
       }
-      t.touched[name] = struct{}{}
+      seen[name] = struct{}{}
+      index(name)
       // This index can be built before creation or after deletion. A
       // missing read still depends on the location behind a link (#3211).
-      if physical := configevaluations.PhysicalLocation(name); physical != nil {
-        t.touched[*physical] = struct{}{}
-      }
+      configevaluations.VisitPhysicalLocations(name, index)
     }
   }
   recorded := func(name string) bool {
-    _, ok := t.touched[name]
-    return ok
+    key := strings.ToLower(name)
+    _, ok := t.touched[key]
+    return ok || t.touched[filepath.Dir(key)]
   }
   path = absoluteInput(path)
   parent := filepath.Dir(path)
-  if recorded(path) || recorded(parent) {
+  if recorded(path) {
     return true
   }
   // A file link can point outside the directory that holds the link.
@@ -199,13 +215,13 @@ func (t *ProjectInputTrace) Touches(path string) bool {
     if *file == path {
       return false
     }
-    if recorded(*file) || recorded(filepath.Dir(*file)) {
+    if recorded(*file) {
       return true
     }
   }
   // A missing child can still change a listing through a directory link.
   if directory := configevaluations.PhysicalPath(parent); directory != nil && *directory != parent {
-    return recorded(*directory) || recorded(filepath.Join(*directory, filepath.Base(path)))
+    return recorded(filepath.Join(*directory, filepath.Base(path)))
   }
   return false
 }

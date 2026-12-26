@@ -144,7 +144,8 @@ func (r *projectResults) clear() {
 
 // follow applies the changes reported since the previous cycle. The recorded
 // reads are repeated unless complete certifies that changed names every change
-// and all of them are source files that no read can depend on.
+// and every source-like name is independent of all reads. Touches also
+// checks directories and intervening links with source suffixes (#3238).
 func (r *projectResults) follow(complete bool, changed []string) {
   for _, result := range r.byName {
     if result.unconfirmed {

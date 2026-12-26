@@ -1,6 +1,9 @@
 package linthost
 
-import "path/filepath"
+import (
+  "os"
+  "path/filepath"
+)
 
 // workspaceOwnership keeps the workspace ownership index of one project between
 // its checks. Building the index probes every directory of the imported sources
@@ -34,7 +37,19 @@ func (o *workspaceOwnership) follow(complete bool, changed []string) {
   }
   for _, location := range changed {
     path, ok := residentCheckPath(location)
-    if !ok || !isLintSourceFileName(path) || o.consulted(path) || o.consulted(realProjectPath(path)) {
+    if !ok || !isLintSourceFileName(path) || o.consulted(path) {
+      o.clear()
+      return
+    }
+    // A source suffix can also name a directory such as chart.js. Only
+    // an ordinary file can leave the previously probed subtree intact.
+    // A missing name or link cannot establish that fact (#3238).
+    info, err := os.Lstat(path)
+    if err != nil || !info.Mode().IsRegular() {
+      o.clear()
+      return
+    }
+    if physical := realProjectPath(path); physical != path && o.consulted(physical) {
       o.clear()
       return
     }
@@ -42,8 +57,13 @@ func (o *workspaceOwnership) follow(complete bool, changed []string) {
 }
 
 func (o *workspaceOwnership) consulted(path string) bool {
-  _, ok := o.inputs.observed[filepath.Clean(path)]
-  return ok
+  // Each directory traversed by owner consulted its workspace marker,
+  // including a directory that the named file has since replaced.
+  if _, ok := o.inputs.observed[filepath.Clean(path)]; ok {
+    return true
+  }
+  _, traversed := o.inputs.observed[filepath.Join(path, "pnpm-workspace.yaml")]
+  return traversed
 }
 
 // acquire returns the ownership index of config for one check, whose snapshot

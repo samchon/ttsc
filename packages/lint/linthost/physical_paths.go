@@ -8,6 +8,9 @@ import (
   "runtime"
   "slices"
   "strings"
+  "weak"
+
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 )
 
 // physicalPaths resolves Program files to their physical paths. Files share far
@@ -21,6 +24,11 @@ import (
 type physicalPaths struct {
   generation  uint64
   directories map[string]*physicalDirectory
+  // Only linked directories need a reverse entry. The physical spelling
+  // itself is already indexed by directories (#3231).
+  aliases map[string]map[string]*physicalDirectory
+  // A change report names edits, not the imports of the next borrowed Program.
+  borrowed weak.Pointer[shimcompiler.Program]
   // files holds the files that no directory answers: links, missing files and
   // spellings that differ from the directory entry.
   files map[string]string
@@ -122,15 +130,57 @@ func (p *physicalPaths) forget(files ...string) map[string]string {
     p.open[file] = struct{}{}
     delete(p.files, file)
   }
-  for path, directory := range p.directories {
-    for _, name := range names[directory.physical] {
-      if _, listed := directory.plain[name]; listed {
+  for physical, reported := range names {
+    p.eachDirectory(physical, func(path string, directory *physicalDirectory) {
+      invalidate := func(name string) {
         directory.plain[name] = false
         p.open[filepath.Join(path, name)] = struct{}{}
       }
-    }
+      var ambiguous map[string]struct{}
+      for _, name := range reported {
+        if _, listed := directory.plain[name]; listed {
+          invalidate(name)
+        } else if isLintSourceFileName(name) {
+          // A watch can spell a file differently from its directory. Group
+          // these misses so one batch walks the listing at most once.
+          if ambiguous == nil {
+            ambiguous = map[string]struct{}{}
+          }
+          ambiguous[strings.ToLower(name)] = struct{}{}
+        }
+      }
+      if len(ambiguous) != 0 {
+        for name := range directory.plain {
+          if _, possible := ambiguous[strings.ToLower(name)]; possible {
+            invalidate(name)
+          }
+        }
+      }
+    })
   }
   return before
+}
+
+// eachDirectory visits exactly the spellings of one physical directory.
+func (p *physicalPaths) eachDirectory(physical string, visit func(string, *physicalDirectory)) {
+  if directory := p.directories[physical]; directory != nil && !directory.linked {
+    visit(physical, directory)
+  }
+  for path, alias := range p.aliases[physical] {
+    visit(path, alias)
+  }
+}
+
+// dropDirectory retires both directions together, including on link retargets.
+func (p *physicalPaths) dropDirectory(path string) {
+  if directory := p.directories[path]; directory != nil && directory.linked {
+    aliases := p.aliases[directory.physical]
+    delete(aliases, path)
+    if len(aliases) == 0 {
+      delete(p.aliases, directory.physical)
+    }
+  }
+  delete(p.directories, path)
 }
 
 // follow admits a report of what changed since the last use. Each named path
@@ -165,7 +215,7 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
         moved = true
         p.work.names++
         info, err := os.Stat(path)
-        confirm = confirm || err == nil && info.IsDir()
+        confirm = confirm || err != nil || info.IsDir()
       }
       continue
     }
@@ -350,11 +400,11 @@ func (p *physicalPaths) answer(files []string, workers int) {
         p.relist(parent, name)
       }
       if _, listed := directory.plain[name]; listed {
-        for _, alias := range p.directories {
-          if _, listed := alias.plain[name]; listed && alias.physical == directory.physical {
+        p.eachDirectory(directory.physical, func(_ string, alias *physicalDirectory) {
+          if _, listed := alias.plain[name]; listed {
             alias.plain[name] = true
           }
-        }
+        })
         continue
       }
     }
@@ -378,24 +428,37 @@ func (p *physicalPaths) relist(path, name string) {
   }
   entries := plainEntries(path)
   p.work.listings++
-  for _, alias := range p.directories {
-    if alias.plain == nil || alias.physical != directory.physical {
-      continue
+  p.eachDirectory(directory.physical, func(_ string, alias *physicalDirectory) {
+    if alias.plain == nil {
+      return
     }
     for entry := range entries {
       if _, listed := alias.plain[entry]; !listed {
         alias.plain[entry] = true
       }
     }
-  }
+  })
 }
 
 // prepare answers every file of one Program on at most workers goroutines and
 // drops the directories none of them is in.
 func (p *physicalPaths) prepare(files []string, workers int) {
+  // A borrowed membership can change within a generation. Keep only the
+  // exceptional answers and pending questions that still have a consumer.
+  var departed map[string]struct{}
+  if len(p.files)+len(p.open) != 0 {
+    departed = make(map[string]struct{}, len(p.files)+len(p.open))
+    for file := range p.files {
+      departed[file] = struct{}{}
+    }
+    for file := range p.open {
+      departed[file] = struct{}{}
+    }
+  }
   seen := make(map[string]struct{}, len(p.directories))
   var parents []string
   for _, file := range files {
+    delete(departed, file)
     parent := filepath.Dir(file)
     if _, ok := seen[parent]; !ok {
       seen[parent] = struct{}{}
@@ -405,8 +468,12 @@ func (p *physicalPaths) prepare(files []string, workers int) {
   p.confirm(parents, workers)
   for parent := range p.directories {
     if _, ok := seen[parent]; !ok {
-      delete(p.directories, parent)
+      p.dropDirectory(parent)
     }
+  }
+  for file := range departed {
+    delete(p.files, file)
+    delete(p.open, file)
   }
   var rest []string
   for _, file := range files {
@@ -489,8 +556,17 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
   p.work.directories += len(unresolved)
   for i, parent := range unresolved {
     resolved[i].generation = p.generation
+    p.dropDirectory(parent)
     p.directories[parent] = resolved[i]
     if resolved[i].linked {
+      if p.aliases == nil {
+        p.aliases = map[string]map[string]*physicalDirectory{}
+      }
+      physical := resolved[i].physical
+      if p.aliases[physical] == nil {
+        p.aliases[physical] = map[string]*physicalDirectory{}
+      }
+      p.aliases[physical][parent] = resolved[i]
       p.settled = false
     }
   }
