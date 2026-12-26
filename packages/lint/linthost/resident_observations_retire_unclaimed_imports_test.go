@@ -14,7 +14,7 @@ import (
 //  2. Keep one of two readers, then remove the final reader.
 //  3. Restore an import and disable the boundary rule without editing it.
 //
-// @evidence contracts/testing.md#behavioral-verification Each borrowed check reports its own input predicates and leaves a reusable target index.
+// @evidence contracts/testing.md#behavioral-verification Check the installed source text after each import edit. Each borrowed check reports its own input predicates and leaves a reusable target index.
 // @evidence contracts/testing.md#independent-expectations Both imports name the same folder. A direct file wins before its index. Without a reader neither directory supplies a rule answer.
 // @evidence contracts/testing.md#distinguishing-cases Kept findings still require proof. A shadowed index, a retired import and an inactive rule must stop both listing and reporting the folder.
 // @evidence contracts/testing.md#execution-ownership The unit owns a temporary project and borrows its in-process Program without launching a host.
@@ -64,8 +64,10 @@ func TestResidentObservationsRetireUnclaimedImports(t *testing.T) {
   edit := func(name, text string) {
     t.Helper()
     writeFile(t, name, text)
-    if !prog.applyChange(name) {
-      t.Fatalf("could not apply edit to %s", name)
+    // A changed import can install a rebuilt Program and return false.
+    prog.applyChange(name)
+    if got := sourceText(prog.findSourceFile(name)); got != text {
+      t.Fatalf("edited %s contains %q, want %q", name, got, text)
     }
   }
   check("index", 2, 1)

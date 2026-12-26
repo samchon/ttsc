@@ -53,6 +53,10 @@ type physicalPaths struct {
 // counts the reported names asked what they are now, which a known source is not.
 type physicalPathWork struct{ directories, listings, files, components, bases, names int }
 
+// physicalEntry identifies one name in a directory reached by several paths.
+// Distinct spellings of the name can coexist on a case-sensitive volume.
+type physicalEntry struct{ directory, name string }
+
 type physicalDirectory struct {
   // generation last confirmed physical.
   generation uint64
@@ -109,6 +113,7 @@ func (p *physicalPaths) forget(files ...string) map[string]string {
   p.settled = false
   before, known := make(map[string]string, len(files)), true
   targets, names := make(map[string]struct{}, len(files)), map[string][]string{}
+  seen := map[physicalEntry]struct{}{}
   for _, file := range files {
     if answer, ok := p.known(file); ok {
       before[file] = answer
@@ -120,7 +125,17 @@ func (p *physicalPaths) forget(files ...string) map[string]string {
     if directory := p.directories[physical]; directory != nil {
       physical = directory.physical
     }
-    names[physical] = append(names[physical], filepath.Base(file))
+    // Visit all aliases once per distinct entry (#3231). A directory
+    // without aliases needs no additional index.
+    name := filepath.Base(file)
+    if len(p.aliases[physical]) != 0 {
+      key := physicalEntry{physical, name}
+      if _, duplicate := seen[key]; duplicate {
+        continue
+      }
+      seen[key] = struct{}{}
+    }
+    names[physical] = append(names[physical], name)
   }
   for file, answer := range p.files {
     if _, through := targets[strings.ToLower(answer)]; known && !through && answer != file {
@@ -207,7 +222,13 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
     }
     covered[path] = true
     names = append(names, path)
-    directory := p.directories[filepath.Dir(path)]
+    parent := filepath.Dir(path)
+    directory := p.directories[parent]
+    if directory != nil && directory.linked {
+      // A replaced subtree may only have members under its physical
+      // spelling. Keep the entry name even if it disappeared (#3231).
+      covered[filepath.Join(directory.physical, filepath.Base(path))] = true
+    }
     if isLintSourceFileName(path) {
       if directory == nil {
         moved, list = true, true
@@ -225,9 +246,13 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
       continue
     }
     confirm = true
-    if directory == nil && err == nil && !info.IsDir() {
-      // The directory can be another path of a known one, which lists the name.
-      names = append(names, filepath.Join(realProjectPath(filepath.Dir(path)), filepath.Base(path)))
+    if directory == nil {
+      // A parent outside the source set can alias a known directory.
+      if physical := realProjectPath(parent); physical != parent {
+        entry := filepath.Join(physical, filepath.Base(path))
+        covered[entry] = true
+        names = append(names, entry)
+      }
     }
   }
   if len(covered) == 0 && !list {
@@ -386,6 +411,44 @@ func (p *physicalPaths) current() *pathLinks {
 // directory either.
 func (p *physicalPaths) answer(files []string, workers int) {
   p.settled = false
+  if len(files) < 2 || len(p.aliases) == 0 {
+    p.answerEntries(files, workers)
+    return
+  }
+  // All callers give us a private work list. Ask one spelling of a
+  // previously ordinary entry first. Only a still-ordinary answer can
+  // settle the other spellings. Links and missing files may differ.
+  seen := map[physicalEntry]struct{}{}
+  var pending []string
+  first := files[:0]
+  for _, file := range files {
+    directory := p.directories[filepath.Dir(file)]
+    if directory != nil && directory.generation == p.generation && len(p.aliases[directory.physical]) != 0 {
+      name := filepath.Base(file)
+      if _, listed := directory.plain[name]; listed {
+        key := physicalEntry{directory.physical, name}
+        if _, duplicate := seen[key]; duplicate {
+          pending = append(pending, file)
+          continue
+        }
+        seen[key] = struct{}{}
+      }
+    }
+    first = append(first, file)
+  }
+  p.answerEntries(first, workers)
+  pending = slices.DeleteFunc(pending, func(file string) bool {
+    _, known := p.known(file)
+    return known
+  })
+  if len(pending) != 0 {
+    p.answerEntries(pending, workers)
+  }
+}
+
+// answerEntries reads each unsettled spelling once and shares a confirmed
+// ordinary entry across the listings of its physical directory.
+func (p *physicalPaths) answerEntries(files []string, workers int) {
   resolved, plain := make([]string, len(files)), make([]bool, len(files))
   runWorkers(workers, len(files), func(i int) {
     resolved[i] = realProjectPath(files[i])
@@ -396,6 +459,10 @@ func (p *physicalPaths) answer(files []string, workers int) {
   for i, file := range files {
     parent, name := filepath.Dir(file), filepath.Base(file)
     if directory := p.directories[parent]; plain[i] && directory != nil && resolved[i] == filepath.Join(directory.physical, name) {
+      if directory.plain[name] {
+        // A preceding answer in this batch already restored the entry.
+        continue
+      }
       if _, listed := directory.plain[name]; !listed {
         p.relist(parent, name)
       }
