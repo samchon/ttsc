@@ -382,7 +382,8 @@ export namespace PluginDescriptorEvaluationCache {
       observed !== undefined &&
       !HostInputObservationPhase.isPhase(observed)
     ) {
-      for (const [key, value] of phase.hashes) observed.hashes.set(key, value);
+      for (const [key, value] of phase.hashes)
+        if (value !== undefined) observed.hashes.set(key, value);
       for (const [key, value] of phase.realpaths)
         observed.realpaths.set(key, value);
     }
@@ -408,7 +409,8 @@ export namespace PluginDescriptorEvaluationCache {
    * (`declaresHostInputReads`). Declaration completeness still depends on the
    * producer; this writer cannot detect omitted reads. The owning runtime must
    * explicitly finish its observations; a partial side channel cannot establish
-   * the population. A write failure only costs the next launch an evaluation.
+   * the population. Each directory marker costs one following stat at
+   * publication. A write failure only costs the next launch an evaluation.
    *
    * `defaultWorkspaceRoot` is supplied only when the caller selected default
    * storage. Its ownership marker precedes the first answer, so a later root
@@ -439,7 +441,7 @@ export namespace PluginDescriptorEvaluationCache {
     const inputs = [
       ...new Set(evaluation.inputs.map((input) => path.resolve(input))),
     ];
-    if (proofOf({ ...evaluation, inputs }) === null) return;
+    if (proofOf({ ...evaluation, inputs }, true) === null) return;
     const recorded = new Set(inputs);
     for (const observations of [
       evaluation.hostInputHashes,
@@ -503,9 +505,8 @@ export namespace PluginDescriptorEvaluationCache {
    * Entry format tag. Moves when the entry shape or its proof rule changes, so
    * an entry written under another rule is evaluated again.
    */
-  // Earlier generations could prove a selected file's disappearance as a
-  // missing candidate, so their apparently complete proofs are not reusable.
-  const FORMAT = "ttsc-descriptor-evaluation-v9";
+  // Earlier records could have reported a regular file as a directory (#3343).
+  const FORMAT = "ttsc-descriptor-evaluation-v10";
 
   /**
    * The stored form of one evaluation. An evaluation has hundreds of inputs,
@@ -575,7 +576,7 @@ export namespace PluginDescriptorEvaluationCache {
    * a proof can use or contradicts an observation, or when nothing is left to
    * prove.
    */
-  function proofOf(evaluation: IEvaluation): {
+  function proofOf(evaluation: IEvaluation, publishing = false): {
     hashes: Record<string, string | null>;
     realpaths: Record<string, string | null>;
   } | null {
@@ -585,6 +586,8 @@ export namespace PluginDescriptorEvaluationCache {
       const hash = evaluation.hostInputHashes[input];
       const realpath = evaluation.hostInputRealpaths[input];
       if (hash === undefined || realpath === undefined) return null;
+      if (publishing && !HostInputObservationPhase.acceptsKind(input, hash))
+        return null;
       hashes[input] = hash;
       realpaths[input] = realpath;
     }
@@ -592,6 +595,12 @@ export namespace PluginDescriptorEvaluationCache {
     if (declared === null) return null;
     for (const [input, hash] of Object.entries(declared)) {
       if (hashes[input] !== undefined && hashes[input] !== hash) return null;
+      if (
+        publishing &&
+        hashes[input] === undefined &&
+        !HostInputObservationPhase.acceptsKind(input, hash)
+      )
+        return null;
       // The descriptor's fingerprint of a file it read itself proves its
       // content; the physical path is proven only for what the evaluation saw.
       hashes[input] = hash;

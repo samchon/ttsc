@@ -47,7 +47,8 @@ export namespace CapabilityResolutionFormat {
    * positive content and physical proof now withdraws reuse, so entries from
    * before that producer rule must be discovered again.
    */
-  const FORMAT = "ttsc-capability-resolution-v9";
+  // Version 9 could have recorded a file as a directory (#3343).
+  const FORMAT = "ttsc-capability-resolution-v10";
 
   /**
    * The character that joins fields a path could otherwise forge.

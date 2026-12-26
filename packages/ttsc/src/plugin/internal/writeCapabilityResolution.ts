@@ -6,6 +6,7 @@ import { CapabilityResolutionFormat } from "./CapabilityResolutionFormat";
 import type { ITtscCapabilityPluginSource } from "./ITtscCapabilityPluginSource";
 import type { ITtscCapabilityResolutionEntry } from "./ITtscCapabilityResolutionEntry";
 import type { ITtscCapabilityResolutionPlugin } from "./ITtscCapabilityResolutionPlugin";
+import { HostInputObservationPhase } from "./load/HostInputObservationPhase";
 import { PluginContentIdentities } from "./source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./source/SourceBuildCacheLayout";
 import { pluginSourceFilesSignature } from "./source/pluginSourceFilesSignature";
@@ -23,7 +24,8 @@ import { processPluginBuildEnvironment } from "./source/processPluginBuildEnviro
  * moved while the descriptors evaluated would bless the stale answer for as
  * long as it held still afterwards. An answer with an input the load could not
  * prove is not recorded at all: nothing could prove it later either, and the
- * next resolution walks again.
+ * next resolution walks again. Each directory marker must still name a
+ * directory at publication, checked by a single following stat.
  *
  * A write failure is not reported. The cache is an optimization over a walk
  * that still works, and a read-only or full disk is a reason to be slower, not
@@ -181,7 +183,9 @@ export function writeCapabilityResolution(
       });
       return null;
     }
-    hostInputHashes[input] = answer.hostInputHashes[input]!;
+    const hash = answer.hostInputHashes[input]!;
+    if (!HostInputObservationPhase.acceptsKind(input, hash)) return null;
+    hostInputHashes[input] = hash;
     hostInputRealpaths[input] = answer.hostInputRealpaths[input]!;
   }
   if (!CapabilityResolutionFormat.canRecord(file, sources)) return null;

@@ -121,7 +121,8 @@ export namespace HostInputObservationPhase {
   export interface Phase {
     readonly [PHASE_BRAND]: true;
     readonly filesystem: FilesystemOperations;
-    readonly hashes: Map<string, string | null>;
+    /** An undefined entry records a file whose digest is reserved (#3343). */
+    readonly hashes: Map<string, string | null | undefined>;
     readonly realpaths: Map<string, string | null>;
     readonly lstats: Map<string, LstatKind>;
     readonly directoryRealpaths: Map<string, string | null>;
@@ -187,6 +188,7 @@ export namespace HostInputObservationPhase {
 
   /**
    * Observe and memoize the content hash of a resolved path within `phase`.
+   * A file with the directory marker returns undefined to withhold proof.
    *
    * @evidence contracts/common.md#principled-implementation Reuses one lstat per path: missing paths record null for both hash and realpath, non-symlink directories return the fixed directory digest, non-symlink files hash their bytes without an extra statSync, and symlinks follow statSync as before.
    * @evidence contracts/common.md#clear-and-simple-design Shares lstat classification and absent-parent short-circuiting with realpath observation.
@@ -195,26 +197,26 @@ export namespace HostInputObservationPhase {
    * @evidence contracts/portability.md#os-neutral-implementation Native fs.lstatSync, fs.statSync and fs.readFileSync handle host path and link semantics.
    * @evidence contracts/performance.md#efficient-algorithms Zero syscalls on repeat lookup or absent/non-directory ancestor hit; one lstatSync on independent absent paths and non-symlink directories. A regular file has a guarded descriptor read, and a link first supplies the reached kind by stat.
    * @evidence contracts/performance.md#reuse-equivalent-work Shares lstat and hash results within the caller-owned phase only.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Stores one hash string or null in phase.hashes; synchronous file reads close their descriptors before returning.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Stores one digest, null or undefined per path. Synchronous reads close their descriptors before returning.
    */
-  export function hash(resolved: string, phase: Phase): string | null {
+  export function hash(
+    resolved: string,
+    phase: Phase,
+  ): string | null | undefined {
     if (phase.hashes.has(resolved)) {
-      return phase.hashes.get(resolved)!;
+      return phase.hashes.get(resolved);
     }
     const kind = observeLstat(resolved, phase);
     if (kind === "missing") {
       return null;
     }
-    let digest: string | null;
+    let digest: string | null | undefined;
     if (kind === "directory") {
       digest = DIRECTORY_HASH;
     } else if (kind === "non-directory") {
       try {
         const content = phase.filesystem.readFile(resolved);
-        digest =
-          content === undefined
-            ? null
-            : crypto.createHash("sha256").update(content).digest("hex");
+        digest = content === undefined ? null : fileHash(content);
       } catch {
         digest = null;
       }
@@ -229,10 +231,7 @@ export namespace HostInputObservationPhase {
           const content = target.isFile()
             ? phase.filesystem.readFile(resolved)
             : undefined;
-          digest =
-            content === undefined
-              ? null
-              : crypto.createHash("sha256").update(content).digest("hex");
+          digest = content === undefined ? null : fileHash(content);
         }
       } catch {
         digest = null;
@@ -240,6 +239,34 @@ export namespace HostInputObservationPhase {
     }
     phase.hashes.set(resolved, digest);
     return digest;
+  }
+
+  /** Only directories can supply the reserved fingerprint (#3343). */
+  function fileHash(bytes: Buffer): string | undefined {
+    const hash = crypto.createHash("sha256").update(bytes).digest("hex");
+    return hash === DIRECTORY_HASH ? undefined : hash;
+  }
+
+  /**
+   * Reject a legacy producer's directory marker for a file before publication.
+   * A positive result never supplies a missing evaluation-time observation.
+   *
+   * @evidence contracts/common.md#principled-implementation Only a directory can report the reserved hash. A missing or unreadable target cannot establish that kind.
+   * @evidence contracts/common.md#clear-and-simple-design Descriptor and capability writers share this refusal check.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A later stat can reject a report but cannot supply one.
+   * @evidence contracts/common.md#meaningful-documentation The prose limits the check to rejecting a supplied claim.
+   * @evidence contracts/portability.md#os-neutral-implementation Native stat follows links to classify the reached target.
+   * @evidence contracts/performance.md#efficient-algorithms One stat per directory marker and no queries for other states.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller checks each distinct input at publication.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No retained state or handle.
+   */
+  export function acceptsKind(file: string, hash: string | null): boolean {
+    if (hash !== DIRECTORY_HASH) return true;
+    try {
+      return fs.statSync(file).isDirectory();
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -378,16 +405,12 @@ export namespace HostInputObservationPhase {
     if (physical === null || physical.includes("\0")) return;
     const listing = listDirectory(physical, [...names], phase);
     if (listing === null) return;
-    const digests = new Map<string, string>();
+    const digests = new Map<string, string | undefined>();
     for (const name of names) {
       if (listing.exact.get(name)?.isFile() !== true) continue;
       try {
         const bytes = phase.filesystem.readFile(path.join(parent, name), true);
-        if (bytes !== undefined)
-          digests.set(
-            name,
-            crypto.createHash("sha256").update(bytes).digest("hex"),
-          );
+        if (bytes !== undefined) digests.set(name, fileHash(bytes));
       } catch {
         // A failed read leaves the path to the ordinary observer.
       }

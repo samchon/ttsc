@@ -138,13 +138,14 @@ export namespace RuntimeInputProof {
    * bracketed by its identity alone, since the entries it holds are not
    * observed (`HostInputMetadataSignatures.identity`). An absent lexical entry
    * needs one lstat. A link still needs its target checked separately.
+   * A file with the reserved directory digest cannot supply a host proof.
    *
    * @evidence contracts/common.md#principled-implementation Raw file bytes and the existing ttsc:host-input:directory domain marker reproduce the descriptor/native host-input contract, with physical identity and the metadata that witnesses the observed fact checked before and after.
    * @evidence contracts/common.md#clear-and-simple-design One observer supplies the same declared-host codec to input capture and retained-result admission, independently of compiler text and enumeration predicates.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only ENOENT/ENOTDIR establish absence; unsupported entry kinds, read failures and changing witnesses refuse reuse instead of becoming empty content.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes directory presence from directory membership, states the producer codec and explains failure semantics.
    * @evidence contracts/portability.md#os-neutral-implementation Native following stat, realpath and byte reads retain actual host links and physical spellings without OS-name or separator guesses.
-   * @evidence contracts/performance.md#efficient-algorithms An absent lexical entry uses one lstat and no realpath. Present input metadata serves the opening bracket, with following stat for links. File observations hash their actual bytes; directory presence hashes a fixed marker.
+   * @evidence contracts/performance.md#efficient-algorithms An absent lexical entry uses one lstat and no realpath. Present input metadata serves the opening bracket, with following stat for links. File observations hash their actual bytes and directory presence uses a shared marker.
    * @evidence contracts/performance.md#reuse-equivalent-work Capture and admission share the producer's codec, but every invocation observes current witnesses and retains no path-only truth.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Read buffers and stat records are call-local; synchronous filesystem calls leave no retained handle or watcher.
    */
@@ -173,12 +174,14 @@ export namespace RuntimeInputProof {
       throw new Error("Unsupported runtime host input kind.");
     let hash: string;
     if (before.isDirectory()) {
-      hash = digest("ttsc:host-input:directory\0");
+      hash = DIRECTORY_HASH;
     } else {
       const content = RuntimeFilesystem.readObservedRegularFile(file);
       if (content === undefined)
         throw new Error("Host input changed kind during observation.");
       hash = digest(content);
+      if (hash === DIRECTORY_HASH)
+        throw new Error("Host file has the reserved directory digest.");
     }
     const after = fs.statSync(file, { bigint: true });
     if (
@@ -568,6 +571,8 @@ export namespace RuntimeInputProof {
       (error.code === "ENOENT" || error.code === "ENOTDIR")
     );
   }
+
+  const DIRECTORY_HASH = digest("ttsc:host-input:directory\0");
 
   /** SHA-256 of supplied text or raw bytes. */
   function digest(bytes: string | Buffer): string {

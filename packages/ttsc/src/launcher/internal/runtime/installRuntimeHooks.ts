@@ -459,9 +459,11 @@ function pluginDescriptorInputHash(file: string): string | null {
     const content = info.isFile()
       ? RuntimeFilesystem.readObservedRegularFile(file)
       : undefined;
-    return content === undefined
-      ? null
-      : crypto.createHash("sha256").update(content).digest("hex");
+    if (content === undefined) return null;
+    const hash = crypto.createHash("sha256").update(content).digest("hex");
+    if (hash === PLUGIN_DESCRIPTOR_DIRECTORY_HASH)
+      PluginDescriptorInputObservation.invalidate();
+    return hash;
   } catch {
     return null;
   }
