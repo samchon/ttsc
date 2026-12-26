@@ -91,13 +91,15 @@ export namespace WitnessedLoadAnswers {
    * @param value JSON-serializable answer.
    * @param witness Metadata observed before the reading.
    * @param transient Generated inputs covered by the key after validation.
+   * @param currentReadings Native observations of this synchronous validation.
+   *   The caller ends the batch before yielding or changing the inputs.
    * @evidence contracts/common.md#principled-implementation Only a reading whose witness held right after it is recorded.
    * @evidence contracts/common.md#clear-and-simple-design Admission and serialization share the store's single-file publication.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused or moved witness records nothing.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the admission condition.
    * @evidence contracts/portability.md#os-neutral-implementation Validation uses native observations; publication belongs to the store.
    * @evidence contracts/performance.md#efficient-algorithms One validation pass and one serialization of the witness rows.
-   * @evidence contracts/performance.md#reuse-equivalent-work The record lets later processes skip the reading.
+   * @evidence contracts/performance.md#reuse-equivalent-work The record lets later processes skip the reading. A caller validating several witnesses together can supply the current observations of their shared inputs.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One file in the answer store, aged by its collector.
    */
   export function write(
@@ -107,8 +109,12 @@ export namespace WitnessedLoadAnswers {
     value: unknown,
     witness: PluginBuildEnvironmentWitness.Record,
     transient?: ReadonlySet<string>,
+    currentReadings?: Map<string, string>,
   ): void {
-    if (store === undefined || !PluginBuildEnvironmentWitness.reusable(witness))
+    if (
+      store === undefined ||
+      !PluginBuildEnvironmentWitness.reusable(witness, currentReadings)
+    )
       return;
     const rows: [string, string][] = [];
     for (const row of witness) if (!transient?.has(row[0])) rows.push(row);

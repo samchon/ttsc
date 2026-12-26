@@ -505,7 +505,10 @@ function buildSourcePluginAttempt(
           },
           preparedDirectory,
         );
+        // The observation replaces earlier readings with its final checks.
+        // Share those with key validation and publication below (#3264).
         const observed = GoWorkspaceEnvironment.observe({
+          currentReadings: settled,
           directory: preparedDirectory,
           env,
           filesystem: opts.filesystem,
@@ -521,7 +524,6 @@ function buildSourcePluginAttempt(
           observed.witness,
         );
         local = observed.replayable;
-        settled = new Map();
       }
       PluginBuildEnvironmentWitness.join(environmentWitness, workspace.witness);
       const sourceEnvironment = environment;
@@ -553,6 +555,7 @@ function buildSourcePluginAttempt(
           identity,
           preparedDirectory,
           freshWorkspace,
+          settled,
         );
       key = GoWorkspaceEnvironment.binaryKey(
         originKey,

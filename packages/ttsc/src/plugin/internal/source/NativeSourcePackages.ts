@@ -190,7 +190,7 @@ export namespace NativeSourcePackages {
    * @evidence contracts/portability.md#os-neutral-implementation Native copy/path and selected tool/environment owners preserve platform identity; contribution target containment is checked.
    * @evidence contracts/performance.md#efficient-algorithms Copies admitted host/contributor bytes and enumerates entries; workspace setup reads manifests and one list command skips dependencies.
    * @evidence contracts/performance.md#reuse-equivalent-work All entries share one prepared context; optional readers are scoped to one load and the same selected tool/effective environment. A supplied record store answers an equal selection without copying or running Go, under the content identity of the module, contributors, overlays, proposal manifests, toolchain/environment digest, Go variables, entries and command; an answer is recorded only when the copies matched their keyed digests, no package reported an error and the overlays and proposal manifests still held their digests after Go ran.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Finally releases the owned scratch, unless a command was lost; capture cleanup remains delegated.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Finally releases the owned scratch, unless a command was lost. Capture cleanup remains delegated. The source and workspace checks share one observation per distinct input from the end of Go list through publication.
    */
   export function inspect(opts: {
     source: string;
@@ -419,6 +419,10 @@ export namespace NativeSourcePackages {
         projectRoot: opts.projectRoot,
         additionalProjectRoots: sourceRoots,
       });
+      // Go can change the SDK. Start fresh and compare both witnesses with
+      // the same native observations through workspace publication (#3264).
+      const current =
+        workspace === undefined ? undefined : new Map<string, string>();
       // Go read the overlays in place, unlike the copied module, so they are
       // observed once more. Copying them would cost more than this comparison.
       if (
@@ -429,10 +433,10 @@ export namespace NativeSourcePackages {
           JSON.stringify(selection.identity.overlays) &&
         JSON.stringify(manifestDigests(hostModule)) ===
           JSON.stringify(selection.identity.manifests) &&
-        PluginBuildEnvironmentWitness.reusable(selection.witness) &&
+        PluginBuildEnvironmentWitness.reusable(selection.witness, current) &&
         (useOrigin ||
           (workspace !== undefined &&
-            PluginBuildEnvironmentWitness.reusable(workspace.witness)))
+            PluginBuildEnvironmentWitness.reusable(workspace.witness, current)))
       ) {
         if (freshWorkspace !== undefined)
           GoWorkspaceEnvironment.remember(
@@ -440,6 +444,7 @@ export namespace NativeSourcePackages {
             workspaceIdentity,
             scratch,
             freshWorkspace,
+            current,
           );
         PluginLoadAnswers.write(
           opts.identities,

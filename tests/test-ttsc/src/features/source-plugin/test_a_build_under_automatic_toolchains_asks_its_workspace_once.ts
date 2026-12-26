@@ -20,14 +20,14 @@ import { answerCommands } from "../../internal/answerCommands";
  * generated again by the next launch.
  *
  * 1. Build, and build again. Move the settings file without and with an effect on
- *    the build.
+ *    the build. Count the SDK checks between workspace setup and compilation.
  * 2. Let the workspace select another toolchain, twice.
  * 3. Fail while the workspace is generated and while it is built.
  * 4. Build with two contributors given in the reverse order of their names. Put a
  *    link where a managed cache keeps the binary.
  *
  * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole on real files, including its record store, its scratch folder and its publication.
- * @evidence contracts/testing.md#independent-expectations The commands each step needs are literals. Only a changed value of the settings or another toolchain changes what is built, so which binaries are equal follows from the authored edits.
+ * @evidence contracts/testing.md#independent-expectations Only changed settings or another toolchain change what is built. Each new SDK file requires one check to qualify the workspace and one at the independent pre-build gate.
  * @evidence contracts/testing.md#distinguishing-cases An unchanged against a commented and an effective settings file, a local against a delegated workspace, a failure before against one after the workspace answered, and an ordinary against a linked cache entry.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers through the launch owner of the product. The case that selects the local toolchain is `test_buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources`.
  */
@@ -219,5 +219,35 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
   assert.throws(
     () => build({ cacheDir: undefined }),
     /unsafe plugin cache entry/,
+  );
+
+  // A fresh key validates the workspace and checks it again when the build
+  // takes its lock. Publication adds no third check of each SDK file (#3264).
+  const answer = go.reply;
+  const measure = () => {
+    let start: number | undefined;
+    let checks: number | undefined;
+    go.reply = (command) => {
+      if (command.args[0] === "work")
+        start = PluginBuildEnvironmentWitness.observations();
+      if (command.args[0] === "build") {
+        assert.ok(start !== undefined);
+        checks = PluginBuildEnvironmentWitness.observations() - start;
+      }
+      return answer(command);
+    };
+    edit(path.join(source, "main.go"), "// new key\n");
+    assert.deepEqual(build().asked, ["work", "build"]);
+    assert.ok(checks !== undefined);
+    return checks;
+  };
+  const small = measure();
+  const files = 64;
+  for (let i = 0; i < files; ++i)
+    fs.writeFileSync(path.join(go.sdk, "src/runtime", `x${i}.go`), "package x");
+  assert.equal(
+    measure() - small,
+    2 * files,
+    "repeated SDK observations before go build",
   );
 }

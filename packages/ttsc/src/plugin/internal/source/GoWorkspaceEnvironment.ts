@@ -128,10 +128,13 @@ export namespace GoWorkspaceEnvironment {
    * @evidence contracts/common.md#meaningful-documentation Specifies the caller's responsibility to compare the materialized inputs against the key.
    * @evidence contracts/portability.md#os-neutral-implementation The native reader supplies both ordinary and raw POSIX byte paths by default. An injected ordinary reader keeps its own byte-path policy.
    * @evidence contracts/performance.md#efficient-algorithms One native environment-hash operation and one bounded iteration over its witness qualify the answer. The SDK digest owner can reuse observed file bytes.
-   * @evidence contracts/performance.md#reuse-equivalent-work The SDK reader can retain qualified byte identities; the workspace itself is observed live.
+   * @evidence contracts/performance.md#reuse-equivalent-work The SDK reader can retain qualified byte identities. A build can keep the final native observations for immediate key validation.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns scratch lifecycle and the returned observation.
    */
   export function observe(opts: {
+    /** Receives only the observations made after the workspace reading. */
+    currentReadings?: Map<string, string>;
+
     directory: string;
     env: NodeJS.ProcessEnv;
     filesystem?: Partial<SourceBuildFilesystemOperations>;
@@ -174,7 +177,11 @@ export namespace GoWorkspaceEnvironment {
         )
       : acquire();
     const value = hash.digest("hex");
-    const qualified = PluginBuildEnvironmentWitness.reusable(witness);
+    opts.currentReadings?.clear();
+    const qualified = PluginBuildEnvironmentWitness.reusable(
+      witness,
+      opts.currentReadings,
+    );
     return {
       value,
       witness,
@@ -187,6 +194,7 @@ export namespace GoWorkspaceEnvironment {
   /**
    * Save local workspace evidence after the caller proves the generated inputs
    * match its key. Keep external evidence beyond the scratch directory's life.
+   * Only the same synchronous validation can supply `currentReadings`.
    *
    * @evidence contracts/common.md#principled-implementation Only local workspace observations that still hold qualify. The caller proves the content identity before invoking publication.
    * @evidence contracts/common.md#clear-and-simple-design The observation owner delegates durable publication to the caller's content-validation boundary.
@@ -194,7 +202,7 @@ export namespace GoWorkspaceEnvironment {
    * @evidence contracts/common.md#meaningful-documentation States the caller's precondition and why scratch observations are removed.
    * @evidence contracts/portability.md#os-neutral-implementation Native joined paths identify the two generated selectors, and the witness checks native metadata.
    * @evidence contracts/performance.md#efficient-algorithms The store validates all live entries once and serializes only external rows. Without a store no validation or projection runs.
-   * @evidence contracts/performance.md#reuse-equivalent-work Equal generation inputs can replay the persisted local proof under unchanged external observations.
+   * @evidence contracts/performance.md#reuse-equivalent-work Equal generation inputs can replay the persisted local proof under unchanged external observations. Immediate publication shares native checks with the caller's validation.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The shared answer store retains the persisted record and the caller owns the scratch directory.
    */
   export function remember(
@@ -202,6 +210,7 @@ export namespace GoWorkspaceEnvironment {
     identity: unknown,
     directory: string,
     observation: ReturnType<typeof observe>,
+    currentReadings?: Map<string, string>,
   ): void {
     if (!identities || !observation.replayable || !observation.qualified)
       return;
@@ -212,6 +221,7 @@ export namespace GoWorkspaceEnvironment {
       observation.value,
       observation.witness,
       generatedInputs(directory),
+      currentReadings,
     );
   }
 
