@@ -11,18 +11,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies a macOS change event can replace a file's physical owner (#3226).
  *
- * 1. Replace a member with equal bytes while the fallback backend owns a
- *    file watch. Report only a change through its directory.
- * 2. With streams, replace a file by a link and send the early hint first.
- *    Move the link to another owner, then replace it with an ordinary file.
- * 3. Edit each new owner through its watch. An unchanged owner keeps its
- *    watch and each edit reaches the compiler once.
- * 4. Move the file behind a link without changing its inode. Deliver only
- *    an unnamed event, then edit the target through the new subscription.
+ * 1. Replace a member with equal bytes while the fallback backend owns a file
+ *    watch. Report only a change through its directory.
+ * 2. With streams, replace a file by a link and send the early hint first. Move
+ *    the link to another owner, then replace it with an ordinary file.
+ * 3. Edit each new owner through its watch. An unchanged owner keeps its watch and
+ *    each edit reaches the compiler once.
+ * 4. Move the file behind a link without changing its inode. Deliver only an
+ *    unnamed event, then edit the target through the new subscription.
  *
  * @evidence contracts/testing.md#behavioral-verification Recorded subscriptions show the active physical target. The real topology reads each owner and delivers edits through the declared member.
- * @evidence contracts/testing.md#independent-expectations Identical bytes do not change the program. Each later append changes only the current target.
- * @evidence contracts/testing.md#distinguishing-cases The fallback watches ordinary members. Streams need only links. An early hint can consume the new stamp before the stream rechecks the kind. A gap can conceal the transition even with the same owner.
+ * @evidence contracts/testing.md#independent-expectations Identical bytes do not change the program. Each later append changes only the current target. The sole declared member keeps its name, so the resident host can confirm unchanged membership.
+ * @evidence contracts/testing.md#distinguishing-cases The fallback watches ordinary members. Streams need only links. An early hint can consume the new stamp before the stream rechecks the kind. A gap must restore link coverage without a fresh listing that would reopen missing watches.
  * @evidence contracts/testing.md#execution-ownership Authored macOS delivery runs in process. The file-link part runs outside Windows because Windows file links can require special privileges.
  */
 export async function test_watch_topology_rebinds_changed_file_links(): Promise<void> {
@@ -43,6 +43,11 @@ export async function test_watch_topology_rebinds_changed_file_links(): Promise<
     const recorded = recordWatchers(watchDirectoryThroughFsWatch);
     const early = recordWatchers(watchDirectoryThroughFsWatch);
     const changes: WatchInputChange[] = [];
+    let listings = 0;
+    const list = (): string[] => {
+      ++listings;
+      return [member];
+    };
     const topology = new WatchTopology(
       { cwd: root, files: [], tsconfig },
       {
@@ -50,15 +55,17 @@ export async function test_watch_topology_rebinds_changed_file_links(): Promise<
           throw error;
         },
         onInputChange: (change) => changes.push(change),
+        // The gap can raise a question about a missing package.json.
+        onMembershipCandidates: async () => "same",
         onTopologyChange: () => undefined,
       },
       recorded.openDirectoryWatch,
       recorded.openFileWatch,
       fs.readdirSync,
-      () => [member],
+      list,
       undefined,
       undefined,
-      undefined,
+      async () => list(),
       undefined,
       { platform: "darwin", streams: () => streams },
     );
@@ -106,10 +113,12 @@ export async function test_watch_topology_rebinds_changed_file_links(): Promise<
         const outside = path.join(base, "moved.ts");
         fs.renameSync(member, outside);
         fs.symlinkSync(outside, member);
+        listings = 0;
         const gap = async () => {
           active(root)[0]!.listener("rename", null);
           await topology.whenIdle();
           assert.deepEqual(changes, []);
+          assert.equal(listings, 0, "a listing could hide a lost watch");
         };
         await gap();
         const [moved] = active(outside);
