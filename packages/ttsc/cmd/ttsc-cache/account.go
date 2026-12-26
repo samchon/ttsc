@@ -29,7 +29,7 @@ type artifactAccounting struct {
 // walk. Ignore entries that have disappeared or are pending deletion on
 // Windows. Enforce the depth, count, size and alias policies on retained work.
 func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
-  return accountRetained(store, nil)
+  return accountRetained(store, 0, nil)
 }
 
 // accountBeforePack counts the population that remains beside the incoming
@@ -40,7 +40,9 @@ func accountBeforePack(store *artifactStore, pack packageartifacts.Pack, actions
   final := "base/packs/" + pack.Name + "-" + pack.SHA256
   prefix := final + "/"
   var outputs map[string]bool
-  return accountRetained(store, func(name string) bool {
+  // The guard remains in staging. Reserve the pack directory, bodies
+  // directory, marker and one file per distinct output (#3321).
+  return accountRetained(store, pack.FileCount+3, func(name string) bool {
     if name == final {
       return true
     }
@@ -69,11 +71,11 @@ func accountBeforePack(store *artifactStore, pack packageartifacts.Pack, actions
   })
 }
 
-// accountRetained validates every entry, including those covered by an
-// incoming pack. Only the final charge omits the latter.
-func accountRetained(store *artifactStore, covered func(string) bool) (artifactAccounting, error) {
+// accountRetained bounds the walk independently of the population that
+// will remain after admission. A replacement still costs a directory visit.
+func accountRetained(store *artifactStore, incoming int, covered func(string) bool) (artifactAccounting, error) {
   var result artifactAccounting
-  var entries int
+  var entries, retained int
   var walk func(string, *os.File, int, *int64, *int64) error
   walk = func(directory string, parent *os.File, depth int, bytes, files *int64) error {
     if depth > 4 {
@@ -105,6 +107,10 @@ func accountRetained(store *artifactStore, covered func(string) bool) (artifactA
         if err != nil {
           return err
         }
+        replaced := covered != nil && covered(child)
+        if !replaced {
+          retained++
+        }
         if info.IsDir() && info.Mode()&os.ModeSymlink == 0 {
           if err := walk(child, opened, depth+1, bytes, files); err != nil {
             return err
@@ -113,7 +119,7 @@ func accountRetained(store *artifactStore, covered func(string) bool) (artifactA
           if info.Size() < 0 || info.Size() > 1<<40 || *bytes > (1<<50)-info.Size() {
             return fmt.Errorf("artifact storage has an invalid file size: %s", child)
           }
-          if covered == nil || !covered(child) {
+          if !replaced {
             *bytes += info.Size()
             *files += 1
           }
@@ -143,6 +149,9 @@ func accountRetained(store *artifactStore, covered func(string) bool) (artifactA
     if err := walk(part.path, nil, 0, part.bytes, part.files); err != nil {
       return artifactAccounting{}, err
     }
+  }
+  if incoming > store.maxEntries-retained {
+    return artifactAccounting{}, errors.New("artifact storage exceeds entry count policy")
   }
   for _, pinned := range store.pins {
     info, err := pinned.file.Stat()
