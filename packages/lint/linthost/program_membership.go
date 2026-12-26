@@ -204,8 +204,8 @@ func (s *residentCheckState) membershipAnswer(candidates []string) string {
     reselect = reselect || p.mayBeSelected(candidate)
   }
   // One recovered package link can lead to any of the members seen before
-  // the first inconclusive name. Probe each package just once for that set.
-  if p.missed.Has(p.sourceDisk(), members...) {
+  // the first inconclusive name. Batch those members for each resolver.
+  if p.configMissed.Has(p.sourceDisk(), members...) || p.missed.Has(p.sourceDisk(), members...) {
     return membershipMoved
   }
   if unknown {

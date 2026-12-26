@@ -111,9 +111,11 @@ type program struct {
   // A package manifest can point at an imported document with a different
   // name. Share the reverse lookup while bindings and links hold (#3331).
   manifestAliases driver.ManifestAliases
-  // missed are the files of the Program that its resolutions did not find. An
-  // update keeps the resolutions, so such a file needs a new Program.
-  missed shimcompiler.MissedMembers
+  // A restored config lookup needs a fresh parse. Graph misses need only
+  // a new Program. Match both against the current generation (#3396).
+  configLookups shimcompiler.MissedLookups
+  configMissed  shimcompiler.MissedMembers
+  missed        shimcompiler.MissedMembers
   // process is the one the Program was loaded for, whose hosts its updates use.
   process *lintProcess
   // sourceFS is the filesystem updates read. Nil reads the operating system.
@@ -318,10 +320,12 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     return &program{cwd: cwd, parsed: parsed}, nil, nil
   }
   var manifests driver.ManifestAliases
+  var configLookups shimcompiler.MissedLookups
   if recorder != nil {
     // Rebuilding only the Program leaves the parsed project's extends
     // choices intact, including their package manifests (#3370).
-    manifests.Config = recorder.TakeManifests()
+    configLookups = recorder.TakeConfig()
+    manifests.Config = configLookups.Manifests
   }
   // The parsed project decides whether its content mappers run, so the
   // Program's host is built only now, over the same filesystem.
@@ -358,11 +362,11 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if tsProgram == nil {
     return nil, nil, errors.New("compiler.NewProgram returned nil")
   }
-  var missed shimcompiler.MissedMembers
+  var missed, configMissed shimcompiler.MissedMembers
   if recorder != nil {
     answers := recorder.Settle()
     manifests.Graph = answers.Manifests
-    missed = answers.Members(tsProgram, disk)
+    missed, configMissed = answers.MembersWithConfig(tsProgram, disk, configLookups)
   }
   if onProgramBound != nil {
     tsProgram.BindSourceFiles()
@@ -387,6 +391,8 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     lookups:           lookups,
     editorConfig:      editorConfig,
     editorModules:     editorModules,
+    configLookups:     configLookups,
+    configMissed:      configMissed,
     missed:            missed,
     manifestAliases:   manifests,
     process:           options.process,
@@ -1093,6 +1099,9 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
     named = append(named, string(name))
     keys = append(keys, file.PathKey())
   }
+  if p.configMissed.Has(batch, keys...) {
+    return 0, 0, false
+  }
   p.followPhysicalPaths(true, named)
   missed := p.missed.Has(batch, keys...)
   for _, key := range keys {
@@ -1132,14 +1141,14 @@ func (p *program) followPhysicalPaths(complete bool, changed []string) {
 // from. The caller has put those texts back first.
 func (p *program) rememberGeneration() (restore func()) {
   tsProgram, checker, lookups, missed := p.tsProgram, p.checker, p.lookups, p.missed
-  editorModules, aliases := p.editorModules, p.manifestAliases
+  editorModules, aliases, configMissed := p.editorModules, p.manifestAliases, p.configMissed
   diagnostics, diagnosticsOf := p.diagnostics, p.diagnosticsOf
   return func() {
     if p.tsProgram == tsProgram {
       return
     }
     p.tsProgram, p.checker, p.lookups, p.missed = tsProgram, checker, lookups, missed
-    p.editorModules, p.manifestAliases = editorModules, aliases
+    p.editorModules, p.manifestAliases, p.configMissed = editorModules, aliases, configMissed
     p.diagnostics, p.diagnosticsOf = diagnostics, diagnosticsOf
     p.projectCycle = nil
   }
@@ -1282,7 +1291,7 @@ func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebui
       p.lookups = lookups
     }
     if answers := recorder.Settle(); !reused {
-      p.missed = answers.Members(newProg, p.sourceDisk())
+      p.missed, p.configMissed = answers.MembersWithConfig(newProg, p.sourceDisk(), p.configLookups)
       p.editorModules = editorModules
       p.manifestAliases = driver.ManifestAliases{Config: p.manifestAliases.Config, Graph: answers.Manifests}
     }

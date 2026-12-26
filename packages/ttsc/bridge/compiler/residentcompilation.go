@@ -239,14 +239,14 @@ type ResidentCompilation struct {
   command *innertsoptions.ParsedCommandLine
   config  *innertsoptions.ParsedCommandLine
   program *Program
-  // missed are the files of program that its resolutions did not find.
-  missed MissedMembers
-  // A Program rebuild can keep its parsed config (#3370). Retain that
-  // phase's manifest reads separately and index renamed targets on demand.
-  configManifests []tspath.RootedFilePath
-  graphManifests  []tspath.RootedFilePath
-  manifests       map[tspath.PathKey]struct{}
-  state           ResidentDiagnostics
+  // A graph rebuild can keep the parsed config. Match its earlier misses
+  // against the new members (#3396) and keep its manifest reads (#3370).
+  configLookups  MissedLookups
+  configMissed   MissedMembers
+  missed         MissedMembers
+  graphManifests []tspath.RootedFilePath
+  manifests      map[tspath.PathKey]struct{}
+  state          ResidentDiagnostics
   // broken is true after a config that could not be read. The held Program then
   // belongs to the config before it.
   broken bool
@@ -320,7 +320,14 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     if !c.configure(disk, process.ExtendedConfigs()) {
       return ResidentCompilationResult{Declined: true}
     }
-    c.configManifests = recorder.TakeManifests()
+    c.configLookups = recorder.TakeConfig()
+    // The command asks whether -p names a directory before reading the
+    // config. Its exact file spelling cannot be a dangling directory while
+    // this config holds. Keep every other alias for member edits (#3229).
+    config := c.config.ConfigName().AsPath()
+    c.configLookups.Directories = slices.DeleteFunc(c.configLookups.Directories, func(directory tspath.RootedDirectoryPath) bool {
+      return directory.AsPath() == config
+    })
     emit.ConfigTime = since()
     started = process.Now()
     program, loaded = loadOver(ctx, c.config, c.program, host, readings), true
@@ -328,14 +335,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   emit.ParseTime = since()
   // An update keeps every resolution, and so what they missed.
   if missed := recorder.Settle(); loaded {
-    // The command asks whether -p names a directory before reading the
-    // config. Its exact file spelling cannot be a dangling directory while
-    // this config holds. Keep every other alias for member edits (#3229).
-    config := c.config.ConfigName().AsPath()
-    missed.Directories = slices.DeleteFunc(missed.Directories, func(directory tspath.RootedDirectoryPath) bool {
-      return directory.AsPath() == config
-    })
-    c.missed = missed.Members(program, c.options.FS)
+    c.missed, c.configMissed = missed.MembersWithConfig(program, c.options.FS, c.configLookups)
     c.graphManifests = missed.Manifests
     c.manifests = nil
   }
@@ -463,8 +463,8 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A known change outweighs an unknown candidate in either order.
 // @evidence contracts/common.md#meaningful-documentation The summary states which mixed batches have a known answer.
 // @evidence contracts/portability.md#os-neutral-implementation Distinct rooted spellings still reach the compiler's own case and redirect checks.
-// @evidence contracts/performance.md#efficient-algorithms One read per distinct eligible name and one batch of missed lookup probes. Only the first ordinary JSON query walks recorded manifest reads.
-// @evidence contracts/performance.md#reuse-equivalent-work Equal names and shared missed directories are checked once per question. JSON members share the manifest index.
+// @evidence contracts/performance.md#efficient-algorithms Read each distinct eligible name once. Probe missed lookups in one batch per resolution phase. Only the first ordinary JSON query walks recorded manifest reads.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal names share their source read. Siblings share ancestor probes within each index. JSON members share the manifest index.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Candidate names and keys live only for this question. Renamed manifest targets remain indexed until the next load.
 func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
   if c.program == nil || c.broken || len(paths) == 0 {
@@ -504,7 +504,7 @@ func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
     }
     members = append(members, key)
   }
-  if c.missed.Has(c.options.FS, members...) {
+  if c.configMissed.Has(c.options.FS, members...) || c.missed.Has(c.options.FS, members...) {
     return true, false
   }
   return known, known
@@ -634,7 +634,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     readings[key] = sourceReading{file: file, name: file.FileName(), text: text}
   }
   // An update keeps the resolutions that missed a file, whatever its text.
-  if c.missed.Has(c.options.FS, members...) {
+  if c.configMissed.Has(c.options.FS, members...) || c.missed.Has(c.options.FS, members...) {
     return nil, false, nil
   }
   if len(replaced) > maxFileReplacements {
@@ -761,7 +761,7 @@ func (c *ResidentCompilation) canFollow(key tspath.PathKey, file *innerast.Sourc
   // link. Only the first JSON query per resolution needs this walk (#3331).
   if c.manifests == nil {
     c.manifests = make(map[tspath.PathKey]struct{})
-    for _, paths := range [][]tspath.RootedFilePath{c.configManifests, c.graphManifests} {
+    for _, paths := range [][]tspath.RootedFilePath{c.configLookups.Manifests, c.graphManifests} {
       for _, path := range paths {
         target := identity(path)
         if !strings.EqualFold(target.BaseName(), "package.json") {

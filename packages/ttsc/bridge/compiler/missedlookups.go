@@ -24,7 +24,7 @@ import (
 // @evidence contracts/portability.md#os-neutral-implementation Paths keep the spelling the compiler asked with, and the disk decides existence.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The type holds state; its methods state their costs.
 // @evidence contracts/performance.md#reuse-equivalent-work The answers of the load itself serve every later question about a rewritten file.
-// @evidence contracts/performance.md#bound-retention-and-release-resources One path per miss or successful manifest read of one load, transferred by TakeManifests or Settle.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One path per miss or successful manifest read of one load, transferred by TakeConfig or Settle.
 type MissedLookupRecorder struct {
   innervfs.FS
   mutex   sync.Mutex
@@ -69,24 +69,25 @@ func (r *MissedLookupRecorder) ReadFile(file tspath.RootedFilePath) (string, boo
   return text, ok
 }
 
-// TakeManifests transfers the manifest names read so far to the owner of the
-// parsed config. Later reads belong to the graph and transfer at Settle.
-// Rebuilding only the graph preserves the config's observations.
+// TakeConfig transfers all lookups so far to the parsed config. The parser
+// can select a fallback after missing an earlier candidate (#3396). Keep
+// those misses alongside the manifest names until the next config parse.
+// Later reads belong to the graph and transfer at Settle.
 //
 // @evidence contracts/common.md#principled-implementation The host calls this after parsing the project, before constructing its Program.
 // @evidence contracts/common.md#clear-and-simple-design One transfer separates the two lifetimes without a second recorder.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The same boundary applies even when no manifest was read.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Every resolver uses the same phase boundary.
 // @evidence contracts/common.md#meaningful-documentation The summary identifies timing and ownership.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation No filesystem operation.
-// @evidence contracts/performance.md#efficient-algorithms One slice transfer under the recorder lock.
+// @evidence contracts/performance.md#efficient-algorithms Transfer three slice headers under the recorder lock.
 // @evidence contracts/performance.md#reuse-equivalent-work The host keeps the names as long as it reuses the parsed config.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The caller takes the slice and the recorder drops it.
-func (r *MissedLookupRecorder) TakeManifests() []tspath.RootedFilePath {
+// @evidence contracts/performance.md#bound-retention-and-release-resources The caller takes the lists and the recorder drops them.
+func (r *MissedLookupRecorder) TakeConfig() MissedLookups {
   r.mutex.Lock()
   defer r.mutex.Unlock()
-  files := r.missed.Manifests
-  r.missed.Manifests = nil
-  return files
+  config := r.missed
+  r.missed = MissedLookups{}
+  return config
 }
 
 // FileExists asks the disk and remembers a missing file.
@@ -230,18 +231,44 @@ func indexMissedParents(above map[tspath.PathKey]struct{}, file tspath.PathKey) 
 // @evidence contracts/performance.md#reuse-equivalent-work Repeated spellings share the leaf probe. Files and directories share one existence answer per package spelling for this load only.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The distinct spelling set and one deferred file per package end with this call. Retain matching lookups and unresolved candidates until the next load.
 func (m MissedLookups) Members(program *Program, disk innervfs.FS) MissedMembers {
-  if len(m.Files)+len(m.Directories) == 0 {
-    return MissedMembers{}
+  members, _ := m.MembersWithConfig(program, disk, MissedLookups{})
+  return members
+}
+
+// MembersWithConfig indexes graph and config misses separately, in that
+// order. A graph rebuild can introduce a new member for an old config miss.
+// Only a config parse can replace that decision (#3396).
+//
+// @evidence contracts/common.md#principled-implementation Each resolution phase keeps its failed paths. Both use the current Program's members and current link targets.
+// @evidence contracts/common.md#clear-and-simple-design Callers that can rebuild just the graph can distinguish a required config reload.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts File and directory answers come from the resolvers themselves.
+// @evidence contracts/common.md#meaningful-documentation The summary gives the result order and when to rebuild both indexes.
+// @evidence contracts/portability.md#os-neutral-implementation Program keys and the supplied filesystem determine identity.
+// @evidence contracts/performance.md#efficient-algorithms One pass collects only the names and ancestors needed by either phase. Each phase visits its own lookups with the bounds of Members.
+// @evidence contracts/performance.md#reuse-equivalent-work Both indexes share the member summaries. Only a new graph requires new summaries.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The summaries are local. The host replaces both indexes with the graph.
+func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, config MissedLookups) (graphMembers, configMembers MissedMembers) {
+  files := len(m.Files) + len(config.Files)
+  directories := len(m.Directories) + len(config.Directories)
+  if files+directories == 0 {
+    return MissedMembers{}, MissedMembers{}
   }
   above := map[tspath.PathKey]struct{}{}
   fileNames := map[string]struct{}{}
   for _, file := range program.GetSourceFiles() {
-    if len(m.Files) != 0 {
+    if files != 0 {
       fileNames[file.PathKey().BaseName()] = struct{}{}
     }
-    if len(m.Directories) != 0 {
+    if directories != 0 {
       indexMissedParents(above, file.PathKey())
     }
+  }
+  return m.indexMembers(program, disk, above, fileNames), config.indexMembers(program, disk, above, fileNames)
+}
+
+func (m MissedLookups) indexMembers(program *Program, disk innervfs.FS, above map[tspath.PathKey]struct{}, fileNames map[string]struct{}) MissedMembers {
+  if len(m.Files)+len(m.Directories) == 0 {
+    return MissedMembers{}
   }
   key := program.CaseSensitivity().PathKey
   found := MissedMembers{
@@ -382,7 +409,7 @@ func (m MissedLookups) Members(program *Program, disk innervfs.FS) MissedMembers
 // @evidence contracts/performance.md#reuse-equivalent-work Siblings share the probes for each missed ancestor within this call. Later batches ask the disk again.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
 func (m MissedMembers) Has(disk innervfs.FS, members ...tspath.PathKey) bool {
-  if len(members) == 0 {
+  if len(members) == 0 || len(m.files)+len(m.directories)+len(m.unresolved)+len(m.packages) == 0 {
     return false
   }
   var checked map[tspath.PathKey]struct{}

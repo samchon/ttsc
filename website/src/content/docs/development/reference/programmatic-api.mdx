@@ -284,6 +284,8 @@ const base = resolveTsconfigExtends("tsconfig.json", "./tsconfig.base");
 
 When a package selects the base config, keep its `package.json` among the config inputs. Editing an imported JSON file that the manifest links to can change the selected base without changing any source import.
 
+Keep missing candidates until the next config parse, even when an import edit rebuilds the source graph. For example, restoring `./preset` ahead of `./preset.json` can change inherited options without changing the text of the imported link target.
+
 When a project extends several presets, keep the directory that declared each effective `include`, `exclude` and `files` array. A preset can use `null` to drop an array from its own base. Only an array, including an empty one, replaces an earlier sibling's array. A flat list of config files loses that distinction.
 
 ## Plugin source
