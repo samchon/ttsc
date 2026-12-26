@@ -10,8 +10,10 @@ import (
   "os"
   "runtime"
   "runtime/debug"
+  "runtime/metrics"
   "strings"
   "sync"
+  "sync/atomic"
 
   "github.com/microsoft/TypeScript/tsc/shim/compiler/command"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -107,7 +109,7 @@ type state struct {
 // @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
 // @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
 // @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle. On a reload the compiler compares acknowledged file names in order before constructing or sending another list.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. A compilation gives up its checkers and is collected once the answer of a load is written, and again when it idles. A replacement of every checked source is parsed only after the former generation is collected, and any other reload is checked only after that.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. A compilation gives up its checkers and is collected once the answer of a load is written, or that of an edit in place after enough garbage, and again when it idles. A replacement of every checked source is parsed only after the former generation is collected, and any other reload is checked only after that.
 func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
   if len(args) < 4 {
     fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
@@ -172,9 +174,10 @@ func libraryDirectory(disk shimvfs.FS, executable shimtspath.RootedPath) string 
 func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
   // The end of the loop cancels a release that has not started and joins no
   // running one: exit returns the memory anyway.
+  var spent garbage
   memory := residentmemory.New(func() {
     held.rest()
-    debug.FreeOSMemory()
+    spent.collect(debug.FreeOSMemory)
   }, residentmemory.IdlePeriod)
   defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
@@ -190,13 +193,12 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
       }
       // A load leaves the types of its whole check behind, and a heap
       // goal set while they were made. The edits that follow would fill
-      // it before the host is ever idle, so both go at once. The next
-      // request waits for the rest but not for the collection (#3442).
-      if held.loads != loads {
+      // it before the host is ever idle, so both go at once. Edits in
+      // place can check as much together (#3445). The next request waits
+      // for the rest but not for the collection (#3442).
+      if held.loads != loads || spent.due() {
         held.rest()
-        // Started by itself, a function of the runtime counts as one of
-        // its own goroutines, which no trace shows and no test joins.
-        go func() { runtime.GC() }()
+        go spent.collect(runtime.GC)
       }
       memory.AfterAnswer()
     }
@@ -208,6 +210,38 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
       return 2
     }
   }
+}
+
+// garbage tells when finished checks left enough behind to collect again. A
+// small edit does not pay for a collection, and no check starts with much more
+// than one and a half times what the last collection kept.
+type garbage struct {
+  // since is what the process had allocated when the last collection began, and
+  // kept is what that one left alive. An idle release sets both beside the loop.
+  since, kept atomic.Uint64
+}
+
+// due reports whether more than half of what the last collection kept was
+// allocated since.
+func (g *garbage) due() bool {
+  return heapBytes("/gc/heap/allocs:bytes") > g.since.Load()+g.kept.Load()/2
+}
+
+// collect counts anew from here and lets run collect.
+func (g *garbage) collect(run func()) {
+  g.since.Store(heapBytes("/gc/heap/allocs:bytes"))
+  run()
+  g.kept.Store(heapBytes("/gc/heap/live:bytes"))
+}
+
+// heapBytes reads one size the runtime keeps about its heap.
+func heapBytes(name string) uint64 {
+  sample := []metrics.Sample{{Name: name}}
+  metrics.Read(sample)
+  if sample[0].Value.Kind() != metrics.KindUint64 {
+    return 0
+  }
+  return sample[0].Value.Uint64()
 }
 
 // rest drops what the last compile left and no later one reads. A request that

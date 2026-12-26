@@ -2866,10 +2866,10 @@ jobs:
             const lines = readline
               .createInterface({ input: host.child.stdout })
               [Symbol.asyncIterator]();
-            const wave = async (name, count, body) => {
-              const changed = files.slice(0, count);
+            const wave = async (name, count, body, first = 0) => {
+              const changed = files.slice(first, first + count);
               changed.forEach((file, i) =>
-                fs.writeFileSync(file, originals[i] + body(i)),
+                fs.writeFileSync(file, originals[first + i] + body(first + i)),
               );
               const before = host.memory("VmRSS");
               fs.writeFileSync(`/proc/${host.child.pid}/clear_refs`, "5");
@@ -2910,6 +2910,18 @@ jobs:
             await pause();
             await wave("one edit after rest", 1, clean(8));
             await wave("100 edits after rest", 100, clean(9));
+            await pause();
+            // The ten edits of the watch benchmark, one build for each.
+            const ten = async (name, body) => {
+              for (let i = 0; i < 10; ++i) {
+                await wave(`${name} ${i + 1}`, 1, body, i);
+                await rest(120);
+              }
+            };
+            await ten("spaced edit", clean(10));
+            await ten("spaced error", wrong);
+            await wave("10 repairs", 10, clean(11));
+            await wave("100 edits after ten", 100, clean(12));
             await pause();
             host.child.stdin.end();
           };
@@ -3827,7 +3839,7 @@ jobs:
           unit|name|reason
           compiler|TestResidentCompilationRestoresWithoutWriteMarks|diagnostic client retained write comparisons before checking;diagnostic client retained write comparisons after restore;diagnostic client retained write comparisons on repeat
           ttsc/internal/compileserve|TestReloadKeepsAcknowledgedFiles|large edit sent the acknowledged list again: 34 paths;same config sent the acknowledged list again: 34 paths;shorter list sent the acknowledged list again: 33 paths
-          ttsc/internal/compileserve|TestLoadedProgramRestsWithItsAnswer|first load: 0 forced collections, want 1;first load: rested=false, want true
+          ttsc/internal/compileserve|TestLoadedProgramRestsWithItsAnswer|first load: 0 forced collections, want 1;first load: rested=false, want true;edit after 48 MiB: 0 forced collections, want 1
           ttsc/internal/compileserve|TestFullReplacementCollectsFirst|every body: 0 forced collections, want 1;one equal body: 0 forced collections, want 1;every body again: loaded the replacement beside the spent generation
           test-ttsc|resident_check_process_keeps_the_last_file_list_of_its_host|release reinstalled a project list
           test-ttsc|watch_loop_answers_for_every_part_it_joins|a burst of 120 ms took 2 builds;a tool that never pauses was built after 60 ms
