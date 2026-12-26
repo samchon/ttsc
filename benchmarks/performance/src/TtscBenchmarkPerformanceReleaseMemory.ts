@@ -16,6 +16,8 @@ import type { ITtscBenchmarkPerformanceRelease as Report } from "./structures/IT
  * are counted alike. A process stays followed when its parent ends before it.
  */
 export class TtscBenchmarkPerformanceReleaseMemory {
+  /** Maximum wait in milliseconds for startup, a fresh table or shutdown. */
+  private static readonly WAIT_MS = 20_000;
   /** The program that writes the tables of macOS, once it is compiled. */
   private static program: string | undefined;
   /** Bytes per Linux page, unset until this reader opens its first table. */
@@ -62,6 +64,25 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   ) {}
 
   /**
+   * A silent reader may stay alive without completing its first table (#3419).
+   * Clear the deadline on delivery, before the awaiting caller resumes.
+   */
+  private static startup(fail: (error: Error) => void) {
+    const first = Promise.withResolvers<void>();
+    const timer = setTimeout(
+      () => fail(new Error("Memory sampler startup timed out")),
+      this.WAIT_MS,
+    ).unref();
+    return {
+      promise: first.promise,
+      finish() {
+        clearTimeout(timer);
+        first.resolve();
+      },
+    };
+  }
+
+  /**
    * Returns a follower that has read one process table. A process started after
    * that is seen from its start: on Windows the reader itself needs longer to
    * start than a short command runs.
@@ -91,12 +112,12 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       sampler ??
       new Worker(new URL("./executable/watchMemory.ts", import.meta.url));
     const memory = new TtscBenchmarkPerformanceReleaseMemory(worker, clock);
-    const first = Promise.withResolvers<void>();
     const fail = (error: unknown) => {
       if (!memory.running) return;
       memory.failure ??= error;
-      first.reject(error);
+      first.finish();
     };
+    const first = this.startup(fail);
     worker.on("error", fail);
     worker.once("exit", (code) =>
       fail(new Error(`Linux watch sampler exited with code ${code}`)),
@@ -106,7 +127,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       ({ at, table }: TtscBenchmarkPerformanceReleaseMemory.ISample) => {
         if (!memory.running) return;
         if (!memory.root) {
-          first.resolve();
+          first.finish();
           return;
         }
         if (at < memory.since) return;
@@ -116,14 +137,9 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         ++memory.taken;
       },
     );
-    try {
-      await first.promise;
-      return memory;
-    } catch (error) {
-      memory.running = false;
-      await memory.terminateWorker(worker);
-      throw error;
-    }
+    await first.promise;
+    if (memory.failure !== undefined) await memory.stop();
+    return memory;
   }
 
   /** Send each Linux table with the time its collection began. */
@@ -146,7 +162,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     this.since = this.clock();
     if (this.stopCollector || this.worker) return;
     this.loop = this.repeat().catch((error: unknown): void => {
-      if (this.running) this.failure = error;
+      if (this.running) this.failure ??= error;
     });
   }
 
@@ -247,11 +263,20 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     // The table being read now may have begun before the call.
     const wanted: number = this.taken + 2;
     const after = this.worker ? this.clock() : 0n;
-    for (;;) {
-      if (this.failure !== undefined) throw this.failure;
-      if (!this.running) throw new Error("Memory sampler stopped");
-      if (this.taken >= wanted && this.sampled >= after) return this.current;
-      await sleep(5);
+    // One deadline per request. Stale tables and partial reads cannot renew it.
+    const timer = setTimeout(() => {
+      if (this.running)
+        this.failure ??= new Error("Memory sampler reading timed out");
+    }, TtscBenchmarkPerformanceReleaseMemory.WAIT_MS).unref();
+    try {
+      for (;;) {
+        if (this.failure !== undefined) throw this.failure;
+        if (!this.running) throw new Error("Memory sampler stopped");
+        if (this.taken >= wanted && this.sampled >= after) return this.current;
+        await sleep(5);
+      }
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -278,10 +303,18 @@ export class TtscBenchmarkPerformanceReleaseMemory {
 
   /** Retain the first error even if worker termination also rejects. */
   private async terminateWorker(worker: Worker): Promise<void> {
+    const expired = Promise.withResolvers<void>();
+    const timer = setTimeout(() => {
+      this.failure ??= new Error("Memory sampler stop timed out");
+      worker.unref();
+      expired.resolve();
+    }, TtscBenchmarkPerformanceReleaseMemory.WAIT_MS).unref();
     try {
-      await worker.terminate();
+      await Promise.race([worker.terminate(), expired.promise]);
     } catch (error) {
       this.failure ??= error;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -498,7 +531,6 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    * Several tables in one chunk count as one delivery for idle reads.
    */
   private async stream(child: ChildProcess): Promise<void> {
-    const first = Promise.withResolvers<void>();
     const stopped = Promise.withResolvers<void>();
     this.loop = stopped.promise;
     let finished = false;
@@ -525,7 +557,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         else if (!finished)
           deadline = setTimeout(
             () => refused(new Error("Memory collector stop timed out")),
-            20_000,
+            TtscBenchmarkPerformanceReleaseMemory.WAIT_MS,
           ).unref();
       } catch (error) {
         refused(error);
@@ -534,10 +566,11 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     const fail = (error: Error) => {
       if (!this.running) return;
       this.running = false;
-      this.failure = error;
-      first.resolve();
+      this.failure ??= error;
+      first.finish();
       this.stopCollector?.();
     };
+    const first = TtscBenchmarkPerformanceReleaseMemory.startup(fail);
     const exit = () => {
       if (finished) return;
       finish();
@@ -570,7 +603,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       read(chunk);
       if (!complete) return;
       if (this.root) ++this.taken;
-      else first.resolve();
+      else first.finish();
     });
     await first.promise;
     if (this.failure !== undefined) {
