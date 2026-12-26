@@ -434,7 +434,7 @@ Reference: [`tests/projects/go-source-plugin-properties/go-plugin/main.go`](http
 
 The Checker answers semantic questions.
 
-**The shim's `Checker` is a Go type alias for tsgo's internal `*Checker`** (see `packages/ttsc/shim/checker/shim.go`, which declares `type Checker = innerchecker.Checker`). Every exported method on the inner checker is callable directly on `ctx.Checker` or `prog.Checker`: `GetTypeAtLocation(node)`, `GetPropertyOfType(t, name)`, `GetSignaturesOfType(t, kind)`, `GetReturnTypeOfSignature(sig)`, `GetAwaitedType(t)`, and so on. The `Checker_*` wrappers below exist to reach *un*exported tsgo helpers via `go:linkname`; reach for them only when the direct method form is missing. The repo's most type-aware rule, [`packages/lint/linthost/rules_promise.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/rules_promise.go), uses zero `Checker_*` wrappers and is the canonical model.
+The public `checker.Checker` aliases the compiler's `Checker` type. Call its exported methods directly on `ctx.Checker` or `prog.Checker`. Use a `Checker_*` wrapper only for a helper that lacks an exported method. See [the promise rules](https://github.com/samchon/ttsc/blob/master/packages/lint/linthost/rules_promise.go) for direct calls.
 
 The AST-to-Checker flow usually looks like this:
 
@@ -442,6 +442,14 @@ The AST-to-Checker flow usually looks like this:
 2. Get a symbol from the node or resolve a name through the Checker.
 3. Get a `*checker.Type` from the symbol or node.
 4. Query properties, type arguments, flags, or index info.
+
+### Keeping symbol bindings when building names
+
+Use `shimast.GetClassExtendsHeritageElement` to find a class's base. Check for `nil` before calling `shimast.GetHeritageClauseElementName` on the result.
+
+To look up the symbol behind a synthesized identifier, pass a writable `map[*shimast.IdentifierNode]*shimast.Symbol` to `shimchecker.NewNodeBuilderEx`. Look up the returned identifier by node identity. Two builders can produce different nodes with the same text. Use `shimchecker.NewNodeBuilder` when you do not need access to the map.
+
+Keep the checker locked and the emit context alive while using the builder. The [builder unit](https://github.com/samchon/ttsc/blob/master/packages/lint/linthost/new_node_builder_keeps_its_emit_context_test.go) shows how to keep bindings separate.
 
 ### Common Checker patterns
 
