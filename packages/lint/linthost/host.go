@@ -114,7 +114,6 @@ type program struct {
   // A restored config lookup needs a fresh parse. Graph misses need only
   // a new Program. Match both against the current generation (#3396).
   configLookups shimcompiler.MissedLookups
-  configMissed  shimcompiler.MissedMembers
   missed        shimcompiler.MissedMembers
   // process is the one the Program was loaded for, whose hosts its updates use.
   process *lintProcess
@@ -362,11 +361,11 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if tsProgram == nil {
     return nil, nil, errors.New("compiler.NewProgram returned nil")
   }
-  var missed, configMissed shimcompiler.MissedMembers
+  var missed shimcompiler.MissedMembers
   if recorder != nil {
     answers := recorder.Settle()
     manifests.Graph = answers.Manifests
-    missed, configMissed = answers.MembersWithConfig(tsProgram, disk, configLookups)
+    missed = answers.MembersWithConfig(tsProgram, disk, configLookups)
   }
   if onProgramBound != nil {
     tsProgram.BindSourceFiles()
@@ -392,7 +391,6 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     editorConfig:      editorConfig,
     editorModules:     editorModules,
     configLookups:     configLookups,
-    configMissed:      configMissed,
     missed:            missed,
     manifestAliases:   manifests,
     process:           options.process,
@@ -1099,11 +1097,11 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
     named = append(named, string(name))
     keys = append(keys, file.PathKey())
   }
-  if p.configMissed.Has(batch, keys...) {
+  missed, config := p.missed.Recovered(batch, keys...)
+  if config {
     return 0, 0, false
   }
   p.followPhysicalPaths(true, named)
-  missed := p.missed.Has(batch, keys...)
   for _, key := range keys {
     file := p.tsProgram.GetSourceFileByPath(key)
     if file == nil {
@@ -1141,14 +1139,14 @@ func (p *program) followPhysicalPaths(complete bool, changed []string) {
 // from. The caller has put those texts back first.
 func (p *program) rememberGeneration() (restore func()) {
   tsProgram, checker, lookups, missed := p.tsProgram, p.checker, p.lookups, p.missed
-  editorModules, aliases, configMissed := p.editorModules, p.manifestAliases, p.configMissed
+  editorModules, aliases := p.editorModules, p.manifestAliases
   diagnostics, diagnosticsOf := p.diagnostics, p.diagnosticsOf
   return func() {
     if p.tsProgram == tsProgram {
       return
     }
     p.tsProgram, p.checker, p.lookups, p.missed = tsProgram, checker, lookups, missed
-    p.editorModules, p.manifestAliases, p.configMissed = editorModules, aliases, configMissed
+    p.editorModules, p.manifestAliases = editorModules, aliases
     p.diagnostics, p.diagnosticsOf = diagnostics, diagnosticsOf
     p.projectCycle = nil
   }
@@ -1291,7 +1289,7 @@ func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebui
       p.lookups = lookups
     }
     if answers := recorder.Settle(); !reused {
-      p.missed, p.configMissed = answers.MembersWithConfig(newProg, p.sourceDisk(), p.configLookups)
+      p.missed = answers.MembersWithConfig(newProg, p.sourceDisk(), p.configLookups)
       p.editorModules = editorModules
       p.manifestAliases = driver.ManifestAliases{Config: p.manifestAliases.Config, Graph: answers.Manifests}
     }

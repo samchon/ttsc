@@ -288,6 +288,8 @@ When a package selects the base config, keep its `package.json` among the config
 
 Keep missing candidates until the next config parse, even when an import edit rebuilds the source graph. For example, restoring `./preset` ahead of `./preset.json` can change inherited options without changing the text of the imported link target.
 
+Use `MembersWithConfig` to index both sets of misses against the current Program. Call `Recovered` once per batch. When `moved` is true, rebuild the graph. If `config` is also true, parse the config again first.
+
 When a project extends several presets, keep the directory that declared each effective `include`, `exclude` and `files` array. A preset can use `null` to drop an array from its own base. Only an array, including an empty one, replaces an earlier sibling's array. A flat list of config files loses that distinction.
 
 ## Plugin source

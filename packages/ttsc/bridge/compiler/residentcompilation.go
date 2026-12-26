@@ -242,7 +242,6 @@ type ResidentCompilation struct {
   // A graph rebuild can keep the parsed config. Match its earlier misses
   // against the new members (#3396) and keep its manifest reads (#3370).
   configLookups  MissedLookups
-  configMissed   MissedMembers
   missed         MissedMembers
   graphManifests []tspath.RootedFilePath
   manifests      map[tspath.PathKey]struct{}
@@ -335,7 +334,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   emit.ParseTime = since()
   // An update keeps every resolution, and so what they missed.
   if missed := recorder.Settle(); loaded {
-    c.missed, c.configMissed = missed.MembersWithConfig(program, c.options.FS, c.configLookups)
+    c.missed = missed.MembersWithConfig(program, c.options.FS, c.configLookups)
     c.graphManifests = missed.Manifests
     c.manifests = nil
   }
@@ -463,8 +462,8 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A known change outweighs an unknown candidate in either order.
 // @evidence contracts/common.md#meaningful-documentation The summary states which mixed batches have a known answer.
 // @evidence contracts/portability.md#os-neutral-implementation Distinct rooted spellings still reach the compiler's own case and redirect checks.
-// @evidence contracts/performance.md#efficient-algorithms Read each distinct eligible name once. Probe missed lookups in one batch per resolution phase. Only the first ordinary JSON query walks recorded manifest reads.
-// @evidence contracts/performance.md#reuse-equivalent-work Equal names share their source read. Siblings share ancestor probes within each index. JSON members share the manifest index.
+// @evidence contracts/performance.md#efficient-algorithms Read each distinct eligible name once. Probe missed lookups in one batch across both resolution phases. Only the first ordinary JSON query walks recorded manifest reads.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal names share their source read. Siblings share ancestor probes across both phases. JSON members share the manifest index.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Candidate names and keys live only for this question. Renamed manifest targets remain indexed until the next load.
 func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
   if c.program == nil || c.broken || len(paths) == 0 {
@@ -504,7 +503,7 @@ func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
     }
     members = append(members, key)
   }
-  if c.configMissed.Has(c.options.FS, members...) || c.missed.Has(c.options.FS, members...) {
+  if c.missed.Has(c.options.FS, members...) {
     return true, false
   }
   return known, known
@@ -640,7 +639,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     readings[key] = reading
   }
   // An update keeps the resolutions that missed a file, whatever its text.
-  if c.configMissed.Has(c.options.FS, members...) || c.missed.Has(c.options.FS, members...) {
+  if c.missed.Has(c.options.FS, members...) {
     return nil, false, nil
   }
   if len(replaced) > maxFileReplacements {
