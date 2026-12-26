@@ -90,6 +90,9 @@ type graphNode struct {
   // to it. Only resolved references are edges, so the many files that declare
   // ambient modules cost no edge per Program file.
   global bool
+  // bound records any reference to a Program file, including a self-reference
+  // or bundled library for which the graph stores no edge.
+  bound bool
   // missing marks a reference that resolved to a file the Program left out. The
   // file can enter later without changing this node's resolutions.
   missing   bool
@@ -320,9 +323,11 @@ func (g *residentProgramGraph) compareFiles(
     if remapped[i] || node.missing || len(node.file.ReferencedFiles) != 0 || importedRemoved {
       reread = append(reread, node)
     }
-    // Two names can exchange targets. Their sorted target set and every
-    // reverse edge stay the same, but importers can see new types (#3225).
-    if format := program.GetSourceFileMetaData(node.key); remapped[i] || format != node.format {
+    // Two names can exchange Program files without changing a reverse edge
+    // (#3225). With no such binding, losing an excluded script changes only
+    // the disk lookup the boundary rules already track (#2170). The reread
+    // below catches the first binding as well as a change of edges.
+    if format := program.GetSourceFileMetaData(node.key); remapped[i] && node.bound || format != node.format {
       node.format = format
       change.moved[node] = struct{}{}
       change.everything = change.everything || node.global
@@ -336,6 +341,7 @@ func (g *residentProgramGraph) compareFiles(
 func (g *residentProgramGraph) readReferences(program *shimcompiler.Program, nodes []*graphNode, change *graphChange) {
   type result struct {
     targets []*graphNode
+    bound   bool
     missing bool
   }
   results := make([]result, len(nodes))
@@ -344,13 +350,14 @@ func (g *residentProgramGraph) readReferences(program *shimcompiler.Program, nod
     index[i] = i
   }
   parallelEach(program, index, func(i int) {
-    targets, missing := g.targetsOf(program, nodes[i])
-    results[i] = result{targets: targets, missing: missing}
+    refs, missing := shimcompiler.GetResolvedReferences(program, nodes[i].file)
+    results[i] = result{targets: g.targetsOf(nodes[i], refs), bound: len(refs) != 0, missing: missing}
   })
   g.referenceReads.Add(int64(len(nodes)))
   for i, node := range nodes {
-    node.missing = results[i].missing
-    if slices.Equal(node.targets, results[i].targets) {
+    wasBound := node.bound
+    node.bound, node.missing = results[i].bound, results[i].missing
+    if wasBound == node.bound && slices.Equal(node.targets, results[i].targets) {
       continue
     }
     if _, edited := change.edited[node]; !edited || len(node.file.ReferencedFiles) != 0 || len(change.edited[node].file.ReferencedFiles) != 0 {
@@ -363,8 +370,7 @@ func (g *residentProgramGraph) readReferences(program *shimcompiler.Program, nod
 
 // targetsOf returns the nodes node's file references, sorted by creation order
 // and without repeats, libraries or the node itself.
-func (g *residentProgramGraph) targetsOf(program *shimcompiler.Program, node *graphNode) ([]*graphNode, bool) {
-  references, missing := shimcompiler.GetResolvedReferences(program, node.file)
+func (g *residentProgramGraph) targetsOf(node *graphNode, references []*shimast.SourceFile) []*graphNode {
   targets := make([]*graphNode, 0, len(references))
   for _, reference := range references {
     if target := g.nodes[shimast.SourceFilePathKey(reference)]; target != nil && target != node {
@@ -374,9 +380,9 @@ func (g *residentProgramGraph) targetsOf(program *shimcompiler.Program, node *gr
   slices.SortFunc(targets, func(a, b *graphNode) int { return a.order - b.order })
   targets = slices.Compact(targets)
   if len(targets) == 0 {
-    return nil, missing
+    return nil
   }
-  return slices.Clip(targets), missing
+  return slices.Clip(targets)
 }
 
 func (g *residentProgramGraph) setTargets(node *graphNode, targets []*graphNode) {
