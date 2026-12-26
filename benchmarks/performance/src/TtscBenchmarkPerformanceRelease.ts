@@ -441,6 +441,12 @@ export class TtscBenchmarkPerformanceRelease {
       } finally {
         try {
           await memory?.stop();
+        } catch (error) {
+          // Preserve the first error from measurement or cleanup (#3406).
+          if (completed) {
+            completed = false;
+            throw error;
+          }
         } finally {
           await opened?.close(completed);
         }

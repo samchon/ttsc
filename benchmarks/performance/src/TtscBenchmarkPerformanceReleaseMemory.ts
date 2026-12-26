@@ -18,6 +18,8 @@ import type { ITtscBenchmarkPerformanceRelease as Report } from "./structures/IT
 export class TtscBenchmarkPerformanceReleaseMemory {
   /** The program that writes the tables of macOS, once it is compiled. */
   private static program: string | undefined;
+  /** Bytes per Linux page, unset until this reader opens its first table. */
+  private static pageBytes: number | undefined;
 
   private readonly members: Map<number, number> = new Map();
   private root: number = 0;
@@ -33,7 +35,10 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   /** First table at the edit maximum, empty until a positive reading. */
   private atPeak: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
     [];
+  /** Resolves after the Linux loop or external collector stops. */
   private loop: Promise<void> = Promise.resolve();
+  /** Only an external collector needs a termination signal. */
+  private stopCollector?: () => void;
 
   /** Edit group starts in monotonic nanoseconds since the last reset. */
   private readonly phases: { at: bigint; name: string }[] = [];
@@ -52,7 +57,6 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   }
 
   private constructor(
-    private readonly collector?: ChildProcess,
     private readonly worker?: Worker,
     private readonly clock: () => bigint = process.hrtime.bigint,
   ) {}
@@ -67,7 +71,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   public static async ready(
     collector = this.open(),
   ): Promise<TtscBenchmarkPerformanceReleaseMemory> {
-    const memory = new TtscBenchmarkPerformanceReleaseMemory(collector);
+    const memory = new TtscBenchmarkPerformanceReleaseMemory();
     if (collector) await memory.stream(collector);
     else this.linux();
     return memory;
@@ -86,11 +90,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     const worker =
       sampler ??
       new Worker(new URL("./executable/watchMemory.ts", import.meta.url));
-    const memory = new TtscBenchmarkPerformanceReleaseMemory(
-      undefined,
-      worker,
-      clock,
-    );
+    const memory = new TtscBenchmarkPerformanceReleaseMemory(worker, clock);
     const first = Promise.withResolvers<void>();
     const fail = (error: unknown) => {
       if (!memory.running) return;
@@ -121,7 +121,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       return memory;
     } catch (error) {
       memory.running = false;
-      await worker.terminate();
+      await memory.terminateWorker(worker);
       throw error;
     }
   }
@@ -144,7 +144,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   public follow(root: number): void {
     this.root = root;
     this.since = this.clock();
-    if (this.collector || this.worker) return;
+    if (this.stopCollector || this.worker) return;
     this.loop = this.repeat().catch((error: unknown): void => {
       if (this.running) this.failure = error;
     });
@@ -264,16 +264,25 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     this.phases.length = 0;
   }
 
-  /** Stops following and returns the {@link peak}. */
+  /** Join the reader once. A shutdown failure cannot hide a sampling error. */
   public async stop(): Promise<number | undefined> {
     if (this.running) {
       this.running = false;
-      this.collector?.kill();
+      this.stopCollector?.();
+      if (this.worker) this.loop = this.terminateWorker(this.worker);
     }
-    if (this.worker) await this.worker.terminate();
     await this.loop;
     if (this.failure !== undefined) throw this.failure;
     return this.peak;
+  }
+
+  /** Retain the first error even if worker termination also rejects. */
+  private async terminateWorker(worker: Worker): Promise<void> {
+    try {
+      await worker.terminate();
+    } catch (error) {
+      this.failure ??= error;
+    }
   }
 
   /** Sample Linux commands in this process outside watch memory turns. */
@@ -315,7 +324,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    *
    * @param root Identifier of the process at the top of the tree.
    * @param members Start of each process of the tree by its identifier, as the
-   *   last table left it. It is brought up to date.
+   *   last table left it. Infinity marks a retired launcher PID.
    * @param table Every process of the system.
    */
   public static followed(
@@ -326,14 +335,17 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     const alive: Map<number, number> = new Map(
       table.map((entry) => [entry.pid, entry.started]),
     );
-    // The root stays, because it may start a process right before it ends.
+    // Keep the launcher's start for a child first seen just after its exit.
+    // Once another process owns the PID, even its surviving children can
+    // never belong to the original launcher (#3403).
     for (const [pid, started] of members)
       if (pid !== root && alive.get(pid) !== started) members.delete(pid);
     if (!members.has(root)) {
       const started: number | undefined = alive.get(root);
       if (started === undefined) return [];
       members.set(root, started);
-    }
+    } else if (alive.has(root) && alive.get(root) !== members.get(root))
+      members.set(root, Infinity);
     for (let grown: boolean = true; grown; ) {
       grown = false;
       for (const entry of table) {
@@ -383,6 +395,11 @@ export class TtscBenchmarkPerformanceReleaseMemory {
 
   /** Reads /proc, which starts no process beside the measured ones. */
   private static linux(): TtscBenchmarkPerformanceReleaseMemory.IProcess[] {
+    const pageBytes = (this.pageBytes ??= this.linuxPageSize(
+      fs.readFileSync("/proc/self/auxv"),
+      process.arch.endsWith("64") || process.arch === "s390x" ? 8 : 4,
+      os.endianness(),
+    ));
     const table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] = [];
     for (const name of fs.readdirSync("/proc")) {
       if (!/^\d+$/.test(name)) continue;
@@ -393,15 +410,43 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         // The process ended after the directory was listed.
         continue;
       }
-      table.push(this.linuxRow(Number(name), text));
+      table.push(this.linuxRow(Number(name), text, pageBytes));
     }
     return table;
   }
 
-  /** Read a Linux stat row even with spaces or parentheses in the name. */
+  /**
+   * Read AT_PAGESZ from the native unsigned long pairs in proc_pid_auxv(5).
+   * Linux uapi/linux/auxvec.h assigns it tag 6. The zero tag ends the list.
+   * Guessing 4096 here would undercount larger pages (#3405).
+   */
+  public static linuxPageSize(
+    vector: Buffer,
+    wordBytes: 4 | 8,
+    order: "BE" | "LE",
+  ): number {
+    const view = new DataView(vector.buffer, vector.byteOffset, vector.length);
+    const read = (offset: number) =>
+      wordBytes === 8
+        ? Number(view.getBigUint64(offset, order === "LE"))
+        : view.getUint32(offset, order === "LE");
+    for (let i = 0; i + 2 * wordBytes <= vector.length; i += 2 * wordBytes) {
+      const tag = read(i);
+      if (tag === 0) break;
+      if (tag === 6) {
+        const size = read(i + wordBytes);
+        if (size > 0 && Number.isSafeInteger(size)) return size;
+        break;
+      }
+    }
+    throw new Error("Missing or invalid Linux page size");
+  }
+
+  /** Convert stat field 24 from pages to MiB, allowing parentheses in comm. */
   public static linuxRow(
     pid: number,
     text: string,
+    pageBytes: number,
   ): TtscBenchmarkPerformanceReleaseMemory.IProcess {
     const end = text.lastIndexOf(")");
     const fields = text.slice(end + 2).split(" ");
@@ -410,7 +455,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       command: text.slice(text.indexOf("(") + 1, end),
       parent: Number(fields[1]),
       started: Number(fields[19]),
-      resident: (Number(fields[21]) * 4096) / 1_048_576,
+      resident: (Number(fields[21]) * pageBytes) / 1_048_576,
     };
   }
 
@@ -454,19 +499,51 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    */
   private async stream(child: ChildProcess): Promise<void> {
     const first = Promise.withResolvers<void>();
+    const stopped = Promise.withResolvers<void>();
+    this.loop = stopped.promise;
+    let finished = false;
+    // Wait for exit or a failed termination before the next turn (#3406).
+    const refused = (error: unknown) => {
+      if (finished) return;
+      finished = true;
+      this.failure ??= error;
+      stopped.resolve();
+      child.stdout?.destroy();
+      if (child.pid !== undefined) child.unref();
+    };
+    this.stopCollector = () => {
+      if (finished) return;
+      try {
+        if (!child.kill("SIGKILL"))
+          refused(new Error("Cannot stop memory collector"));
+      } catch (error) {
+        refused(error);
+      }
+    };
     const fail = (error: Error) => {
       if (!this.running) return;
       this.running = false;
       this.failure = error;
-      first.reject(error);
-      child.kill();
+      first.resolve();
+      this.stopCollector?.();
     };
-    child.on("error", fail);
-    child.once("exit", () => fail(new Error("Memory collector exited")));
+    const exit = () => {
+      if (finished) return;
+      finished = true;
+      stopped.resolve();
+      if (this.running) fail(new Error("Memory collector exited"));
+    };
+    child.on("error", (error) => {
+      if (this.running) fail(error);
+      else refused(error);
+    });
+    child.once("exit", exit);
+    child.once("close", exit);
     const output = child.stdout;
     if (!output) {
       fail(new Error("Memory collector has no output"));
-      return first.promise;
+      await stopped.promise;
+      throw this.failure;
     }
     output.on("error", fail);
     const ended = () => fail(new Error("Memory collector output ended"));
@@ -486,7 +563,10 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       else first.resolve();
     });
     await first.promise;
-    if (this.failure !== undefined) throw this.failure;
+    if (this.failure !== undefined) {
+      await stopped.promise;
+      throw this.failure;
+    }
   }
 
   /**

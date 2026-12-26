@@ -8,11 +8,11 @@ import { TtscBenchmarkPerformanceReleaseMemory as Memory } from "../../../../../
  * 1. Start with no reading, then sample the launcher's own maximum.
  * 2. Let two descendants raise the total while the launcher shrinks.
  * 3. Tie the total in a later phase, then start a new measurement.
- * 4. Match a surviving process, a reused identifier and a new child.
+ * 4. Convert Linux pages to MiB and match surviving processes by start time.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the peak selector with synthetic process tables.
- * @evidence contracts/testing.md#independent-expectations The largest total is 90 MiB, including 10 MiB from the launcher.
- * @evidence contracts/testing.md#distinguishing-cases Summing independent maxima would give 150 MiB. The last sample ties the peak with a different split.
+ * @evidence contracts/testing.md#independent-expectations The largest total is 90 MiB, including 10 MiB from the launcher. Linux stat field 24 holds 12,800 pages, or 50 MiB per 4 KiB of page size.
+ * @evidence contracts/testing.md#distinguishing-cases Summing independent maxima would give 150 MiB. The last sample ties the peak with a different split. Both word sizes and byte orders carry AT_PAGESZ. Missing or truncated records cannot supply a size.
  * @evidence contracts/testing.md#execution-ownership This synchronous unit reads no actual process or clock.
  */
 export function test_benchmark_memory_attributes_the_edit_peak_to_one_table(): void {
@@ -47,8 +47,39 @@ export function test_benchmark_memory_attributes_the_edit_peak_to_one_table(): v
 
   // Linux stat fields 3 through 24, including a closing parenthesis in comm.
   const stat = "2 (a) b|c) S 1 " + "0 ".repeat(17) + "2 0 12800";
-  const child = Memory.linuxRow(2, stat);
+  const child = Memory.linuxRow(2, stat, 4096);
   assert.deepEqual(child, { ...row(2, 50), command: "a) b|c" });
+  assert.equal(
+    Memory.linuxRow(2, stat, 16384).resident,
+    200,
+    "ignored the Linux page size",
+  );
+  assert.equal(Memory.linuxRow(2, stat, 65536).resident, 800);
+  // proc_pid_auxv(5) uses native unsigned long pairs. Tag 6 is AT_PAGESZ.
+  for (const width of [4, 8] as const)
+    for (const order of ["BE", "LE"] as const) {
+      const bytes = Buffer.alloc(width * 6 + 1).subarray(1);
+      const word = (index: number, value: number) => {
+        const offset = index * width + (order === "BE" ? width - 4 : 0);
+        if (order === "BE") bytes.writeUInt32BE(value, offset);
+        else bytes.writeUInt32LE(value, offset);
+      };
+      const size = () => Memory.linuxPageSize(bytes, width, order);
+      word(0, 3);
+      word(1, 6);
+      word(2, 6);
+      assert.throws(size, /page size/);
+      word(3, 16384);
+      assert.equal(size(), 16384);
+      const truncated = bytes.subarray(0, width * 4 - 1);
+      assert.throws(
+        () => Memory.linuxPageSize(truncated, width, order),
+        /page size/,
+      );
+      word(0, 0);
+      word(1, 0);
+      assert.throws(size, /page size/);
+    }
   const before = [row(1, 10), row(2, 0), { ...row(3, 40), started: 1 }];
   const peak = [row(1, 10), child, row(3, 20), row(4, 10)];
   assert.deepEqual(Memory.descendants(1, before, peak), [

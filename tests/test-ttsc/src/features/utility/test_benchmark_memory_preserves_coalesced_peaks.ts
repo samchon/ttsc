@@ -80,7 +80,7 @@ export async function test_benchmark_memory_preserves_coalesced_peaks(): Promise
   assert.equal(memory.peak, 70);
   const unpiped = Object.assign(new EventEmitter(), {
     stdout: null,
-    kill: () => true,
+    kill: () => false,
   });
   await assert.rejects(
     Memory.ready(unpiped as unknown as ChildProcess),

@@ -11,8 +11,8 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 /**
  * Verifies that a surviving helper cannot stand for a running watch (#3257).
  *
- * 1. Follow a launcher and a helper through missing and reused launcher rows.
- * 2. Read the original pair again and exclude both from a native reading.
+ * 1. Follow a launcher through missing rows until it returns.
+ * 2. Exclude both processes from a native reading, then reuse the PID.
  * 3. Compare an early exit with a requested stop and failed-turn cleanup.
  *
  * @evidence contracts/testing.md#behavioral-verification The memory follower consumes process tables and the session closes a launcher that records stop messages.
@@ -45,14 +45,13 @@ export async function test_benchmark_memory_requires_the_live_watch_launcher(): 
       undefined,
       "an orphan was counted as a live watch",
     );
-    for (const table of [
-      [{ ...root, started: 3 }, helper],
-      [{ ...root, resident: 0 }, helper],
-      [],
-    ])
+    for (const table of [[{ ...root, resident: 0 }, helper], []])
       assert.equal(await read(memory.idle(), table), undefined);
     assert.equal((await read(memory.idle(), [root, helper]))?.total, 30);
     assert.equal(await read(memory.now([1, 2]), [root, helper]), 0);
+    const successor = { ...root, started: 3 };
+    assert.equal(await read(memory.idle(), [successor, helper]), undefined);
+    assert.equal(await read(memory.idle(), [root, helper]), undefined);
   } finally {
     await memory.stop();
   }
