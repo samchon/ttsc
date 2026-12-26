@@ -17,7 +17,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The real recorder, Members and Has use an in-memory disk shared with the compiled Program.
 // @evidence contracts/testing.md#independent-expectations The authored links lead to src. A file miss affects value.ts alone. A directory miss affects both siblings.
-// @evidence contracts/testing.md#distinguishing-cases Neither alias has the target's basename. One lies below an ordinary package root. Duplicate failures share a probe and unrelated file names need none.
+// @evidence contracts/testing.md#distinguishing-cases Neither alias has the target's basename. One lies below an ordinary package root. Duplicate failures share a probe and unrelated file names need no directory resolution.
 // @evidence contracts/testing.md#execution-ownership This Go unit owns its disk, links, operation log and compiler. It opens no native watch.
 func TestResidentCompilationFollowsMissedDirectoryAliases(t *testing.T) {
   p := openResidentProject(t, []string{"--noEmit"}, `"strict":true`)
