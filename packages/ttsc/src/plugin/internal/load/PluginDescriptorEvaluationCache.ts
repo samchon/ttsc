@@ -36,15 +36,15 @@ import { realpathHostInputPaths } from "./realpathHostInputPaths";
  * (`hostInputHashes`), so only the answer of a descriptor supplying that
  * declaration is recorded (`declaresHostInputReads`). Each declared hash and
  * any supplied physical target must still match on a later read. Missing or
- * contradictory observations prevent publication and reuse. The caller
- * excludes evaluations that printed diagnostics because a hit replays none.
- * Startup preloads run before these observations and cannot authorize
- * persistence merely through a stable NODE_OPTIONS string. Besides options that
- * load no code, only `--require`/`-r` preloads whose exact physical paths are
- * listed in `TTSC_CACHE_TRUSTED_PRELOADS` are accepted. The key includes the
- * graph observed by the caller. Publication requires a matching startup graph
- * in the evaluator, which records the files from its startup and final graphs
- * for `read()` to verify on every hit.
+ * contradictory observations prevent publication and reuse. The caller excludes
+ * evaluations that printed diagnostics because a hit replays none. Startup
+ * preloads run before these observations and cannot authorize persistence
+ * merely through a stable NODE_OPTIONS string. Besides options that load no
+ * code, only `--require`/`-r` preloads whose exact physical paths are listed in
+ * `TTSC_CACHE_TRUSTED_PRELOADS` are accepted. The key includes the graph
+ * observed by the caller. Publication requires a matching startup graph in the
+ * evaluator, which records the files from its startup and final graphs for
+ * `read()` to verify on every hit.
  *
  * @evidence contracts/common.md#principled-implementation Persistent evaluation identity includes evaluator format, descriptor/context, working directory, effective environment, actual primary/secondary executable content identities, any trusted `--require` startup preload key part and ttsc version, while the evaluator child records the observed preload module graph into the entry's input proofs verified by `read()`. Acceptance checks recorded input observations and producer-declared external content, not every possible read; untrusted preloads, `--import` and `NODE_OPTIONS` that load code or change resolution refuse persistence.
  * @evidence contracts/common.md#clear-and-simple-design Locate/read/write separate key construction, proof validation and publication while the loader owns evaluation and its diagnostics.

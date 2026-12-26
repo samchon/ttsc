@@ -26,9 +26,9 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * Use it during the callback to account for skipped registrations (#3325). If
  * cleanup fails too, report both failures without retrying (#3356).
  *
- * The opener can accept synchronous notifications through `current`. Once
- * setup ends, only its published handle can deliver them. A later error
- * carries `ended`, even if a different handle fails in the same pass (#3397).
+ * The opener can accept synchronous notifications through `current`. Once setup
+ * ends, only its published handle can deliver them. A later error carries
+ * `ended`, even if a different handle fails in the same pass (#3397).
  *
  * @param covers Whether the watcher under the first key also hears the place of
  *   the second; none does by default.

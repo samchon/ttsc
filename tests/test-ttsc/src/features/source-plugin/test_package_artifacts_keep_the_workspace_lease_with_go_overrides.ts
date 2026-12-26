@@ -7,7 +7,8 @@ import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
 import { prepareSourcePackage } from "../../internal/prepareSourcePackage";
 
 /**
- * Verifies a Go object override leaves the workspace artifact lease intact (#3391).
+ * Verifies a Go object override leaves the workspace artifact lease intact
+ * (#3391).
  *
  * 1. Prepare a package with each override and attempt collection during use.
  * 2. Age the root before Go returns successfully or with an error.

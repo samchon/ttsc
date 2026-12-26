@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Call the hook again in the same cycle and require no further check. Close a
  *    watch during a check and discard both late output and rejection.
  * 4. Report a member outside the workspace by its link and by its target, and
- *    require both queues to check the link once with its full physical path.
- *    An unavailable path still claims the reported name.
+ *    require both queues to check the link once with its full physical path. An
+ *    unavailable path still claims the reported name.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production hook factory with a recording check and compares the configs it was asked to check and the returned result.
  * @evidence contracts/testing.md#independent-expectations Literal per-config reports fix the expected assembly and order. The target directory and file name come from creating the project before linking it.

@@ -180,9 +180,9 @@ export namespace PluginBuildLockProtocol {
   /**
    * Retire `generation` if it is still the held v3 one, by renaming `current/`
    * onto its tombstone. Returns `false` for an invalid token, a free lock or a
-   * different generation. A persistently unreadable generation throws.
-   * Either answer ends the generation's signs of life. On error only the
-   * holder that finished its work can stop them.
+   * different generation. A persistently unreadable generation throws. Either
+   * answer ends the generation's signs of life. On error only the holder that
+   * finished its work can stop them.
    *
    * Its nonempty destination must remain while the recorded holder or any
    * registered observer can still act. A pre-rename identity read alone would

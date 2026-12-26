@@ -32,9 +32,9 @@ const selectedConfigPath: PhysicalPath = (config) =>
  * `check` runs one delegated config and forwards the configs it reaches to the
  * given hook. The default runs once. A watch also receives the physical config
  * path claimed by this cycle so it can detect a different target (#3381).
- * `physicalPath` returns null when the lookup fails. The queue still claims
- * the reported spelling and uses its directory for diagnostics. The watch
- * receives null so it can detect removal and recovery (#3416).
+ * `physicalPath` returns null when the lookup fails. The queue still claims the
+ * reported spelling and uses its directory for diagnostics. The watch receives
+ * null so it can detect removal and recovery (#3416).
  *
  * @evidence contracts/common.md#principled-implementation Native checks report reached projects. Each representable delegated config goes through the established check pipeline with emission disabled and no consumer compiler-option overlay. A path resolution failure affects its own queue entry.
  * @evidence contracts/common.md#clear-and-simple-design A per-cycle closure shares visited identities between transitively reached checks without involving runtime or bundler entry points.
@@ -97,8 +97,8 @@ export namespace createWorkspaceProjectChecks {
    * @param shouldStop Optional shutdown predicate checked before and after each
    *   delegated config so closing a watch stops remaining queued configs
    *   cleanly without starting new work or appending shutdown stderr.
-   * @param physicalPath Resolves a config, returning null when unavailable.
-   *   An unrepresentable path throws.
+   * @param physicalPath Resolves a config, returning null when unavailable. An
+   *   unrepresentable path throws.
    * @returns An asynchronous delegated check hook for one watch cycle.
    */
   export function async(

@@ -16,8 +16,8 @@ import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/
  * evaluation from the caller; this unit does not execute that evaluator.
  *
  * 1. Contrast declaration presence and key coverage with value validation.
- * 2. Retarget a link with identical bytes. Check both a module and a file
- *    whose physical identity only the descriptor declared.
+ * 2. Retarget a link with identical bytes. Check both a module and a file whose
+ *    physical identity only the descriptor declared.
  * 3. Refuse incomplete/conflicting proofs and malformed or unreadable entries.
  *    Require a stored entry to name each ordinary input once.
  * 4. Write into a default workspace store, which is marked before its first entry,
@@ -425,7 +425,12 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       ["invalid realpath", { inputs: [[input, digest(bytes), 42]] }],
       [
         "contradictory duplicate rows",
-        { inputs: [[input, digest("other")], [input, digest(bytes)]] },
+        {
+          inputs: [
+            [input, digest("other")],
+            [input, digest(bytes)],
+          ],
+        },
       ],
       [
         "unproved declared input",

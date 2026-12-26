@@ -64,7 +64,8 @@ export function test_compilertraceobservations_order_missing_inputs(): void {
         if (step.done) return step.value;
       }
     } catch (error) {
-      if (error instanceof RuntimeInputContents.UnsettledInput) return undefined;
+      if (error instanceof RuntimeInputContents.UnsettledInput)
+        return undefined;
       throw error;
     } finally {
       contents.close();

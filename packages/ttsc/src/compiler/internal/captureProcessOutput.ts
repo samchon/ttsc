@@ -28,11 +28,11 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * project directories are still excluded from system temp selection.
  *
  * Read each stream from its original descriptor after the child exits. A
- * replacement lock can give the same names to another builder (#3365).
- * Disposal attempts to close both descriptors. It skips removal if the
- * directory identity has changed. A moved directory can remain.
- * This assumes cooperative access during setup and between the identity
- * check and removal. The caller must dispose the capture even if a read fails.
+ * replacement lock can give the same names to another builder (#3365). Disposal
+ * attempts to close both descriptors. It skips removal if the directory
+ * identity has changed. A moved directory can remain. This assumes cooperative
+ * access during setup and between the identity check and removal. The caller
+ * must dispose the capture even if a read fails.
  *
  * @evidence contracts/common.md#principled-implementation An explicit directory has no fallback. An automatic record directory can fall back to system temp. Positional reads start at zero on the original handles even when child writes advanced their offsets. A short stream fails the read.
  * @evidence contracts/common.md#clear-and-simple-design One capture owns two descriptors and their private directory. The shared record-parent selector checks the descriptor's existing cache before allocation; acquisition rollback and disposal share cleanup helpers.
@@ -150,8 +150,8 @@ function closeQuietly(fd: number): void {
 /**
  * Remove the capture directory without letting cleanup replace a result.
  *
- * Check the directory after closing the files. A grandchild can still hold
- * an inherited handle and prevent removal on Windows.
+ * Check the directory after closing the files. A grandchild can still hold an
+ * inherited handle and prevent removal on Windows.
  */
 function removeQuietly(directory: string, owner: fs.BigIntStats): void {
   try {

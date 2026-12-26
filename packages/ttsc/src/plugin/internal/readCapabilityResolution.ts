@@ -184,9 +184,9 @@ function pluginSourceProven(
 }
 
 /**
- * Check the writer's sorted, distinct input list against both maps before
- * using a target as a path. A file with reserved marker bytes has no current
- * hash, so two matching omissions must never count as a proof (#3384).
+ * Check the writer's sorted, distinct input list against both maps before using
+ * a target as a path. A file with reserved marker bytes has no current hash, so
+ * two matching omissions must never count as a proof (#3384).
  */
 function isEntry(value: unknown): value is ITtscCapabilityResolutionEntry {
   if (typeof value !== "object" || value === null) return false;

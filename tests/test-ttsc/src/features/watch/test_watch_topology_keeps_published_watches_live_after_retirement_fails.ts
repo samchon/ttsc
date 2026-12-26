@@ -85,7 +85,11 @@ export async function test_watch_topology_keeps_published_watches_live_after_ret
     );
     assert.equal(handles.length, 2);
     handles[1]!.fail(ended);
-    assert.equal(handles.length, 3, "published file watch was treated as setup");
+    assert.equal(
+      handles.length,
+      3,
+      "published file watch was treated as setup",
+    );
     await topology.whenIdle();
     assert.deepEqual(closed, [0, 1]);
     assert.deepEqual(errors, [ended]);
@@ -130,6 +134,9 @@ export async function test_watch_topology_keeps_published_watches_live_after_ret
   );
   assert.equal(complete, false);
   assert.deepEqual(phases, ["ended live", "setup refused"]);
-  assert.deepEqual(active.map((current) => current()), [false, false]);
+  assert.deepEqual(
+    active.map((current) => current()),
+    [false, false],
+  );
   assert.equal(live.size, 0);
 }

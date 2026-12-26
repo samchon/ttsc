@@ -2195,10 +2195,10 @@ function validatePluginHostInputs(
 }
 
 /**
- * Merge one descriptor field with the loader's observations. Each watched
- * input needs agreement from every reader, including alternate spellings
- * in the same declaration (#3412). A missing key after a conflict stays
- * missing even when the last spelling agrees with the first.
+ * Merge one descriptor field with the loader's observations. Each watched input
+ * needs agreement from every reader, including alternate spellings in the same
+ * declaration (#3412). A missing key after a conflict stays missing even when
+ * the last spelling agrees with the first.
  */
 function pluginHostInputProof(
   plugin: ITtscPlugin,

@@ -6,7 +6,8 @@ import { captureProcessOutput } from "../../../../../packages/ttsc/src/compiler/
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a replaced build lock cannot redirect diagnostics or cleanup (#3365).
+ * Verifies a replaced build lock cannot redirect diagnostics or cleanup
+ * (#3365).
  *
  * 1. Write both streams through the descriptors inherited by a compiler.
  * 2. Point the lock at a new holder with different output under the same names.

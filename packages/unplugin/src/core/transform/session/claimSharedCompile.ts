@@ -138,8 +138,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  * lock without publishing, the next waiter takes the lock instead. A holder
  * whose process has died, or whose heartbeat a waiter missed for 15 seconds of
  * its own watching, can lose the lock to that waiter. No clocks of two hosts
- * are compared, and a waiter that slept has not watched. A changing holder
- * has no deadline. If the lock cannot be inspected or reclaimed, the caller
+ * are compared, and a waiter that slept has not watched. A changing holder has
+ * no deadline. If the lock cannot be inspected or reclaimed, the caller
  * compiles locally without publishing (#3388). Native operations can block.
  *
  * The store outlives the processes that use it (samchon/ttsc#1483), so it
@@ -436,9 +436,9 @@ function missing(error: unknown): undefined {
 }
 
 /**
- * A released lock disappears. A dangling link still blocks mkdir (#3388).
- * Only a real directory may be reclaimed. Check the owner before opening it
- * so a link or pipe cannot supply a token or block a waiter.
+ * A released lock disappears. A dangling link still blocks mkdir (#3388). Only
+ * a real directory may be reclaimed. Check the owner before opening it so a
+ * link or pipe cannot supply a token or block a waiter.
  */
 async function readHolder(
   lock: string,
@@ -483,9 +483,9 @@ function watchSilence(now: () => number): (sign: string) => boolean {
 }
 
 /**
- * Take an abandoned lock away from its holder, and only that holder's.
- * Retry immediately after retirement. Back off after a competing change.
- * A refused move leaves the caller free to compile independently.
+ * Take an abandoned lock away from its holder, and only that holder's. Retry
+ * immediately after retirement. Back off after a competing change. A refused
+ * move leaves the caller free to compile independently.
  *
  * Removing the path would remove whatever lock is there by then, and two
  * reclaimers that saw the same abandoned holder would each remove the other's

@@ -14,9 +14,9 @@ import { ProcessIdentity } from "./ProcessIdentity";
  * `holder-<generation>` beside its generation while it holds the lock:
  *
  * - Windows and macOS let a process open a file so that no other can, and free it
- *   when the process ends, however it ends. The holder can also close the
- *   file after its work ends if retirement fails. On Linux the owner record's
- *   start time detects pid reuse but cannot prove task completion.
+ *   when the process ends, however it ends. The holder can also close the file
+ *   after its work ends if retirement fails. On Linux the owner record's start
+ *   time detects pid reuse but cannot prove task completion.
  * - A waiter on another process table, such as another container on the same
  *   volume, watches the file's modification time. The holder's event loop
  *   renews it. Work that blocks the loop for long renews it from a thread of

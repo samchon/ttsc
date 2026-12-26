@@ -343,10 +343,10 @@ function retargeted(root: string): Rows {
       await watch.watch.settle();
       const lines = watch.take();
       assert.ok(!lines.includes("change"));
-      assert.deepEqual(
-        lines.filter((line) => line.endsWith(" close")).sort(),
-        ["link close", "old close"],
-      );
+      assert.deepEqual(lines.filter((line) => line.endsWith(" close")).sort(), [
+        "link close",
+        "old close",
+      ]);
       if (lane === "resident") {
         assert.deepEqual(lines.slice(0, 2), ["link close", "link leave"]);
         assert.ok(lines.includes("link check {}"));

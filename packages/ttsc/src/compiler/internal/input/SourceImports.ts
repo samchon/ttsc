@@ -425,8 +425,8 @@ function entryStands(
 }
 
 /**
- * Leave ambiguous targets to the compiler. In particular, the other branch
- * of an import/require pair cannot answer for the selected one (#3409).
+ * Leave ambiguous targets to the compiler. In particular, the other branch of
+ * an import/require pair cannot answer for the selected one (#3409).
  *
  * @param entry `.` for the package itself, or a subpath as `./name`.
  */
@@ -455,7 +455,8 @@ function entryAnswered(
     const target =
       entry === "." ? (typings ?? types ?? main ?? "index") : entry;
     return (
-      typeof target === "string" && stands(answers, path.resolve(folder, target))
+      typeof target === "string" &&
+      stands(answers, path.resolve(folder, target))
     );
   }
   // As in the compiler's loadModuleFromExports, only conditions, arrays and
@@ -491,8 +492,8 @@ function entryAnswered(
 
 /**
  * TypeScript-Go's module/resolver.go tryAddingExtensions separates module
- * families. Only an implicit ending can also name a directory index here.
- * A more involved substitution stays a compiler question (#3409).
+ * families. Only an implicit ending can also name a directory index here. A
+ * more involved substitution stays a compiler question (#3409).
  */
 function stands({ members }: Answers, location: string): boolean {
   if (members.has(location)) return true;

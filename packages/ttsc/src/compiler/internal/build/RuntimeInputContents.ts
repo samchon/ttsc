@@ -66,9 +66,9 @@ export namespace RuntimeInputContents {
   export interface Session {
     /**
      * Witness `inputs` and return their rows in the given order. A path already
-     * witnessed in this session returns its first row. A projection can ask
-     * for the bytes of a present file. Consume them synchronously without
-     * modifying them. Only digests survive across calls (#3389).
+     * witnessed in this session returns its first row. A projection can ask for
+     * the bytes of a present file. Consume them synchronously without modifying
+     * them. Only digests survive across calls (#3389).
      *
      * @evidence contracts/common.md#principled-implementation One capture states one answer per path, so a path asked for twice gets the witness already taken instead of a second observation that could disagree.
      * @evidence contracts/common.md#clear-and-simple-design Batches let a caller derive later paths from earlier rows while the session keeps the single-witness rule.
@@ -88,8 +88,8 @@ export namespace RuntimeInputContents {
      * entry restamps its directory; editing an entry does not. It throws
      * {@link UnsettledInput} as a file's witness does. Unstamped sessions ask
      * nothing. A missing directory is ignored unless `nearest` requests the
-     * closest existing ancestor to witness a missing child (#3287). Pass
-     * the missing name itself so a dangling link cannot be skipped (#3386).
+     * closest existing ancestor to witness a missing child (#3287). Pass the
+     * missing name itself so a dangling link cannot be skipped (#3386).
      *
      * @evidence contracts/common.md#principled-implementation A directory's stamps move with its entries, so stamps that end before the reference show its current entries are those of that instant, as a file's show its bytes are.
      * @evidence contracts/common.md#clear-and-simple-design The same reference and refusal serve directories and files.

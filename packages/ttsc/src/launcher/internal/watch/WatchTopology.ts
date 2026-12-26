@@ -2327,10 +2327,10 @@ export class WatchTopology {
   }
 
   /**
-   * Remove the handle before calling the backend. A failed close must leave
-   * the current decision free to register a replacement and report the edit
-   * whose bytes it already acknowledged (#3397). Deliver each failure after
-   * that decision, or join it to shutdown if the owner closes first.
+   * Remove the handle before calling the backend. A failed close must leave the
+   * current decision free to register a replacement and report the edit whose
+   * bytes it already acknowledged (#3397). Deliver each failure after that
+   * decision, or join it to shutdown if the owner closes first.
    */
   private retireWatch(
     watchers: Map<string, DirectoryWatcher>,
@@ -7885,7 +7885,9 @@ function reconcileProjectInputChange(input: {
   const observed = input.changedInputs.filter((location) => {
     const key = input.identities.resolve(location).key;
     return (
-      input.selectionChanged || !directories.has(key) || !memberAncestors.has(key)
+      input.selectionChanged ||
+      !directories.has(key) ||
+      !memberAncestors.has(key)
     );
   });
   const changed = input.changed;

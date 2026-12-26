@@ -2317,9 +2317,7 @@ export namespace RuntimeBuildCache {
   }
 
   /** Recover the exact variant from a producer job's recorded inputs. */
-  function parkedJobKey(
-    job: ReturnType<typeof unsealJob>,
-  ): string | undefined {
+  function parkedJobKey(job: ReturnType<typeof unsealJob>): string | undefined {
     // Only a storable result is parked, and the key names whether the request
     // was emit-only, so a result that completed normally keeps its key.
     if (
@@ -2390,9 +2388,9 @@ export namespace RuntimeBuildCache {
 
   /**
    * A directory move preserves the identities of its files. Trust the private
-   * store to report writes through these stamps. This cannot detect damage
-   * that preserves all metadata. Reading the bodies would defeat parking for
-   * short runs and oversized emits (#1859, #2153, #3392).
+   * store to report writes through these stamps. This cannot detect damage that
+   * preserves all metadata. Reading the bodies would defeat parking for short
+   * runs and oversized emits (#1859, #2153, #3392).
    */
   function stampOutput(stamps: string[], name: string, file: string): number {
     const stat = fs.lstatSync(file, { bigint: true });

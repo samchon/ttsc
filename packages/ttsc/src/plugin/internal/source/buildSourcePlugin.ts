@@ -81,9 +81,9 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * bounded build owner starts again.
  *
  * Each command ends placement reuse before the next cache write, including
- * artifact preparation and cleanup (#3335). A build that uses workspace
- * package artifacts takes the workspace lease even when the caller supplies
- * a separate Go object cache (#3391).
+ * artifact preparation and cleanup (#3335). A build that uses workspace package
+ * artifacts takes the workspace lease even when the caller supplies a separate
+ * Go object cache (#3391).
  *
  * Where nothing but change times moved, the toolchain is not changed yet:
  * another installation that links the same file of a package store moves them

@@ -283,9 +283,8 @@ export function prepareExecution(
  */
 export namespace prepareExecution {
   /**
-   * Release the emit and deferred publications before trying to remove the
-   * run directory. A busy or protected directory may survive until a later
-   * sweep.
+   * Release the emit and deferred publications before trying to remove the run
+   * directory. A busy or protected directory may survive until a later sweep.
    */
   export function abandon(
     run: Pick<

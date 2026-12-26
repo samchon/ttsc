@@ -77,13 +77,19 @@ export async function test_watch_topology_recovers_when_replaced_watches_fail_to
       const replacement = path.join(root, "replacement");
       fs.writeFileSync(replacement, "export const value = 2;");
       fs.renameSync(replacement, file);
-      assert.doesNotThrow(handles[0]!, "failed close interrupted a replacement");
+      assert.doesNotThrow(
+        handles[0]!,
+        "failed close interrupted a replacement",
+      );
       const edit = { kind: "compiler", path: file };
       assert.deepEqual(seen.splice(0), ["open", edit]);
       if (stop) {
-        assert.throws(() => topology.close(), (error: unknown) => {
-          return error === failure;
-        });
+        assert.throws(
+          () => topology.close(),
+          (error: unknown) => {
+            return error === failure;
+          },
+        );
         await topology.whenIdle();
         assert.deepEqual(seen, []);
       } else {

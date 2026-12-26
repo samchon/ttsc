@@ -28,8 +28,8 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  *
  * 1. Record an answer over host inputs; require its declarations back, also under
  *    a per-run variable, and none under any other variable or Node runtime.
- * 2. Corrupt either map, substitute a directory for a binary or omit a digest
- *    that the current observer also withholds. Require a miss in each case.
+ * 2. Corrupt either map, substitute a directory for a binary or omit a digest that
+ *    the current observer also withholds. Require a miss in each case.
  * 3. Record an answer over a Go module; move its bytes, metadata, recorded digest,
  *    recorded state and build environment apart.
  * 4. Require the writer to refuse inputs without a proof or under a moved

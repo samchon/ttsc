@@ -17,8 +17,8 @@ import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/laun
  *    hardlinked job, and require their bytes unchanged.
  * 2. Redirect the request and the pending folders by links, and require a build of
  *    its own and nothing written through the links.
- * 3. Replace a parked build. Require an intact replacement on the original
- *    move and on replay before retiring a previous build of that variant.
+ * 3. Replace a parked build. Require an intact replacement on the original move
+ *    and on replay before retiring a previous build of that variant.
  * 4. Publish inline and deferred, and require the parked output to stay until the
  *    publication is whole.
  *

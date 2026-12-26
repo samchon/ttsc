@@ -6,8 +6,8 @@ import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/int
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that deferred publication cannot store equal-size replacements.
- * The program owns its directory between the publisher's batches (#3414).
+ * Verifies that deferred publication cannot store equal-size replacements. The
+ * program owns its directory between the publisher's batches (#3414).
  *
  * 1. Defer a fresh build or adopt one previously parked.
  * 2. After a read batch, rewrite the outputs with different equal-length text.

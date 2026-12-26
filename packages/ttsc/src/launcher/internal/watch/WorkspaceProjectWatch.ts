@@ -156,8 +156,8 @@ export class WorkspaceProjectWatch {
    * files at the membership revision the check saw, after the cycle's output.
    *
    * A cycle that threw says nothing about which projects the consumer still
-   * delegates, so its unreached projects stay watched for the next cycle.
-   * A replaced config already has a new owner even in that case.
+   * delegates, so its unreached projects stay watched for the next cycle. A
+   * replaced config already has a new owner even in that case.
    *
    * @param complete False when the cycle threw before reporting its result.
    * @evidence contracts/common.md#principled-implementation Closing follows the delegations a completed cycle reported; registration precedes the second check so no edit falls between them. A project that registered before its check left no captured inputs and no window to verify.

@@ -16,9 +16,9 @@ import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
  * bytes remain quiet before this classifier is observed.
  *
  * A directory can name the entries that count in it. Any other entry there
- * changes no selection, so neither its event nor its digest is one (#2146).
- * A scan that proves a selection entry changed sets `selectionChanged`.
- * Even a simultaneous data event cannot explain that evidence (#3394).
+ * changes no selection, so neither its event nor its digest is one (#2146). A
+ * scan that proves a selection entry changed sets `selectionChanged`. Even a
+ * simultaneous data event cannot explain that evidence (#3394).
  *
  * @param identities The decision's identity transaction; absence creates a
  *   native one for this classification alone.

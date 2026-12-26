@@ -44,9 +44,9 @@ import { windowsGoEnvironment } from "./windowsGoEnvironment";
  */
 export namespace PluginBuildEnvironmentWitness {
   /**
-   * Recover the exact native path and kind of a filesystem witness key.
-   * Supply its recorded value to carry any required content or listing
-   * digest across a native polling boundary (#3382).
+   * Recover the exact native path and kind of a filesystem witness key. Supply
+   * its recorded value to carry any required content or listing digest across a
+   * native polling boundary (#3382).
    *
    * @evidence contracts/common.md#principled-implementation The namespace's encoding distinguishes followed metadata, links, directory identity, and non-filesystem observations.
    * @evidence contracts/common.md#clear-and-simple-design Consumers use one decoder and retain their own observation policy.
@@ -819,8 +819,8 @@ export namespace PluginBuildEnvironmentWitness {
   /**
    * Retire temporary byte checks only after matching the captured file and
    * digest under a fresh, settled metadata bracket. A failed probe keeps the
-   * original byte requirement for the caller's normal validation.
-   * Return whether the caller also needs a clock for directory listings.
+   * original byte requirement for the caller's normal validation. Return
+   * whether the caller also needs a clock for directory listings.
    *
    * @evidence contracts/common.md#principled-implementation Both observations match the original signature and an intervening byte read matches the original digest.
    * @evidence contracts/common.md#clear-and-simple-design The process owner shortens file proofs here. The same scan flags fallback directories for promotion after the caller has validated their entries.

@@ -605,9 +605,9 @@ export namespace NativeSourcePackages {
   }
 
   /**
-   * Read metadata in an already prepared workspace, including cold builds.
-   * The optional realpath reader must resolve directories synchronously like
-   * the default `fs.realpathSync.native` and propagate filesystem errors.
+   * Read metadata in an already prepared workspace, including cold builds. The
+   * optional realpath reader must resolve directories synchronously like the
+   * default `fs.realpathSync.native` and propagate filesystem errors.
    *
    * @evidence contracts/common.md#principled-implementation Actual Go list uses the supplied pinned tool, effective build environment and builder flags; results are matched to requested physical directories.
    * @evidence contracts/common.md#clear-and-simple-design One command handles distinct entries, framing delegates to parse, and physical lookup restores requested order.

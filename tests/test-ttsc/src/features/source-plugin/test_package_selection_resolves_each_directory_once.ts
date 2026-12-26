@@ -7,8 +7,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
- * Verifies package matching resolves each directory once per Go reply.
- * Several requests can name one package through the same path or a link.
+ * Verifies package matching resolves each directory once per Go reply. Several
+ * requests can name one package through the same path or a link.
  *
  * 1. Return two packages in reverse order for three requests.
  * 2. Request a link twice and change its target between replies.

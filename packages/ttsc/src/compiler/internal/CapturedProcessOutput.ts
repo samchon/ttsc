@@ -5,8 +5,8 @@
  * Produced by {@link captureProcessOutput}. Pass `stdoutFd` and `stderrFd` as
  * the child's stdio, read the streams back after it exits, and always call
  * `dispose` to attempt descriptor closure and private-directory removal.
- * Removal skips a replacement directory. Cleanup errors are suppressed,
- * so calling it does not certify native release.
+ * Removal skips a replacement directory. Cleanup errors are suppressed, so
+ * calling it does not certify native release.
  *
  * @evidence contracts/common.md#principled-implementation Descriptors receive child writes and serve reads. The broker can reopen the supplied paths for a retry while they still name the same files.
  * @evidence contracts/common.md#clear-and-simple-design The interface groups both streams under one disposal operation, while exposed native descriptors remain the caller responsibility; encoding is chosen at read time.
