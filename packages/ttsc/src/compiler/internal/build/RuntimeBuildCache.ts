@@ -199,7 +199,7 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only successful complete emits are published; malformed, oversized, damaged or unproved documents fall through to the caller's real producer without changing compiler selection.
    * @evidence contracts/common.md#meaningful-documentation Native prose states what names and what proves a build, producer-root coordinates, callback error policy and recoverable cache IO.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links. Relocation uses native separators and requires a normalized absolute path before resolving an alternate spelling. Distinct keys cannot relocate to one output.
-   * @evidence contracts/performance.md#efficient-algorithms The replay's owner governs input work. A hit parses the record and index, checks membership while relocating each provenance key once and verifies each body once. Runtime hits place one bundle plus distinct directories when possible. Publication walks private fresh output and writes it once.
+   * @evidence contracts/performance.md#efficient-algorithms A hit checks membership while relocating each provenance key once. A bundle supplies its index. Parked adoption and seeding index regular names during the move check without reading bodies. Publication uses its own output listing.
    * @evidence contracts/performance.md#reuse-equivalent-work A format-and-identity digest names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second replay could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local output buffers and the written document are bounded by the 128 MiB admission ceiling; partial restores are unlinked and staging removal is attempted in finally. Collector failures can retain files under the existing cache policy.
    */
@@ -661,6 +661,14 @@ export namespace RuntimeBuildCache {
         report("not-recorded", "no-emitted-outputs", key);
         return false;
       }
+      // Publishing directly from a park must check the producer's listing
+      // before dropping it from the stored record (#3295).
+      let publicationResult = result;
+      if (outputs !== props.emitDir) {
+        const index = new Set<string>();
+        for (const { name } of names) index.add(name);
+        publicationResult = relocate(result, emitDir, emitDir, index);
+      }
       // The compiler's emitted-file listing repeats outputs the provenance and
       // the bundle already name, and nothing that restores a build reads it,
       // so the record does not carry every output path a second time.
@@ -669,7 +677,7 @@ export namespace RuntimeBuildCache {
         checkedFiles: _checked,
         lintedFiles: _linted,
         ...recorded
-      } = result;
+      } = publicationResult;
       const payload = JSON.stringify({
         identity: request,
         emitDir,
@@ -1178,9 +1186,9 @@ export namespace RuntimeBuildCache {
           const job = (() => {
             try {
               const jobFile = path.join(parked, "job.json");
+              if (!fs.lstatSync(parked).isDirectory()) return undefined;
               const stat = fs.lstatSync(jobFile);
-              if (props.canChange !== undefined && !stat.isFile())
-                return undefined;
+              if (!stat.isFile()) return undefined;
               return readDocument(jobFile, stat, JSON.parse);
             } catch {
               return undefined;
@@ -1195,8 +1203,9 @@ export namespace RuntimeBuildCache {
           }
           try {
             const outputs = path.join(parked, "outputs");
-            if (!canMoveTree(parked, props.canChange)) continue;
+            if (!fs.lstatSync(outputs).isDirectory()) continue;
             if (props.defer === undefined && props.parkIn === undefined) {
+              if (!canMoveTree(parked, props.canChange)) continue;
               // An oversized build stays parked for the runs that adopt it.
               published =
                 finish(
@@ -1219,6 +1228,12 @@ export namespace RuntimeBuildCache {
               }
               continue;
             }
+            // A managed store must permit the tree before any replay. A
+            // private store can defer its listing until the inputs hold.
+            const files =
+              props.canChange === undefined
+                ? undefined
+                : parkedFiles(parked, props.canChange);
             const result: TtscBuildResult =
               job.recorded === true
                 ? job.result
@@ -1249,8 +1264,12 @@ export namespace RuntimeBuildCache {
                   ? undefined
                   : { ...job, result, recorded: true, state: undefined },
             };
-            const relocated = relocate(result, job.emitDir, props.emitDir);
-            if (!fs.lstatSync(outputs).isDirectory()) continue;
+            const relocated = relocate(
+              result,
+              job.emitDir,
+              props.emitDir,
+              files ?? parkedFiles(parked),
+            );
             let launcherAdoption: ParkRequest["launcherAdoption"];
             let receipt: string | undefined;
             if (launcherAdopts) {
@@ -1395,6 +1414,7 @@ export namespace RuntimeBuildCache {
         for (const candidate of candidates) {
           for (const parked of parkedBuilds(candidate.key)) {
             try {
+              if (!fs.lstatSync(parked).isDirectory()) continue;
               const jobFile = path.join(parked, "job.json");
               const stat = fs.lstatSync(jobFile);
               if (
@@ -1412,11 +1432,12 @@ export namespace RuntimeBuildCache {
               )
                 continue;
               const outputsDir = path.join(parked, "outputs");
-              if (!canMoveTree(parked, props.canChange)) continue;
+              if (!fs.lstatSync(outputsDir).isDirectory()) continue;
               const relocated = relocate(
                 job.result,
                 job.emitDir,
                 props.emitDir,
+                parkedFiles(parked, props.canChange),
               );
               const seeded = RuntimeIncrementalState.seedEmitDir({
                 targetEmitDir: props.emitDir,
@@ -2150,13 +2171,28 @@ export namespace RuntimeBuildCache {
       : digest(identity + "\0" + JSON.stringify(entries));
   }
 
+  /** Index only regular descendants of the parked output directory (#3295). */
+  function parkedFiles(
+    parked: string,
+    canChange?: (directory: string) => boolean,
+  ): ReadonlySet<string> {
+    const prefix = path.join(parked, "outputs") + path.sep;
+    const files = new Set<string>();
+    const safe = canMoveTree(parked, canChange, (file) => {
+      if (file.startsWith(prefix)) files.add(file.slice(prefix.length));
+    });
+    if (!safe) throw new Error("unsafe parked runtime outputs");
+    return files;
+  }
+
   /** Check a complete move tree without following linked directories. */
   function canMoveTree(
     directory: string,
     canChange?: (directory: string) => boolean,
+    visitFile?: (file: string) => void,
   ): boolean {
-    if (canChange === undefined) return true;
-    if (!canChange(directory)) return false;
+    if (canChange === undefined && visitFile === undefined) return true;
+    if (canChange?.(directory) === false) return false;
     try {
       const children =
         process.platform === "win32"
@@ -2164,13 +2200,19 @@ export namespace RuntimeBuildCache {
           : readPosixDirectoryEntries(directory);
       return children.every((child) => {
         const name = child.name.toString();
-        return (
-          (!Buffer.isBuffer(child.name) ||
-            Buffer.from(name).equals(child.name)) &&
-          !child.isSymbolicLink() &&
-          (!child.isDirectory() ||
-            canMoveTree(path.join(directory, name), canChange))
-        );
+        if (
+          (Buffer.isBuffer(child.name) &&
+            !Buffer.from(name).equals(child.name)) ||
+          child.isSymbolicLink()
+        )
+          return false;
+        if (child.isDirectory())
+          return canMoveTree(path.join(directory, name), canChange, visitFile);
+        if (visitFile !== undefined) {
+          if (!child.isFile()) return false;
+          visitFile(path.join(directory, name));
+        }
+        return true;
       });
     } catch {
       return false;
@@ -2335,7 +2377,7 @@ export namespace RuntimeBuildCache {
     result: TtscBuildResult,
     previous: string,
     current: string,
-    outputs?: ReadonlyMap<string, unknown>,
+    outputs?: Pick<ReadonlySet<string>, "has">,
   ): TtscBuildResult {
     const { bundledOutputs: _previousBundle, ...producer } = result;
     const native = (file: string): string =>
