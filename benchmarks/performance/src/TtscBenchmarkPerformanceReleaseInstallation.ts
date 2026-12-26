@@ -236,21 +236,38 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     );
   }
 
-  /** Complete environment of every process of a variant. */
+  /** Keep the harness settings but use the installed tools and private caches. */
   public environment(
     variant: ITtscBenchmarkPerformanceRelease.Variant,
   ): NodeJS.ProcessEnv {
-    const temporary: string = path.join(this.state(variant), "tmp");
-    return {
-      ...process.env,
-      GOCACHE: path.join(this.state(variant), "go"),
-      GOTMPDIR: path.join(this.state(variant), "gotmp"),
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    // On Windows an inherited spelling can shadow the key we set below.
+    for (const key of Object.keys(env)) {
+      const name: string = key.toUpperCase();
+      if (
+        (name.startsWith("TTSC_") && !name.startsWith("TTSC_BENCH_")) ||
+        name.startsWith("TTSX_") ||
+        name === "TTSC_BENCH_ADDITION" ||
+        name === "GOCACHE" ||
+        name === "GOCACHEPROG" ||
+        name === "GOTMPDIR" ||
+        name === "TEMP" ||
+        name === "TMP" ||
+        name === "TMPDIR"
+      )
+        delete env[key];
+    }
+    const state: string = this.state(variant);
+    const temporary: string = path.join(state, "tmp");
+    return Object.assign(env, {
+      GOCACHE: path.join(state, "go"),
+      GOTMPDIR: path.join(state, "gotmp"),
       TEMP: temporary,
       TMP: temporary,
       TMPDIR: temporary,
       // The host process cannot import this module.
       TTSC_BENCH_ADDITION: TtscBenchmarkPerformanceReleaseInstallation.ADDITION,
-    };
+    });
   }
 
   /** Builds the plugin of a project, so that no later measure contains it. */
