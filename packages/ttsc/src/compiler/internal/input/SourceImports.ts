@@ -34,7 +34,7 @@ export namespace SourceImports {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A source that cannot be read names nothing and is told as missing.
    * @evidence contracts/common.md#meaningful-documentation The returned fields state what each kind means.
    * @evidence contracts/portability.md#os-neutral-implementation Native path functions resolve a relative specifier from the source's directory.
-   * @evidence contracts/performance.md#efficient-algorithms The word search resumes after the comments it inspected. A failed search for a block terminator rules out later closers.
+   * @evidence contracts/performance.md#efficient-algorithms The word search advances independently of the comment scan. Overlapping comments share their terminator and resume together, so each character is visited a bounded number of times.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller knows whether the source moved.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy, which refers neither to the text nor to the folders a path was joined of.
    */
@@ -61,25 +61,61 @@ export namespace SourceImports {
       );
     const bindings = new Set<string>();
     const effects = new Set<string>();
-    // Comments can precede the parenthesis as well as the name (#3074).
-    // Never try every partition of a run of comments on a miss (#2619).
-    // A word in a comment line cannot start a block over the next import.
-    const word = /^[^\S\r\n\u2028\u2029]*\/\/.*|\b(import|from|require)\b\s*/gm;
+    // A word might be prose. Neither its apparent comments nor a quoted
+    // name may advance the search past another word (#3318).
+    // Even a leading // can be inside a block, a continued string or a
+    // template. Stop skipping at a possible closer or substitution.
+    const word =
+      /^[^\S\r\n\u2028\u2029]*\/\/[^*"'$`\r\n\u2028\u2029]*|\b(import|from|require)\b\s*/gm;
     const quoted = /(["'`])([^"'`\r\n]+)\1/y;
-    let blocks = true;
-    for (let match; (match = word.exec(text)) !== null; ) {
-      if (!match[1]) continue;
-      let at = word.lastIndex;
-      if (text[at] === "/") at = skipComments(text, at, blocks);
-      const call = text[at] === "(";
-      if (call) at = skipComments(text, at + 1, blocks);
-      if (blocks && text.startsWith("/*", at)) blocks = false;
+    const scan = { until: Infinity, line: -1, block: -1 };
+    // A comment that spans another word waits for its end. All line
+    // comments in flight end at the same newline. Blocks share the next
+    // terminator unless its star belongs to the opening delimiter (#2619).
+    const waiting = new Map<number, number>();
+    const advance = (): RegExpExecArray | null => {
+      for (let match; (match = word.exec(text)) !== null; )
+        if (match[1]) return match;
+      return null;
+    };
+    let next = advance();
+    const first = (): number => {
+      let at = next?.index ?? Infinity;
+      if (waiting.size)
+        for (const end of waiting.keys()) at = Math.min(at, end);
+      return at;
+    };
+    while (next || waiting.size) {
+      let at = first();
+      let kinds: number;
+      if (next && next.index === at) {
+        // A word cannot itself be a name or an opening parenthesis.
+        kinds = next[1] === "import" ? EFFECT : BINDING;
+        if (waiting.size) waiting.delete(at);
+        at = word.lastIndex;
+        next = advance();
+        scan.until = first();
+        if (text[at] === "/") at = skipComments(text, at, scan);
+      } else {
+        kinds = waiting.get(at)!;
+        waiting.delete(at);
+        scan.until = first();
+        at = skipComments(text, at, scan);
+      }
+      if (at < scan.until && text[at] === "(" && kinds !== CALL) {
+        kinds = CALL;
+        at = skipComments(text, at + 1, scan);
+      }
+      if (at >= scan.until) {
+        waiting.set(at, (waiting.get(at) ?? 0) | kinds);
+        continue;
+      }
       quoted.lastIndex = at;
       const name = quoted.exec(text);
-      word.lastIndex = name ? quoted.lastIndex : at;
       if (name) {
-        const names = match[1] === "import" && !call ? effects : bindings;
-        names.add(located(name[2]!));
+        const module = located(name[2]!);
+        if ((kinds & EFFECT) !== 0) effects.add(module);
+        if ((kinds & (BINDING | CALL)) !== 0) bindings.add(module);
       }
     }
     const references = new Set<string>();
@@ -250,6 +286,12 @@ type Answers = {
   /** Package folders by import name and the parent of node_modules. */
   packages: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
 };
+
+// A shared comment can follow several words. A call has already consumed
+// its parenthesis, so only the other two forms may still take one (#3074).
+const EFFECT = 1;
+const BINDING = 2;
+const CALL = 4;
 
 const REFERENCE =
   /^[^\S\r\n]*\/\/\/\s*<reference\s[^>\r\n]*?\b(path|types)\s*=\s*(["'])([^"'\r\n]+)\2/gm;
