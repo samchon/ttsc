@@ -151,9 +151,14 @@ export function test_compilertraceobservations_track_literal_include_membership(
     )?.identity();
   });
   assert.ok(identity);
+  const { format } = JSON.parse(identity);
   assert.ok(
-    JSON.parse(identity).format > 5,
+    format > 5,
     "a request could replay an incomplete native graph proof",
+  );
+  assert.ok(
+    format > 7,
+    "a request could replay an incomplete project reference proof",
   );
   fs.writeFileSync(config, JSON.stringify({ include: ["*.ts"] }));
   assert.equal(observe(false), undefined);

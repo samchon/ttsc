@@ -3,6 +3,7 @@ import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
 import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
+import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
@@ -60,8 +61,10 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * - Project references: a single-project compile records transitive config
  *   inputs, missing targets and the redirects it uses. In TypeScript 7.1 each
  *   config fixes the source root. Other compiler lines also retain a derived
- *   root when the config does not explicitly fix one. An incomplete chain
- *   prevents publication.
+ *   root when the config does not explicitly fix one. A parent whose file
+ *   count gates a reference diagnostic keeps its includes. Listed declaration
+ *   outputs keep the possible source names that can redirect their imports.
+ *   An incomplete chain prevents publication.
  *
  * Paths are witnessed after the compile too, so a link that moved, or a folder
  * renamed into place, after the clock reference leaves nothing recorded: the
@@ -75,7 +78,7 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, directory listings are recorded whole, and a descent is skipped only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state what the compiler reports, what it does not, how each gap is covered, and why recording replaces the per-run query.
  * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve; directory kinds follow links as the compiler's enumeration does, and names are compared as returned.
- * @evidence contracts/performance.md#efficient-algorithms One pass over the output and one content witness per read file. Each include base needs a directory walk or a literal file check. Literals already read need no extra lookup. Only an unaudited compiler line can require an additional walk per reference.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over the output and one content witness per read file. Each include base needs a directory walk or a literal file check. Declaration paths visit their ancestor directories to find matching reference outputs. Fixed references avoid walking unrelated source trees.
  * @evidence contracts/performance.md#reuse-equivalent-work The returned population is stored with the emit and replayed by every later run in place of a compiler query.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The population grows with the Program's files, probes and include directories and transfers to the caller; no handle is retained.
  */
@@ -242,7 +245,6 @@ export namespace CompilerTraceObservations {
       props.configPaths[props.configPaths.length - 1]!,
       configs,
       configOf,
-      props.manifestLine !== "7.1",
     );
     if (referenced === undefined) return undefined;
     for (const missingDir of referenced.missingDirectories)
@@ -314,28 +316,106 @@ export namespace CompilerTraceObservations {
       }
     }
 
-    // Only this project's own root population belongs in the listing proof.
-    const extensions = CompilerRootNames.extensions(
-      props.configPaths,
-      props.compilerArgs,
-      configOf,
-      props.rootSelection,
-    );
-    const roots = (into: typeof at): void => {
-      let parents: Set<string> | undefined;
-      for (const { base, recursive } of project.includes) {
-        if (recursive) {
-          list(base, project.descends, into, props.contents, extensions);
-          if (!project.mixedLiterals?.has(base)) continue;
+    const listings = [
+      {
+        groups: project,
+        extensions: CompilerRootNames.extensions(
+          props.configPaths,
+          props.compilerArgs,
+          configOf,
+          props.rootSelection,
+        ),
+      },
+    ];
+    const literals = new Set<string>();
+    const declarations =
+      referenced.configChains.length === 0
+        ? []
+        : listed.filter((file) => /\.d\.[cm]?ts$/i.test(file));
+    // Each output directory points to its possible source directories and
+    // whether any of their projects can map JavaScript to declarations.
+    const redirects = new Map<string, Map<string, boolean>>();
+    for (const chain of referenced.configChains) {
+      const { configPaths, rootSelection } = chain;
+      const config = configPaths[configPaths.length - 1]!;
+      const inferred =
+        props.manifestLine === "7.1"
+          ? undefined
+          : CompilerRootNames.sourceRoot(configPaths, configOf, rootSelection);
+      if (inferred !== undefined) at(config).sourceRoot = inferred;
+      if (!chain.checkMembership && declarations.length === 0) continue;
+      if (rootSelection.files && !rootSelection.include) continue;
+      const groups = compilerIncludeDirectories(
+        configPaths,
+        [],
+        configOf,
+        rootSelection,
+      );
+      if (groups === undefined) return undefined;
+      if (groups.includes.length === 0) continue;
+      const options = rootSelection.options;
+      const source =
+        typeof options.rootDir === "string"
+          ? options.rootDir
+          : (inferred ?? path.dirname(config));
+      const output = options.declarationDir ?? options.outDir;
+      const extensions = CompilerRootNames.extensions(
+        configPaths,
+        [],
+        configOf,
+        rootSelection,
+      );
+      // verifyProjectReferences tests whether the parent has any files
+      // (#3338). An explicit file already fixes that answer. A source above
+      // rootDir can also escape the output tree via .., so keep its listing.
+      if (
+        (chain.checkMembership && groups.files.length === 0) ||
+        (typeof output === "string" &&
+          groups.includes.some(({ base }) => !isPathWithin(base, source)))
+      ) {
+        listings.push({ groups, extensions });
+        continue;
+      }
+      if (declarations.length === 0) continue;
+      for (const { base, recursive } of groups.includes) {
+        if (!recursive || groups.mixedLiterals?.has(base)) literals.add(base);
+        if (!recursive) continue;
+        const destination =
+          typeof output === "string"
+            ? path.resolve(output, path.relative(source, base))
+            : base;
+        // A source can also displace a same-stem declaration directly in
+        // the include tree, independently of where outputs are written.
+        for (const directory of destination === base
+          ? [base]
+          : [base, destination]) {
+          const key = directory.toLowerCase();
+          let sources = redirects.get(key);
+          if (sources === undefined) redirects.set(key, (sources = new Map()));
+          if (sources.get(base) !== true)
+            sources.set(base, extensions?.includes(".js") ?? true);
         }
-        // A missing file and a new source both fail a directory listing
-        // (#3287). A content witness already proves presence. For any other
-        // literal, order its name against the compile and replay its kind.
+      }
+    }
+    if (redirects.size !== 0)
+      for (const file of declarations)
+        addRedirectSources(file, redirects, literals);
+    const roots = (into: typeof at): void => {
+      for (const { groups, extensions } of listings)
+        for (const { base, recursive } of groups.includes) {
+          if (recursive) {
+            list(base, groups.descends, into, props.contents, extensions);
+            if (!groups.mixedLiterals?.has(base)) continue;
+          }
+          literals.add(base);
+        }
+      let parents: Set<string> | undefined;
+      for (const base of literals) {
+        // A content witness already proves presence. For any other literal,
+        // order its name against the compile and replay its kind (#3287).
         if (observations[base]?.readFile?.ok) continue;
         const stat = fs.statSync(base, { throwIfNoEntry: false });
-        // A link's target can appear without changing the link's parent.
-        // A recursive walk has already ordered the target itself.
-        if (!recursive && stat !== undefined)
+        if (stat !== undefined && into(base).accessibleEntries === undefined)
           props.contents.settleDirectory(base);
         into(base).stat =
           stat === undefined
@@ -351,15 +431,6 @@ export namespace CompilerTraceObservations {
           props.contents.settleDirectory(parent, true);
     };
     roots(at);
-    for (const { configPaths, rootSelection } of referenced.configChains) {
-      const root = CompilerRootNames.sourceRoot(
-        configPaths,
-        configOf,
-        rootSelection,
-      );
-      if (root !== undefined)
-        at(configPaths[configPaths.length - 1]!).sourceRoot = root;
-    }
     // After every read, so no path moved between two of them either.
     props.contents.settlePaths(() => {
       const again: typeof observations = Object.create(null);
@@ -630,45 +701,88 @@ export namespace CompilerTraceObservations {
         continue;
       }
       const observation = at(directory);
+      // An overlapping project can accept more extensions. Keep the union
+      // and let an unfiltered listing (e.g. an automatic type root) win.
+      const prior = observation.rootExtensions;
+      const selected =
+        observation.accessibleEntries === undefined
+          ? extensions
+          : prior === undefined || extensions === undefined
+            ? undefined
+            : [...new Set([...prior, ...extensions])];
       observation.accessibleEntries = {
         directories: entries.directories,
-        files: CompilerRootNames.select(entries.files, extensions),
+        files: CompilerRootNames.select(entries.files, selected),
       };
-      if (extensions !== undefined) observation.rootExtensions = extensions;
+      if (selected !== undefined) observation.rootExtensions = selected;
+      else delete observation.rootExtensions;
       // Nothing below a returning link is listed, so the link itself must stay.
       if (returns) observation.realpath = { ok: true, path: physical! };
     }
   }
 
   /**
-   * Collect each transitive config chain and missing reference target. Keep the
-   * resolved declarations only for source root inference. Return `undefined` if
-   * any chain is incomplete or unreadable.
+   * getRedirectForResolution can resolve imports from the selected source
+   * of a listed declaration. Index include bases by their output directory
+   * so only matching ancestors supply candidates. An unrelated new sibling
+   * cannot produce this declaration (#2154, #3338).
+   */
+  function addRedirectSources(
+    file: string,
+    redirects: ReadonlyMap<string, ReadonlyMap<string, boolean>>,
+    literals: Set<string>,
+  ): void {
+    const extension = path.extname(file).toLowerCase();
+    const typed = extension === ".ts" ? [".ts", ".tsx"] : [extension];
+    const scripts =
+      extension === ".ts" ? [".js", ".jsx"] : [extension.replace("ts", "js")];
+    for (let directory = path.dirname(file); ; ) {
+      const sources = redirects.get(directory.toLowerCase());
+      if (sources !== undefined) {
+        const relative = path.relative(directory, file);
+        const stem = relative.slice(0, -(".d" + extension).length);
+        for (const [source, allowJs] of sources) {
+          for (const suffix of typed)
+            literals.add(path.resolve(source, stem + suffix));
+          if (allowJs)
+            for (const suffix of scripts)
+              literals.add(path.resolve(source, stem + suffix));
+        }
+      }
+      const parent = path.dirname(directory);
+      if (parent === directory) return;
+      directory = parent;
+    }
+  }
+
+  /** The declarations that can affect membership in one referenced project. */
+  interface ReferenceRoots {
+    configPaths: readonly string[];
+    rootSelection: NonNullable<ITtscParsedProjectConfig["rootSelection"]>;
+    checkMembership: boolean;
+  }
+
+  /**
+   * Collect each transitive config chain and missing reference target.
+   * Return `undefined` if any chain is incomplete or unreadable.
    */
   function collectProjectReferences(
     entryConfig: string,
     configs: Map<string, Readonly<Record<string, unknown>>>,
     configOf: (file: string) => Readonly<Record<string, unknown>>,
-    inferSourceRoots: boolean,
   ):
     | {
         readFiles: string[];
         missingFiles: string[];
         missingDirectories: string[];
-        /** Chains needed for source root inference, base configs first. */
-        configChains: Pick<
-          ITtscParsedProjectConfig,
-          "configPaths" | "rootSelection"
-        >[];
+        configChains: ReferenceRoots[];
       }
     | undefined {
     const readFiles = new Set<string>();
     const missingFiles = new Set<string>();
     const missingDirectories = new Set<string>();
-    const configChains: Pick<
-      ITtscParsedProjectConfig,
-      "configPaths" | "rootSelection"
-    >[] = [];
+    const configChains: ReferenceRoots[] = [];
+    const projects = new Map<string, ReferenceRoots>();
     const visited = new Set<string>([path.resolve(entryConfig)]);
     const queue = [path.resolve(entryConfig)];
 
@@ -684,7 +798,11 @@ export namespace CompilerTraceObservations {
       const baseDir = path.dirname(current);
       for (const ref of declared.references) {
         const resolvedRef = projectReferenceConfig(baseDir, ref);
-        if (resolvedRef === undefined || visited.has(resolvedRef)) continue;
+        if (resolvedRef === undefined) continue;
+        if (visited.has(resolvedRef)) {
+          checkParent(current, projects.get(resolvedRef));
+          continue;
+        }
         visited.add(resolvedRef);
         if (!fs.statSync(resolvedRef, { throwIfNoEntry: false })?.isFile()) {
           missingFiles.add(resolvedRef);
@@ -703,21 +821,36 @@ export namespace CompilerTraceObservations {
         } catch {
           return undefined;
         }
-        if (refProject.configInputsComplete !== true) return undefined;
+        if (
+          refProject.configInputsComplete !== true ||
+          refProject.rootSelection === undefined
+        )
+          return undefined;
         visited.add(path.resolve(refProject.path));
-        for (const [file, config] of refProject.configFiles ?? [])
+        for (const [file, config] of refProject.configFiles ?? []) {
+          // A custom mapper can introduce arbitrary source extensions.
+          if (
+            Array.isArray(config.contentMappers) &&
+            config.contentMappers.length !== 0
+          )
+            return undefined;
           configs.set(file, config);
+        }
 
         for (const file of refProject.configPaths)
           readFiles.add(path.resolve(file));
         for (const file of refProject.configInputs ?? [])
           readFiles.add(path.resolve(file));
 
-        if (inferSourceRoots)
-          configChains.push({
-            configPaths: refProject.configPaths,
-            rootSelection: refProject.rootSelection,
-          });
+        const chain: ReferenceRoots = {
+          configPaths: refProject.configPaths,
+          rootSelection: refProject.rootSelection,
+          checkMembership: false,
+        };
+        configChains.push(chain);
+        projects.set(resolvedRef, chain);
+        projects.set(path.resolve(refProject.path), chain);
+        checkParent(current, chain);
         queue.push(path.resolve(refProject.path));
       }
     }
@@ -728,5 +861,17 @@ export namespace CompilerTraceObservations {
       missingDirectories: [...missingDirectories],
       configChains,
     };
+
+    /** Shared children can be visited first through another parent. */
+    function checkParent(
+      current: string,
+      child: ReferenceRoots | undefined,
+    ): void {
+      if (child === undefined) return;
+      const options = child.rootSelection.options;
+      if (options.composite === true && options.noEmit !== true) return;
+      const parent = projects.get(current);
+      if (parent !== undefined) parent.checkMembership = true;
+    }
   }
 }

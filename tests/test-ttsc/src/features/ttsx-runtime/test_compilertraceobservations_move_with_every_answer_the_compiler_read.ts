@@ -94,7 +94,11 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
   write("lib/tsconfig.json", referenced());
   write("lib/src/index.ts", "export const lib: number = 1;\n");
   write("lib/dist/index.d.ts", "export declare const lib: number;\n");
-  write("deep/tsconfig.json", { files: [] });
+  // Keep the referenced child valid regardless of the library's file count.
+  write("deep/tsconfig.json", {
+    compilerOptions: { composite: true },
+    files: [],
+  });
   write("empty/readme.md", "");
   write("node_modules/dep/extra.js", "");
   write("node_modules/dep/package.json", dependency);
