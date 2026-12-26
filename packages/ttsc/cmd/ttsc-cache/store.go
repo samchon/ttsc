@@ -146,25 +146,40 @@ func (store *artifactStore) checkPackDirectories(owner string) error {
 }
 
 func (store *artifactStore) checkPackMarker(owner string, pack packageartifacts.Pack) error {
+  marker, err := store.readPackMarker(owner, pack)
+  if err != nil {
+    return err
+  }
+  return store.checkLiveFile(owner+"/.complete", marker)
+}
+
+func (store *artifactStore) readPackMarker(owner string, pack packageartifacts.Pack) (os.FileInfo, error) {
   name := owner + "/.complete"
   info, err := store.root.Lstat(name)
   if err != nil {
-    return err
+    return nil, err
   }
   expected := pack.SHA256 + "\n"
   if !info.Mode().IsRegular() || info.Size() != int64(len(expected)) {
-    return fmt.Errorf("invalid admission marker for pack %s", pack.Name)
+    return nil, fmt.Errorf("invalid admission marker for pack %s", pack.Name)
   }
   file, err := store.root.Open(name)
   if err != nil {
-    return err
+    return nil, err
   }
   defer file.Close()
   marker, err := io.ReadAll(io.LimitReader(file, int64(len(expected))+1))
   if err != nil || string(marker) != expected {
-    return fmt.Errorf("invalid admission marker for pack %s", pack.Name)
+    return nil, fmt.Errorf("invalid admission marker for pack %s", pack.Name)
   }
-  return nil
+  opened, err := file.Stat()
+  if err != nil {
+    return nil, err
+  }
+  if !sameBodyFile(info, opened) {
+    return nil, fmt.Errorf("admission marker changed for pack %s", pack.Name)
+  }
+  return opened, nil
 }
 
 // readMapping is the shared on-disk format for a recorded action. The writer
@@ -204,7 +219,7 @@ func (store *artifactStore) readMapping(actionID string) (mapping, error) {
 func (store *artifactStore) get(actionID string) (mapping, string, bool, error) {
   value, err := store.readMapping(actionID)
   if err == nil {
-    location, err := store.pinBody("overlay", value, nil)
+    location, err := store.pinBody("overlay", value, nil, nil)
     if errors.Is(err, os.ErrNotExist) {
       return mapping{}, "", false, nil
     }
@@ -222,8 +237,9 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
   value = mapping{OutputID: base.OutputID, Size: base.BodyLength}
   pack := store.packs[base.Pack]
   owner := filepath.ToSlash(filepath.Join("base", "packs", pack.Name+"-"+pack.SHA256))
+  var marker os.FileInfo
   if err = store.checkPackDirectories(owner); err == nil {
-    err = store.checkPackMarker(owner, pack)
+    marker, err = store.readPackMarker(owner, pack)
   }
   if errors.Is(err, os.ErrNotExist) {
     return mapping{}, "", false, nil
@@ -231,7 +247,16 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
   if err != nil {
     return mapping{}, "", false, err
   }
-  location, err := store.pinBody(owner, value, nil)
+  // A completed repair can publish a valid new marker. Let the next lookup
+  // observe its bodies from the start, just as for a withdrawn marker.
+  checkAdmission := func() error {
+    err := store.checkLiveFile(owner+"/.complete", marker)
+    if err != nil && !errors.Is(err, os.ErrNotExist) && store.checkPackMarker(owner, pack) == nil {
+      return os.ErrNotExist
+    }
+    return err
+  }
+  location, err := store.pinBody(owner, value, nil, checkAdmission)
   if errors.Is(err, os.ErrNotExist) {
     return mapping{}, "", false, nil
   }
@@ -276,7 +301,7 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
   }
   value := mapping{OutputID: outputID, Size: size}
   previous := store.pins[destination].file
-  location, err := store.pinBody("overlay", value, staged)
+  location, err := store.pinBody("overlay", value, staged, nil)
   if err != nil {
     return "", err
   }
@@ -339,15 +364,26 @@ func verifyBody(body io.Reader, value mapping) error {
   return nil
 }
 
-// sameBodyFile binds an immutable body's digest to the file that supplied it.
+// sameBodyFile binds verified body or marker bytes to the file that supplied them.
 // An in-place edit preserving both size and modification time is indistinguishable.
 func sameBodyFile(left, right os.FileInfo) bool {
   return left.Size() == right.Size() && left.ModTime().Equal(right.ModTime()) && os.SameFile(left, right)
 }
 
+func (store *artifactStore) checkLiveFile(name string, before os.FileInfo) error {
+  after, err := store.root.Lstat(name)
+  if err != nil {
+    return err
+  }
+  if !after.Mode().IsRegular() || !sameBodyFile(before, after) {
+    return fmt.Errorf("artifact file changed during verification: %s", name)
+  }
+  return nil
+}
+
 // pinBody verifies an output once. A successful link can supply the file
-// already digested by put. A lookup has only the store's live pins.
-func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileInfo) (string, error) {
+// already digested by put. A base lookup checks admission before each hit.
+func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileInfo, checkAdmission func() error) (string, error) {
   relative := filepath.ToSlash(filepath.Join(owner, "bodies", value.OutputID))
   info, err := store.bodyInfo(relative, value)
   if err != nil {
@@ -356,6 +392,11 @@ func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileI
   location := filepath.Join(store.path, filepath.FromSlash(relative))
   if pin, exists := store.pins[relative]; exists {
     if sameBodyFile(pin.info, info) {
+      if checkAdmission != nil {
+        if err := checkAdmission(); err != nil {
+          return "", err
+        }
+      }
       return location, nil
     }
     delete(store.pins, relative)
@@ -378,6 +419,16 @@ func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileI
     }
     file.Close()
     return "", fmt.Errorf("artifact body failed validation: %s", relative)
+  }
+  // Go opens the returned path. A repair can withdraw admission or replace
+  // that path while the original descriptor still verifies (#3266).
+  err = store.checkLiveFile(relative, after)
+  if err == nil && checkAdmission != nil {
+    err = checkAdmission()
+  }
+  if err != nil {
+    file.Close()
+    return "", err
   }
   store.pins[relative] = pinnedBody{file: file, info: after}
   return location, nil
