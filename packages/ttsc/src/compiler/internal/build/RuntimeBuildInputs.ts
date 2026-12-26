@@ -465,9 +465,9 @@ export namespace RuntimeBuildInputs {
         // Only private destination values are normalized. The relative layout
         // remains in the identity because source maps are output-relative.
         return (identified = JSON.stringify({
-          // Older traces could miss source redirects through package links,
-          // relative config inputs and manifest options (#3354, #3357, #3358).
-          format: 9,
+          // Earlier traces could attest absences first observed after
+          // the compile without ordering their parent directories (#3386).
+          format: 10,
           version: identities.version,
           compiler,
           args: inspected.args.map(privately),
@@ -598,7 +598,8 @@ export namespace RuntimeBuildInputs {
         );
       else if (
         parked?.observations !== null &&
-        typeof parked?.observations === "object"
+        typeof parked?.observations === "object" &&
+        !Array.isArray(parked.observations)
       ) {
         traced = parked.observations as Record<
           string,

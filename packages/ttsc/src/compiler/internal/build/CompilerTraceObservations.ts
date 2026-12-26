@@ -251,17 +251,24 @@ export namespace CompilerTraceObservations {
     if (referenced === undefined) return undefined;
     for (const missingDir of referenced.missingDirectories)
       at(missingDir).directoryExists = false;
-    for (const missingFile of referenced.missingFiles)
+    for (const missingFile of referenced.missingFiles) {
+      // References are reconstructed after the emitting run. A config may
+      // have disappeared along with its whole project since then (#3386).
+      props.contents.settleDirectory(missingFile, true);
       at(missingFile).fileExists = false;
+    }
 
     // The files the Program read, the config chain, transitive referenced
     // configs and every package.json the compiler found carry their content
     // and physical path.
+    const candidates = new Set([
+      ...props.configInputs.map((file) => path.resolve(file)),
+      ...referenced.readFiles,
+    ]);
     const read = new Set([
       ...listed,
       ...props.configPaths.map((file) => path.resolve(file)),
-      ...props.configInputs.map((file) => path.resolve(file)),
-      ...referenced.readFiles,
+      ...candidates,
       ...redirectConfigs,
       ...Object.keys(observations).filter(
         (file) =>
@@ -290,12 +297,17 @@ export namespace CompilerTraceObservations {
         if (hash === null) {
           // What the compiler listed or found was there when it read it. Only
           // a candidate it never named may have been absent all along.
-          if (members.has(file) || observations[file]?.fileExists === true)
+          if (
+            members.has(file) ||
+            configs.has(file) ||
+            redirectConfigs.has(file) ||
+            observations[file]?.fileExists === true
+          )
             return undefined;
-          // The manifest of a type package is read without a word, so its
-          // folder must show that it did not leave since.
-          if (typed.has(file))
-            props.contents.settleDirectory(path.dirname(file));
+          // The compiler never reports optional config and type package
+          // lookups. Their absence also needs a clock witness (#3386).
+          if (typed.has(file) || candidates.has(file))
+            props.contents.settleDirectory(file, true);
           at(file).fileExists = false;
           continue;
         }
@@ -433,8 +445,11 @@ export namespace CompilerTraceObservations {
         // A content witness already proves presence. For any other literal,
         // order its name against the compile and replay its kind (#3287).
         if (observations[base]?.readFile?.ok) continue;
-        const stat = fs.statSync(base, { throwIfNoEntry: false });
-        if (stat !== undefined && into(base).accessibleEntries === undefined)
+        const entry = fs.lstatSync(base, { throwIfNoEntry: false });
+        const stat = entry?.isSymbolicLink()
+          ? fs.statSync(base, { throwIfNoEntry: false })
+          : entry;
+        if (entry !== undefined && into(base).accessibleEntries === undefined)
           props.contents.settleDirectory(base);
         into(base).stat =
           stat === undefined
@@ -714,7 +729,7 @@ export namespace CompilerTraceObservations {
       physical,
       returns,
     } of walkCompilerDirectories(root, descends)) {
-      contents.settleDirectory(directory);
+      contents.settleDirectory(directory, true);
       if (entries === undefined) {
         at(directory).directoryExists = false;
         continue;

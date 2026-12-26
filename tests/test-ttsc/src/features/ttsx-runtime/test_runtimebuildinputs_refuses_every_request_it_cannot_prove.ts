@@ -380,6 +380,7 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
   const parked: [string, unknown, boolean, boolean][] = [
     ["no state", null, false, false],
     ["no observations", { observations: null, manifests }, false, false],
+    ["a list of observations", { observations: [], manifests }, false, false],
     ["a trace without its clock", { trace: "" }, false, false],
     ["both", { observations, manifests }, true, true],
     ["no manifest", { observations, manifests: {} }, true, false],
