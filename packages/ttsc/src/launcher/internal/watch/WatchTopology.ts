@@ -2736,7 +2736,11 @@ export class WatchTopology {
           }
           if (gone) return;
         }
-        this.callbacks.onError(location, error);
+        this.callbacks.onError(
+          location,
+          error,
+          this.reloadFiles.has(this.pathKey(location)) || undefined,
+        );
       },
       () => this.closed === false,
     );
@@ -2980,7 +2984,20 @@ export class WatchTopology {
       desired,
       "compiler",
       this.backend.platform === "win32",
-      (location, error) => this.callbacks.onError(location, error),
+      (location, error) => {
+        // A lost config or response file can change execution selection.
+        // Only a recursive watch also covered deeper declarations (#3218).
+        const key = this.pathKey(location);
+        const recursive = this.backend.platform === "win32";
+        for (const file of this.reloadFiles.keys())
+          if (
+            recursive
+              ? isProjectInputPathIdentityWithin(key, file)
+              : path.dirname(file) === key
+          )
+            return this.callbacks.onError(location, error, true);
+        this.callbacks.onError(location, error);
+      },
       // Decided as lost names: opened again, then searched for what it missed.
       (location) =>
         this.deferNotification({
@@ -3748,9 +3765,20 @@ export class WatchTopology {
     this.beginLexicalTransaction();
     // The lost names may include a watched directory's replacement.
     this.renewReplacedDirectories(locations, true);
+    // A file can move behind a link without changing its owner or bytes.
+    // An early hint can also consume the new stamp before this scan (#3226).
+    // Compare the sparse registrations even for files with no suspect stamp.
+    const rearm: string[] = [];
+    for (const [key, file] of this.linkedFiles)
+      if (!this.fileWatchers.has(key) && below(path.dirname(file)))
+        rearm.push(file);
+    for (const key of this.fileWatchers.keys()) {
+      if (this.wantsFileWatcher(key)) continue;
+      const file = this.files.get(key);
+      if (file !== undefined && below(path.dirname(file))) rearm.push(file);
+    }
     // Publish the stamp with its edit. A named event or a new membership
     // report can supersede either while other reads finish (#3171).
-    const rearm: string[] = [];
     const edits: string[] = [];
     for (const { before, after, file, key, rewrittenAt } of suspects) {
       if (this.closed) return;
@@ -4453,16 +4481,22 @@ export class WatchTopology {
       const movement = this.compilerFileMovement(file, true);
       if (checkLinks) {
         const key = this.pathKey(file);
-        const wanted =
-          this.linkedFiles.has(key) ||
-          this.secondSource?.members.has(key) === true;
-        if (movement.owner || wanted !== this.fileWatchers.has(key))
+        if (
+          movement.owner ||
+          this.wantsFileWatcher(key) !== this.fileWatchers.has(key)
+        )
           (rearm ??= []).push(file);
       }
       return this.compilerMovementReports(file, movement);
     });
     if (rearm !== undefined) this.rearmFileWatchers(rearm, true);
     return reported;
+  }
+
+  private wantsFileWatcher(key: string): boolean {
+    return (
+      this.linkedFiles.has(key) || this.secondSource?.members.has(key) === true
+    );
   }
 
   /**
@@ -4827,6 +4861,26 @@ export class WatchTopology {
     this.pluginAliasRetry = { aliases, immediate };
   }
 
+  /** Only a failed registration needs to inspect the reload plans (#3218). */
+  private projectInputWatchFailed(location: string, error: unknown): void {
+    const identities = this.projectInputIdentities();
+    const key = identities.resolve(location).key;
+    for (const kind of ["reload", "reload-directory"] as const)
+      for (const file of this.projectInputDeclarations(kind)) {
+        const plan = this.projectInputWatchPlans.get(
+          projectInputDeclarationKey(kind, file),
+        );
+        if (plan?.key === undefined) continue;
+        // A linked file also has an entry watch on its declaring parent.
+        if (
+          isProjectInputPathIdentityWithin(key, plan.key) ||
+          (plan.link && identities.isWithin(location, plan.target))
+        )
+          return this.callbacks.onError(location, error, true);
+      }
+    this.callbacks.onError(location, error);
+  }
+
   private syncProjectInputWatchers(
     skipUnobservedProjectInputWatchRoots = false,
   ): void {
@@ -4899,7 +4953,7 @@ export class WatchTopology {
         const key = identities.resolve(location).key;
         const firstFailure = !this.projectInputRejectedWatchRoots.has(key);
         this.projectInputRejectedWatchRoots.add(key);
-        this.callbacks.onError(location, error);
+        this.projectInputWatchFailed(location, error);
         if (firstFailure && !this.closed) {
           this.scheduleProjectInputWatcherRecovery();
         }
@@ -4953,7 +5007,7 @@ export class WatchTopology {
       "project-input",
       false,
       (location, error) => {
-        this.callbacks.onError(location, error);
+        this.projectInputWatchFailed(location, error);
         if (!this.closed && !this.projectInputRecoveryScheduled)
           this.reportUnobservedProjectInputWatchRoots(
             this.projectInputRequiredWatchRoots,
@@ -5007,7 +5061,7 @@ export class WatchTopology {
       desired,
       "project-input",
       false,
-      (location, error) => this.callbacks.onError(location, error),
+      (location, error) => this.projectInputWatchFailed(location, error),
       () => this.scheduleProjectInputWatcherRecovery(),
     ).registered;
   }
@@ -6370,7 +6424,7 @@ type WatchTopologyOptions = Pick<
 
 type WatchTopologyCallbacks = {
   onDebug?(text: string): void;
-  /** Lost plugin coverage requires reloading the selected plugins (#3218). */
+  /** Lost configuration or plugin coverage requires execution selection (#3218). */
   onError(location: string, error: unknown, reload?: true): void;
   onInputChange(change: WatchInputChange): void;
   /**

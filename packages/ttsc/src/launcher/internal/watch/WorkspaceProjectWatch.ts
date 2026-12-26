@@ -26,7 +26,7 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * check uses. A project keeps its last result until its own watch topology
  * reports a change, and the result replays the configs it delegated so the
  * cycle reaches the same projects. A project dropped by a completed cycle
- * stops delivering callbacks before its topology and session close (#3222).
+ * stops delivering callbacks before any departing topology closes (#3222).
  *
  * After an error of its watch, an edit of the project may go unreported. Every
  * later cycle therefore checks that project again and loads its Program anew.
@@ -170,18 +170,24 @@ export class WorkspaceProjectWatch {
     if (this.closed) return;
     const reached = this.reached;
     this.reached = new Set();
-    for (const [config, unit] of [...this.units]) {
-      if (this.closed) return;
-      if (complete && !reached.has(config)) {
+    if (complete) {
+      // Retire every owner before the first close can deliver late events
+      // for another departing project. Shutdown must join every lease (#3126).
+      const leaving: Promise<void>[] = [];
+      for (const [config, unit] of this.units) {
+        if (reached.has(config)) continue;
         this.units.delete(config);
-        // The pool must still wait for this lease if shutdown arrives
-        // between the topology close and the session close (#3126).
         const eviction = Promise.resolve().then(() => this.evict(config, unit));
         this.evictions.add(eviction);
+        leaving.push(eviction);
+      }
+      if (leaving.length !== 0) {
         try {
-          await eviction;
+          const results = await Promise.allSettled(leaving);
+          for (const result of results)
+            if (result.status === "rejected") throw result.reason;
         } finally {
-          this.evictions.delete(eviction);
+          for (const eviction of leaving) this.evictions.delete(eviction);
         }
       }
     }

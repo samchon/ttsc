@@ -30,7 +30,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    questions for a resident session and a terminal failure reach the part or
  *    the owner they are for. A session is asked nothing after a check that ran
  *    once in its place. A lost plugin watch requires a fresh execution. A
- *    retired registration cannot fail its replacement or use its session.
+ *    retired registration cannot fail its replacement or use its session,
+ *    even while another departing project is still closing.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
@@ -580,6 +581,35 @@ function owners(root: string): Rows {
         watch.hearing("a").onFailure(new Error("current"));
         assert.deepEqual(watch.take(), ["change", "failure current"]);
         await watch.watch.close();
+      },
+    ],
+    [
+      "all departed projects stop delivering before the first close",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a", "b"]);
+        await watch.watch.settle();
+        const old = watch.hearing("b");
+        const release = watch.hold("a");
+        watch.take();
+        const evicting = watch.watch.settle();
+        await new Promise((resolve) => setImmediate(resolve));
+        const during = watch.take();
+        old.onInputChange({ kind: "compiler", path: "late.ts" });
+        old.onFailure(new Error("late"));
+        const late = watch.take();
+        release();
+        await evicting;
+        await watch.watch.close();
+        assert.ok(during.includes("a close"));
+        assert.ok(!during.includes("a leave"));
+        assert.deepEqual(late, [], "an evicted project still delivered");
+        assert.deepEqual([...during, ...watch.take()].sort(), [
+          "a close",
+          "a leave",
+          "b close",
+          "b leave",
+        ]);
       },
     ],
     [

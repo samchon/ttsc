@@ -17,10 +17,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    Move the link to another owner, then replace it with an ordinary file.
  * 3. Edit each new owner through its watch. An unchanged owner keeps its
  *    watch and each edit reaches the compiler once.
+ * 4. Move the file behind a link without changing its inode. Deliver only
+ *    an unnamed event, then edit the target through the new subscription.
  *
  * @evidence contracts/testing.md#behavioral-verification Recorded subscriptions show the active physical target. The real topology reads each owner and delivers edits through the declared member.
  * @evidence contracts/testing.md#independent-expectations Identical bytes do not change the program. Each later append changes only the current target.
- * @evidence contracts/testing.md#distinguishing-cases The fallback watches ordinary members. Streams need only links. An early hint can consume the new stamp before the stream rechecks the kind.
+ * @evidence contracts/testing.md#distinguishing-cases The fallback watches ordinary members. Streams need only links. An early hint can consume the new stamp before the stream rechecks the kind. A gap can conceal the transition even with the same owner.
  * @evidence contracts/testing.md#execution-ownership Authored macOS delivery runs in process. The file-link part runs outside Windows because Windows file links can require special privileges.
  */
 export async function test_watch_topology_rebinds_changed_file_links(): Promise<void> {
@@ -100,6 +102,30 @@ export async function test_watch_topology_rebinds_changed_file_links(): Promise<
         await tell();
         assert.deepEqual(active(second), []);
         assert.deepEqual(active(member), []);
+
+        const outside = path.join(base, "moved.ts");
+        fs.renameSync(member, outside);
+        fs.symlinkSync(outside, member);
+        const gap = async () => {
+          active(root)[0]!.listener("rename", null);
+          await topology.whenIdle();
+          assert.deepEqual(changes, []);
+        };
+        await gap();
+        const [moved] = active(outside);
+        assert.ok(moved, "gap missed a link to the same owner");
+        await gap();
+        assert.deepEqual(active(outside), [moved]);
+        fs.appendFileSync(outside, "// after gap");
+        moved.listener("change", path.basename(outside));
+        await topology.whenIdle();
+        assert.deepEqual(changes.splice(0), [
+          { kind: "compiler", path: member },
+        ]);
+        fs.unlinkSync(member);
+        fs.renameSync(outside, member);
+        await gap();
+        assert.deepEqual(active(outside), []);
       }
     } finally {
       topology.close();
