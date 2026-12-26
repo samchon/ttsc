@@ -17,6 +17,11 @@ import (
   "syscall"
 )
 
+// DirectoryDigest is the host protocol's SHA-256 of "ttsc:host-input:directory\x00".
+// Only a directory can report it. A regular file with this digest remains an
+// input without a fingerprint (#3343).
+const DirectoryDigest = "fd0fa85627c31fbf7205edf2a65a517a63bc9e66d7907804e0c613cf5b691cb1"
+
 // Evaluation is an evaluated config value with the inputs its evaluation read.
 //
 // @evidence contracts/common.md#principled-implementation An input keeps its digest and its physical path apart from its name, so a missing proof stays distinct from a proven absence.
@@ -31,8 +36,9 @@ type Evaluation struct {
   // Complete reports whether the loader could observe every resolution. It says
   // nothing about the stability of a single input.
   Complete bool
-  // Hashes holds the SHA-256 digest of each input, and nil for an absent one. An
-  // input without an entry moved during the evaluation and has no proof.
+  // Hashes holds each file digest, DirectoryDigest for a directory and nil
+  // for an absent input. An unstable input or a file with the reserved
+  // digest has no entry and supplies no proof.
   Hashes map[string]*string
   // Inputs lists every path the evaluation read or looked for.
   Inputs []string
@@ -183,8 +189,8 @@ func (e Evaluation) Proven() bool {
   return true
 }
 
-// Current reports that every input of a proven evaluation still has the state it
-// saw.
+// Current reports that every input still has the state the evaluation saw.
+// An incomplete or unproven evaluation cannot be current.
 //
 // @evidence contracts/common.md#principled-implementation Content, existence and physical path are read again and compared with the observation.
 // @evidence contracts/common.md#clear-and-simple-design One comparison serves an evaluation of this process and one read back from a file.
@@ -195,8 +201,13 @@ func (e Evaluation) Proven() bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is an observation of the present state, so an earlier one cannot replace it.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No handle outlives the call and nothing is retained.
 func (e Evaluation) Current() bool {
+  if !e.Complete || len(e.Inputs) == 0 {
+    return false
+  }
   for _, input := range e.Inputs {
-    if !inputIsCurrent(input, e.Hashes[input], e.Realpaths[input]) {
+    hash, hashed := e.Hashes[input]
+    realpath, resolved := e.Realpaths[input]
+    if !hashed || !resolved || (hash == nil) != (realpath == nil) || !inputIsCurrent(input, hash, realpath) {
       return false
     }
   }
@@ -215,18 +226,17 @@ func inputIsCurrent(input string, hash, realpath *string) bool {
   if err != nil {
     return false
   }
-  // The recorder gives every directory one digest, whatever it holds.
-  body := []byte("ttsc:host-input:directory\x00")
+  if stat.IsDir() != (*hash == DirectoryDigest) {
+    return false
+  }
   if !stat.IsDir() {
     if !stat.Mode().IsRegular() {
       return false
     }
-    if body, err = os.ReadFile(input); err != nil {
+    body, err := os.ReadFile(input)
+    if err != nil || fmt.Sprintf("%x", sha256.Sum256(body)) != *hash {
       return false
     }
-  }
-  if fmt.Sprintf("%x", sha256.Sum256(body)) != *hash {
-    return false
   }
   physical := PhysicalPath(input)
   return physical != nil && *physical == filepath.Clean(*realpath)

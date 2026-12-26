@@ -271,12 +271,15 @@ func hostInputMatches(input string, hash, realpath *string) bool {
     _, err := os.Stat(input)
     return os.IsNotExist(err)
   }
-  content, err := os.ReadFile(input)
-  if err != nil {
-    if stat, statErr := os.Stat(input); statErr != nil || !stat.IsDir() || *hash != observedDirectoryDigest {
+  if *hash == observedDirectoryDigest {
+    if stat, err := os.Stat(input); err != nil || !stat.IsDir() {
       return false
     }
   } else {
+    content, err := os.ReadFile(input)
+    if err != nil {
+      return false
+    }
     digest := sha256.Sum256(content)
     if *hash != hex.EncodeToString(digest[:]) {
       return false

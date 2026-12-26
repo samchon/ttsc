@@ -334,7 +334,9 @@ func (ctx PluginContext) Env(name string) (string, bool) {
 
 // ReportHostInputHash declares the exact file state consumed by a native
 // plugin. hash is a lowercase SHA-256 digest for an observed file and nil for
-// a missing candidate. Conflicting observations are retained as host inputs
+// a missing candidate. Reserve configevaluations.DirectoryDigest for a
+// directory. For file bytes with that digest call ReportHostInput alone.
+// Conflicting observations are retained as host inputs
 // but omitted from PluginHostInputHashes, forcing persistent adapters to
 // decline narrow reuse without failing the transform.
 // This reporter validates digest syntax and forwards the supplied observation;
