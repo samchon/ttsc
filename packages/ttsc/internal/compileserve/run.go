@@ -194,7 +194,9 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
       // request waits for the rest but not for the collection (#3442).
       if held.loads != loads {
         held.rest()
-        go runtime.GC()
+        // Started by itself, a function of the runtime counts as one of
+        // its own goroutines, which no trace shows and no test joins.
+        go func() { runtime.GC() }()
       }
       memory.AfterAnswer()
     }
