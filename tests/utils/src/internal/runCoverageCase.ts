@@ -9,6 +9,16 @@ import { Worker } from "node:worker_threads";
  * unit worker can leave compiled functions without precise counts. The thread
  * inherits the process guard and registers the authored loader. Only a matching
  * receipt after the assertions and a clean exit count.
+ *
+ * @param url Module URL of the test that runs directly in the worker.
+ * @evidence contracts/common.md#principled-implementation The worker loads the same named test and reports after its assertions. An error, a missing or mismatched receipt or a nonzero exit fails the case.
+ * @evidence contracts/common.md#clear-and-simple-design Each test owns its counts. This helper owns the isolate, loader and completion checks.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Worker startup inherits the process guard and uses the unit loader. No assertion is bypassed or retried.
+ * @evidence contracts/common.md#meaningful-documentation The comment states the reason for isolation, the caller's thread branch and the conditions for completion.
+ * @evidence contracts/portability.md#os-neutral-implementation Native URL conversion and basename select the export. The thread inherits the parent's arguments, working directory and temporary root, checked on exit.
+ * @evidence contracts/performance.md#efficient-algorithms Each case starts one worker and compares one receipt proportional to the argument and path bytes. Module loading and the test dominate the cost.
+ * @evidence contracts/performance.md#reuse-equivalent-work Reusing an isolate would carry earlier compilation into the counts. One worker serves all measurements of this case.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The parent retains the last receipt and one error until worker exit. The unit runner owns the deadline if the thread hangs.
  */
 export function runCoverageCase(url: string): Promise<void> {
   const name = path.basename(fileURLToPath(url), ".ts");

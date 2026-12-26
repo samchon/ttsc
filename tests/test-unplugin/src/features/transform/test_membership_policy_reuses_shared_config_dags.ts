@@ -10,7 +10,7 @@ import { readEffectiveTsconfigTemplateCompilerOptions } from "../../../../../pac
 import { readEffectiveTsconfigTemplateFileSpecs } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigTemplateFileSpecs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { runCoverageCase } from "../../internal/runCoverageCase";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies membership and wrapper views reuse shared config DAG ancestors.

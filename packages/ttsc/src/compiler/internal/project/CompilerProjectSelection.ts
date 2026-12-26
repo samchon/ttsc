@@ -36,8 +36,8 @@ export namespace CompilerProjectSelection {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Existing compiler metadata and response inspection are reused without a new tokenizer, compiler option parser, path-option rewrite or upstream modification. Explicit resolvedProject remains authoritative.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains order, separate argument anchoring, explicit API authority and non-atomic observation limits.
    * @evidence contracts/portability.md#os-neutral-implementation Native path resolution and existing project identity preserve physical config/root spelling; visible operands use invocation cwd while response operands retain compiler cwd.
-   * @evidence contracts/performance.md#efficient-algorithms One ordered merge visits forwarded tokens and visible selectors, followed by one existing projection or response inspection and selected config resolution. Cost includes response bytes and inherited config work; no historical cache is introduced.
-   * @evidence contracts/performance.md#reuse-equivalent-work The returned invocation view shares current inspection and project selection across consumers; a new selection rereads response/config state.
+   * @evidence contracts/performance.md#efficient-algorithms One projection of the forwarded tokens identifies response frames. Only those frames need a merge with visible selectors and another projection after expansion. Cost includes response bytes, locator searches and inherited config work.
+   * @evidence contracts/performance.md#reuse-equivalent-work A direct config read supplies its own argument anchor. A possible project override needs the original anchor before selection. Response observations and config discovery belong to one invocation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Synchronous reads acquire no retained handles. Returned arguments, config and observations belong to the invocation and scale with its expanded inputs.
    */
   export function read(
@@ -52,11 +52,28 @@ export namespace CompilerProjectSelection {
     const file =
       options.file ??
       (options.files?.length === 1 ? options.files[0] : undefined);
-    let initial = options.resolvedProject?.identity;
+    const passthrough = options.passthrough ?? [];
+    const forwarded = readCompilerOptionValues(passthrough);
+    const expand = forwarded.responseFiles.length !== 0;
+    const locator = {
+      cwd,
+      file,
+      projectRoot: options.projectRoot,
+      tsconfig: options.tsconfig,
+    };
+    // Without a later selector the config read already finds the argument
+    // base (#3262). A response or forwarded project can supersede even a
+    // broken file.
+    const direct =
+      options.resolvedProject ??
+      (!expand && !forwarded.values.has("project")
+        ? readProjectConfig(locator)
+        : undefined);
+    let initial = direct?.identity;
     let initialError: unknown;
     if (initial === undefined) {
       try {
-        initial = resolveProjectIdentity({ ...options, file });
+        initial = resolveProjectIdentity(locator);
       } catch (error) {
         // An earlier locator is not necessarily the native-selected project.
         // With no resolved anchor, preserve invocation cwd rather than guessing
@@ -68,25 +85,22 @@ export namespace CompilerProjectSelection {
     const compilerArgsCwd = path.resolve(
       options.compilerArgsCwd ?? initial?.physicalProjectRoot ?? cwd,
     );
-    const passthrough = options.passthrough ?? [];
-    const responseFrames = readCompilerOptionValues(passthrough).responseFiles;
-    const selections =
-      responseFrames.length === 0
-        ? []
-        : (options.compilerProjectSelections ?? []);
-    const args: string[] = [];
-    let cursor = 0;
-    for (let index = 0; index <= passthrough.length; index++) {
-      while (selections[cursor]?.passthroughIndex === index) {
-        const value = selections[cursor]!.value;
-        args.push("--project", value === "" ? "" : path.resolve(cwd, value));
-        cursor++;
+    const args: string[] = expand ? [] : [...passthrough];
+    if (expand) {
+      const selections = options.compilerProjectSelections ?? [];
+      let cursor = 0;
+      for (let index = 0; index <= passthrough.length; index++) {
+        while (selections[cursor]?.passthroughIndex === index) {
+          const value = selections[cursor]!.value;
+          args.push("--project", value === "" ? "" : path.resolve(cwd, value));
+          cursor++;
+        }
+        if (index !== passthrough.length) args.push(passthrough[index]!);
       }
-      if (index !== passthrough.length) args.push(passthrough[index]!);
     }
     let inspected = { args, observations: new Map<string, string>() };
     let inspectionError: unknown;
-    if (responseFrames.length !== 0) {
+    if (expand) {
       try {
         inspected = CompilerArgumentsInspection.inspect(args, compilerArgsCwd);
       } catch (error) {
@@ -96,26 +110,27 @@ export namespace CompilerProjectSelection {
       }
     }
     const assignments =
-      inspectionError === undefined
-        ? readCompilerOptionValues(inspected.args).values
-        : new Map<string, unknown>();
+      inspectionError !== undefined
+        ? new Map<string, unknown>()
+        : expand
+          ? readCompilerOptionValues(inspected.args).values
+          : forwarded.values;
     const selected = assignments.get("project");
     if (!assignments.has("project") && initialError !== undefined)
       throw initialError;
     const project =
-      options.resolvedProject ??
-      readProjectConfig({
-        cwd: assignments.has("project") ? compilerArgsCwd : cwd,
-        file: assignments.has("project") ? undefined : file,
-        projectRoot: options.projectRoot,
-        tsconfig: assignments.has("project")
-          ? typeof selected === "string"
-            ? selected
-            : undefined
-          : options.tsconfig,
-      });
+      direct ??
+      readProjectConfig(
+        assignments.has("project")
+          ? {
+              cwd: compilerArgsCwd,
+              projectRoot: options.projectRoot,
+              tsconfig: typeof selected === "string" ? selected : undefined,
+            }
+          : locator,
+      );
     let projectGuard: readonly string[] = [];
-    if (responseFrames.length !== 0 && inspectionError === undefined) {
+    if (expand && inspectionError === undefined) {
       projectGuard = ["-p", project.path];
     } else if (
       options.resolvedProject !== undefined &&

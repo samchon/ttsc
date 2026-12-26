@@ -7,7 +7,7 @@ import { isMainThread } from "node:worker_threads";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { realpath } from "../../../../../packages/unplugin/src/core/observer/realpath";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { runCoverageCase } from "../../internal/runCoverageCase";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies a poll probes each live link at most once per tick (#3254).
