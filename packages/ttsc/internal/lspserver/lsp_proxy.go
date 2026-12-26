@@ -136,17 +136,17 @@ type ProxyOptions struct {
 // One instance serves one session. Tracked editor requests have response and
 // cancellation cleanup; proxy-originated client callbacks have separate response
 // and send-failure cleanup. A peer that never responds may leave an entry for
-// the session. Document text is discarded on close, while generation histories
-// remain to prevent late work from regaining the closed generation's validity.
+// the session. Closing a document discards its text and diagnostic request.
+// Edit generations for commands, code actions and formatting survive close.
 //
-// @evidence contracts/common.md#principled-implementation Pending IDs preserve string/numeric distinctions; diagnostic generations revoke even a first unpublished computation, while formatting captures live text with its document generation and permits dirty text only until that generation changes.
+// @evidence contracts/common.md#principled-implementation Pending IDs distinguish strings from numbers. Both diagnostic issuers use one session sequence so retirement revokes even a first unpublished answer across reopen. Formatting checks the captured text generation.
 // @evidence contracts/common.md#clear-and-simple-design Locks separate frame serialization, request correlation, diagnostic state and watcher reconciliation; helpers own method-specific wire handling.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts UTF-16 negotiation aligns the compiler and plugin protocols at initialization rather than applying compensating position patches per response.
 // @evidence contracts/common.md#meaningful-documentation Native prose states session scope and historical-state retention; field paragraphs identify lock ownership under the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Native disk and URI boundaries use shared decoding/path APIs, while protocol positions and CRLF framing do not depend on native text conventions.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Run and method handlers choose processing algorithms; this type represents protected state.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Query and refresh owners establish sharing validity rather than the state declaration.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This type groups retained state without executing acquisition or release; Run and handlers own cleanup attempts, and unacknowledged entries and generation histories can remain for the session.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Run and handlers own cleanup. Diagnostic generations cover open documents and pending answers. Unacknowledged entries and edit generations can remain for the session.
 type Proxy struct {
   sourceCloseOnce                sync.Once
   editorIn                       io.Reader
@@ -230,6 +230,7 @@ type Proxy struct {
   // that upstream names in another way. See shownURILocked.
   upstreamSpellings           map[string]string
   projectDiagnosticGeneration uint64
+  diagnosticSequence          uint64
   diagnosticGeneration        map[string]uint64
   documentGeneration          map[string]uint64
   dirtyDocuments              map[string]struct{}
@@ -1530,11 +1531,13 @@ func (p *Proxy) passUpstreamDiagnostics(env Envelope, body []byte) (func(), erro
   if own := p.ownDiagnosticsLocked(uri, params.Version); uri != params.URI || len(own) != 0 {
     body = p.publishDiagnosticsBody(uri, params.Version, append(params.Diagnostics, own...))
   }
-  p.diagnosticsMu.Unlock()
   if dirty {
+    p.diagnosticsMu.Unlock()
     return nil, WriteFrame(p.editorOut, body)
   }
-  generation, projectGeneration := p.nextDiagnosticsGenerations(uri)
+  // A concurrent close must revoke this request with its cached publication.
+  generation, projectGeneration := p.nextDiagnosticsGenerationsLocked(uri)
+  p.diagnosticsMu.Unlock()
   return func() {
     p.publishMergedPluginDiagnostics(uri, params.Version, true, generation, projectGeneration)
   }, WriteFrame(p.editorOut, body)
@@ -1665,19 +1668,31 @@ func (p *Proxy) writePluginDiagnosticsIfCurrent(
   p.diagnosticsMu.Lock()
   cached := p.upstreamDiagnostics[uri]
   _, dirty := p.dirtyDocuments[uri]
-  if dirty || p.diagnosticGeneration[uri] != generation ||
-    version != nil && cached.version != nil && *version != *cached.version {
+  if dirty || generation == 0 || p.diagnosticGeneration[uri] != generation {
+    p.diagnosticsMu.Unlock()
+    return nil
+  }
+  // Upstream also publishes for files the editor never opens. No close
+  // notification will retire their completed requests (#3346).
+  if p.openDocuments[uri] == nil {
+    delete(p.diagnosticGeneration, uri)
+  }
+  if version != nil && cached.version != nil && *version != *cached.version {
     p.diagnosticsMu.Unlock()
     return nil
   }
   hadDiagnostics := len(p.pluginDiagnostics[uri].diagnostics) > 0
-  p.pluginDiagnostics[uri] = cachedDiagnostics{
-    version:     copyIntPtr(version),
-    diagnostics: rawDiagnostics,
-  }
-  if len(rawDiagnostics) == 0 && !hadDiagnostics {
-    p.diagnosticsMu.Unlock()
-    return nil
+  if len(rawDiagnostics) == 0 {
+    if !hadDiagnostics {
+      p.diagnosticsMu.Unlock()
+      return nil
+    }
+    delete(p.pluginDiagnostics, uri)
+  } else {
+    p.pluginDiagnostics[uri] = cachedDiagnostics{
+      version:     copyIntPtr(version),
+      diagnostics: rawDiagnostics,
+    }
   }
   if adoptCachedVersion && cached.version != nil {
     version = cached.version
@@ -1854,7 +1869,7 @@ func (p *Proxy) clearDocumentDiagnostics(uri string) {
   delete(p.dirtyDocuments, uri)
   delete(p.dirtyVersions, uri)
   delete(p.openDocuments, uri)
-  p.diagnosticGeneration[uri]++
+  delete(p.diagnosticGeneration, uri)
   p.documentGeneration[uri]++
 }
 
@@ -2057,7 +2072,7 @@ func (p *Proxy) markDocumentDirtyURI(uri string, version *int) bool {
   }
   delete(p.pluginDiagnostics, uri)
   p.forgetUpstreamDiagnosticsLocked(uri)
-  p.diagnosticGeneration[uri]++
+  delete(p.diagnosticGeneration, uri)
   p.projectDiagnosticGeneration++
   p.documentGeneration[uri]++
   return len(previous.diagnostics) > 0
@@ -2157,10 +2172,24 @@ func filePathFromURI(raw string) (string, bool) {
 func (p *Proxy) nextDiagnosticsGenerations(uri string) (uint64, uint64) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  next := p.diagnosticGeneration[uri] + 1
-  p.diagnosticGeneration[uri] = next
+  return p.nextDiagnosticsGenerationsLocked(uri)
+}
+
+func (p *Proxy) nextDiagnosticsGenerationsLocked(uri string) (uint64, uint64) {
   p.projectDiagnosticGeneration++
-  return next, p.projectDiagnosticGeneration
+  return p.nextDocumentDiagnosticLocked(uri), p.projectDiagnosticGeneration
+}
+
+// nextDocumentDiagnosticLocked issues a session-wide number under diagnosticsMu.
+// Zero is the absent request. Reopening a URI after retirement must never reuse
+// its first request number, even across the two issuers (#3346).
+func (p *Proxy) nextDocumentDiagnosticLocked(uri string) uint64 {
+  p.diagnosticSequence++
+  if p.diagnosticSequence == 0 {
+    p.diagnosticSequence++
+  }
+  p.diagnosticGeneration[uri] = p.diagnosticSequence
+  return p.diagnosticSequence
 }
 
 func (p *Proxy) augmentInitializeResult(env Envelope) ([]byte, bool) {
@@ -2701,16 +2730,15 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
 //
 // Upstream diagnostics are left in place: the compiler owns its own answer for
 // the same document, and the editor may legitimately keep showing it while the
-// buffer is still open. Bumping the diagnostic generation discards any in-flight
-// computation started against the pre-deletion Program, including its first
-// unpublished computation. A clear frame is needed only for existing findings.
+// buffer is still open. Forget the current request even before its first answer.
+// Unseen URIs need no entry. Only existing findings require a clear frame.
 func (p *Proxy) withdrawPluginDiagnosticsForDeletedDocument(uri string) error {
   p.writeMu.Lock()
   defer p.writeMu.Unlock()
   p.diagnosticsMu.Lock()
   hadDiagnostics := len(p.pluginDiagnostics[uri].diagnostics) > 0
   delete(p.pluginDiagnostics, uri)
-  p.diagnosticGeneration[uri]++
+  delete(p.diagnosticGeneration, uri)
   if !hadDiagnostics {
     p.diagnosticsMu.Unlock()
     return nil
@@ -3200,6 +3228,11 @@ func mergeCommandIDs(existing any, additions []string) []string {
 }
 
 func (p *Proxy) rememberUpstreamDiagnosticsLocked(uri string, version *int, diagnostics []json.RawMessage) {
+  // A version still guards a late answer even after upstream clears its list.
+  if version == nil && len(diagnostics) == 0 {
+    delete(p.upstreamDiagnostics, uri)
+    return
+  }
   p.upstreamDiagnostics[uri] = cachedDiagnostics{
     version:     copyIntPtr(version),
     diagnostics: copyRawDiagnostics(diagnostics),
