@@ -26,8 +26,8 @@ import (
 
 // ResidentCompilationOptions is one `tsc` command that is run again and again.
 //
-// @evidence contracts/common.md#principled-implementation The fields are what a tsc process takes from its surroundings: arguments, working directory, library directory, version, filesystem, environment and clock, and the program it is.
-// @evidence contracts/common.md#clear-and-simple-design One value carries the command; nothing else about the caller reaches the compiler.
+// @evidence contracts/common.md#principled-implementation The fields are what a tsc process takes from its surroundings: arguments, working directory, library directory, version, filesystem, environment and clock, and the program it is. Retired alone tells the owner something a single process never meets.
+// @evidence contracts/common.md#clear-and-simple-design One value carries the command and the one notice its owner can take; nothing else about the caller reaches the compiler.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No compiler option is restated here, since the arguments alone decide them.
 // @evidence contracts/common.md#meaningful-documentation Each field says what it stands for in a tsc process.
 // @evidence contracts/portability.md#os-neutral-implementation The filesystem and environment are passed in, so a caller can state any platform's.
@@ -54,6 +54,11 @@ type ResidentCompilationOptions struct {
   // only implementation. It is given, because every plugin build compiles this
   // package and must not compile upstream's command with it.
   Start func(options *ResidentCompilationOptions, disk innervfs.FS) ResidentProcess
+  // Retired, when set, runs inside a compile that gave up the held Program
+  // before it parses a replacement of every checked source. The former trees,
+  // checkers and diagnostics are unreachable then, and what the replacement
+  // borrows is all that is left. It must not call the compilation.
+  Retired func()
 }
 
 // ResidentProcess is the tsc process one compile stands for: its clock, what it
@@ -289,7 +294,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
 // @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing and counts checked sources while listing names. Small edits copy the index once per changed text up to a fixed limit. Only those edits need inspection for complete replacement. Larger batches resolve the graph once and can detach old trees in two linear passes. A fixed check counts replaced texts while collecting pending signatures. Above the replacement limit it scans current files and prior edges at most once if any signature remains. It queues each pending module at most once to skip old emits with no surviving reader. Leaving a fixed check materializes deferred outputs in one pass unless upstream supplied a fresh or restored snapshot.
 // @evidence contracts/performance.md#reuse-equivalent-work Equal text shares its held parse across the replacement limit. A reload compares an acknowledged list in order and copies its prefix only at the first mismatch. In-place edits preserve membership, script kinds and check directives. A fixed check can keep the loaded graph and start fresh when no checked text survives or a full semantic restart is already known. Partial updates compare declarations only while results can survive. Fixed checks skip the extra script walk.
-// @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement. Its reading table holds at most one entry per prior source until construction finishes. A fixed check keeps the pending queue only while declaration checks can still need it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement, and tells its owner at that point. Its reading table holds at most one entry per prior source until construction finishes. A fixed check keeps the pending queue only while declaration checks can still need it.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   wasFixed := c.state.fixedCheckOnly
@@ -696,6 +701,11 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       replaced = nil
       c.state.restore(nil)
       c.program = nil
+      // Nothing of the former generation is reachable, and nothing of the
+      // next exists. Later the heap holds both (#3063).
+      if c.options.Retired != nil {
+        c.options.Retired()
+      }
     }
     return loadOver(ctx, c.config, c.program, host, readings), true, nil
   }

@@ -8,6 +8,7 @@ import (
   "fmt"
   "io"
   "os"
+  "runtime"
   "runtime/debug"
   "strings"
   "sync"
@@ -106,7 +107,7 @@ type state struct {
 // @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
 // @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
 // @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle. On a reload the compiler compares acknowledged file names in order before constructing or sending another list.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. An idle compilation gives up its checkers.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. An idle compilation gives up its checkers. A replacement of every checked source is parsed only after the former generation is collected.
 func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
   if len(args) < 4 {
     fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
@@ -241,7 +242,13 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
     return response{AnswersLookups: true, Lookups: s.lookups()}
   }
   if s.compilation == nil {
-    s.compilation = shimcompiler.NewResidentCompilation(s.options)
+    options := s.options
+    // The runtime lets the heap grow to twice what its last collection kept.
+    // Without one here the next generation is allocated beside the garbage
+    // of the former, which a compiler started for each build never holds
+    // (samchon/ttsc#3063). Only what the next generation borrows is marked.
+    options.Retired = runtime.GC
+    s.compilation = shimcompiler.NewResidentCompilation(options)
   }
   change := shimcompiler.ResidentChange{
     Paths:      asked.Changed,
