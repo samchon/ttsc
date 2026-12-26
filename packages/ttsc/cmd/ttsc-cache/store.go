@@ -221,24 +221,26 @@ func (store *artifactStore) readMapping(actionID string) (mapping, error) {
 }
 
 func (store *artifactStore) get(actionID string) (mapping, string, bool, error) {
-  value, err := store.readMapping(actionID)
-  if err == nil {
-    location, err := store.pinBody("overlay", value, nil, nil)
-    if errors.Is(err, os.ErrNotExist) {
-      return mapping{}, "", false, nil
+  overlay, err := store.readMapping(actionID)
+  bound := err == nil
+  if bound {
+    location, pinErr := store.pinBody("overlay", overlay, nil, nil)
+    if !errors.Is(pinErr, os.ErrNotExist) {
+      return overlay, location, pinErr == nil, pinErr
     }
-    return value, location, err == nil, err
-  }
-  // An older local index can be repopulated by put. A publisher cannot
-  // establish its provenance and rejects it directly in readMapping.
-  if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errUnboundMapping) {
+  } else if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errUnboundMapping) {
     return mapping{}, "", false, err
   }
   base, exists := store.base[actionID]
   if !exists {
     return mapping{}, "", false, nil
   }
-  value = mapping{OutputID: base.OutputID, Size: base.BodyLength}
+  // A missing body can be recovered from a pack only if it agrees with
+  // the bound action. Older unbound records supply no output constraint.
+  value := mapping{OutputID: base.OutputID, Size: base.BodyLength}
+  if bound && overlay != value {
+    return mapping{}, "", false, nil
+  }
   pack := store.packs[base.Pack]
   owner := filepath.ToSlash(filepath.Join("base", "packs", pack.Name+"-"+pack.SHA256))
   var marker os.FileInfo
