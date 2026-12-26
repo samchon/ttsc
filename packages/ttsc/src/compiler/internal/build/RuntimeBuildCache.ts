@@ -193,6 +193,9 @@ export namespace RuntimeBuildCache {
    * once when a run is waiting for it, and is left to the launcher when that
    * refuses it for size alone. A run that adopts a parked build holds the
    * admission, when free, until it is stored, parked again or abandoned.
+   * After a completely missing lookup, a new holder also checks for records,
+   * parks or variable sets that appeared before it acquired the request.
+   * Both paths allow one retry through the normal proofs.
    *
    * @evidence contracts/common.md#principled-implementation Lookup admits producer inputs and replays the stored observations. Before delivery, all coordinates must relocate inside the run and every claimed output must appear in the validated index. Proof refusals carry diagnostic paths only. Publication brackets the build with a second proof.
    * @evidence contracts/common.md#clear-and-simple-design Identity, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
@@ -207,7 +210,7 @@ export namespace RuntimeBuildCache {
     return serve(props, false);
   }
 
-  /** {@link run}, for a run that already waited for another producer. */
+  /** A retry after observing a producer or its publication never waits again. */
   function serve(props: RunRequest, waited: boolean): TtscBuildResult {
     const storable = (result: TtscBuildResult | undefined): boolean =>
       result !== undefined && (props.storable?.(result) ?? result.status === 0);
@@ -1256,6 +1259,7 @@ export namespace RuntimeBuildCache {
     // Each candidate key holds the builds of other values apart, so a request
     // only meets the parked builds of its own values.
     let hasPublishedFallback = false;
+    let inspectedParks: Set<string> | undefined;
     const tryParked = (fallbackOnly: boolean): TtscBuildResult | undefined => {
       if (props.recordParked === undefined) return undefined;
       let adopted: TtscBuildResult | undefined;
@@ -1265,6 +1269,8 @@ export namespace RuntimeBuildCache {
         if (adopted !== undefined || receiptRefused) break;
         let published = false;
         for (const parked of parkedBuilds(key)) {
+          if (!waited && !fallbackOnly)
+            (inspectedParks ??= new Set()).add(parked);
           if (adopted !== undefined || published) {
             if (props.canChange === undefined) discard(parked);
             continue;
@@ -1487,6 +1493,32 @@ export namespace RuntimeBuildCache {
       if (fallback !== undefined) return fallback;
     }
     if (missing) report("miss", "document-missing", key);
+    // A producer can finish between the last missing lookup and acquisition.
+    // Only a new candidate warrants another pass through the proofs (#3427).
+    const appeared = (): boolean => {
+      if (props.canChange?.(directory) === false) return false;
+      for (const candidate of candidates) {
+        if (fs.existsSync(documentOf(candidate.key).file)) return true;
+        if (
+          props.recordParked !== undefined &&
+          parkedBuilds(candidate.key).some((park) => !inspectedParks?.has(park))
+        )
+          return true;
+      }
+      // A producer that read a new variable set published under a key the
+      // initial lookup could not name. Only compare registration names here.
+      if (props.canChange?.(sets) === false) return false;
+      try {
+        const names = fs.readdirSync(sets);
+        if (names.length === 0) return false;
+        const known = new Set(candidates.map((candidate) => candidate.set));
+        return names.some(
+          (name) => name.endsWith(".json") && !known.has(path.join(sets, name)),
+        );
+      } catch {
+        return false;
+      }
+    };
     // One run produces a request at a time. A run that missed while another
     // produced it looks again once that build is stored or parked. A run that
     // waited and still misses has nothing to wait for: the build was not
@@ -1503,6 +1535,13 @@ export namespace RuntimeBuildCache {
     }
     let handed = false;
     try {
+      if (!waited && admission !== undefined && missing && appeared()) {
+        // Follow the same single retry as a waiter. A parked build may need
+        // to acquire the request for its own deferred publication.
+        admission.release();
+        documents?.clear();
+        return serve(props, true);
+      }
       const previousParked =
         props.canChange === undefined ||
         (props.defer === undefined && props.parkIn === undefined)

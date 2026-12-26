@@ -3482,6 +3482,7 @@ jobs:
           test-ttsc|watch_asks_a_resident_compiler_instead_of_starting_one|a replacement started before the compiler exited
           test-ttsc|watch_session_tells_its_emitting_host_every_change|the replacement emitter started before its predecessor exited
           test-ttsc|watch_session_retires_displaced_checks|a displaced check stayed alive
+          test-ttsc|runtimebuildcache_rechecks_a_cold_miss_at_admission|compiled again after another run published
           '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
@@ -3752,6 +3753,7 @@ jobs:
               'tests/test-ttsc/src/features/watch/test_watch_asks_a_resident_compiler_instead_of_starting_one.ts'
               'tests/test-ttsc/src/features/watch/test_watch_session_tells_its_emitting_host_every_change.ts'
               'tests/test-ttsc/src/features/watch/test_watch_session_retires_displaced_checks.ts'
+              'tests/test-ttsc/src/features/ttsx-runtime/test_runtimebuildcache_rechecks_a_cold_miss_at_admission.ts'
               'tests/test-ttsc/src/internal/authorWatchHosts.ts'
             )
             git restore --source=HEAD --staged --worktree -- @revisionTests
