@@ -94,9 +94,9 @@ import (
 //     for a value. Upstream marks it for the file's direct imports, and none
 //     under isolatedModules. Mark every file that reaches a moved declaration
 //     when the command can emit or pass on pending writes (#2912, #3289).
-//   - Turning off declarations leaves no pass to replace cached declaration
-//     errors. Drop the old declaration work and check the remaining outputs
-//     of files with emit errors again.
+//   - Disabling an output can leave its writes pending. Keep only the kinds
+//     the new options allow. Turning off declarations also leaves no pass
+//     to replace cached declaration errors.
 //   - An emit under stripInternal records the signature of the declaration it
 //     wrote, which leaves out the internal members that files of the Program see.
 //     The signature that counts them is put back, and an edited file of build
@@ -799,8 +799,11 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
     return
   }
   old, next := snapshotOf(previous), snapshotOf(s.wrapper)
-  if previous.Options().GetEmitDeclarations() && !program.Options().GetEmitDeclarations() {
-    s.retireDeclarations(next)
+  if previous.Options() != program.Options() {
+    before, enabled := incremental.GetFileEmitKind(previous.Options()), incremental.GetFileEmitKind(program.Options())
+    if removed := before &^ enabled; removed != 0 {
+      s.retireOutputs(next, enabled, removed)
+    }
   }
   s.recordUnlocated(program, old, fromBuildInfo)
   if fromBuildInfo {
@@ -817,34 +820,33 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
   s.trackGlobals(old, next)
 }
 
-// The builder copies pending kinds and emit diagnostics by file. Disabling
-// declarations schedules no declaration pass to replace them (#3432).
-func (s *ResidentDiagnostics) retireDeclarations(next incrementalSnapshot) {
+// The builder adds new work to the previous queue. Intersect that union
+// with the new options so disabled maps cannot survive noEmit (#3433).
+func (s *ResidentDiagnostics) retireOutputs(next incrementalSnapshot, enabled, removed incremental.FileEmitKind) {
   next.pendingEmit.Range(func(path tspath.PathKey, pending incremental.FileEmitKind) bool {
-    if scripts := pending &^ incremental.FileEmitKindAllDts; scripts != pending {
-      if scripts == 0 {
+    if remaining := pending & enabled; remaining != pending {
+      if remaining == 0 {
         next.pendingEmit.Delete(path)
       } else {
-        next.pendingEmit.Store(path, scripts)
+        next.pendingEmit.Store(path, remaining)
       }
       next.buildInfoEmitPending.Store(true)
     }
     return true
   })
-  if next.emitDiagnostics.Size() == 0 {
+  // Only disabling declarations removes the pass that would replace
+  // cached declaration errors (#3432). Map changes keep those errors.
+  if removed&incremental.FileEmitKindDtsErrors == 0 || next.emitDiagnostics.Size() == 0 {
     return
   }
   // The cache does not distinguish script errors from declaration errors.
   // Ask for the remaining outputs only on files with a cached error.
-  if !s.fixedCheckOnly {
-    scripts := incremental.GetFileEmitKind(s.wrapper.Options()) & incremental.FileEmitKindAllJs
-    if scripts != 0 {
-      marked := s.writeComparisons()
-      next.emitDiagnostics.Range(func(path tspath.PathKey, _ *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
-        next.markOutputs(path, scripts, marked)
-        return true
-      })
-    }
+  if scripts := enabled & incremental.FileEmitKindAllJs; scripts != 0 && !s.fixedCheckOnly {
+    marked := s.writeComparisons()
+    next.emitDiagnostics.Range(func(path tspath.PathKey, _ *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
+      next.markOutputs(path, scripts, marked)
+      return true
+    })
   }
   next.emitDiagnostics.Clear()
   next.buildInfoEmitPending.Store(true)
