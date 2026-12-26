@@ -307,7 +307,7 @@ export namespace RuntimeBuildCache {
      * reached the compiler, and the outputs then belong to another request.
      */
     const current = (): boolean => props.identity() === request;
-    /** Whether a stored or parked document is a build of this request. */
+    /** Validate the required result fields before asking producer policy. */
     const answers = (document: {
       identity?: unknown;
       emitDir?: unknown;
@@ -316,7 +316,22 @@ export namespace RuntimeBuildCache {
       document.identity === request &&
       typeof document.emitDir === "string" &&
       path.isAbsolute(document.emitDir) &&
+      typeof document.result === "object" &&
+      document.result !== null &&
+      Number.isInteger(document.result.status) &&
+      Array.isArray(document.result.diagnostics) &&
+      typeof document.result.stdout === "string" &&
+      typeof document.result.stderr === "string" &&
       storable(document.result);
+    /** A damaged park can supply neither a completed emit nor a seed (#3327). */
+    const readJob = (file: string, stat: fs.Stats) => {
+      const job = readDocument(file, stat, JSON.parse);
+      return job?.format === PARKED_FORMAT &&
+        typeof job.recorded === "boolean" &&
+        answers(job)
+        ? job
+        : undefined;
+    };
     /** Why a stored result may not be restored now, or undefined. */
     const unrestorable = (
       result: TtscBuildResult,
@@ -1189,12 +1204,12 @@ export namespace RuntimeBuildCache {
               if (!fs.lstatSync(parked).isDirectory()) return undefined;
               const stat = fs.lstatSync(jobFile);
               if (!stat.isFile()) return undefined;
-              return readDocument(jobFile, stat, JSON.parse);
+              return readJob(jobFile, stat);
             } catch {
               return undefined;
             }
           })();
-          if (job?.format !== PARKED_FORMAT || !answers(job)) {
+          if (job === undefined) {
             // Torn, or left by a format or request this one cannot prove. A
             // directory still being parked has no job yet; its parker reports
             // the failure, and only its own build is lost.
@@ -1423,10 +1438,9 @@ export namespace RuntimeBuildCache {
                 stat.size > maxBytes
               )
                 continue;
-              const job = readDocument(jobFile, stat, JSON.parse);
+              const job = readJob(jobFile, stat);
               if (
-                job?.format !== PARKED_FORMAT ||
-                !answers(job) ||
+                job === undefined ||
                 job.result.checkFailed === true ||
                 job.result.emittedSources === undefined
               )
