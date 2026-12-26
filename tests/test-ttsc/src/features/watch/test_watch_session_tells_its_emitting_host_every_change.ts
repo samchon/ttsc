@@ -99,11 +99,16 @@ export async function test_watch_session_tells_its_emitting_host_every_change():
     blocked.answer("lint", reported, reported);
     blocked.answer("compile", { programFiles: [a, b] });
     assert.equal((await blocked.cycle({}, { emit: true })).status, 0);
-    blocked.refuseExit(new Error("emitter still running"));
+    blocked.refuseExit(new Error("emitter still running"), "compile");
     const replace = () =>
       blocked.cycle({ changed: [b] }, { emit: true, outDir: "other" });
     await assert.rejects(replace(), /emitter still running/);
-    assert.deepEqual(log, ['lint {"changed":["b.ts"]}', "compile exits"]);
+    assert.deepEqual(log, [
+      "lint exits",
+      "lint starts check-serve",
+      'lint {"changed":["b.ts"]}',
+      "compile exits",
+    ]);
     await assert.rejects(replace(), /emitter still running/);
     assert.deepEqual(log, []);
   } finally {

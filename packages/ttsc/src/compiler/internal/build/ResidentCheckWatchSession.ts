@@ -482,6 +482,13 @@ export class ResidentCheckWatchSession {
       selected,
     ) => this.runResidentCompile(command, selected, generation);
 
+    // An existing writer also misses the edits of analysis-only cycles.
+    if (buildOptions.emit !== false || this.emitHostKey !== undefined)
+      bufferResidentCheckEntryRequests(
+        this.pendingChanges,
+        [{ entryIndex: EMIT_HOST_ENTRY, key: "emit" }],
+        request(),
+      );
     if (buildOptions.emit !== false) {
       if (execution.compilerSelection.inspectionError !== undefined) {
         return BuildTiming.appendTimingOutput(
@@ -494,14 +501,6 @@ export class ResidentCheckWatchSession {
       }
       const compilers = execution.nativePlugins.filter(
         (plugin) => plugin.stage === "transform",
-      );
-      // A cycle whose checks fail never reaches the emit, so the emitting host
-      // still has to hear of its changes in a later one. That host may serve
-      // only sibling projects' transforms, which the emit's plan finds.
-      bufferResidentCheckEntryRequests(
-        this.pendingChanges,
-        [{ entryIndex: EMIT_HOST_ENTRY, key: "emit" }],
-        request(),
       );
       const checked = await this.runCheckPlugins(
         buildOptions,
@@ -1085,6 +1084,36 @@ export class ResidentCheckWatchSession {
   }
 
   /**
+   * Each entry has one queue. Once a different command can consume it, a
+   * displaced Program would miss edits even if its command came back (#3425).
+   * Compare the entire plan before the first check can short-circuit it.
+   * The compiler and writer each keep a separate queue across cycles.
+   */
+  private retireDisplacedChecks(
+    generation: number,
+    checks: readonly { key: string | undefined }[],
+    transform: string | undefined,
+  ): Promise<void[]> | undefined {
+    let selected: Set<string | undefined> | undefined;
+    let retiring: Promise<void>[] | undefined;
+    for (const key of this.processes.keys()) {
+      if (
+        key === this.compilerHostKey ||
+        key === this.emitHostKey ||
+        key === transform ||
+        key === checks[0]?.key
+      )
+        continue;
+      if (checks.length > 1) {
+        selected ??= new Set(checks.map((check) => check.key));
+        if (selected.has(key)) continue;
+      }
+      (retiring ??= []).push(this.retireHost(key, generation));
+    }
+    return retiring && Promise.all(retiring);
+  }
+
+  /**
    * Deliver changes in configured order, retaining later entries' undelivered
    * requests after an earlier failure. Process sharing never shares away a
    * configured check invocation.
@@ -1122,6 +1151,15 @@ export class ResidentCheckWatchSession {
       tsgoArgs,
       execution.compilerSelection.compilerArgsCwd,
     );
+    const retiring = this.retireDisplacedChecks(
+      generation,
+      checks,
+      transformHost?.key,
+    );
+    if (retiring) {
+      await retiring;
+      this.assertOpen(generation);
+    }
     // Buffer the cycle for every resident plugin before running any of them.
     // An earlier plugin may fail and short-circuit diagnostics, but a later
     // sidecar must still receive every filesystem transition when it resumes.
@@ -1213,10 +1251,17 @@ export class ResidentCheckWatchSession {
     request: () => ResidentCheckRequest,
     generation: number,
   ): Promise<TtscBuildResult> {
-    if (plan.host.capabilities?.residentCheck !== true)
+    const key =
+      plan.host.capabilities?.residentCheck === true
+        ? `shared-check\0${plan.host.binary}\0${JSON.stringify(plan.args)}\0${plan.linked}\0${plan.tsgoArgs ?? ""}\0${execution.compilerSelection.compilerArgsCwd}`
+        : undefined;
+    const retiring = this.retireDisplacedChecks(generation, [], key);
+    if (retiring) {
+      await retiring;
+      this.assertOpen(generation);
+    }
+    if (key === undefined)
       return BuildExecution.runSharedNativeCheck(plan, execution, timing);
-
-    const key = `shared-check\0${plan.host.binary}\0${JSON.stringify(plan.args)}\0${plan.linked}\0${plan.tsgoArgs ?? ""}\0${execution.compilerSelection.compilerArgsCwd}`;
     const checked = await this.requestResident({
       args: plan.args,
       entryIndex: TRANSFORM_HOST_ENTRY,

@@ -80,6 +80,7 @@ export function authorWatchHosts() {
       | { failure: string; stdout: string }
     )[] = [];
     let refusedExit: Error | undefined;
+    let refusedHost: string | undefined;
     let setupFailure: Error | undefined;
     const edges: BuildEdges = {
       node: () => process.execPath,
@@ -103,8 +104,9 @@ export function authorWatchHosts() {
           // A process ends some time after it was told to.
           setImmediate(() => {
             log.push(`${name} exits`);
-            if (refusedExit === undefined) exit.resolve();
-            else exit.reject(refusedExit);
+            if (refusedExit && (!refusedHost || refusedHost === name))
+              exit.reject(refusedExit);
+            else exit.resolve();
           });
         };
         return {
@@ -209,7 +211,10 @@ export function authorWatchHosts() {
         );
       },
       failSetup: (error: Error | undefined) => (setupFailure = error),
-      refuseExit: (error: Error | undefined) => (refusedExit = error),
+      refuseExit: (error: Error | undefined, host?: string) => {
+        refusedExit = error;
+        refusedHost = host;
+      },
       session,
       /** What `project-inputs` answers; the last one counts. */
       snapshots,
