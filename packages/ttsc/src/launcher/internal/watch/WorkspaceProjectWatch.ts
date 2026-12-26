@@ -123,15 +123,15 @@ export class WorkspaceProjectWatch {
    * check, and every check of a listed project publishes its inputs through it;
    * `settle` then hands the watch the check's Program files and neither
    * publishes nor checks the project again. A refused registration is reported,
-   * and the project is checked again with a reload next cycle. If creating
-   * the watch keeps failing, only the first such check requests another
-   * cycle. Later attempts wait for a change elsewhere (#3313).
+   * and the project reloads next cycle. The first failed creation requests
+   * another cycle even if the check throws. Later attempts wait for a change
+   * elsewhere (#3313, #3348).
    *
    * @returns An async hook that checks a new or changed project through its
    *   resident session and replays unchanged projects.
    * @evidence contracts/common.md#principled-implementation Shares the cycle-claiming queue with `checks` while running each dirty project through its own resident session with the coalesced watch changes it observed. A new project's watch registers before the session reads its inputs and receives each publication before the read it covers, as the consumer's `runWatch` orders its own topology and build.
    * @evidence contracts/common.md#clear-and-simple-design Reuses `createWorkspaceProjectChecks.async`, `ResidentCheckWatchSession` and `PendingResidentCheckWatchChanges` instead of duplicating residency logic; the session already proves workspace-ownership inputs through `onStaleWatchInputs`.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed factory requests at most one automatic retry per project lifetime. Every refusal still marks the project for a real reload, and a failed first refresh keeps its own recovery cycle. Sessions close when a project leaves delegation or the watch closes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Each project gets one automatic retry after failed creation and a separate recovery cycle after a failed first refresh. Both survive a thrown check, which still reports failed membership to an attached watch. Shutdown suppresses new requests.
    * @evidence contracts/common.md#meaningful-documentation Native prose states resident per-project sessions, registration before a new project's check, refusal handling and unchanged replay.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and process lifecycles remain owned by `ResidentCheckWatchSession` and `AsyncWatchTopology`.
    * @evidence contracts/performance.md#efficient-algorithms Unchanged projects replay in O(1); dirty projects apply incremental `UpdateProgram` updates in their resident check session and feed `programFiles` to topology refresh. A new project costs one resident check, whose report answers its root project's first membership (a referenced project lists at registration, and again only when the registered directories hold an entry its listing never read), where registering after the check cost a listing, a second plugin resolution and a second Program load, check and lint.
@@ -441,38 +441,37 @@ export class WorkspaceProjectWatch {
     const direct =
       this.operations.createSession !== undefined && unit.listed === true;
     const observed = this.observe(config, direct ? unit : undefined);
-    let result: TtscBuildResult;
+    let result: TtscBuildResult | undefined;
     try {
       result = await this.runUnitCheck(unit, observed.options, change);
-    } catch (error) {
-      if (!this.closed) {
+      if (this.closed) throw new Error("ttsc: workspace project watch closed");
+      Object.assign(unit, observed.record(), {
+        programFiles: result.programFiles,
+        result,
+      });
+    } finally {
+      // Registration can fail together with session creation or the check.
+      // The workspace queue reports a thrown check as a completed cycle,
+      // so registration must still request its own recovery (#3348).
+      const failed = result === undefined;
+      if (!this.closed && (failed || registration === "refused")) {
         unit.dirty = true;
         unit.pending.push(undefined, true);
-        // A check that threw reported no membership, so `settle` lists a
-        // watched project whose registration still waits for a report (#2016).
-        if (unit.topology !== undefined)
+        // Settle a pending registration without a Program report (#2016).
+        if (failed && unit.topology !== undefined)
           unit.membership = { failed: true, revision };
+        if (registration === "refused") {
+          unit.captured = undefined;
+          // A refused refresh leaves a watch to repair. A thrown factory
+          // leaves none, so repeating its retry would loop forever (#3313).
+          if (unit.topology !== undefined || !unit.registrationRetryRequested) {
+            unit.registrationRetryRequested = true;
+            this.callbacks.onChange();
+          }
+        }
       }
-      throw error;
     }
-    if (this.closed) throw new Error("ttsc: workspace project watch closed");
-    Object.assign(unit, observed.record(), {
-      programFiles: result.programFiles,
-      result,
-    });
-    if (registration === "refused") {
-      // The watch cannot vouch for this check's reads. Reload next time.
-      unit.captured = undefined;
-      unit.dirty = true;
-      unit.pending.push(undefined, true);
-      // A refused refresh leaves a watch for settle to repair next cycle.
-      // A thrown factory leaves none, so retrying it unconditionally would
-      // schedule cycles forever without an edit (#3313).
-      if (unit.topology !== undefined || !unit.registrationRetryRequested) {
-        unit.registrationRetryRequested = true;
-        this.callbacks.onChange();
-      }
-    } else if (direct) {
+    if (direct) {
       // `settle` hands the watch this check's Program after the cycle's output,
       // as the consumer's watch does, so no sibling check waits for it.
       unit.membership = { programFiles: result.programFiles, revision };
