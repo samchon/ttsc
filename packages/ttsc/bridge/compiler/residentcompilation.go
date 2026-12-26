@@ -88,7 +88,7 @@ type ResidentProcess interface {
   // @evidenceExclude contracts/portability.md#os-neutral-implementation Upstream keys the cache by its own paths.
   // @evidenceExclude contracts/performance.md#efficient-algorithms The method returns a held value.
   // @evidence contracts/performance.md#reuse-equivalent-work A config that several configs extend is parsed once for each compile.
-  // @evidence contracts/performance.md#bound-retention-and-release-resources The cache ends with the process, so a later compile reads the configs again.
+  // @evidence contracts/performance.md#bound-retention-and-release-resources The Program's host can retain this cache independently of the process. Each new compile starts with a fresh cache.
   ExtendedConfigs() innertsoptions.ExtendedConfigCache
   // Emit checks and writes the Program, and returns tsc's exit status and what
   // tsc prints.
@@ -100,7 +100,7 @@ type ResidentProcess interface {
   // @evidenceExclude contracts/portability.md#os-neutral-implementation The Program writes through the filesystem it was given.
   // @evidenceExclude contracts/performance.md#efficient-algorithms Upstream owns the check and the emit.
   // @evidence contracts/performance.md#reuse-equivalent-work The view in the record answers for files that did not change.
-  // @evidence contracts/performance.md#bound-retention-and-release-resources The record and the output end with the compile.
+  // @evidence contracts/performance.md#bound-retention-and-release-resources The record ends with the compile. The caller owns the output string.
   Emit(ctx context.Context, emit ResidentEmit) (status int, output string)
 }
 
@@ -278,7 +278,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
 // @evidence contracts/performance.md#efficient-algorithms A load filters directory misses in place before indexing them. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A noEmit reload can compare source texts until it finds a reusable member to avoid declaration work on a complete replacement.
 // @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply the old sources for signature comparison. Reloads retain borrowed trees and preserve comparison when checked text survives or output history matters.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked. The compile drops disk answers, temporary paths and moved declaration keys before returning.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   c.rested = false
@@ -355,6 +355,9 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   view := &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state}
   emit.Program, emit.View, emit.Command, emit.Config = program, view, c.command, c.config
   status, output := process.Emit(ctx, emit)
+  // Only Diagnostics clients ask for paths and moved declarations. Here
+  // recovery and script scheduling have already taken what they need (#3263).
+  c.state.checkedPaths, c.state.moved = nil, nil
   c.recorded = c.buildInfo()
   checked := c.state.Checked()
   if view.refused {

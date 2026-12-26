@@ -63,6 +63,16 @@ func RetainedCheckedPaths(state *ResidentDiagnostics) int {
   return cap(state.checkedPaths)
 }
 
+// RetainedCompilationPaths counts private storage after a command returns.
+//
+// @evidenceExclude contracts/testing.md#behavioral-verification The helper only reads the held state.
+// @evidenceExclude contracts/testing.md#independent-expectations The caller decides the required lifetime.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The test supplies each change.
+// @evidence contracts/testing.md#execution-ownership The compilation belongs to the calling Go unit.
+func RetainedCompilationPaths(c *ResidentCompilation) (checked, moved int) {
+  return cap(c.state.checkedPaths), len(c.state.moved)
+}
+
 // CheckEscalation starts after the last source alone was checked, with a
 // locationless diagnostic that the new results no longer contain.
 //

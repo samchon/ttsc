@@ -133,6 +133,8 @@ type ResidentDiagnostics struct {
   suggestions bool
   checked     int
   whole       bool
+  // Diagnostics exposes the checked paths. Compile reports just a count.
+  keepPaths bool
   // settled is the generation whose changes the latest comparison settled and
   // base the one it compared against. moved holds the files whose declarations
   // differ between the two.
@@ -141,9 +143,9 @@ type ResidentDiagnostics struct {
   // reached holds the files with an output that the latest comparison marked and
   // upstream did not. Most of them come out as they were.
   reached map[tspath.PathKey]struct{}
-  // checkedPaths holds the path keys of files that had no stored semantic
-  // diagnostics when the latest comparison finished. A full check records
-  // only the count until a caller asks for the paths.
+  // checkedPaths lists the files without a stored semantic result when
+  // Diagnostics needs their names or recovery may need a second pass.
+  // A full check records only the count until a caller asks for the paths.
   checkedPaths []tspath.PathKey
   // fromBuildInfo is true while wrapper was loaded from disk build info and
   // holds no *compiler.Program yet (calling wrapper.GetProgram would panic).
@@ -540,6 +542,7 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
   s.begin(ctx, program)
+  s.keepPaths = true
   view := &residentProgram{incrementalProgram: s.wrapper, state: s}
   return GetDiagnosticsOfAnyProgram(ctx, view, nil, false, view.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
     found := view.GetSemanticDiagnostics(ctx, file)
@@ -1107,6 +1110,13 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   // whole program without enumerating its paths (#3166, #3172).
   if s.whole {
     s.checked = len(files)
+    return
+  }
+  // The current snapshot copies diagnostics only for current sources.
+  // Count those entries without building a second path list. Recovery
+  // from a lost global report still needs the exact set of checked files.
+  if !s.keepPaths && len(s.unlocated) == 0 {
+    s.checked = len(files) - snapshot.semanticDiagnostics.Size()
     return
   }
   for _, file := range files {

@@ -6,10 +6,10 @@
 package command
 
 import (
-  "bytes"
   "context"
   "errors"
   "io"
+  "strings"
   "time"
 
   "github.com/microsoft/TypeScript/tsc/internal/execute/tsc"
@@ -29,9 +29,9 @@ import (
 // @evidence contracts/portability.md#os-neutral-implementation Disk, environment and clock come from the options, so a caller can state any platform's.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Construction assigns fields and reads the clock.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work ResidentCompilation owns reuse.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The process belongs to one compile and holds its output and extended configs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The compiler host can hold the extended configs beyond one compile. Their separate allocation lets the command go while its output string belongs to the caller.
 func Start(options *compiler.ResidentCompilationOptions, disk vfs.FS) compiler.ResidentProcess {
-  started := &process{options: options, disk: disk}
+  started := &process{options: options, disk: disk, configs: &tsc.ExtendedConfigCache{}}
   started.start = started.Now()
   return started
 }
@@ -41,8 +41,10 @@ func Start(options *compiler.ResidentCompilationOptions, disk vfs.FS) compiler.R
 type process struct {
   options *compiler.ResidentCompilationOptions
   disk    vfs.FS
-  output  bytes.Buffer
-  configs tsc.ExtendedConfigCache
+  output  strings.Builder
+  // The held Program keeps this cache through its host. An interior
+  // pointer would keep the command and its entire report alive too (#3263).
+  configs *tsc.ExtendedConfigCache
   start   time.Time
 }
 
@@ -76,7 +78,7 @@ func (p *process) Now() time.Time {
 }
 func (p *process) SinceStart() time.Duration { return p.Now().Sub(p.start) }
 
-func (p *process) ExtendedConfigs() tsoptions.ExtendedConfigCache { return &p.configs }
+func (p *process) ExtendedConfigs() tsoptions.ExtendedConfigCache { return p.configs }
 
 func (p *process) Emit(ctx context.Context, emit compiler.ResidentEmit) (int, string) {
   locale := emit.Command.Locale()
