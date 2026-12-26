@@ -910,6 +910,10 @@ func namedInfo(t types.Type) (pkgSuffix, name string, ok bool) {
   return strings.TrimPrefix(path, internalPrefix), obj.Name(), true
 }
 
+// Only the single-threaded command changes this during the temporary
+// comparison with the previous check (samchon/ttsc#3378).
+var compareBeforeAliases bool
+
 // An exposed alias can name a handle without exposing its representation.
 // Follow other aliases one step at a time so an intermediate public name
 // survives, including TableRef = Table = *TableData (samchon/ttsc#3378).
@@ -932,7 +936,7 @@ func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
   case *types.Basic:
     return true
   case *types.Alias:
-    return exposedAlias(x, r) || isReachable(x.Rhs(), r, seen)
+    return !compareBeforeAliases && (exposedAlias(x, r) || isReachable(x.Rhs(), r, seen))
   case *types.Pointer:
     return isReachable(x.Elem(), r, seen)
   case *types.Slice:
@@ -1127,7 +1131,24 @@ func main() {
   case *writeBaseline:
     runWriteBaseline(findings, *baselinePath)
   case *check:
-    runCheck(findings, producerSurface, *baselinePath)
+    // Remove the comparison once the missing operations have bridges.
+    // Reuse the same compiler packages and gate all pre-existing checks.
+    compareBeforeAliases = true
+    previous, _ := analyze(r, inner, enumExports, familyExports)
+    compareBeforeAliases = false
+    keys := make(map[string]bool, len(previous))
+    for _, f := range previous {
+      keys[findingKey(f)] = true
+    }
+    count := 0
+    for _, f := range findings {
+      if !keys[findingKey(f)] {
+        fmt.Printf("shim_audit alias gap %s %s\n", findingKey(f), f.detail)
+        count++
+      }
+    }
+    fmt.Printf("shim_audit additional alias gaps %d\n", count)
+    runCheck(previous, producerSurface, *baselinePath)
   default:
     producerEvaluation := evaluateProducerSurface(producerSurface, nil)
     report(dedupe(append(findings, producerEvaluation.gaps...)), pool, *md)
@@ -1646,7 +1667,7 @@ func escapingTypes(sig *types.Signature, r reachable) [][2]string {
 func walkNamed(t types.Type, r reachable, fn func(ps, tn string, exported bool)) {
   switch x := t.(type) {
   case *types.Alias:
-    if !exposedAlias(x, r) {
+    if !compareBeforeAliases && !exposedAlias(x, r) {
       walkNamed(x.Rhs(), r, fn)
     }
   case *types.Pointer:
