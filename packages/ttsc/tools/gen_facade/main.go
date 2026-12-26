@@ -286,19 +286,21 @@ func newAliasIndex(bridges []bridge) aliasIndex {
         continue
       }
       ref := aliasRef{bridgePath: b.pkg.Path(), name: name}
-      // A chain of internal aliases is spelled by the same bridge alias.
+      // The facade instantiates the bridge alias. An intermediate alias
+      // can drop a parameter that the bridge still requires (#3420).
+      params := alias.TypeParams()
       for {
         rhs := alias.Rhs()
         next, isAlias := rhs.(*types.Alias)
         if isAlias {
-          if key, ok := internalKey(next.Obj()); ok && sameTypeParams(alias.TypeParams(), next.TypeArgs()) {
+          if key, ok := internalKey(next.Obj()); ok && sameTypeParams(params, next.TypeArgs()) {
             add(key, ref)
           }
           alias = next
           continue
         }
         if named, isNamed := rhs.(*types.Named); isNamed {
-          if key, ok := internalKey(named.Obj()); ok && sameTypeParams(alias.TypeParams(), named.TypeArgs()) {
+          if key, ok := internalKey(named.Obj()); ok && sameTypeParams(params, named.TypeArgs()) {
             add(key, ref)
           }
         }
@@ -435,14 +437,14 @@ func (p *printer) typ(t types.Type) (string, error) {
   case *types.Alias:
     obj := t.Obj()
     if obj.Pkg() != nil && strings.HasPrefix(obj.Pkg().Path(), internalPrefix) {
-      // An internal alias is spelled by its bridge alias when one exists,
-      // otherwise by what it denotes.
+      // Follow one alias at a time. A bridge can expose an intermediate
+      // handle while keeping its representation private (#3420).
       if key, ok := internalKey(obj); ok {
         if _, exposed := p.index[key]; exposed {
           return p.typeName(obj, t.TypeArgs())
         }
       }
-      return p.typ(types.Unalias(t))
+      return p.typ(t.Rhs())
     }
     return p.typeName(obj, t.TypeArgs())
   case *types.Named:
