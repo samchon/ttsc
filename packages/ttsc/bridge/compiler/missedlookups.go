@@ -138,7 +138,7 @@ type MissedLookups struct {
 // @evidence contracts/performance.md#reuse-equivalent-work One pass after a load serves every question until the next one.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each distinct missed spelling for a member, ancestor or absent package is retained once until the next load.
 type MissedMembers struct {
-  // Several package links can lead to one member or ancestor. Their original
+  // Several directory links can lead to one member or ancestor. Their original
   // lookup paths can start resolving independently (samchon/ttsc#3103).
   files       map[tspath.PathKey]map[tspath.RootedFilePath]struct{}
   directories map[tspath.PathKey]map[tspath.RootedDirectoryPath]struct{}
@@ -159,30 +159,35 @@ func rememberMiss[T comparable](index map[tspath.PathKey]map[T]struct{}, key tsp
 }
 
 // Members selects the lookups that concern a file of program, the Program they
-// were missed for. disk follows the links of the packages.
+// were missed for. The disk follows directory links, including those outside
+// packages and those below the package root (#3229).
 //
-// @evidence contracts/common.md#principled-implementation A lookup concerns a member when its path, with the package's link followed, is that of the member or of a directory above it.
-// @evidence contracts/common.md#clear-and-simple-design One index of the members' directories and names, then one pass over the lookups.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts A name only spares a link that cannot lead to a member; the followed path decides.
+// @evidence contracts/common.md#principled-implementation A directory link preserves a file's basename. A directory itself can have any alias. Match the resolved directory against the member or its ancestors and keep the original spelling for Has.
+// @evidence contracts/common.md#clear-and-simple-design One member index and one directory resolution cache serve both kinds of miss.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The disk decides the target. When a missing directory cannot be resolved, a known package link still identifies a candidate for a fresh probe.
 // @evidence contracts/common.md#meaningful-documentation The prose names both inputs.
 // @evidence contracts/portability.md#os-neutral-implementation The Program's case policy makes the keys and the disk resolves the links.
-// @evidence contracts/performance.md#efficient-algorithms Linear in the members and the lookups, with one resolved link per package whose missed path has a member's name.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work MissedMembers states what its result serves.
+// @evidence contracts/performance.md#efficient-algorithms Visit each member, distinct ancestor and lookup. Resolve each distinct missed directory, candidate file parent and containing package at most once. Unrelated file names need no probes.
+// @evidence contracts/performance.md#reuse-equivalent-work Sibling paths and repeated misses share each directory answer for this load only.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Only lookups that concern a member outlive the call.
 func (m MissedLookups) Members(program *Program, disk innervfs.FS) MissedMembers {
   if len(m.Files)+len(m.Directories) == 0 {
     return MissedMembers{}
   }
   above := map[tspath.PathKey]struct{}{}
-  fileNames, directoryNames := map[string]struct{}{}, map[string]struct{}{}
+  fileNames := map[string]struct{}{}
   for _, file := range program.GetSourceFiles() {
-    fileNames[file.PathKey().BaseName()] = struct{}{}
+    if len(m.Files) != 0 {
+      fileNames[file.PathKey().BaseName()] = struct{}{}
+    }
+    if len(m.Directories) == 0 {
+      continue
+    }
     for directory := file.PathKey().Parent(); ; directory = directory.Parent() {
       if _, seen := above[directory]; seen {
         break
       }
       above[directory] = struct{}{}
-      directoryNames[directory.BaseName()] = struct{}{}
     }
   }
   key := program.CaseSensitivity().PathKey
@@ -191,38 +196,52 @@ func (m MissedLookups) Members(program *Program, disk innervfs.FS) MissedMembers
     directories: make(map[tspath.PathKey]map[tspath.RootedDirectoryPath]struct{}),
     packages:    make(map[tspath.RootedDirectoryPath]struct{}),
   }
-  // links holds where the link of each package leads, or nothing.
+  // Cache by spelling. Different aliases of one target can move independently.
   links := map[tspath.RootedDirectoryPath]tspath.RootedDirectoryPath{}
-  // follow returns path, which is directory or lies in it, behind the link of
-  // its package.
-  follow := func(path tspath.RootedPath, directory tspath.RootedDirectoryPath) (tspath.PathKey, bool) {
+  follow := func(directory tspath.RootedDirectoryPath) tspath.RootedDirectoryPath {
+    if target, known := links[directory]; known {
+      return target
+    }
     root := module.NodeModulePackageRootForDirectory(directory)
-    if root == "" {
-      return "", false
-    }
-    target, known := links[root]
-    if !known {
-      if !disk.DirectoryExists(root) {
-        found.packages[root] = struct{}{}
-      } else if target = tspath.RootedDirectoryPathFromPath(disk.Realpath(root.AsPath())); target == root {
-        target = ""
+    if root != "" {
+      if _, known := links[root]; !known {
+        if disk.DirectoryExists(root) {
+          links[root] = tspath.RootedDirectoryPathFromPath(disk.Realpath(root.AsPath()))
+        } else {
+          found.packages[root] = struct{}{}
+          links[root] = ""
+        }
       }
-      links[root] = target
+      if root == directory || links[root] == "" {
+        return links[root]
+      }
     }
-    if target == "" {
-      return "", false
+    target := tspath.RootedDirectoryPathFromPath(disk.Realpath(directory.AsPath()))
+    // Realpath can return its input while the directory is still absent.
+    // Recover the spelling under a linked package in that case.
+    if target == directory && root != "" && links[root] != root {
+      target = links[root].ResolveDirectory(strings.TrimPrefix(directory.AsString(), root.AsString()+"/"))
     }
-    below := strings.TrimPrefix(strings.TrimPrefix(path.AsString(), root.AsString()), "/")
-    return key(target.ResolveFile(below).AsPath()), true
+    links[directory] = target
+    return target
   }
   for _, file := range m.Files {
     member := key(file.AsPath())
     if program.GetSourceFileByPath(member) != nil {
       rememberMiss(found.files, member, file)
-    } else if _, named := fileNames[member.BaseName()]; named {
-      if member, linked := follow(file.AsPath(), file.Directory()); linked && program.GetSourceFileByPath(member) != nil {
-        rememberMiss(found.files, member, file)
-      }
+      continue
+    }
+    if _, named := fileNames[member.BaseName()]; !named {
+      continue
+    }
+    directory := file.Directory()
+    parent := follow(directory)
+    if parent == "" || parent == directory {
+      continue
+    }
+    member = key(parent.ResolveFile(file.BaseName()).AsPath())
+    if program.GetSourceFileByPath(member) != nil {
+      rememberMiss(found.files, member, file)
     }
   }
   for _, directory := range m.Directories {
@@ -233,11 +252,10 @@ func (m MissedLookups) Members(program *Program, disk innervfs.FS) MissedMembers
     place := key(directory.AsPath())
     if _, holds := above[place]; holds {
       rememberMiss(found.directories, place, directory)
-    } else if _, named := directoryNames[place.BaseName()]; named {
-      if place, linked := follow(directory.AsPath(), directory); linked {
-        if _, holds := above[place]; holds {
-          rememberMiss(found.directories, place, directory)
-        }
+    } else if target := follow(directory); target != "" && target != directory {
+      place = key(target.AsPath())
+      if _, holds := above[place]; holds {
+        rememberMiss(found.directories, place, directory)
       }
     }
   }

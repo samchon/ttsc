@@ -107,7 +107,7 @@ type ProgramResolutionTask struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Cached resident resolutions and one shared project-reference context are reused across tasks from the same Program, preserving their option and redirect identity rather than sharing across changed programs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned task slice retains option, expected-result strings and redirect metadata, plus a shared context's directory set and output-to-reference map when present. These pointers can keep parsed project/config/source graphs reachable beyond the shallow map size. First-use input/output maps remain owned by referenced configs; invocation-local traversal/snapshot containers add no independent historical registry or running task, and callers bound how long they retain the result.
 func ProgramResolutionTasks(program *Program) []ProgramResolutionTask {
-  return programResolutionTasks(program, nil)
+  return programResolutionTasks(program, nil, false)
 }
 
 // SourceResolutionTasks returns the tasks of ProgramResolutionTasks whose
@@ -126,12 +126,12 @@ func SourceResolutionTasks(program *Program, sources map[*ast.SourceFile]struct{
   if len(sources) == 0 {
     return nil
   }
-  return programResolutionTasks(program, sources)
+  return programResolutionTasks(program, sources, false)
 }
 
-// programResolutionTasks builds the tasks of sources, or every task when
-// sources is nil.
-func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct{}) []ProgramResolutionTask {
+// programResolutionTasks visits every source when sources is nil. A watch
+// tracing unresolved imports needs only tasks without a loaded target (#3233).
+func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct{}, unloadedOnly bool) []ProgramResolutionTask {
   if program == nil {
     return nil
   }
@@ -139,18 +139,28 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
     _, selected := sources[source]
     return sources != nil && !selected
   }
-  projectReferences := newProjectReferenceResolutionContext(program)
-  contentMappers := programContentMapperResolution(program)
+  var projectReferences *projectReferenceResolutionContext
+  var contentMappers *module.ContentMapperResolution
   tasks := []ProgramResolutionTask{}
-  appendTask := func(kind ProgramResolutionKind, name string, mode core.ResolutionMode, filePath tspath.PathKey, expected programResolutionResult, target *module.ResolvedModule) {
+  targetFile := func(target *module.ResolvedModule) tspath.RootedFilePath {
+    if target != nil && target.ResolvedFileName != "" {
+      if loaded := program.GetSourceFileForResolvedModule(target); loaded != nil {
+        return loaded.FileName()
+      }
+    }
+    return ""
+  }
+  appendTask := func(kind ProgramResolutionKind, name string, mode core.ResolutionMode, filePath tspath.PathKey, source *ast.SourceFile, expected programResolutionResult, target tspath.RootedFilePath) {
+    if len(tasks) == 0 {
+      projectReferences = newProjectReferenceResolutionContext(program)
+      contentMappers = programContentMapperResolution(program)
+    }
     // A cache key is canonical rooted text (lowercased on case-insensitive
     // filesystems); it stands in for the lexical name only when no loaded
     // source or configuration context recovers that spelling.
-    containingFile, _ := tspath.TryRootedFilePathFromNormalized(filePath.AsString())
-    sourceFile := tspath.RootedFilePath("")
-    targetFile := tspath.RootedFilePath("")
+    var containingFile, sourceFile tspath.RootedFilePath
     var redirectedReference module.ResolvedProjectReference
-    if source := program.GetSourceFileByPath(filePath); source != nil {
+    if source != nil {
       sourceFile = source.FileName()
       redirectedReference, containingFile = programResolutionContext(program, source)
     } else if kind == ProgramResolutionKindTypeReference && filePath.BaseName() == module.InferredTypesContainingFile {
@@ -170,11 +180,8 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
       // such a name in the same directory. Its case matters to a caller that
       // compares the places looked at with the project's directory.
       containingFile = program.BaseDirectory().ResolveFile(name)
-    }
-    if target != nil && target.ResolvedFileName != "" {
-      if loaded := program.GetSourceFileForResolvedModule(target); loaded != nil {
-        targetFile = loaded.FileName()
-      }
+    } else {
+      containingFile, _ = tspath.TryRootedFilePathFromNormalized(filePath.AsString())
     }
     tasks = append(tasks, ProgramResolutionTask{
       ContainingFile:      containingFile,
@@ -183,7 +190,7 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
       Name:                name,
       ResolvedFile:        expected.resolvedFileName,
       SourceFile:          sourceFile,
-      TargetFile:          targetFile,
+      TargetFile:          target,
       Universal:           containingFile != "" && containingFile.BaseName() == module.InferredTypesContainingFile,
       compilerOptions:     program.Options(),
       currentDirectory:    program.GetCurrentDirectory(),
@@ -200,13 +207,18 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
     if leavesOut(source) || source != nil && slices.Contains(source.AmbientModuleNames, name) {
       return
     }
-    appendTask(ProgramResolutionKindModule, name, mode, filePath, moduleResolutionResult(resolution), resolution)
+    if target := targetFile(resolution); !unloadedOnly || target == "" {
+      appendTask(ProgramResolutionKindModule, name, mode, filePath, source, moduleResolutionResult(resolution), target)
+    }
   }, nil)
   program.ForEachResolvedTypeReferenceDirective(func(resolution *module.ResolvedTypeReferenceDirective, name string, mode core.ResolutionMode, filePath tspath.PathKey) {
-    if leavesOut(program.GetSourceFileByPath(filePath)) {
+    source := program.GetSourceFileByPath(filePath)
+    if leavesOut(source) {
       return
     }
-    appendTask(ProgramResolutionKindTypeReference, name, mode, filePath, typeReferenceResolutionResult(resolution), directiveTarget(resolution))
+    if target := targetFile(directiveTarget(resolution)); !unloadedOnly || target == "" {
+      appendTask(ProgramResolutionKindTypeReference, name, mode, filePath, source, typeReferenceResolutionResult(resolution), target)
+    }
   }, nil)
   return tasks
 }
