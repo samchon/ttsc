@@ -16,11 +16,12 @@ import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
  * 1. Redirect answer writes and usage refreshes into a module.
  * 2. Redirect the binary folder first into the module, then into node_modules.
  * 3. Put a source at a record directory and redirect the capability store.
- * 4. Protect a sibling's source and replace a key during a wait or build.
+ * 4. Replace a key during a wait or build, then redirect Go's object cache
+ *    while selecting packages. Restore the cache and retry.
  *
  * @evidence contracts/testing.md#behavioral-verification The record writer, usage refresh and actual build admission see linked children of a real cache.
- * @evidence contracts/testing.md#independent-expectations The selected module keeps its entries and timestamps. Its excluded installation directory can hold an explicit binary cache.
- * @evidence contracts/testing.md#distinguishing-cases Ordinary cache parents hide both links from a root-only admission. The excluded destination distinguishes targeted checks from refusing every alias.
+ * @evidence contracts/testing.md#independent-expectations The selected module keeps its entries and timestamps. Its excluded installation directory can hold an explicit binary cache. A compiler with an unsafe object cache must never start.
+ * @evidence contracts/testing.md#distinguishing-cases Ordinary cache parents hide child links from a root-only admission. The excluded destination permits an alias. Counting builds distinguishes a late publication refusal from safe admission.
  * @evidence contracts/testing.md#execution-ownership The unit owns every file and uses directory links or junctions. Go replies are supplied in process.
  */
 export function test_plugin_cache_rejects_redirected_payloads(): void {
@@ -174,4 +175,31 @@ export function test_plugin_cache_rejects_redirected_payloads(): void {
   assert.throws(() => fixture.build(), /unsafe plugin cache entry/);
   assert.deepEqual(fs.readdirSync(source), unchanged);
   fs.unlinkSync(entry);
+
+  // A late refusal to publish cannot undo Go's object writes (#3335).
+  const cold = new SourceBuildFixture();
+  const objects = path.join(cold.root, "objects");
+  const build = () =>
+    cold.build({
+      env: { ...cold.env, TTSC_GO_CACHE_DIR: objects },
+      packageOwnership: [{ entry: ".", kind: "executable" }],
+    });
+  const answer = cold.go.reply;
+  cold.go.reply = (query) => {
+    if (query.args.includes("-find")) {
+      assert.equal(query.env.GOCACHE, objects);
+      fs.symlinkSync(cold.source, objects, kind);
+    }
+    return answer(query);
+  };
+  assert.throws(build, /lies inside the plugin source/);
+  assert.equal(
+    cold.builds,
+    0,
+    "go build started after the object cache moved into a source",
+  );
+  fs.unlinkSync(objects);
+  cold.go.reply = answer;
+  assert.equal(fs.readFileSync(build(), "utf8"), "built");
+  assert.equal(cold.builds, 1);
 }

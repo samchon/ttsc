@@ -80,6 +80,9 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * publication permission. A discarded epoch is separately recorded when the
  * bounded build owner starts again.
  *
+ * Each command ends placement reuse before the next cache write, including
+ * artifact preparation and cleanup (#3335).
+ *
  * Where nothing but change times moved, the toolchain is not changed yet:
  * another installation that links the same file of a package store moves them
  * too. It is read again, and an equal reading keeps the epoch with its
@@ -574,9 +577,9 @@ function buildSourcePluginAttempt(
     const cacheDir = path.join(pluginRoot, key);
     // After taking a lease the build cannot switch to another root. Check
     // the selected children again after a wait or a Go command (#3195).
-    const validatePlacement = (after?: "helper" | "wait"): void => {
-      // The publisher helper runs outside Go's command counter.
-      if (after === "helper") cache.forget();
+    const validatePlacement = (after?: "untracked" | "wait"): void => {
+      // Cache helpers and lease acquisition bypass Go's command counter.
+      if (after === "untracked") cache.forget();
       if (cache.select() === paths) return;
       const current = admit();
       if (
@@ -584,7 +587,6 @@ function buildSourcePluginAttempt(
         current.goBuildRoot !== paths.goBuildRoot
       )
         throw new Error("ttsc: plugin cache moved during the build");
-      paths = current;
       // A wait can also end with a removed entry, which the next acquisition
       // recreates. An existing entry must still belong to this root.
       validatePluginCacheEntry(
@@ -593,6 +595,7 @@ function buildSourcePluginAttempt(
         managePluginCache,
         after === "wait",
       );
+      paths = current;
     };
     // The cache can be removed at any time. A root of ttsc's own that had to be
     // created again has lost its marker, so it is prepared anew (#2813).
@@ -919,7 +922,7 @@ function prepareSourceWorkspace(
 function compileSourcePlugin(opts: {
   artifactRoot: string;
   binaryPath: string;
-  validatePlacement: (after?: "helper") => void;
+  validatePlacement: (after?: "untracked") => void;
   projectRoot: string;
   cacheDir: string;
   captureDirectory: string;
@@ -1002,6 +1005,21 @@ function compileSourcePlugin(opts: {
     let attemptedGoBuildCacheRoot: string | undefined;
     let publisherRecording: ReturnType<typeof SourcePackageArtifacts.record> =
       null;
+    // Receipt removal and pruning run even on failure. Refuse both on a
+    // redirect without replacing the original command error (#3335).
+    let preparing = true;
+    const maintenance: { error?: unknown } = {};
+    const canMaintain = (): boolean => {
+      if ("error" in maintenance) return false;
+      try {
+        // A helper can throw before its result reaches the placement check.
+        opts.validatePlacement(preparing ? "untracked" : undefined);
+        return true;
+      } catch (error) {
+        maintenance.error = error;
+        return false;
+      }
+    };
     try {
       withGoBuildCacheLease(
         opts.goBuildCacheRoot,
@@ -1025,6 +1043,9 @@ function compileSourcePlugin(opts: {
               },
             );
           }
+          opts.validatePlacement(
+            opts.manageGoBuildCache ? "untracked" : undefined,
+          );
           const { recording, artifacts, env } = SourcePackageArtifacts.forBuild(
             {
               artifactRoot: opts.artifactRoot,
@@ -1038,6 +1059,7 @@ function compileSourcePlugin(opts: {
               projectRoot: opts.projectRoot,
               quiet: opts.quiet,
               ttscVersion: opts.ttscVersion,
+              validatePlacement: opts.validatePlacement,
             },
             (env) => {
               if (opts.packageOwnership === undefined) return;
@@ -1061,6 +1083,7 @@ function compileSourcePlugin(opts: {
             },
           );
           publisherRecording = recording;
+          preparing = false;
           try {
             runGoBuild(
               scratchDir,
@@ -1075,7 +1098,7 @@ function compileSourcePlugin(opts: {
               recording?.actionGraph,
             );
           } finally {
-            if (artifacts !== null)
+            if (artifacts?.usageReceiptPath !== undefined && canMaintain())
               SourcePackageArtifacts.reportUsage(
                 artifacts,
                 opts.pluginName,
@@ -1103,7 +1126,8 @@ function compileSourcePlugin(opts: {
         !OwnedSynchronousProcess.cancelled() &&
         SourceNativeRetirement.canRelease() &&
         opts.manageGoBuildCache &&
-        attemptedGoBuildCacheRoot !== undefined
+        attemptedGoBuildCacheRoot !== undefined &&
+        canMaintain()
       ) {
         // The daily pre-build pass cannot see objects the build is about to
         // add, including objects left behind by a failed compile. Enforce the
@@ -1124,6 +1148,7 @@ function compileSourcePlugin(opts: {
         );
       }
     }
+    if ("error" in maintenance) throw maintenance.error;
     // The toolchain was read for the key before the lock wait and the build,
     // and Go ran it by path. Every path the key's environment read must still
     // hold the metadata it was read with, or the binary may be another
@@ -1158,7 +1183,7 @@ function compileSourcePlugin(opts: {
     opts.validatePlacement();
     if (publisherRecording !== null) {
       SourcePackageArtifacts.seal(publisherRecording);
-      opts.validatePlacement("helper");
+      opts.validatePlacement("untracked");
     }
     const builtBinary = path.join(scratchDir, scratchBinaryName);
     OwnedSynchronousProcess.checkpoint();

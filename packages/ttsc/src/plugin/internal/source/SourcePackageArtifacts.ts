@@ -37,13 +37,14 @@ export namespace SourcePackageArtifacts {
   /**
    * Select the environment for a build after the lease supplies its cache.
    * Verify package ownership before any artifact preparation or recording.
+   * Recheck the build's cache paths after each command before using them again.
    *
    * @evidence contracts/common.md#principled-implementation The selected publisher or consumer overlay supplies the final build environment. Ownership is checked first.
    * @evidence contracts/common.md#clear-and-simple-design One choice between recording and consuming provides the environment and the receipt for subsequent reporting.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A publisher failure propagates and never selects ordinary Go instead.
    * @evidence contracts/common.md#meaningful-documentation The summary describes the lease boundary and order of the package checks.
    * @evidence contracts/portability.md#os-neutral-implementation The Go input owner resolves the SDK root and the caller supplies the native cache directory.
-   * @evidence contracts/performance.md#efficient-algorithms The environment is copied once and the SDK layout is probed only when GOROOT is missing or empty.
+   * @evidence contracts/performance.md#efficient-algorithms The environment is copied once and the SDK layout is probed only when GOROOT is missing or empty. The build shares placement checks until a command runs.
    * @evidence contracts/performance.md#reuse-equivalent-work The package check, artifact selection and final build share one base environment within the current lease.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The result belongs to one build. No environment or artifact selection is retained across leases.
    */
@@ -58,10 +59,13 @@ export namespace SourcePackageArtifacts {
       opts.env,
     );
     verifyPackages(env);
+    opts.validatePlacement?.();
     const inputs = { ...opts, env };
     const recording = record(inputs);
-    if (recording !== null)
+    if (recording !== null) {
+      opts.validatePlacement?.();
       return { recording, artifacts: null, env: recording.env };
+    }
     const artifacts = prepare(inputs);
     return { recording, artifacts, env: artifacts.env };
   }
@@ -299,14 +303,15 @@ export namespace SourcePackageArtifacts {
 
   /**
    * Return the prepared helper environment, or the unchanged environment and a
-   * bounded reason when the optional backend cannot be selected.
+   * bounded reason when the optional backend cannot be selected. A placement
+   * failure stops the build because ordinary Go also uses the selected cache.
    *
    * @evidence contracts/common.md#principled-implementation Explicit opt-in, caller cache authority, release digest, matching Go tuple and a receipt consistent with the selected packs precede a GOCACHEPROG assignment.
-   * @evidence contracts/common.md#clear-and-simple-design Every refusal returns the same environment and one reason; successful preparation returns a copied environment and receipt.
+   * @evidence contracts/common.md#clear-and-simple-design Optional refusals preserve the environment and report a reason. A cache placement error propagates. Successful preparation returns a copied environment and receipt.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A manifest supplied by an untrusted path cannot self-authenticate, and a failed preflight never starts Go under an unprepared helper.
    * @evidence contracts/common.md#meaningful-documentation The return contract identifies the ordinary path and the success path without implying package hits.
    * @evidence contracts/portability.md#os-neutral-implementation Node path resolution and environment-name identity work across platforms; Go's own quoted command arguments carry spaces without a shell.
-   * @evidence contracts/performance.md#efficient-algorithms Validate names, lengths and action references before asking for the tuple and package graph. Two linear action passes reuse the parsed array. At most eight selected packs give at most 256 subsets to check against the transfer totals.
+   * @evidence contracts/performance.md#efficient-algorithms Validate names, lengths and action references before asking for the tuple and package graph. Two linear action passes reuse the parsed array. At most eight selected packs give at most 256 subsets to check against the transfer totals. A source build checks its cache destinations against its sources after each of at most three commands.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work No positive tuple or preparation result is memoized across source-build invocations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The build's Go cache lease keeps the shared artifact root from collection while the helper runs; the child owner settles each synchronous process and the Go helper owns its staging cleanup.
    */
@@ -322,6 +327,9 @@ export namespace SourcePackageArtifacts {
 
     /** The installed platform package; the one of this system by default. */
     installed?: InstalledPlatform;
+
+    /** The source build's admission check. Helpers bypass the Go counter. */
+    validatePlacement?: (after?: "untracked") => void;
   }): Selection {
     const optedIn =
       SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACTS") === "1";
@@ -410,6 +418,7 @@ export namespace SourcePackageArtifacts {
       )
         return ordinary("manifest-invalid");
     const tuple = runHelper(helper, ["-tuple", "-go", opts.goBinary], opts.env);
+    opts.validatePlacement?.("untracked");
     if (tuple.status !== 0) return ordinary("go-tuple-unsupported");
     let reported: unknown;
     try {
@@ -440,6 +449,7 @@ export namespace SourcePackageArtifacts {
       ],
       { cwd: opts.cwd, encoding: "utf8", env: opts.env, windowsHide: true },
     );
+    opts.validatePlacement?.();
     if (listed.status !== 0) return ordinary("package-graph-unavailable");
     const packages = new Set<string>();
     for (const line of listed.stdout.trimEnd().split(/\r?\n/)) {
@@ -505,6 +515,7 @@ export namespace SourcePackageArtifacts {
       opts.env,
     );
     OwnedSynchronousProcess.checkpoint();
+    opts.validatePlacement?.("untracked");
     if (result.status !== 0) return ordinary("preparation-failed");
     let receipt: Selection["receipt"];
     try {
