@@ -177,6 +177,8 @@ Capture each fingerprint when the descriptor reads or probes the input, before r
 
 The map also declares every file the descriptor read outside its module graph. Return `{}` when the descriptor read none. Ttsc watches inputs without fingerprints. A missing fingerprint prevents narrow bundler reuse and excludes the answer from the descriptor and capability caches.
 
+On POSIX, a physical path outside UTF-8 uses `/\0ttsc-raw/` followed by the unpadded base64url encoding of the complete path bytes. Here `\0` represents one NUL. Keep this value in `hostInputRealpaths` and use the original spelling to open the input.
+
 A linked native plugin calls `PluginContext.ReportHostInputHash(absolutePath, &digest)` for an observed input or supplies nil for a missing candidate. For a file with the reserved digest, call `ReportHostInput` alone. Contradictory observations keep the input and withdraw its fingerprint.
 
 `ttsc` accepts Go source only. It builds the source with the pinned Go toolchain and TypeScript-Go shim overlay, then caches the resulting executable.
