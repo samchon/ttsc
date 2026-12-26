@@ -327,6 +327,7 @@ function buildSourcePluginAttempt(
         dir,
         ...overlayDirs,
         ...contributors.map((contributor) => contributor.source),
+        ...(opts.cache?.buildDirectories ?? []),
       ],
     });
   const identities = opts.identities ?? openIdentities();
@@ -559,7 +560,9 @@ function buildSourcePluginAttempt(
     const cacheDir = path.join(pluginRoot, key);
     // After taking a lease the build cannot switch to another root. Check
     // the selected children again after a wait or a Go command (#3195).
-    const validatePlacement = (): void => {
+    const validatePlacement = (after?: "helper" | "wait"): void => {
+      // The publisher helper runs outside Go's command counter.
+      if (after === "helper") cache.forget();
       if (cache.select() === paths) return;
       const current = admit();
       if (
@@ -568,6 +571,14 @@ function buildSourcePluginAttempt(
       )
         throw new Error("ttsc: plugin cache moved during the build");
       paths = current;
+      // A wait can also end with a removed entry, which the next acquisition
+      // recreates. An existing entry must still belong to this root.
+      validatePluginCacheEntry(
+        pluginRoot,
+        cacheDir,
+        managePluginCache,
+        after === "wait",
+      );
     };
     // The cache can be removed at any time. A root of ttsc's own that had to be
     // created again has lost its marker, so it is prepared anew (#2813).
@@ -590,6 +601,7 @@ function buildSourcePluginAttempt(
         renewEnvironment,
         settled,
       );
+      validatePlacement();
       OwnedSynchronousProcess.checkpoint();
       E2ETrace.capabilityResolution("plugin-build-cache-admission", {
         pluginName: opts.pluginName,
@@ -612,14 +624,16 @@ function buildSourcePluginAttempt(
         pluginName: opts.pluginName,
         quiet,
       },
-      validateAdoption: () =>
+      validateAdoption: () => {
         requireBuildEnvironment(
           environmentWitness,
           opts.pluginName,
           "lock-adoption",
           renewEnvironment,
           settled,
-        ),
+        );
+        validatePlacement();
+      },
       touch: () => touchCacheEntry(cacheDir),
       wait: (request) => {
         // The other builder can hold the lock for as long as a compile takes.
@@ -628,7 +642,7 @@ function buildSourcePluginAttempt(
         cache.forget();
         settled = new Map();
         const result = (opts.wait ?? waitForPluginBinary)(request);
-        validatePlacement();
+        validatePlacement("wait");
         return result;
       },
       createEntry,
@@ -881,7 +895,7 @@ function prepareSourceWorkspace(
 function compileSourcePlugin(opts: {
   artifactRoot: string;
   binaryPath: string;
-  validatePlacement: () => void;
+  validatePlacement: (after?: "helper") => void;
   projectRoot: string;
   cacheDir: string;
   captureDirectory: string;
@@ -1118,8 +1132,10 @@ function compileSourcePlugin(opts: {
       throw pluginBuildEnvironmentChanged(opts.pluginName);
     }
     opts.validatePlacement();
-    if (publisherRecording !== null)
+    if (publisherRecording !== null) {
       SourcePackageArtifacts.seal(publisherRecording);
+      opts.validatePlacement("helper");
+    }
     const builtBinary = path.join(scratchDir, scratchBinaryName);
     OwnedSynchronousProcess.checkpoint();
     publishBuiltBinary(builtBinary, opts.binaryPath);
@@ -1586,17 +1602,28 @@ function createPluginCacheEntry(
 ): boolean {
   const directory = path.join(root, key);
   const created = fs.mkdirSync(directory, { recursive: true });
-  // The entry itself, which is no directory when it is a link to one.
-  if (!fs.lstatSync(directory).isDirectory()) {
+  validatePluginCacheEntry(root, directory, managed, false);
+  // The answer names the topmost directory that was created.
+  return managed && created !== undefined && path.basename(created) !== key;
+}
+
+/** Check the key itself after a command or wait, even under a stable root. */
+function validatePluginCacheEntry(
+  root: string,
+  directory: string,
+  managed: boolean,
+  allowMissing: boolean,
+): void {
+  const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
+  if (entry === undefined && allowMissing) return;
+  if (!entry?.isDirectory()) {
     throw new Error(`ttsc: unsafe plugin cache entry: ${directory}`);
   }
   // Only the managed root has already been canonicalized. A caller's explicit
   // root can have an admitted alias, but each key must still be a directory.
-  if (!managed) return false;
+  if (!managed) return;
   const physicalDirectory = fs.realpathSync.native(directory);
   if (path.dirname(physicalDirectory) !== root) {
     throw new Error(`ttsc: plugin cache entry escaped its root: ${directory}`);
   }
-  // The answer names the topmost directory that was created.
-  return created !== undefined && path.basename(created) !== key;
 }

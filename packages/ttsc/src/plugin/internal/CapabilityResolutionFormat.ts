@@ -7,6 +7,7 @@ import { TrustedNodeOptions } from "../../internal/TrustedNodeOptions";
 import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
 import type { PluginContentIdentities } from "./source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./source/SourceBuildCacheLayout";
+import { pluginSourceCacheConflict } from "./source/pluginSourceCacheConflict";
 import { resolveSourceBuildCachePaths } from "./source/resolveSourceBuildCachePaths";
 
 /**
@@ -79,6 +80,33 @@ export namespace CapabilityResolutionFormat {
    */
   export function formatVersion(version: string): string {
     return `${FORMAT}:${version}`;
+  }
+
+  /**
+   * Keep both the workspace marker and capability records outside all sources.
+   * Even a read may need a clock probe or a timestamp refresh.
+   *
+   * @evidence contracts/common.md#principled-implementation Check both destinations against the input directories of this answer.
+   * @evidence contracts/common.md#clear-and-simple-design Reader and writer share the same placement rule.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unresolvable path disables optional storage.
+   * @evidence contracts/common.md#meaningful-documentation Names the writes on both paths.
+   * @evidence contracts/portability.md#os-neutral-implementation Native parents and the source owner's lexical and physical containment rules apply.
+   * @evidence contracts/performance.md#efficient-algorithms Two destinations and one pass over the sources per destination.
+   * @evidence contracts/performance.md#reuse-equivalent-work Both checks share the physical source paths within this observation.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No result survives the call.
+   */
+  export function canRecord(file: string, sources: readonly string[]): boolean {
+    const directory = path.dirname(file);
+    try {
+      return (
+        pluginSourceCacheConflict(
+          [path.dirname(directory), directory],
+          sources,
+        ) === undefined
+      );
+    } catch {
+      return false;
+    }
   }
 
   /**

@@ -117,6 +117,8 @@ export function readCapabilityResolution(options: {
   // environment, names a binary the build would no longer produce, while the
   // old one still exists.
   const sources = Object.entries(entry.pluginSources);
+  const directories = sources.map(([directory]) => directory);
+  if (!CapabilityResolutionFormat.canRecord(file, directories)) return null;
   const evidence = sources.some(([, source]) => source.signature !== undefined)
     ? PluginContentIdentities.sourceEvidence(
         PluginContentIdentities.mintReference(path.dirname(file)),
@@ -136,7 +138,8 @@ export function readCapabilityResolution(options: {
       return null;
   for (const plugin of entry.plugins)
     if (!fs.existsSync(plugin.binary)) return null;
-  recordCacheFileUse(file);
+  if (CapabilityResolutionFormat.canRecord(file, directories))
+    recordCacheFileUse(file);
   return entry;
 }
 

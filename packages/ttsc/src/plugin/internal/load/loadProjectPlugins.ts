@@ -942,7 +942,7 @@ export namespace loadProjectPlugins {
       adapter === undefined
         ? undefined
         : resolvePluginGoModule(adapter, sharedCheck!.label);
-    const effectiveSourceIdentities =
+    const adapterIdentities =
       adapterModule === undefined
         ? sourceIdentities
         : PluginContentIdentities.outside(sourceIdentities, [
@@ -958,7 +958,7 @@ export namespace loadProjectPlugins {
         return overlayDirs;
       return [...overlayDirs, adapterModule.moduleRoot];
     };
-    const buildDirectories = pluginBuildDirectories(
+    cache.buildDirectories = pluginBuildDirectories(
       adapterModule === undefined
         ? records
         : [...records, { ...adapterModule, kind: "executable" as const }],
@@ -966,8 +966,15 @@ export namespace loadProjectPlugins {
       project.root,
       watchReplacements,
       packageReaders,
-      effectiveSourceIdentities,
+      adapterIdentities,
     );
+    const effectiveSourceIdentities = PluginContentIdentities.outside(
+      adapterIdentities,
+      cache.buildDirectories,
+    );
+    const buildDirectories = cache.buildDirectories
+      .filter(reportsPluginSource)
+      .sort();
     // Admission can now narrow the provisional interests without restamping the
     // retained package/module baselines. Final host errors still keep these roots.
     const selectedWatchInputs =
@@ -2818,9 +2825,9 @@ function resolvePluginSource(source: string, projectRoot: string): string {
  * watch session observes: the module root of every plugin built as an
  * executable, since the build copies and keys the whole module
  * (`computeCacheKey`), the source of every plugin linked into a host, and every
- * contributor's source, which a host build keys as it is. They are the
- * directories the load then reports as `pluginSources`, resolved before any
- * build runs, and ttsc's own sources are left out of both. An executable
+ * contributor's source, which a host build keys as it is. Every directory
+ * is protected before the first build. The caller omits ttsc's own sources
+ * from the watch inputs and the `pluginSources` report. An executable
  * plugin's module also names, through its `go.mod`, every directory outside it
  * that it replaces a module with, which the build compiles in place
  * (`pluginModuleReplaceDirectories`).
@@ -2864,7 +2871,7 @@ function pluginBuildDirectories(
   if (records.length !== 0)
     for (const directory of declaredCompilerSource(env))
       directories.add(directory);
-  return [...directories].filter(reportsPluginSource).sort();
+  return [...directories];
 }
 
 /**

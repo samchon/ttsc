@@ -36,6 +36,7 @@ export class SourceBuildCachePreparation {
   private prepared: SourceBuildCachePreparation.IPrepared | undefined;
   private runs = GoToolRuns.count();
   private admitted = false;
+  private directories: readonly string[] = [];
 
   /** The source readings shared by the hosts of this load (#3248). */
   public readonly sourceDigests: Map<string, string>;
@@ -57,6 +58,20 @@ export class SourceBuildCachePreparation {
   }
 
   /**
+   * Protect every source discovered by the loader before the first host can
+   * write, including siblings whose local replacements have no digest yet.
+   */
+  public set buildDirectories(directories: readonly string[]) {
+    this.directories = directories;
+    this.admitted = false;
+  }
+
+  /** The same exclusions apply when a build reopens its record store. */
+  public get buildDirectories(): readonly string[] {
+    return this.directories;
+  }
+
+  /**
    * Check the destinations against all sources, including sibling modules.
    * Reuse admission only for this load's own map between long operations.
    *
@@ -67,7 +82,7 @@ export class SourceBuildCachePreparation {
    * @evidence contracts/portability.md#os-neutral-implementation Native child paths pass through the same lexical and physical containment checks as the root.
    * @evidence contracts/performance.md#efficient-algorithms One scan of the shared roots per unchanged selection and population, plus each attempt's new roots.
    * @evidence contracts/performance.md#reuse-equivalent-work An unchanged host hit needs no new source checks. A wait, command or insertion ends reuse.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Only a flag survives beside the load's digests. The search owns its temporary path list.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The load retains its discovered source list and admission flag beside its digests. The merged set lasts one search.
    */
   public admitSources(
     shared: ReadonlyMap<string, string> | undefined,
@@ -75,10 +90,13 @@ export class SourceBuildCachePreparation {
   ): ITtscSourceBuildCachePaths {
     const paths = this.select();
     const own = shared === this.sourceDigests;
-    const sources =
-      shared === undefined || (own && this.admitted) ? [] : [...shared.keys()];
-    for (const directory of pending.keys()) sources.push(directory);
-    if (sources.length !== 0)
+    const reuse = own && this.admitted;
+    if (reuse && pending.size === 0) return paths;
+    const sources = new Set(reuse ? [] : this.directories);
+    if (!reuse && shared !== undefined)
+      for (const directory of shared.keys()) sources.add(directory);
+    for (const directory of pending.keys()) sources.add(directory);
+    if (sources.size !== 0)
       SourcePluginAdmission.requireCachesOutsideSources(
         [
           paths.root,
@@ -89,7 +107,7 @@ export class SourceBuildCachePreparation {
             SourceBuildCacheLayout.PACKAGE_ARTIFACTS_DIRNAME,
           ),
         ],
-        sources,
+        [...sources],
       );
     if (own) this.admitted = true;
     return paths;

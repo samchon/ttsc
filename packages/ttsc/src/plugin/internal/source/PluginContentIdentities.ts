@@ -285,7 +285,7 @@ export namespace PluginContentIdentities {
   }
 
   /**
-   * The store when its root lies outside every one of `sources`, otherwise
+   * The store when its root and record folders lie outside `sources`, otherwise
    * `undefined`. A loader opens its store before descriptor evaluation names
    * the plugin sources, then narrows it here before any source is proven, so a
    * misplaced cache, which the build rejects, never receives records inside a
@@ -298,7 +298,7 @@ export namespace PluginContentIdentities {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A covered root withdraws persistence rather than writing into a source.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains the two-phase opening.
    * @evidence contracts/portability.md#os-neutral-implementation Containment uses native path grammar.
-   * @evidence contracts/performance.md#efficient-algorithms Up to two containment checks per source plus native resolution of each distinct root or its existing prefix.
+   * @evidence contracts/performance.md#efficient-algorithms Up to two containment checks per source and destination plus native resolution of each distinct root or its existing prefix.
    * @evidence contracts/performance.md#reuse-equivalent-work The cache target is shared across source checks in this call only.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
@@ -960,8 +960,20 @@ export namespace PluginContentIdentities {
   }
 
   function coversRoot(root: string, sources: readonly string[]): boolean {
+    if (sources.length === 0) return false;
     try {
-      return pluginSourceCacheConflict([root], sources) !== undefined;
+      // A source can itself be named "answers" or "identities" under an
+      // otherwise safe parent. Check both before minting the first probe.
+      return (
+        pluginSourceCacheConflict(
+          [
+            root,
+            path.join(root, SourceBuildCacheLayout.IDENTITY_CACHE_DIRNAME),
+            path.join(root, SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME),
+          ],
+          sources,
+        ) !== undefined
+      );
     } catch {
       // The optional store needs positive evidence that writes are safe.
       return true;

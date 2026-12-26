@@ -1,5 +1,3 @@
-import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
@@ -120,7 +118,15 @@ export function writeCapabilityResolution(
     plugins: readonly ITtscCapabilityResolutionPlugin[];
   },
 ): ITtscCapabilityResolutionEntry | null {
-  let file = CapabilityResolutionFormat.resolutionFile(options);
+  const sources = Object.keys(answer.pluginSources);
+  const identities = PluginContentIdentities.outside(
+    options.identities,
+    sources,
+  );
+  let file = CapabilityResolutionFormat.resolutionFile({
+    ...options,
+    identities,
+  });
   if (file === null) {
     E2ETrace.capabilityResolution("write-refused", {
       reason: "storage-authority-unavailable",
@@ -178,6 +184,7 @@ export function writeCapabilityResolution(
     hostInputHashes[input] = answer.hostInputHashes[input]!;
     hostInputRealpaths[input] = answer.hostInputRealpaths[input]!;
   }
+  if (!CapabilityResolutionFormat.canRecord(file, sources)) return null;
   if (!SidecarEnvironment.read(options.env ?? process.env, "TTSC_CACHE_DIR")) {
     try {
       const physicalRoot = SourceBuildCacheLayout.markDefaultWorkspaceCacheRoot(
@@ -220,7 +227,7 @@ export function writeCapabilityResolution(
           state,
           evidence,
           path.resolve(options.cwd),
-          options.identities,
+          identities,
           options.readEnvironment,
         ),
       ]),
@@ -232,14 +239,14 @@ export function writeCapabilityResolution(
     projectContext: answer.projectContext,
     version: CapabilityResolutionFormat.formatVersion(options.version),
   };
-  const staging = `${file}.${String(process.pid)}.${crypto.randomUUID()}.tmp`;
+  // Reading the build environment may have run Go since the first check.
+  if (!CapabilityResolutionFormat.canRecord(file, sources)) return null;
   try {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    // Written beside the target and renamed, so a reader never sees half an
-    // entry: a truncated JSON parses as a failure and falls back, but a
-    // partially written one could parse and be believed.
-    fs.writeFileSync(staging, JSON.stringify(entry), "utf8");
-    fs.renameSync(staging, file);
+    SourceBuildCacheLayout.prepareRecordDirectory(file);
+    SourceBuildCacheLayout.replaceCacheMetadataFile(
+      file,
+      JSON.stringify(entry),
+    );
     E2ETrace.capabilityResolution("write-published", {
       file,
       hostInputs: hostInputs.length,
@@ -251,12 +258,6 @@ export function writeCapabilityResolution(
       reason: "publication-exception",
     });
     return null;
-  } finally {
-    try {
-      fs.rmSync(staging, { force: true });
-    } catch {
-      // Cache cleanup must not replace the uncached discovery result.
-    }
   }
 }
 
