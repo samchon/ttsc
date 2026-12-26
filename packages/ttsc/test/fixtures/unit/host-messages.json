@@ -287,6 +287,17 @@
           "inode": "5"
         },
         {
+          "path": "L3Byb2plY3QvdW5pdC5nbw==",
+          "kind": "stat",
+          "digest": "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed",
+          "mode": 33188,
+          "modified": "1",
+          "size": "3",
+          "changed": "3",
+          "device": "4",
+          "inode": "8"
+        },
+        {
           "path": "L3Byb2plY3Q=",
           "kind": "directory",
           "mode": 16877,
