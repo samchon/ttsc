@@ -589,6 +589,10 @@ Mixed union classifications, unconstrained type parameters, `any`, and `unknown`
 
 Promise aggregators reuse this classifier with different union quantifiers, while async iteration and disposal resolve callable well-known-symbol properties through the same Checker.
 
+### Resolving decorator metadata
+
+Use `shimprinter.EmitResolver.GetTypeReferenceSerializationKind` to classify a type reference for decorator metadata. Pass the reference name and its serialization scope. Compare the result with the `shimprinter.TypeReferenceSerializationKind` constants. Treat `TypeReferenceSerializationKindUnknown` as unresolved and use a runtime fallback.
+
 ## Mutating the AST
 
 Structural mutations, filtering `Statements.Nodes`, swapping children, round-trip cleanly through `shimprinter.EmitSourceFile` because the printer iterates statement lists directly without reading source spans. **Leaf-text mutations** (identifier, string-literal, or numeric-literal `.Text`) need the synthesize-flag + reset-Loc invariant; see [Recipes → Mutating leaf-text nodes](/docs/development/authoring/recipes#mutating-leaf-text-nodes).

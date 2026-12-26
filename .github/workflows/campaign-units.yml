@@ -3476,6 +3476,7 @@ jobs:
           unit|name|reason
           compiler|TestResidentCompilationSkipsSpentComparisons|FAIL: TestResidentCompilationSkipsSpentComparisons/in_place (;compared declarations with no checked source to reuse
           ttsc/tools/shim_audit|TestPointerAliasesExposeCompilerMembers|missing pointer alias method result in escape audit;missing pointer alias method result or repeated member scan: 0 operations
+          ttsc/tools/shim_audit|TestInterfaceMethodExposesEnumResult|missed interface result type
           ttsc/tools/gen_facade|TestFacadeNamesPrivateTargetsThroughPublicAliases|lost the public spelling of a private alias
           test-ttsc|benchmark_release_prepares_cold_lint|lint preparation reused a prior cache
           test-ttsc|watch_asks_a_resident_compiler_instead_of_starting_one|a replacement started before the compiler exited
@@ -3743,6 +3744,7 @@ jobs:
             $revisionTests = @(
               'packages/ttsc/bridge/compiler/resident_compilation_skips_spent_comparisons_test.go'
               'packages/ttsc/tools/shim_audit/pointer_aliases_expose_compiler_members_test.go'
+              'packages/ttsc/tools/shim_audit/interface_method_exposes_enum_result_test.go'
               'packages/ttsc/tools/gen_facade/facade_names_private_targets_through_public_aliases_test.go'
               'tests/test-ttsc/src/features/utility/test_benchmark_release_prepares_cold_lint.ts'
               'tests/test-ttsc/src/internal/loadBenchmarkInstallation.ts'
