@@ -180,8 +180,8 @@ const MARKING = new Map<string, Promise<void>>();
  *   recorded environment read of an adopted publication must still match.
  * @param options.rejectedPublication Digest of the exact previously refuted
  *   payload; a replacement still requires the caller's full proof.
- * @param options.io Filesystem operations on manifests and payloads; tests
- *   count and order them.
+ * @param options.io Filesystem operations on manifests, payloads and the
+ *   inventory of use markers.
  * @param options.pause Waits between two looks at a held lock; a timer by
  *   default.
  * @param options.now A steady clock in milliseconds, which measures how long a
@@ -246,7 +246,8 @@ const MARKING = new Map<string, Promise<void>>();
  *   live states, then fills vacant slots up to four states per identity.
  *   History adds at most 32 publications and 256 MiB across the store.
  *   Each manifest counts once, as does each distinct payload beyond those
- *   kept live. Concurrent writes, failed removals or failed pruning
+ *   kept live. An incomplete inventory defers eviction so a lazy reader keeps
+ *   its backing files. Concurrent writes, failed removals or failed pruning
  *   can leave limits exceeded until a later successful prune. Limits do not
  *   bound live locks, partial-write bytes, waiting claims or concurrent IO.
  *   A compile claim transfers its unref'd heartbeat and lock to the caller,
@@ -582,52 +583,52 @@ async function prunePublications(
   memo: StoreMemo,
   io: SharedCompilePayloads.IO,
 ): Promise<void> {
+  // A concurrent removal leaves nothing to count. Any other inspection
+  // failure must stop eviction before a live reader loses its files (#3276).
+  const missing = (error: unknown): undefined => {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  };
   const entries = await io.readdir(store);
   const live = new Set<string>();
   const uses = path.join(store, USES);
-  for (const marker of await fs.promises.readdir(uses).catch(() => [])) {
+  const markers = await io.readdir(uses).catch(missing);
+  for (const marker of markers ?? []) {
     const dot = marker.lastIndexOf(".");
     const name = marker.slice(0, dot);
     if (
       ProcessOwner.gone(marker.slice(dot + 1), path.join(uses, marker)) ||
-      !(await fs.promises
+      !(await io
         .access(path.join(store, `${name}.json`))
-        .then(() => true)
-        .catch(() => false))
+        .then(() => true, missing))
     )
       await fs.promises
         .rm(path.join(uses, marker), { force: true })
         .catch(() => undefined);
     else live.add(name);
   }
-  const dated = await Promise.all(
+  // Finish every reader of the shared memo before the claim can release.
+  const inspected = await Promise.allSettled(
     entries
       .filter((entry) => entry.endsWith(".json"))
       .map(async (entry) => {
         const file = path.join(store, entry);
         const name = entry.slice(0, -".json".length);
-        try {
-          const stat = await io.stat(file);
-          return {
-            entry,
-            file,
-            live: live.has(name),
-            size: stat.size,
-            used: stat.mtimeMs,
-            keys: await manifestKeys(file, stat, memo, io),
-          };
-        } catch {
-          return {
-            entry,
-            file,
-            live: false,
-            size: 0,
-            used: -1,
-            keys: undefined,
-          };
-        }
+        const stat = await io.stat(file);
+        return {
+          entry,
+          file,
+          live: live.has(name),
+          size: stat.size,
+          used: stat.mtimeMs,
+          keys: await manifestKeys(file, stat, memo, io),
+        };
       }),
   );
+  const dated = [];
+  for (const result of inspected) {
+    if (result.status === "fulfilled") dated.push(result.value);
+    else missing(result.reason);
+  }
   // A different worker may still use the oldest state. Reserve all live
   // slots and payloads before charging anything to history (#3240).
   dated.sort(
@@ -640,7 +641,7 @@ async function prunePublications(
     const size = await io
       .stat(SharedCompilePayloads.locate(store, key))
       .then((stat) => stat.size)
-      .catch(() => undefined);
+      .catch(missing);
     if (size !== undefined) memo.sizes.set(key, size);
     return size ?? 0;
   };
@@ -731,7 +732,7 @@ async function prunePublications(
           keys.add(key);
       } catch (error) {
         // Removed since the listing: it names nothing any more.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        missing(error);
       }
     }
     return keys;

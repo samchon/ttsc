@@ -275,6 +275,8 @@ The name begins with a digest of the project's physical root. `ttsc clean` finds
 
 Pruning fills the remaining slots up to four states per identity with recent history. History may add up to 32 publications and 256 MiB across the store. Each manifest counts once. Module texts and source maps share files under `payloads/`, so only distinct payloads beyond those already kept live count toward the byte budget. Pruning also removes locks and partial writes whose writer is gone. Concurrent publication and failed removal can temporarily leave more than the budgets allow.
 
+Pruning skips files that disappeared during inspection and removes malformed manifests. If an I/O error prevents checking use markers, manifests or payload sizes, eviction waits for the next complete inspection (samchon/ttsc#3276). A worker may still need those files to deliver an adopted module.
+
 `session/SharedCompilePayloads.ts` owns the payloads, and its filesystem work follows the modules that changed (samchon/ttsc#2313). A publish lists the stored payloads once and writes only the missing ones. An adopter confirms the named payloads with one listing and reads a payload when it delivers that module. A payload that is missing or altered by then never reaches the bundler: the delivery evicts the generation, refuses that publication and obtains another one. The adopter also removes an altered payload, so the next publish writes it again.
 
 A publish and a prune can run at the same time in different processes. The publish renames its manifest into place and lists the payloads afterwards. The prune renames unnamed payloads aside and lists the manifests afterwards. One of the two therefore sees the other: the publish writes a moved payload again, or the prune puts it back.
