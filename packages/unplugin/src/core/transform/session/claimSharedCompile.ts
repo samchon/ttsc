@@ -53,9 +53,8 @@ const KEPT_STORE_BYTES = 256 * 1024 * 1024;
 const FORMAT = 2;
 
 /**
- * Directory of `<publication>.<owner>` markers (`ProcessOwner`): the state of
- * each identity a live process last published or adopted, which it may still
- * request.
+ * Publishers mark `<publication>.<owner>`. A lazy reader also inserts the
+ * manifest fingerprint before the owner and saves the content keys (#3299).
  */
 const USES = "uses";
 
@@ -95,7 +94,10 @@ const PRUNED = new Set<string>();
  */
 interface StoreMemo {
   /** Named payloads per manifest path, valid for the file `witness` names. */
-  manifests: Map<string, { witness: string; keys: string[] | undefined }>;
+  manifests: Map<
+    string,
+    { witness: string; fingerprint: string; keys: string[] | undefined }
+  >;
 
   /** Byte size per content key, which its content fixes. */
   sizes: Map<string, number>;
@@ -118,7 +120,7 @@ const MARKERS = new Map<string, string>();
  * The marking in flight per store and identity, so a later marking replaces a
  * marker only after the earlier one has written it.
  */
-const MARKING = new Map<string, Promise<void>>();
+const MARKING = new Map<string, Promise<boolean>>();
 
 /**
  * Ask the session store for the compile named `identity` and `state`: another
@@ -221,7 +223,9 @@ const MARKING = new Map<string, Promise<void>>();
  *   Each valid read additionally hashes its serialized UTF-8 manifest in O(bytes)
  *   time for attempt-local refutation identity. This is not an input proof.
  *   Publishing writes the payloads the store lacks, and adoption confirms the
- *   named ones with one directory listing and reads none.
+ *   named ones with one directory listing and reads none. An adoption writes
+ *   one marker with its module and map keys. Pruning reads that list only if
+ *   the manifest has gone or changed.
  *   Pruning materializes all N store names, launches concurrent stats for J
  *   JSON entries, sorts J last-use observations and scans names again for
  *   abandoned state. A changed manifest takes one pass to collect distinct
@@ -242,7 +246,8 @@ const MARKING = new Map<string, Promise<void>>();
  *   stored once per content, so states sharing module text share its bytes.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Each process marks its last state per identity. A prune keeps all such
+ *   Each process marks its last state per identity. A lazy reader keeps its
+ *   own keys across replacement at the same path. A prune keeps all such
  *   live states, then fills vacant slots up to four states per identity.
  *   History adds at most 32 publications and 256 MiB across the store.
  *   Each manifest counts once, as does each distinct payload beyond those
@@ -305,9 +310,9 @@ export async function claimSharedCompile(
         if (
           published !== undefined &&
           published.fingerprint !== options.rejectedPublication &&
-          environmentHolds(published.value, options.environment)
+          environmentHolds(published.value, options.environment) &&
+          (await markUsed(store, publication, published))
         ) {
-          await markUsed(store, publication);
           return {
             kind: "adopt",
             publication: published.value,
@@ -325,10 +330,10 @@ export async function claimSharedCompile(
           if (
             published !== undefined &&
             published.fingerprint !== options.rejectedPublication &&
-            environmentHolds(published.value, options.environment)
+            environmentHolds(published.value, options.environment) &&
+            (await markUsed(store, publication, published))
           ) {
             claim.release();
-            await markUsed(store, publication);
             return {
               kind: "adopt",
               publication: published.value,
@@ -591,21 +596,29 @@ async function prunePublications(
   const entries = await io.readdir(store);
   const live = new Set<string>();
   const uses = path.join(store, USES);
+  const readers = new Map<string, string>();
   const markers = await io.readdir(uses).catch(missing);
   for (const marker of markers ?? []) {
     const dot = marker.lastIndexOf(".");
-    const name = marker.slice(0, dot);
-    if (
-      ProcessOwner.gone(marker.slice(dot + 1), path.join(uses, marker)) ||
-      !(await io
+    const file = path.join(uses, marker);
+    const name = marker.slice(0, marker.indexOf("."));
+    const fingerprint = marker.slice(name.length + 1, dot);
+    if (!ProcessOwner.gone(marker.slice(dot + 1), file)) {
+      const present = await io
         .access(path.join(store, `${name}.json`))
-        .then(() => true, missing))
-    )
-      await fs.promises
-        .rm(path.join(uses, marker), { force: true })
-        .catch(() => undefined);
-    else live.add(name);
+        .then(() => true, missing);
+      if (SharedCompilePayloads.isKey(fingerprint)) {
+        readers.set(marker, marker.slice(0, dot));
+        continue;
+      }
+      if (present) {
+        live.add(name);
+        continue;
+      }
+    }
+    await fs.promises.rm(file, { force: true }).catch(() => undefined);
   }
+  const generations = new Set(readers.values());
   // Finish every reader of the shared memo before the claim can release.
   const inspected = await Promise.allSettled(
     entries
@@ -614,13 +627,16 @@ async function prunePublications(
         const file = path.join(store, entry);
         const name = entry.slice(0, -".json".length);
         const stat = await io.stat(file);
+        const manifest = await manifestKeys(file, stat, memo, io);
         return {
           entry,
           file,
-          live: live.has(name),
+          live:
+            generations.delete(`${name}.${manifest.fingerprint}`) ||
+            live.has(name),
           size: stat.size,
           used: stat.mtimeMs,
-          keys: await manifestKeys(file, stat, memo, io),
+          keys: manifest.keys,
         };
       }),
   );
@@ -648,6 +664,21 @@ async function prunePublications(
   const removed = new Set<string>();
   const states = new Map<string, number>();
   const kept = new Set<string>();
+  // A path can now name another environment's result. Retain only the
+  // saved keys of a displaced reader, before charging any history (#3299).
+  const keepReader = async (
+    marker: string,
+    keys: Set<string>,
+  ): Promise<void> => {
+    const text = await io
+      .readFile(path.join(uses, marker), "utf8")
+      .catch(missing);
+    if (text === undefined) return;
+    for (const key of text.split("\n"))
+      if (SharedCompilePayloads.isKey(key)) keys.add(key);
+  };
+  for (const [marker, generation] of readers)
+    if (generations.has(generation)) await keepReader(marker, kept);
   let keptBytes = 0;
   let keptCount = 0;
   for (const manifest of dated) {
@@ -722,27 +753,36 @@ async function prunePublications(
   // Another holder may have written payloads its manifest does not name yet.
   if (publishing) return;
   const named = async (): Promise<Set<string>> => {
-    const keys = new Set<string>();
+    // Recovery may find a displaced reader's key already moved aside by
+    // an interrupted prune. Its current manifest no longer names it.
+    const keys = new Set(kept);
     for (const entry of await io.readdir(store)) {
       if (!entry.endsWith(".json")) continue;
       const file = path.join(store, entry);
       try {
         const stat = await io.stat(file);
-        for (const key of (await manifestKeys(file, stat, memo, io)) ?? [])
+        for (const key of (await manifestKeys(file, stat, memo, io)).keys ?? [])
           keys.add(key);
       } catch (error) {
         // Removed since the listing: it names nothing any more.
         missing(error);
       }
     }
+    // A new reader may have marked an adoption since the first listing.
+    for (const marker of (await io.readdir(uses).catch(missing)) ?? [])
+      if (
+        !readers.has(marker) &&
+        SharedCompilePayloads.isKey(marker.split(".")[1])
+      )
+        await keepReader(marker, keys);
     return keys;
   };
   await SharedCompilePayloads.retire(store, kept, named, ProcessOwner.gone, io);
 }
 
 /**
- * The content keys the manifest at `file` names, or undefined when it is not
- * one. A publication replaces a manifest by renaming a new file over it, so its
+ * The manifest's fingerprint and keys, with no keys for a malformed file.
+ * A publication replaces a manifest by renaming a new file over it, so its
  * file identity, creation time and size name its content. A marked use changes
  * none of them.
  */
@@ -751,10 +791,10 @@ async function manifestKeys(
   stat: fs.Stats,
   memo: StoreMemo,
   io: SharedCompilePayloads.IO,
-): Promise<string[] | undefined> {
+) {
   const witness = `${stat.dev}:${stat.ino}:${stat.birthtimeMs}:${stat.size}`;
   const known = memo.manifests.get(file);
-  if (known?.witness === witness) return known.keys;
+  if (known?.witness === witness) return known;
   const text = await io.readFile(file, "utf8");
   let manifest: unknown;
   try {
@@ -765,8 +805,10 @@ async function manifestKeys(
   // Keep a compact list between prunes. A module and a map may even name
   // the same bytes, which occupy only one file (#3240).
   const keys = payloadKeys(manifest, true);
-  memo.manifests.set(file, { witness, keys });
-  return keys;
+  const fingerprint = crypto.createHash("sha256").update(text).digest("hex");
+  const record = { witness, keys, fingerprint };
+  memo.manifests.set(file, record);
+  return record;
 }
 
 /**
@@ -832,37 +874,73 @@ async function writePayloads(
 /**
  * Mark a publication used, so the store keeps the ones its processes still
  * adopt: its time orders the others, and this process's marker keeps it while
- * the process lives and uses no other state of its identity. Best effort: an
- * unmarked publication is only pruned sooner.
+ * the process lives and uses no other state of its identity. Publish the
+ * marker before confirming the lazy payloads. A concurrent prune then sees
+ * the marker on its second listing or the reader observes the move (#3299).
  */
-async function markUsed(store: string, file: string): Promise<void> {
+async function markUsed(
+  store: string,
+  file: string,
+  reader?: { fingerprint: string; keys: string[]; io: SharedCompilePayloads.IO },
+): Promise<boolean> {
   const now = new Date();
   await fs.promises.utimes(file, now, now).catch(() => undefined);
   const uses = path.join(store, USES);
   const name = path.basename(file, ".json");
-  const marker = path.join(uses, `${name}.${ProcessOwner.name()}`);
+  const generation = reader ? `.${reader.fingerprint}` : "";
+  const marker = path.join(uses, `${name}${generation}.${ProcessOwner.name()}`);
   // Only this process's latest state of an identity stays live.
   const owner = `${path.resolve(store)}\0${name.slice(0, name.indexOf("-"))}`;
   // Markings of one identity run in turn: one that removed a marker an earlier
   // one had yet to write would leave that stale marker live.
   const marking = (MARKING.get(owner) ?? Promise.resolve()).then(async () => {
     const previous = MARKERS.get(owner);
+    let temporary: string | undefined;
+    try {
+      const refreshed =
+        previous === marker &&
+        (await fs.promises.utimes(marker, now, now).then(
+          () => true,
+          () => false,
+        ));
+      if (!refreshed) {
+        await fs.promises.mkdir(uses, { recursive: true });
+        if (reader === undefined) await fs.promises.writeFile(marker, "");
+        else {
+          // Only complete lists may be visible during a concurrent prune.
+          temporary = `${file}.${ProcessOwner.name()}.${crypto.randomUUID()}.tmp`;
+          await fs.promises.writeFile(temporary, reader.keys.join("\n"));
+          await fs.promises.rename(temporary, marker);
+          temporary = undefined;
+        }
+      }
+      if (reader && reader.keys.length !== 0) {
+        const stored = await SharedCompilePayloads.list(store, reader.io);
+        if (!reader.keys.every((key) => stored.has(key))) {
+          if (marker !== previous)
+            await fs.promises.rm(marker, { force: true });
+          return false;
+        }
+      }
+    } catch {
+      if (temporary !== undefined)
+        await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
+      return false;
+    }
     MARKERS.set(owner, marker);
     if (previous !== undefined && previous !== marker)
       await fs.promises.rm(previous, { force: true }).catch(() => undefined);
-    await fs.promises
-      .mkdir(uses, { recursive: true })
-      .then(() => fs.promises.writeFile(marker, ""))
-      .catch(() => undefined);
+    return true;
   });
   MARKING.set(owner, marking);
-  await marking;
+  const admitted = await marking;
   if (MARKING.get(owner) === marking) MARKING.delete(owner);
+  return admitted;
 }
 
 /**
- * Read a publication, or `undefined` when it is absent or unusable, names a
- * payload the store does not hold, or was refused by this process. Its texts
+ * Read a publication, or `undefined` when it is absent or unusable or was
+ * refused by this process. Marking confirms payload availability. Its texts
  * and maps stay in the store until they are used.
  */
 async function readPublication(
@@ -870,7 +948,13 @@ async function readPublication(
   file: string,
   io: SharedCompilePayloads.IO,
 ): Promise<
-  { value: TtscSharedCompilePublication; fingerprint: string } | undefined
+  | {
+      value: TtscSharedCompilePublication;
+      fingerprint: string;
+      keys: string[];
+      io: SharedCompilePayloads.IO;
+    }
+  | undefined
 > {
   let bytes: Buffer;
   try {
@@ -884,10 +968,6 @@ async function readPublication(
     const manifest: unknown = JSON.parse(bytes.toString("utf8"));
     const keys = payloadKeys(manifest);
     if (keys === undefined) return undefined;
-    if (keys.length !== 0) {
-      const stored = await SharedCompilePayloads.list(store, io);
-      if (!keys.every((key) => stored.has(key))) return undefined;
-    }
     const { format: _format, ...value } = manifest as Record<string, unknown>;
     // A compile that ended in diagnostics is published like one that
     // succeeded (samchon/ttsc#1458); an exception never is.
@@ -932,6 +1012,8 @@ async function readPublication(
         },
       } as unknown as TtscSharedCompilePublication,
       fingerprint,
+      keys,
+      io,
     };
   } catch {
     return undefined;

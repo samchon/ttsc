@@ -273,6 +273,8 @@ The name begins with a digest of the project's physical root. `ttsc clean` finds
 
 `session/claimSharedCompile.ts` keeps each live process's last adopted or published state for each identity. Live states take priority even when more than four workers need different states of the same identity.
 
+Another worker can replace a manifest at the same project state when its plugin environment differs. An adopter records the manifest fingerprint and the keys of its texts and maps. Pruning keeps those payloads available until the reader changes its selection or its marker expires (samchon/ttsc#3299).
+
 Pruning fills the remaining slots up to four states per identity with recent history. History may add up to 32 publications and 256 MiB across the store. Each manifest counts once. Module texts and source maps share files under `payloads/`, so only distinct payloads beyond those already kept live count toward the byte budget. Pruning also removes locks and partial writes whose writer is gone. Concurrent publication and failed removal can temporarily leave more than the budgets allow.
 
 Pruning skips files that disappeared during inspection and removes malformed manifests. If an I/O error prevents checking use markers, manifests or payload sizes, eviction waits for the next complete inspection (samchon/ttsc#3276). A worker may still need those files to deliver an adopted module.
