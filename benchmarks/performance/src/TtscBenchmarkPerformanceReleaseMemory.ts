@@ -60,9 +60,15 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    * Returns a follower that has read one process table. A process started after
    * that is seen from its start: on Windows the reader itself needs longer to
    * start than a short command runs.
+   *
+   * @param collector Process supplying tables, by default the platform reader.
    */
-  public static async ready(): Promise<TtscBenchmarkPerformanceReleaseMemory> {
-    const source = this.open();
+  public static async ready(
+    collector = this.open(),
+  ): Promise<TtscBenchmarkPerformanceReleaseMemory> {
+    const source = collector
+      ? this.stream(collector)
+      : { pause: 20, close: () => {}, read: async () => this.linux() };
     await source.read();
     return new TtscBenchmarkPerformanceReleaseMemory(source);
   }
@@ -352,12 +358,17 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     return processes.reduce((total, entry) => total + entry.resident, 0);
   }
 
-  private static open(): TtscBenchmarkPerformanceReleaseMemory.ISource {
-    if (process.platform === "linux")
-      return { pause: 20, close: () => {}, read: async () => this.linux() };
-    if (process.platform === "darwin") return this.stream(this.macos(), []);
+  /** Open the platform collector. Linux reads /proc directly. */
+  private static open(): ChildProcess | undefined {
+    if (process.platform === "linux") return undefined;
+    const start = (command: string, args: string[]) =>
+      spawn(command, args, {
+        stdio: ["ignore", "pipe", "inherit"],
+        windowsHide: true,
+      });
+    if (process.platform === "darwin") return start(this.macos(), []);
     if (process.platform === "win32")
-      return this.stream("powershell", [
+      return start("powershell", [
         "-NoProfile",
         "-NonInteractive",
         "-Command",
@@ -441,13 +452,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    * program for each table takes too long.
    */
   private static stream(
-    command: string,
-    arguments_: readonly string[],
+    child: ChildProcess,
   ): TtscBenchmarkPerformanceReleaseMemory.ISource {
-    const child: ChildProcess = spawn(command, arguments_, {
-      stdio: ["ignore", "pipe", "inherit"],
-      windowsHide: true,
-    });
     let ended: boolean = false;
     let latest: TtscBenchmarkPerformanceReleaseMemory.IProcess[] | undefined;
     child.on("exit", () => (ended = true));
