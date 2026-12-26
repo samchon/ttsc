@@ -907,9 +907,33 @@ export namespace RuntimeBuildCache {
       const publishing =
         props.parkIn !== undefined && props.defer !== undefined;
       let withdraw: (() => void) | undefined;
+      // Close the suspended recorder or replay so its input session can end.
+      // No later step can run after this transfer or cancellation (#3393).
+      function stop(): void {
+        settled = true;
+        try {
+          steps.return(false);
+        } catch {
+          // Cleanup failure cannot change the build or strand admission.
+        }
+      }
+      // Internal parking holds admission through the move or receipt write.
+      // Returning a plan directly transfers the move to another owner.
+      function takeRequest(): ParkRequest | undefined {
+        if (settled) return undefined;
+        if (markerProofs !== undefined) {
+          // A raw park cannot own a project marker. Finish the archive while
+          // the emit is still available, losing only an oversized archive.
+          settled = true;
+          finish(result, steps);
+          return undefined;
+        }
+        stop();
+        return belongs() ? plan(true) : undefined;
+      }
       const pending: Publication = {
         abandon: () => {
-          settled = true;
+          if (!settled) stop();
           admission?.release();
         },
         step: () => {
@@ -963,27 +987,20 @@ export namespace RuntimeBuildCache {
           }
         },
         request: () => {
-          if (settled) return undefined;
-          settled = true;
-          if (markerProofs !== undefined) {
-            // Complete the archive while the emit is still available. Raw
-            // parking and cleanup keep their ordinary-directory guards, which
-            // refuse a run holding a project marker, so an oversized archive
-            // is lost.
-            finish(result, steps);
-            return undefined;
+          try {
+            return takeRequest();
+          } finally {
+            admission?.release();
           }
-          return belongs() ? plan(true) : undefined;
         },
         park() {
           if (publishing) {
             // The saved request already leaves the build to the run owner.
-            settled = true;
-            admission?.release();
+            pending.abandon();
             return;
           }
           try {
-            const request = this.request();
+            const request = takeRequest();
             if (
               request !== undefined &&
               !park(request, props.runDir, directory, props.canChange)
@@ -1131,7 +1148,7 @@ export namespace RuntimeBuildCache {
             return stored === true;
         }
         try {
-          const request = pending.request();
+          const request = takeRequest();
           if (request === undefined) return false;
           if (
             saveParkRequest(props.parkIn, request, props.canChange) !==
@@ -1682,7 +1699,7 @@ export namespace RuntimeBuildCache {
      * @evidence contracts/common.md#prohibited-implementation-shortcuts Abandonment neither certifies nor publishes the outputs.
      * @evidence contracts/common.md#meaningful-documentation States the join requirement and idempotence.
      * @evidenceExclude contracts/portability.md#os-neutral-implementation The admission owner handles native locks.
-     * @evidence contracts/performance.md#efficient-algorithms One release delegates lock retirement to the admission owner.
+     * @evidence contracts/performance.md#efficient-algorithms Closing the suspended generator runs its session cleanup once. Lock retirement belongs to the admission owner.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work An abandoned build supplies no new answer.
      * @evidence contracts/performance.md#bound-retention-and-release-resources The admission leaves the process ledger. The caller still owns the run directory.
      */
@@ -1710,7 +1727,7 @@ export namespace RuntimeBuildCache {
      * before the output directory is removed; a finished publication ignores
      * it.
      *
-     * @evidence contracts/common.md#principled-implementation Parking is request followed by park, so the two paths move outputs the same way.
+     * @evidence contracts/common.md#principled-implementation Parking takes the same plan as request and holds any remaining admission through the move.
      * @evidence contracts/common.md#clear-and-simple-design One call for a caller that owns the outputs itself.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed move reports the refusal; the outputs then go with their run.
      * @evidence contracts/common.md#meaningful-documentation The prose states when to call it.
@@ -1724,8 +1741,9 @@ export namespace RuntimeBuildCache {
     /**
      * What {@link park} would do, for a process that cannot move the outputs
      * itself because others of its run may still read them; the run's owner
-     * performs it with {@link park} once none does. Undefined once the
-     * publication finished; either call ends it.
+     * performs it with {@link park} once none does. Taking the plan ends the
+     * publication and releases admission, so another producer may start before
+     * the owner moves it. Undefined once the publication finished.
      *
      * @evidence contracts/common.md#principled-implementation The request carries exactly what park writes and moves, so performing it later in another process parks the same build.
      * @evidence contracts/common.md#clear-and-simple-design One serializable value separates deciding to park from moving the outputs.
@@ -1734,7 +1752,7 @@ export namespace RuntimeBuildCache {
      * @evidenceExclude contracts/portability.md#os-neutral-implementation The signature performs no native operation.
      * @evidenceExclude contracts/performance.md#efficient-algorithms The signature runs no algorithm.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature grants no reuse.
-     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The request is a value the caller writes or performs.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources Taking the plan ends any unfinished proof session and releases the admission even on refusal. The caller owns the returned value.
      */
     request(): ParkRequest | undefined;
   }
