@@ -170,7 +170,27 @@ func (c *residentFileLintCache) lookup(file *shimast.SourceFile) (cachedFileLint
   c.mu.RLock()
   entry, ok := c.entries[file]
   c.mu.RUnlock()
+  // Confirm outside the cache lock. A borrowed check may need to list a
+  // directory here, and only the observed part can lose its authority.
+  if !entry.observedIndex.confirmTargets(entry.observedTargets) {
+    entry.observedIndex = nil
+  }
   return entry, ok
+}
+
+// confirmImports admits a whole sibling only after every retained file
+// supplied its current import proof. Called before any file workers start.
+func (c *residentFileLintCache) confirmImports(index *importTargets, files []*shimast.SourceFile) bool {
+  if index == nil || index.previous == nil {
+    return true
+  }
+  for _, file := range files {
+    entry, ok := c.entries[file]
+    if !ok || entry.hasObservedRules && (entry.observedIndex != index || !index.confirmTargets(entry.observedTargets)) {
+      return false
+    }
+  }
+  return true
 }
 
 func (c *residentFileLintCache) store(file *shimast.SourceFile, entry cachedFileLint) {

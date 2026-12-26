@@ -82,7 +82,7 @@ type LoadedProgramHistory struct {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This state holds references and counts without touching the filesystem.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The operations using this state own validation and traversal.
 // @evidence contracts/performance.md#reuse-equivalent-work The engine is reused only for the validated resolver generation, threading choice and directory. Pure AST file findings require the same source and engine; type-scoped findings additionally require the file to sit outside the generation's reverse-dependency affected closure. Both, and the ignore answers of project rules, require the physical paths of the source and of the directories its config patterns are relative to. Per-sibling state follows the same rules. Import targets and their proofs stand while the listings and physical paths of their directories do, and a physical path while no part of it leads elsewhere.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the sibling states and graph. The path index holds the directories of the current Program's sources, and import targets no result reads are swept once their number has doubled. No compiler or checker lease is owned here.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the sibling states and graph. The path index holds the directories of the current Program's sources. Borrowed checks retain only this cycle's import answers and directory proofs. The standalone host sweeps its target index after growth. No compiler or checker lease is owned here.
 type LoadedProgramCheckState struct {
   discovery        *pnpmDiscovery
   ownership        workspaceOwnership
@@ -179,9 +179,8 @@ func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine
     s.importTargets = newImportTargets()
   }
   if s.importTargets.inputs = prog.inputReader; prog.inputReader != nil {
-    s.importTargets.followPaths(prog.physicalPaths, physicalPathWorkers())
-  }
-  if !first {
+    s.importTargets.beginBorrowed(prog.physicalPaths)
+  } else if !first {
     s.importTargets.refresh(physicalPathWorkers())
   }
   prog.importTargets = s.importTargets
@@ -253,9 +252,10 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
   prog.importTargets = nil
   prog.projectResults = nil
   if s.importTargets != nil {
-    clear(s.importTargets.listings)
-    s.importTargets.inputs = nil
-    if s.importTargets.crowded() {
+    if s.importTargets.inputs != nil {
+      s.importTargets.finishBorrowed()
+      s.importTargets.inputs = nil
+    } else if s.importTargets.crowded() {
       live := map[*importTarget]struct{}{}
       s.fileCache.collectTargets(live)
       for _, sibling := range s.siblings {
@@ -263,6 +263,7 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
       }
       s.importTargets.sweep(live)
     }
+    clear(s.importTargets.listings)
   }
   prog.siblingStates = nil
   prog.reachedSiblings = nil

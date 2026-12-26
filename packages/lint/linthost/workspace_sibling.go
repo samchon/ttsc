@@ -317,11 +317,13 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
     PhysicalProjectRoot: filepath.Dir(physicalConfig),
   }, siblingDir, l.config), l.files, results)
 
-  // Whole-sibling O(1) fast path when the sibling is completely unaffected.
+  // A whole-sibling hit skips file lookup. A borrowed check still needs
+  // the import proofs of just these files before taking their findings.
   standing := func() bool { return engine.standingProjectResults(evaluation) }
   if l.state != nil {
     l.links = prog.linksFor(engine, l.files)
-    if l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), l.links, standing) {
+    if l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), l.links, standing) &&
+      (!engine.hasObservedRules || l.state.fileCache.confirmImports(prog.importTargets, l.files)) {
       l.state.wholeHits.Add(1)
       l.state.cachedLinks = l.links
       l.findings = l.state.cachedFindings
