@@ -51,8 +51,8 @@ export function readPluginBuildEnvironment(
   projectRoot?: string,
 ): string {
   const identity = [
-    // Earlier answers could omit SDK content after a failed read (#3247).
-    11,
+    // Earlier answers lack byte checks for unsettled SDK files (#3337).
+    12,
     goBinary ?? null,
     directory,
     path.isAbsolute(directory) ? null : process.cwd(),

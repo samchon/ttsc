@@ -60,8 +60,8 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Cache signatures use observed metadata and effective Go settings. Only a matched installed platform package can stand for its SDK tree. The mutable-SDK fallback needs a complete content witness for reuse.
  * @evidence contracts/common.md#meaningful-documentation Native documentation names the input classes and witness purpose; private comments explain context-sensitive compiler memoization and SDK exclusions without treating a passing check as proof.
  * @evidence contracts/portability.md#os-neutral-implementation Node path/stat/process APIs resolve native tool identities; platform-specific executable suffixes and environment lookup are isolated in GoToolResolution, and Go supplies its own effective build settings.
- * @evidence contracts/performance.md#efficient-algorithms A packaged SDK uses two small files and a fixed set of path observations. A mutable SDK walk resolves the root and link targets, inherits physical paths for ordinary descendants, sorts and observes its topology, and reads selected bytes when the aggregate misses. Compiler byte observations retry movement up to three times. Go environment queries and external command resolution add process, path and byte costs.
- * @evidence contracts/performance.md#reuse-equivalent-work Both the launcher memo and executable records require modification and change stamps older than a same-device reference. Mutable SDK aggregates use their complete topology and content witness and reuse physical paths within each walk. Cross-process reuse requires matching separable signatures. The enclosing Go reading reuses GOVERSION and GOROOT under its complete toolchain selection witness.
+ * @evidence contracts/performance.md#efficient-algorithms A packaged SDK uses two small files and a fixed set of path observations. A mutable SDK walk resolves the root and link targets, inherits physical paths for ordinary descendants, sorts and observes its topology, and reads selected bytes on a miss. Only unsettled files need individual digests from those bytes for later validation. Compiler byte observations retry movement up to three times. Go environment queries and external command resolution add process, path and byte costs.
+ * @evidence contracts/performance.md#reuse-equivalent-work Launcher and mutable SDK memos and records require matching complete signatures with both stamps older than a same-device reference. Environment witnesses retain byte checks for unsettled payloads. The enclosing Go reading reuses GOVERSION and GOROOT under its complete toolchain selection witness.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains the latest compiler and SDK observations for up to 64 paths each. The single-file collector owns persisted records. SDK topology and individual file reads contribute transient bytes. The process owner manages command capture. The entry limit does not bound individual file or output sizes.
  */
 export function hashPluginBuildEnvironment(
@@ -579,6 +579,9 @@ interface GoRootIdentitySnapshot {
 
   /** Whether every file stamp precedes its device's minted reference. */
   separable: boolean;
+
+  /** Selected files needing individual byte checks in the outer witness. */
+  unsettled?: Set<string>;
 }
 
 interface GoIdentity {
@@ -641,35 +644,40 @@ function resolveGoRootCacheIdentity(
   );
   if (!snapshot.complete)
     PluginBuildEnvironmentWitness.refuse(witness, resolved);
-  if (snapshot.complete) {
+  const eligible = snapshot.complete && snapshot.separable;
+  if (eligible) {
     const cached = goRootIdentityCache.get(resolved);
     if (cached?.signature === snapshot.signature) {
       return cached.identity;
     }
   }
-  // The first observation is the snapshot the witness just recorded; a second
-  // one, after the content read, brackets that read for publication.
-  let observed = 0;
+  // A disk hit proves the first observation. Reading bytes withdraws that
+  // proof until the store observes a matching manifest again (#3337).
+  let first = true;
+  let proven = false;
   const identity = PluginContentIdentities.digest(
-    snapshot.complete ? identities : undefined,
+    eligible ? identities : undefined,
     "goroot",
     resolved,
     (references) => {
-      const current =
-        observed++ === 0
-          ? snapshot
-          : collectGoRootIdentitySnapshot(
-              resolved,
-              undefined,
-              references,
-              realpath,
-              filesystem.readRawFile !== undefined,
-            );
-      return current.complete
-        ? { separable: current.separable, signature: current.signature }
-        : undefined;
+      const current = first
+        ? snapshot
+        : collectGoRootIdentitySnapshot(
+            resolved,
+            undefined,
+            references,
+            realpath,
+            filesystem.readRawFile !== undefined,
+          );
+      first = false;
+      proven =
+        current.complete &&
+        current.separable &&
+        current.signature === snapshot.signature;
+      return current.complete ? current : undefined;
     },
     () => {
+      proven = false;
       const hash = crypto.createHash("sha256");
       hash.update(JSON.stringify(snapshot.topology));
       for (const file of snapshot.files) {
@@ -680,13 +688,22 @@ function resolveGoRootCacheIdentity(
             ? filesystem.readFile(file)
             : filesystem.readRawFile?.(raw);
         if (contents === undefined) continue;
+        if (
+          witness !== undefined &&
+          (identities === undefined || snapshot.unsettled?.has(file))
+        )
+          PluginBuildEnvironmentWitness.executableDigest(
+            file,
+            witness,
+            contents,
+          );
         hash.update(JSON.stringify([relative, contents.length]));
         hash.update(contents);
       }
       return `sha256:${hash.digest("hex")}`;
     },
   );
-  if (snapshot.complete) {
+  if (proven) {
     goRootIdentityCache.set(resolved, {
       identity,
       signature: snapshot.signature,
@@ -704,6 +721,7 @@ function collectGoRootIdentitySnapshot(
   rootPhysical?: string,
 ): GoRootIdentitySnapshot {
   const out: string[] = [];
+  let unsettled: Set<string> | undefined;
   const state = { complete: true, separable: references !== undefined };
   const topology: string[] = [];
   walkGoRootIdentity(
@@ -737,10 +755,12 @@ function collectGoRootIdentitySnapshot(
         continue;
       }
       if (
-        references === undefined ||
+        references !== undefined &&
         !PluginContentIdentities.separable(references, stats)
-      )
+      ) {
         state.separable = false;
+        if (witness !== undefined) (unsettled ??= new Set()).add(file);
+      }
       signature.update(
         [
           relative,
@@ -763,6 +783,7 @@ function collectGoRootIdentitySnapshot(
     topology,
     signature: signature.digest("hex"),
     separable: state.separable,
+    unsettled,
   };
 }
 

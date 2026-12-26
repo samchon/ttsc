@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { GoEnvironmentReading } from "../../../../../packages/ttsc/src/plugin/internal/source/GoEnvironmentReading";
+import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { hashPluginBuildEnvironment } from "../../../../../packages/ttsc/src/plugin/internal/source/hashPluginBuildEnvironment";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -17,7 +18,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * @evidence contracts/testing.md#behavioral-verification The environment reader consumes authored replies and the build hasher reads real SDK files through a counting reader.
  * @evidence contracts/testing.md#independent-expectations Each root has one file. Cold settings need a discovery, a version and a confirmation. A warm reading needs just the settings.
- * @evidence contracts/testing.md#distinguishing-cases Active and inactive roots have equal bytes. A changed launcher loses the version proof but keeps its settings hint.
+ * @evidence contracts/testing.md#distinguishing-cases Active and inactive roots have equal bytes. A new store supplies settled clock references without the earlier disk records. A changed launcher loses the version proof but keeps its settings hint.
  * @evidence contracts/testing.md#execution-ownership The unit owns every temporary root. AuthoredGoTool supplies all replies in memory.
  */
 export function test_go_tool_caches_retire_inactive_roots(): void {
@@ -26,6 +27,17 @@ export function test_go_tool_caches_retire_inactive_roots(): void {
     { length: 65 },
     (_, index) => new AuthoredGoTool(path.join(root, String(index))),
   );
+  const open = (name: string) => {
+    AuthoredGoTool.settle();
+    const store = PluginContentIdentities.open({
+      projectRoot: root,
+      cacheDir: path.join(root, name),
+      env: {},
+    });
+    assert.ok(store);
+    return store;
+  };
+  let identities = open("seed");
   const observe = (go: AuthoredGoTool) => {
     const { sdk } = go;
     const { commands, value } = go.record(() =>
@@ -52,6 +64,8 @@ export function test_go_tool_caches_retire_inactive_roots(): void {
           return fs.readFileSync(file);
         },
       },
+      undefined,
+      identities,
     );
     return { digest: hash.digest("hex"), reads, questions: commands.length };
   };
@@ -61,6 +75,7 @@ export function test_go_tool_caches_retire_inactive_roots(): void {
   assert.equal(cold.reads, 1);
   assert.equal(cold.questions, 3);
   for (const tool of tools.slice(1, 64)) assert.deepEqual(observe(tool), cold);
+  identities = open("revisit");
   const warm = { ...cold, reads: 0, questions: 1 };
   assert.deepEqual(observe(active), warm);
   assert.deepEqual(observe(tools[64]!), cold);
@@ -68,6 +83,7 @@ export function test_go_tool_caches_retire_inactive_roots(): void {
   assert.deepEqual(observe(tools[1]!), cold, "oldest tool was retained");
 
   AuthoredGoTool.install(active.sdk, "changed launcher bytes");
+  identities = open("changed");
   const changed = observe(active);
   assert.equal(changed.reads, 1);
   assert.equal(changed.questions, 2);

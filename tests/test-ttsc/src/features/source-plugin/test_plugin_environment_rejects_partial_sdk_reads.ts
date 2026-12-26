@@ -69,12 +69,12 @@ export function test_plugin_environment_rejects_partial_sdk_reads(): void {
   GoWorkspaceEnvironment.remember(identities, key, directory, failed);
   assert.equal(recall(), undefined);
 
-  // Earlier readers saved the metadata without marking the failed read.
+  // Earlier readers saved metadata alone on an open SDK write tick.
   const old = new Map<string, string>();
   PluginBuildEnvironmentWitness.add(old, input);
   WitnessedLoadAnswers.write(
     identities,
-    "go-workspace-environment-v6",
+    "go-workspace-environment-v7",
     key,
     failed.value,
     old,
@@ -83,7 +83,7 @@ export function test_plugin_environment_rejects_partial_sdk_reads(): void {
   WitnessedLoadAnswers.write(
     identities,
     "plugin-build-environment",
-    [10, go.binary, directory, null, goToolVariables(env)],
+    [11, go.binary, directory, null, goToolVariables(env)],
     failed.value,
     old,
   );

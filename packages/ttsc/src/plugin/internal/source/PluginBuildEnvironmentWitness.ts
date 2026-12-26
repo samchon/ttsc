@@ -20,11 +20,11 @@ import { windowsGoEnvironment } from "./windowsGoEnvironment";
  * is the one its key read. Change time can reveal a write even when size and
  * modification time are restored.
  *
- * Executables without a settled device clock also carry a digest that
- * validation reads again (#2197). Other inputs assume the filesystem
- * distinguishes contributing edits in the captured identity and timestamps; an
- * edit that reproduces the entire metadata signature is outside the proof this
- * record supplies. Native executable lookup variables are recorded at the
+ * Executables and mutable SDK files without a settled device clock carry a
+ * digest that validation reads again (#2197, #3337). Other inputs assume the
+ * filesystem distinguishes contributing edits in the captured identity and
+ * timestamps. A rewrite preserving all metadata on those inputs is outside
+ * this proof. Native executable lookup variables are recorded at the
  * lookup, because a shared worker can observe a transient parent value between
  * the request and final snapshots.
  *
@@ -406,7 +406,7 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every recorded dependency is inspected. Mutable SDK inputs are recorded individually; the packaged SDK reader explicitly relies on the installed package's versioned contents.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the universal unchanged-metadata condition and tags remain separated from it.
    * @evidence contracts/portability.md#os-neutral-implementation Validation reads actual Node metadata using the same link-following semantics as capture.
-   * @evidence contracts/performance.md#efficient-algorithms Validation stops on mismatch. Windows aliases share one lazy name index per validation. Native path and value bytes contribute cost, and unsettled executables require a byte read and digest per distinct path per batch.
+   * @evidence contracts/performance.md#efficient-algorithms Validation stops on mismatch. Windows aliases share one lazy name index per validation. Native path and value bytes contribute cost. Unsettled executables and SDK files require a byte read and digest per distinct path per batch.
    *
    * @evidence contracts/performance.md#reuse-equivalent-work One launch count check per supplied batch map prevents sharing across Go commands. Each witness compares its own expected state with the current observations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The weak key records one count per live batch. Only the caller retains the map and its observations.
@@ -435,10 +435,7 @@ export namespace PluginBuildEnvironmentWitness {
       if (
         references !== undefined &&
         file.startsWith(CONTENT_PREFIX) &&
-        PluginContentIdentities.fileObservation(
-          references,
-          file.slice(CONTENT_PREFIX.length),
-        )?.separable
+        contentObservation(references, file)?.separable
       )
         return false;
       let current = currentReadings?.get(file);
@@ -650,8 +647,8 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither an absent clock nor a mismatch removes a byte requirement.
    * @evidence contracts/common.md#meaningful-documentation The comment distinguishes promotion from validation.
    * @evidence contracts/portability.md#os-neutral-implementation Store references and native device identities govern eligibility.
-   * @evidence contracts/performance.md#efficient-algorithms One witness walk, at most one clock acquisition and one content read per eligible executable.
-   * @evidence contracts/performance.md#reuse-equivalent-work A successful promotion removes all later digest reads for this executable from the process witness.
+   * @evidence contracts/performance.md#efficient-algorithms One witness walk, at most one clock acquisition and one content read per eligible executable or SDK file.
+   * @evidence contracts/performance.md#reuse-equivalent-work A successful promotion removes all later digest reads for the file from the process witness.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the map and the references are local to this walk.
    */
   export function promoteExecutables(
@@ -665,7 +662,7 @@ export namespace PluginBuildEnvironmentWitness {
       const original = witness.get(file);
       if (original === undefined) continue;
       references ??= mint();
-      const before = PluginContentIdentities.fileObservation(references, file);
+      const before = contentObservation(references, key);
       if (
         before?.separable &&
         before.signature === original &&
@@ -676,23 +673,37 @@ export namespace PluginBuildEnvironmentWitness {
     }
   }
 
+  function contentObservation(
+    references: ReadonlyMap<bigint, bigint>,
+    key: string,
+  ) {
+    const file = key.slice(CONTENT_PREFIX.length);
+    return PluginContentIdentities.fileObservation(
+      references,
+      RuntimeFilesystem.rawRealpath(file) ?? file,
+    );
+  }
+
   /**
-   * Hash an executable and optionally require byte checks on later validation.
+   * Hash an executable or SDK file and optionally require later byte checks.
+   * Supply the bytes when the SDK walk has already read them.
    *
    * @evidence contracts/common.md#principled-implementation A distinct witness key binds the physical path to the exact bytes used in the environment digest. Conflicting reads refuse reuse.
    * @evidence contracts/common.md#clear-and-simple-design Capture and validation share this reader. Only capture supplies a witness.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Read failures propagate to the caller. Validation treats them as a mismatch.
    * @evidence contracts/common.md#meaningful-documentation The namespace explains why an open clock tick requires bytes.
-   * @evidence contracts/portability.md#os-neutral-implementation Node reads the resolved executable using native file semantics.
-   * @evidence contracts/performance.md#efficient-algorithms One file read and SHA-256 pass cost linear time and transient bytes.
+   * @evidence contracts/portability.md#os-neutral-implementation Node reads the native path, recovering raw POSIX bytes from its witness spelling.
+   * @evidence contracts/performance.md#efficient-algorithms One SHA-256 pass and at most one file read cost linear time and transient bytes.
    * @evidence contracts/performance.md#reuse-equivalent-work The digest supplies the environment key and its witness. Validation batches share current readings.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Only path and digest survive the synchronous read.
    */
-  export function executableDigest(file: string, witness?: Record): string {
-    const digest = crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(file))
-      .digest("hex");
+  export function executableDigest(
+    file: string,
+    witness?: Record,
+    bytes?: Buffer,
+  ): string {
+    bytes ??= fs.readFileSync(RuntimeFilesystem.rawRealpath(file) ?? file);
+    const digest = crypto.createHash("sha256").update(bytes).digest("hex");
     if (witness !== undefined) {
       const key = CONTENT_PREFIX + file;
       const prior = witness.get(key);

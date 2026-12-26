@@ -513,7 +513,7 @@ export namespace PluginContentIdentities {
    * stamp is separable; `undefined` when it cannot be stated.
    *
    * @param references The store's device references.
-   * @param file The file, normally already resolved to its physical path.
+   * @param file Physical or followed path, including raw POSIX filename bytes.
    * @evidence contracts/common.md#principled-implementation Device, inode, mode, size and both stamps move on replacement or write; separability requires a same-device reference strictly newer than both the modification and change stamps (#2197).
    * @evidence contracts/common.md#clear-and-simple-design One stat produces both fields used by digest.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A non-regular or unreadable file yields no observation, so the content reader decides.
@@ -525,7 +525,7 @@ export namespace PluginContentIdentities {
    */
   export function fileObservation(
     references: ReadonlyMap<bigint, bigint>,
-    file: string,
+    file: string | Buffer,
   ): Observation | undefined {
     try {
       return statObservation(references, fs.statSync(file, { bigint: true }));

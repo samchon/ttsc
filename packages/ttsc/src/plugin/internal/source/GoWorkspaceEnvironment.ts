@@ -25,8 +25,8 @@ import { readSourceBuildFile } from "./readSourceBuildFile";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The namespace retains no resource or in-memory state.
  */
 export namespace GoWorkspaceEnvironment {
-  // Discard local proofs that could omit unreadable SDK content (#3247).
-  const KIND = "go-workspace-environment-v7";
+  // Earlier proofs lack byte checks for unsettled SDK files (#3337).
+  const KIND = "go-workspace-environment-v8";
 
   /**
    * Skip a generated workspace probe only when the explicit local setting has
