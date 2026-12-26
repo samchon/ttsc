@@ -54,7 +54,8 @@ import (
 //   - A loaded file's recorded signature is its text hash, which never equals
 //     a declaration signature, so the first edit of a file would check every
 //     transitive importer. Before a file's old text is dropped, its declaration
-//     signature is computed on the generation that still holds it.
+//     signature is computed on the generation that still holds it. A large
+//     fixed check can omit declarations without readers or global effects.
 //   - An unaffected file's diagnostics are copied with the SourceFiles they were
 //     computed against. A diagnostic that names a file this generation replaced
 //     is dropped before the query, so only the file that owns it is checked
@@ -841,7 +842,41 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
     }
     pending = append(pending, pendingSignature{replaced, info})
   }
+  if s.fixedCheckOnly && len(pending) > maxFileReplacements {
+    pending = old.withReaders(prior, pending)
+  }
   storeDeclarationSignatures(ctx, prior, old, pending)
+}
+
+// A first edit can make the previous Program create checkers again after
+// rest. For a fixed check the comparison saves only existing readers' work
+// (#3428). Global declarations can have readers without an import.
+//
+// Only a batch that already requires a graph reload pays for this scan.
+// Inspect the forward edges once. Asking for importers on the old snapshot
+// would materialize its entire reverse index just before dropping it.
+func (s incrementalSnapshot) withReaders(prior *Program, pending []pendingSignature) []pendingSignature {
+  unread := make(map[tspath.PathKey]struct{}, len(pending))
+  for _, entry := range pending {
+    if !entry.info.AffectsGlobalScope() {
+      unread[entry.file.PathKey()] = struct{}{}
+    }
+  }
+  references := s.references()
+  for _, file := range prior.GetSourceFiles() {
+    if len(unread) == 0 {
+      return pending
+    }
+    if targets, ok := incrementalGetReferences(references, file.PathKey()); ok {
+      for target := range targets.Keys() {
+        delete(unread, target)
+      }
+    }
+  }
+  return slices.DeleteFunc(pending, func(entry pendingSignature) bool {
+    _, skip := unread[entry.file.PathKey()]
+    return skip
+  })
 }
 
 // pendingSignature is a file whose recorded signature is still its text hash,

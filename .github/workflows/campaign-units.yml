@@ -3475,6 +3475,7 @@ jobs:
           $revision = @'
           unit|name|reason
           compiler|TestResidentCompilationSkipsSpentComparisons|FAIL: TestResidentCompilationSkipsSpentComparisons/in_place (;compared declarations with no checked source to reuse
+          compiler|TestResidentCompilationSkipsUnreadSignatures|unexpected old declaration work for unread module
           ttsc/tools/shim_audit|TestPointerAliasesExposeCompilerMembers|missing pointer alias method result in escape audit;missing pointer alias method result or repeated member scan: 0 operations
           ttsc/tools/shim_audit|TestInterfaceMethodExposesEnumResult|missed interface result type
           ttsc/tools/gen_facade|TestFacadeNamesPrivateTargetsThroughPublicAliases|lost the public spelling of a private alias
@@ -3745,6 +3746,7 @@ jobs:
             if ($LASTEXITCODE) { throw 'Cannot restore the first alias repairs' }
             $revisionTests = @(
               'packages/ttsc/bridge/compiler/resident_compilation_skips_spent_comparisons_test.go'
+              'packages/ttsc/bridge/compiler/resident_compilation_skips_unread_signatures_test.go'
               'packages/ttsc/tools/shim_audit/pointer_aliases_expose_compiler_members_test.go'
               'packages/ttsc/tools/shim_audit/interface_method_exposes_enum_result_test.go'
               'packages/ttsc/tools/gen_facade/facade_names_private_targets_through_public_aliases_test.go'
