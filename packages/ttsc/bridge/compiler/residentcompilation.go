@@ -251,6 +251,9 @@ type ResidentCompilation struct {
   broken bool
   // rested is true while the held Program has made no checker since Rest.
   rested bool
+  // In-place updates preserve check eligibility. Count only until no
+  // in-place batch can replace every checked source (#3424).
+  checkedSources int
   // recorded is the project's own build information as the last compile left it.
   recorded fileStamp
 }
@@ -280,8 +283,8 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A fixed check can verify full replacement and detach the old trees in two linear passes, avoiding a Program copy and signature comparisons. Leaving a fixed check materializes its deferred outputs in one source pass unless upstream supplied a fresh or restored snapshot.
-// @evidence contracts/performance.md#reuse-equivalent-work A reported plain source shares its held text on equality. The loader reuses that comparison across the replacement limit. Successful replacements supply old sources for signature comparison. A fixed check-only command skips the extra reverse walk for JavaScript when it writes no build information.
+// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing and counts checked sources while listing names. Small edits copy the index once per changed text up to a fixed limit. Only those edits need inspection for complete replacement. Larger batches resolve the graph once and can detach old trees in two linear passes. Leaving a fixed check materializes deferred outputs in one pass unless upstream supplied a fresh or restored snapshot.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal text shares its held parse across the replacement limit. In-place edits preserve membership, script kinds and check directives. A fixed check can keep that graph and omit signature comparisons when no checked text survives. Partial updates keep the old sources for comparisons. Fixed checks skip the extra script walk.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement. Its reading table holds at most one entry per prior source until construction finishes. A fixed check keeps the pending queue only while declaration checks can still need it.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
@@ -345,7 +348,8 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     replaced = nil
     c.state.restore(readBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
-  } else if loaded && replacesEveryCheckedSource(c.program, program) {
+  } else if (loaded && replacesEveryCheckedSource(c.program, program)) || c.replacedAllChecks(replaced) {
+    replaced = nil
     c.state.restore(nil)
   }
   read := since()
@@ -395,8 +399,13 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   if loaded {
     files := program.GetSourceFiles()
     names = make([]string, len(files))
+    c.checkedSources = 0
+    count := c.state.fixedCheckOnly && !program.Options().NoCheck.IsTrue()
     for index, file := range files {
       names[index] = file.FileName().AsString()
+      if count && c.checkedSources <= maxFileReplacements && !program.SkipTypeChecking(file, true) {
+        c.checkedSources++
+      }
     }
   }
   return ResidentCompilationResult{
@@ -407,6 +416,22 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     Parsed:       int(host.parsed.Load()),
     Checked:      checked,
   }
+}
+
+// A successful ReuseProgram keeps the same check directives, script kinds
+// and project membership. Each replaced source occurs once. A skipped edit
+// cannot stand for a checked source that kept its old text (#3424).
+func (c *ResidentCompilation) replacedAllChecks(replaced []*innerast.SourceFile) bool {
+  remaining := c.checkedSources
+  if remaining == 0 || len(replaced) < remaining {
+    return false
+  }
+  for _, file := range replaced {
+    if !c.program.SkipTypeChecking(file, true) {
+      remaining--
+    }
+  }
+  return remaining == 0
 }
 
 // A check with no output or build information can start from the loaded

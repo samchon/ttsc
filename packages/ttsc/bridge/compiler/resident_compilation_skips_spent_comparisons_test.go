@@ -8,18 +8,18 @@ import (
   . "github.com/microsoft/TypeScript/tsc/shim/compiler"
 )
 
-// TestResidentCompilationSkipsSpentComparisons verifies that a noEmit reload
+// TestResidentCompilationSkipsSpentComparisons verifies that a noEmit edit
 // needs no declaration comparison when every checked source has changed.
 //
 //  1. Hold a checked project and its first implementation's signature record.
-//  2. Replace more than 32 files, reporting even a possible unchanged file.
-//     Inspect the signature records on both sides of the replacement.
+//  2. Replace files in place and across a reload, reporting even an unchanged
+//     file. Inspect the signature records on both sides of the replacement.
 //  3. Change the exported type of one member and require its reader's error.
 //     Repair it and require the next equal save to check nothing.
 //
-// @evidence contracts/testing.md#behavioral-verification The resident compiler reloads a large batch and then updates its new graph. FileInfo records expose work on both generations.
+// @evidence contracts/testing.md#behavioral-verification The resident compiler updates or reloads the graph before a second edit. FileInfo records expose work on both generations.
 // @evidence contracts/testing.md#independent-expectations A fresh snapshot uses text versions. A number typed reader rejects a string export. Two distinct implementation bodies have the same declaration.
-// @evidence contracts/testing.md#distinguishing-cases A surviving source or a checked library preserves comparison, as do emitted files and persisted incremental state. Complete replacements run with and without resting.
+// @evidence contracts/testing.md#distinguishing-cases In-place and loaded graphs both keep comparisons for a surviving source, checked library, emitted files or persisted state. A skipped declaration cannot substitute for a checked edit.
 // @evidence contracts/testing.md#execution-ownership The Go unit uses one private in-memory compiler and disk per case, with no child process or watcher.
 func TestResidentCompilationSkipsSpentComparisons(t *testing.T) {
   const value = "/project/src/value.ts"
@@ -29,6 +29,8 @@ func TestResidentCompilationSkipsSpentComparisons(t *testing.T) {
     name, options string
     emit, keep    bool
     rest, fresh   bool
+    inPlace, swap bool
+    extra         int
   }{
     {name: "all", options: plain, fresh: true},
     {name: "after rest", options: plain, rest: true, fresh: true},
@@ -36,6 +38,13 @@ func TestResidentCompilationSkipsSpentComparisons(t *testing.T) {
     {name: "checked library", options: `"strict":true`},
     {name: "output", options: plain, emit: true},
     {name: "build info", options: plain + `,"incremental":true`},
+    {name: "in place", options: plain, inPlace: true, rest: true, fresh: true},
+    {name: "in place limit", options: plain, inPlace: true, extra: 30, fresh: true},
+    {name: "in place unchanged", options: plain, inPlace: true, extra: 1, keep: true, swap: true},
+    {name: "in place 33 checked", options: plain, inPlace: true, extra: 31, keep: true},
+    {name: "in place checked library", options: `"strict":true`, inPlace: true},
+    {name: "in place output", options: plain, inPlace: true, emit: true},
+    {name: "in place build info", options: plain + `,"incremental":true`, inPlace: true},
   } {
     t.Run(row.name, func(t *testing.T) {
       var args []string
@@ -45,7 +54,15 @@ func TestResidentCompilationSkipsSpentComparisons(t *testing.T) {
       project := newResidentProject(t, args)
       project.configure(row.options)
       paths := []string{value, reader}
-      for index := 0; index < 40; index++ {
+      const skipped = "/project/src/skipped.d.ts"
+      extra := row.extra
+      if !row.inPlace {
+        extra = 40
+      }
+      if row.swap {
+        project.disk.write(skipped, "export {};\n")
+      }
+      for index := range extra {
         paths = append(paths, fmt.Sprintf("/project/src/m%d.ts", index))
       }
       write := func(revision int) {
@@ -72,10 +89,16 @@ func TestResidentCompilationSkipsSpentComparisons(t *testing.T) {
       }
       previous := CompilationFileInfo(project.host, value)
       write(1)
+      if row.swap {
+        // The number of edits now matches the number of checked sources.
+        // One edit changed a skipped declaration in place of a checked file.
+        project.disk.write(skipped, "export {};\n\n")
+        paths = append(paths, skipped)
+      }
       result := compile(ResidentChange{Complete: true, Paths: paths}, false)
       current := CompilationFileInfo(project.host, value)
-      if !result.Loaded || previous == nil || current == nil || previous.Version() == current.Version() {
-        t.Fatal("expected distinct source versions across a reload")
+      if result.Loaded == row.inPlace || previous == nil || current == nil || previous.Version() == current.Version() {
+        t.Fatalf("expected distinct source versions, loaded=%v", result.Loaded)
       }
       if row.fresh {
         if previous.Signature() != previous.Version() || current.Signature() != current.Version() {
