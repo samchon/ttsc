@@ -511,8 +511,9 @@ func lintPackages(packages []*packageLint, workers int) [][]*Finding {
 // lintWorkers is the number of files walked at the same time.
 func lintWorkers() int { return runtime.GOMAXPROCS(0) }
 
-// runWorkers calls task for every index below count, in index order, on at most
-// workers goroutines, and returns after the last call.
+// runWorkers assigns each index below count once to at most workers goroutines.
+// A panic outside rule quarantine stops new assignments. Propagate it only
+// after the last worker releases the request's shared state (#3223).
 func runWorkers(workers, count int, task func(int)) {
   workers = min(workers, count)
   if workers < 2 {
@@ -522,17 +523,31 @@ func runWorkers(workers, count int, task func(int)) {
     return
   }
   var next atomic.Int64
+  var first sync.Once
+  var failure any
+  visit := func() {
+    defer func() {
+      if fault := recover(); fault != nil {
+        first.Do(func() {
+          next.Store(int64(count))
+          failure = fault
+        })
+      }
+    }()
+    for {
+      i := int(next.Add(1)) - 1
+      if i >= count {
+        return
+      }
+      task(i)
+    }
+  }
   var group sync.WaitGroup
   for range workers {
-    group.Go(func() {
-      for {
-        i := int(next.Add(1)) - 1
-        if i >= count {
-          return
-        }
-        task(i)
-      }
-    })
+    group.Go(visit)
   }
   group.Wait()
+  if failure != nil {
+    panic(failure)
+  }
 }
