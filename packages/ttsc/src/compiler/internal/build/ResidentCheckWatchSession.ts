@@ -243,7 +243,7 @@ export class ResidentCheckWatchSession {
    * @evidence contracts/portability.md#os-neutral-implementation Native binary existence and cache freshness use filesystem helpers; all commands preserve selected cwd and use native process/environment abstractions without shell interpolation.
    * @evidence contracts/performance.md#efficient-algorithms Warm cycles stat the files that decided the compiler and avoid project/plugin re-resolution until a replaced compiler, a missing binary or changed subscribed topology resets selection. Check-stage sidecars stay resident on both analysis and emitting cycles, direct `tsgo` checks and emits reuse private incremental build info, and only emitting transform hosts without `residentBuild` still run whole-program native work; existence/cache touches, optional onProjectInputs discovery, command/key construction, per-entry unions/sorts, delegated host work and output normalization/merging retain their actual entry/text/byte costs.
    * @evidence contracts/performance.md#reuse-equivalent-work Selected context and capable check hosts survive stable cycles. Shared analysis runs both stages on one Program; a change request updates it or a standalone resident according to the actual watch delta. Direct `tsgo` checks and emits carry private incremental state. An emitting transform host is asked through `build-serve` or loads a fresh Program. Reload and topology transitions reset selection. A delegated-only change reuses the root's own result and current outputs within the same generation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The session joins a failed or displaced host before replacement or fallback. Reset clears active state but retains unconfirmed ownership and its rejection. Unconsumed path sets collapse into an invalidation past a fixed count while an earlier entry repeatedly fails. Child close does not certify descendants.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The session joins a failed or displaced host before replacement or fallback. Reset clears active state but retains unconfirmed ownership and its rejection. Only the active generation can start a fallback or publish lookup hosts. Unconsumed path sets collapse into an invalidation past a fixed count while an earlier entry repeatedly fails. Child close does not certify descendants.
    */
   public async run(
     options: RunBuildOptions,
@@ -274,15 +274,6 @@ export class ResidentCheckWatchSession {
     options = {
       ...options,
       lastProgramFile: this.lastProgramFile,
-      edges: {
-        ...this.edges,
-        spawn: (...command) => {
-          this.assertOpen();
-          // Nobody can ask it afterwards which texts it read.
-          this.readers = undefined;
-          return (this.edges?.spawn ?? spawnNative)(...command);
-        },
-      },
       ...(publish === undefined
         ? {}
         : {
@@ -346,6 +337,18 @@ export class ResidentCheckWatchSession {
     this.assertOpen(generation);
     if (change.reload === true)
       generation = await this.resetForRun("watch-reload");
+
+    // A workspace handoff can retire this cycle just before a one-shot
+    // fallback. Bind the cycle's own options to its post-reload generation.
+    options.edges = {
+      ...this.edges,
+      spawn: (...command) => {
+        this.assertOpen(generation);
+        // Nobody can ask it afterwards which texts it read.
+        this.readers = undefined;
+        return (this.edges?.spawn ?? spawnNative)(...command);
+      },
+    };
 
     const timing = BuildTiming.createBuildTiming(options);
     const projectFree = BuildExecution.runProjectFreeTerminalFlag(options);
@@ -933,7 +936,7 @@ export class ResidentCheckWatchSession {
     }
   }
 
-  private assertOpen(generation = this.generation): void {
+  private assertOpen(generation: number): void {
     if (this.closed)
       throw new Error("ttsc: resident check watch session closed");
     if (generation !== this.generation)
@@ -1332,7 +1335,6 @@ export class ResidentCheckWatchSession {
     if (this.emitHostKey !== undefined && plan?.key !== this.emitHostKey)
       await this.retireHost(this.emitHostKey, generation);
     if (plan?.key === undefined) return undefined;
-    this.emitHostKey = plan.key;
     return this.requestResident({
       args: plan.args,
       entryIndex: EMIT_HOST_ENTRY,
@@ -1415,14 +1417,15 @@ export class ResidentCheckWatchSession {
           : {},
       );
     } catch {
+      this.assertOpen(generation);
       if (process.env.TTSC_WATCH_DEBUG_INPUTS)
         process.stdout.write(
           `[ttsc:debug] resident transport failed ${JSON.stringify({
             entryIndex: COMPILER_HOST_ENTRY,
           })}\n`,
         );
-      await this.retireHost(key, generation);
       this.compilerHostServes = !first;
+      await this.retireHost(key, generation);
       return undefined;
     }
     this.assertOpen(generation);
@@ -1518,6 +1521,7 @@ export class ResidentCheckWatchSession {
   }): Promise<TtscBuildResult | Fallback> {
     this.assertOpen(props.generation);
     const { execution, key, plugin } = props;
+    if (props.entryIndex === EMIT_HOST_ENTRY) this.emitHostKey = key;
     const verb = props.args[0] === "build" ? "build-serve" : "check-serve";
     const startedAt = process.hrtime.bigint();
     let resident = this.processes.get(key);
@@ -1548,6 +1552,8 @@ export class ResidentCheckWatchSession {
     let result: TtscBuildResult | Fallback;
     try {
       const reply = await resident.request(props.request());
+      // A reply queued before retirement cannot republish its host (#3423).
+      this.assertOpen(props.generation);
       this.readers?.add(resident);
       if (
         reply.answersCandidates === true ||
@@ -1602,6 +1608,7 @@ export class ResidentCheckWatchSession {
         execution.projectRoot,
       );
     } catch {
+      this.assertOpen(props.generation);
       if (process.env.TTSC_WATCH_DEBUG_INPUTS) {
         process.stdout.write(
           `[ttsc:debug] resident transport failed ${JSON.stringify({

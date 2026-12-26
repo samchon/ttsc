@@ -29,12 +29,12 @@ import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers"
  *    of private emit state (#2765). Check unsupported selections (#2902).
  * 3. Replace the installed compiler, count the probes that prove its identity
  *    (#2729) and keep the chosen host across idle periods (#2893).
- * 4. Delay or reject a writer's exit before replacement or fallback. Close
- *    the session during a handoff and check that no writer starts (#3423).
+ * 4. Delay or reject a writer's exit before replacement or fallback. Retire
+ *    a cycle during a handoff. No writer or lookup may outlive it (#3423).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each command follows from the edits and compiler arguments. Only the supplied host can signal exit, so a new writer before that signal violates exclusive ownership.
- * @evidence contracts/testing.md#distinguishing-cases Check and emit, plugins and plain builds, changes of workspace owners, unsupported and failed requests, replaced and unchanged installations, idle periods, delayed and rejected exits and shutdown during replacement.
+ * @evidence contracts/testing.md#distinguishing-cases Check and emit, plugins and plain builds, changes of workspace owners, unsupported and failed requests, replaced and unchanged installations, idle periods, delayed and rejected exits, disposal before fallback and a queued reply at shutdown.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over test-owned projects; no compiler, host or plugin build starts.
  */
 export async function test_watch_asks_a_resident_compiler_instead_of_starting_one(): Promise<void> {
@@ -54,6 +54,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       host?: "none";
       manifest?: Record<string, unknown>;
       plugins?: "lint";
+      requested?: () => void;
       workspace?: true;
     } = {},
   ) => {
@@ -181,6 +182,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
           dispose: end,
           request: async (request) => {
             log.push(`${name} ${text(request)}`);
+            props.requested?.();
             const reply = replies.get(name)?.shift() ?? {};
             if (reply instanceof Error) throw reply;
             return {
@@ -256,6 +258,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       at,
       close: () => session.close(),
       compiler,
+      dispose: () => session.dispose(),
       index,
       judgeRewrite: (file: string) => session.judgeRewrite(file),
       log,
@@ -713,4 +716,30 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       }
     }
   }
+
+  // The workspace plan publishes its inputs before the one-shot compiler runs.
+  const listed = open({ compilerOptions: { listEmittedFiles: true } });
+  try {
+    await assert.rejects(
+      listed.run({}, { onWorkspaceInputs: listed.dispose }),
+      /cycle retired/,
+    );
+    assert.deepEqual(listed.log, [], "a retired cycle started its fallback");
+    assert.deepEqual(await listed.steps({}), ["compile"]);
+  } finally {
+    await listed.close();
+  }
+
+  // Wake the caller before the resolved reply reaches the session.
+  const requested = Promise.withResolvers<void>();
+  const late = open({ plugins: "lint", requested: requested.resolve });
+  late.answer("lint", { answersLookups: true });
+  const pending = late.run({});
+  await requested.promise;
+  const closing = late.close();
+  await assert.rejects(pending, /session closed/);
+  await closing;
+  const calls = late.log.length;
+  await late.lookups();
+  assert.equal(late.log.length, calls, "a queued reply restored a closed host");
 }
