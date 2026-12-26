@@ -239,6 +239,7 @@ export namespace GoEnvironmentReading {
    * witnessed first, and a reading that names another is taken again with that
    * one witnessed. A file that keeps moving between runs leaves the reading
    * unwitnessable, so a kept reading or a build keyed on it never holds.
+   * Conflicting toolchain answers also require a fresh probe on the next call.
    *
    * The location hint also comes from the record store when one is supplied, so
    * a new process witnesses the right file on its first run instead of running
@@ -251,7 +252,7 @@ export namespace GoEnvironmentReading {
    *   when native acquisition or JSON decoding failed.
    * @evidence contracts/common.md#principled-implementation Actual Go supplies values and the environment-file path; pre-read metadata and bounded rediscovery preserve the earliest file witness instead of attaching a later state to an earlier read.
    * @evidence contracts/common.md#clear-and-simple-design One acquisition serves build hashing and manifest syntax qualification; callers choose keys and own interpretation and cache admission.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A remembered file name is only a discovery hint. Every call executes Go, and unresolved movement marks its witness unproven rather than lending a historical positive verdict.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A remembered file name is only a discovery hint. Every call executes Go. A conflicting selection refuses the launcher witness and disallows caching the observed toolchain.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain why file discovery can repeat and distinguish unavailable acquisition from current authority.
    * @evidence contracts/portability.md#os-neutral-implementation Go reports its actual environment-file location; native path metadata and the existing Go process owner supply observation and execution semantics.
    * @evidence contracts/performance.md#efficient-algorithms File hints use the location variables. Only a local version check hashes the effective environment. At most three settings queries process their full output. A POSIX root containing the replacement character can add one plain byte confirmation to each settings query. A cold same-root answer can also query the launcher's local version once. File discovery uses metadata without an SDK walk.
@@ -404,7 +405,7 @@ export namespace GoEnvironmentReading {
         // A decoded path can point to a different, usable SDK. Its metadata
         // cannot stand in for the root used by the native process.
         delete parsed.GOROOT;
-        PluginBuildEnvironmentWitness.refuse(witness, goBinary);
+        refuseToolchain(witness, goBinary);
         return { values: parsed, local: false };
       }
       const local =
@@ -447,11 +448,11 @@ export namespace GoEnvironmentReading {
           delegated[0] !== activeRoot ||
           delegated[1] !== activeVersion
         ) {
-          PluginBuildEnvironmentWitness.refuse(witness, goBinary);
+          refuseToolchain(witness, goBinary);
           return reading;
         }
       } else if (delegated !== undefined) {
-        PluginBuildEnvironmentWitness.refuse(witness, goBinary);
+        refuseToolchain(witness, goBinary);
         return reading;
       } else if (!local) {
         PluginBuildEnvironmentWitness.requireToolchainProbe(witness);
@@ -481,6 +482,18 @@ export namespace GoEnvironmentReading {
         GoToolResolution.workingPath(cwd, named),
       );
     return undefined;
+  }
+
+  /**
+   * Reject the present proof and require a new selection. A refused path
+   * alone leaves synchronous readers free to keep an unusable SDK (#3280).
+   */
+  function refuseToolchain(
+    witness: PluginBuildEnvironmentWitness.Record | undefined,
+    goBinary: string,
+  ): void {
+    PluginBuildEnvironmentWitness.refuse(witness, goBinary);
+    PluginBuildEnvironmentWitness.requireToolchainProbe(witness);
   }
 
   /** Locate the user settings with the local launcher when selection failed. */
