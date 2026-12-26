@@ -159,8 +159,8 @@ func RunCheck(args []string) int {
 
 // RunCheckWithIO runs check with invocation-owned output streams.
 // It returns 2 when flag parsing, project loading, or a linked hook fails.
-// Requested metadata publication failure adds a diagnostic and changes an
-// otherwise successful check to status 3; an existing check failure is retained.
+// Failed metadata publication or Program close, including a requested snapshot
+// write, adds a diagnostic and changes only a successful check to status 3.
 //
 // After successful flag admission, requested metadata is attempted on both
 // successful and failed checks and belongs to that check generation. A missing
@@ -176,7 +176,7 @@ func RunCheck(args []string) int {
 // environment and is not a reusable input or a successful-build receipt.
 //
 // @evidence contracts/common.md#principled-implementation A no-emit generation validates linked configuration and hook failures; requested observation metadata comes from that generation even on diagnostics, and missing generation authority is explicitly incomplete. The shared report helper acknowledges a loaded Program's fully delivered diagnostic batch with the current PID and captured command fingerprint; configuration, partial delivery and another command cannot certify completion.
-// @evidence contracts/common.md#clear-and-simple-design Parse, load, and apply are ordered phases with one deferred Program close. Check and build share one completion-aware diagnostic writer before their later hook or emission work.
+// @evidence contracts/common.md#clear-and-simple-design Check and build share a diagnostic writer before later work and report the deferred Program close after publishing observations. Only a successful status can change on close.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A failed load or hook returns failure instead of manufacturing an empty successful program.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish flag admission from deferred metadata publication, describe statuses and missing-generation meaning, and state artifact/stream ownership and best-effort reporting.
 // @evidence contracts/portability.md#os-neutral-implementation Native cwd and config paths flow through driver loading; streams remain invocation-owned without globally swapping standard descriptors.
@@ -218,7 +218,7 @@ func runCheck(args []string, linked []any, stdout, stderr io.Writer) (status int
       }
     }
     if prog != nil {
-      _ = prog.Close()
+      status = reportProgramFinalization(opts.stderr, status, prog.Close())
     }
   }()
   prog, _, diags, ok := loadUtilityProgramWithDiagnostics(opts)
@@ -261,7 +261,8 @@ func RunBuild(args []string) int {
 
 // RunBuildWithIO runs build with invocation-owned output streams.
 // It returns 2 for project/compiler failure and 3 for driver emission or private
-// metadata publication failure.
+// metadata publication failure. A Program close error, including a requested
+// snapshot write failure, changes only a successful build to status 3.
 //
 // A loaded project's diagnostics retain failing status without preempting the
 // compiler's noEmitOnError policy. False/default can therefore write the whole
@@ -291,7 +292,7 @@ func RunBuild(args []string) int {
 // The native environment supplies the token; command status stays independent.
 //
 // @evidence contracts/common.md#principled-implementation A loaded build delegates withholding to native noEmitOnError while retaining project and emit diagnostics with status two. Completed emission publishes the same generation's successful writer ownership even when another output failed; failed metadata alone returns three, and successful noEmit publishes an empty map. The shared report helper acknowledges a loaded Program's fully delivered diagnostic batch with the current PID and captured command fingerprint; configuration, partial delivery and another command cannot certify completion.
-// @evidence contracts/common.md#clear-and-simple-design Explicit no-emit builds delegate to the shared analysis check. Emitting builds use the same completion-aware diagnostic writer before dispatching emit. Successful writer keys supply the verbose count.
+// @evidence contracts/common.md#clear-and-simple-design Explicit no-emit builds delegate to the shared analysis check. Emitting builds use the same completion-aware diagnostic writer before dispatching emit. Both report the deferred Program close after attempting optional observations.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler error output is not converted into success; banner handling follows the source-preamble contract rather than expected fixture output.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs identify stream ownership, failure statuses, private metadata admission and caller artifact removal following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Driver loading and DefaultWriteFile own native paths and filesystem APIs; output streams are not replaced globally.
@@ -303,7 +304,7 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
 }
 
 // runBuild is RunBuildWithIO with the linked implementations as a value.
-func runBuild(args []string, linked []any, stdout, stderr io.Writer) int {
+func runBuild(args []string, linked []any, stdout, stderr io.Writer) (status int) {
   opts, ok := parseHostOptions("build", args, stdout, stderr)
   if !ok {
     return 2
@@ -332,7 +333,7 @@ func runBuild(args []string, linked []any, stdout, stderr io.Writer) int {
       }
     }
     if prog != nil {
-      _ = prog.Close()
+      status = reportProgramFinalization(opts.stderr, status, prog.Close())
     }
   }()
   prog, entries, diags, ok := loadUtilityProgramWithDiagnostics(opts)
@@ -463,8 +464,9 @@ func RunTransform(args []string) int {
 
 // RunTransformWithIO runs transform with invocation-owned output streams.
 // Failed projects retain diagnostics and recovery inputs but publish no partial
-// TypeScript. Encoding or response-write failure returns 3; project failure
-// returns 2.
+// TypeScript. Encoding or response-write failure returns 3. Project failure
+// returns 2. A Program close error, including a requested snapshot write
+// failure after delivery, changes only a successful transform to status 3.
 // Rejected flag admission, or a loader error before a linked plugin named an
 // input, returns before response construction. Other failed loads answer without
 // a Program and retain the plugins' inputs; config/argument diagnostics also
@@ -473,7 +475,7 @@ func RunTransform(args []string) int {
 // best-effort; response encoding and returned write errors determine delivery
 // status. Callers own the supplied stream lifetimes.
 //
-// @evidence contracts/common.md#principled-implementation After admission and loading, the current generation's graph is observed before linked program hooks mutate its ASTs; returned project diagnostics or hook failure leave TypeScript empty while preserving available recovery inputs. Response encoding or returned write errors cannot report successful delivery.
+// @evidence contracts/common.md#principled-implementation The graph precedes linked mutations. Project and hook failures retain recovery inputs with empty TypeScript. The command checks both response delivery and Program close before reporting success, preserving a prior failure if snapshot publication also fails.
 // @evidence contracts/common.md#clear-and-simple-design Loading, pre-mutation graph capture, syntactic printing, and envelope encoding are distinct ordered phases.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Maps are omitted when exact correction fails; partial mutations are not published as successful TypeScript and missing dependencies are not guessed.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain stream ownership, recovery output, and response failure status following the documentation skill.
@@ -495,7 +497,19 @@ func runTransform(args []string, linked []any, stdout, stderr io.Writer) int {
   opts.linked = linked
   status, prog := transformProject(opts)
   if prog != nil {
-    _ = prog.Close()
+    status = reportProgramFinalization(opts.stderr, status, prog.Close())
+  }
+  return status
+}
+
+// reportProgramFinalization preserves any earlier failure. A failed snapshot
+// write cannot be retried once the driver detaches the invocation's document.
+func reportProgramFinalization(stderr io.Writer, status int, err error) int {
+  if err != nil {
+    fmt.Fprintf(stderr, "ttsc utility: program finalization failed: %v\n", err)
+    if status == 0 {
+      return 3
+    }
   }
   return status
 }
