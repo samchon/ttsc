@@ -13,6 +13,7 @@ import (
   "strconv"
   "strings"
   "time"
+  "unicode/utf8"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
@@ -85,6 +86,11 @@ func openArtifactStore(directory string, manifest *packageartifacts.Manifest) (*
   physical, err = filepath.Abs(physical)
   if err != nil {
     return nil, err
+  }
+  // JSON replaces invalid bytes in DiskPath with U+FFFD. Check the resolved
+  // prefix once because pack names and output IDs are ASCII (#3340).
+  if !utf8.ValidString(physical) {
+    return nil, fmt.Errorf("artifact root cannot be represented in UTF-8: %q", physical)
   }
   root, err := os.OpenRoot(physical)
   if err != nil {
