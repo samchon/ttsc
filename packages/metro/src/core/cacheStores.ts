@@ -28,6 +28,33 @@ interface StoreBinding {
   facts?: TransformFactStore;
 }
 
+/**
+ * Check the worker record before packing replaces its version and copies its
+ * environment (#3270). The reader still validates each input state.
+ */
+function canPack(value: object): value is TransformEvidence {
+  const record = value as Record<string, unknown>;
+  if (
+    Array.isArray(value) ||
+    record.version !== 1 ||
+    "volatile" in record ||
+    !Array.isArray(record.inputs) ||
+    typeof record.environment !== "object" ||
+    record.environment === null ||
+    Array.isArray(record.environment)
+  )
+    return false;
+  for (const input of record.inputs)
+    if (typeof input !== "object" || input === null || Array.isArray(input))
+      return false;
+  const digest = (text: unknown) =>
+    typeof text === "string" && /^[0-9a-f]{64}$/.test(text);
+  return (
+    (record.wholeEnvironment === undefined || digest(record.wholeEnvironment)) &&
+    Object.values(record.environment).every(digest)
+  );
+}
+
 function wrapStore(
   candidate: MetroCacheStore & { [wrapper]?: StoreBinding },
   base: string,
@@ -71,9 +98,9 @@ function wrapStore(
       // Another worker's result carries no evidence, and no read serves it.
       if (typeof evidence !== "object" || evidence === null)
         return await store.set(key, value);
-      if ("volatile" in evidence) return;
+      if (!canPack(evidence)) return;
       const epoch = facts.epoch;
-      const stored = await facts.write(evidence as TransformEvidence);
+      const stored = await facts.write(evidence);
       if (epoch !== facts.epoch) return;
       await store.set(key, {
         ...(value as object),
@@ -109,7 +136,7 @@ function wrapStore(
  * configuration validate together (`TransformEvidenceValidator`), and each
  * keeps the facts its entries share once (`TransformFactStore`).
  *
- * @evidence contracts/common.md#principled-implementation Wraps the supplied stores or Metro's default FileStore factory and validates each stored result's evidence before a hit; volatile results are not written.
+ * @evidence contracts/common.md#principled-implementation Array, factory and default stores check the worker protocol before encoding. Volatile or unsupported records cannot become current entries. Reads validate each recorded input before a hit.
  * @evidence contracts/common.md#clear-and-simple-design One owner normalizes array/function/omitted cache-store shapes and connects each store to its facts and the shared validator.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed, missing or stale evidence returns a cache miss instead of trusting project-wide key membership; wrapping twice preserves one wrapper.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains supported store shapes, shared validation and volatile refusal.
