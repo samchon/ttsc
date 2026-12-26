@@ -72,6 +72,30 @@ export class RuntimeOutputDelivery {
   }
 
   /**
+   * Create an output in a prepared directory and record it before writing.
+   * The caller rolls back the attempt on any error, including a failed close.
+   *
+   * @evidence contracts/common.md#principled-implementation Exclusive creation precedes registration, which precedes the first write. Partial files belong to this attempt.
+   * @evidence contracts/common.md#clear-and-simple-design Extracted outputs and standalone check state use the same creation order.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No existence check or truncating open can replace an existing file.
+   * @evidence contracts/common.md#meaningful-documentation The caller owns the directory and failure cleanup.
+   * @evidence contracts/portability.md#os-neutral-implementation Native exclusive open refuses an occupied path, including a link, without following it for writing.
+   * @evidence contracts/performance.md#efficient-algorithms One open, one write of the supplied bytes or UTF-8 text and one close.
+   * @evidence contracts/performance.md#reuse-equivalent-work The same descriptor establishes ownership and receives the bytes.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes in finally. Only the path is retained for rollback.
+   */
+  public write(target: string, data: string | Buffer): void {
+    if (this.start === undefined) throw new Error("delivery already withdrawn");
+    const output = fs.openSync(target, "wx");
+    try {
+      this.files.push(target);
+      fs.writeFileSync(output, data);
+    } finally {
+      fs.closeSync(output);
+    }
+  }
+
+  /**
    * Withdraw files before their directories. Leave occupied directories alone.
    *
    * @evidence contracts/common.md#principled-implementation Reverse creation order removes each child before its parent. An earlier occupant is never listed.

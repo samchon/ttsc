@@ -313,16 +313,17 @@ export namespace RuntimeIncrementalState {
    * Seed a standalone check-only `.tsbuildinfo` (without any JS outputs) into
    * `targetDir/.ttsc.tsbuildinfo` when no verified emitted generation exists
    * yet. State that was written in `targetDir` itself is refused, since only
-   * another directory makes upstream emit every file again.
+   * another directory makes upstream emit every file again. An occupied
+   * build-info path belongs to its existing writer.
    *
    * @evidence contracts/common.md#principled-implementation Validates a checksummed identity-matched standalone build-info envelope and relocates it with outputsTravel false so upstream re-emits while reusing unchanged diagnostics.
    * @evidence contracts/common.md#clear-and-simple-design One function searches candidate keys, validates the envelope and writes one relocated target build-info file.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, foreign, missing, oversized or same-directory state returns false and no output is claimed to travel with the check-only state.
    * @evidence contracts/common.md#meaningful-documentation The doc comment and inline note explain the output-free seeding and why the emit location still changes.
-   * @evidence contracts/portability.md#os-neutral-implementation Validates absolute native directories and relocates dot-relative paths using node:path.
+   * @evidence contracts/portability.md#os-neutral-implementation Validates native directories, relocates dot-relative paths and uses exclusive open to preserve existing names and their aliases.
    * @evidence contracts/performance.md#efficient-algorithms Reads one checksummed candidate envelope per attempt and writes one relocated build-info file.
    * @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream check diagnostics across invocations when no verified emitted generation exists yet.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The envelope size is capped, the store file joins cache tracking and only one target file is written.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The envelope size is capped, the store file joins cache tracking and failed writes withdraw only their own partial file.
    */
   export function seedCheckOnlyBuildInfo(props: {
     directory: string;
@@ -338,6 +339,7 @@ export namespace RuntimeIncrementalState {
         ? props.candidateKeys
         : [props.key];
     for (const candidateKey of keysToTry) {
+      let delivery: RuntimeOutputDelivery | undefined;
       try {
         const storeFile = path.join(
           props.directory,
@@ -386,14 +388,17 @@ export namespace RuntimeIncrementalState {
           props.targetDir,
           { outputsTravel: false },
         );
-        fs.writeFileSync(
+        delivery = new RuntimeOutputDelivery(props.targetDir);
+        delivery.write(
           path.join(props.targetDir, BUILD_INFO_FILENAME),
           relocated,
-          "utf8",
         );
         return true;
-      } catch {
-        /* Try next candidate. */
+      } catch (error) {
+        delivery?.rollback();
+        // All candidates would compete for this same occupied path.
+        if (delivery && (error as NodeJS.ErrnoException).code === "EEXIST")
+          return false;
       }
     }
     return false;

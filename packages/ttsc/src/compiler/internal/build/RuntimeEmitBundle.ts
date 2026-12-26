@@ -339,14 +339,7 @@ export class RuntimeEmitBundle {
             throw new Error("invalid runtime output bundle body");
           const target = path.join(root, name);
           delivery.prepare(path.dirname(target));
-          const output = fs.openSync(target, "wx");
-          try {
-            // A short write also belongs to this attempt.
-            restored.push(target);
-            fs.writeFileSync(output, bytes);
-          } finally {
-            fs.closeSync(output);
-          }
+          delivery.write(target, bytes);
           seed?.relativeNames.push(name);
         }
         return delivery;
