@@ -114,11 +114,11 @@ const MEMOS = new Map<string, StoreMemo>();
  */
 const REFUSED = new Set<string>();
 
-/** This worker's use marker per store and identity, replaced on each use. */
+/** This module's use marker per store and identity, replaced on each use. */
 const MARKERS = new Map<string, string>();
 
-/** The worker's descriptor and process identity, shared by all its uses. */
-let workerOwner: string | undefined;
+/** One owner for the lifetime of this copy of MARKERS. */
+let moduleOwner: string | undefined;
 
 /**
  * The marking in flight per store and identity, so a later marking replaces a
@@ -251,12 +251,14 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   stored once per content, so states sharing module text share its bytes.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Each worker marks its last state per identity. A lazy reader keeps its
- *   own keys across replacement at the same path. Worker threads retain one
- *   descriptor per loaded store module. Normal exit removes their markers
- *   and closes it. A prune in the same process checks each sibling's
- *   descriptor once. If a host disables Node's tracking of unmanaged
- *   descriptors, forced termination can leave both until process exit.
+ *   Each loaded store module marks its last state per identity. A lazy reader
+ *   keeps its own keys across replacement at the same path. The main thread
+ *   retains one owner string per copy. Worker threads also retain one
+ *   descriptor per copy. Normal exit removes their markers and closes it.
+ *   A prune in the same process checks each sibling's descriptor once.
+ *   After forced termination an empty file whose open unlink failed may
+ *   stay until process exit. Disabling Node's unmanaged descriptor tracking
+ *   can also retain the descriptor and markers until then.
  *   Older pruners can protect only the current manifest. A prune keeps all
  *   live states, then fills vacant slots up to four states per identity.
  *   History adds at most 32 publications and 256 MiB across the store.
@@ -605,15 +607,26 @@ function descriptorIdentity(fd: number): string {
     .slice(0, 32);
 }
 
-/** Open one empty file per worker, independent of every retained payload. */
+/**
+ * CommonJS and ESM loads can select different states in one thread (#3363).
+ * Give their independent maps distinct names with the same process suffix.
+ * Only workers can end before their process and need a liveness descriptor.
+ */
 function markerOwner(store: string): string {
-  if (isMainThread) return ProcessOwner.name();
-  if (workerOwner !== undefined) return workerOwner;
+  if (moduleOwner !== undefined) return moduleOwner;
   const owner = ProcessOwner.name();
+  if (isMainThread) return (moduleOwner = `m${crypto.randomUUID()}_${owner}`);
   const file = path.join(store, `worker.${owner}.${crypto.randomUUID()}.tmp`);
   const fd = fs.openSync(file, "wx+");
   try {
-    fs.unlinkSync(file);
+    let named = true;
+    try {
+      fs.unlinkSync(file);
+      named = false;
+    } catch {
+      // Some filesystems require close before unlink. The ordinary partial
+      // file sweep can also reclaim this empty file after process death.
+    }
     const identity = descriptorIdentity(fd);
     process.once("exit", () => {
       for (const marker of MARKERS.values()) {
@@ -628,8 +641,15 @@ function markerOwner(store: string): string {
       } catch {
         // Cleanup must not turn a successful worker exit into an error.
       }
+      if (named) {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          // Leave cleanup to the partial file sweep.
+        }
+      }
     });
-    return (workerOwner = `w${threadId}-${fd}-${identity}_${owner}`);
+    return (moduleOwner = `w${threadId}-${fd}-${identity}_${owner}`);
   } catch (error) {
     fs.closeSync(fd);
     fs.rmSync(file, { force: true });
@@ -643,7 +663,10 @@ function markerGone(
   file: string,
   departed: Map<string, boolean>,
 ): boolean {
-  if (owner === ProcessOwner.name() || owner === workerOwner) return false;
+  if (owner === moduleOwner || owner === ProcessOwner.name()) return false;
+  const main = /^m[0-9a-f-]{36}_(.+)$/.exec(owner);
+  if (main !== null)
+    return main[1] !== ProcessOwner.name() && ProcessOwner.gone(main[1]!, file);
   const worker = /^w\d+-(\d+)-([0-9a-f]{32})_(.+)$/.exec(owner);
   if (worker === null) return ProcessOwner.gone(owner, file);
   if (worker[3] !== ProcessOwner.name())
@@ -966,8 +989,8 @@ async function writePayloads(
 
 /**
  * Mark a publication used, so the store keeps the ones its processes still
- * adopt. Its time orders the others. The marker keeps it until this worker
- * exits or uses another state of its identity. Publish the
+ * adopt. Its time orders the others. The marker keeps it until this module's
+ * thread exits or the module selects another state of its identity. Publish the
  * marker before confirming the lazy payloads. A concurrent prune then sees
  * the marker on its second listing or the reader observes the move (#3299).
  */
@@ -990,7 +1013,7 @@ async function markUsed(
     // A worker that cannot mark its own use must compile locally.
     return false;
   }
-  // Only this worker's latest state of an identity stays live.
+  // Only this copy's latest state of an identity stays live.
   const owner = `${path.resolve(store)}\0${name.slice(0, name.indexOf("-"))}`;
   // Markings of one identity run in turn: one that removed a marker an earlier
   // one had yet to write would leave that stale marker live.

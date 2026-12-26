@@ -133,11 +133,14 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     "one edit writes one payload",
   );
   assert.ok(manifests().includes(`${id("f")}-${id("2")}.json`));
-  assert.deepEqual(
-    files(path.join(store, "uses")).filter((name) => name.startsWith(id("f"))),
-    [`${id("f")}-${id("2")}.${ProcessOwner.name()}`],
-    "a process keeps one live state per identity",
-  );
+  const uses = path.join(store, "uses");
+  const markers = files(uses).filter((name) => name.startsWith(id("f")));
+  assert.equal(markers.length, 1, "one live state per module and identity");
+  const [published, owner, ...extra] = markers[0]!.split(".");
+  assert.equal(published, `${id("f")}-${id("2")}`);
+  assert.equal(extra.length, 0);
+  assert.equal(owner?.split("_").at(-1), ProcessOwner.name());
+  assert.equal(fs.readFileSync(path.join(uses, markers[0]!), "utf8"), "");
   assert.ok(
     manifests().includes(`${id("f")}-${id("1")}.json`),
     "the earlier state fits the history budget despite the large live result",
@@ -184,7 +187,6 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   // 3. The session ends; the next publication brings the store within budget.
   // No system gives out an id this large, so its process is gone.
   const dead = 0x7fffffff;
-  const uses = path.join(store, "uses");
   for (const marker of files(uses))
     fs.renameSync(
       path.join(uses, marker),
