@@ -30,7 +30,7 @@ import type { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification The production build finds, proves, runs, stores and restores over real files; the two hosts and the plugin load alone are answered.
  * @evidence contracts/testing.md#independent-expectations The authored output names the source, the rule and the variable it was built from, so a stale build shows as another text and a needless one as a started host.
- * @evidence contracts/testing.md#distinguishing-cases Separate paths and different predicates at one path distinguish the two compiler records. Changes to a variable, a rule, a descriptor and a source exercise independent proofs. Failed checks and incomplete or conflicting reports must cost reuse.
+ * @evidence contracts/testing.md#distinguishing-cases Separate paths and different predicates at one path distinguish the two compiler records. An empty key beside valid entries in either record prevents a hit until repair. Changes to a variable, a rule, a descriptor and a source exercise independent proofs. Failed checks and incomplete or conflicting reports must cost reuse.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no host, compiler or Node starts.
  */
 export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(): void {
@@ -342,6 +342,27 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
     assert.deepEqual(run({}, phases).started, [], "unchanged added input");
     fs.unlinkSync(candidate);
     assert.deepEqual(run({}, phases).started, both, "removed check input");
+  }
+  // A complete report must name every path, including the ones only one
+  // phase observed. A valid neighbor cannot stand for a lost entry (#3297).
+  for (const phase of ["lint", "compile"] as const) {
+    edit();
+    const malformed: IVariant = {
+      [phase]: (report: Report) => ({
+        ...report,
+        compilerObservations: {
+          ...(report.compilerObservations as Report),
+          "": { fileExists: false },
+        },
+      }),
+    };
+    assert.deepEqual(run({}, malformed).started, both, phase);
+    assert.deepEqual(
+      run().started,
+      both,
+      "an empty compiler path admitted a runtime hit",
+    );
+    assert.deepEqual(run().started, [], phase);
   }
   const older = {
     [at("src/main.ts")]: { readFile: { hash: sha("older"), ok: true } },

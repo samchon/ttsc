@@ -522,7 +522,7 @@ export function parseReferenceGraph(
  *
  * @evidence contracts/common.md#principled-implementation Each entry is admitted only when every member it carries has the predicate grammar; a malformed or self-contradictory entry is reported as a failure under its key instead of being dropped, so a consumer cannot mistake a partial population for a complete one.
  * @evidence contracts/common.md#clear-and-simple-design One parser serves the graph section and the complete population, which share one wire shape.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No member is defaulted or repaired; an empty key is skipped because it names no path.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty key names no path. Record its failure so an otherwise valid subset cannot authorize a hit (#3297).
  * @evidence contracts/common.md#meaningful-documentation The prose states both producers and the retained-failure rule.
  * @evidence contracts/portability.md#os-neutral-implementation Keys stay the producer's spellings; physical paths inside predicates must be absolute under the host's native grammar.
  * @evidence contracts/performance.md#efficient-algorithms One pass over E entries with constant work per predicate member.
@@ -542,8 +542,8 @@ export function parseGraphInputObservations(value: unknown): {
     ITtscCompilerTransformation.IInputObservation
   > = {};
   for (const [file, entry] of Object.entries(value)) {
-    if (file.length === 0) continue;
-    const parsed = parseGraphInputObservation(entry);
+    const parsed =
+      file.length === 0 ? "malformed" : parseGraphInputObservation(entry);
     if (parsed === "malformed" || parsed === "conflicting") {
       storeRecordEntry(failures, file, `${parsed}-observation`);
     } else {
