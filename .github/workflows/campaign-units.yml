@@ -2712,22 +2712,31 @@ jobs:
       - name: Reproduce hidden function gaps and verify public exports
         id: function_exports
         if: always()
-        shell: bash
+        shell: pwsh
         run: |
-          file=packages/ttsc/tools/shim_audit/main.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
-          git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "$file"
-          log="$RUNNER_TEMP/function_exports_before.log"
-          if go test -count=1 -v -run '^Test(FunctionCoverageRequiresPublicExports|EnumGenerationPreservesExistingFamilyMembers)$' ./packages/ttsc/tools/shim_audit >"$log" 2>&1; then
-            cat "$log"
-            exit 1
-          fi
-          cat "$log"
-          grep -F 'public function gaps = []' "$log"
-          grep -F 'test package selected for production output' "$log"
-          grep -F 'test-only selector concealed Beta' "$log"
-          git restore --source=HEAD --worktree -- "$file"
-          go test -count=1 -v -run '^Test(FunctionCoverageRequiresPublicExports|CheckShimDirCoverageRejectsUnregisteredShims|LinknameRe|EnumGeneration.*)$' ./packages/ttsc/tools/shim_audit 2>&1 | tee "$RUNNER_TEMP/function_exports_after.log"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $dir = 'packages/ttsc/tools/shim_audit'
+          $before = Join-Path $env:RUNNER_TEMP 'function_exports_before.log'
+          $after = Join-Path $env:RUNNER_TEMP 'function_exports_after.log'
+          try {
+            # Go compiles every test. The later alias case names shimSurface,
+            # which the public function control predates.
+            git restore --source=4ad26c03a5b6a175fb81056e95369e0fd2abed21 --worktree -- $dir
+            if ($LASTEXITCODE) { throw 'Cannot restore public function and enum tests' }
+            git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "$dir/main.go"
+            if ($LASTEXITCODE) { throw 'Cannot restore the original audit' }
+            go test -count=1 -v -run '^Test(FunctionCoverageRequiresPublicExports|EnumGenerationPreservesExistingFamilyMembers)$' "./$dir" 2>&1 | Tee-Object -FilePath $before
+            if (!$LASTEXITCODE) { throw 'The original audit passed' }
+            $body = Get-Content -LiteralPath $before -Raw
+            foreach ($reason in 'public function gaps = []', 'test package selected for production output', 'test-only selector concealed Beta') {
+              if (!$body.Contains($reason)) { throw "Missing audit failure '$reason'" }
+            }
+          } finally {
+            git restore --source=HEAD --worktree -- $dir
+            if ($LASTEXITCODE) { throw 'Cannot restore the audit and tests' }
+          }
+          go test -count=1 -v -run '^Test(FunctionCoverageRequiresPublicExports|CheckShimDirCoverageRejectsUnregisteredShims|LinknameRe|EnumGeneration.*)$' "./$dir" 2>&1 | Tee-Object -FilePath $after
+          exit $LASTEXITCODE
       - name: Verify the missing core work group and the repaired export
         id: work_group
         if: always()
@@ -2888,7 +2897,9 @@ jobs:
         run: |
           files=(packages/ttsc/driver/{session,session_content,session_membership}.go)
           trap 'git restore --source=HEAD --worktree -- packages/ttsc/driver' EXIT
-          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver
+          # Driver-only controls still use today's compiler. Its package
+          # probes need Stat on the in-memory disk (#3373).
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver ':!packages/ttsc/driver/session_diagnostics_helpers_test.go'
           git restore --source=9d929de91ac5485ddb1c2a65d1c06cf211800472 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/driver_members_before.log"
           if go test -count=1 -v -run '^TestSessionMembershipSharesProbes$' ./packages/ttsc/driver >"$log" 2>&1; then
@@ -2909,7 +2920,7 @@ jobs:
         run: |
           files=(packages/ttsc/driver/{session,session_content}.go)
           trap 'git restore --source=HEAD --worktree -- packages/ttsc/driver' EXIT
-          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver ':!packages/ttsc/driver/session_diagnostics_helpers_test.go'
           git restore --source=cec851325e800d72b0a2a2fa40df7405a9170580 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/admission_before.log"
           if go test -count=1 -v -run '^TestSessionResolvesEachAdmissionOnce$' ./packages/ttsc/driver >"$log" 2>&1; then
@@ -2930,7 +2941,7 @@ jobs:
         run: |
           files=(packages/ttsc/driver/{session,session_content,overlay}.go)
           trap 'git restore --source=HEAD --worktree -- packages/ttsc/driver' EXIT
-          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver ':!packages/ttsc/driver/session_diagnostics_helpers_test.go'
           git restore --source=0800a63c5cabb65682add736138030695c1663c9 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/overlay_keys_before.log"
           if go test -count=1 -v -run '^TestSessionKeepsOneRecordPerOverlayKey$' ./packages/ttsc/driver >"$log" 2>&1; then
@@ -3114,7 +3125,7 @@ jobs:
         run: |
           files=(packages/ttsc/driver/compilation_snapshot.go packages/ttsc/driver/source_transform.go packages/ttsc/driver/input_observation.go)
           trap 'git restore --source=HEAD --worktree -- packages/ttsc/driver' EXIT
-          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver
+          git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/driver ':!packages/ttsc/driver/session_diagnostics_helpers_test.go'
           git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/snapshot_metadata_before.log"
           if go test -count=1 -v -run '^Test(CompilationSnapshot(ComparesMetadata|ReadsNewAliasesFromTheTarget|MovesOnlyBetweenAgreeingStages)|InputObservationIndexesChangedAliases)$' ./packages/ttsc/driver >"$log" 2>&1; then
@@ -3285,6 +3296,58 @@ jobs:
             ttsc/internal/lspserver|TestResidentScopedBatchesBoundTemporaryStorage|oversized scoped routing allocation
             ttsc/tools/shim_audit|TestFunctionCoverageRequiresForwarding|missing forwarding gaps = []
             ttsc/utility|TestUtilityReportsCompilationSnapshotFailure|want 3 for blocked snapshot publication
+          REPLAY_BASE: dcbda81a83abfbce4deef730f69f32d329d036f0
+          REPLAY_CASES: |
+            unit|name|reason
+            compiler|TestReplayProgramResolutionsDistinguishesDiagnosticChanges|replay accepted an excluded mapper file
+            compiler|TestResidentCompilationFollowsNestedFileLinks|lost the member behind a nested file link
+            compiler|TestResidentCompilationKeepsMissingConfigCandidates|compiler lost the missing config candidate
+            compiler|TestResidentCompilationReusesStableImportDiagnostics|stable imports triggered semantic checks
+            compiler|TestResidentCompilationSharesLargeBatchReadings|large batch retained 128 duplicate source strings
+            lint/linthost|TestChangedSourcesRespectMissingConfigCandidates|lint accepted the restored config candidate
+            lint/linthost|TestWorkspaceSiblingConfigDecidesDelegationAndWatch|sibling config watch observations
+            lint/linthost|TestWorkspaceSiblingWatchesResolutionCandidates|sibling resolution inputs
+            test-ttsc|benchmark_memory_attributes_the_edit_peak_to_one_table|ignored the Linux page size
+            test-ttsc|benchmark_memory_bounds_silent_readers|collector startup had no deadline
+            test-ttsc|benchmark_memory_counts_only_what_a_command_started|adopted a child of the replacement launcher
+            test-ttsc|benchmark_memory_joins_the_collector|returned before the collector exited
+            test-ttsc|build_environment_retires_settled_sdk_listings|warm proof enumerated a settled SDK directory
+            test-ttsc|capabilityresolutioncache_refuses_every_unproved_answer|missing hash matched marker bytes;a directory passed as a binary
+            test-ttsc|captureprocessoutput_keeps_its_streams_across_lock_replacement|read the next holder's diagnostics
+            test-ttsc|compilertraceobservations_order_missing_inputs|a removed reference supplied a proof
+            test-ttsc|compilertraceobservations_share_directory_listings|overlapping projects reread a directory
+            test-ttsc|descriptor_evaluation_cache_preserves_declared_observation_policy|external target changed behind equal bytes;conflicting normalized targets
+            test-ttsc|package_artifacts_keep_the_workspace_lease_with_go_overrides|artifact removed during a build
+            test-ttsc|package_selection_resolves_each_directory_once|repeated package directory lookups;5 !== 2
+            test-ttsc|plugin_load_reports_only_inputs_it_proved|conflicting declared aliases retained a proof
+            test-ttsc|plugin_lock_release_confirms_the_current_generation|dropped an unconfirmed generation
+            test-ttsc|runtimebuildcache_binds_parked_jobs_to_their_outputs|changed parked script reached adoption
+            test-ttsc|runtimebuildcache_ends_a_transferred_publication|taking a park request left admission held
+            test-ttsc|runtimebuildcache_keeps_system_pending_ownership|damaged replacement retired the prior build
+            test-ttsc|runtimebuildcache_rechecks_outputs_after_deferred_reads|mixed output generation reached the store
+            test-ttsc|runtimebuildinputs_refuses_every_request_it_cannot_prove|a list of observations
+            test-ttsc|runtimeinputcontents_share_manifest_bytes|manifest read twice
+            test-ttsc|source_imports_decode_compiler_text|UTF-16 effect escaped the byte scan
+            test-ttsc|source_imports_follow_jsx_pragmas|custom JSX source was ignored
+            test-ttsc|source_imports_require_matching_targets|opposite module extension answered
+            test-ttsc|ttsc_dispatch_reads_only_the_selected_arguments|implicit build reread the argument tail
+            test-ttsc|ttscserver_launch_follows_every_answer_of_its_programs|ignored a repaired marker config
+            test-ttsc|ttscserver_selection_holds_every_input_of_its_load|directory proof matched a regular file
+            test-ttsc|ttscserver_selection_keeps_sdk_fallbacks|SDK file digest missing
+            test-ttsc|watch_topology_keeps_published_watches_live_after_retirement_fails|published file watch was treated as setup
+            test-ttsc|watch_topology_preserves_selection_beside_glob_changes|data hid a selection change
+            test-ttsc|watch_topology_recovers_when_replaced_watches_fail_to_close|failed close interrupted a replacement
+            test-ttsc|workspace_project_checks_visit_each_reached_config_once|the queue lost the physical config
+            test-ttsc|workspace_project_watch_answers_for_every_part_it_joins|a quiet resident project replayed the previous link target;a quiet one-shot project replayed the previous link target;a quiet resident project reused a removed config;a quiet one-shot project reused a removed config
+            test-unplugin|input_observer_distinguishes_directory_case_policies|mixed directory scopes
+            test-unplugin|input_observer_releases_retired_directory_policies|retired directory policy
+            test-unplugin|shared_compile_bypasses_unusable_locks|an unusable lock must not wait
+            ttsc/cmd/ttsc-cache|TestPrepareRepairGuardBudget|repair spent replacement credit on its guard
+            ttsc/driver|TestHostInputReplayKinds|rejected a missing child of a file;accepted a device as an empty file;rejected a recorded byte path
+            ttsc/internal/lspserver|TestLSPWatchedEditLifetime|watched target returned stale edit
+            ttsc/internal/lspserver|TestLSPWorkspaceSDKFallbacksSurvivePolling|stale SDK file accepted
+            ttsc/tools/gen_facade|TestFacadeFollowsExposedAliasChains|lost the exposed intermediate alias
+            ttsc/tools/shim_audit|TestFunctionCoverageFollowsAliases|alias coverage gaps = []
           BASELINE_CASES: |
             unit|name|reason
             compiler|TestResidentCompilationTracksExchangedTargets|exchange lost
@@ -3392,6 +3455,19 @@ jobs:
           if (!$recheck.Count) { throw 'Missing recheck controls' }
           $crosscheck = $env:CROSSCHECK_CASES | ConvertFrom-Csv -Delimiter '|'
           if (!$crosscheck.Count) { throw 'Missing crosscheck controls' }
+          $probes = @'
+          unit|name|reason
+          compiler|TestResidentCompilationFollowsMissedFileAliases|absent package index: got 10001 probes;unrelated package names: got 10000 probes
+          '@ | ConvertFrom-Csv -Delimiter '|'
+          $replay = $env:REPLAY_CASES | ConvertFrom-Csv -Delimiter '|'
+          if (!$replay.Count) { throw 'Missing replay controls' }
+          $late = @'
+          unit|name|reason
+          compiler|TestResidentCompilationSharesPhaseProbes|repeated phase probes
+          test-ttsc|benchmark_memory_joins_the_collector|collector termination had no deadline
+          test-unplugin|input_observer_preserves_live_directory_spellings|live directory lost after case reset
+          ttsc/internal/lspserver|TestLSPWatchedEditLifetime|restored after an external rewrite returned stale edit
+          '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentManifestEditResolvesModulesAgain|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
@@ -3402,10 +3478,12 @@ jobs:
             'ttsc/utility' = 'Test((Build|Transform)ServeFollowsWhatItsPreambleRead|CheckServeReloadTakesUnchangedFiles|CheckServeTellsWhenTheDiskDiffersFromItsProgram)'
             'ttsc/cmd/ttsc-cache' = 'Test(AccountArtifactStore|PrepareRepairsDamagedPack|RetainedPackBytes|PreparePolicies|ArtifactStoreMarker|PutVerification|RepairChangedContents|ArtifactStoreChangedPin|UnpublishedPins)'
             'ttsc/cmd/ttsc' = 'Test(APICompileBranches|APICompileReportsWhatItEmitted|APITransformBranches|APITransformResident|BuildBranches|BuildPreservesEmitAndDiagnosticModes)'
-            'ttsc/internal/lspserver' = 'Test(ResidentBatchesBoundTemporaryStorage|ResidentProtocolFollowsEveryAnswer|LSPResidentInvalidation.*|LSPWatched.*|LSPLocalRequestsAreAnsweredOnce|LSPDocumentStateDecidesEveryAnswer)'
+            'ttsc/internal/lspserver' = 'Test(ResidentBatchesBoundTemporaryStorage|ResidentProtocolFollowsEveryAnswer|LSPResidentInvalidation.*|LSPWatched.*|LSPOpenDocumentsFollowEveryChange|LSPWorkspaceMetadata.*|LSPLocalRequestsAreAnsweredOnce|LSPDocumentStateDecidesEveryAnswer)'
+            'ttsc/tools/gen_facade' = 'TestFacadeSpellsInternalTypesThroughBridgeAliases'
             'ttsc/tools/shim_audit' = 'Test(FunctionCoverageRequiresPublicExports|CheckShimDirCoverageRejectsUnregisteredShims|LinknameRe.*|EnumGeneration.*)'
+            'test-lint' = 'lint_config_evaluation_reads_each_input_once'
             'test-metro' = 'evidence_cache_stores_fail_closed,evidence_cache_clear_stops_pending_publications,evidence_cache_rewrap_uses_the_new_context,fact_pack_'
-            'test-unplugin' = 'linux_watch_,linux_directory_observer_,input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags'
+            'test-unplugin' = 'linux_watch_,linux_directory_observer_,input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags,vite_compiler_watch_preserves_race_and_fallback_lifetimes'
             'test-ttsc' = @(
               'watch_paths_select_outermost_directories_by_prefix,watch_topology_follows_links_and_replaced_directories'
               'watch_topology_hears_a_package_it_watches_leave,watch_topology_hears_edits_before_the_streams_deliver_them'
@@ -3417,10 +3495,10 @@ jobs:
               'capabilityresolutioncache,runtime_probe_is_sent_exactly,resolution_input_recorder_requires_positive'
               'plugin_load_prepares_shared_work_once,dependency_prebuild,managed_dependency_cache,ttsx_starts_only_a_proven'
               'prepared_runs_follow,runtimeemitbundle_stops,single_root_kept_config_use'
-              'registered_roots_share_the_checked_project_until_the_host_exits,runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_maps'
+              'registered_roots_share_the_checked_project_until_the_host_exits,runtimebuildcache_,runtimeinputcontents_'
               'watch_loop_,workspace_project_watch_,watch_topology_worker_,go_workspace_environment_validates_once_before_publication'
               'watch_idle_joins_each_operation_once,watch_topology_idle_includes_decisions_queued_by_a_decision'
-              'runtimebuildcache_keeps_system_pending_ownership,runtimebuildcache_preserves_fresh_build_after_a_failed_restore'
+              'workspace_project_checks_,ttscserver_selection_,directory_walk_resolves_only_its_base_and_links'
               'runtimeemitbundle_rolls_back_only_owned_files,runtimeemitbundle_documents_restore_by_copy_or_extraction'
               'watch_topology_drops_a_late_notification_for_an_admitted_file,go_mod_reader'
               'readprojectconfig_reuses_completed_diamond_ancestors,readprojectconfig_preserves_shared_ancestor_observations,readprojectconfig_names_the_config_it_refuses'
@@ -3434,11 +3512,11 @@ jobs:
               'plugincontentidentities_,plugin_cache_rejects_redirected_,computecachekey_reuses_goroot_reads_across_owned_manifest_changes'
               'source_imports_,comments_are_skipped_in_one_step,names_read_from_a_text_do_not_keep_the_text'
               'owning_project_lookup,workspace_references_seed,benchmark_watch_bursts,benchmark_pairs_only'
-              'readprojectconfig_,watch_topology_asks_for_imports_no_diagnostic_names'
-              'runtimebuildcache_keeps_an_emit_only_build_with_diagnostics,runtime_check_state_reaches_only_its_own_next_check'
+              'readprojectconfig_,watch_topology_asks_for_imports_no_diagnostic_names,silent_import_scan_names_only_what_no_report_does'
+              'runtime_check_state_reaches_only_its_own_next_check,watch_topology_separates_glob_territory_from_selection'
               'a_waiting_build_continues,build_locks_deny,source_package_artifacts_fall_back'
               'goroot,plugin_export_targets_preserve_selection_and_rejection,lexical_package_worker_keeps_conditions'
-              'runtimebuildcache_parks_a_build_over_the_document_limit,runtimebuildcache_opens_incremental_state_inside_the_run_on_demand'
+              'watch_topology_reconciles_compiler_inputs_after_registration,place_watch_asks_its_places_whatever_its_watches_say'
             ) -join ','
           }
           $errorsFound = [Collections.Generic.List[string]]::new()
@@ -3510,11 +3588,12 @@ jobs:
                   if (!$failedTests[$name]) { $errorsFound.Add("[$phase] missing failure for $name") }
                 } else {
                   $result = if ($typescript) {
-                    if ($before) { "test_$($name): FAILED" } else { "test_$($name): [0-9.,]+ ms" }
+                    $outcome = if ($before) { 'FAILED' } else { '[0-9.,]+ ms' }
+                    "(?m)^  - test_$($name): $outcome$"
                   } elseif ($before) {
-                    "=== RUN +$name\b"
+                    "(?m)^=== RUN +$name$"
                   } else {
-                    "--- PASS: $name "
+                    "(?m)^--- PASS: $name \("
                   }
                   if ($body -cnotmatch $result) { $errorsFound.Add("[$phase] missing $result") }
                 }
@@ -3594,14 +3673,51 @@ jobs:
             Invoke-AuditedUnits 'recheck' $recheck
             git restore --source=$env:CROSSCHECK_BASE --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore crosscheck control' }
-            git restore --source=HEAD --staged --worktree -- @tests
+            git restore --source=$env:REPLAY_BASE --staged --worktree -- @tests
             if ($LASTEXITCODE) { throw 'Cannot install crosscheck tests' }
             Invoke-AuditedUnits 'crosscheck' $crosscheck
+            git restore --source=$env:REPLAY_BASE --staged --worktree -- @trees
+            if ($LASTEXITCODE) { throw 'Cannot restore replay control' }
+            # The alias fix made unrelated package misses cost one stat each
+            # (#3375). Isolate this work from the earlier incorrect answers.
+            $lookups = 'packages/ttsc/bridge/compiler/missedlookups.go'
+            git restore --source=3f7b323388b553f38626afa1a6f6e5529aac228f --worktree -- $lookups
+            if ($LASTEXITCODE) { throw 'Cannot restore individual package probes' }
+            Invoke-AuditedUnits 'probes' $probes
+            git restore --source=$env:REPLAY_BASE --worktree -- $lookups
+            if ($LASTEXITCODE) { throw 'Cannot restore shared package probes' }
+            # Go compiles the package's other units too. The phase cost test
+            # needs MembersWithConfig, which the replay control predates.
+            $phases = 'packages/ttsc/bridge/compiler/resident_compilation_shares_phase_probes_test.go'
+            git restore --source=HEAD --staged --worktree -- @tests ":!$phases"
+            if ($LASTEXITCODE) { throw 'Cannot install replay tests' }
+            # Keep the old Go list algorithm and expose its native reader
+            # to the same counter as the repaired implementation (#3380).
+            git restore --source=74f1fa006a7c71649d7cbc97dd62e180d9ee02e1 --worktree -- packages/ttsc/src/plugin/internal/source/NativeSourcePackages.ts
+            if ($LASTEXITCODE) { throw 'Cannot install the package reader' }
+            Invoke-AuditedUnits 'replay' $replay
+            # Exercise faults that the original failures would hide. This
+            # revision includes the first config index, watch invalidation,
+            # case lookup and collector shutdown fixes. Only their tests move forward.
+            git restore --source=860fc467b44ae14863dbde84682b229fb0f3dd06 --staged --worktree -- @trees
+            if ($LASTEXITCODE) { throw 'Cannot restore the first repairs' }
+            # The original index exposes two Has calls. Keep the same
+            # counted inputs and expectations with its test-only adapter.
+            git restore --source=adab7bf5d5bbd2a835491baf863ef4a947f14e1d --staged --worktree -- $phases
+            if ($LASTEXITCODE) { throw 'Cannot restore the two-phase probe test' }
+            $lateTests = @(
+              'packages/ttsc/internal/lspserver/lsp_watched_edit_lifetime_test.go'
+              'tests/test-unplugin/src/features/adapters/test_input_observer_preserves_live_directory_spellings.ts'
+              'tests/test-ttsc/src/features/utility/test_benchmark_memory_joins_the_collector.ts'
+            )
+            git restore --source=HEAD --staged --worktree -- @lateTests
+            if ($LASTEXITCODE) { throw 'Cannot install the later tests' }
+            Invoke-AuditedUnits 'late' $late
           } finally {
             git restore --source=HEAD --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
@@ -3690,7 +3806,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }
