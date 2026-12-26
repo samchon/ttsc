@@ -134,7 +134,7 @@ func prepareSelectedPack(ctx context.Context, store *artifactStore, pack package
 
 func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action) bool {
   name := filepath.ToSlash(filepath.Join("base", "packs", pack.Name+"-"+pack.SHA256))
-  if err := store.checkPack(name, pack); err != nil {
+  if err := store.checkPackDirectories(name); err != nil {
     return false
   }
   seen := make(map[string]bool)
@@ -148,7 +148,9 @@ func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []pa
       return false
     }
   }
-  return len(seen) == pack.FileCount
+  // A concurrent repair may have filled a gap while we checked lengths.
+  // Only the marker at the end can admit those replacements (#3255).
+  return len(seen) == pack.FileCount && store.checkPackMarker(name, pack) == nil
 }
 
 // downloadAndAdmitPack requires the pack's guard. The guard makes the staging
@@ -230,19 +232,9 @@ func (store *artifactStore) retireDamagedPack(name, relative string, failed os.F
   }
 }
 
-// intactBody verifies an existing candidate only during repair. Routine
-// preparation checks metadata and leaves digest verification to lookup.
+// intactBody verifies a regular candidate of the declared size during repair.
+// Routine preparation leaves digest verification to lookup.
 func (store *artifactStore) intactBody(relative string, value mapping) (bool, error) {
-  info, err := store.root.Lstat(relative)
-  if errors.Is(err, os.ErrNotExist) {
-    return false, nil
-  }
-  if err != nil {
-    return false, err
-  }
-  if !info.Mode().IsRegular() || info.Size() != value.Size {
-    return false, nil
-  }
   file, err := store.root.Open(relative)
   if err != nil {
     return false, err
@@ -257,8 +249,9 @@ func (store *artifactStore) intactBody(relative string, value mapping) (bool, er
 
 // repairPack moves the verified files of stage into the folder of a pack that
 // was damaged after its admission. Another build may be reading the bodies that
-// are intact, so they keep their place. The marker comes last: a repair that is
-// killed leaves a pack the next preparation repairs again.
+// are intact, so they keep their place. Withdraw the old marker before touching
+// any body and publish the new one last (#3255). Shrink before growing so the
+// final byte reservation covers every intermediate addition (#3246).
 func repairPack(store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, stage, final string) error {
   for _, directory := range []string{final, final + "/bodies"} {
     if info, err := store.root.Lstat(directory); err == nil && !info.IsDir() {
@@ -269,16 +262,13 @@ func repairPack(store *artifactStore, pack packageartifacts.Pack, actions []pack
     if err := store.root.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
       return err
     }
-  }
-  place := func(name string) error {
-    target := final + "/" + name
-    if info, err := store.root.Lstat(target); err == nil && info.IsDir() {
-      if err := store.root.RemoveAll(target); err != nil {
+    if directory == final {
+      if err := store.root.RemoveAll(final + "/.complete"); err != nil {
         return err
       }
     }
-    return store.root.Rename(stage+"/"+name, target)
   }
+  var growing []string
   seen := make(map[string]bool)
   for _, action := range actions {
     if action.Pack != pack.Name || seen[action.OutputID] {
@@ -286,18 +276,42 @@ func repairPack(store *artifactStore, pack packageartifacts.Pack, actions []pack
     }
     seen[action.OutputID] = true
     name := "bodies/" + action.OutputID
-    intact, err := store.intactBody(final+"/"+name, mapping{OutputID: action.OutputID, Size: action.BodyLength})
-    if err != nil {
-      return err
-    }
-    if intact {
+    target := final + "/" + name
+    info, err := store.root.Lstat(target)
+    switch {
+    case errors.Is(err, os.ErrNotExist):
+      growing = append(growing, name)
       continue
+    case err != nil:
+      return err
+    case !info.Mode().IsRegular():
+      if err := store.root.RemoveAll(target); err != nil {
+        return err
+      }
+      growing = append(growing, name)
+      continue
+    case info.Size() < action.BodyLength:
+      growing = append(growing, name)
+      continue
+    case info.Size() == action.BodyLength:
+      intact, err := store.intactBody(target, mapping{OutputID: action.OutputID, Size: action.BodyLength})
+      if err != nil {
+        return err
+      }
+      if intact {
+        continue
+      }
     }
-    if err := place(name); err != nil {
+    if err := store.root.Rename(stage+"/"+name, target); err != nil {
       return err
     }
   }
-  return place(".complete")
+  for _, name := range growing {
+    if err := store.root.Rename(stage+"/"+name, final+"/"+name); err != nil {
+      return err
+    }
+  }
+  return store.root.Rename(stage+"/.complete", final+"/.complete")
 }
 
 func downloadPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, destination string, receipt *preparationReceipt) error {

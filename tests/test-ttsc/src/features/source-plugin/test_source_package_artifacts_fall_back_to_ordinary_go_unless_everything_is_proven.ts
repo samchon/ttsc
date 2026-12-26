@@ -24,7 +24,7 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification The production selection, usage, recording and sealing run over real files; the answers of the helper and of Go stand in the place of their processes.
  * @evidence contracts/testing.md#independent-expectations The helper's flags and receipts are those its Go program declares, the `go list` template is Go's, and the manifest digest is computed here from the written bytes.
- * @evidence contracts/testing.md#distinguishing-cases Command counts locate refusals. Warm, redirected and excessive transfers distinguish request limits and conflicting byte totals. Mixed usage categories straddle the shared ID limit.
+ * @evidence contracts/testing.md#distinguishing-cases Command counts locate refusals. Transfers distinguish request limits and conflicting byte totals. Both receipt kinds cross the shared file and byte limits. Only serving can hold pins.
  * @evidence contracts/testing.md#execution-ownership An in-process unit over one temporary folder; `answerCommands` answers for every program, so none starts.
  */
 export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_everything_is_proven(): void {
@@ -226,8 +226,25 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     extractMillis: 0,
     admissionMillis: 0,
   };
+  const full = {
+    ...storage,
+    baseFiles: 1024,
+    baseBytes: 2 ** 50,
+    overlayFiles: 98_975,
+    stagingFiles: 1,
+    stagingBytes: 2 ** 40,
+  };
+  const impossible = [
+    { ...full, overlayFiles: 98_976 },
+    { ...full, baseBytes: 2 ** 50 + 1 },
+    { ...full, stagingBytes: 2 ** 40 + 1 },
+    { ...storage, baseFiles: 0 },
+    { ...storage, overlayBytes: 1 },
+    { ...storage, stagingBytes: 1 },
+  ];
   for (const counts of [
     warm,
+    { storage: full },
     { downloadedPacks: 1, requests: 2 },
     { requests: 5, compressedBytes: 8, decodedBytes: 0 },
     { downloadedPacks: 2, requests: 10, compressedBytes: 11 },
@@ -536,6 +553,10 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
         ["mixed transfer totals", { compressedBytes: 8 }],
         ["an unselected transfer", { compressedBytes: 4, decodedBytes: 7 }],
         ["only one of two transfers", { downloadedPacks: 2, requests: 2 }],
+        [
+          "preparation cannot hold a pin",
+          { storage: { ...storage, pinnedBytes: 1 } },
+        ],
       ] as const
     ).map(([name, change]): (typeof rows)[number] => [
       name,
@@ -581,6 +602,12 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     ].map((member): (typeof rows)[number] => [
       `a receipt with a negative ${member}`,
       received({ [member]: -1 }),
+      "preparation-receipt-invalid",
+      3,
+    ]),
+    ...impossible.map((invalid): (typeof rows)[number] => [
+      "impossible storage totals",
+      received({ storage: invalid }),
       "preparation-receipt-invalid",
       3,
     ]),
@@ -711,6 +738,11 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     );
   }
   assert.deepEqual(report(JSON.stringify(counted)), summary);
+  const withStorage = (value: typeof storage) =>
+    report(JSON.stringify({ ...counted, storage: value }));
+  assert.deepEqual(withStorage({ ...full, pinnedBytes: 2 ** 50 }), summary);
+  for (const invalid of [...impossible, { ...full, pinnedBytes: 2 ** 50 + 1 }])
+    assert.deepEqual(withStorage(invalid), unavailable);
   assert.deepEqual(
     report(JSON.stringify({ ...counted, storage: null })),
     summary,

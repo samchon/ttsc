@@ -532,21 +532,8 @@ export namespace SourcePackageArtifacts {
           receipt.extractMillis +
           receipt.admissionMillis >
           (receipt.downloadedPacks === 0 ? 0 : receipt.totalMillis) ||
-        storage === undefined ||
-        storage === null ||
-        typeof storage !== "object" ||
-        [
-          "baseBytes",
-          "overlayBytes",
-          "stagingBytes",
-          "pinnedBytes",
-          "baseFiles",
-          "overlayFiles",
-          "stagingFiles",
-        ].some((key) => {
-          const value = storage[key as keyof typeof storage];
-          return !Number.isSafeInteger(value) || value < 0;
-        })
+        !validStorage(storage) ||
+        storage.pinnedBytes !== 0
       )
         return ordinary("preparation-receipt-invalid");
       // A peer can publish any subset. Both totals must describe the same
@@ -720,26 +707,10 @@ export namespace SourcePackageArtifacts {
         (counts.putBytes as number) > (counts.puts as number) * (512 << 20)
       )
         throw new Error("invalid receipt action limit");
-      const storage = counts.storage;
-      if (storage !== undefined && storage !== null) {
-        if (typeof storage !== "object")
-          throw new Error("invalid storage accounting");
-        for (const name of [
-          "baseBytes",
-          "overlayBytes",
-          "stagingBytes",
-          "pinnedBytes",
-          "baseFiles",
-          "overlayFiles",
-          "stagingFiles",
-        ]) {
-          const value = (storage as Record<string, unknown>)[name];
-          if (!Number.isSafeInteger(value) || (value as number) < 0)
-            throw new Error("invalid storage accounting");
-        }
-      }
+      const storage = counts.storage ?? undefined;
+      if (storage !== undefined && !validStorage(storage))
+        throw new Error("invalid storage accounting");
       if (process.env.TTSC_E2E_TRACE) {
-        const bytes = storage as Record<string, number> | null | undefined;
         E2ETrace.capabilityResolution("plugin-package-artifact-usage", {
           pluginName,
           gets: counts.gets as number,
@@ -753,10 +724,10 @@ export namespace SourcePackageArtifacts {
           missActionIDsJson: JSON.stringify(counts.missActionIDs),
           putActionIDsJson: JSON.stringify(counts.putActionIDs),
           truncated: counts.truncated,
-          baseBytes: bytes?.baseBytes,
-          overlayBytes: bytes?.overlayBytes,
-          stagingBytes: bytes?.stagingBytes,
-          pinnedBytes: bytes?.pinnedBytes,
+          baseBytes: storage?.baseBytes,
+          overlayBytes: storage?.overlayBytes,
+          stagingBytes: storage?.stagingBytes,
+          pinnedBytes: storage?.pinnedBytes,
         });
       }
       if (!quiet)
@@ -772,6 +743,39 @@ export namespace SourcePackageArtifacts {
       } catch {}
     }
   }
+}
+
+// The helper walks at most 100,000 entries across all three populations.
+// Each regular file contributes at most one TiB and each total at most one
+// PiB (ttsc-cache/account.go). Pins can outlive the directory entries, but
+// only a serving process opens them (#3250).
+function validStorage(
+  value: unknown,
+): value is NonNullable<SourcePackageArtifacts.Selection["receipt"]>["storage"] {
+  if (value === null || typeof value !== "object") return false;
+  const storage = value as NonNullable<
+    SourcePackageArtifacts.Selection["receipt"]
+  >["storage"];
+  let remaining = 100_000;
+  for (const part of ["base", "overlay", "staging"] as const) {
+    const files = storage[`${part}Files` as const];
+    const bytes = storage[`${part}Bytes` as const];
+    if (
+      !Number.isSafeInteger(files) ||
+      files < 0 ||
+      files > remaining ||
+      !Number.isSafeInteger(bytes) ||
+      bytes < 0 ||
+      bytes > Math.min(files * 2 ** 40, 2 ** 50)
+    )
+      return false;
+    remaining -= files;
+  }
+  return (
+    Number.isSafeInteger(storage.pinnedBytes) &&
+    storage.pinnedBytes >= 0 &&
+    storage.pinnedBytes <= 2 ** 50
+  );
 }
 
 /** Where the platform package with the helper and its manifest is installed. */

@@ -130,9 +130,9 @@ func (store *artifactStore) close() error {
   return first
 }
 
-// checkPack checks the dynamic directories below base/packs and the bounded
-// admission marker. A link inside the root can still leave this pack.
-func (store *artifactStore) checkPack(owner string, pack packageartifacts.Pack) error {
+// A link inside the root can still leave this pack. Check the dynamic
+// directories before inspecting either the bodies or the marker.
+func (store *artifactStore) checkPackDirectories(owner string) error {
   for _, directory := range []string{owner, owner + "/bodies"} {
     info, err := store.root.Lstat(directory)
     if err != nil {
@@ -142,6 +142,10 @@ func (store *artifactStore) checkPack(owner string, pack packageartifacts.Pack) 
       return fmt.Errorf("invalid admitted pack directory %s", directory)
     }
   }
+  return nil
+}
+
+func (store *artifactStore) checkPackMarker(owner string, pack packageartifacts.Pack) error {
   name := owner + "/.complete"
   info, err := store.root.Lstat(name)
   if err != nil {
@@ -218,7 +222,9 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
   value = mapping{OutputID: base.OutputID, Size: base.BodyLength}
   pack := store.packs[base.Pack]
   owner := filepath.ToSlash(filepath.Join("base", "packs", pack.Name+"-"+pack.SHA256))
-  err = store.checkPack(owner, pack)
+  if err = store.checkPackDirectories(owner); err == nil {
+    err = store.checkPackMarker(owner, pack)
+  }
   if errors.Is(err, os.ErrNotExist) {
     return mapping{}, "", false, nil
   }
