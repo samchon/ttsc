@@ -122,7 +122,6 @@ type retiredCheckProgram struct {
 func (s *residentCheckState) close() {
   s.discovery = nil
   s.ownership.clear()
-  s.importTargets = nil
   if s.program != nil {
     s.program.close()
     s.program = nil
@@ -553,6 +552,9 @@ func (s *residentCheckState) run(
       // The load that would have borrowed these files cannot start.
       s.retired = nil
       s.clearResidentLintState()
+    } else if s.importTargets != nil {
+      // Engine validation dropped the consumer cache before a cycle began.
+      s.importTargets.finishStandalone()
     }
     fmt.Fprintln(&stderr, err)
     return s.response(2, stdout, stderr, false)

@@ -28,15 +28,15 @@ func (e listedEntry) Type() fs.FileMode { return e.mode }
 //
 //  1. Ask authored listings for a name they hold, one they lack and one the
 //     filesystem may map to another entry.
-//  2. Sweep two targets of which one is live. Remove the live one's file and
+//  2. Retain one of two targets. Remove the live one's file and
 //     refresh. It becomes stale, and the other one's directory is gone.
 //  3. Resolve one target again and a new one after a refresh that found no
 //     change. Require one listing per directory (samchon/ttsc#2987).
-//  4. Require a sweep only once the targets have doubled.
+//  4. Replace one reader, then release it without adding any new targets.
 //
-// @evidence contracts/testing.md#behavioral-verification The listing answers names, and the index resolves, sweeps and refreshes over real directories.
+// @evidence contracts/testing.md#behavioral-verification The listing answers names, and the index resolves, retires and refreshes over real directories.
 // @evidence contracts/testing.md#independent-expectations Windows drops a trailing dot or space and offers short names, and some filesystems ignore case or normal form, so such a name needs a question of its own.
-// @evidence contracts/testing.md#distinguishing-cases An unreadable directory differs from an absent one, a live target from a dead one in another directory, and the last allowed count from the next.
+// @evidence contracts/testing.md#distinguishing-cases An unreadable directory differs from an absent one, a live target from a dead one in another directory, and reader replacement from retirement.
 // @evidence contracts/testing.md#execution-ownership Listings are authored in memory, so every system decides every name. Two directories on disk serve the index.
 func TestImportTargetsKeepWhatAResultRead(t *testing.T) {
   entries := []fs.DirEntry{
@@ -81,20 +81,26 @@ func TestImportTargetsKeepWhatAResultRead(t *testing.T) {
   writeFile(t, live+".ts", "export {};\n")
   writeFile(t, dead+".ts", "export {};\n")
   index := newImportTargets()
+  index.standalone = true
   kept, dropped := index.resolve(live), index.resolve(dead)
   if !kept.ok || !dropped.ok {
     t.Fatalf("targets = %+v and %+v, want two files", kept, dropped)
   }
-  index.sweep(map[*importTarget]struct{}{kept: {}})
+  reader := cachedFileLint{observedIndex: index, observedTargets: []*importTarget{kept}}
+  reader.countImports(1)
+  // A failed lookup can share the retained parent or read a missing one.
+  index.resolve(filepath.Join(filepath.Dir(live), "missing"))
+  index.resolve(filepath.Join(root, "absent", "missing"))
+  index.finishStandalone()
   if len(index.targets) != 1 || len(index.directories) != 1 || index.directories[filepath.Dir(live)] == nil {
-    t.Fatalf("a sweep left %d targets and the directories %v", len(index.targets), index.directories)
+    t.Fatalf("the cycle left %d targets and the directories %v", len(index.targets), index.directories)
   }
   if err := os.Remove(live + ".ts"); err != nil {
     t.Fatal(err)
   }
   index.refresh(1)
   if !kept.stale || index.version != 1 || index.resolve(live).ok {
-    t.Errorf("a target that survived the sweep did not follow its file: %+v at version %d", kept, index.version)
+    t.Errorf("a retained target did not follow its file: %+v at version %d", kept, index.version)
   }
 
   // The importers keep their object, with what now decides it.
@@ -114,19 +120,20 @@ func TestImportTargetsKeepWhatAResultRead(t *testing.T) {
     t.Errorf("a cycle listed directories %d times for %d of them and resolved %d targets, want 2 for 2 and 2", listed, len(index.directories), resolved)
   }
 
-  for _, retained := range []int{0, 10} {
-    crowd := newImportTargets()
-    crowd.retained = retained
-    for i := range 2*retained + 256 {
-      crowd.targets[strconv.Itoa(i)] = &importTarget{}
-    }
-    if crowd.crowded() {
-      t.Errorf("%d targets after %d retained ones ask for a sweep", len(crowd.targets), retained)
-    }
-    crowd.targets["one more"] = &importTarget{}
-    if !crowd.crowded() {
-      t.Errorf("%d targets after %d retained ones ask for no sweep", len(crowd.targets), retained)
-    }
+  reader.countImports(-1)
+  reader.observedTargets = []*importTarget{other}
+  reader.countImports(1)
+  index.finishStandalone()
+  reader.countImports(-1)
+  reader.countImports(1)
+  index.finishStandalone()
+  if len(index.targets) != 1 || index.targets[dead] != other || len(index.directories) != 1 {
+    t.Errorf("a replacement reader lost its answer or kept an unused directory")
+  }
+  reader.countImports(-1)
+  index.finishStandalone()
+  if len(index.targets) != 0 || len(index.directories) != 0 {
+    t.Errorf("the final reader left %d targets and %d directories", len(index.targets), len(index.directories))
   }
 }
 

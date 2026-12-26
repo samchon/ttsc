@@ -33,8 +33,10 @@ type importTargets struct {
   previous map[string]*importTarget
   // version counts the cycles that found a stale target.
   version uint64
-  // retained is the number of targets the last sweep left.
-  retained int
+  // Only a standalone resident host refreshes earlier answers eagerly.
+  // Check new answers and those that lost their last reader at cycle end.
+  standalone bool
+  candidates []*importTarget
   // inputs records the directories and links this cycle's answers rest on. It is
   // nil in a check that records no inputs, and between two cycles of a resident
   // host. A linked check always records them.
@@ -62,6 +64,8 @@ type importTarget struct {
   followed bool
   // indexed means the search reached the index files inside the target.
   indexed bool
+  // readers counts references from standalone cached file results.
+  readers int
 }
 
 // probedDirectory is a directory some target read.
@@ -314,6 +318,9 @@ func (t *importTargets) currentTarget(target string) *importTarget {
     }
     return answer
   }
+  if t.standalone {
+    t.candidates = append(t.candidates, answer)
+  }
   for _, directory := range read {
     probed := t.directories[directory]
     if probed == nil {
@@ -486,11 +493,7 @@ func (t *importTargets) refresh(workers int) {
     // A file can shadow an index, or the directory itself can disappear.
     // Other imports may still read this directory as their parent (#3273).
     if before.indexed && !next.indexed && filepath.Dir(target) != target {
-      probed := t.directories[target]
-      delete(probed.targets, target)
-      if len(probed.targets) == 0 {
-        delete(t.directories, target)
-      }
+      t.dropDirectoryTarget(target, target)
     }
     if next.ok == before.ok && next.path == before.path {
       // The importers keep the object they read, with what now decides it.
@@ -505,28 +508,30 @@ func (t *importTargets) refresh(workers int) {
   }
 }
 
-// crowded reports whether a sweep is due. Sweeping only after the targets have
-// doubled keeps its cost proportional to the targets that were added.
-func (t *importTargets) crowded() bool { return len(t.targets) > 2*t.retained+256 }
+// finishStandalone waits for all file replacements and sibling removals.
+// A new reader can take over an answer that an earlier one released (#3298).
+func (t *importTargets) finishStandalone() {
+  for _, answer := range t.candidates {
+    target := answer.query
+    if answer.readers != 0 || t.targets[target] != answer {
+      continue
+    }
+    delete(t.targets, target)
+    parent := filepath.Dir(target)
+    t.dropDirectoryTarget(parent, target)
+    if answer.indexed && parent != target {
+      t.dropDirectoryTarget(target, target)
+    }
+  }
+  t.candidates = nil
+}
 
-// sweep drops the targets no retained result read.
-func (t *importTargets) sweep(live map[*importTarget]struct{}) {
-  for target, answer := range t.targets {
-    if _, ok := live[answer]; !ok {
-      delete(t.targets, target)
-    }
+func (t *importTargets) dropDirectoryTarget(directory, target string) {
+  probed := t.directories[directory]
+  delete(probed.targets, target)
+  if len(probed.targets) == 0 {
+    delete(t.directories, directory)
   }
-  for directory, probed := range t.directories {
-    for target := range probed.targets {
-      if t.targets[target] == nil {
-        delete(probed.targets, target)
-      }
-    }
-    if len(probed.targets) == 0 {
-      delete(t.directories, directory)
-    }
-  }
-  t.retained = len(t.targets)
 }
 
 // externalReads records what one file's rules read outside its source.

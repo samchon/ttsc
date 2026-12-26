@@ -116,6 +116,11 @@ func (s *LoadedProgramCheckState) followChanges(complete bool, changed []string)
 func (s *LoadedProgramCheckState) clearResidentLintState() {
   // Once the compiler options are gone, a later load cannot check whether
   // they still justify these findings, even for identical files (#3278).
+  if s.importTargets != nil {
+    // All readers retire together. There is no next refresh to prepare.
+    s.importTargets.standalone = false
+    s.importTargets = nil
+  }
   s.fileCache.clear()
   s.projectResults.clear()
   // A validated Engine can survive the failed load. Its last selection
@@ -186,6 +191,7 @@ func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine
   first := s.importTargets == nil
   if first {
     s.importTargets = newImportTargets()
+    s.importTargets.standalone = prog.inputReader == nil
   }
   if s.importTargets.inputs = prog.inputReader; prog.inputReader != nil {
     s.importTargets.beginBorrowed(prog.physicalPaths)
@@ -264,13 +270,8 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
     if s.importTargets.inputs != nil {
       s.importTargets.finishBorrowed()
       s.importTargets.inputs = nil
-    } else if s.importTargets.crowded() {
-      live := map[*importTarget]struct{}{}
-      s.fileCache.collectTargets(live)
-      for _, sibling := range s.siblings {
-        sibling.fileCache.collectTargets(live)
-      }
-      s.importTargets.sweep(live)
+    } else {
+      s.importTargets.finishStandalone()
     }
     clear(s.importTargets.listings)
   }
