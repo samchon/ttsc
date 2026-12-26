@@ -671,7 +671,7 @@ function buildSourcePluginAttempt(
         if (failure instanceof PluginBuildEnvironmentChangedError)
           failure.retryable = false;
       },
-      build: (captureDirectory) => {
+      build: (captureDirectory, requireLease) => {
         OwnedSynchronousProcess.checkpoint();
         compiled = true;
         E2ETrace.capabilityResolution("plugin-build-cache-admission", {
@@ -681,12 +681,9 @@ function buildSourcePluginAttempt(
           binaryPath,
           outcome: "compile-owned",
         });
-        // GC owns the same key lease before deleting a binary entry. It may have
-        // removed this directory before acquisition, so recreate and validate it
-        // only after this build has entered its protected publication interval.
-        createEntry();
         return compileSourcePlugin({
           binaryPath,
+          requireLease,
           validatePlacement,
           projectRoot: opts.baseDir,
           cacheDir,
@@ -922,6 +919,7 @@ function prepareSourceWorkspace(
 function compileSourcePlugin(opts: {
   artifactRoot: string;
   binaryPath: string;
+  requireLease: () => void;
   validatePlacement: (after?: "untracked") => void;
   projectRoot: string;
   cacheDir: string;
@@ -1187,7 +1185,9 @@ function compileSourcePlugin(opts: {
     }
     const builtBinary = path.join(scratchDir, scratchBinaryName);
     OwnedSynchronousProcess.checkpoint();
-    publishBuiltBinary(builtBinary, opts.binaryPath);
+    publishBuiltBinary(builtBinary, opts.binaryPath, opts.requireLease);
+    opts.requireLease();
+    pruneOrphanPendingBinaries(opts.binaryPath);
     touchCacheEntry(opts.cacheDir);
     return opts.binaryPath;
   } catch (error) {
@@ -1375,13 +1375,22 @@ ${importLines}
  * flushed first: a cache hit trusts the published name, and a power loss could
  * otherwise keep the name of a file whose contents were never written.
  */
-function publishBuiltBinary(builtBinary: string, binaryPath: string): void {
+function publishBuiltBinary(
+  builtBinary: string,
+  binaryPath: string,
+  requireLease: () => void,
+): void {
   OwnedSynchronousProcess.checkpoint();
+  // Neither the compiler nor a long copy holds the destination directory
+  // open. A new directory at the same path needs its own lease (#3365).
+  requireLease();
   const pending = `${binaryPath}.${process.pid}.${Date.now()}-${Math.random()
     .toString(16)
     .slice(2)}.tmp`;
+  let published = false;
   try {
     fs.copyFileSync(builtBinary, pending);
+    requireLease();
     if (process.platform !== "win32") {
       fs.chmodSync(pending, 0o755);
     }
@@ -1391,9 +1400,11 @@ function publishBuiltBinary(builtBinary: string, binaryPath: string): void {
     } finally {
       fs.closeSync(descriptor);
     }
+    OwnedSynchronousProcess.checkpoint();
+    requireLease();
     try {
-      OwnedSynchronousProcess.checkpoint();
       fs.renameSync(pending, binaryPath);
+      published = true;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       if (
@@ -1407,14 +1418,11 @@ function publishBuiltBinary(builtBinary: string, binaryPath: string): void {
   } finally {
     // Copy and permission failures can leave the same pending entry as a
     // failed rename. Cleanup is best-effort so it preserves the build error.
-    try {
-      fs.rmSync(pending, { force: true });
-    } catch {}
-    // Best-effort sweep of any leftover `.tmp` siblings from a prior
-    // crash between copyFileSync and renameSync. Same-directory pending
-    // names guarantee the rename stays a same-filesystem atomic op, so
-    // we accept the GC cost rather than move pending files to os.tmpdir.
-    pruneOrphanPendingBinaries(binaryPath);
+    if (!published)
+      try {
+        requireLease();
+        fs.rmSync(pending, { force: true });
+      } catch {}
   }
 }
 

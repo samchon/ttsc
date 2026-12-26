@@ -142,7 +142,7 @@ export namespace PluginBuildLockProtocol {
   /**
    * Retire `generation` if it is still the held v3 one, by renaming `current/`
    * onto its tombstone. Returns `false` when the lock is already free or held
-   * by another generation; throws only on an unexpected filesystem error.
+   * by another or unconfirmed generation. Unexpected filesystem errors throw.
    * Either answer ends the generation's signs of life; an error keeps them.
    *
    * Its nonempty destination must remain while the recorded holder or any
@@ -174,7 +174,8 @@ export namespace PluginBuildLockProtocol {
     const currentDir = path.join(lockDir, PLUGIN_BUILD_LOCK_CURRENT_DIR);
     const retiredDir = path.join(lockDir, PLUGIN_BUILD_LOCK_RETIRED_DIR);
     const held = LockRecord.generation(currentDir);
-    let movable = held === null || held === generation;
+    // An unreadable generation can belong to a replacement namespace (#3365).
+    let movable = held === generation;
     if (movable)
       try {
         fs.mkdirSync(retiredDir);
