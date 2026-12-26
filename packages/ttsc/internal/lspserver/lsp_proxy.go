@@ -3101,23 +3101,25 @@ func watchedURIIsPackageJSON(uri string) bool {
 }
 
 func watchedURIHasProgramInputExtension(uri string) bool {
-  if watchedURIHasProgramSourceExtension(uri) {
-    return true
+  // A literal file suffix can rule out a Program input without allocating
+  // a parsed URL per data file. Resolve escapes, queries and path cleanup
+  // through the same native path conversion as every positive match.
+  if strings.HasPrefix(uri, "file:///") && !strings.ContainsAny(uri, "?#") {
+    ext := filepath.Ext(uri)
+    if len(ext) > 1 && !strings.Contains(ext, "%") && !strings.HasSuffix(ext, " ") && !isProgramInputExtension(ext) {
+      return false
+    }
   }
   location, ok := filePathFromURI(uri)
-  return ok && strings.EqualFold(filepath.Ext(location), ".json")
+  return ok && isProgramInputExtension(filepath.Ext(location))
 }
 
-func watchedURIHasProgramSourceExtension(uri string) bool {
-  location, ok := filePathFromURI(uri)
-  if !ok {
-    return false
-  }
-  switch strings.ToLower(filepath.Ext(location)) {
+func isProgramInputExtension(ext string) bool {
+  switch strings.ToLower(ext) {
   case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
     return true
   default:
-    return false
+    return strings.EqualFold(ext, ".json")
   }
 }
 

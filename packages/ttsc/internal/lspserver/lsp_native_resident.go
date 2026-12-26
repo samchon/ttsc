@@ -451,13 +451,13 @@ func (s *NativePluginSource) InvalidateResidentProgramsForWatchedChanges(
 // each daemon decides how the queued change affects its own Program.
 //
 // @evidence contracts/common.md#principled-implementation Supplied owner keys scope external data notifications; missing/nil keys select all and empty lists select none. Source/JSON extension heuristics broaden routing across all residents rather than certifying actual compiler membership or snapshot ownership.
-// @evidence contracts/common.md#clear-and-simple-design External URI and transport sets separate ownership filtering from each resident's serialized update queue.
+// @evidence contracts/common.md#clear-and-simple-design Each resident stages its own external names. Ordinary names are filtered once for the whole snapshot.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Conservative extension-based routing does not use expected producer answers. It is a notification policy, not an independently complete measurement of every compiler input kind.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains why Program inputs override narrower external ownership, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation file URI parsing and native extension APIs classify inputs while the daemon resolves filesystem identity; no blind OS-based path folding is used.
-// @evidence contracts/performance.md#efficient-algorithms Ordinary changes share one list across residents. External routing hashes ownership keys and checks each distinct external URI once per resident. Each queue stops at the first distinct name beyond its limit.
+// @evidence contracts/performance.md#efficient-algorithms Each distinct name in a routing window visits its listed owners or broadcasts to the resident snapshot. The proxy supplies external names in change order. Unordered overlap can require another external scan per window of candidate ordinary names.
 // @evidence contracts/performance.md#reuse-equivalent-work Unselected external notifications leave unrelated queues untouched; selected lists are transmitted with a later read. Native freshness still depends on complete caller notifications and daemon processing, not merely on owner-map membership or equal URI strings.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Local owner/routing maps and copied lists grow with descriptors, URI bytes, owner pairs and resident count. Pending unique URIs are capped by queuedChangeLimit and are detached before an update is acknowledged; in-flight requests can retain them. Source.Close requests cancellation and resident cleanup without an overall join of all callers or descendants.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each resident stages at most half the queue limit in external names. Shared sets hold at most two queue lengths of ordinary candidates and one queue of recently routed names. Names reference caller strings of variable size. Detached pending requests can still retain their names.
 func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   changedURIs []string,
   externalURIs []string,
@@ -473,78 +473,138 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
     }
     return
   }
-  seen := make(map[string]struct{})
-  var distinct, ordinary []string
-  ownerTransports := make(map[string]map[string]struct{})
-  allTransports := make(map[string]bool)
-  var pluginsByKey map[string]struct{}
+  type batch struct {
+    sc       *residentSidecar
+    external []string
+    seen     map[string]struct{}
+    overflow bool
+  }
+  s.residentMu.Lock()
+  residents := make(map[string]*batch, len(s.residents))
+  for key, sc := range s.residents {
+    residents[key] = &batch{sc: sc}
+  }
+  s.residentMu.Unlock()
+  remaining := len(residents)
+  if remaining == 0 {
+    return
+  }
+  add := func(b *batch, uri string) {
+    if b == nil || b.overflow {
+      return
+    }
+    if _, duplicate := b.seen[uri]; duplicate {
+      return
+    }
+    // Each external name also occupies a slot in the changed list.
+    if len(b.external) == queuedChangeLimit/2 {
+      b.overflow = true
+      b.external, b.seen = nil, nil
+      remaining--
+      return
+    }
+    if b.seen == nil {
+      b.seen = make(map[string]struct{})
+    }
+    b.seen[uri] = struct{}{}
+    b.external = append(b.external, uri)
+  }
+  var byOwner map[string]*batch
+  routed := make(map[string]struct{})
   for _, uri := range externalURIs {
-    if _, exists := seen[uri]; exists {
+    if remaining == 0 {
+      break
+    }
+    if _, duplicate := routed[uri]; duplicate {
       continue
     }
-    seen[uri] = struct{}{}
-    distinct = append(distinct, uri)
+    // Ownership is fixed for the batch. Skip repeated parsing and owner walks
+    // within a window. Each recipient still deduplicates across windows.
+    if len(routed) == queuedChangeLimit {
+      clear(routed)
+    }
+    routed[uri] = struct{}{}
     owners, scoped := externalOwners[uri]
     if !scoped || owners == nil || watchedURIHasProgramInputExtension(uri) {
-      allTransports[uri] = true
-      if len(allTransports)*2 > queuedChangeLimit {
-        s.InvalidateResidentPrograms()
-        return
+      for _, b := range residents {
+        add(b, uri)
       }
       continue
     }
-    if pluginsByKey == nil {
-      pluginsByKey = make(map[string]struct{}, len(s.plugins))
+    if byOwner == nil && len(owners) != 0 {
+      byOwner = make(map[string]*batch)
       for _, plugin := range s.plugins {
-        pluginsByKey[pluginKey(plugin, s.projectContextJSON)] = struct{}{}
+        key := pluginKey(plugin, s.projectContextJSON)
+        if b := residents[key]; b != nil {
+          byOwner[key] = b
+        }
       }
     }
-    transports := map[string]struct{}{}
     for _, owner := range owners {
-      if _, ok := pluginsByKey[owner]; ok {
-        transports[owner] = struct{}{}
+      add(byOwner[owner], uri)
+      if remaining == 0 {
+        break
       }
     }
-    ownerTransports[uri] = transports
   }
-  // Ordinary names reach every resident once. A broadcast external name
-  // also counts once in the external list. Scoped names count per owner.
-  for _, uri := range changedURIs {
-    if _, exists := seen[uri]; exists {
+  var ordinary []string
+  if remaining != 0 {
+    ordinary = ordinaryResidentChanges(changedURIs, externalURIs)
+  }
+  for _, b := range residents {
+    if b.overflow || len(ordinary)+2*len(b.external) > queuedChangeLimit {
+      b.sc.pendingMu.Lock()
+      b.sc.queueInvalidation()
+      b.sc.pendingMu.Unlock()
+    } else if len(ordinary)+len(b.external) != 0 {
+      b.sc.queueChanges(ordinary, b.external)
+    }
+  }
+}
+
+// ordinaryResidentChanges keeps first occurrences outside the external list.
+// More than a queue of confirmed names suffices to invalidate every resident.
+func ordinaryResidentChanges(changed, external []string) []string {
+  seen := make(map[string]struct{})
+  var ordinary []string
+  // Other callers can reorder or repeat an external name in changed. Filter
+  // those candidates in bounded windows without indexing the external batch.
+  filter := func() {
+    if len(ordinary) == 0 {
+      return
+    }
+    for _, uri := range external {
+      delete(seen, uri)
+    }
+    kept := ordinary[:0]
+    for _, uri := range ordinary {
+      if _, ok := seen[uri]; ok {
+        kept = append(kept, uri)
+      }
+    }
+    ordinary = kept
+  }
+  next := 0
+  for _, uri := range changed {
+    // The proxy supplies external as an ordered subsequence of changed.
+    if next < len(external) && uri == external[next] {
+      next++
+      continue
+    }
+    if _, duplicate := seen[uri]; duplicate {
       continue
     }
     seen[uri] = struct{}{}
     ordinary = append(ordinary, uri)
-    if len(ordinary)+len(allTransports)*2 > queuedChangeLimit {
-      s.InvalidateResidentPrograms()
-      return
-    }
-  }
-  s.residentMu.Lock()
-  residents := make(map[string]*residentSidecar, len(s.residents))
-  for key, sc := range s.residents {
-    residents[key] = sc
-  }
-  s.residentMu.Unlock()
-  var selectedExternal []string
-  for key, sc := range residents {
-    selectedExternal = selectedExternal[:0]
-    for _, uri := range distinct {
-      _, owned := ownerTransports[uri][key]
-      if !allTransports[uri] && !owned {
-        continue
-      }
-      selectedExternal = append(selectedExternal, uri)
-      // Each distinct external URI occupies both lists (#3065).
-      if len(ordinary)+len(selectedExternal)*2 > queuedChangeLimit {
-        break
+    if len(ordinary) == 2*queuedChangeLimit {
+      filter()
+      if len(ordinary) > queuedChangeLimit {
+        return ordinary
       }
     }
-    if len(ordinary) == 0 && len(selectedExternal) == 0 {
-      continue
-    }
-    sc.queueChanges(ordinary, selectedExternal)
   }
+  filter()
+  return ordinary
 }
 
 // queuedChangeLimit is the most URIs a sidecar keeps for its next request.
