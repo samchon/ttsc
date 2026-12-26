@@ -3476,6 +3476,7 @@ jobs:
           unit|name|reason
           compiler|TestResidentCompilationSkipsSpentComparisons|FAIL: TestResidentCompilationSkipsSpentComparisons/in_place (;compared declarations with no checked source to reuse
           compiler|TestResidentCompilationSkipsUnreadSignatures|unexpected old declaration work for unread module
+          compiler|TestResidentCompilationSharesLinkedMisses|directory graph recovery for /project/src/value.ts;file hidden lookup
           ttsc/tools/shim_audit|TestPointerAliasesExposeCompilerMembers|missing pointer alias method result in escape audit;missing pointer alias method result or repeated member scan: 0 operations
           ttsc/tools/shim_audit|TestInterfaceMethodExposesEnumResult|missed interface result type
           ttsc/tools/gen_facade|TestFacadeNamesPrivateTargetsThroughPublicAliases|lost the public spelling of a private alias
@@ -3486,7 +3487,7 @@ jobs:
           test-ttsc|runtimebuildcache_rechecks_a_cold_miss_at_admission|compiled again after another run published
           '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
-            'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
+            'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain|FollowsNestedFileLinks|KeepsEachMissedSpelling)'
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentManifestEditResolvesModulesAgain|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
             'lint/rule' = 'TestProjectInputTrace.*'
             'strip/test/unit' = 'Test(StatementFilterSharesPatternDecisions|ConfigAndPatternHelpers)'
@@ -3747,6 +3748,7 @@ jobs:
             $revisionTests = @(
               'packages/ttsc/bridge/compiler/resident_compilation_skips_spent_comparisons_test.go'
               'packages/ttsc/bridge/compiler/resident_compilation_skips_unread_signatures_test.go'
+              'packages/ttsc/bridge/compiler/resident_compilation_shares_linked_misses_test.go'
               'packages/ttsc/tools/shim_audit/pointer_aliases_expose_compiler_members_test.go'
               'packages/ttsc/tools/shim_audit/interface_method_exposes_enum_result_test.go'
               'packages/ttsc/tools/gen_facade/facade_names_private_targets_through_public_aliases_test.go'

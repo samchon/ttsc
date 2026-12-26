@@ -255,7 +255,7 @@ func indexMissedParents(above map[tspath.PathKey]struct{}, file tspath.PathKey) 
 // were missed for. The disk follows directory links (#3229) and file links
 // whose targets are visible when the load settles (#3373).
 //
-// @evidence contracts/common.md#principled-implementation A directory link preserves a basename. A file link can change it. Keep the Program key of a linked source when the directory and file routes reach the same target.
+// @evidence contracts/common.md#principled-implementation Both the link and its target can be ancestors of Program files. Index each matching key under the original disk question. A file link can also change the basename.
 // @evidence contracts/common.md#clear-and-simple-design Both kinds of link use the same member index. A spelling that the disk still cannot identify needs a report of that spelling if it appears independently.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A missing directory can return its own spelling from Realpath. Only the disk after restoration can identify that target.
 // @evidence contracts/common.md#meaningful-documentation The prose names both inputs.
@@ -319,7 +319,9 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
     }
     return exists
   }
-  follow := func(directory tspath.RootedDirectoryPath, missedDirectory bool, origin missOrigin) (tspath.RootedDirectoryPath, unresolvedPaths) {
+  // When an unchanged spelling cannot identify a member, the next
+  // batch must revisit the directory anyway. Defer its existence check.
+  follow := func(directory tspath.RootedDirectoryPath, deferIdentity bool, origin missOrigin) (tspath.RootedDirectoryPath, unresolvedPaths) {
     if target, known := links[directory]; known {
       return target, found.unresolved
     }
@@ -339,7 +341,7 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
       return "", group.paths
     }
     target := tspath.RootedDirectoryPathFromPath(disk.Realpath(directory.AsPath()))
-    if target == directory && directory != root && !missedDirectory && !disk.DirectoryExists(directory) {
+    if target == directory && directory != root && !deferIdentity && !disk.DirectoryExists(directory) {
       found.unresolved[directory] = unresolvedDirectory{}
     }
     links[directory] = target
@@ -413,24 +415,23 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
       found.unresolved.missDirectory(directory, origin)
       return
     }
-    place := key(directory.AsPath())
-    if _, holds := above[place]; holds {
-      if found.unresolved[directory].strongest <= origin {
-        rememberMiss(found.directories, place, directory, origin)
-        delete(found.unresolved, directory)
-        return
-      }
-    }
-    target, pending := follow(directory, true, origin)
-    if target == "" || target == directory {
+    original := key(directory.AsPath())
+    _, logical := above[original]
+    target, pending := follow(directory, !logical, origin)
+    if _, waiting := pending[directory]; target == "" || waiting || target == directory && !logical {
       // A link below a package can redirect the suffix too. Revisit
       // the directory itself even if a file below it also missed (#3229).
       pending.missDirectory(directory, origin)
       return
     }
-    place = key(target.AsPath())
-    if _, holds := above[place]; holds {
-      rememberMiss(found.directories, place, directory, origin)
+    // A logical root does not exclude another root under the real path.
+    // Both notifications concern the same failed lookup (#3429).
+    if logical {
+      rememberMiss(found.directories, original, directory, origin)
+    }
+    physical := key(target.AsPath())
+    if _, holds := above[physical]; holds && physical != original {
+      rememberMiss(found.directories, physical, directory, origin)
     }
   }
   for _, directory := range m.Directories {
@@ -471,7 +472,7 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
 // @evidence contracts/common.md#meaningful-documentation The prose states the result, what the disk must be and who asks for several members.
 // @evidence contracts/portability.md#os-neutral-implementation The disk decides existence, case and links.
 // @evidence contracts/performance.md#efficient-algorithms Check each member's spellings and missed ancestors. Probe each unresolved directory once per batch, skipping descendants of absent packages. Only returning directories require indexing members or their ancestors.
-// @evidence contracts/performance.md#reuse-equivalent-work Siblings share the probes for each missed ancestor within this call. Later batches ask the disk again.
+// @evidence contracts/performance.md#reuse-equivalent-work Siblings share ancestor walks. Logical and physical members share the probe for each original spelling within this call. Later batches ask the disk again.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
 func (m MissedMembers) Has(disk innervfs.FS, members ...tspath.PathKey) bool {
   return m.recovered(disk, members, graphMiss) != noMiss
@@ -493,15 +494,45 @@ func (m MissedMembers) Recovered(disk innervfs.FS, members ...tspath.PathKey) (m
   return reason != noMiss, reason == configMiss
 }
 
+// The member key chooses the candidates. The original spelling identifies
+// the question shared by those candidates for the rest of this batch.
+// All paths are rooted. Keep the first one without allocating a map.
+type missProbes[T comparable] struct {
+  one  T
+  more map[T]struct{}
+}
+
+func (p *missProbes[T]) first(path T) bool {
+  if p.one == path {
+    return false
+  }
+  var empty T
+  if p.one == empty {
+    p.one = path
+    return true
+  }
+  if _, done := p.more[path]; done {
+    return false
+  }
+  if p.more == nil {
+    p.more = make(map[T]struct{})
+  }
+  p.more[path] = struct{}{}
+  return true
+}
+
 func (m MissedMembers) recovered(disk innervfs.FS, members []tspath.PathKey, stop missOrigin) missOrigin {
   if len(members) == 0 || len(m.files)+len(m.directories)+len(m.unresolved)+len(m.packages) == 0 {
     return noMiss
   }
   var result missOrigin
-  var checked map[tspath.PathKey]struct{}
+  var checked missProbes[tspath.PathKey]
+  var files missProbes[tspath.RootedFilePath]
+  var directories missProbes[tspath.RootedDirectoryPath]
+  single := len(members) == 1
   for _, member := range members {
     for file, origin := range m.files[member] {
-      if origin > result && disk.FileExists(file) {
+      if origin > result && (single || files.first(file)) && disk.FileExists(file) {
         result = origin
         if result >= stop {
           return result
@@ -513,17 +544,12 @@ func (m MissedMembers) recovered(disk innervfs.FS, members []tspath.PathKey, sto
     }
     for place := member.Parent(); ; place = place.Parent() {
       paths := m.directories[place]
-      if len(paths) != 0 && len(members) > 1 {
-        if _, done := checked[place]; done {
-          break
-        }
-        if checked == nil {
-          checked = make(map[tspath.PathKey]struct{})
-        }
-        checked[place] = struct{}{}
+      if len(paths) != 0 && !single && !checked.first(place) {
+        break
       }
       for directory, origin := range paths {
-        if origin > result && disk.DirectoryExists(directory) {
+        // A link below its own target can occur twice on one walk.
+        if origin > result && directories.first(directory) && disk.DirectoryExists(directory) {
           result = origin
           if result >= stop {
             return result
