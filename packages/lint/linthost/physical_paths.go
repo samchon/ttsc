@@ -484,14 +484,10 @@ func (p *physicalPaths) answerEntries(files []string, workers int) {
 // Retire deleted names on the same read so case checks and retained keys depend
 // on the current listing even when generated sources rotate forever (#3334).
 //
-// @evidence contracts/common.md#principled-implementation Reconcile exact names on every listed alias. Preserve each existing entry's pending or confirmed state.
-// @evidence contracts/common.md#clear-and-simple-design The index owns the listing and its reverse aliases. File exceptions remain with answerEntries.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The same listing rules apply to all callers and names.
-// @evidence contracts/common.md#meaningful-documentation A generation mismatch or another case spelling leaves this file to its individual answer.
-// @evidence contracts/portability.md#os-neutral-implementation ReadDir supplies each native spelling. EqualFold can avoid a read but cannot grant a plain answer for a different name.
-// @evidence contracts/performance.md#efficient-algorithms One scan checks case variants. A refresh visits the old and new names once per listed spelling of this parent.
-// @evidence contracts/performance.md#reuse-equivalent-work All aliases share one read. A listed name needs no refresh in answerEntries.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Each refreshed map keeps only current ordinary names. The index drops the map when its directory leaves the Program.
+// A case match skips the read but cannot establish an exact name. Leave
+// that file and files from a different generation to answerEntries.
+// Otherwise one listing serves all aliases. Each alias visits its old
+// and new names once, preserving the status of surviving entries.
 func (p *physicalPaths) relist(path, name string) {
   directory := p.directories[path]
   if directory.generation != p.generation {

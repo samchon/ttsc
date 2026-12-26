@@ -407,14 +407,11 @@ func missingCompiledContributor(resolver RuleResolver, engine *Engine) bool {
 // An unavailable observation keeps a path watched and requests another
 // check if it is accessible when the watch registers (#3377).
 //
-// @evidence contracts/common.md#principled-implementation Entry digests preserve the probed kinds and link targets. A skipped optional file has a missing digest and an existing non-file also has a physical path. Only ordinary file digests certify raw bytes.
-// @evidence contracts/common.md#clear-and-simple-design The adapter projects file observations for the watch. The resident cache keeps all dependencies.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts A replacement file cannot supply bytes for a lookup that skipped it.
-// @evidence contracts/common.md#meaningful-documentation The prose explains the effect of an unavailable observation at registration.
-// @evidence contracts/portability.md#os-neutral-implementation Native stat follows links as the loader does. The consumed physical path identifies a file across an alias change.
-// @evidence contracts/performance.md#efficient-algorithms One pass over dependencies and probed names asks the disk only for links and existing skipped paths. It reads no file content or directory listing.
-// @evidence contracts/performance.md#reuse-equivalent-work Siblings share kind, link and physical path queries through this check's config proofs.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The check owns the observed paths and shared answers. No open handles survive a query.
+// A skipped candidate has the missing digest even when it is a directory.
+// A recorded real path calls for a kind check. A replacement file cannot
+// supply bytes for the lookup that skipped it. Only ordinary file digests
+// certify raw bytes. Siblings share kind and link queries for this check
+// without rereading file contents or listing directories.
 func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolver RuleResolver) {
   if consulted == nil || resolver == nil {
     return

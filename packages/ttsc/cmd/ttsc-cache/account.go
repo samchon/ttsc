@@ -77,14 +77,13 @@ func accountBeforePack(store *artifactStore, pack packageartifacts.Pack, actions
 // For admission, incoming includes reservedGuard and every replacement.
 // Ordinary accounting passes zero, an empty guard name and no coverage.
 //
-// @evidence contracts/common.md#principled-implementation The permanent guard must fit beside the damaged pack even if transfer fails. Only publication can spend replacement credits.
-// @evidence contracts/common.md#clear-and-simple-design The pack owner supplies replacement names. The same walk counts unrelated entries and measures the bytes that stay.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Counts include every listed name for traversal and every surviving entry for storage, including directories.
-// @evidence contracts/common.md#meaningful-documentation The reservation describes one snapshot. Other writers can change the store after the walk.
-// @evidence contracts/portability.md#os-neutral-implementation Rooted metadata checks use slash-separated store names. The removal check recognizes Windows entries pending deletion.
-// @evidence contracts/performance.md#efficient-algorithms Each listed name costs one visit up to the entry limit. Each pinned handle needs one size check.
-// @evidence contracts/performance.md#reuse-equivalent-work The walk shares each surviving entry's metadata across both admission checks. A later preparation needs a fresh snapshot.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Each of at most five directory levels holds one handle and batches of 256 entries. Each walk closes its handle on return.
+// Each listed name costs one visit. Both admission checks use the same
+// metadata for the surviving entries. The guard must fit before transfer,
+// while the damaged pack still exists (#3383). Only publication can spend
+// replacement credits. A later preparation needs a fresh walk.
+//
+// At most five directory levels each hold one handle and a batch of up
+// to 256 entries. Each walk closes its handle on return.
 func accountRetained(store *artifactStore, incoming int, reservedGuard string, covered func(string) bool) (artifactAccounting, error) {
   var result artifactAccounting
   var entries, retained, replacements int

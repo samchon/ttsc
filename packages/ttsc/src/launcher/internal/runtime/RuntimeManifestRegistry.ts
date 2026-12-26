@@ -27,7 +27,7 @@ import type { RuntimeManifest } from "./RuntimeManifest";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Ownership follows recorded builds and filesystem identity, not basename guesses or a fallback to unchecked source execution.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain inherited versus discovered roots, caller-independent admission, lookup precedence and immutable-build index reuse; members remain separately documented without property tags.
  * @evidence contracts/portability.md#os-neutral-implementation Native fs reads and the shared real-path resolver feed EmitOwnershipIndex's filesystem identity boundary; protocol output separators remain manifest data rather than native case assumptions.
- * @evidence contracts/performance.md#efficient-algorithms Both paths validate outputs and provenance and filter diagnostic strings. Only registration copies ownership collections. Inherited JSON has no size cap. Lookup scans manifests and builds each index on first use. Rejected provenance can repeat decoding.
+ * @evidence contracts/performance.md#efficient-algorithms Both paths check each output and source path and filter diagnostics. Provenance validation needs one temporary pair per output. The inherited decoder freezes parsed collections in place. Registration copies them. JSON size is uncapped. The registry builds each ownership index on first lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work Each admitted build has an owned frozen metadata snapshot and one WeakMap index; the ordered manifest view is shared until another admission invalidates it, while newly prepared roots receive distinct snapshots and indexes.
  * @evidence contracts/performance.md#bound-retention-and-release-resources This registry instance retains its inherited snapshot, every registered root and ordered view without eviction; metadata/provenance/refusal bytes and index state grow with preparations while the instance remains reachable. It owns no directory handle or artifact deletion policy.
  */
@@ -96,19 +96,12 @@ export namespace RuntimeManifestRegistry {
   }
 
   /**
-   * Take ownership of the JSON a direct ttsx child just parsed. Unrecognized
+   * Take ownership of a fresh JSON parse from a direct ttsx child. The caller
+   * must allow the registry to freeze the parsed collections. Malformed
    * metadata yields null. A recognized build without compiler provenance throws
-   * so the child can retry a corrected manifest.
+   * so the environment reader can retry a corrected manifest.
    *
    * @internal
-   * @evidence contracts/common.md#principled-implementation The wire grammar distinguishes malformed metadata from a recognized checked build. Only the latter requires an absolute output-to-source record.
-   * @evidence contracts/common.md#clear-and-simple-design This decoder owns the parsed value. The environment reader owns file access and memoization.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The shared provenance validator rejects missing observations without inferring ownership from output names.
-   * @evidence contracts/common.md#meaningful-documentation The caller transfers a fresh parse and can distinguish absence from a retryable provenance failure.
-   * @evidence contracts/portability.md#os-neutral-implementation Native path checks apply to compiler coordinates and preserve the relative output list's slash separators.
-   * @evidence contracts/performance.md#efficient-algorithms Validation visits each output, source and path, with one temporary pair per output in the provenance check. Freezing reuses the parsed collections. Only top-level metadata and filtered diagnostic entries need a new record.
-   * @evidence contracts/performance.md#reuse-equivalent-work The environment reader shares a successful decode and ordinary absence. An invalid provenance record leaves no cached result.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The returned snapshot keeps one build's metadata. A rejected value leaves no retained state or open file in this decoder.
    */
   export function takeInheritedManifest(
     value: unknown,

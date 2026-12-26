@@ -433,17 +433,13 @@ func (f *fileLint) resultBuckets() [3][]*Finding {
 // Files that need the same checker form one lane, which one worker walks in
 // file order. A waiting file therefore never occupies a worker, and a long file
 // delays only the files of its own checker. Lanes start first because their
-// number bounds how far typed work can spread; the remaining workers walk the
-// rules that need no checker, of any file and package.
+// number bounds how far typed work can spread. Other workers walk rules
+// that need no checker across files and packages.
 //
-// @evidence contracts/common.md#principled-implementation Each non-nil file has one stable slot. Package slices preserve input order even when walks finish out of order.
-// @evidence contracts/common.md#clear-and-simple-design Preparation selects the walks. The last walk assembles fresh findings and the package owns the returned slice.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Cached results pass the same scope and dependency checks before the scheduler skips a walk.
-// @evidence contracts/common.md#meaningful-documentation The lane description explains checker ownership. The storage comment records why the slice cannot grow.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Scheduling uses in-memory source and checker identities.
-// @evidence contracts/performance.md#efficient-algorithms Count live inputs once to allocate exact storage. Scheduling is linear in packages and files plus the walks and returned findings.
-// @evidence contracts/performance.md#reuse-equivalent-work Each package views its own range of the batch. Reused buckets go straight into the package result.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Both worker groups join before return or panic. The batch holds one slot per live file until collection and no slots in the resident cache.
+// One stable slot per non-nil file preserves input order across worker
+// completions (#3302). The final pass copies fresh and reused buckets
+// directly into each package's result. Each phase joins its workers before
+// returning or propagating a panic. The cache retains no scheduling slots.
 func lintPackages(packages []*packageLint, workers int) [][]*Finding {
   count := 0
   parallel := false

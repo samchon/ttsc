@@ -269,30 +269,23 @@ export function prepareExecution(
 }
 
 /**
- * Cleanup for a run its host cannot hand to a program.
+ * Roll back an unpublished run after preparation or manifest registration
+ * fails. The caller keeps the original error and owns any workers it started.
  *
- * @evidence contracts/common.md#principled-implementation Failure before return and failure publishing a registered root both leave an unpublished preparation.
+ * @evidence contracts/common.md#principled-implementation Neither failure hands the emit to a program. Rollback can release its readers and admissions even if a worker still holds the directory.
  * @evidence contracts/common.md#clear-and-simple-design The operation that acquires the run also owns the rollback protocol.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Both cases use the same ownership checks.
- * @evidence contracts/common.md#meaningful-documentation The caller hands off either a usable preparation or its cleanup.
- * @evidence contracts/portability.md#os-neutral-implementation Disposal uses the directory pinned at acquisition.
- * @evidence contracts/performance.md#efficient-algorithms Cleanup visits the run being discarded.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Removal checks directory ownership, the system cache boundary and the protected tree.
+ * @evidence contracts/common.md#meaningful-documentation The summary identifies both failure paths and who owns the workers.
+ * @evidence contracts/portability.md#os-neutral-implementation Rollback releases the pinned physical emit before attempting native moves or deletion.
+ * @evidence contracts/performance.md#efficient-algorithms Rollback releases the emit and at most two publications. Guarded cleanup may inspect the entire run directory.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Cleanup is an effect on a private run.
- * @evidence contracts/performance.md#bound-retention-and-release-resources No directory or worker is stored by the namespace.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources No abandoned index remains registered. A busy or protected directory can remain for a later sweep.
  */
 export namespace prepareExecution {
   /**
-   * Give up an unpublished preparation, including a failed manifest write. The
-   * caller retains the error and owns any workers it started.
-   *
-   * @evidence contracts/common.md#principled-implementation No consumer received the emit. Its index and admissions can go even if a worker still holds the directory.
-   * @evidence contracts/common.md#clear-and-simple-design Preparation and registration use the same rollback before transferring ownership to a program.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory removal still checks ownership, the system cache boundary and the protected tree.
-   * @evidence contracts/common.md#meaningful-documentation The summary states when rollback applies and who owns workers.
-   * @evidence contracts/portability.md#os-neutral-implementation Release the pinned physical emit before attempting native moves or deletion.
-   * @evidence contracts/performance.md#efficient-algorithms Release only this emit's readers and at most two publications. The guarded cleanup can inspect the whole run.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each failed run owns a different directory.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources No abandoned index survives. A protected or busy directory can remain for a later sweep.
+   * Release the emit and deferred publications before trying to remove the
+   * run directory. A busy or protected directory may survive until a later
+   * sweep.
    */
   export function abandon(
     run: Pick<
