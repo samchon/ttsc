@@ -24,7 +24,7 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification The production selection, usage, recording and sealing run over real files; the answers of the helper and of Go stand in the place of their processes.
  * @evidence contracts/testing.md#independent-expectations The helper's flags and receipts are those its Go program declares, the `go list` template is Go's, and the manifest digest is computed here from the written bytes.
- * @evidence contracts/testing.md#distinguishing-cases Every row differs from the accepted selection in one fact, and the count of commands shows where it was refused.
+ * @evidence contracts/testing.md#distinguishing-cases Command counts locate refusals. Warm, redirected and excessive transfers distinguish request limits and conflicting byte totals. Mixed usage categories straddle the shared ID limit.
  * @evidence contracts/testing.md#execution-ownership An in-process unit over one temporary folder; `answerCommands` answers for every program, so none starts.
  */
 export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_everything_is_proven(): void {
@@ -51,7 +51,11 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
   const manifest = {
     release: "1.2.3",
     tuple,
-    packs: [{ name: "deps" }, { name: "foreign" }, { name: "std" }],
+    packs: [
+      { name: "deps", length: 3, decodedBytes: 5 },
+      { name: "foreign", length: 4, decodedBytes: 7 },
+      { name: "std", length: 8, decodedBytes: 0 },
+    ],
     actions: [
       action("std", standard),
       action("deps"),
@@ -200,8 +204,12 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
   );
   assert.notEqual(prepare({}).selection.usageReceiptPath, usage);
 
-  const packs = (length: number): { name: string }[] =>
-    Array.from({ length }, (_, index) => ({ name: `pack-${index}` }));
+  const packs = (length: number) =>
+    Array.from({ length }, (_, index) => ({
+      name: `pack-${index}`,
+      length: 3,
+      decodedBytes: 5,
+    }));
   const changed = (change: object): IScene => ({
     manifest: { ...manifest, ...change },
   });
@@ -209,9 +217,20 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
   const received = (change: object): IScene => ({
     prepare: { stdout: JSON.stringify({ ...receipt, ...change }) },
   });
+  const warm = {
+    downloadedPacks: 0,
+    requests: 0,
+    compressedBytes: 0,
+    decodedBytes: 0,
+    downloadMillis: 0,
+    extractMillis: 0,
+    admissionMillis: 0,
+  };
   for (const counts of [
-    { downloadedPacks: 0, requests: 0, compressedBytes: 0, decodedBytes: 0 },
+    warm,
     { downloadedPacks: 1, requests: 2 },
+    { requests: 5, compressedBytes: 8, decodedBytes: 0 },
+    { downloadedPacks: 2, requests: 10, compressedBytes: 11 },
   ]) {
     const { selection } = prepare(received(counts));
     assert.equal(selection.reason, "selected");
@@ -506,6 +525,50 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
       "preparation-receipt-invalid",
       3,
     ],
+    ...(
+      [
+        ["six requests for one download", { requests: 6 }],
+        ["a request without a download", { ...warm, requests: 1 }],
+        ["warm archive bytes", { ...warm, compressedBytes: 1 }],
+        ["warm body bytes", { ...warm, decodedBytes: 1 }],
+        ["warm extraction", { ...warm, extractMillis: 1 }],
+        ["overlapping preparation times", { totalMillis: 2 }],
+        ["mixed transfer totals", { compressedBytes: 8 }],
+        ["an unselected transfer", { compressedBytes: 4, decodedBytes: 7 }],
+        ["only one of two transfers", { downloadedPacks: 2, requests: 2 }],
+      ] as const
+    ).map(([name, change]): (typeof rows)[number] => [
+      name,
+      received(change),
+      "preparation-receipt-invalid",
+      3,
+    ]),
+    ...[
+      { length: 0, decodedBytes: 1 },
+      { length: 1, decodedBytes: -1 },
+      { length: "1", decodedBytes: 0 },
+      { length: 1, decodedBytes: 1.5 },
+      { length: 1, decodedBytes: 4 * 2 ** 30 + 1 },
+      { length: 512 * 2 ** 20 + 1, decodedBytes: 0 },
+    ].map((pack): (typeof rows)[number] => [
+      "invalid transfer sizes",
+      changed({
+        packs: [{ name: "deps", ...pack }, ...manifest.packs.slice(1)],
+      }),
+      "manifest-invalid",
+      0,
+    ]),
+    ...[
+      { length: 512 * 2 ** 20, decodedBytes: 1 },
+      { length: 1, decodedBytes: 4 * 2 ** 30 },
+    ].map((pack): (typeof rows)[number] => [
+      "oversized selection",
+      changed({
+        packs: [...manifest.packs.slice(0, 2), { name: "std", ...pack }],
+      }),
+      "pack-selection-unsupported",
+      2,
+    ]),
     ...[
       "downloadedPacks",
       "requests",
@@ -601,8 +664,8 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     misses: 1,
     puts: 1,
     putBytes: 9,
-    baseActionIDs: [id],
-    overlayActionIDs: [],
+    baseActionIDs: [id, id, id],
+    overlayActionIDs: [id, id],
     missActionIDs: [id],
     putActionIDs: [id],
     truncated: false,
@@ -625,6 +688,28 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     "ttsc: package artifacts: 3 publisher hits, 2 local hits, 1 misses, 1 puts.\n",
   ];
   const unavailable = ["ttsc: package artifact usage receipt unavailable.\n"];
+  for (const operations of [4095, 4096, 4097]) {
+    const baseHits = operations - 4;
+    const usage = {
+      ...counted,
+      gets: operations - 1,
+      baseHits,
+      baseActionIDs: Array.from({ length: baseHits }, () => id),
+      putActionIDs: operations === 4097 ? [] : [id],
+      truncated: operations === 4097,
+    };
+    assert.deepEqual(report(JSON.stringify(usage)), [
+      `ttsc: package artifacts: ${baseHits} publisher hits, 2 local hits, 1 misses, 1 puts.\n`,
+    ]);
+    assert.deepEqual(
+      report(JSON.stringify({ ...usage, truncated: !usage.truncated })),
+      unavailable,
+    );
+    assert.deepEqual(
+      report(JSON.stringify({ ...usage, missActionIDs: [] })),
+      unavailable,
+    );
+  }
   assert.deepEqual(report(JSON.stringify(counted)), summary);
   assert.deepEqual(
     report(JSON.stringify({ ...counted, storage: null })),
@@ -665,6 +750,14 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     [
       "negative baseHits in a right sum",
       JSON.stringify({ ...counted, baseHits: -1, overlayHits: 6 }),
+    ],
+    [
+      "shifted action category",
+      JSON.stringify({ ...counted, baseHits: 2, overlayHits: 3 }),
+    ],
+    [
+      "more bytes than a put can carry",
+      JSON.stringify({ ...counted, putBytes: (512 << 20) + 1 }),
     ],
     [
       "too many IDs together",

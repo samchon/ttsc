@@ -301,12 +301,12 @@ export namespace SourcePackageArtifacts {
    * Return the prepared helper environment, or the unchanged environment and a
    * bounded reason when the optional backend cannot be selected.
    *
-   * @evidence contracts/common.md#principled-implementation Explicit opt-in, caller cache authority, release digest, matching Go tuple and fully admitted packs precede a GOCACHEPROG assignment.
+   * @evidence contracts/common.md#principled-implementation Explicit opt-in, caller cache authority, release digest, matching Go tuple and a receipt consistent with the selected packs precede a GOCACHEPROG assignment.
    * @evidence contracts/common.md#clear-and-simple-design Every refusal returns the same environment and one reason; successful preparation returns a copied environment and receipt.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A manifest supplied by an untrusted path cannot self-authenticate, and a failed preflight never starts Go under an unprepared helper.
    * @evidence contracts/common.md#meaningful-documentation The return contract identifies the ordinary path and the success path without implying package hits.
    * @evidence contracts/portability.md#os-neutral-implementation Node path resolution and environment-name identity work across platforms; Go's own quoted command arguments carry spaces without a shell.
-   * @evidence contracts/performance.md#efficient-algorithms Validate at most 64 pack names and the action references before asking for a tuple or package graph. Two linear action passes reuse the parsed array. No helper runs for an unusable manifest.
+   * @evidence contracts/performance.md#efficient-algorithms Validate names, lengths and action references before asking for the tuple and package graph. Two linear action passes reuse the parsed array. At most eight selected packs give at most 256 subsets to check against the transfer totals.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work No positive tuple or preparation result is memoized across source-build invocations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The build's Go cache lease keeps the shared artifact root from collection while the helper runs; the child owner settles each synchronous process and the Go helper owns its staging cleanup.
    */
@@ -375,23 +375,34 @@ export namespace SourcePackageArtifacts {
       return ordinary("release-mismatch");
     if (manifest.packs.length === 0 || manifest.packs.length > 64)
       return ordinary("pack-selection-unsupported");
-    const names = new Set<string>();
+    const packs = new Map<string, { length: number; decodedBytes: number }>();
+    const maxCompressed = 512 * 2 ** 20;
+    const maxDecoded = 4 * 2 ** 30;
     for (const pack of manifest.packs) {
       const name: unknown = pack?.name;
       if (
         typeof name !== "string" ||
         !/^[a-z0-9-]{1,80}$/.test(name) ||
-        names.has(name)
+        packs.has(name)
       )
         return ordinary("pack-selection-unsupported");
-      names.add(name);
+      if (
+        !Number.isSafeInteger(pack.length) ||
+        pack.length <= 0 ||
+        pack.length > maxCompressed ||
+        !Number.isSafeInteger(pack.decodedBytes) ||
+        pack.decodedBytes < 0 ||
+        pack.decodedBytes > maxDecoded
+      )
+        return ordinary("manifest-invalid");
+      packs.set(name, pack);
     }
     if (!Array.isArray(manifest.actions)) return ordinary("manifest-invalid");
     if (manifest.actions.length === 0) return ordinary("no-matching-packs");
     for (const action of manifest.actions)
       if (
         typeof action?.pack !== "string" ||
-        !names.has(action.pack) ||
+        !packs.has(action.pack) ||
         typeof action.packagePath !== "string" ||
         typeof action.modulePath !== "string" ||
         typeof action.moduleVersion !== "string" ||
@@ -463,9 +474,20 @@ export namespace SourcePackageArtifacts {
       )
         selected.add(record.pack);
     }
-    const matching = [...names].filter((name) => selected.has(name));
+    const matching = [...packs.keys()].filter((name) => selected.has(name));
     if (matching.length === 0) return ordinary("no-matching-packs");
     if (matching.length > 8) return ordinary("pack-selection-unsupported");
+    // The helper applies both limits to the entire selection, even when
+    // another preparation has already supplied some packs (#3250).
+    let compressed = 0;
+    let decoded = 0;
+    const selectedPacks = matching.map((name) => packs.get(name)!);
+    for (const pack of selectedPacks) {
+      compressed += pack.length;
+      decoded += pack.decodedBytes;
+    }
+    if (compressed > maxCompressed || decoded > maxDecoded)
+      return ordinary("pack-selection-unsupported");
     OwnedSynchronousProcess.checkpoint();
     const result = runHelper(
       helper,
@@ -495,6 +517,7 @@ export namespace SourcePackageArtifacts {
         receipt.selectedPacks.some((name, index) => name !== matching[index]) ||
         receipt.downloadedPacks > matching.length ||
         receipt.requests < receipt.downloadedPacks ||
+        receipt.requests > 5 * receipt.downloadedPacks ||
         [
           receipt.downloadedPacks,
           receipt.requests,
@@ -505,6 +528,10 @@ export namespace SourcePackageArtifacts {
           receipt.admissionMillis,
           receipt.totalMillis,
         ].some((value) => !Number.isSafeInteger(value) || value < 0) ||
+        receipt.downloadMillis +
+          receipt.extractMillis +
+          receipt.admissionMillis >
+          (receipt.downloadedPacks === 0 ? 0 : receipt.totalMillis) ||
         storage === undefined ||
         storage === null ||
         typeof storage !== "object" ||
@@ -520,6 +547,40 @@ export namespace SourcePackageArtifacts {
           const value = storage[key as keyof typeof storage];
           return !Number.isSafeInteger(value) || value < 0;
         })
+      )
+        return ordinary("preparation-receipt-invalid");
+      // A peer can publish any subset. Both totals must describe the same
+      // downloaded packs, whose names the aggregate receipt omits.
+      const possible = (
+        start: number,
+        remaining: number,
+        archive: number,
+        bodies: number,
+      ): boolean => {
+        if (remaining === 0) return archive === 0 && bodies === 0;
+        for (let i = start; i <= selectedPacks.length - remaining; ++i) {
+          const pack = selectedPacks[i]!;
+          if (
+            pack.length <= archive &&
+            pack.decodedBytes <= bodies &&
+            possible(
+              i + 1,
+              remaining - 1,
+              archive - pack.length,
+              bodies - pack.decodedBytes,
+            )
+          )
+            return true;
+        }
+        return false;
+      };
+      if (
+        !possible(
+          0,
+          receipt.downloadedPacks,
+          receipt.compressedBytes,
+          receipt.decodedBytes,
+        )
       )
         return ordinary("preparation-receipt-invalid");
     } catch {
@@ -588,7 +649,7 @@ export namespace SourcePackageArtifacts {
    * or malformed optional receipt never changes build success.
    *
    * @param write Receives the diagnostic line; standard error by default.
-   * @evidence contracts/common.md#principled-implementation The Go helper alone counts exact get outcomes and publishes its receipt after close; preparation counts are not substituted for package hits.
+   * @evidence contracts/common.md#principled-implementation Successful gets and puts each contribute one action ID until the shared limit. Category counts and the truncation flag must agree with those lists.
    * @evidence contracts/common.md#clear-and-simple-design A single post-build read emits bounded hit/miss diagnostics and removes the one-use receipt.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing receipt is reported as unavailable, not as zero misses or complete publisher coverage.
    * @evidence contracts/common.md#meaningful-documentation The comment separates optional observation failure from the completed build result.
@@ -632,27 +693,31 @@ export namespace SourcePackageArtifacts {
           (counts.misses as number)
       )
         throw new Error("inconsistent receipt count");
-      const actionFields = [
-        "baseActionIDs",
-        "overlayActionIDs",
-        "missActionIDs",
-        "putActionIDs",
-      ] as const;
-      for (const name of actionFields)
+      // usageReceipt.record shares one budget among all outcomes (#3250).
+      const limit = 4096;
+      const operations = (counts.gets as number) + (counts.puts as number);
+      let recorded = 0;
+      for (const [name, category] of [
+        ["baseActionIDs", "baseHits"],
+        ["overlayActionIDs", "overlayHits"],
+        ["missActionIDs", "misses"],
+        ["putActionIDs", "puts"],
+      ] as const) {
+        const ids = counts[name];
         if (
-          !Array.isArray(counts[name]) ||
-          (counts[name] as unknown[]).length > 4096 ||
-          !(counts[name] as unknown[]).every(
-            (id) => typeof id === "string" && /^[0-9a-f]{64}$/.test(id),
-          )
+          !Array.isArray(ids) ||
+          ids.length > (counts[category] as number) ||
+          ids.length > limit - recorded ||
+          !ids.every((v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v))
         )
           throw new Error("invalid action IDs in receipt");
+        recorded += ids.length;
+      }
       if (
         typeof counts.truncated !== "boolean" ||
-        actionFields.reduce(
-          (total, name) => total + (counts[name] as unknown[]).length,
-          0,
-        ) > 4096
+        counts.truncated !== (operations > limit) ||
+        recorded !== Math.min(operations, limit) ||
+        (counts.putBytes as number) > (counts.puts as number) * (512 << 20)
       )
         throw new Error("invalid receipt action limit");
       const storage = counts.storage;
@@ -673,35 +738,27 @@ export namespace SourcePackageArtifacts {
             throw new Error("invalid storage accounting");
         }
       }
-      E2ETrace.capabilityResolution("plugin-package-artifact-usage", {
-        pluginName,
-        gets: counts.gets as number,
-        baseHits: counts.baseHits as number,
-        overlayHits: counts.overlayHits as number,
-        misses: counts.misses as number,
-        puts: counts.puts as number,
-        putBytes: counts.putBytes as number,
-        baseActionIDsJson: JSON.stringify(counts.baseActionIDs),
-        missActionIDsJson: JSON.stringify(counts.missActionIDs),
-        putActionIDsJson: JSON.stringify(counts.putActionIDs),
-        truncated: counts.truncated,
-        baseBytes:
-          storage !== null && typeof storage === "object"
-            ? (storage as Record<string, number>).baseBytes
-            : undefined,
-        overlayBytes:
-          storage !== null && typeof storage === "object"
-            ? (storage as Record<string, number>).overlayBytes
-            : undefined,
-        stagingBytes:
-          storage !== null && typeof storage === "object"
-            ? (storage as Record<string, number>).stagingBytes
-            : undefined,
-        pinnedBytes:
-          storage !== null && typeof storage === "object"
-            ? (storage as Record<string, number>).pinnedBytes
-            : undefined,
-      });
+      if (process.env.TTSC_E2E_TRACE) {
+        const bytes = storage as Record<string, number> | null | undefined;
+        E2ETrace.capabilityResolution("plugin-package-artifact-usage", {
+          pluginName,
+          gets: counts.gets as number,
+          baseHits: counts.baseHits as number,
+          overlayHits: counts.overlayHits as number,
+          misses: counts.misses as number,
+          puts: counts.puts as number,
+          putBytes: counts.putBytes as number,
+          baseActionIDsJson: JSON.stringify(counts.baseActionIDs),
+          overlayActionIDsJson: JSON.stringify(counts.overlayActionIDs),
+          missActionIDsJson: JSON.stringify(counts.missActionIDs),
+          putActionIDsJson: JSON.stringify(counts.putActionIDs),
+          truncated: counts.truncated,
+          baseBytes: bytes?.baseBytes,
+          overlayBytes: bytes?.overlayBytes,
+          stagingBytes: bytes?.stagingBytes,
+          pinnedBytes: bytes?.pinnedBytes,
+        });
+      }
       if (!quiet)
         write(
           `ttsc: package artifacts: ${counts.baseHits} publisher hits, ` +

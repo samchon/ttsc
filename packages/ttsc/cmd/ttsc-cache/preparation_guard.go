@@ -65,23 +65,30 @@ func sweepStaging(store *artifactStore) {
     if err != nil {
       continue
     }
-    entries, _ := opened.ReadDir(-1)
-    opened.Close()
-    for _, entry := range entries {
-      child := directory + "/" + entry.Name()
-      if strings.HasSuffix(entry.Name(), preparationGuardSuffix) {
-        continue
-      }
-      if name, staged := strings.CutSuffix(entry.Name(), preparationStageSuffix); staged {
-        if guard, err := holdPreparation(store, name); err == nil {
-          _ = store.root.RemoveAll(child)
-          guard.Close()
+    // This walk precedes the entry limit in accounting. Bound its memory
+    // even when previous preparations have left more entries than allowed.
+    for {
+      entries, readErr := opened.ReadDir(256)
+      for _, entry := range entries {
+        child := directory + "/" + entry.Name()
+        if strings.HasSuffix(entry.Name(), preparationGuardSuffix) {
+          continue
         }
-        continue
+        if name, staged := strings.CutSuffix(entry.Name(), preparationStageSuffix); staged {
+          if guard, err := holdPreparation(store, name); err == nil {
+            _ = store.root.RemoveAll(child)
+            guard.Close()
+          }
+          continue
+        }
+        if info, err := store.root.Lstat(child); err == nil && time.Since(info.ModTime()) > strayStagingAge {
+          _ = store.root.RemoveAll(child)
+        }
       }
-      if info, err := store.root.Lstat(child); err == nil && time.Since(info.ModTime()) > strayStagingAge {
-        _ = store.root.RemoveAll(child)
+      if readErr != nil {
+        break
       }
     }
+    opened.Close()
   }
 }

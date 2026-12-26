@@ -6,6 +6,9 @@ import (
   "io"
   "os"
   "path/filepath"
+  "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
 type artifactAccounting struct {
@@ -26,6 +29,49 @@ type artifactAccounting struct {
 // walk. Ignore entries that have disappeared or are pending deletion on
 // Windows. Enforce the depth, count, size and alias policies on retained work.
 func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
+  return accountRetained(store, nil)
+}
+
+// accountBeforePack counts the population that remains beside the incoming
+// pack (#3246). Its declared size already covers each distinct body, including
+// intact ones. A repair also replaces directories blocking those destinations.
+// Unrelated files in the same pack remain chargeable.
+func accountBeforePack(store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action) (artifactAccounting, error) {
+  final := "base/packs/" + pack.Name + "-" + pack.SHA256
+  prefix := final + "/"
+  var outputs map[string]bool
+  return accountRetained(store, func(name string) bool {
+    if name == final {
+      return true
+    }
+    entry, inside := strings.CutPrefix(name, prefix)
+    if !inside {
+      return false
+    }
+    if entry == "bodies" || entry == ".complete" || strings.HasPrefix(entry, ".complete/") {
+      return true
+    }
+    body, inside := strings.CutPrefix(entry, "bodies/")
+    if !inside {
+      return false
+    }
+    // A new pack has no bodies to credit. Build this set only for a repair.
+    if outputs == nil {
+      outputs = make(map[string]bool, pack.FileCount)
+      for _, action := range actions {
+        if action.Pack == pack.Name {
+          outputs[action.OutputID] = true
+        }
+      }
+    }
+    id, _, _ := strings.Cut(body, "/")
+    return outputs[id]
+  })
+}
+
+// accountRetained validates every entry, including those covered by an
+// incoming pack. Only the final charge omits the latter.
+func accountRetained(store *artifactStore, covered func(string) bool) (artifactAccounting, error) {
   var result artifactAccounting
   var entries int
   var walk func(string, *os.File, int, *int64, *int64) error
@@ -67,8 +113,10 @@ func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
           if info.Size() < 0 || info.Size() > 1<<40 || *bytes > (1<<50)-info.Size() {
             return fmt.Errorf("artifact storage has an invalid file size: %s", child)
           }
-          *bytes += info.Size()
-          *files += 1
+          if covered == nil || !covered(child) {
+            *bytes += info.Size()
+            *files += 1
+          }
         } else {
           return fmt.Errorf("artifact storage contains an aliased or unknown entry: %s", child)
         }

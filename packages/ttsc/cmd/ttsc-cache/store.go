@@ -10,6 +10,7 @@ import (
   "io"
   "os"
   "path/filepath"
+  "strconv"
   "strings"
   "time"
 
@@ -22,6 +23,20 @@ type mapping struct {
   OutputID string `json:"outputID"`
   Size     int64  `json:"size"`
 }
+
+type overlayRecord struct {
+  mapping
+  Binding string `json:"binding"`
+}
+
+// Both IDs are 64 lowercase hex digits, so the remaining decimal digits
+// unambiguously encode size. This detects a damaged or misplaced index
+// without changing which actions can share a body pin (#3241).
+func (value mapping) binding(actionID string) string {
+  return digestBytes([]byte(actionID + value.OutputID + strconv.FormatInt(value.Size, 10)))
+}
+
+var errUnboundMapping = errors.New("overlay action predates checked mappings")
 
 type pinnedBody struct {
   file *os.File
@@ -169,11 +184,17 @@ func (store *artifactStore) readMapping(actionID string) (mapping, error) {
   if err := errors.Join(readErr, file.Close()); err != nil {
     return mapping{}, err
   }
-  value := mapping{Size: -1}
-  if len(raw) > limit || json.Unmarshal(raw, &value) != nil || !validID(value.OutputID) || value.Size < 0 || value.Size > maxOverlayBodyBytes {
+  record := overlayRecord{mapping: mapping{Size: -1}}
+  if len(raw) > limit || json.Unmarshal(raw, &record) != nil || !validID(record.OutputID) || record.Size < 0 || record.Size > maxOverlayBodyBytes {
     return mapping{}, fmt.Errorf("invalid overlay mapping for action %s", actionID)
   }
-  return value, nil
+  if record.Binding == "" {
+    return mapping{}, errUnboundMapping
+  }
+  if record.Binding != record.binding(actionID) {
+    return mapping{}, fmt.Errorf("overlay mapping differs from action %s", actionID)
+  }
+  return record.mapping, nil
 }
 
 func (store *artifactStore) get(actionID string) (mapping, string, bool, error) {
@@ -185,7 +206,9 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
     }
     return value, location, err == nil, err
   }
-  if !errors.Is(err, os.ErrNotExist) {
+  // An older local index can be repopulated by put. A publisher cannot
+  // establish its provenance and rejects it directly in readMapping.
+  if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, errUnboundMapping) {
     return mapping{}, "", false, err
   }
   base, exists := store.base[actionID]
@@ -264,7 +287,7 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
 }
 
 func (store *artifactStore) publishMapping(actionID string, value mapping) error {
-  data, err := json.Marshal(value)
+  data, err := json.Marshal(overlayRecord{mapping: value, Binding: value.binding(actionID)})
   if err != nil {
     return err
   }

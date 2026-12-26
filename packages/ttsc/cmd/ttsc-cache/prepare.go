@@ -67,21 +67,9 @@ func preparePacks(ctx context.Context, store *artifactStore, manifest packageart
     decoded += pack.DecodedBytes
     selected = append(selected, pack)
   }
-  swept := false
   for _, pack := range selected {
     if admittedPack(store, pack, manifest.Actions) {
       continue
-    }
-    if !swept {
-      sweepStaging(store)
-      swept = true
-    }
-    accounting, err := accountArtifactStore(store)
-    if err != nil {
-      return receipt, fmt.Errorf("accounting for artifact admission: %w", err)
-    }
-    if exceedsRetainedBytes(accounting, pack) {
-      return receipt, errors.New("artifact storage exceeds preparation byte policy")
     }
     downloaded, err := prepareSelectedPack(ctx, store, pack, manifest.Actions, &receipt)
     if err != nil {
@@ -100,11 +88,12 @@ func preparePacks(ctx context.Context, store *artifactStore, manifest packageart
   return receipt, nil
 }
 
-// exceedsRetainedBytes reports whether admitting pack would take the store over
-// its limit of admitted bytes, or of bytes in preparation.
+// The archive is removed before the completion marker is written. At peak,
+// staging holds the decoded files and the larger of the two (#3246).
 func exceedsRetainedBytes(accounting artifactAccounting, pack packageartifacts.Pack) bool {
-  return accounting.BaseBytes > maxRetainedBaseBytes-pack.DecodedBytes ||
-    accounting.StagingBytes > maxRetainedStagingBytes-pack.DecodedBytes-pack.Length
+  marker := int64(len(pack.SHA256) + 1)
+  return accounting.BaseBytes > maxRetainedBaseBytes-pack.DecodedBytes-marker ||
+    accounting.StagingBytes > maxRetainedStagingBytes-pack.DecodedBytes-max(pack.Length, marker)
 }
 
 func prepareSelectedPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt) (bool, error) {
@@ -168,6 +157,18 @@ func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packag
   stage := filepath.ToSlash(filepath.Join("base", "staging", pack.Name+"-"+pack.SHA256+preparationStageSuffix))
   if err := store.root.RemoveAll(stage); err != nil {
     return err
+  }
+  // Only a holder that still needs a transfer reserves space. A waiter
+  // must not charge its peer's staged copy again.
+  if receipt.DownloadedPacks == 0 {
+    sweepStaging(store)
+  }
+  accounting, err := accountBeforePack(store, pack, actions)
+  if err != nil {
+    return fmt.Errorf("accounting for artifact admission: %w", err)
+  }
+  if exceedsRetainedBytes(accounting, pack) {
+    return errors.New("artifact storage exceeds preparation byte policy")
   }
   if err := store.root.Mkdir(stage, 0700); err != nil {
     return err

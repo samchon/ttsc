@@ -55,24 +55,29 @@ func requirePeerPublication(t *testing.T, store *artifactStore, pack packagearti
     if published {
       t.Fatal("waited again after the peer published a complete pack")
     }
-    folder := filepath.Join(store.path, "base", "packs", pack.Name+"-"+pack.SHA256)
-    if err := os.MkdirAll(filepath.Join(folder, "bodies"), 0700); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(filepath.Join(folder, "bodies", output), body, 0600); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(filepath.Join(folder, ".complete"), []byte(pack.SHA256+"\n"), 0600); err != nil {
-      t.Fatal(err)
-    }
     published = true
-    ready := make(chan time.Time)
-    close(ready)
-    return ready
+    return publishPeerPack(t, store, pack, body)
   }
   var receipt preparationReceipt
   downloaded, err := prepareSelectedPack(context.Background(), store, pack, actions, &receipt)
   if err != nil || !published || downloaded || receipt.Requests != 0 {
     t.Fatalf("peer publication: published=%v downloaded=%v requests=%d error=%v", published, downloaded, receipt.Requests, err)
   }
+}
+
+func publishPeerPack(t *testing.T, store *artifactStore, pack packageartifacts.Pack, body []byte) <-chan time.Time {
+  t.Helper()
+  folder := filepath.Join(store.path, "base", "packs", pack.Name+"-"+pack.SHA256)
+  if err := os.MkdirAll(filepath.Join(folder, "bodies"), 0700); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.WriteFile(filepath.Join(folder, "bodies", digestBytes(body)), body, 0600); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.WriteFile(filepath.Join(folder, ".complete"), []byte(pack.SHA256+"\n"), 0600); err != nil {
+    t.Fatal(err)
+  }
+  ready := make(chan time.Time)
+  close(ready)
+  return ready
 }
