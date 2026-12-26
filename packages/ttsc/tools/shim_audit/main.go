@@ -910,10 +910,6 @@ func namedInfo(t types.Type) (pkgSuffix, name string, ok bool) {
   return strings.TrimPrefix(path, internalPrefix), obj.Name(), true
 }
 
-// Only the single-threaded command changes this during the temporary
-// comparison with the previous check (samchon/ttsc#3378).
-var compareBeforeAliases bool
-
 // An exposed alias can name a handle without exposing its representation.
 // Follow other aliases one step at a time so an intermediate public name
 // survives, including TableRef = Table = *TableData (samchon/ttsc#3378).
@@ -936,7 +932,7 @@ func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
   case *types.Basic:
     return true
   case *types.Alias:
-    return !compareBeforeAliases && (exposedAlias(x, r) || isReachable(x.Rhs(), r, seen))
+    return exposedAlias(x, r) || isReachable(x.Rhs(), r, seen)
   case *types.Pointer:
     return isReachable(x.Elem(), r, seen)
   case *types.Slice:
@@ -1131,24 +1127,7 @@ func main() {
   case *writeBaseline:
     runWriteBaseline(findings, *baselinePath)
   case *check:
-    // Remove the comparison once the missing operations have bridges.
-    // Reuse the same compiler packages and gate all pre-existing checks.
-    compareBeforeAliases = true
-    previous, _ := analyze(r, inner, enumExports, familyExports)
-    compareBeforeAliases = false
-    keys := make(map[string]bool, len(previous))
-    for _, f := range previous {
-      keys[findingKey(f)] = true
-    }
-    count := 0
-    for _, f := range findings {
-      if !keys[findingKey(f)] {
-        fmt.Printf("shim_audit alias gap %s %s\n", findingKey(f), f.detail)
-        count++
-      }
-    }
-    fmt.Printf("shim_audit additional alias gaps %d\n", count)
-    runCheck(previous, producerSurface, *baselinePath)
+    runCheck(findings, producerSurface, *baselinePath)
   default:
     producerEvaluation := evaluateProducerSurface(producerSurface, nil)
     report(dedupe(append(findings, producerEvaluation.gaps...)), pool, *md)
@@ -1325,16 +1304,25 @@ func canonicalFlowType(typ flowType, inner map[string]*packages.Package) flowTyp
   if !ok {
     return typ
   }
-  if pkgSuffix, name, ok := namedInfo(types.Unalias(named.Type())); ok {
+  // A caller can store a returned handle (Table = *Data) in a variable
+  // and pass &handle to a *Table parameter. Both need the Data producer.
+  // Stop at a defined type even if its underlying type is a pointer (#3378).
+  target := types.Unalias(named.Type())
+  for {
+    pointer, ok := target.(*types.Pointer)
+    if !ok {
+      break
+    }
+    target = types.Unalias(pointer.Elem())
+  }
+  if pkgSuffix, name, ok := namedInfo(target); ok {
     return flowType{pkg: pkgSuffix, name: name}
   }
   return typ
 }
 
-// addExposedMethodFlow covers the method set published automatically by each
-// exposed type alias. Those methods do not appear as declarations in shim
-// source, but their receiver, parameter, callback, and result flows are part of
-// the same public surface as hand-written package wrappers.
+// addExposedMethodFlow includes the methods and public pointer fields that
+// callers can select on an exposed type without a separate bridge function.
 func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surface *producerSurface) {
   for suffix, pkg := range inner {
     scope := pkg.Types.Scope()
@@ -1347,6 +1335,34 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
       named, ok := exposed.(*types.Named)
       if !ok {
         continue
+      }
+      receiverType := flowType{pkg: suffix, name: name}
+      if record, ok := named.Underlying().(*types.Struct); ok {
+        // Node.FlowNodeData exposes FlowNodeBase.FlowNode, which in turn
+        // exposes FlowNode.Antecedents. A field requires its owner, so
+        // cycles among fields cannot introduce a new root (#3378).
+        var fields producerSurface
+        for i := 0; i < record.NumFields(); i++ {
+          field := record.Field(i)
+          if !field.Exported() {
+            continue
+          }
+          pointer, ok := types.Unalias(field.Type()).(*types.Pointer)
+          if !ok {
+            continue
+          }
+          owner, target, ok := namedInfo(types.Unalias(pointer.Elem()))
+          if !ok {
+            continue
+          }
+          if fields.produced == nil {
+            fields.produced = map[flowType]map[string]bool{}
+          }
+          fields.add(flowProduce, flowType{pkg: owner, name: target}, suffix+"."+name+"."+field.Name())
+        }
+        if len(fields.produced) != 0 {
+          surface.operations = append(surface.operations, operationFlow{receiver: &receiverType, produced: fields.produced})
+        }
       }
       receiver := types.Type(named)
       if _, isInterface := named.Underlying().(*types.Interface); !isInterface {
@@ -1370,7 +1386,6 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
         // receiver of a promoted method: callers need an outer value to invoke
         // the selected method and never manufacture an embedded implementation
         // receiver directly.
-        receiverType := flowType{pkg: suffix, name: name}
         surface.operations = append(surface.operations, operationFlow{
           receiver: &receiverType,
           consumed: methodSurface.consumed,
@@ -1667,7 +1682,7 @@ func escapingTypes(sig *types.Signature, r reachable) [][2]string {
 func walkNamed(t types.Type, r reachable, fn func(ps, tn string, exported bool)) {
   switch x := t.(type) {
   case *types.Alias:
-    if !compareBeforeAliases && !exposedAlias(x, r) {
+    if !exposedAlias(x, r) {
       walkNamed(x.Rhs(), r, fn)
     }
   case *types.Pointer:
