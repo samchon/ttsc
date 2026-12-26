@@ -1339,6 +1339,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_member_aliases_account_for_both_pinned_and_listed_spellings 2>&1 | tee "$RUNNER_TEMP/member_alias_after.log"
+      - name: Reproduce a full inventory for one dependency script
+        id: bundle_presence_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/runtime/DependencyBuildGeneration.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=6b283c7c42e353c078b7675d87428c24c4b0749a --worktree -- "$file"
+          log="$RUNNER_TEMP/bundle_presence_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_stops_at_the_first_dependency_script >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'dependency presence walked past the first script' "$log"
+      - name: Verify early exit and rejection of damaged dependency archives
+        id: bundle_presence_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_stops_at_the_first_dependency_script,runtimeemitbundle_dependency_markers_require_complete_storage 2>&1 | tee "$RUNNER_TEMP/bundle_presence_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
