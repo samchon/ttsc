@@ -282,7 +282,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
 // @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A fixed check can verify full replacement and detach the old trees in two linear passes, avoiding a Program copy and signature comparisons. Leaving a fixed check materializes its deferred outputs in one source pass unless upstream supplied a fresh or restored snapshot.
-// @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply old sources for signature comparison. A fixed check-only command keeps semantic checks but skips the additional reverse walk for JavaScript when it writes no build information.
+// @evidence contracts/performance.md#reuse-equivalent-work A reported plain source shares its held text on equality. The loader reuses that comparison across the replacement limit. Successful replacements supply old sources for signature comparison. A fixed check-only command skips the extra reverse walk for JavaScript when it writes no build information.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement. Its reading table holds at most one entry per prior source until construction finishes. A fixed check keeps the pending queue only while declaration checks can still need it.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
@@ -601,7 +601,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     // Coalesce exact repeats. Two spellings of one key need a new listing
     // even when the first notification still named the held file.
     if reading, read := readings[key]; read {
-      if reading.file.FileName() != name {
+      if reading.name != name {
         return nil, false, nil
       }
       continue
@@ -621,17 +621,23 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     if !ok {
       return nil, false, nil
     }
-    // Keep just one copy of equal text until a possible reload (#3197).
-    // Once a load is certain, leave the remaining comparisons to it (#3106).
-    if len(replaced) <= maxFileReplacements {
-      if held := file.Text(); text == held {
-        text = held
+    // Compare before storing the reading so equal disk copies can go
+    // immediately (#3197, #3411). The loader then reuses the decision.
+    // Only the replacement list stops at the reload boundary (#3106).
+    reading := sourceReading{file: file, name: file.FileName(), text: text}
+    if held := file.Text(); text == held {
+      reading.text = held
+    } else {
+      if file.ContentMapper() == "" {
+        reading.file = nil
       } else {
+        mapped = true
+      }
+      if len(replaced) <= maxFileReplacements {
         replaced = append(replaced, file)
-        mapped = mapped || file.ContentMapper() != ""
       }
     }
-    readings[key] = sourceReading{file: file, name: file.FileName(), text: text}
+    readings[key] = reading
   }
   // An update keeps the resolutions that missed a file, whatever its text.
   if c.configMissed.Has(c.options.FS, members...) || c.missed.Has(c.options.FS, members...) {
@@ -644,11 +650,8 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       // Lend the skipped files directly, including any the batch did not read.
       for _, file := range c.program.GetSourceFiles() {
         key := file.PathKey()
-        if reading, ok := readings[key]; !ok {
+        if _, ok := readings[key]; !ok {
           readings[key] = sourceReading{file: file}
-        } else if !c.program.SkipTypeChecking(file, true) || reading.text != file.Text() {
-          reading.file = nil
-          readings[key] = reading
         }
       }
       replaced = nil
@@ -662,7 +665,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     key := file.PathKey()
     // The next Program takes this parse instead of reading the file again.
     reading := readings[key]
-    reading.file = host.parse(reading.file.ParseOptions(), reading.text)
+    reading.file = host.parse(file.ParseOptions(), reading.text)
     readings[key] = reading
     parsedHost := &parsedFileHost{CompilerHost: host, file: reading.file}
     if reused, _, ok := next.ReuseProgram(key, parsedHost, nil, nil); ok {
@@ -692,8 +695,9 @@ func replacesHeldTexts(program *Program, readings map[tspath.PathKey]sourceReadi
     if program.SkipTypeChecking(file, true) {
       continue
     }
-    reading := readings[file.PathKey()]
-    if reading.file != file || reading.text == file.Text() {
+    // Before the first parse, a reading without a tree proves an edit.
+    reading, read := readings[file.PathKey()]
+    if !read || reading.name != file.FileName() || reading.file != nil {
       return false
     }
     checked = true
@@ -859,9 +863,11 @@ func loadOver(ctx context.Context, config *innertsoptions.ParsedCommandLine, pre
   return program
 }
 
-// sourceReading holds a parse, an observation or both. An empty name means
-// the new host still has to read the file. A detached observation keeps its
-// exact spelling because the map key can fold case.
+// sourceReading holds the exact spelling and bytes observed for a path key.
+// A plain file is present only when its parse matches those bytes. Changed
+// text has no parse until the host makes one. A mapped file directs the
+// loader back to its mapper. An empty name lends an unread candidate whose
+// text still needs checking.
 type sourceReading struct {
   file *innerast.SourceFile
   name tspath.RootedFilePath
@@ -896,7 +902,7 @@ func (h *batchHost) GetSourceFile(options innerast.SourceFileParseOptions) *inne
   if reading.name != options.FileName {
     return h.CompilerHost.GetSourceFile(options)
   }
-  if reading.file != nil && reading.file.ParseOptions() == options && reading.text == reading.file.Text() {
+  if reading.file != nil && reading.file.ParseOptions() == options {
     return reading.file
   }
   return h.parser.parse(options, reading.text)

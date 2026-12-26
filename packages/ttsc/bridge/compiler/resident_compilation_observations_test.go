@@ -22,7 +22,7 @@ func ObservationsBeforeReload(c *ResidentCompilation, paths []string) map[string
   }
   texts := make(map[string]string, len(readings))
   for _, reading := range readings {
-    texts[reading.file.FileName().AsString()] = reading.text
+    texts[reading.name.AsString()] = reading.text
   }
   return texts
 }
