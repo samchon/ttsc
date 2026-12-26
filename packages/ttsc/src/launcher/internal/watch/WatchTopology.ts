@@ -51,6 +51,7 @@ import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import { WatchPaths } from "./WatchPaths";
 import { closeWatchers } from "./closeWatchers";
 import { collectTopologyDirectories } from "./collectTopologyDirectories";
+import { hasWatchMemberAliases } from "./hasWatchMemberAliases";
 import { compilerMayReadName } from "./compilerMayReadName";
 import { directoryIdentity } from "./directoryIdentity";
 import { foldReloadDirectoryEntries } from "./foldReloadDirectoryEntries";
@@ -6752,11 +6753,7 @@ function resolveWatchTopology(
   const pinned = new Set(reloadFiles.keys());
   for (const file of options.files)
     pinned.add(WatchPaths.pathKey(path.resolve(options.cwd, file), identities));
-  const spellings = new Set(listed.values());
-  const aliased =
-    spellings.size !== listed.size ||
-    // A pinned file listed under another spelling shares its key as well.
-    [...listed].some(([location, key]) => files.get(key) !== location);
+  const aliased = hasWatchMemberAliases(listed, files, reloadFiles);
   const members = new Map<string, number>();
   for (const location of listed.keys()) countMember(members, location, 1);
   const holders = aliased
