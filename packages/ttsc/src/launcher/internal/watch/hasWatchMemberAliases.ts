@@ -16,11 +16,15 @@
 export function hasWatchMemberAliases(
   listed: ReadonlyMap<string, string>,
   files: ReadonlyMap<string, string>,
-  _reloadFiles: ReadonlyMap<string, string>,
+  reloadFiles: ReadonlyMap<string, string>,
 ): boolean {
-  const spellings = new Set(listed.values());
-  return (
-    spellings.size !== listed.size ||
-    [...listed].some(([location, key]) => files.get(key) !== location)
-  );
+  // Only one spelling can win a key. Every other listed spelling loses
+  // this comparison, including one displaced by a positional argument.
+  for (const [location, key] of listed) {
+    if (files.get(key) !== location) return true;
+    // A compiler winner may itself have displaced a config or response file.
+    const pinned = reloadFiles.get(key);
+    if (pinned !== undefined && pinned !== location) return true;
+  }
+  return false;
 }
