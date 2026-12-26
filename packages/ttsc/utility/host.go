@@ -573,6 +573,12 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
       if opts.singleThreaded {
         workers = 1
       }
+      if run != nil {
+        run.next.sourceOnly = opts.sourceOnly
+        if !opts.sourceOnly {
+          run.next.preamble = prog.SourcePreamble
+        }
+      }
       for _, output := range run.printSources(sources, workers, func(output *transformOutput) {
         if opts.sourceOnly {
           output.text = output.file.Text()

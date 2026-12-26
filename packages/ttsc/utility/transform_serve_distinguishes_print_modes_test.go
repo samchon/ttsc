@@ -23,14 +23,14 @@ func (p *printModeCheck) SourcePreamble(driver.PluginContext) (string, error) {
 // TestTransformServeDistinguishesPrintModes verifies that a difference
 // replaces output when the same tree needs another rendering (#3243).
 //
-//  1. Print a formatted file and fail delivery of its exact text.
+//  1. Print a formatted file, check full reuse and fail delivery of its exact text.
 //  2. Retry the change, repeat it and return to formatted output.
 //  3. Move an authored line into the generated preamble without changing
 //     the parsed text. Only the map needs to change.
 //
 // @evidence contracts/testing.md#behavioral-verification The resident handler loads a check adapter and delivers actual envelopes. A failed writer leaves the client with its last successful generation.
 // @evidence contracts/testing.md#independent-expectations Source-only mode returns the authored spaces and no map. Formatted mode removes excess spaces. An injected line is absent from the authored map content.
-// @evidence contracts/testing.md#distinguishing-cases Both mode transitions require replacements. A repeat prints nothing. Changing just the source of the banner distinguishes tree identity from map identity.
+// @evidence contracts/testing.md#distinguishing-cases Both mode transitions require replacements. A repeat prints nothing and needs no separate pending slice. Changing just the source of the banner distinguishes tree identity from map identity.
 // @evidence contracts/testing.md#execution-ownership The in-package handler uses a temporary project, an in-memory adapter and private streams. No command runs.
 func TestTransformServeDistinguishesPrintModes(t *testing.T) {
   t.Setenv("TTSC_COMPILATION_SNAPSHOT", "")
@@ -72,6 +72,11 @@ func TestTransformServeDistinguishesPrintModes(t *testing.T) {
   const key = "main.ts"
   if first.TypeScript[key] == "" || first.TypeScript[key] == banner+body || len(first.SourceMaps[key]) == 0 {
     t.Fatalf("expected formatted output with a map: %+v", first)
+  }
+  sources := []transformOutput{{key: key, file: state.committed[""].SourceFiles()[0]}}
+  repeat := &transformRun{base: &state.sessions[""].answer, next: transformAnswer{prints: map[string]printedSource{}}}
+  if got := repeat.printSources(sources, 1, func(*transformOutput) {}); len(got) != 0 || repeat.telemetry.Prints != 0 || cap(got) != 0 && &got[:1][0] != &sources[0] {
+    t.Error("a full hit repeated a print or allocated a second pending slice")
   }
   failed := transformServeRequest{Args: exact, Generation: generation, Complete: true}
   if status, id, _ := state.transform(failed, refusingWriter{io.ErrClosedPipe}, io.Discard); status != 3 || id != "" {

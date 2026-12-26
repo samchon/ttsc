@@ -199,6 +199,26 @@ func (s *compilationSnapshotFS) advance(document string, paths []shimtspath.Root
   return texts, true
 }
 
+// shareText reuses the parsed storage of an equal advance (#3249). A
+// reconstruction can restore invocation answers over the current reads, so
+// both views must release the copy. Preserve any other spelling's own answer.
+func (s *compilationSnapshotFS) shareText(key, observed, parsed string) {
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  share := func(name string) {
+    for _, reads := range []map[string]compilationSnapshotRead{s.data.Reads, s.invocation.Reads} {
+      if value := reads[name]; value.OK && value.Text == observed {
+        value.Text = parsed
+        reads[name] = value
+      }
+    }
+  }
+  share(key)
+  if target := s.physicalKey(key); target != key {
+    share(target)
+  }
+}
+
 // forgetMoved retires old text and metadata together. A spelling may have
 // answered Stat without a ReadFile. Repeated saves under the same identities
 // visit only the targets and their aliases (samchon/ttsc#3151).

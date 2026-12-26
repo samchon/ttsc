@@ -227,7 +227,7 @@ const MaxBatchReplacements = 64
 // @evidence contracts/portability.md#os-neutral-implementation Resident member spelling, the Program's base directory and its case policy produce the native path key; these are lexical compiler keys, not independent physical-alias or directory capability proofs.
 // @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, indexed membership checks and a text comparison. A batch copies the file list and path index at most MaxBatchReplacements times. A reconstruction resolves imports again and borrows unchanged trees when the Program can lend them. Only the final generation acquires a checker.
 // @evidence contracts/performance.md#reuse-equivalent-work Native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse; a member a reconstruction already read at its new text is not updated again.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. The overlay holds one text per edited member, and generations a later edit of the batch replaces become collectable at once.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. The overlay holds one text per edited member. An exact match found during comparison reuses parsed storage.
 func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
   members := make([]*ast.SourceFile, len(edits))
   for index, edit := range edits {
@@ -343,11 +343,35 @@ func (s *Session) parsedCurrentText(file *ast.SourceFile, edit SessionEdit) bool
   // AdvanceContent supplies one unmapped text per admitted member. Its
   // observers already refreshed their proofs from that text (#3155).
   // ApplyAll can overwrite an earlier edit, so it needs the final view.
+  text := edit.Content
   if s.advancing {
-    return s.matchesContent(file, edit.Content)
+    if s.prog.SourcePreamble != "" {
+      return s.matchesContent(file, text)
+    }
+  } else {
+    var ok bool
+    if text, ok = s.prog.compilerFS().ReadFile(file.FileName()); !ok {
+      return false
+    }
   }
-  text, ok := s.prog.compilerFS().ReadFile(file.FileName())
-  return ok && parsedFrom(file, text)
+  parsed := ast.SourceFileInputText(file)
+  if len(parsed) != len(text) {
+    // A BOM can make equal compiler inputs distinct override bytes.
+    return parsedFrom(file, text)
+  }
+  if parsed != text {
+    return false
+  }
+  // Only replace a buffer that supplied these exact bytes. A preamble,
+  // mapping or snapshot can make the compiler see another value (#3249).
+  key := s.overlay.key(string(file.FileName()))
+  if raw, ok := s.overlay.overrides[key]; ok && raw == text {
+    s.overlay.overrides[key] = parsed
+  }
+  if snapshot := s.prog.compilationSnapshot; s.advancing && snapshot != nil {
+    snapshot.shareText(key, text, parsed)
+  }
+  return true
 }
 
 // parsedFrom reports whether file was parsed from text, whose byte order mark

@@ -33,7 +33,7 @@ import (
 // @evidence contracts/portability.md#os-neutral-implementation Only absolute paths are accepted, and each is looked up and re-read under the Program's own file name.
 // @evidence contracts/performance.md#efficient-algorithms Linear in the certified files and the Program's update.
 // @evidence contracts/performance.md#reuse-equivalent-work Input observers and the compiler read the same installed batch. Unchanged files keep their parsed trees, observations and projections.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The overlay replaces the old texts, which are released with the previous update.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The overlay and any snapshot retain the latest text. An exact comparison with an unchanged parsed input lets those views release the redundant copy.
 func (s *Session) AdvanceContent(paths []string, document string) (moved []string, updates, loads, reads int, ok bool) {
   p := s.prog
   if p == nil || p.TSProgram == nil || p.mapped || !p.astsClean() || !p.projectionsCanAdvance() {
