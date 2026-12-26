@@ -702,7 +702,7 @@ export namespace SourcePackageArtifacts {
       }
       if (
         typeof counts.truncated !== "boolean" ||
-        counts.truncated !== (operations > limit) ||
+        counts.truncated !== operations > limit ||
         recorded !== Math.min(operations, limit) ||
         (counts.putBytes as number) > (counts.puts as number) * (512 << 20)
       )
@@ -751,7 +751,9 @@ export namespace SourcePackageArtifacts {
 // only a serving process opens them (#3250).
 function validStorage(
   value: unknown,
-): value is NonNullable<SourcePackageArtifacts.Selection["receipt"]>["storage"] {
+): value is NonNullable<
+  SourcePackageArtifacts.Selection["receipt"]
+>["storage"] {
   if (value === null || typeof value !== "object") return false;
   const storage = value as NonNullable<
     SourcePackageArtifacts.Selection["receipt"]

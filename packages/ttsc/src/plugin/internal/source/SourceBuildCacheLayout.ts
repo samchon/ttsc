@@ -407,8 +407,8 @@ export namespace SourceBuildCacheLayout {
   }
 
   /**
-   * Require an ordinary metadata folder below the selected cache root.
-   * The folder itself can redirect writes into a plugin source (#3195).
+   * Require an ordinary metadata folder below the selected cache root. The
+   * folder itself can redirect writes into a plugin source (#3195).
    *
    * @evidence contracts/common.md#principled-implementation Create missing directories and reject a redirected last component before staging a record.
    * @evidence contracts/common.md#clear-and-simple-design Each single-file plugin store checks its own folder through this operation.

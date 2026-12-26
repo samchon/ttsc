@@ -22,8 +22,8 @@ import { visitWatchGroup } from "./visitWatchGroup";
  *
  * The thread starts with the first topology and ends with the last one, whose
  * close joins it. A thread that dies reaches every topology on it before any
- * errors from their failure callbacks are rethrown (#3220). The thread uses
- * the launcher's environment plus each topology's own `env` option.
+ * errors from their failure callbacks are rethrown (#3220). The thread uses the
+ * launcher's environment plus each topology's own `env` option.
  *
  * @evidence contracts/common.md#principled-implementation One transferred channel per topology keeps the protocol's ordering and correlation, and thread failure or exit is passed to each connection still open.
  * @evidence contracts/common.md#clear-and-simple-design A connection looks like a worker of its own to AsyncWatchTopology, so neither the facade nor the dispatcher knows of sharing.

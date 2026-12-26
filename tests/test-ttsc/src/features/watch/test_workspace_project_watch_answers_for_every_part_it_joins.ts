@@ -30,8 +30,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    questions for a resident session and a terminal failure reach the part or
  *    the owner they are for. A session is asked nothing after a check that ran
  *    once in its place. A lost plugin watch requires a fresh execution. A
- *    retired registration cannot fail its replacement or use its session,
- *    even while another departing project is still closing.
+ *    retired registration cannot fail its replacement or use its session, even
+ *    while another departing project is still closing.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.

@@ -772,7 +772,10 @@ async function manifestKeys(
  * Content keys, or undefined for a bad manifest. Only pruning needs distinct
  * keys. Adoption checks membership against the store's own set.
  */
-function payloadKeys(manifest: unknown, distinct = false): string[] | undefined {
+function payloadKeys(
+  manifest: unknown,
+  distinct = false,
+): string[] | undefined {
   if (
     !isPublicationRecord(manifest) ||
     manifest.format !== FORMAT ||

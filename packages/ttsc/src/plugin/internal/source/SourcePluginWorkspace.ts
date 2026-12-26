@@ -73,9 +73,9 @@ export namespace SourcePluginWorkspace {
    * their way into the copy. Do not digest the copy afterwards; every build
    * read about 400 files a second time to do so.
    *
-   * @param nested External source destinations and the digests of nested
-   *   roots this traversal actually reached. A filtered ttsc module always
-   *   needs its own traversal (#3252).
+   * @param nested External source destinations and the digests of nested roots
+   *   this traversal actually reached. A filtered ttsc module always needs its
+   *   own traversal (#3252).
    * @returns The digest of the copied files, by the rule of
    *   `pluginSourceDigest`.
    * @evidence contracts/common.md#principled-implementation The kind and name rules of the key's own walk select the copy, and one read of each file supplies both the written bytes and the digest that proves them; callers own root admission and compare the digest with their key.

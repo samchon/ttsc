@@ -218,8 +218,8 @@ export namespace CompilerTrackedFilesIndex {
   }
 
   /**
-   * The sole spelling at a folded ASCII key if no member lies below it.
-   * A file and a directory can share that key (#3116, #3217).
+   * The sole spelling at a folded ASCII key if no member lies below it. A file
+   * and a directory can share that key (#3116, #3217).
    *
    * @evidence contracts/common.md#principled-implementation A single ASCII spelling suffices only when the index rules out both children and non-ASCII aliases.
    * @evidence contracts/common.md#clear-and-simple-design Containment and case invalidation share the same proof that a key names only a file.

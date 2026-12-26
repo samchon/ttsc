@@ -10,8 +10,8 @@ import type { ResidentTransformDelta } from "./ResidentTransformDelta";
  * answers with the {@link ResidentTransformDelta} from it. This keeps the
  * sections the difference is taken over, so the next difference joins to
  * exactly what the host holds. A filtered dependency report withdraws
- * completeness until a new whole answer arrives. The held records belong to
- * the result, so moving large texts out of memory keeps them out.
+ * completeness until a new whole answer arrives. The held records belong to the
+ * result, so moving large texts out of memory keeps them out.
  *
  * @evidence contracts/common.md#principled-implementation Every section is joined by the rule the host follows when it takes the difference.
  * @evidence contracts/common.md#clear-and-simple-design Two functions hold and join; one helper copies a section.

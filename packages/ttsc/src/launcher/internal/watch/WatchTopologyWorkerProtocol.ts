@@ -132,8 +132,8 @@ export namespace WatchTopologyWorkerProtocol {
 
   /**
    * Callbacks and answers use one FIFO port, preserving their causal order.
-   * Change callbacks carry the worker's revision after the notification.
-   * A recoverable error carries `reload` when plugin coverage was lost (#3218).
+   * Change callbacks carry the worker's revision after the notification. A
+   * recoverable error carries `reload` when plugin coverage was lost (#3218).
    *
    * @evidence contracts/common.md#principled-implementation Event tags distinguish callbacks from correlated success or failure, and one MessagePort orders callback transmission before operation completion.
    * @evidence contracts/common.md#clear-and-simple-design One union carries observed changes, coverage reports, recoverable errors and request outcomes.

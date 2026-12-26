@@ -243,8 +243,8 @@ export class TtscBenchmarkPerformanceReleaseWatch {
 
   /**
    * Stop the watch and restore its sources. An earlier exit invalidates a
-   * completed turn, even after its last receipt (#3257). During cleanup of
-   * a failed turn, keep the original failure.
+   * completed turn, even after its last receipt (#3257). During cleanup of a
+   * failed turn, keep the original failure.
    */
   public async close(completed = true): Promise<void> {
     const running =

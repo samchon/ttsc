@@ -109,7 +109,10 @@ export async function test_input_observer_reanchors(): Promise<void> {
     assert.deepEqual(reports.splice(0), [[last]]);
 
     observer.forget(plugin);
-    observer.replace(live, files.map((file) => ({ file })));
+    observer.replace(
+      live,
+      files.map((file) => ({ file })),
+    );
     observer.replace(replaced, [{ file: first }]);
     fs.writeFileSync(first, "consumed");
     fs.writeFileSync(last, "outstanding");

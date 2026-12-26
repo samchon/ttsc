@@ -114,8 +114,8 @@ export class WatchLinkIndex {
   }
 
   /**
-   * Only a direct question about an unusual name needs an explicit negative.
-   * A settled event must leave no history of ordinary or vanished files.
+   * Only a direct question about an unusual name needs an explicit negative. A
+   * settled event must leave no history of ordinary or vanished files.
    */
   private confirm(
     entries: Map<string, boolean | undefined>,
@@ -134,8 +134,8 @@ export class WatchLinkIndex {
 
   /**
    * Doubt an entry and discard every listing beneath it. Like the topology's
-   * lost-name scan, keep at most 1,024 names. After that a fresh listing of
-   * the affected parent replaces individual confirmations (#3221).
+   * lost-name scan, keep at most 1,024 names. After that a fresh listing of the
+   * affected parent replaces individual confirmations (#3221).
    *
    * @evidence contracts/common.md#principled-implementation An entry becomes or stops being a link only through an event that names it or a directory above it.
    * @evidence contracts/common.md#clear-and-simple-design The entry is marked, so the next question confirms it; the listings below it are dropped, so the next question lists them.

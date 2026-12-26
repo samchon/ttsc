@@ -21,10 +21,10 @@ import { parseEnvironmentInputs } from "./parseEnvironmentInputs";
  * Source-keyed records retain literal keys, including names inherited by
  * ordinary JavaScript objects, as enumerable own data properties.
  *
- * Dropping a malformed `dependenciesComplete` member keeps the compiler's
- * graph bound. Losing a dependency has the opposite effect. Withdraw all
- * completeness claims in that case because two source spellings can name
- * the same file and the decoder has no project identity context (#3237).
+ * Dropping a malformed `dependenciesComplete` member keeps the compiler's graph
+ * bound. Losing a dependency has the opposite effect. Withdraw all completeness
+ * claims in that case because two source spellings can name the same file and
+ * the decoder has no project identity context (#3237).
  *
  * Observation limits have a stricter protocol: completeness is only explicit
  * false, and per-input reasons require absolute native paths and the supported
@@ -317,10 +317,13 @@ function parseHostInputRealpaths(
 }
 
 /**
- * Keep usable dependency names and report any loss to the lineage owner.
- * An explicit empty list replaces a previous list in a difference.
+ * Keep usable dependency names and report any loss to the lineage owner. An
+ * explicit empty list replaces a previous list in a difference.
  */
-function parseDependencyLists(value: unknown, difference: boolean): {
+function parseDependencyLists(
+  value: unknown,
+  difference: boolean,
+): {
   dependencies?: Record<string, string[]>;
   dependenciesIncomplete?: true;
 } {

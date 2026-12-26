@@ -46,9 +46,9 @@ import { runtimeEmitProfile } from "./runtimeEmitProfile";
  * identity. The result transfers the process-owned runtime directory to the
  * caller for execution and cleanup. After context creation returns, preparation
  * failure releases deferred build admissions and attempts directory removal.
- * Native lock or cleanup failure can prevent release. Context construction
- * owns its acquisition failures. Successful execution must release the
- * transferred directory through the runtime directory protocol.
+ * Native lock or cleanup failure can prevent release. Context construction owns
+ * its acquisition failures. Successful execution must release the transferred
+ * directory through the runtime directory protocol.
  *
  * Source ownership comes from the completed compiler's output-to-source record;
  * a producer without that record is unsupported for checked execution. An

@@ -2825,11 +2825,11 @@ function resolvePluginSource(source: string, projectRoot: string): string {
  * watch session observes: the module root of every plugin built as an
  * executable, since the build copies and keys the whole module
  * (`computeCacheKey`), the source of every plugin linked into a host, and every
- * contributor's source, which a host build keys as it is. Every directory
- * is protected before the first build. The caller omits ttsc's own sources
- * from the watch inputs and the `pluginSources` report. An executable
- * plugin's module also names, through its `go.mod`, every directory outside it
- * that it replaces a module with, which the build compiles in place
+ * contributor's source, which a host build keys as it is. Every directory is
+ * protected before the first build. The caller omits ttsc's own sources from
+ * the watch inputs and the `pluginSources` report. An executable plugin's
+ * module also names, through its `go.mod`, every directory outside it that it
+ * replaces a module with, which the build compiles in place
  * (`pluginModuleReplaceDirectories`).
  */
 function pluginBuildDirectories(

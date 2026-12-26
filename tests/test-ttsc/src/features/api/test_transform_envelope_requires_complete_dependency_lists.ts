@@ -4,8 +4,8 @@ import { ResidentTransformLineage } from "../../../../../packages/ttsc/src/compi
 import { parseNativeTransformOutput } from "../../../../../packages/ttsc/src/compiler/internal/parseNativeTransformOutput";
 
 /**
- * Verifies that only intact dependency reports can narrow the graph inputs
- * of a whole transform or a resident difference (#3237).
+ * Verifies that only intact dependency reports can narrow the graph inputs of a
+ * whole transform or a resident difference (#3237).
  *
  * 1. Decode malformed lists alongside a usable dependency and an alias.
  * 2. Join a filtered replacement to a complete base with an inherited claim.

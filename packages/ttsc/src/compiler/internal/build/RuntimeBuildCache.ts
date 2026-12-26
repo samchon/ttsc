@@ -142,7 +142,8 @@ export namespace RuntimeBuildCache {
     /**
      * Take a fresh build's publication instead of running it before return. The
      * caller advances it while the program executes and parks what is left when
-     * the program ends first. A caller unable to launch must abandon the build.
+     * the program ends first. A caller unable to launch must abandon the
+     * build.
      */
     defer?: (publication: Publication) => void;
     /** Owned run directory whose launcher parks this process's builds. */
@@ -181,16 +182,15 @@ export namespace RuntimeBuildCache {
    * store.
    *
    * A miss is produced by one run at a time. The producer holds the request's
-   * admission from the miss until its build is stored, parked or abandoned.
-   * A build refused for its size releases it at once, since it is findable
-   * only once parked at program end.
-   * A run that misses meanwhile waits and looks again, once: when it misses
-   * again, because the build failed or was not stored, it builds at once
-   * without waiting for another producer. A `parkIn` build, whose launcher
-   * parks it only when the program ends, publishes at once when a run is
-   * waiting for it, and is left to the launcher when that refuses it for size
-   * alone. A run that adopts a parked build holds the admission, when free,
-   * until it is stored, parked again or abandoned.
+   * admission from the miss until its build is stored, parked or abandoned. A
+   * build refused for its size releases it at once, since it is findable only
+   * once parked at program end. A run that misses meanwhile waits and looks
+   * again, once: when it misses again, because the build failed or was not
+   * stored, it builds at once without waiting for another producer. A `parkIn`
+   * build, whose launcher parks it only when the program ends, publishes at
+   * once when a run is waiting for it, and is left to the launcher when that
+   * refuses it for size alone. A run that adopts a parked build holds the
+   * admission, when free, until it is stored, parked again or abandoned.
    *
    * @evidence contracts/common.md#principled-implementation Lookup proves the stored result once, by replaying the observations it carries, and publication brackets its build with a second proof, preserving the actual producer result and require explicit extra-input admission; files or a run-owned checksummed bundle are established before the result is rebased.
    * @evidence contracts/common.md#clear-and-simple-design Identity, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.

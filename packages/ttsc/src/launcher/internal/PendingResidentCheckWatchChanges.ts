@@ -102,8 +102,8 @@ export class PendingResidentCheckWatchChanges {
    * Record that a watcher failed or a path cannot be watched, so later batches
    * may miss a change. The strongest loss persists for all later batches.
    *
-   * @param reload True when the watcher covered plugin inputs. In that case
-   *   a new Program alone could still run an old plugin.
+   * @param reload True when the watcher covered plugin inputs. In that case a
+   *   new Program alone could still run an old plugin.
    * @evidence contracts/common.md#principled-implementation Nothing proves that coverage returned, so the withdrawal lasts as long as the watch.
    * @evidence contracts/common.md#clear-and-simple-design The loss sets the minimum action after each drain. A plugin loss also escalates any pending batch through push.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No time limit or retry count restores the certification.

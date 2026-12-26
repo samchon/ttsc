@@ -7,7 +7,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { observerWaves } from "../../internal/observerWaves";
 
 /**
- * Verifies a missing input keeps coverage when its directory link moves (#3251).
+ * Verifies a missing input keeps coverage when its directory link moves
+ * (#3251).
  *
  * 1. Register two owners of an absent file under a linked directory.
  * 2. Retarget the link to an empty directory and withdraw one owner.

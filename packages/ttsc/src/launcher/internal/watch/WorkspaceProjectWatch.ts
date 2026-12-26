@@ -25,8 +25,8 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * A cycle's hook checks each reached config with the same options a one-shot
  * check uses. A project keeps its last result until its own watch topology
  * reports a change, and the result replays the configs it delegated so the
- * cycle reaches the same projects. A project dropped by a completed cycle
- * stops delivering callbacks before any departing topology closes (#3222).
+ * cycle reaches the same projects. A project dropped by a completed cycle stops
+ * delivering callbacks before any departing topology closes (#3222).
  *
  * After an error of its watch, an edit of the project may go unreported. Every
  * later cycle therefore checks that project again and loads its Program anew.

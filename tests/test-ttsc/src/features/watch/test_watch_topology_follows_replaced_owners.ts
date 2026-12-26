@@ -11,12 +11,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies that the name of a watched directory can report its loss (#3226).
  *
- * 1. Watch a member outside the project. Remove a child with its parent's
- *    name and keep the parent's watch.
- * 2. Replace the parent with a directory containing another such child.
- *    Its new member must be checked and watched.
- * 3. Remove the replacement. Tell only its watcher and require invalidation
- *    of the lost member.
+ * 1. Watch a member outside the project. Remove a child with its parent's name and
+ *    keep the parent's watch.
+ * 2. Replace the parent with a directory containing another such child. Its new
+ *    member must be checked and watched.
+ * 3. Remove the replacement. Tell only its watcher and require invalidation of the
+ *    lost member.
  *
  * @evidence contracts/testing.md#behavioral-verification Recorded directory callbacks and a resident membership answer drive the production topology over real moves.
  * @evidence contracts/testing.md#independent-expectations Moving only the child leaves the member unchanged. Moving the parent changes the member's bytes, then removes it.

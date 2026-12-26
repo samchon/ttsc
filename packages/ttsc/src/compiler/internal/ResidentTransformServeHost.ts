@@ -18,8 +18,8 @@ import { ensureExecutable } from "./ensureExecutable";
  * time; {@link busy} tells a caller to answer another one elsewhere.
  *
  * A stream that ends without its frame makes an answer impossible. After a
- * framed end or process exit the other bytes may still be in transit. Allow
- * one second for them to drain. An incomplete answer yields to the one-shot
+ * framed end or process exit the other bytes may still be in transit. Allow one
+ * second for them to drain. An incomplete answer yields to the one-shot
  * command. A retired host never serves another request.
  *
  * @evidence contracts/common.md#principled-implementation Answers are matched by a per-generation nonce on both streams, so the reconstructed status, standard output and standard error are the bytes a one-shot run writes; any failure resolves undefined rather than a guessed answer.

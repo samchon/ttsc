@@ -12,9 +12,8 @@ import { CachePrunePolicy } from "./CachePrunePolicy";
  * repeated within minutes writes nothing (samchon/ttsc#2787).
  *
  * Pre-existing symbolic or multiply linked entries and redirected record
- * directories are left untouched (#3195). The later path-based utimes
- * is a separate operation, not an atomic inode-identity check against
- * replacement.
+ * directories are left untouched (#3195). The later path-based utimes is a
+ * separate operation, not an atomic inode-identity check against replacement.
  *
  * @evidence contracts/common.md#principled-implementation A successful cache hit advances the file's mtime used by age/LRU pruning; a failed refresh cannot invalidate an already obtained answer.
  * @evidence contracts/common.md#clear-and-simple-design This helper changes only usage metadata and leaves answer validation to the reader and eviction to the collector.

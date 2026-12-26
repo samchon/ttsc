@@ -4464,9 +4464,9 @@ export class WatchTopology {
    * Narrow a plan's changes to tracked files whose bytes actually moved.
    *
    * The event named each candidate, so its bytes are read even when its time
-   * and size stayed still. A rename can leave a watch on the old file.
-   * On macOS a change can do the same. An early hint may have consumed
-   * the new owner before the stream named a new link (#3226).
+   * and size stayed still. A rename can leave a watch on the old file. On macOS
+   * a change can do the same. An early hint may have consumed the new owner
+   * before the stream named a new link (#3226).
    */
   private compilerChangesToReport(
     changes: readonly string[],

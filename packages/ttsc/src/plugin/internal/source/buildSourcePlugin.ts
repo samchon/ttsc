@@ -92,8 +92,8 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * hashing can delay observation; these checkpoints do not impose a hard
  * execution deadline. A watch owner can receive external observations on final
  * failure. These observations support recovery and do not enter the successful
- * digest maps. Builds retain only the requested readings, staging writes
- * until the successful epoch (#3248).
+ * digest maps. Builds retain only the requested readings, staging writes until
+ * the successful epoch (#3248).
  *
  * @evidence contracts/common.md#principled-implementation Each of at most three toolchain epochs compares materialized source digests and checks its own pre-read witness before Go reads replacement metadata, before build or publication, and before cache adoption. A changed epoch publishes nothing and starts again only after its scratch and key lease finish; first source readings and request variables remain fixed. Caller digest maps receive only successful authority. Opted-in cancellation guards stage, copy-entry, native-command, reader and publication admission, while cleanup still finishes. Metadata observations are not an atomic snapshot, and existing executable bytes remain trusted cache-producer output.
  * @evidence contracts/common.md#clear-and-simple-design One owner sequences target resolution, key creation, cache selection and fenced build coordination; private helpers own scratch materialization, Go workspace semantics and publication cleanup.
@@ -1423,8 +1423,8 @@ const EXTERNAL_SOURCES_DIRECTORY = path.join(".ttsc", "external");
  * omitting unrelated absolute ancestry that can exceed a native cwd limit.
  * Uniform translation preserves relative paths between two of them, such as a
  * driver's `replace` of the shims beside it, still names the copy of what it
- * named. Visit parents first and verify each nested root against the bytes
- * its parent copied. Pruned or linked roots still need their own walk (#3252).
+ * named. Visit parents first and verify each nested root against the bytes its
+ * parent copied. Pruned or linked roots still need their own walk (#3252).
  */
 function snapshotExternalSources(
   scratchDir: string,

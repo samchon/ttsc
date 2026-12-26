@@ -7,12 +7,12 @@ import { readDependencyHints } from "../../../../../packages/ttsc/src/launcher/i
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that only complete project lists replace a run's prebuild hints
- * and that each native path occupies exactly one frame (#3245).
+ * Verifies that only complete project lists replace a run's prebuild hints and
+ * that each native path occupies exactly one frame (#3245).
  *
  * 1. Record two dependencies, interrupt a run after one and then complete it.
- * 2. Record an embedded line break in both hint files. Split a live request
- *    inside a character. Deliver repeated events and malformed input.
+ * 2. Record an embedded line break in both hint files. Split a live request inside
+ *    a character. Deliver repeated events and malformed input.
  * 3. Block the destination rename and check that no staging file survives.
  *
  * @evidence contracts/testing.md#behavioral-verification The real note, request and remember operations write to isolated native directories. A cursor consumes the resulting requests using the launcher's reader.

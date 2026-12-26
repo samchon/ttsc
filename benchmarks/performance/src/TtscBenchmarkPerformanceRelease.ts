@@ -603,8 +603,8 @@ export class TtscBenchmarkPerformanceRelease {
 export namespace TtscBenchmarkPerformanceRelease {
   /**
    * Takes one sample. It ignores a unit that the present turn does not measure,
-   * and a value that could not be read counts as no sample. Marker offsets
-   * in ms and process splits in MiB go to the turn log only.
+   * and a value that could not be read counts as no sample. Marker offsets in
+   * ms and process splits in MiB go to the turn log only.
    */
   export type Recorder = (
     name: string,

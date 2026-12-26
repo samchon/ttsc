@@ -10,12 +10,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies that a folded file key cannot hide a replaced directory (#3217).
  *
- * 1. Warm the parent policy of a file. Name an unrelated path, then a
- *    differently spelled parent of that file.
- * 2. Add a child under a directory that shares the file's folded name.
- *    Name the directory and ask for its child's key again.
- * 3. Withdraw the file, repeat the directory check, then restore the file
- *    alone. Its rename must leave an unrelated policy alone.
+ * 1. Warm the parent policy of a file. Name an unrelated path, then a differently
+ *    spelled parent of that file.
+ * 2. Add a child under a directory that shares the file's folded name. Name the
+ *    directory and ask for its child's key again.
+ * 3. Withdraw the file, repeat the directory check, then restore the file alone.
+ *    Its rename must leave an unrelated policy alone.
  *
  * @evidence contracts/testing.md#behavioral-verification Real membership reports and recorded notifications drive the topology. The supplied case observer records which policies it requests.
  * @evidence contracts/testing.md#independent-expectations A directory can acquire another policy on replacement. A leaf can change only its own parent's policy.

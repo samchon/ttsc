@@ -34,8 +34,8 @@ interface Edges {
  *    Ask for another request's build, for a build whose input moved, without a
  *    name and without a store: each builds, and only the moved one is
  *    replaced.
- * 2. Refuse a fresh or adopted publication, rewrite outputs between deferred
- *    reads or fail a read. Each failure frees the request.
+ * 2. Refuse a fresh or adopted publication, rewrite outputs between deferred reads
+ *    or fail a read. Each failure frees the request.
  * 3. Follow the order in which moved inputs are asked first.
  * 4. Restore and adopt a build, compare each path with the new folder, and rewrite
  *    the restored output: the store keeps its own. Park a build whose outputs

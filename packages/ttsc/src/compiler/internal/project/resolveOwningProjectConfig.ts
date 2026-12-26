@@ -40,9 +40,9 @@ import { selectReferencedProject } from "./selectReferencedProject";
  *
  * Graph observations are shared only within this lookup, unless the caller
  * hands in `expansions`. Only complete lists answer another lookup. A failed
- * refresh supersedes the old list and the next lookup asks again. A held
- * list and declaration can answer together only under the same config
- * signature (samchon/ttsc#3224).
+ * refresh supersedes the old list and the next lookup asks again. A held list
+ * and declaration can answer together only under the same config signature
+ * (samchon/ttsc#3224).
  *
  * A config path cannot prove that inherited options, directory membership or
  * compiler inputs still match. A new file can trigger a fresh expansion. With
@@ -271,9 +271,9 @@ function configFileOf(target: string): string | undefined {
 }
 
 /**
- * Reuse a declaration under matching metadata. Check again after parsing so
- * an edit during the read prevents caching. An unreadable config declares
- * nothing and is not kept.
+ * Reuse a declaration under matching metadata. Check again after parsing so an
+ * edit during the read prevents caching. An unreadable config declares nothing
+ * and is not kept.
  *
  * Only string paths in a references array count. They are anchored at this
  * config's directory and never inherited through extends.
