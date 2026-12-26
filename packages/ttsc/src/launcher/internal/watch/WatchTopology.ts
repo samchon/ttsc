@@ -498,15 +498,15 @@ export class WatchTopology {
   private reloadFiles = new Map<string, string>();
 
   /**
-   * The file each named selection reload was reported for, by path key: its
-   * physical owner and bytes, or absence. A reload naming a directory records
-   * nothing, since it stands for its entries. A config that is also a project
-   * input is watched by both lanes, and one write reaches each; macOS delivers
-   * the recursive project-input notification later than the file's own, often
-   * after the reload it announced has started. A lane reporting the file the
-   * last reload already named adds nothing that reload does not read.
+   * One delivery awaiting the other watch lane per compiler reload file.
+   * On macOS the recursive project notification can arrive after the reload
+   * started by the file watcher. Project-only inputs have no such counterpart
+   * and their paths can turn over without bound.
    */
-  private announcedConfigStates = new Map<string, string>();
+  private readonly announcedConfigStates = new Map<
+    string,
+    { lane: "compiler" | "project"; state: string }
+  >();
 
   /** The places where the last build's unresolved imports would appear. */
   private readonly unresolvedImports: UnresolvedImportWatch;
@@ -1644,6 +1644,9 @@ export class WatchTopology {
     this.fixedOutputFiles = next.fixedOutputFiles;
     this.outputFiles = next.products.files;
     this.outputs = next.outputs;
+    if (this.reloadFiles !== next.reloadFiles)
+      for (const key of this.announcedConfigStates.keys())
+        if (!next.reloadFiles.has(key)) this.announcedConfigStates.delete(key);
     this.reloadFiles = next.reloadFiles;
     const projectInputProgramReload =
       projectInputProgramOverlap.length === 0
@@ -1994,7 +1997,7 @@ export class WatchTopology {
       this.projectInputReadAt.set(key, Date.now());
       this.projectInputFileSnapshots.set(key, stamp);
       if (reload) {
-        this.reportConfigChange(file);
+        this.reportConfigChange(file, "project");
         return;
       }
     }
@@ -2062,6 +2065,7 @@ export class WatchTopology {
     this.projectInputGlobKeys = globKeys;
     this.adoptProjectInputFingerprints(fingerprints, readAt);
     this.projectInputFileSnapshots = snapshots;
+    this.reconcileConfigAnnouncements();
     return reload;
   }
 
@@ -2217,7 +2221,7 @@ export class WatchTopology {
    * @evidence contracts/portability.md#os-neutral-implementation Transaction-owned native case observations and physical identities distinguish resolved aliases; unknown case routes both glob interpretations without merging keys, while canonical registration and separate link-entry observation preserve retargets.
    * @evidence contracts/performance.md#efficient-algorithms Publication normalizes native identities and sorts distinct path lists, then compares snapshots and reconciles alias/watch roots. Changed publications enumerate deduplicated physical glob roots, test applicable patterns with pattern/path/native identity costs and fingerprint selected file bytes or sorted immediate directory entries. Parent/case probes, repeated declaration/root admission and backend work add costs beyond file-pattern visits; payloads and traversal depth are uncapped.
    * @evidence contracts/performance.md#reuse-equivalent-work The watch merges declaration spellings once per kind and indexes their components on the first named event, which then matches only the declarations it can have moved (#2148). Ambiguous spellings, links and glob candidates match the whole population again. Publication discards the index when it replaces declarations. Equal normalized publications reuse content baselines but still reconcile lexical aliases; registration microtasks coalesce equivalent handoff work, and transaction indexes reuse identity and output-overlap decisions within one scan.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The index stores one reference per exact declaration component until the next publication. Publication prunes retired declaration-owner choices and replaces uncapped match/fingerprint populations. Watcher retirement invokes close without awaiting backend completion, and supplied errors can interrupt cleanup. Weak output-overlap keys do not retain old identity transactions; the current declaration snapshot can borrow caller arrays until replaced or the facade is released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The index stores one reference per exact declaration component until the next publication. Publication prunes retired declaration-owner choices and replaces uncapped match/fingerprint populations. A new baseline retires compiler announcements in one pass over pending deliveries, bounded by current compiler reload files. Watcher retirement invokes close without awaiting backend completion, and supplied errors can interrupt cleanup. Weak output-overlap keys do not retain old identity transactions; the current declaration snapshot can borrow caller arrays until replaced or the facade is released.
    */
   public setProjectInputs(inputs: ITtscProjectInputSnapshot): void {
     this.beginLexicalTransaction();
@@ -2270,6 +2274,7 @@ export class WatchTopology {
     );
     this.adoptProjectInputFingerprints(baseline.fingerprints, Date.now());
     this.projectInputFileSnapshots = baseline.snapshots;
+    this.reconcileConfigAnnouncements();
     this.syncProjectInputWatchers();
     // An observed directory can be one of them now.
     this.syncDirectoryWatchers();
@@ -2295,6 +2300,7 @@ export class WatchTopology {
   public close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.announcedConfigStates.clear();
     this.idle.close();
     const cancel = this.cancelWorkspacePoll;
     this.cancelWorkspacePoll = undefined;
@@ -4543,13 +4549,35 @@ export class WatchTopology {
       }
     }
     const kind = this.classifyCompilerInput(location);
-    if (kind === "config") this.reportConfigChange(location);
+    if (kind === "config") this.reportConfigChange(location, "compiler");
     else this.callbacks.onInputChange({ kind, path: location });
   }
 
   /**
-   * Report a selection reload named by `location` unless the last one reported
-   * for it named the same file (`announcedConfigStates`).
+   * A new project baseline already covers earlier compiler deliveries. The
+   * compiler watcher can still owe a delivery for a project announcement,
+   * even after the project withdrew that file. A new baseline observing
+   * different bytes or a different owner supersedes that announcement too.
+   */
+  private reconcileConfigAnnouncements(): void {
+    for (const [key, pending] of this.announcedConfigStates) {
+      if (pending.lane === "project") {
+        const location = this.reloadFiles.get(key)!;
+        const stamp = this.projectInputFileSnapshots.get(
+          this.projectInputIdentities().resolve(location).key,
+        );
+        if (
+          stamp === undefined ||
+          configAnnouncementState(location, stamp) === pending.state
+        )
+          continue;
+      }
+      this.announcedConfigStates.delete(key);
+    }
+  }
+
+  /**
+   * Suppress only the other lane's delivery of the same config write.
    *
    * The file is compared by physical owner and bytes, never by metadata alone:
    * a replacement with the same bytes is a new owner that can move resolution,
@@ -4557,12 +4585,32 @@ export class WatchTopology {
    * the project-input population is reported regardless, and still records the
    * file it named.
    */
-  private reportConfigChange(location: string, always = false): void {
+  private reportConfigChange(
+    location: string,
+    lane: "compiler" | "project",
+    always = false,
+  ): void {
     const key = this.pathKey(location);
-    const state = configAnnouncementState(location);
-    if (state === undefined) this.announcedConfigStates.delete(key);
-    else if (!always && this.announcedConfigStates.get(key) === state) return;
-    else this.announcedConfigStates.set(key, state);
+    if (this.reloadFiles.has(key)) {
+      const stamp =
+        lane === "compiler"
+          ? this.compilerFileSnapshots.get(key)
+          : this.projectInputFileSnapshots.get(
+              this.projectInputIdentities().resolve(location).key,
+            );
+      const state = configAnnouncementState(location, stamp);
+      const pending = this.announcedConfigStates.get(key);
+      if (state === undefined) this.announcedConfigStates.delete(key);
+      else if (
+        !always &&
+        pending !== undefined &&
+        pending.lane !== lane &&
+        pending.state === state
+      ) {
+        this.announcedConfigStates.delete(key);
+        return;
+      } else this.announcedConfigStates.set(key, { lane, state });
+    }
     this.callbacks.onInputChange({ kind: "config", path: location });
   }
 
@@ -5924,7 +5972,11 @@ export class WatchTopology {
       });
       if (notify) {
         if (reload && reconciledChange !== undefined)
-          this.reportConfigChange(reconciledChange, membershipChanged);
+          this.reportConfigChange(
+            reconciledChange,
+            "project",
+            membershipChanged,
+          );
         else
           this.callbacks.onInputChange(
             reload
@@ -7924,7 +7976,17 @@ function fingerprintProjectInputMatches(
  * A reload file's physical owner and bytes, or its absence. A directory has no
  * comparable state: a reload naming one stands for any change of its entries.
  */
-function configAnnouncementState(location: string): string | undefined {
+function configAnnouncementState(
+  location: string,
+  stamp: WatchFileSnapshot.Stamp | undefined,
+): string | undefined {
+  // Use the observation that triggered the reload. Only a named entry of a
+  // reload directory can lack its own project file snapshot.
+  if (stamp !== undefined) {
+    if (stamp.owner === "") return "";
+    if (stamp.fingerprint === "") return undefined;
+    return `${stamp.owner}:${stamp.fingerprint}`;
+  }
   const { stats, fingerprint } = WatchFileSnapshot.read(location);
   if (stats === undefined) return "";
   if (!stats.isFile()) return undefined;
