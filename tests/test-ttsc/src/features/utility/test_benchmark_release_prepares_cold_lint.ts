@@ -11,19 +11,29 @@ import { loadBenchmarkInstallation } from "../../internal/loadBenchmarkInstallat
  *
  * 1. Seed the two installations with Go objects and plugin binaries.
  * 2. Supply a launcher with a metadata call and two timed build calls.
- * 3. Check isolation and reject a missing plugin or incomplete trace.
+ * 3. Check isolation and reject absent plugins and invalid build records.
  * 4. Prepare both versions together and check that neither requests a trace.
  *
  * @evidence contracts/testing.md#behavioral-verification The installation prepares lint with a supplied launcher that sees the selected command and cache state at launch.
  * @evidence contracts/testing.md#independent-expectations The fixture spans 40 and 78 ms across two builds. A preceding metadata call must contribute neither duration. Only the selected installation starts cold.
- * @evidence contracts/testing.md#distinguishing-cases A zero exit without a plugin, a missing build and an unmatched attempt cannot certify a cold sample. Paired runs keep their original setup.
+ * @evidence contracts/testing.md#distinguishing-cases A missing plugin or build, unfinished attempt, failed start, nonzero exit, reversed clock or trace failure invalidates the entire sample. Paired runs keep their original setup.
  * @evidence contracts/testing.md#execution-ownership The unit supplies local streams and trace records in the worker's temporary folder. It starts no process and measures no real build.
  */
 export async function test_benchmark_release_prepares_cold_lint(): Promise<void> {
   const load = loadBenchmarkInstallation();
   for (const variant of ["release", "candidate"] as const) {
     const other = variant === "release" ? "candidate" : "release";
-    for (const mode of ["valid", "missing", "empty", "partial"] as const) {
+    for (const mode of [
+      "valid",
+      "missing",
+      "empty",
+      "partial",
+      "unstarted",
+      "failed",
+      "reversed",
+      "integrity",
+      "separated",
+    ] as const) {
       const logs: string[] = [];
       let calls = 0;
       const installation = load({
@@ -66,12 +76,28 @@ export async function test_benchmark_release_prepares_cold_lint(): Promise<void>
               JSON.stringify({ ...common, event: "process-attempt" }),
             );
             if (mode === "partial" && id === "3") continue;
+            const last = id === "3";
+            const elapsed = last && mode === "reversed" ? -1 : ms;
             events.push(
               JSON.stringify({
                 ...common,
                 event: "process-result",
-                startUpperBound: new Date(1_000 + ms).toISOString(),
-                data: { started: true, status: 0 },
+                startUpperBound: new Date(1_000 + elapsed).toISOString(),
+                data: {
+                  started: !(last && mode === "unstarted"),
+                  status: last && mode === "failed" ? 1 : 0,
+                },
+              }),
+            );
+          }
+          if (mode === "integrity" || mode === "separated") {
+            if (mode === "separated") events.push("");
+            events.push(
+              JSON.stringify({
+                schema: 1,
+                event: "integrity-failure",
+                argv: [],
+                data: { outcome: "payload-io-failed" },
               }),
             );
           }
@@ -110,6 +136,11 @@ export async function test_benchmark_release_prepares_cold_lint(): Promise<void>
             missing: `${variant} prepared no lint plugin`,
             empty: "No cold lint build observed",
             partial: "Incomplete lint preparation trace",
+            unstarted: "Invalid lint preparation build result",
+            failed: "Invalid lint preparation build result",
+            reversed: "Invalid lint preparation build result",
+            integrity: "Invalid lint preparation trace",
+            separated: "Invalid lint preparation trace",
           }[mode],
         });
         assert.deepEqual(logs, []);
@@ -133,4 +164,5 @@ export async function test_benchmark_release_prepares_cold_lint(): Promise<void>
   assert.equal(logs.length, 2);
   assert.match(logs[0]!, /^release lint preparation /);
   assert.match(logs[1]!, /^candidate lint preparation /);
+  paired.dispose();
 }

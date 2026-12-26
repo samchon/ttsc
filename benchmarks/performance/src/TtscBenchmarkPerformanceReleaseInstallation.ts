@@ -324,10 +324,12 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       const pending = new Map<string, number>();
       const text = fs.readFileSync(path.join(directory, file), "utf8");
       for (const line of text.trimEnd().split("\n")) {
-        const event = JSON.parse(line);
-        const kind = event.event;
-        if (event.schema !== 1 || kind === "integrity-failure")
+        // The writer starts an integrity failure on a fresh line, even
+        // when the previous record already ended with a newline.
+        const event = line === "" ? null : JSON.parse(line);
+        if (event?.schema !== 1 || event.event === "integrity-failure")
           throw new Error("Invalid lint preparation trace");
+        const kind = event.event;
         if (
           (kind !== "process-attempt" && kind !== "process-result") ||
           event.argv[1] !== "build" ||
