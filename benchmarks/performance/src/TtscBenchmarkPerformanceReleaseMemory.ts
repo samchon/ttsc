@@ -502,20 +502,31 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     const stopped = Promise.withResolvers<void>();
     this.loop = stopped.promise;
     let finished = false;
-    // Wait for exit or a failed termination before the next turn (#3406).
+    let deadline: NodeJS.Timeout | undefined;
+    const finish = () => {
+      finished = true;
+      clearTimeout(deadline);
+      stopped.resolve();
+    };
     const refused = (error: unknown) => {
       if (finished) return;
-      finished = true;
+      finish();
       this.failure ??= error;
-      stopped.resolve();
       child.stdout?.destroy();
       if (child.pid !== undefined) child.unref();
     };
     this.stopCollector = () => {
       if (finished) return;
       try {
+        // Signal delivery can succeed without an exit event (#3406). Use the
+        // watch shutdown budget only while termination remains unconfirmed.
         if (!child.kill("SIGKILL"))
           refused(new Error("Cannot stop memory collector"));
+        else if (!finished)
+          deadline = setTimeout(
+            () => refused(new Error("Memory collector stop timed out")),
+            20_000,
+          ).unref();
       } catch (error) {
         refused(error);
       }
@@ -529,8 +540,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     };
     const exit = () => {
       if (finished) return;
-      finished = true;
-      stopped.resolve();
+      finish();
       if (this.running) fail(new Error("Memory collector exited"));
     };
     child.on("error", (error) => {
