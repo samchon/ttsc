@@ -35,7 +35,7 @@ func (p *Program) resolveImports() {
   options := p.TSProgram.Options()
   elides := !options.NoEmit.IsTrue() && !options.VerbatimModuleSyntax.IsTrue()
   resolver := p.Checker.NewEmitResolver(shimprinter.NewEmitContext())
-  for _, file := range p.sourceFilesRaw() {
+  for file := range p.eachSourceFile {
     if checked && !p.TSProgram.SkipTypeChecking(file, false) {
       continue
     }
