@@ -396,36 +396,62 @@ func missingCompiledContributor(resolver RuleResolver, engine *Engine) bool {
   return false
 }
 
-// recordRuleConfigWorkspaceInputs mirrors the sibling lint config's file and
-// optional-file fingerprints into consultedWorkspaceInputs so watch mode
-// observes every sibling config edit.
+// recordRuleConfigWorkspaceInputs publishes the sibling's watched files.
+// An unavailable observation keeps a path watched and requests another
+// check if it is accessible when the watch registers (#3377).
+//
+// @evidence contracts/common.md#principled-implementation A skipped optional file has a missing digest. An existing non-file also has a physical path. Only ordinary file digests certify raw bytes.
+// @evidence contracts/common.md#clear-and-simple-design The adapter projects file observations for the watch. The resident cache keeps all dependencies.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A replacement file cannot supply bytes for a lookup that skipped it.
+// @evidence contracts/common.md#meaningful-documentation The prose explains the effect of an unavailable observation at registration.
+// @evidence contracts/portability.md#os-neutral-implementation Native stat follows links as the loader does. The consumed physical path identifies a file across an alias change.
+// @evidence contracts/performance.md#efficient-algorithms One pass over the dependencies asks for the kind only on existing skipped paths. No file content is reread.
+// @evidence contracts/performance.md#reuse-equivalent-work Siblings share one kind query per such path through this check's config proofs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The check owns the observed paths and shared answers. No open handles survive a query.
 func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolver RuleResolver) {
   if consulted == nil || resolver == nil {
     return
   }
   state := ruleConfigState(resolver)
   for _, dep := range state.dependencies {
-    if dep.Kind == configDependencyOptionalFile {
-      switch {
-      case dep.Digest == missingOptionalWorkspaceDigest:
-        consulted.record(dep.Path, "missing", false)
-        continue
-      case dep.Digest == observedDirectoryDigest:
-        consulted.record(dep.Path, "directory", false)
-        continue
-      }
-    } else if dep.Kind != configDependencyFile {
+    if dep.Scope == configDependencyCache {
       continue
     }
-    if len(dep.Digest) == 64 {
-      // Bind the digest to the target consumed by the config loader, even
-      // if a directory link moved before the watch response was assembled.
-      physical := ""
-      if dep.IdentityStable && dep.Realpath != nil && filepath.IsAbs(*dep.Realpath) {
-        physical = filepath.Clean(*dep.Realpath)
+    if dep.Kind == configDependencyOptionalFile {
+      observation := "unavailable"
+      if dep.Digest == missingOptionalWorkspaceDigest {
+        observation = "missing"
+        if dep.Realpath != nil {
+          observation = consulted.configs.ask("optional workspace kind", dep.Path, func(name string) string {
+            info, err := os.Stat(name)
+            switch {
+            case err != nil || info.Mode().IsRegular():
+              return "unavailable"
+            case info.IsDir():
+              return "directory"
+            default:
+              return "other"
+            }
+          })
+        }
       }
-      consulted.recordWithPhysical(dep.Path, "sha256:"+dep.Digest, true, physical)
+      consulted.record(dep.Path, observation, false)
+      continue
     }
+    if dep.Kind != configDependencyFile {
+      continue
+    }
+    if dep.Digest == "" {
+      consulted.record(dep.Path, "unavailable", false)
+      continue
+    }
+    // Bind the digest to the target consumed by the config loader, even
+    // if a directory link moved before the watch response was assembled.
+    physical := ""
+    if dep.IdentityStable && dep.Realpath != nil && filepath.IsAbs(*dep.Realpath) {
+      physical = filepath.Clean(*dep.Realpath)
+    }
+    consulted.recordWithPhysical(dep.Path, "sha256:"+dep.Digest, true, physical)
   }
 }
 
