@@ -201,7 +201,7 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links. Relocation uses native separators and requires a normalized absolute path before resolving an alternate spelling. Distinct keys cannot relocate to one output.
    * @evidence contracts/performance.md#efficient-algorithms Only a record that passes admission and replay needs a delivery index. A hit checks membership while relocating each provenance key once. A compiler can separately seed a rebuild from a refused record. Parked adoption and seeding index regular names during the move check without reading bodies. Publication uses its own output listing.
    * @evidence contracts/performance.md#reuse-equivalent-work A format-and-identity digest names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second replay could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Only compiler emit seeds retain parsed candidates across lookup. A retry, a refused receipt, adoption, seeding or build completion clears them. Publication checks each record and bundle against its byte ceiling. Partial restores roll back and staging removal is attempted in finally. Collector failures can retain files.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Compiler emit seeds retain parsed candidates up to the per-document limit across lookup. Their count depends on the store. A retry, a refused receipt, adoption, seeding or build completion clears them. Publication checks each record and bundle against its byte ceiling. Partial restores roll back and staging removal is attempted in finally. Collector failures can retain files.
    */
   export function run(props: RunRequest): TtscBuildResult {
     return serve(props, false);
@@ -228,7 +228,9 @@ export namespace RuntimeBuildCache {
       stat: fs.Stats,
       parse: (text: string) => T,
     ): T => {
-      if (documents === undefined) {
+      // Parking has no size limit. A job above the seed reader's limit can
+      // still be adopted, but no later seed can borrow its parsed copy (#3330).
+      if (documents === undefined || stat.size > maxBytes) {
         documentReads++;
         return parse(fs.readFileSync(file, "utf8"));
       }
