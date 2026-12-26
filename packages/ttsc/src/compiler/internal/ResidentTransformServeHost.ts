@@ -17,12 +17,10 @@ import { ensureExecutable } from "./ensureExecutable";
  * stays in place instead of breaking the protocol. One generation runs at a
  * time; {@link busy} tells a caller to answer another one elsewhere.
  *
- * A host that exits, fails a pipe or answers out of protocol is dead: its
- * pending generation resolves `undefined`, which the caller answers with a
- * one-shot run, and every later call does the same. The process and its pipes
- * keep the caller's event loop alive only while a generation is pending, and
- * the host exits when its input closes, so it ends with the process that
- * started it.
+ * A stream that ends without its frame makes an answer impossible. After a
+ * framed end or process exit the other bytes may still be in transit. Allow
+ * one second for them to drain. An incomplete answer yields to the one-shot
+ * command. A retired host never serves another request.
  *
  * @evidence contracts/common.md#principled-implementation Answers are matched by a per-generation nonce on both streams, so the reconstructed status, standard output and standard error are the bytes a one-shot run writes; any failure resolves undefined rather than a guessed answer.
  * @evidence contracts/common.md#clear-and-simple-design One class owns one child, its framing and its death; selecting and retiring hosts belongs to ResidentTransformServeHosts.
@@ -31,12 +29,13 @@ import { ensureExecutable } from "./ensureExecutable";
  * @evidence contracts/portability.md#os-neutral-implementation The child starts from an argv array without a shell, a script binary runs under process.execPath as spawnNative runs it, and streams are decoded as UTF-8 once per generation.
  * @evidence contracts/performance.md#efficient-algorithms Each stream's chunks are kept as they arrive and searched once from where the previous chunk left off (StreamSequenceSearch), so a generation costs time linear in its output; the streams are joined and decoded once when it settles.
  * @evidence contracts/performance.md#reuse-equivalent-work The process serves every generation sent to it; reuse inside a generation belongs to the host's driver.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Buffered output is the current generation's; bytes arriving while idle are discarded. dispose closes the input and kills the child; the child and its pipes are referenced only while a generation is pending, so an idle host does not keep the process alive.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only a pending generation holds the pipes and its uncapped output. Retirement releases the buffers and pipes. One timer bounds draining and another attempts forced shutdown if ordinary termination fails. The OS can refuse a signal.
  */
 export class ResidentTransformServeHost {
   private readonly child: ChildProcess;
   private pending: Pending | undefined;
   private dead = false;
+  private draining: NodeJS.Timeout | undefined;
 
   public constructor(
     props: {
@@ -73,18 +72,30 @@ export class ResidentTransformServeHost {
       stream?.on("error", () => this.fail());
     }
     this.hold(false);
-    this.child.stdout?.on("data", (chunk: Buffer) => {
-      if (this.pending === undefined) return;
-      this.pending.stdout.push(chunk);
-      this.settle();
-    });
-    this.child.stderr?.on("data", (chunk: Buffer) => {
-      if (this.pending === undefined) return;
-      this.pending.stderr.push(chunk);
-      this.settle();
-    });
     this.child.on("error", () => this.fail());
-    this.child.on("exit", () => this.fail());
+    this.child.on("exit", () => this.drain());
+    this.child.on("close", () => this.fail());
+    this.child.stdin?.on("close", () => this.drain());
+    for (const name of ["stdout", "stderr"] as const) {
+      const stream = this.child[name];
+      const ended = (): void => {
+        if (this.pending?.[name].found) this.drain();
+        else this.fail();
+      };
+      stream?.on("end", ended);
+      stream?.on("close", ended);
+      stream?.on("data", (chunk: Buffer) => {
+        if (this.pending === undefined) return;
+        this.pending[name].push(chunk);
+        this.settle();
+      });
+    }
+    if (
+      !this.child.stdin?.writable ||
+      !this.child.stdout?.readable ||
+      !this.child.stderr?.readable
+    )
+      this.fail();
   }
 
   /** Whether a generation is running. */
@@ -104,7 +115,7 @@ export class ResidentTransformServeHost {
    * @param args The `transform` command's arguments after the verb.
    * @param environment The variables this invocation sets for itself, `null`
    *   for one it leaves unset.
-   * @evidence contracts/common.md#principled-implementation A fresh nonce frames this generation on both streams, so only its own reply settles it.
+   * @evidence contracts/common.md#principled-implementation A fresh nonce frames this generation on both streams. A failed write or an unframed end retires it. A framed end permits the other stream to drain.
    * @evidence contracts/common.md#clear-and-simple-design One request line out, one settlement in.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A busy or dead host resolves undefined instead of queueing or guessing.
    * @evidence contracts/common.md#meaningful-documentation The summary and parameters state both outcomes and the inputs.
@@ -119,13 +130,12 @@ export class ResidentTransformServeHost {
     reuse: ResidentTransformServeHost.IReuse = {},
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
     const stdin = this.child.stdin;
-    if (
-      this.dead ||
-      this.pending !== undefined ||
-      stdin === null ||
-      stdin.destroyed
-    )
+    if (this.dead || this.pending !== undefined)
       return Promise.resolve(undefined);
+    if (!stdin?.writable) {
+      this.fail();
+      return Promise.resolve(undefined);
+    }
     const nonce = crypto.randomUUID();
     return new Promise((resolve) => {
       this.pending = {
@@ -139,8 +149,8 @@ export class ResidentTransformServeHost {
         resolve,
       };
       this.hold(true);
-      stdin.write(
-        `${JSON.stringify({
+      try {
+        const request = JSON.stringify({
           nonce,
           args,
           environment,
@@ -162,11 +172,13 @@ export class ResidentTransformServeHost {
           ...(reuse.publishSnapshot === undefined
             ? {}
             : { publishSnapshot: reuse.publishSnapshot }),
-        })}\n`,
-        (error) => {
+        });
+        stdin.write(request + "\n", (error) => {
           if (error) this.fail();
-        },
-      );
+        });
+      } catch {
+        this.fail();
+      }
     });
   }
 
@@ -181,7 +193,7 @@ export class ResidentTransformServeHost {
    * @evidence contracts/portability.md#os-neutral-implementation Node's kill maps to each platform's termination.
    * @evidence contracts/performance.md#efficient-algorithms Constant work.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Disposal shares no work.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The input closes, the child is signalled and buffered output is dropped.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources All pipes close and pending data is released. If the child survives, an unreferenced timer attempts forced termination after one second.
    */
   public dispose(): void {
     this.fail();
@@ -222,8 +234,15 @@ export class ResidentTransformServeHost {
       stderr: pending.stderr.bytes().subarray(0, errorEnd).toString("utf8"),
     };
     this.pending = undefined;
-    this.hold(false);
+    if (this.draining !== undefined) this.fail();
+    else this.hold(false);
     pending.resolve(answer);
+  }
+
+  /** A final frame may reach one pipe before its peer or after exit (#3232). */
+  private drain(): void {
+    if (this.pending === undefined) return this.fail();
+    this.draining ??= setTimeout(() => this.fail(), TERMINATION_GRACE_MS);
   }
 
   /**
@@ -244,20 +263,35 @@ export class ResidentTransformServeHost {
 
   /** Mark the host dead, stop it and resolve its pending generation undefined. */
   private fail(): void {
-    if (!this.dead) {
-      this.dead = true;
-      try {
-        this.child.stdin?.destroy();
-        if (this.child.exitCode === null && this.child.signalCode === null)
-          this.child.kill();
-      } catch {
-        // The child exited between the check and the signal.
-      }
-    }
+    if (this.dead) return;
+    this.dead = true;
+    clearTimeout(this.draining);
+    this.draining = undefined;
     const pending = this.pending;
     this.pending = undefined;
     this.hold(false);
     pending?.resolve(undefined);
+    this.child.stdin?.destroy();
+    this.child.stdout?.destroy();
+    this.child.stderr?.destroy();
+    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
+    try {
+      this.child.kill();
+    } catch {
+      // Still attempt forced retirement if the host survives.
+    }
+    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
+    const force = setTimeout(() => {
+      if (this.child.exitCode !== null || this.child.signalCode !== null)
+        return;
+      try {
+        this.child.kill("SIGKILL");
+      } catch {
+        // The process may have exited before the signal reached it.
+      }
+    }, TERMINATION_GRACE_MS);
+    force.unref();
+    this.child.once("exit", () => clearTimeout(force));
   }
 }
 export namespace ResidentTransformServeHost {
@@ -321,6 +355,8 @@ export namespace ResidentTransformServeHost {
 }
 
 const NEWLINE = Buffer.from("\n");
+/** Match the serial transform client's drain and shutdown grace periods. */
+const TERMINATION_GRACE_MS = 1_000;
 
 interface Pending {
   /** This generation's standard output, searched for its response line. */

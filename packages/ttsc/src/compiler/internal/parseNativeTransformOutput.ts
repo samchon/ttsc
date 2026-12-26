@@ -21,9 +21,10 @@ import { parseEnvironmentInputs } from "./parseEnvironmentInputs";
  * Source-keyed records retain literal keys, including names inherited by
  * ordinary JavaScript objects, as enumerable own data properties.
  *
- * Dropping a malformed `dependenciesComplete` member is the safe direction on
- * purpose: an unlisted file keeps the sound host-owned bound, so a garbled
- * declaration costs over-invalidation, never a stale output.
+ * Dropping a malformed `dependenciesComplete` member keeps the compiler's
+ * graph bound. Losing a dependency has the opposite effect. Withdraw all
+ * completeness claims in that case because two source spellings can name
+ * the same file and the decoder has no project identity context (#3237).
  *
  * Observation limits have a stricter protocol: completeness is only explicit
  * false, and per-input reasons require absolute native paths and the supported
@@ -51,6 +52,8 @@ export function parseNativeTransformOutput(
   dependencies?: Record<string, string[]>;
   /** Files the producer declares dependency-complete. */
   dependenciesComplete?: string[];
+  /** A filtered dependency report cannot support a later completeness claim. */
+  dependenciesIncomplete?: true;
   /** Present when the answer lists only differences from a held one. */
   delta?: ResidentTransformDelta;
   /** Diagnostic entries reported by the native response. */
@@ -78,7 +81,7 @@ export function parseNativeTransformOutput(
 } {
   try {
     const parsed = JSON.parse(stdout) as {
-      dependencies?: Record<string, string[]>;
+      dependencies?: unknown;
       dependenciesComplete?: string[];
       delta?: unknown;
       diagnostics?: ITtscCompilerDiagnostic[];
@@ -112,8 +115,14 @@ export function parseNativeTransformOutput(
     const hostInputProofFailures = parseObservationUnavailable(
       parsed.hostInputProofFailures,
     );
-    const dependencies = parseDependencyLists(parsed.dependencies);
-    const dependenciesComplete = parseFileList(parsed.dependenciesComplete);
+    const delta = parseDelta(parsed.delta);
+    const dependencies = parseDependencyLists(
+      parsed.dependencies,
+      delta !== undefined,
+    );
+    const dependenciesComplete = dependencies.dependenciesIncomplete
+      ? undefined
+      : parseFileList(parsed.dependenciesComplete);
     const graph = parseReferenceGraph(parsed.graph);
     const environmentInputs = parseEnvironmentInputs(parsed.environmentInputs);
     const hostInputHashes = parseHostInputHashes(parsed.hostInputHashes);
@@ -123,10 +132,9 @@ export function parseNativeTransformOutput(
     const hostInputs = parseFileList(parsed.hostInputs);
     const sourceMaps = parseSourceMaps(parsed.sourceMaps, parsed.typescript);
     const volatile = parseFileList(parsed.volatile);
-    const delta = parseDelta(parsed.delta);
     return {
       ...(delta === undefined ? {} : { delta }),
-      ...(dependencies === undefined ? {} : { dependencies }),
+      ...dependencies,
       ...(dependenciesComplete === undefined ? {} : { dependenciesComplete }),
       ...(environmentInputs === undefined ? {} : { environmentInputs }),
       ...(graph === undefined ? {} : { graph }),
@@ -175,6 +183,7 @@ function parseDelta(value: unknown): ResidentTransformDelta | undefined {
     (record.removed !== undefined &&
       (typeof record.removed !== "object" ||
         record.removed === null ||
+        Array.isArray(record.removed) ||
         !Object.values(record.removed).every(lists)))
   ) {
     throw new Error("ttsc: invalid resident transform difference");
@@ -308,28 +317,35 @@ function parseHostInputRealpaths(
 }
 
 /**
- * Normalize the optional `dependencies` envelope field into a record of string
- * arrays, or `undefined` when absent or carrying nothing usable.
+ * Keep usable dependency names and report any loss to the lineage owner.
+ * An explicit empty list replaces a previous list in a difference.
  */
-function parseDependencyLists(
-  value: unknown,
-): Record<string, string[]> | undefined {
+function parseDependencyLists(value: unknown, difference: boolean): {
+  dependencies?: Record<string, string[]>;
+  dependenciesIncomplete?: true;
+} {
+  if (value === undefined) return {};
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
+    return { dependenciesIncomplete: true };
   }
-  const output: Record<string, string[]> = {};
+  let incomplete = false;
+  let output: Record<string, string[]> | undefined;
   for (const [key, entries] of Object.entries(value)) {
-    if (!Array.isArray(entries)) {
+    if (key.length === 0 || !Array.isArray(entries)) {
+      incomplete = true;
       continue;
     }
     const files = entries.filter(
-      (entry): entry is string => typeof entry === "string",
+      (entry): entry is string => typeof entry === "string" && entry !== "",
     );
-    if (files.length !== 0) {
-      storeRecordEntry(output, key, files);
-    }
+    if (files.length !== entries.length) incomplete = true;
+    if (files.length !== 0 || difference)
+      storeRecordEntry((output ??= {}), key, files);
   }
-  return Object.keys(output).length === 0 ? undefined : output;
+  return {
+    ...(output === undefined ? {} : { dependencies: output }),
+    ...(incomplete ? { dependenciesIncomplete: true as const } : {}),
+  };
 }
 
 /**
@@ -400,7 +416,10 @@ export function parseReferenceGraph(
     membership?: unknown;
     useCaseSensitiveFileNames?: unknown;
   };
-  const candidates = parseDependencyLists(section.candidates) ?? {};
+  const { dependencies: candidates } = parseDependencyLists(
+    section.candidates,
+    false,
+  );
   const edges = parseGraphEdges(section.edges) ?? {};
   const globals = parseFileList(section.globals) ?? [];
   const configs = parseFileList(section.configs) ?? [];
@@ -456,7 +475,7 @@ export function parseReferenceGraph(
   };
   const inputRealpaths = parseGraphInputRealpaths(section.inputRealpaths);
   if (
-    Object.keys(candidates).length === 0 &&
+    candidates === undefined &&
     Object.keys(edges).length === 0 &&
     globals.length === 0 &&
     configs.length === 0 &&
@@ -467,7 +486,7 @@ export function parseReferenceGraph(
     return undefined;
   }
   return {
-    ...(Object.keys(candidates).length === 0 ? {} : { candidates }),
+    ...(candidates === undefined ? {} : { candidates }),
     ...(typeof section.compilationSnapshot === "string" &&
     section.compilationSnapshot.length !== 0
       ? { compilationSnapshot: section.compilationSnapshot }

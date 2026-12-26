@@ -107,6 +107,9 @@ export function transformProjectInMemory(
   /** Files for which the producer declares dependency reporting complete. */
   dependenciesComplete?: string[];
 
+  /** The decoder lost dependencies that a later difference might omit. */
+  dependenciesIncomplete?: true;
+
   /** Environment variables the native plugins read, with the value or null. */
   environmentInputs?: Record<string, string | null>;
 
@@ -300,6 +303,7 @@ function transformProjectWithNativeHost(
 ): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
+  dependenciesIncomplete?: true;
   environmentInputs?: Record<string, string | null>;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   hostInputHashes?: Record<string, string | null>;
@@ -441,6 +445,7 @@ function transformProjectWithPlugins(
 ): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
+  dependenciesIncomplete?: true;
   environmentInputs?: Record<string, string | null>;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   hostInputHashes?: Record<string, string | null>;
@@ -777,6 +782,7 @@ function observationLimitations(
 function envelopeSideChannels(output: {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
+  dependenciesIncomplete?: true;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   volatile?: string[];
@@ -785,6 +791,7 @@ function envelopeSideChannels(output: {
 }): {
   dependencies?: Record<string, string[]>;
   dependenciesComplete?: string[];
+  dependenciesIncomplete?: true;
   graph?: ITtscCompilerTransformation.IReferenceGraph;
   sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
   volatile?: string[];
@@ -798,6 +805,9 @@ function envelopeSideChannels(output: {
     ...(output.dependenciesComplete === undefined
       ? {}
       : { dependenciesComplete: output.dependenciesComplete }),
+    ...(output.dependenciesIncomplete
+      ? { dependenciesIncomplete: true as const }
+      : {}),
     ...(output.graph === undefined ? {} : { graph: output.graph }),
     ...(output.sourceMaps === undefined
       ? {}

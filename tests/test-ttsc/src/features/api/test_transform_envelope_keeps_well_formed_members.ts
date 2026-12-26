@@ -107,6 +107,7 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
   ])
     check(`dependencies ${JSON.stringify(dependencies)} are absent`, () => {
       assert.deepEqual(decode({ typescript: {}, dependencies }), {
+        dependenciesIncomplete: true,
         diagnostics: [],
         typescript: {},
       });

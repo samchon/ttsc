@@ -267,11 +267,9 @@ export namespace ResidentTransformServeHosts {
       wholeGraph: call.wholeGraph,
       publishSnapshot: call.publishSnapshot,
     });
-    if (!entry.host.alive) {
-      retire(key, entry);
-      return undefined;
-    }
-    if (HOSTS.get(key) === entry && !LEASED.has(key)) settle(key, entry);
+    // A fully framed final reply survives retirement of its host (#3232).
+    if (!entry.host.alive) retire(key, entry);
+    else if (HOSTS.get(key) === entry && !LEASED.has(key)) settle(key, entry);
     return answer;
   }
 

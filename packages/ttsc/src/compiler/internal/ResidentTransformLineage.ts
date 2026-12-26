@@ -9,8 +9,9 @@ import type { ResidentTransformDelta } from "./ResidentTransformDelta";
  * named answer can send the name back with its next request, and the host then
  * answers with the {@link ResidentTransformDelta} from it. This keeps the
  * sections the difference is taken over, so the next difference joins to
- * exactly what the host holds. The held records are the returned result's own,
- * not copies, so a caller that moves large texts out of memory keeps them out.
+ * exactly what the host holds. A filtered dependency report withdraws
+ * completeness until a new whole answer arrives. The held records belong to
+ * the result, so moving large texts out of memory keeps them out.
  *
  * @evidence contracts/common.md#principled-implementation Every section is joined by the rule the host follows when it takes the difference.
  * @evidence contracts/common.md#clear-and-simple-design Two functions hold and join; one helper copies a section.
@@ -43,6 +44,8 @@ export namespace ResidentTransformLineage {
     >;
     dependencies?: Readonly<Record<string, string[]>>;
     dependenciesComplete?: string[];
+    /** The host can omit a list the decoder could only partly retain. */
+    dependenciesIncomplete?: true;
   }
 
   /**
@@ -62,6 +65,8 @@ export namespace ResidentTransformLineage {
     sourceMaps?: Record<string, ITtscCompilerTransformation.ISourceMap>;
     dependencies?: Record<string, string[]>;
     dependenciesComplete?: string[];
+    /** At least one list failed decoding in this response. */
+    dependenciesIncomplete?: true;
     delta?: ResidentTransformDelta;
   }
 
@@ -73,7 +78,7 @@ export namespace ResidentTransformLineage {
    * @returns The whole answer, without the difference marker.
    * @throws When the answer is a difference from another answer than `held`,
    *   which only a host fault can produce.
-   * @evidence contracts/common.md#principled-implementation Every section is joined by the rule the host follows when it takes the difference, so the result is the host's whole answer.
+   * @evidence contracts/common.md#principled-implementation The host's change and removal lists reconstruct the available entries. A loss in either generation withdraws both new and inherited completeness claims, since the decoder cannot resolve aliases.
    * @evidence contracts/common.md#clear-and-simple-design One function per answer; each section is one copy with the removals and changes applied.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A difference from an unknown answer fails instead of being read as whole.
    * @evidence contracts/common.md#meaningful-documentation The parameters, result and failure are documented.
@@ -108,9 +113,15 @@ export namespace ResidentTransformLineage {
       answer.dependencies,
       new Set(removed.dependencies),
     );
-    const dependenciesComplete = delta.same?.includes("dependenciesComplete")
-      ? held.dependenciesComplete
-      : answer.dependenciesComplete;
+    // An explicit new claim can refer to a damaged list held from any
+    // previous difference. Only a whole answer resets that loss (#3237).
+    const incomplete =
+      held.dependenciesIncomplete || answer.dependenciesIncomplete;
+    const dependenciesComplete = incomplete
+      ? undefined
+      : delta.same?.includes("dependenciesComplete")
+        ? held.dependenciesComplete
+        : answer.dependenciesComplete;
     const joined = {
       ...rest,
       typescript: joinEntries(
@@ -124,6 +135,7 @@ export namespace ResidentTransformLineage {
     delete joined.dependenciesComplete;
     return {
       ...joined,
+      ...(incomplete ? { dependenciesIncomplete: true as const } : {}),
       ...(sourceMaps === undefined ? {} : { sourceMaps }),
       ...(dependencies === undefined ? {} : { dependencies }),
       ...(dependenciesComplete === undefined ? {} : { dependenciesComplete }),
@@ -136,7 +148,7 @@ export namespace ResidentTransformLineage {
    * @param generation The name the host gave `answer`.
    * @param answer A whole answer.
    * @returns The held sections, sharing their records with `answer`.
-   * @evidence contracts/common.md#principled-implementation The kept dependencies are the host's own form, taken before the adapter adds content-mapper inputs; the texts are the returned records.
+   * @evidence contracts/common.md#principled-implementation The held dependencies and their decoding status precede adapter additions. Holding the loss marker prevents a later difference from claiming a filtered list is complete.
    * @evidence contracts/common.md#clear-and-simple-design One record per named answer.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Absent sections stay absent.
    * @evidence contracts/common.md#meaningful-documentation The parameters and result are documented.
@@ -149,6 +161,9 @@ export namespace ResidentTransformLineage {
     return {
       generation,
       typescript: answer.typescript,
+      ...(answer.dependenciesIncomplete
+        ? { dependenciesIncomplete: true as const }
+        : {}),
       ...(answer.sourceMaps === undefined
         ? {}
         : { sourceMaps: answer.sourceMaps }),
