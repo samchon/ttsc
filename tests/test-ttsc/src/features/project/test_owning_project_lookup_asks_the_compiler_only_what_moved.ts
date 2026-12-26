@@ -25,15 +25,15 @@ import { answerCommands } from "../../internal/answerCommands";
  *    reference is followed once its target exists, that a config the caller
  *    parsed is not read (samchon/ttsc#2456), and that a kept expansion answers
  *    for every spelling until a file appears after it.
- * 3. Fail a new lookup and a refresh. Recover without editing the file. Then
- *    change the references of a kept config.
+ * 3. Fail a new lookup and a refresh. Recover without editing the file. Change
+ *    references before a retry, a new file and a former positive match.
  * 4. Look up a later module of the same process under a narrow and a wide solution
  *    whose found configs are gone, and count its filesystem requests: they do
  *    not depend on the width (samchon/ttsc#2499).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual lookup runs over real configs and files; the launch owner answers the compiler's `--showConfig` and records it.
  * @evidence contracts/testing.md#independent-expectations The authored configs and listed roots fix the owner, and the command is a literal.
- * @evidence contracts/testing.md#distinguishing-cases Complete empty siblings stay cached while a failed or partial list is retried. A failed refresh replaces an earlier success. Other rows cover edits, aliases, new files and a wide solution.
+ * @evidence contracts/testing.md#distinguishing-cases Complete siblings stay cached across a failed expansion. A new list must retire older references, and changed discovery must retire a former positive match. A warm repeat after each edit needs no new compiler command. Other rows cover aliases and a wide solution.
  * @evidence contracts/testing.md#execution-ownership A unit in one temporary project; the compiler is an empty file and nothing starts.
  */
 export async function test_owning_project_lookup_asks_the_compiler_only_what_moved(): Promise<void> {
@@ -270,6 +270,63 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
     const found = lookup(program);
     assert.equal(found.owner, library, "an edited referenced config");
     assert.deepEqual(found.asked, asked);
+  }
+
+  // A fresh expansion can hide a declaration edit from the final check
+  // after a miss. Both routes must follow the new edge immediately (#3224).
+  const delegates = JSON.stringify({ references: [{ path: library }] });
+  for (const refresh of ["new file", "failed command"]) {
+    fs.writeFileSync(middle, "{}");
+    const lists: NonNullable<Props["expansions"]> = new Map();
+    const scope = { configs: new Map(), expansions: lists };
+    const initial = lookup(scope, (config) =>
+      refresh === "failed command" && config === middle
+        ? { status: 1 }
+        : { stdout: '{"files":[]}' },
+    );
+    assert.equal(initial.owner, nearest);
+    assert.equal(lists.get(middle)!.complete, refresh === "new file");
+    fs.writeFileSync(middle, delegates);
+    let file = module;
+    if (refresh === "new file") {
+      file = path.join(root, "src", "fresh.ts");
+      fs.writeFileSync(file, "export const fresh = 1;");
+      // Put both lists before creation even on a coarse filesystem clock.
+      for (const roots of lists.values()) roots.takenAt = 0;
+      passClock(fs.statSync(file).ctimeMs);
+    }
+    const found = lookup({ ...scope, file });
+    assert.equal(
+      found.owner,
+      library,
+      "a refreshed list followed stale references",
+    );
+    assert.deepEqual(found.asked, [
+      ...(refresh === "new file" ? ["tsconfig.json"] : []),
+      "tsconfig.middle.json",
+      "tsconfig.lib.json",
+    ]);
+    const again = lookup({ ...scope, file });
+    assert.equal(again.owner, library);
+    assert.deepEqual(again.asked, []);
+  }
+
+  // Discovery reads the declaration first, so the stale half can also be
+  // the expansion. Its earlier positive answer must not stop the search.
+  const owns = JSON.stringify({ ...solution, files: [module] });
+  for (const configs of [new Map(), undefined]) {
+    fs.writeFileSync(nearest, owns);
+    const scope = { configs, expansions: new Map() };
+    const prior = lookup(scope, () => ({ stdout: listed }));
+    assert.equal(prior.owner, nearest);
+    assert.deepEqual(prior.asked, ["tsconfig.json"]);
+    fs.writeFileSync(nearest, delegates);
+    const next = lookup(scope);
+    assert.equal(next.owner, library, "edited discovery kept a stale owner");
+    assert.deepEqual(next.asked, ["tsconfig.json", "tsconfig.lib.json"]);
+    const again = lookup(scope);
+    assert.equal(again.owner, library);
+    assert.deepEqual(again.asked, []);
   }
 
   // 4. Every later module of the process, whatever the solution's width.
