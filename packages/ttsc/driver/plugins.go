@@ -768,6 +768,7 @@ type pluginHostInputs struct {
   files                 map[string]struct{}
   hashes                map[string]pluginHostInputHash
   realpaths             map[string]pluginHostInputHash
+  preambleLinks         []string
   observationIncomplete bool
   mu                    sync.Mutex
 }
@@ -855,6 +856,7 @@ func (inputs *pluginHostInputScopes) snapshot() []*pluginHostInputs {
 }
 
 func (inputs *pluginHostInputs) addObservation(target map[string]pluginHostInputHash, file string, value *string) {
+  inputs.preambleLinks = nil
   inputs.files[file] = struct{}{}
   previous, exists := target[file]
   if !exists {

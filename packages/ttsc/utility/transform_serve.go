@@ -27,9 +27,9 @@ type transformServeRequest struct {
   Args []string `json:"args"`
 
   // Environment holds the variables this invocation sets differently from
-  // the host's own environment, null for unset. The launcher sends only the
-  // ones it allocates per invocation: the temporary directories and the
-  // compilation-snapshot document.
+  // the host's own environment, null for unset. The launcher supplies the
+  // temporary directories, compilation snapshot and, on linked requests,
+  // the project's semantic config.
   Environment map[string]*string `json:"environment,omitempty"`
 
   // Project names the project whose kept Program this generation borrows from
@@ -322,8 +322,15 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
     opts.parsedFiles = s.parsedFiles
   }
   held := s.sessions[project]
-  run := s.advance(held, request, opts)
-  next := &transformGeneration{args: request.Args, cwd: s.current}
+  // Linked projects share a process across semantic configs. Compare the
+  // effective owner after installing the request environment, using the
+  // driver's whitespace rule. An invalid new path must reach the loader (#3256).
+  owner := strings.TrimSpace(os.Getenv(driver.SemanticConfigPathEnv))
+  next := &transformGeneration{args: request.Args, cwd: s.current, semanticConfig: owner}
+  var run *transformRun
+  if held != nil && held.semanticConfig == owner {
+    run = s.advance(held, request, opts)
+  }
   if run != nil {
     next.session = held.session
   } else {
@@ -358,7 +365,7 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
       var err error
       prog, diagnostics, err = driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
         ForceNoEmit:            true,
-        SemanticConfigPath:     os.Getenv(driver.SemanticConfigPathEnv),
+        SemanticConfigPath:     owner,
         SingleThreaded:         opts.singleThreaded,
         Checkers:               opts.checkers,
         TsgoArgs:               opts.tsgoArgs,

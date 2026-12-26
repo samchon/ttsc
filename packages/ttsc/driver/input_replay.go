@@ -134,14 +134,14 @@ func (fs *inputObservationFS) replay(path tspath.RootedPath, recorded TransformI
 // Ask with an empty path once per batch for changes outside its file list.
 // A possible match requires PreambleIsCurrent before keeping the Program.
 //
-// @evidence contracts/common.md#principled-implementation Reported and physical names both select a replay. Missing or contradictory observations always select it.
+// @evidence contracts/common.md#principled-implementation Reported, intermediate and terminal names select a replay. Missing or contradictory observations always select it.
 // @evidence contracts/common.md#clear-and-simple-design The batch check covers the generation environment even when the request names no file.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A possible match asks for actual disk comparisons.
 // @evidence contracts/common.md#meaningful-documentation The comment states the batch check and the caller's next question.
-// @evidence contracts/portability.md#os-neutral-implementation Both native base names are case folded. Environment names use the process lookup rules.
-// @evidence contracts/performance.md#efficient-algorithms One pass over the recorded files without copying maps or reading disk. The batch check also visits the recorded variables.
-// @evidence contracts/performance.md#reuse-equivalent-work An ordinary edit reads no preamble input again.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query acquires and retains nothing.
+// @evidence contracts/portability.md#os-neutral-implementation Native link and junction traversal supplies intermediate names. Base names compare without case. Environment names use the process lookup rules.
+// @evidence contracts/performance.md#efficient-algorithms One scan of recorded files and intermediate names per edit. Only missing or redirected paths need a link walk. The batch check also visits recorded variables.
+// @evidence contracts/performance.md#reuse-equivalent-work Keep link routes between replays. An unrelated edit reads no preamble content.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Intermediate names belong to the scope until another observation, replay or release.
 func (p *Program) PreambleReads(path string) bool {
   if p == nil {
     return false
@@ -166,6 +166,8 @@ func (inputs *pluginHostInputs) mayRead(base string) bool {
   if inputs.observationIncomplete {
     return true
   }
+  collect := base != "" && inputs.preambleLinks == nil
+  links := []string{}
   for file := range inputs.files {
     hash, physical := inputs.hashes[file], inputs.realpaths[file]
     if !hash.known || !physical.known || (hash.hash == nil) != (physical.hash == nil) {
@@ -173,6 +175,21 @@ func (inputs *pluginHostInputs) mayRead(base string) bool {
     }
     if base != "" && (strings.EqualFold(filepath.Base(file), base) ||
       physical.hash != nil && strings.EqualFold(filepath.Base(*physical.hash), base)) {
+      return true
+    }
+    if collect && (physical.hash == nil || file != *physical.hash) {
+      configevaluations.VisitPhysicalLocations(file, func(name string) {
+        if name != file && (physical.hash == nil || name != *physical.hash) {
+          links = append(links, filepath.Base(name))
+        }
+      })
+    }
+  }
+  if collect {
+    inputs.preambleLinks = links
+  }
+  for _, link := range inputs.preambleLinks {
+    if strings.EqualFold(link, base) {
       return true
     }
   }
@@ -226,6 +243,8 @@ func (inputs *pluginHostInputScopes) preambleScopes() []*pluginHostInputs {
 func (inputs *pluginHostInputs) isCurrent() bool {
   inputs.mu.Lock()
   defer inputs.mu.Unlock()
+  // A different chain can deliver the same target and bytes (#3228).
+  inputs.preambleLinks = nil
   if inputs.observationIncomplete {
     return false
   }

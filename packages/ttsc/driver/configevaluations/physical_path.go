@@ -3,6 +3,7 @@ package configevaluations
 import (
   "os"
   "path/filepath"
+  "strings"
 )
 
 // PhysicalPath returns the absolute path of a config input behind every link, as
@@ -62,79 +63,84 @@ func physicalPath(file string, includeMissing bool, visit func(string)) *string 
   if err != nil {
     return nil
   }
-  resolved = filepath.Clean(resolved)
+  var terminal *string
   seen := make(map[string]struct{})
   for range 255 {
     if _, exists := seen[resolved]; exists {
-      return nil
+      return terminal
     }
     seen[resolved] = struct{}{}
-    evaluated, evalErr := filepath.EvalSymlinks(resolved)
-    if evalErr == nil {
-      evaluated, evalErr = filepath.Abs(evaluated)
-      if evalErr != nil {
-        return nil
-      }
-      evaluated = filepath.Clean(evaluated)
-      // EvalSymlinks can jump over several entries. When collecting
-      // dependencies expose the next spelling before accepting the last.
-      if visit != nil && evaluated != resolved {
-        if next, ok := followPathLink(resolved, true); ok && next != evaluated {
-          visit(next)
-          resolved = next
-          continue
-        }
-      }
-      if _, linkErr := os.Readlink(evaluated); linkErr != nil {
-        if _, statErr := os.Stat(evaluated); statErr != nil {
+    var evalErr error
+    if terminal == nil {
+      var evaluated string
+      evaluated, evalErr = filepath.EvalSymlinks(resolved)
+      if evalErr == nil {
+        evaluated, evalErr = filepath.Abs(evaluated)
+        if evalErr != nil {
           return nil
         }
-        return &evaluated
+        if _, linkErr := os.Readlink(evaluated); linkErr == nil {
+          resolved = evaluated
+        } else {
+          if _, statErr := os.Stat(evaluated); statErr != nil {
+            return nil
+          }
+          // Additional substitutions describe dependencies. They cannot
+          // override a native resolution, even when a parent step follows a link.
+          terminal = &evaluated
+          if visit == nil || evaluated == resolved {
+            return terminal
+          }
+        }
       }
-      resolved = evaluated
     }
-    next, ok := followPathLink(resolved, visit != nil)
-    if !ok {
+    next, ok := followPathLink(resolved, visit)
+    if !ok || terminal != nil && next == *terminal {
       if includeMissing && os.IsNotExist(evalErr) {
-        location := resolved
+        location := filepath.Clean(resolved)
         return &location
       }
-      return nil
+      return terminal
     }
     if visit != nil {
-      visit(next)
+      visitSubstitution(next, visit)
     }
     resolved = next
   }
-  return nil
+  return terminal
 }
 
-// followPathLink reattaches the suffix below a link. When collecting
-// dependencies, start at the outermost link. An absolute file link could
-// otherwise hide every directory link above it. Terminal lookups can take
-// the nearest one, including a junction that EvalSymlinks could not follow.
-func followPathLink(location string, outermost bool) (string, bool) {
-  probe := filepath.Clean(location)
-  var destination, suffix string
-  for {
+// followPathLink substitutes the outermost link. Keep the target verbatim
+// until the next component walk. Joining pivot/../data would discard pivot
+// before the filesystem can follow it to another directory (#3238).
+func followPathLink(location string, visit func(string)) (string, bool) {
+  for i := len(filepath.VolumeName(location)) + 1; i <= len(location); i++ {
+    if i < len(location) && !os.IsPathSeparator(location[i]) {
+      continue
+    }
+    probe := location[:i]
     if target, err := os.Readlink(probe); err == nil {
+      // This link may follow a parent step beyond the prefix that
+      // visitSubstitution could safely report before this walk.
+      if visit != nil && strings.Contains(probe, parentStep) {
+        visit(filepath.Clean(probe))
+      }
       if !filepath.IsAbs(target) {
-        target = filepath.Join(filepath.Dir(probe), target)
+        directory, _ := filepath.Split(probe)
+        target = directory + target
       }
-      destination, suffix = target, location[len(probe):]
-      if !outermost {
-        break
-      }
+      return filepath.FromSlash(target) + location[i:], true
     }
-    parent := filepath.Dir(probe)
-    if parent == probe {
-      break
-    }
-    probe = parent
   }
-  if destination == "" {
-    return "", false
-  }
-  absolute, err := filepath.Abs(filepath.Join(destination, suffix))
-  return filepath.Clean(absolute), err == nil
+  return "", false
+}
+
+const parentStep = string(filepath.Separator) + ".." + string(filepath.Separator)
+
+// A parent step depends on the directory immediately before it. The next
+// substitution or native resolution supplies the path beyond that directory.
+func visitSubstitution(name string, visit func(string)) {
+  sep := string(filepath.Separator)
+  prefix, _, _ := strings.Cut(name+sep, parentStep)
+  visit(filepath.Clean(prefix))
 }

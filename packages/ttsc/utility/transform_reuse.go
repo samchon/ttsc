@@ -26,9 +26,10 @@ import (
 // depends on inputs the answer did not name, so no change set relative to the
 // answer describes it, and the next generation loads one.
 type transformGeneration struct {
-  session *driver.Session
-  args    []string
-  cwd     string
+  session        *driver.Session
+  args           []string
+  cwd            string
+  semanticConfig string
   // graph describes the session's Program.
   graph *driver.TransformGraph
 
