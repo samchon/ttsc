@@ -3140,6 +3140,18 @@ jobs:
         if: always()
         shell: pwsh
         env:
+          FOLLOWUP_BASE: 49b36c1c0029690e5873f883fb66905b329c7c4e
+          FOLLOWUP_CASES: |
+            unit|name|reason
+            compiler|TestResidentCompilationReleasesDormantScripts|fixed check retained dormant scripts
+            lint/linthost|TestResidentStandaloneImportsRetireUnusedTargets|standalone check listed retired import directories
+            test-ttsc|host_messages_survive_the_launcher|an empty compiler path admitted an in-memory proof
+            test-ttsc|runtime_builds_reuse_only_what_their_native_hosts_observed|an empty compiler path admitted a runtime hit
+            test-ttsc|runtimebuildcache_serves_a_stored_build_only_when_every_part_holds|adopted a missing parked output
+            test-ttsc|runtimebuildinputs_store_only_native_graph_questions|runtime record repeated compiler graph inputs
+            test-ttsc|watch_loop_delivers_delegated_batches|started before the delegated worker delivered its batch
+            test-ttsc|watch_topology_retires_config_announcements|a past announcement hid the new config write
+            test-unplugin|shared_compile_keeps_replaced_live_payloads|a replacement discarded another reader's module
           REGRESSIONS: |
             unit|name|reason
             compiler|TestResidentCompilationReleasesOutputMarks|retained script write comparisons
@@ -3270,6 +3282,8 @@ jobs:
           '@ | ConvertFrom-Csv -Delimiter '|'
           $regressions = $env:REGRESSIONS | ConvertFrom-Csv -Delimiter '|'
           if (!$regressions.Count) { throw 'Missing regression controls' }
+          $followup = $env:FOLLOWUP_CASES | ConvertFrom-Csv -Delimiter '|'
+          if (!$followup.Count) { throw 'Missing follow-up controls' }
           $nearby = @{
             'compiler' = 'TestResidentCompilation(DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
@@ -3284,14 +3298,16 @@ jobs:
             'test-ttsc' = @(
               'watch_paths_select_outermost_directories_by_prefix,watch_topology_follows_links_and_replaced_directories'
               'watch_topology_hears_a_package_it_watches_leave,watch_topology_hears_edits_before_the_streams_deliver_them'
+              'watch_topology_reports_one_reload_per_config_write_across_lanes,watch_topology_attributes_reconciled_project_changes_to_actual_inputs'
+              'watch_topology_treats_reload_project_inputs_as_cold_transitions'
               'compiler_tracked_files_index_bounds_leaf_queries,resident_check_watch_change_forwards_program_invalidation'
               'resident_transform_serve_host,transform_envelope,resident_transform_lineage,benchmark_memory'
               'buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources,plugin_cache_admission_checks_physical_source_coverage'
               'capabilityresolutioncache,runtime_probe_is_sent_exactly,resolution_input_recorder_requires_positive'
               'plugin_load_prepares_shared_work_once,dependency_prebuild,managed_dependency_cache,ttsx_starts_only_a_proven'
               'prepared_runs_follow,runtimeemitbundle_stops,single_root_kept_config_use'
-              'watch_loop_,watch_topology_worker_,go_workspace_environment_validates_once_before_publication'
-              'runtimebuildcache_serves_a_stored_build_only_when_every_part_holds,runtimebuildcache_preserves_fresh_build_after_a_failed_restore'
+              'watch_loop_,workspace_project_watch_,watch_topology_worker_,go_workspace_environment_validates_once_before_publication'
+              'runtimebuildcache_keeps_system_pending_ownership,runtimebuildcache_preserves_fresh_build_after_a_failed_restore'
               'runtimeemitbundle_rolls_back_only_owned_files,runtimeemitbundle_documents_restore_by_copy_or_extraction'
               'watch_topology_drops_a_late_notification_for_an_admitted_file,go_mod_reader'
               'readprojectconfig_reuses_completed_diamond_ancestors,readprojectconfig_preserves_shared_ancestor_observations,readprojectconfig_names_the_config_it_refuses'
@@ -3299,6 +3315,7 @@ jobs:
               'compiler_root_names,compilertraceobservations_,runtimebuildinputs_'
               'one_shot_build_follows,runtime_builds_reuse_only,runtime_serve_path_loads_no_build_chain'
               'append_build_output_preserves_phase_results,environment_inputs_travel_from_native_envelopes,compiler_program_files_split'
+              'in_memory_compile_answers_with_the_files_of_its_build'
             ) -join ','
           }
           $errorsFound = [Collections.Generic.List[string]]::new()
@@ -3432,14 +3449,21 @@ jobs:
             Invoke-AuditedUnits 'collector' $collector
             git restore --source=$env:REVIEW_BASE --worktree -- @files
             if ($LASTEXITCODE) { throw 'Cannot restore regression control' }
-            git restore --source=HEAD --worktree -- @tests
+            # Keep #3290's first failure separate from later host checks in
+            # the same unit. Go helpers must match their snapshot generation.
+            git restore --source=$env:FOLLOWUP_BASE --worktree -- @tests
             if ($LASTEXITCODE) { throw 'Cannot install regression tests' }
             Invoke-AuditedUnits 'previous' $regressions
+            git restore --source=$env:FOLLOWUP_BASE --worktree -- @changes
+            if ($LASTEXITCODE) { throw 'Cannot restore follow-up control' }
+            git restore --source=HEAD --worktree -- @tests
+            if ($LASTEXITCODE) { throw 'Cannot install follow-up tests' }
+            Invoke-AuditedUnits 'followup' $followup
           } finally {
             git restore --source=HEAD --worktree -- @restore
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
@@ -3528,7 +3552,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }
