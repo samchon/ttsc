@@ -3468,6 +3468,10 @@ jobs:
           test-unplugin|input_observer_preserves_live_directory_spellings|live directory lost after case reset
           ttsc/internal/lspserver|TestLSPWatchedEditLifetime|restored after an external rewrite returned stale edit
           '@ | ConvertFrom-Csv -Delimiter '|'
+          $publication = @'
+          unit|name|reason
+          ttsc/internal/lspserver|TestLSPWatchedBatchOrder|published a disk edit during save comparison
+          '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentManifestEditResolvesModulesAgain|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
@@ -3686,10 +3690,11 @@ jobs:
             Invoke-AuditedUnits 'probes' $probes
             git restore --source=$env:REPLAY_BASE --worktree -- $lookups
             if ($LASTEXITCODE) { throw 'Cannot restore shared package probes' }
-            # Go compiles the package's other units too. The phase cost test
-            # needs MembersWithConfig, which the replay control predates.
+            # Go compiles unselected tests too. Keep the phase probe and
+            # publication tests with the implementations they exercise below.
             $phases = 'packages/ttsc/bridge/compiler/resident_compilation_shares_phase_probes_test.go'
-            git restore --source=HEAD --staged --worktree -- @tests ":!$phases"
+            $orderTest = 'packages/ttsc/internal/lspserver/lsp_watched_batch_order_test.go'
+            git restore --source=HEAD --staged --worktree -- @tests ":!$phases" ":!$orderTest"
             if ($LASTEXITCODE) { throw 'Cannot install replay tests' }
             # Keep the old Go list algorithm and expose its native reader
             # to the same counter as the repaired implementation (#3380).
@@ -3713,11 +3718,18 @@ jobs:
             git restore --source=HEAD --staged --worktree -- @lateTests
             if ($LASTEXITCODE) { throw 'Cannot install the later tests' }
             Invoke-AuditedUnits 'late' $late
+            # After save retirement was fixed, a command could still publish
+            # while the proxy checked a saved file in the same batch (#3376).
+            git restore --source=cd9d4e2c6e8688a60f5fbbce8a129154dea875ec --staged --worktree -- @trees
+            if ($LASTEXITCODE) { throw 'Cannot restore the save comparison control' }
+            git restore --source=HEAD --staged --worktree -- $orderTest
+            if ($LASTEXITCODE) { throw 'Cannot install the publication order test' }
+            Invoke-AuditedUnits 'publication' $publication
           } finally {
             git restore --source=HEAD --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
@@ -3806,7 +3818,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|publication|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }
