@@ -627,9 +627,7 @@ func (s *residentCheckState) run(
     // TypeScript batch is complete, so this reply needs no recovery check.
     fmt.Fprintln(&stderr, err)
     shimdw.FormatMixedDiagnostics(&stderr, astDiags, nil, opts.cwd)
-    response := s.response(2, stdout, stderr, reused)
-    response.TypeScriptDiagnosticsReported = true
-    return response
+    return s.checkedResponse(2, stdout, stderr, reused)
   }
   printLintDiagnosticsTiming(&stdout, opts.diagnostics, timing)
   if opts.diagnostics {
@@ -640,7 +638,7 @@ func (s *residentCheckState) run(
       s.programLoads,
       s.programUpdates,
       reused,
-      s.checkedFiles(),
+      s.program.checkedFiles,
     )
   }
   warnUnknownRules(&stderr, unknown)
@@ -653,10 +651,16 @@ func (s *residentCheckState) run(
   ); count > 0 {
     status = 2
   }
+  return s.checkedResponse(status, stdout, stderr, reused)
+}
+
+// checkedResponse acknowledges the complete TypeScript batch, even when lint
+// failed (#1869). Only that batch can report work for this request. An earlier
+// failure may leave a warm Program with the previous batch's count (#3279).
+func (s *residentCheckState) checkedResponse(status int, stdout, stderr bytes.Buffer, reused bool) serveCheckResponse {
   response := s.response(status, stdout, stderr, reused)
-  // The loaded Program's complete TypeScript batch is in this reply, so a
-  // failing status needs no independent recovery check (#1869).
   response.TypeScriptDiagnosticsReported = true
+  response.Telemetry.CheckedFiles = s.program.checkedFiles
   return response
 }
 
@@ -675,7 +679,6 @@ func (s *residentCheckState) response(
       ProgramLoads:   s.programLoads,
       ProgramUpdates: s.programUpdates,
       Reused:         reused,
-      CheckedFiles:   s.checkedFiles(),
     },
     WorkspaceOwner:   s.workspaceOwner(),
     WorkspaceConfigs: s.workspaceConfigs(),
@@ -691,13 +694,6 @@ func (s *residentCheckState) lookups() *shimcompiler.UnresolvedLookups {
   }
   found := shimcompiler.UnresolvedLookupsOf(s.program.tsProgram, s.program.compilerHostFS())
   return &found
-}
-
-func (s *residentCheckState) checkedFiles() int {
-  if s.program == nil {
-    return 0
-  }
-  return s.program.checkedFiles
 }
 
 func (s *residentCheckState) workspaceOwner() string {
