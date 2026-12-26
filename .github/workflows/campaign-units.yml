@@ -2247,6 +2247,12 @@ jobs:
           for trigger in idle busy; do
             grep -F "$trigger: releases after 7 overlapping answers and one more with growth=true: got 1, want 2" "$log"
           done
+          git restore --source=3b37cd08a99e387e41495d3b01f7b7e0e01848d0 --worktree -- "$file"
+          if go test -count=1 -v -run '^TestReleaserObservesOverlappingDeadlines$' ./packages/ttsc/driver/residentmemory >>"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          grep -F 'expired: calls at completion = 1, want 2' "$log"
           git restore --source=HEAD --worktree -- "$file"
           go test -count=1 -v ./packages/ttsc/driver/residentmemory 2>&1 | tee -a "$log"
       - name: Reproduce missing lint repair paths and publication
