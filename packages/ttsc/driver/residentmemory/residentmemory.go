@@ -73,6 +73,8 @@ type Releaser struct {
   answers   int
   baseline  uint64
   releasing bool
+  // expired means the latest answer's idle period ended during a release.
+  expired bool
 }
 
 // New returns a Releaser that calls release after idle; nil means
@@ -156,13 +158,24 @@ func (r *Releaser) beginLocked() {
   r.timer, r.answers, r.releasing = nil, 0, true
 }
 
-// run releases and records what stays held.
+// run records what each release left. An answer during a release can leave
+// more garbage. Once its idle period expires the running worker owns that
+// turn too, unless a request or another answer cancels it first (#3214).
 func (r *Releaser) run() {
-  r.release()
-  held := r.held()
-  r.mutex.Lock()
-  defer r.mutex.Unlock()
-  r.baseline, r.releasing = held, false
+  for {
+    r.release()
+    held := r.held()
+    r.mutex.Lock()
+    r.baseline = held
+    if !r.expired {
+      r.releasing = false
+      r.mutex.Unlock()
+      return
+    }
+    r.expired = false
+    r.beginLocked()
+    r.mutex.Unlock()
+  }
 }
 
 // BeforeRequest cancels a scheduled release that has not started; call it
@@ -186,32 +199,30 @@ func (r *Releaser) BeforeRequest() {
 // cancelLocked stops the scheduled release and retires its generation.
 func (r *Releaser) cancelLocked() {
   r.generation++
+  r.expired = false
   if r.timer != nil && r.timer.Stop() {
     r.done.Done()
   }
   r.timer = nil
 }
 
-// fire runs the release scheduled as generation unless an answer or a request
-// moved it since. A release that is already running began before this answer,
-// so it can keep this answer's garbage: the host waits out another idle period
-// and releases then, instead of dropping the schedule.
+// fire runs the latest scheduled release or hands its elapsed deadline to
+// the worker already running. Its Wait share covers both calls.
 func (r *Releaser) fire(generation uint64) {
   defer r.done.Done()
   r.mutex.Lock()
-  current := generation == r.generation && r.timer != nil
-  if current && r.releasing {
-    current = false
-    r.done.Add(1)
-    r.timer = time.AfterFunc(r.idle, func() { r.fire(generation) })
+  if generation != r.generation || r.timer == nil {
+    r.mutex.Unlock()
+    return
   }
-  if current {
-    r.beginLocked()
+  if r.releasing {
+    r.timer, r.expired = nil, true
+    r.mutex.Unlock()
+    return
   }
+  r.beginLocked()
   r.mutex.Unlock()
-  if current {
-    r.run()
-  }
+  r.run()
 }
 
 // Wait blocks until every release that fired returns and no release is
