@@ -2917,6 +2917,179 @@ jobs:
           });
           TRACE
           node "$RUNNER_TEMP/heap-trace.cjs" 2>&1 | tee "$RUNNER_TEMP/heap_trace.log"
+      # A build over every source starts about 400 ms after the last write.
+      # Profile each thread of the launcher over such waves. No limit is set:
+      # the numbers belong to one machine.
+      - name: Profile the watch threads across full edits
+        id: watch_trace
+        if: always()
+        shell: bash
+        run: |
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/src' EXIT
+          mkdir -p "$RUNNER_TEMP/watch-bin" "$RUNNER_TEMP/watch-trace"
+          go build -o "$RUNNER_TEMP/watch-bin/" ./packages/ttsc/cmd/ttsc ./packages/ttsc/cmd/ttsc-compile
+          cat >"$RUNNER_TEMP/watch-hook.cjs" <<'HOOK'
+          const fs = require("node:fs");
+          const inspector = require("node:inspector");
+          const path = require("node:path");
+          const { threadId } = require("node:worker_threads");
+          const directory = process.env.WATCH_TRACE;
+          const session = new inspector.Session();
+          session.connect();
+          session.post("Profiler.enable");
+          session.post("Profiler.setSamplingInterval", { interval: 100 });
+          const summarize = ({ nodes, samples, timeDeltas }) => {
+            const byId = new Map(nodes.map((node) => [node.id, node]));
+            for (const node of nodes)
+              for (const child of node.children ?? []) byId.get(child).parent = node;
+            const name = ({ callFrame: f }) =>
+              `${f.functionName || "(anonymous)"} ${path.basename(f.url)}:${f.lineNumber + 1}`;
+            const own = new Map();
+            const all = new Map();
+            const add = (map, key, ms) => map.set(key, (map.get(key) ?? 0) + ms);
+            samples.forEach((id, i) => {
+              const ms = timeDeltas[i] / 1000;
+              let node = byId.get(id);
+              add(own, name(node), ms);
+              const seen = new Set();
+              for (; node !== undefined; node = node.parent) {
+                const key = name(node);
+                if (!seen.has(key)) add(all, key, ms);
+                seen.add(key);
+              }
+            });
+            const top = (map, count) =>
+              [...map]
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, count)
+                .map(([key, ms]) => `    ${ms.toFixed(1).padStart(8)} ${key}`)
+                .join("\n");
+            return `  self\n${top(own, 30)}\n  total\n${top(all, 60)}\n`;
+          };
+          let phase = "";
+          setInterval(() => {
+            let next = "";
+            try {
+              next = fs.readFileSync(path.join(directory, "phase"), "utf8");
+            } catch {}
+            if (next === phase) return;
+            const ended = phase;
+            phase = next;
+            if (next !== "") session.post("Profiler.start");
+            else
+              session.post("Profiler.stop", (error, result) => {
+                fs.writeFileSync(
+                  path.join(directory, `${ended}.${process.pid}.${threadId}.txt`),
+                  error ? String(error.message) : summarize(result.profile),
+                );
+              });
+          }, 20).unref();
+          HOOK
+          cat >"$RUNNER_TEMP/watch-trace.cjs" <<'TRACE'
+          const { fork } = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const directory = process.env.WATCH_TRACE;
+          const phase = path.join(directory, "phase");
+          const rest = (ms) => new Promise((done) => setTimeout(done, ms));
+          const root = path.resolve("packages/ttsc");
+          const main = async () => {
+            const files = fs
+              .readdirSync(path.join(root, "src"), {
+                recursive: true,
+                encoding: "utf8",
+              })
+              .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
+              .sort()
+              .map((file) => path.join(root, "src", file));
+            const originals = files.map((file) => fs.readFileSync(file, "utf8"));
+            const child = fork(
+              path.join(root, "lib/launcher/ttsc.js"),
+              ["--watch", "--preserveWatchOutput", "--noEmit", "-p", "tsconfig.json"],
+              {
+                cwd: root,
+                execArgv: [],
+                stdio: ["ignore", "pipe", "inherit", "ipc"],
+                env: {
+                  ...process.env,
+                  NODE_OPTIONS: `--require ${path.join(process.env.RUNNER_TEMP, "watch-hook.cjs")}`,
+                  TTSC_BINARY: path.join(process.env.RUNNER_TEMP, "watch-bin/ttsc"),
+                },
+              },
+            );
+            let from = performance.now();
+            let marks = [];
+            let ended = false;
+            child.once("exit", () => (ended = true));
+            child.stdout.setEncoding("utf8").on("data", (text) => {
+              const at = (performance.now() - from).toFixed(0);
+              for (const [mark] of text.matchAll(/rebuilding|build (?:complete|failed)/g))
+                marks.push(`${mark}@${at}`);
+            });
+            let sequence = 0;
+            const settle = () =>
+              new Promise((resolve, reject) => {
+                const id = `settle-${++sequence}`;
+                const hear = (message) => {
+                  if (message?.type !== "ttsc.watch.settled" || message.id !== id)
+                    return;
+                  child.off("message", hear);
+                  resolve();
+                };
+                child.on("message", hear);
+                child.once("exit", () => reject(new Error("the watch ended")));
+                child.send({ id, type: "ttsc.watch.settle" });
+              });
+            while (!marks.some((mark) => mark.startsWith("build"))) {
+              if (ended) throw new Error("the watch ended");
+              await rest(20);
+            }
+            await settle();
+            console.log(`first ${marks.join(" ")}`);
+            for (const count of [1, 100, files.length])
+              for (let round = 0; round < 4; ++round) {
+                // The first round warms the threads up.
+                const name = `${count}-files-round-${round}`;
+                if (round !== 0) fs.writeFileSync(phase, name);
+                await rest(200);
+                marks = [];
+                from = performance.now();
+                for (let i = 0; i < count; ++i)
+                  fs.writeFileSync(
+                    files[i],
+                    `${originals[i]}\nexport const probeTrace${i} = ${round};\n`,
+                  );
+                const written = performance.now() - from;
+                while (!marks.some((mark) => mark.startsWith("build"))) {
+                  if (ended) throw new Error("the watch ended");
+                  await rest(5);
+                }
+                await settle();
+                console.log(
+                  `${name}: written=${written.toFixed(0)} ${marks.join(" ")}`,
+                );
+                fs.rmSync(phase, { force: true });
+                await rest(400);
+              }
+            for (const file of fs.readdirSync(directory).sort())
+              if (/round-3\./.test(file))
+                console.log(
+                  `${file}\n${fs.readFileSync(path.join(directory, file), "utf8")}`,
+                );
+            await new Promise((resolve) => {
+              child.once("exit", resolve);
+              child.send({ id: "stop", type: "ttsc.watch.stop" });
+            });
+          };
+          main().then(
+            () => process.exit(0),
+            (error) => {
+              console.error(error);
+              process.exit(1);
+            },
+          );
+          TRACE
+          WATCH_TRACE="$RUNNER_TEMP/watch-trace" timeout 180 node "$RUNNER_TEMP/watch-trace.cjs" 2>&1 | tee "$RUNNER_TEMP/watch_trace.log"
       - name: Reproduce stale import names and retained checked bindings
         id: imports_before
         if: always()
