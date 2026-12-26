@@ -8,10 +8,10 @@ import { sendLinuxWatchHelper } from "./sendLinuxWatchHelper";
  *
  * The kernel queues an event before the write that caused it returns, and the
  * helper answers only after reading its queue empty and writing every event
- * ahead of the answer. An answered sync therefore proves every edit made before
- * it has reached its subscriptions. An unanswered one proves nothing
- * (samchon/ttsc#1428), and gives up after a second, so a helper that stopped
- * answering cannot hold a delivery.
+ * ahead of the answer. A queue overflow refuses every pending sync because
+ * the helper cannot deliver the dropped events (#3351). A sync without an
+ * answer gives up after a second so a stalled helper cannot hold delivery
+ * (samchon/ttsc#1428).
  *
  * @param helper The helper to sync.
  * @param onAnswer Told whether the helper answered, synchronously with the
@@ -21,8 +21,8 @@ import { sendLinuxWatchHelper } from "./sendLinuxWatchHelper";
  *   joining a shared watch does (`subscribeLinuxDirectoryWatch`), acts here.
  * @param timeout How long to wait for the answer, in milliseconds.
  * @evidence contracts/common.md#principled-implementation
- *   An id-bound acknowledgment certifies queue ordering; timeout or submission
- *   failure resolves false and cannot authorize reuse from silence.
+ *   An id-bound acknowledgment certifies queue ordering. Timeout, queue loss
+ *   or submission failure resolves false and cannot authorize reuse from silence.
  * @evidence contracts/common.md#clear-and-simple-design
  *   One idempotent release handles replies, failure and timeout; the synchronous
  *   callback preserves line order for joining observers.
@@ -43,7 +43,7 @@ import { sendLinuxWatchHelper } from "./sendLinuxWatchHelper";
  *   independent calls need their own queue position and synchronous callback.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   A request owns one timer, map entry and helper reference until acknowledgment,
- *   failed submission, helper termination or the one-second deadline releases it.
+ *   queue loss, failed submission, helper termination or the one-second deadline.
  */
 export function syncLinuxWatchHelper(
   helper: LinuxWatchHelper,

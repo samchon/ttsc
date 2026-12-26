@@ -21,15 +21,15 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  * each one asynchronously. A directory is read only once its watch is live, so
  * the opening interval can be covered by enumeration or delivered events.
  * Successful initial readiness requires admitted directories to be watched and
- * enumerated. This is not an atomic tree snapshot; native loss still arrives as
- * a conservative unnamed event. Failure resolves false, and later failure does
- * not change an already resolved readiness Promise.
+ * enumerated. A queue overflow can hide both new directories and the removal
+ * of existing watches. Live observers forward one unnamed event before the
+ * shared subscription withdraws coverage (#3351). Failure resolves pending
+ * readiness to false. A later failure reaches the owner through `onError`.
  *
  * Events reach `listener` as a recursive watch reports them: the event type and
  * the changed path relative to `root`, or `null` when the backend could not
- * name the entry, which may then be anything below the root. The helper reports
- * dropped events that way to every watch at once, and the observer passes them
- * on as one. A root that cannot be watched throws, exactly as `fs.watch` does,
+ * name the entry, which may then be anything below the root.
+ * A root that cannot be watched throws, exactly as `fs.watch` does,
  * or resolves `ready` to `false`. Any other watch that cannot be opened or that
  * fails while its directory still exists, the per-user limit among the causes,
  * reaches `onError`, since the observer can no longer claim to cover what it
@@ -57,7 +57,7 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  *   subscriptions own native handles and track batches own widened admission.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Admission follows caller responsibility, not a hardcoded tree blacklist;
- *   lost names remain a conservative root-wide event and watch failures withdraw coverage.
+ *   dropped events withdraw coverage even if the input still looks unchanged.
  * @evidence contracts/common.md#meaningful-documentation
  *   Native paragraphs and return comments distinguish initial coverage, dynamic
  *   discovery, failure and widened track scope under the documentation skill.
@@ -167,6 +167,7 @@ export function openLinuxDirectoryObserver(
         directory,
         (eventType, filename) => deliver(directory, eventType, filename),
         () => {
+          if (closed || failed) return;
           // Only confirmed absence retires descendant coverage. A failed
           // presence observation does not prove that those directories vanished.
           if (directory !== base) {
@@ -244,7 +245,7 @@ export function openLinuxDirectoryObserver(
     eventType: string,
     filename: string | null,
   ): void => {
-    if (closed) return;
+    if (closed || failed) return;
     if (filename === null) {
       if (unattributed) return;
       unattributed = true;
@@ -295,6 +296,7 @@ export function openLinuxDirectoryObserver(
       }
     },
     track: (file, subtree = false) => {
+      if (closed || failed) return;
       const absolute = path.resolve(file);
       if (!pathIsWithin(absolute, base)) return;
       // Once every watch this call opened is live, the path may have changed
