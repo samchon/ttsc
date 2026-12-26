@@ -17,8 +17,10 @@ export class TtscBenchmarkWatchReports {
   private partial = "";
   /** Complete lines of the current report, excluding earlier builds. */
   private lines: string[] = [];
-  /** A rebuild started after the latest marker. Initially false. */
-  private started = false;
+  /** Arrival of the open rebuild marker in ms, absent between builds. */
+  private started?: number;
+  /** Start and end marker arrivals in ms, collected only during a wave. */
+  private wave?: { start: number | undefined; end: number }[];
   /** Outcome of the last complete marker. Unset before the first build. */
   private failed: boolean | undefined;
 
@@ -29,10 +31,11 @@ export class TtscBenchmarkWatchReports {
     for (const raw of lines) {
       const line = stripVTControlCharacters(raw);
       this.lines.push(line);
-      if (line.startsWith("[ttsc] rebuilding at ")) this.started = true;
+      if (line.startsWith("[ttsc] rebuilding at ")) this.started = at;
       const marker = /^\[ttsc\] watch build (complete|failed)\r?$/.exec(line);
       if (marker === null) continue;
-      this.started = false;
+      this.wave?.push({ start: this.started, end: at });
+      this.started = undefined;
       this.failed = marker[1] === "failed";
       this.output = this.lines.join("\n");
       this.lines = [];
@@ -41,6 +44,25 @@ export class TtscBenchmarkWatchReports {
       for (const key of this.probes())
         if (!this.seen.has(key)) this.seen.set(key, at);
     }
+  }
+
+  /** Record only the builds of the coming edits or repair. */
+  public beginWave(): void {
+    this.seen.clear();
+    this.wave = [];
+  }
+
+  /** Format marker offsets after settlement, outside the measured interval. */
+  public endWave(from: number): string {
+    const wave = this.wave;
+    if (!wave?.length) throw new Error("No builds in watch wave.");
+    this.wave = undefined;
+    const offsets = wave.map(({ start, end }) => {
+      const first = start === undefined ? "?" : (start - from).toFixed(1);
+      return `${first}..${(end - from).toFixed(1)}`;
+    });
+    const unit = wave.length === 1 ? "build" : "builds";
+    return `${wave.length} ${unit} [${offsets.join(", ")}] ms`;
   }
 
   /**
@@ -62,7 +84,8 @@ export class TtscBenchmarkWatchReports {
     const opening =
       this.partial.length !== 0 &&
       (start.startsWith(this.partial) || this.partial.startsWith(start));
-    if (this.count !== builds || this.started || opening) return "renew";
+    if (this.count !== builds || this.started !== undefined || opening)
+      return "renew";
     return "idle";
   }
 

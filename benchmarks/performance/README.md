@@ -65,6 +65,8 @@ Each group runs first with valid edits, then with a distinct type error per file
 
 The report lists the CPU model of each runner. In each burst total and clean rebuild, `writes` gives the median elapsed time from the start of the group through the last file write. It includes scheduled pauses and any contention with the watcher. The report keeps each turn's write span alongside its total. Verdicts still compare the full durations.
 
+Each timing turn also logs the number of completed builds per group and the arrival times of their start and end markers, in milliseconds from the start of the group. A missing start appears as `?`. Markers arriving in one stdout chunk share a timestamp. These offsets help distinguish repeated builds from one long wait. They include output delivery time and do not measure compiler CPU time.
+
 For each memory turn, `editPeaks` records the edit group active when the observed process tree first reached its maximum during edits. The launcher and descendant readings come from that same sample. The group includes the pause after the edit. Memory held from earlier work can contribute to the peak.
 
 During Linux watch memory turns, a worker reads the process table independently of the writer. It waits 20 ms between reads. Each sample belongs to the edit group active when collection began, even when the harness receives it after a burst. Older runs could miss all samples during synchronous writes. Short spikes between readings can still go unseen. Timing turns run without the sampler.

@@ -128,7 +128,12 @@ export class TtscBenchmarkPerformanceReleaseWatch {
    * Restoring the originals must yield a clean build.
    */
   public async stress(
-    record: (name: string, ms: number, writeSpan?: number) => void,
+    record: (
+      name: string,
+      ms: number,
+      writeSpan?: number,
+      builds?: string,
+    ) => void,
     phase: (label: string) => void,
   ): Promise<void> {
     const src = path.join(this.directory, "src");
@@ -154,7 +159,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
         const expected = errors
           ? targets.map((_, i) => key(i, wave.passes - 1))
           : [];
-        this.reports.seen.clear();
+        this.reports.beginWave();
         let count = this.reports.count;
         const start = performance.now();
         const times = await TtscBenchmarkWatchBurst.send(wave, (i, pass) => {
@@ -172,7 +177,12 @@ export class TtscBenchmarkPerformanceReleaseWatch {
         await this.until(label, () => this.reports.count > count);
         await this.settle(0);
         this.reports.verify(expected);
-        record(`${label}, total`, this.reports.last - start, written - start);
+        record(
+          `${label}, total`,
+          this.reports.last - start,
+          written - start,
+          this.reports.endWave(start),
+        );
         record(`${label}, after last write`, this.reports.last - written);
         if (wave.interval && errors)
           expected.forEach((id, i) =>
@@ -184,6 +194,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
       }
 
       phase(`${name}, clean rebuild`);
+      this.reports.beginWave();
       const repair = performance.now();
       const count = this.reports.count;
       for (const file of targets)
@@ -196,6 +207,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
         `${name}, clean rebuild`,
         this.reports.last - repair,
         restored - repair,
+        this.reports.endWave(repair),
       );
     }
   }

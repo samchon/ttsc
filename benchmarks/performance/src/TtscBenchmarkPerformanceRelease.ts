@@ -183,21 +183,25 @@ export class TtscBenchmarkPerformanceRelease {
         const order = turn % 2 === 0 ? variants : [...variants].reverse();
         for (const variant of order) {
           const said: string[] = [];
+          const waves: string[] = [];
           await task(
             variant,
-            (name, unit, value, writeSpan) => {
+            (name, unit, value, writeSpan, builds) => {
               if ((unit === "MiB") !== observed) return;
               if (value === undefined) {
                 said.push(`${name} not read`);
                 return;
               }
               said.push(`${name} ${value.toFixed(1)} ${unit}`);
+              if (builds) waves.push(`${name} ${builds}`);
               if (turn >= 0)
                 this.report.record(name, unit, variant, value, writeSpan);
             },
             observed,
           );
           process.stdout.write(`${turn} ${variant}: ${said.join(", ")}\n`);
+          for (const wave of waves)
+            process.stdout.write(`${turn} ${variant} markers: ${wave}\n`);
         }
       }
     }
@@ -326,8 +330,12 @@ export class TtscBenchmarkPerformanceRelease {
           const phase = (label: string) => {
             if (memory) memory.phase = label;
           };
-          const timing = (label: string, ms: number, writeSpan?: number) =>
-            record(`${name}, ${label}`, "ms", ms, writeSpan);
+          const timing = (
+            label: string,
+            ms: number,
+            writeSpan?: number,
+            builds?: string,
+          ) => record(`${name}, ${label}`, "ms", ms, writeSpan, builds);
           for (let index = 0; index < 6; ++index) {
             for (const edit of round(index)) {
               phase(edit.name);
@@ -528,13 +536,15 @@ export class TtscBenchmarkPerformanceRelease {
 export namespace TtscBenchmarkPerformanceRelease {
   /**
    * Takes one sample. It ignores a unit that the present turn does not measure,
-   * and a value that could not be read counts as no sample.
+   * and a value that could not be read counts as no sample. Optional build
+   * marker offsets in ms go to the turn log only.
    */
   export type Recorder = (
     name: string,
     unit: ITtscBenchmarkPerformanceRelease.Unit,
     value: number | undefined,
     writeSpan?: number,
+    builds?: string,
   ) => void;
 
   /** One edit of a watch session. */

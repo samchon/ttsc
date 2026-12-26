@@ -10,10 +10,11 @@ import { TtscBenchmarkWatchReports as Reports } from "../../../../../benchmarks/
  * 2. Rewrite the whole population three times with no intervening pause.
  * 3. Deliver partial, stale and complete reports around a settlement receipt.
  *    Reject marker text in diagnostics and renew after a newer build (#3173).
- * 4. Repair every file and reject an unrelated compiler error.
+ * 4. Repair every file, reject unrelated errors and separate consecutive builds
+ *    from one slow build using the received markers (#3204).
  *
  * @evidence contracts/testing.md#behavioral-verification The benchmark scheduler calls a supplied writer. Its stdout reader consumes split markers and checks the last build against the revisions requested.
- * @evidence contracts/testing.md#independent-expectations The ten deadlines, file order, report times and desired diagnostic keys are literal values.
+ * @evidence contracts/testing.md#independent-expectations The ten deadlines, file order, report times, marker offsets and desired diagnostic keys are literal values.
  * @evidence contracts/testing.md#distinguishing-cases A slow write consumes part of the interval. A stale revision has the right error count. A partial report and a clean report together cannot stand for a full revision.
  * @evidence contracts/testing.md#execution-ownership In-memory writes, time and output chunks belong to the unit. No compiler, timer or child process runs.
  */
@@ -91,4 +92,28 @@ export async function test_benchmark_watch_bursts_require_the_final_revision(): 
   for (const bad of [2, 3.5, NaN, Infinity, "3", undefined])
     assert.throws(() => latest.settlement(bad, 3), /build count/);
   latest.verify([]);
+
+  latest.beginWave();
+  latest.receive("[ttsc] rebuild", 401);
+  latest.receive("ing at 01:00:00\n", 409);
+  latest.receive(clean + "[ttsc] rebuilding at 01:00:01\n", 450);
+  latest.receive(one + two + failed, 510);
+  latest.verify(wanted);
+  assert.equal(latest.endWave(400), "2 builds [9.0..50.0, 50.0..110.0] ms");
+  latest.receive(clean, 520);
+  latest.beginWave();
+  assert.equal(latest.seen.size, 0);
+  latest.receive("[ttsc] rebuilding at 01:00:02\n" + clean, 625);
+  latest.verify([]);
+  assert.equal(latest.endWave(550), "1 build [75.0..75.0] ms");
+  latest.beginWave();
+  latest.receive(clean, 710);
+  assert.equal(latest.endWave(700), "1 build [?..10.0] ms");
+  assert.throws(() => latest.endWave(700), /No builds/);
+  const zero = new Reports();
+  zero.beginWave();
+  zero.receive("[ttsc] rebuilding at 00:00:00\n", 0);
+  assert.equal(zero.settlement(0, 0), "renew");
+  zero.receive(clean, 1);
+  assert.equal(zero.endWave(0), "1 build [0.0..1.0] ms");
 }
