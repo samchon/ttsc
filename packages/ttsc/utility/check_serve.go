@@ -154,7 +154,7 @@ type checkServeState struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Incremental updates use the upstream ReuseProgram through driver.Session; hooks that mutate ASTs never see a reused Program.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the request semantics, the residency limit and the exit statuses.
 // @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read through the compiler's filesystem, which decodes them as a load does; Program file names pass through as the compiler spells them.
-// @evidence contracts/performance.md#efficient-algorithms A resident cycle applies each changed member and checks affected files. A reload constructs the ordered file list in one pass. A held list costs constant work on in-place edits.
+// @evidence contracts/performance.md#efficient-algorithms A resident cycle reads and applies each distinct absolute source path once and checks affected files. A reload constructs the ordered file list in one pass. A held list costs constant work on in-place edits.
 // @evidence contracts/performance.md#reuse-equivalent-work Compatible cycles keep one Program and the file list its unchanged structure proves.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits, and beside a failing load the dropped one the next load may borrow from; a successful load and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); the end of the stream cancels one that waits and does not join one that runs, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
@@ -324,10 +324,17 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   if len(req.External) != 0 {
     s.session.Program().InvalidateLinkedDiagnostics()
   }
-  external := map[string]struct{}{}
+  // Linked checks above receive the reported spellings. For disk reads, a
+  // repeated absolute path supplies one text to the entire batch (#3275).
+  type pathState uint8
+  const (
+    external pathState = iota + 1
+    visited
+  )
+  paths := map[string]pathState{}
   for _, location := range req.External {
     if resolved, err := filepath.Abs(location); err == nil {
-      external[filepath.Clean(resolved)] = struct{}{}
+      paths[resolved] = external
     }
   }
   // Every file is read before the first one is applied, so a file that cannot be
@@ -342,8 +349,14 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       s.retire()
       return false
     }
-    resolved = filepath.Clean(resolved)
-    if _, declared := external[resolved]; declared && !s.session.Contains(resolved) {
+    previous := paths[resolved]
+    if previous == visited {
+      continue
+    }
+    if len(req.Changed) > 1 {
+      paths[resolved] = visited
+    }
+    if previous == external && !s.session.Contains(resolved) {
       suspect = true
       continue
     }
