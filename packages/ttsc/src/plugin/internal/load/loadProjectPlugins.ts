@@ -699,7 +699,7 @@ export namespace loadProjectPlugins {
       }));
     // One reading of each source directory, shared by package selection and
     // every build below and reported as the state the binaries were keyed on.
-    const sourceDigests = new Map<string, string>();
+    const sourceDigests = cache.sourceDigests;
     // And one reading of the environment each build directory is keyed on, which
     // a plugin module root's state reports as it is.
     const environmentDigests = new Map<string, string>();
