@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -10,7 +11,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * build. A null result once reached producer policy outside recovery (#3327).
  *
  * 1. Park a build with and without an older record for the same request.
- * 2. Damage one field of the job, leaving its outputs and address intact.
+ * 2. Damage one field and refresh the checksum so only the field can refuse it.
  * 3. Request the old input through inline and deferred publication.
  * 4. Require the stored bytes or one fresh build with no malformed seed.
  *
@@ -96,6 +97,11 @@ export function test_runtimebuildcache_rejects_malformed_parked_results(): void 
         else if (damage === "verdict")
           Object.assign(job.result, { checkFailed: true, status: 1 });
         else if (damage !== "policy") delete job.result[damage];
+        delete job.checksum;
+        job.checksum = crypto
+          .createHash("sha256")
+          .update(JSON.stringify(job))
+          .digest("hex");
         fs.writeFileSync(file, JSON.stringify(job));
 
         assert.equal(

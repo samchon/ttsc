@@ -423,7 +423,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       RuntimeBuildCache.park({
         outputs: path.join(root, "absent"),
         parked,
-        job: { format: "ttsx-runtime-parked-v1" },
+        job: { format: "ttsx-runtime-parked-v2" },
       }),
       false,
     );

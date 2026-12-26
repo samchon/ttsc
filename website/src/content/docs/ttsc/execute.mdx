@@ -91,7 +91,9 @@ A cache miss costs what an uncached run costs. The fresh build runs once and the
 
 Set `TTSC_EXPLAIN_CACHE=1` to write structured cache decisions to stderr, including the project, an unsupported plugin and its stage, and the reason reuse or publication was refused. Ordinary execution stays quiet, also when a build is not stored: its program runs the same code, and stderr belongs to that program. Explanation output is best effort: a closed or unavailable stderr channel does not change program execution. For example, `missing-emit-observations` names a transform that cannot prove a reusable generation. `input-snapshot-failed`, `producer-input-observations-changed` and document/output limits describe different fallback causes. A build that read an input on a drive without a clock reference, such as a project on another drive than the system cache, reports `compiler-observations-unavailable` once: the next build of the same project traces its resolution before compiling and is recorded, and later runs reuse it. A store that refuses the marker recording that decision reports `pretrace-marker-refused`, `aliased-cache-directory` or `pretrace-marker-unwritable`.
 
-Before adopting a parked build, `ttsx` checks that each reported output is a regular file under the parked directory. Missing files and symbolic links prevent adoption. This check reads directory entries without reading the output bytes.
+`ttsx` skips a parked build if its job checksum fails or its output files have changed. It compares regular file names, native file identities, sizes and modification and change times before adoption, publication or incremental reuse. This check reads no output bytes. It cannot detect damage that preserves all those properties. Use `--no-cache` if you suspect such damage.
+
+`ttsx` declines to cache a compile when it cannot verify a missing referenced configuration or directory against the compile's clock. It derives package metadata and the file hash from the same bytes.
 
 A failed dependency check can supply a verified verdict without outputs. It cannot supply a parked script. If a cached diagnostic is malformed, `ttsx` skips that result.
 

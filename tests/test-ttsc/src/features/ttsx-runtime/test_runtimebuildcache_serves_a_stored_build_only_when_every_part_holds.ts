@@ -251,7 +251,13 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
     (parked: string): void => {
       const file = path.join(parked, "job.json");
       const entry = JSON.parse(fs.readFileSync(file, "utf8")) as Entry;
-      fs.writeFileSync(file, JSON.stringify(change(entry)));
+      delete entry.checksum;
+      const changed = change(entry);
+      const checksum = crypto
+        .createHash("sha256")
+        .update(JSON.stringify(changed))
+        .digest("hex");
+      fs.writeFileSync(file, JSON.stringify({ ...changed, checksum }));
     };
   const removeMap = (parked: string) =>
     fs.unlinkSync(path.join(parked, "outputs", "main.js.map"));
