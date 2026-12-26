@@ -224,8 +224,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   time for attempt-local refutation identity. This is not an input proof.
  *   Publishing writes the payloads the store lacks, and adoption confirms the
  *   named ones with one directory listing and reads none. An adoption writes
- *   one marker with its module and map keys. Pruning reads that list only if
- *   the manifest has gone or changed.
+ *   one marker with its module and map keys. Pruning reads that list when
+ *   the manifest has gone or changed, or the reader arrived during eviction.
  *   Pruning materializes all N store names, launches concurrent stats for J
  *   JSON entries, sorts J last-use observations and scans names again for
  *   abandoned state. A changed manifest takes one pass to collect distinct
@@ -247,8 +247,9 @@ const MARKING = new Map<string, Promise<boolean>>();
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Each process marks its last state per identity. A lazy reader keeps its
- *   own keys across replacement at the same path. A prune keeps all such
- *   live states, then fills vacant slots up to four states per identity.
+ *   own keys across replacement at the same path. Older pruners can protect
+ *   only the current manifest. A prune keeps all live states, then fills
+ *   vacant slots up to four states per identity.
  *   History adds at most 32 publications and 256 MiB across the store.
  *   Each manifest counts once, as does each distinct payload beyond those
  *   kept live. An incomplete inventory defers eviction so a lazy reader keeps
@@ -571,6 +572,15 @@ function holdLock(
   };
 }
 
+/** The publication name and fingerprint, absent on a publisher or old marker. */
+function readerGeneration(marker: string): string | undefined {
+  const end = marker.indexOf("_");
+  return end !== -1 &&
+    SharedCompilePayloads.isKey(marker.slice(marker.indexOf(".") + 1, end))
+    ? marker.slice(0, end)
+    : undefined;
+}
+
 /**
  * Keep live publications first, then recent history within the remaining
  * identity slots and both history budgets. Unless another worker is publishing,
@@ -599,16 +609,16 @@ async function prunePublications(
   const readers = new Map<string, string>();
   const markers = await io.readdir(uses).catch(missing);
   for (const marker of markers ?? []) {
-    const dot = marker.lastIndexOf(".");
     const file = path.join(uses, marker);
     const name = marker.slice(0, marker.indexOf("."));
-    const fingerprint = marker.slice(name.length + 1, dot);
-    if (!ProcessOwner.gone(marker.slice(dot + 1), file)) {
+    const generation = readerGeneration(marker);
+    const owner = marker.slice((generation ?? name).length + 1);
+    if (!ProcessOwner.gone(owner, file)) {
       const present = await io
         .access(path.join(store, `${name}.json`))
         .then(() => true, missing);
-      if (SharedCompilePayloads.isKey(fingerprint)) {
-        readers.set(marker, marker.slice(0, dot));
+      if (generation !== undefined) {
+        readers.set(marker, generation);
         continue;
       }
       if (present) {
@@ -673,7 +683,12 @@ async function prunePublications(
     const text = await io
       .readFile(path.join(uses, marker), "utf8")
       .catch(missing);
-    if (text === undefined) return;
+    if (text === undefined) {
+      // The same owner can adopt this generation again before retirement.
+      // Its name alone cannot stand for keys we never read (#3299).
+      readers.delete(marker);
+      return;
+    }
     for (const key of text.split("\n"))
       if (SharedCompilePayloads.isKey(key)) keys.add(key);
   };
@@ -770,10 +785,7 @@ async function prunePublications(
     }
     // A new reader may have marked an adoption since the first listing.
     for (const marker of (await io.readdir(uses).catch(missing)) ?? [])
-      if (
-        !readers.has(marker) &&
-        SharedCompilePayloads.isKey(marker.split(".")[1])
-      )
+      if (!readers.has(marker) && readerGeneration(marker) !== undefined)
         await keepReader(marker, keys);
     return keys;
   };
@@ -887,8 +899,10 @@ async function markUsed(
   await fs.promises.utimes(file, now, now).catch(() => undefined);
   const uses = path.join(store, USES);
   const name = path.basename(file, ".json");
-  const generation = reader ? `.${reader.fingerprint}` : "";
-  const marker = path.join(uses, `${name}${generation}.${ProcessOwner.name()}`);
+  // Released pruners look up everything before the last dot as the
+  // publication name. Keep the fingerprint in the suffix with the owner.
+  const generation = reader ? `${reader.fingerprint}_` : "";
+  const marker = path.join(uses, `${name}.${generation}${ProcessOwner.name()}`);
   // Only this process's latest state of an identity stays live.
   const owner = `${path.resolve(store)}\0${name.slice(0, name.indexOf("-"))}`;
   // Markings of one identity run in turn: one that removed a marker an earlier
