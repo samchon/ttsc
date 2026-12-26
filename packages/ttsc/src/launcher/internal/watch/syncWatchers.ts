@@ -14,8 +14,8 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * backend failure. Only the current registration can report through `onError`.
  * An old handle can still report an error during close or after another handle
  * has taken its place (#3130). A failure delivered during subscription belongs
- * to setup. If setup stops the owner, its shutdown has already drained the
- * live map, so the opener must release the unpublished handle (#3202).
+ * to setup. If setup stops the owner, its shutdown has already drained the live
+ * map, so the opener must release the unpublished handle (#3202).
  *
  * Where the system grants no more watches, every obsolete watcher is closed at
  * once and the refused creation is tried again: they hold what it needs. A

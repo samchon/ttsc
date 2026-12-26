@@ -29,8 +29,8 @@ func TestChangedSourcesShareEqualText(t *testing.T) {
   process := &lintProcess{}
   p, diagnostics, err := loadMemoryProgram(t, root, map[string]string{
     "tsconfig.json": `{"compilerOptions":{"types":[],"noLib":true},"files":["same.ts","edit.ts"]}`,
-    "same.ts":      text,
-    "edit.ts":      "export const n = 0;",
+    "same.ts":       text,
+    "edit.ts":       "export const n = 0;",
   }, loadProgramOptions{process: process, forceNoEmit: true})
   if err != nil || len(diagnostics) != 0 {
     t.Fatalf("load: %v %+v", err, diagnostics)

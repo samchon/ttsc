@@ -1,6 +1,6 @@
 /**
- * Keep retry limits only for locations still requested by the lane (#3199).
- * An entry watch and a link watch can name the same directory.
+ * Keep retry limits only for locations still requested by the lane (#3199). An
+ * entry watch and a link watch can name the same directory.
  *
  * @param ended Locations whose automatic retry was already used.
  * @param desired Current watches from registration key to location.

@@ -5,8 +5,8 @@ import { isFilesystemPathIdentityWithin } from "../../../internal/pathIdentity/i
 import { WatchPaths } from "./WatchPaths";
 
 /**
- * Index watched directories from each holder up to its project root.
- * A holder outside every project needs only its own watch.
+ * Index watched directories from each holder up to its project root. A holder
+ * outside every project needs only its own watch.
  *
  * @param holders Distinct directories directly holding tracked files.
  * @param previous Resolved directory keys from the preceding membership.
