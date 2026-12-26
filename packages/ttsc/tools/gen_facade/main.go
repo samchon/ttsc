@@ -403,17 +403,16 @@ func (p *printer) typeName(obj *types.TypeName, args *types.TypeList) (string, e
   if obj.Pkg() == nil {
     return obj.Name(), nil // universe: any, error, comparable
   }
-  if !obj.Exported() || obj.Parent() != obj.Pkg().Scope() {
-    return "", errUnnameable{obj.Pkg().Path() + "." + obj.Name()}
-  }
   base := ""
   if key, internal := internalKey(obj); internal {
+    // Only the bridge spelling appears in the facade. Two exported aliases
+    // can meet at a package-private target in the compiler (#3420).
     ref, ok := p.index[key]
     if !ok {
       return "", errUnnameable{key}
     }
     base = p.imports.local(ref.bridgePath, bridgeName(ref.bridgePath)) + "." + ref.name
-  } else if strings.HasPrefix(obj.Pkg().Path(), internalPrefix) {
+  } else if !obj.Exported() || obj.Parent() != obj.Pkg().Scope() || strings.HasPrefix(obj.Pkg().Path(), internalPrefix) {
     return "", errUnnameable{obj.Pkg().Path() + "." + obj.Name()}
   } else {
     base = p.qualified(obj.Pkg(), obj.Name())
