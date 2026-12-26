@@ -129,11 +129,12 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
  *
  * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Matching rooted reports compare ordered names and share native paths and ownership sets. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. A watch that lost its names compares metadata on 32 lanes and reads only moved files on four (#2147). Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction.
  * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files, including the root project's first membership. Notifications delivered in one poll iteration share reconciliation in the check phase. Consecutive unrelated project events share one matcher and identity transaction until a scan, callback, compiler event or batch boundary. A resident host's answer about the named paths replaces a listing, and a listing no host can replace runs on another thread (#2145).
- * @evidence contracts/performance.md#bound-retention-and-release-resources The topology owns its current and pending maps and live subscriptions. Each resolution replaces the compiler listing. Shutdown attempts every handle without awaiting backend closure. Retained snapshots remain until the facade is released.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The topology owns its current and pending maps and live subscriptions. Each resolution replaces the compiler listing. Each failed replacement close queues one report until the next microtask or shutdown. Shutdown attempts every handle without awaiting backend closure. Retained snapshots remain until the facade is released.
  */
 export class WatchTopology {
   private analysisOnly = false;
   private closed = false;
+  private readonly retirementFailures = new Set<() => void>();
   private readonly idle = new WatchIdle();
   /**
    * Directories a registration newly covered, by key, whose entries the next
@@ -1205,9 +1206,7 @@ export class WatchTopology {
       kept.delete(key);
       this.observedDirectories.delete(key);
       if (this.directories.has(key)) continue;
-      const watcher = this.directoryWatchers.get(key);
-      this.directoryWatchers.delete(key);
-      watcher?.close();
+      this.retireWatch(this.directoryWatchers, key, directory);
     }
     this.includedDirectories = kept;
   }
@@ -2316,6 +2315,7 @@ export class WatchTopology {
         this.projectInputEntryWatchers,
       ],
       [
+        ...this.retirementFailures,
         () => cancel?.(),
         () => this.unresolvedImports.close(),
         () => this.memberLinks.close(),
@@ -2323,6 +2323,33 @@ export class WatchTopology {
         () => this.beginLexicalTransaction(),
       ],
     );
+  }
+
+  /**
+   * Remove the handle before calling the backend. A failed close must leave
+   * the current decision free to register a replacement and report the edit
+   * whose bytes it already acknowledged (#3397). Deliver each failure after
+   * that decision, or join it to shutdown if the owner closes first.
+   */
+  private retireWatch(
+    watchers: Map<string, DirectoryWatcher>,
+    key: string,
+    location: string,
+  ): void {
+    const watcher = watchers.get(key);
+    if (watcher === undefined) return;
+    watchers.delete(key);
+    try {
+      watcher.close();
+    } catch (error) {
+      const report = (): void => {
+        if (!this.retirementFailures.delete(report)) return;
+        if (this.closed) throw error;
+        this.callbacks.onError(location, error);
+      };
+      this.retirementFailures.add(report);
+      queueMicrotask(report);
+    }
   }
 
   /** Start fresh native case observations for one synchronous watch decision. */
@@ -2524,8 +2551,7 @@ export class WatchTopology {
       if (opened === undefined || !within(opened.location)) continue;
       const identity = directoryIdentity(opened.location);
       if (identity === undefined || identity === opened.identity) continue;
-      watchers.delete(key);
-      watcher.close();
+      this.retireWatch(watchers, key, opened.location);
       retired = true;
     }
     return retired;
@@ -2716,10 +2742,11 @@ export class WatchTopology {
         // Windows watches a file through its directory, which can go or move.
         if (this.backend.platform === "win32")
           recordOpened(opened, location, path.dirname(registration));
-        const watcher = this.openFileWatch(
+        const watcher: DirectoryWatcher = this.openFileWatch(
           registration,
           { persistent: true },
           () => {
+            if (!opening && this.fileWatchers.get(key) !== watcher) return;
             this.endedWatches.file.delete(location);
             this.beginLexicalTransaction();
             // A per-file watcher fires on any filesystem attention its target
@@ -3093,10 +3120,11 @@ export class WatchTopology {
         // differs from the recorded one, and its watcher is renewed.
         const identity = recordOpened(opened, location, location);
         const registration = watcherRegistrationPath(location);
-        const watcher = this.openDirectoryWatch(
+        const watcher: DirectoryWatcher = this.openDirectoryWatch(
           registration,
           recursive,
           (event, filename, gap) => {
+            if (!opening && watchers.get(key) !== watcher) return;
             this.endedWatches[lane].delete(location);
             // Inotify and FSEvents can report loss of the directory itself
             // by its own name, or its target's name behind a link. A real
@@ -4661,11 +4689,7 @@ export class WatchTopology {
     const rearm = new Map<string, string>();
     for (const file of files) {
       const key = this.pathKey(file);
-      const watcher = this.fileWatchers.get(key);
-      if (watcher !== undefined) {
-        this.fileWatchers.delete(key);
-        watcher.close();
-      }
+      this.retireWatch(this.fileWatchers, key, file);
       const tracked = watched.get(key);
       if (tracked !== undefined && (!skipMissing || fs.existsSync(tracked)))
         rearm.set(key, tracked);
@@ -5181,12 +5205,8 @@ export class WatchTopology {
       this.projectInputWatchers,
       this.projectInputEntryWatchers,
       this.projectInputLinkWatchers,
-    ]) {
-      const watcher = watchers.get(key);
-      if (watcher === undefined) continue;
-      watchers.delete(key);
-      watcher.close();
-    }
+    ])
+      this.retireWatch(watchers, key, location);
   }
 
   private retainProjectInputWatchRoot(
