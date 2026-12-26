@@ -251,6 +251,11 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         name === "GOCACHE" ||
         name === "GOCACHEPROG" ||
         name === "GOTMPDIR" ||
+        // An enclosing ttsx can preload its own installation. An external
+        // compilation cache also survives empty() on both sides (#3347).
+        name === "NODE_OPTIONS" ||
+        name === "NODE_PATH" ||
+        name === "NODE_COMPILE_CACHE" ||
         name === "TEMP" ||
         name === "TMP" ||
         name === "TMPDIR"
@@ -377,6 +382,16 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         env,
         stdio: ["ignore", "pipe", "pipe"],
       });
+      const failed = Promise.withResolvers<never>();
+      const closed = Promise.withResolvers<number | string | null>();
+      let drained = false;
+      child.on("error", failed.reject);
+      child.stdout?.on("error", failed.reject);
+      child.stderr?.on("error", failed.reject);
+      child.once("close", (code, signal) => {
+        drained = true;
+        closed.resolve(code ?? signal);
+      });
       if (child.pid !== undefined) memory?.follow(child.pid);
       let rest: Promise<Idle | { error: unknown }> | undefined;
       child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
@@ -393,26 +408,42 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
         stderr += chunk;
       });
-      const limit: NodeJS.Timeout = setTimeout(
-        () => child.kill("SIGKILL"),
-        1_200_000,
-      );
-      const status = await new Promise<number | string | null>(
-        (resolve, reject) => {
-          child.once("error", reject);
-          child.once("close", (code, signal) => resolve(code ?? signal));
-        },
-      ).finally(() => clearTimeout(limit));
-      wall = performance.now() - started;
-      if (status !== 0)
-        throw new Error(
-          `${variant} ${kind} ${arguments_.join(" ")} ended with ${status}\n` +
-            `${stdout.slice(-3000)}\n${stderr.slice(-5000)}`,
+      // A descendant can hold the pipes after the launcher exits. Expiry
+      // rejects the measurement independently of kill or close (#3344).
+      const limit = setTimeout(() => {
+        failed.reject(
+          new Error(`${variant} ${kind} ${arguments_.join(" ")} timed out`),
         );
-      const reading = await rest;
-      if (reading && "error" in reading) throw reading.error;
-      rested = reading;
-      completed = true;
+      }, 1_200_000);
+      try {
+        const status = await Promise.race([closed.promise, failed.promise]);
+        wall = performance.now() - started;
+        if (status !== 0)
+          throw new Error(
+            `${variant} ${kind} ${arguments_.join(" ")} ended with ${status}\n` +
+              `${stdout.slice(-3000)}\n${stderr.slice(-5000)}`,
+          );
+        const reading = rest && (await Promise.race([rest, failed.promise]));
+        if (reading && "error" in reading) throw reading.error;
+        rested = reading;
+        completed = true;
+      } finally {
+        clearTimeout(limit);
+        if (!drained) {
+          TtscBenchmarkPerformanceReleaseInstallation.detach(child);
+          if (
+            child.pid !== undefined &&
+            child.exitCode === null &&
+            child.signalCode === null
+          ) {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // Preserve the command failure if the system refuses the signal.
+            }
+          }
+        }
+      }
     } finally {
       try {
         peak = await memory?.stop();
@@ -429,6 +460,14 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       stdout,
       ...rested,
     };
+  }
+
+  /** Stop waiting for a failed launcher or its descendants to release pipes. */
+  public static detach(child: ChildProcess): void {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    child.channel?.unref();
+    if (child.pid !== undefined) child.unref();
   }
 
   /**

@@ -1,16 +1,10 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import fs from "node:fs";
-import { createRequire } from "node:module";
-import path from "node:path";
 import { PassThrough } from "node:stream";
-import { compileFunction } from "node:vm";
-import ts from "ts-legacy";
 
-import type { TtscBenchmarkPerformanceReleaseInstallation as Installation } from "../../../../../benchmarks/performance/src/TtscBenchmarkPerformanceReleaseInstallation.ts";
-import { TestProject } from "../../../../utils/src/TestProject";
 import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers";
 import { expireTimer } from "../../../../utils/src/internal/expireTimer";
+import { loadBenchmarkInstallation } from "../../internal/loadBenchmarkInstallation";
 
 /**
  * Verifies failed measurements release their sampler and deadline (#3322).
@@ -25,23 +19,10 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  * @evidence contracts/testing.md#execution-ownership The unit loads a private runner with local dependencies. It never starts a process, changes a global or replaces a timer.
  */
 export async function test_benchmark_release_retires_failed_commands(): Promise<void> {
-  const file = path.join(
-    TestProject.WORKSPACE_ROOT,
-    "benchmarks/performance/src/TtscBenchmarkPerformanceReleaseInstallation.ts",
-  );
-  const javascript = ts.transpileModule(fs.readFileSync(file, "utf8"), {
-    compilerOptions: {
-      esModuleInterop: true,
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText;
-  const require = createRequire(file);
   const launch = new Error("launch failed");
   const idle = new Error("idle read failed");
   const shutdown = new Error("shutdown failed");
-  const load = compileFunction(javascript, ["exports", "require"]);
-  const root = TestProject.tmpdir("release-");
+  const load = loadBenchmarkInstallation();
   const run = async (
     mode:
       | "error"
@@ -78,6 +59,9 @@ export async function test_benchmark_release_retires_failed_commands(): Promise<
       if (mode === "throw") throw launch;
       const child = Object.assign(new EventEmitter(), {
         pid: mode === "error" ? undefined : 101,
+        exitCode: null,
+        signalCode: null,
+        unref: () => {},
         stdout: new PassThrough(),
         stderr: new PassThrough(),
         kill: (signal: string) => {
@@ -98,28 +82,13 @@ export async function test_benchmark_release_retires_failed_commands(): Promise<
       });
       return child;
     };
-    const entry = {} as {
-      TtscBenchmarkPerformanceReleaseInstallation: typeof Installation;
-    };
-    load(entry, (id: string) => {
-      if (id === "node:child_process") return { spawn };
-      if (id === "./TtscBenchmarkPerformanceReleaseMemory.ts")
-        return {
-          TtscBenchmarkPerformanceReleaseMemory: {
-            ready: async () => {
-              ++starts;
-              return sampler;
-            },
-          },
-        };
-      // The constructor's installer and package helpers are never used.
-      if (id.startsWith("./")) return {};
-      return require(id);
+    const installation = load({
+      spawn,
+      ready: async () => {
+        ++starts;
+        return sampler;
+      },
     });
-    const installation: Installation = Object.assign(
-      Object.create(entry.TtscBenchmarkPerformanceReleaseInstallation.prototype),
-      { root },
-    );
     const result = installation.run("candidate", "plain", ["host"], observed);
     if (mode === "success" || mode === "time") {
       const report = await result;
@@ -128,7 +97,7 @@ export async function test_benchmark_release_retires_failed_commands(): Promise<
       assert.equal(report.native, observed ? 13 : undefined);
       assert.deepEqual(excluded, observed ? [[101, 202]] : []);
     } else if (mode === "timeout") {
-      const failed = assert.rejects(result, /host ended with SIGKILL/);
+      const failed = assert.rejects(result, /host timed out/);
       await expireTimer(1_200_000);
       await failed;
     } else if (mode === "exit")
@@ -138,7 +107,7 @@ export async function test_benchmark_release_retires_failed_commands(): Promise<
         mode === "idle" ? idle : mode === "stop" ? shutdown : launch;
       await assert.rejects(result, (error) => error === reason);
     }
-    expireAllTimers();
+    const timers = expireAllTimers();
     assert.deepEqual(
       { starts, stops, kills },
       {
@@ -148,6 +117,7 @@ export async function test_benchmark_release_retires_failed_commands(): Promise<
       },
       "failed launch retained benchmark resources",
     );
+    assert.deepEqual(timers, []);
     assert.deepEqual(
       followed,
       observed && mode !== "error" && mode !== "throw" ? [101] : [],

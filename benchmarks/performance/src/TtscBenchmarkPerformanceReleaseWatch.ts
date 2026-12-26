@@ -11,7 +11,7 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
 
 /** One `ttsc --watch --noEmit` session over a project. */
 export class TtscBenchmarkPerformanceReleaseWatch {
-  /** Process identifier of the launcher. */
+  /** Process identifier of the launcher, zero when fork failed. */
   public readonly pid: number;
 
   /** Monotonic milliseconds immediately before launching the watch. */
@@ -39,6 +39,8 @@ export class TtscBenchmarkPerformanceReleaseWatch {
   private stderr = "";
   /** False until the launcher exits or closes after a failed start. */
   private ended: boolean = false;
+  /** False while a descendant can still hold a pipe after exit. */
+  private drained = false;
   /** Numbered edits issued in this session, initially zero. */
   private edits: number = 0;
   /** Settlement requests issued in this session, initially zero. */
@@ -67,11 +69,18 @@ export class TtscBenchmarkPerformanceReleaseWatch {
         stdio: ["ignore", "pipe", "pipe", "ipc"],
       },
     );
-    this.pid = this.child.pid!;
-    this.child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+    // A refused fork can report its error without creating pipes (#3345).
+    this.pid = this.child.pid ?? 0;
+    const fail = (error: Error) => {
+      this.failure ??= error;
+    };
+    this.child.on("error", fail);
+    this.child.stdout?.on("error", fail);
+    this.child.stderr?.on("error", fail);
+    this.child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
       this.reports.receive(chunk, performance.now());
     });
-    this.child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+    this.child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
       this.stderr = (this.stderr + chunk).slice(-3000);
     });
     this.child.on(
@@ -88,23 +97,25 @@ export class TtscBenchmarkPerformanceReleaseWatch {
           this.stopping
         ) {
           if ("status" in this.stopping)
-            this.failure ??= new Error("duplicate watch stop receipt");
+            return fail(new Error("duplicate watch stop receipt"));
           this.stopping.status = message.status;
         }
         if (message?.type !== "ttsc.watch.settled" || !message.id) return;
         const receipt = this.settled.get(message.id);
-        if (receipt !== undefined) receipt.builds = message.builds;
+        if (receipt === undefined) return;
+        // A second count could shorten the drain of the first (#3345).
+        if ("builds" in receipt)
+          return fail(new Error("duplicate watch settlement receipt"));
+        receipt.builds = message.builds;
       },
     );
-    this.child.on("error", (error) => {
-      this.failure ??= error;
-    });
     this.child.once("exit", () => {
       this.ended = true;
     });
     this.closed = new Promise((resolve) => {
       this.child.once("close", (code, signal) => {
         this.ended = true;
+        this.drained = true;
         this.stopping = undefined;
         resolve({ code, signal });
       });
@@ -280,6 +291,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
         );
         if (status() === "renew") continue;
         await sleep(pause);
+        if (this.failure) throw this.failure;
         if (status() === "idle") return;
       } finally {
         this.settled.delete(id);
@@ -298,6 +310,8 @@ export class TtscBenchmarkPerformanceReleaseWatch {
       await this.stop();
     } catch (error) {
       failure = error;
+      if (!this.drained)
+        TtscBenchmarkPerformanceReleaseInstallation.detach(this.child);
     }
     for (const [target, original] of this.originals) {
       try {

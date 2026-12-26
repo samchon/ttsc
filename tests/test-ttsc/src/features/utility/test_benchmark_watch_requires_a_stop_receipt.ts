@@ -151,6 +151,19 @@ export async function test_benchmark_watch_requires_a_stop_receipt(): Promise<vo
     await turn();
     assert.deepEqual(kills, refused ? [] : ["SIGKILL"]);
     await rejected;
+    assert.equal(child.stdout.destroyed, refused);
+    assert.equal(child.stderr.destroyed, refused);
+  }
+
+  {
+    const { session, child, kills, ack } = launch();
+    const rejected = assert.rejects(session.close(), /watch stop timed out/);
+    ack(0);
+    child.emit("exit", 0, null);
+    await expireTimer(20_000);
+    await rejected;
+    assert.deepEqual(kills, []);
+    assert.ok(child.stdout.destroyed && child.stderr.destroyed);
   }
 }
 
@@ -160,6 +173,7 @@ function launch(kind: "plain" | "automovie" = "plain", failed = false) {
   const kills: string[] = [];
   const child = Object.assign(new EventEmitter(), {
     pid: 1,
+    unref: () => {},
     connected: true,
     stdout: new PassThrough(),
     stderr: new PassThrough(),
