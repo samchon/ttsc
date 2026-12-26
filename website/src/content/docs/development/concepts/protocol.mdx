@@ -175,7 +175,7 @@ Field rules:
 
 Capture each fingerprint when the descriptor reads or probes the input, before resolution selects a result. Use a lowercase SHA-256 digest for file bytes and `null` for a missing candidate. Reserve the digest of `ttsc:host-input:directory` followed by one NUL byte for an existing directory. If a regular file has that digest, keep its path in `hostInputs` and omit its fingerprint. This lets the host detect a change of kind at the same path.
 
-The map also declares every file the descriptor read outside its module graph. Return `{}` when the descriptor read none. Ttsc watches inputs without fingerprints. A missing fingerprint prevents narrow bundler reuse and excludes the answer from the descriptor and capability caches.
+The map also declares every file the descriptor read outside its module graph. Return `{}` when the descriptor read none. Ttsc watches inputs without fingerprints. If two keys normalize to one path and their fingerprints differ, the loader watches that path without a reusable fingerprint. A missing fingerprint prevents narrow bundler reuse and excludes the answer from the descriptor and capability caches.
 
 On POSIX, a physical path outside UTF-8 uses `/\0ttsc-raw/` followed by the unpadded base64url encoding of the complete path bytes. Here `\0` represents one NUL. Keep this value in `hostInputRealpaths` and use the original spelling to open the input.
 
