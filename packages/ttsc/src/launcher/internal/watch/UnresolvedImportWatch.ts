@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { PlaceWatch } from "./PlaceWatch";
 import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
@@ -53,6 +52,7 @@ export class UnresolvedImportWatch {
   private asking: Promise<void> | undefined;
   private closed = false;
   private imports = "";
+  private named: NamedPlaces | undefined;
   private readonly places: PlaceWatch<Place>;
   /** Whether the places have to be asked for again. */
   private stale = false;
@@ -127,10 +127,10 @@ export class UnresolvedImportWatch {
    * @evidence contracts/common.md#clear-and-simple-design `PlaceWatch` decides as for its own watchers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over; that search names the files that appeared.
    * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
-   * @evidence contracts/portability.md#os-neutral-implementation Native path functions compare the two locations.
-   * @evidence contracts/performance.md#efficient-algorithms One comparison per place, and none while no import is unresolved.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   * @evidence contracts/portability.md#os-neutral-implementation Two paths are equal where Node's `path.relative` finds them so: Windows folds their case and no other platform does.
+   * @evidence contracts/performance.md#efficient-algorithms An event costs two lookups however many places wait. Indexing visits each place and its new ancestors once.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every event shares one index until the places are replaced.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One index belongs to the present places, and close drops it.
    */
   public hear(location?: string): boolean {
     if (location === undefined) {
@@ -145,19 +145,38 @@ export class UnresolvedImportWatch {
         this.places.hear();
       return false;
     }
-    let named = false;
-    let asked = false;
-    for (const { kind, path: place } of this.places.places) {
+    const key = nativeKey(location);
+    const { above, ends } = this.namedPlaces();
+    const named = ends.get(key);
+    if (named !== undefined || above.has(key)) this.places.hear(location);
+    return named === true;
+  }
+
+  /**
+   * What an event can name about the present places. A build over many edits
+   * hears each of them, and an unresolved package has a place in every
+   * `node_modules` directory above its importer (samchon/ttsc#3441).
+   */
+  private namedPlaces(): NamedPlaces {
+    const { places } = this.places;
+    if (this.named?.places === places) return this.named;
+    const above = new Set<string>();
+    const ends = new Map<string, boolean>();
+    for (const { kind, path: place } of places) {
       if (kind === "directory") continue;
-      const below = path.relative(location, place);
+      const key = nativeKey(place);
       // The members can have been found through the same link.
-      if (below === "") named ||= kind !== "link";
+      ends.set(key, ends.get(key) === true || kind !== "link");
       // What a directory above it took along names nothing below that.
-      else if (kind === "file" || isOutsideRelativePath(below)) continue;
-      asked = true;
+      if (kind === "file") continue;
+      for (
+        let directory = path.dirname(key);
+        !above.has(directory);
+        directory = path.dirname(directory)
+      )
+        above.add(directory);
     }
-    if (asked) this.places.hear(location);
-    return named;
+    return (this.named = { above, ends, places });
   }
 
   /**
@@ -207,10 +226,11 @@ export class UnresolvedImportWatch {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Each backend closes its own handle.
    * @evidenceExclude contracts/performance.md#efficient-algorithms One visit per watcher.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Closing happens once.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers, places and the scheduled decision are released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers, places, their index and the scheduled decision are released.
    */
   public close(): void {
     this.closed = true;
+    this.named = undefined;
     this.places.close();
   }
 
@@ -314,6 +334,22 @@ export class UnresolvedImportWatch {
 
 /** A place, with whether whatever its directory gains counts. */
 type Place = UnresolvedImportPlace & { readonly entries?: true };
+
+/** The places other than directories, by the paths an event can name. */
+type NamedPlaces = {
+  /** The directories above a place that can move with them. */
+  readonly above: ReadonlySet<string>;
+  /** The places themselves, and whether one is more than a link. */
+  readonly ends: ReadonlyMap<string, boolean>;
+  /** The list this index was made from. */
+  readonly places: readonly Place[];
+};
+
+/** Equal for two paths that `path.relative` finds equal. */
+function nativeKey(location: string): string {
+  const resolved = path.resolve(location);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
 
 /**
  * The links passed on the way to the places. Where one leads nowhere, what it
