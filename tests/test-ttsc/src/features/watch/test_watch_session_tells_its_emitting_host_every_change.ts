@@ -14,8 +14,8 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  *    changes of both cycles.
  * 2. Break its transport: the one-shot build answers once it ended. A delegated
  *    change then needs no host, and the next edit starts one.
- * 3. Change the output directory. The old writer must exit before its
- *    replacement starts. The next edit reuses the replacement (#3423).
+ * 3. Change the output directory. The old writer must exit before its replacement
+ *    starts. The next edit reuses the replacement (#3423).
  * 4. Refuse to confirm exit. Neither the replacement nor a retry may run.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole emitting cycles; hosts and native commands are supplied and record what they were asked.
