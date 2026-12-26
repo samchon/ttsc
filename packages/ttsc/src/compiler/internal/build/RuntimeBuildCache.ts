@@ -193,7 +193,7 @@ export namespace RuntimeBuildCache {
    * refuses it for size alone. A run that adopts a parked build holds the
    * admission, when free, until it is stored, parked again or abandoned.
    *
-   * @evidence contracts/common.md#principled-implementation Lookup admits producer inputs and replays the stored observations. A stored emit must relocate against the validated output index before delivery can put anything in the run. Publication brackets the build with a second proof.
+   * @evidence contracts/common.md#principled-implementation Lookup admits producer inputs and replays the stored observations. Before delivery, all coordinates must relocate inside the run and every claimed output must appear in the validated index. Proof refusals carry diagnostic paths only. Publication brackets the build with a second proof.
    * @evidence contracts/common.md#clear-and-simple-design Identity, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only successful complete emits are published; malformed, oversized, damaged or unproved documents fall through to the caller's real producer without changing compiler selection.
    * @evidence contracts/common.md#meaningful-documentation Native prose states what names and what proves a build, producer-root coordinates, callback error policy and recoverable cache IO.
@@ -2343,7 +2343,7 @@ export namespace RuntimeBuildCache {
     if (!isAbsoluteLocalProjectInputPath(root) || path.normalize(root) !== root)
       throw new Error("invalid runtime provenance root");
     const prefix = root + path.sep;
-    const move = (output: string): string => {
+    const move = (output: string, index: typeof outputs): string => {
       const file = native(output);
       let relative: string;
       if (file.startsWith(prefix)) relative = file.slice(prefix.length);
@@ -2358,8 +2358,8 @@ export namespace RuntimeBuildCache {
           throw new Error("invalid runtime provenance path");
         relative = path.relative(root, file);
       }
-      if (outputs !== undefined) {
-        if (!outputs.has(relative))
+      if (index !== undefined) {
+        if (!index.has(relative))
           throw new Error("missing runtime cache provenance output");
       } else if (!safeRelative(relative)) {
         throw new Error("runtime provenance escapes its output root");
@@ -2368,11 +2368,12 @@ export namespace RuntimeBuildCache {
     };
     const rebase = <T>(
       entries: Readonly<Record<string, T>> | undefined,
+      index?: typeof outputs,
     ): Record<string, T> | undefined => {
       if (entries === undefined) return undefined;
       const moved: Record<string, T> = {};
       for (const output of Object.keys(entries)) {
-        const target = move(output);
+        const target = move(output, index);
         if (Object.hasOwn(moved, target))
           throw new Error("duplicate runtime provenance output");
         moved[target] = entries[output]!;
@@ -2381,8 +2382,10 @@ export namespace RuntimeBuildCache {
     };
     return {
       ...producer,
-      emittedFiles: result.emittedFiles?.map(move),
-      emittedSources: rebase(result.emittedSources),
+      emittedFiles: result.emittedFiles?.map((file) => move(file, outputs)),
+      emittedSources: rebase(result.emittedSources, outputs),
+      // A refusal can name a file the emitter never wrote. Its path must
+      // still stay inside the run and remain distinct from other refusals.
       emittedSourceProofFailures: rebase(result.emittedSourceProofFailures),
       stdout: result.stdout.split(previous).join(current),
       stderr: result.stderr.split(previous).join(current),

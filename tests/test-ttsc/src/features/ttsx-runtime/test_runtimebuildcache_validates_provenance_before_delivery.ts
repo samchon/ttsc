@@ -11,11 +11,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Publish dot and parent components in a nested output's path.
  * 2. Check rejection of two spellings of one output on Windows.
- * 3. Verify the producer starts with an empty directory after each miss.
- * 4. Reuse a valid replacement and count enumerations of its provenance.
+ * 3. Reject a missing output and a refusal outside the run before delivery.
+ * 4. Reuse a build with a refusal for an unwritten map. Count key scans.
  *
  * @evidence contracts/testing.md#behavioral-verification The store publishes and restores real bytes. The producer checks its destination before writing and a forwarding view counts key scans on the next hit.
- * @evidence contracts/testing.md#independent-expectations A dot component is absent from the archived name. The replacement has one canonical name and one source. Checking membership and relocating need one pass over those keys.
+ * @evidence contracts/testing.md#independent-expectations Only main.js has archived bytes. A claim that main.js.map was emitted cannot hold, but a diagnostic may name it. Checking membership and relocating need one pass over the provenance keys.
  * @evidence contracts/testing.md#distinguishing-cases Dots inside and outside the root prefix must fail before bundle installation or directory creation. Windows accepts alternate separators for one key but cannot collapse two keys. A valid replacement serves both ways without another build.
  * @evidence contracts/testing.md#execution-ownership The named unit owns the temporary tree and releases the bundle reader. No compiler or program starts.
  */
@@ -69,12 +69,19 @@ export function test_runtimebuildcache_validates_provenance_before_delivery(): v
             if (name === "aliases") emittedSources[output] = [source];
             emittedSources[slash] = [source];
           }
+          if (name === "missing") emittedSources[output + ".map"] = [source];
+          let emittedSourceProofFailures: Record<string, string> | undefined;
+          if (name === "outside")
+            emittedSourceProofFailures = { [path.join(root, "a")]: "outside" };
+          if (name === "replacement")
+            emittedSourceProofFailures = { [output + ".map"]: "no source" };
           return {
             status: 0,
             stdout: "",
             stderr: "",
             diagnostics: [],
             emittedSources,
+            emittedSourceProofFailures,
             compilerObservations: {},
           };
         },
@@ -84,7 +91,7 @@ export function test_runtimebuildcache_validates_provenance_before_delivery(): v
     try {
       run("dot");
       assert.deepEqual(decisions.splice(0), ["document-missing", "recorded"]);
-      const requests = ["parent"];
+      const requests = ["parent", "missing", "outside"];
       if (path.sep === "\\") requests.push("aliases");
       requests.push("replacement");
       for (const name of requests) {
@@ -100,6 +107,9 @@ export function test_runtimebuildcache_validates_provenance_before_delivery(): v
       assert.equal(builds, requests.length + 1);
       assert.equal(scans, 1);
       assert.deepEqual(result.emittedSources, { [output]: [source] });
+      assert.deepEqual(result.emittedSourceProofFailures, {
+        [output + ".map"]: "no source",
+      });
       assert.equal(result.bundledOutputs, bundle ? true : undefined);
       const text = bundle
         ? RuntimeEmitBundle.shared(emitDir)!.read(output)
