@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isMainThread, threadId } from "node:worker_threads";
 
 import { compilerEnvironment } from "../tsconfig/compilerEnvironment";
 import { ProcessOwner } from "../utils/ProcessOwner";
@@ -113,8 +114,11 @@ const MEMOS = new Map<string, StoreMemo>();
  */
 const REFUSED = new Set<string>();
 
-/** This process's use marker per store and identity, replaced on each use. */
+/** This worker's use marker per store and identity, replaced on each use. */
 const MARKERS = new Map<string, string>();
+
+/** The worker's descriptor and process identity, shared by all its uses. */
+let workerOwner: string | undefined;
 
 /**
  * The marking in flight per store and identity, so a later marking replaces a
@@ -224,7 +228,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   time for attempt-local refutation identity. This is not an input proof.
  *   Publishing writes the payloads the store lacks, and adoption confirms the
  *   named ones with one directory listing and reads none. An adoption writes
- *   one marker with its module and map keys. Pruning reads that list when
+ *   one marker with its module and map keys. Only publishers and legacy
+ *   markers need a manifest existence check. Pruning reads a reader's list when
  *   the manifest has gone or changed, or the reader arrived during eviction.
  *   Pruning materializes all N store names, launches concurrent stats for J
  *   JSON entries, sorts J last-use observations and scans names again for
@@ -246,10 +251,14 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   stored once per content, so states sharing module text share its bytes.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Each process marks its last state per identity. A lazy reader keeps its
- *   own keys across replacement at the same path. Older pruners can protect
- *   only the current manifest. A prune keeps all live states, then fills
- *   vacant slots up to four states per identity.
+ *   Each worker marks its last state per identity. A lazy reader keeps its
+ *   own keys across replacement at the same path. Worker threads retain one
+ *   descriptor per loaded store module. Normal exit removes their markers
+ *   and closes it. A prune in the same process checks each sibling's
+ *   descriptor once. If a host disables Node's tracking of unmanaged
+ *   descriptors, forced termination can leave both until process exit.
+ *   Older pruners can protect only the current manifest. A prune keeps all
+ *   live states, then fills vacant slots up to four states per identity.
  *   History adds at most 32 publications and 256 MiB across the store.
  *   Each manifest counts once, as does each distinct payload beyond those
  *   kept live. An incomplete inventory defers eviction so a lazy reader keeps
@@ -582,6 +591,77 @@ function readerGeneration(marker: string): string | undefined {
 }
 
 /**
+ * A worker can terminate without running its exit listeners (#3332). Node
+ * closes its tracked descriptors even then. While the worker is suspended,
+ * the descriptor still names the same private file, however old its markers.
+ * Include the file identity because another thread can reuse the number.
+ */
+function descriptorIdentity(fd: number): string {
+  const { dev, ino, birthtimeNs } = fs.fstatSync(fd, { bigint: true });
+  return crypto
+    .createHash("sha256")
+    .update(`${dev}:${ino}:${birthtimeNs}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/** Open one empty file per worker, independent of every retained payload. */
+function markerOwner(store: string): string {
+  if (isMainThread) return ProcessOwner.name();
+  if (workerOwner !== undefined) return workerOwner;
+  const owner = ProcessOwner.name();
+  const file = path.join(store, `worker.${owner}.${crypto.randomUUID()}.tmp`);
+  const fd = fs.openSync(file, "wx+");
+  try {
+    fs.unlinkSync(file);
+    const identity = descriptorIdentity(fd);
+    process.once("exit", () => {
+      for (const marker of MARKERS.values()) {
+        try {
+          fs.unlinkSync(marker);
+        } catch {
+          // A later prune can still see the closed descriptor.
+        }
+      }
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Cleanup must not turn a successful worker exit into an error.
+      }
+    });
+    return (workerOwner = `w${threadId}-${fd}-${identity}_${owner}`);
+  } catch (error) {
+    fs.closeSync(fd);
+    fs.rmSync(file, { force: true });
+    throw error;
+  }
+}
+
+/** Only this process shares its worker's descriptor table. */
+function markerGone(
+  owner: string,
+  file: string,
+  departed: Map<string, boolean>,
+): boolean {
+  if (owner === ProcessOwner.name() || owner === workerOwner) return false;
+  const worker = /^w\d+-(\d+)-([0-9a-f]{32})_(.+)$/.exec(owner);
+  if (worker === null) return ProcessOwner.gone(owner, file);
+  if (worker[3] !== ProcessOwner.name())
+    return ProcessOwner.gone(worker[3]!, file);
+  const known = departed.get(owner);
+  if (known !== undefined) return known;
+  let gone: boolean;
+  try {
+    gone = descriptorIdentity(Number(worker[1])) !== worker[2];
+  } catch (error) {
+    // Only a closed descriptor proves departure. Other errors keep the use.
+    gone = (error as NodeJS.ErrnoException).code === "EBADF";
+  }
+  departed.set(owner, gone);
+  return gone;
+}
+
+/**
  * Keep live publications first, then recent history within the remaining
  * identity slots and both history budgets. Unless another worker is publishing,
  * retire payloads no kept manifest names. Reclaim abandoned locks, partial
@@ -607,20 +687,21 @@ async function prunePublications(
   const live = new Set<string>();
   const uses = path.join(store, USES);
   const readers = new Map<string, string>();
+  const departed = new Map<string, boolean>();
   const markers = await io.readdir(uses).catch(missing);
   for (const marker of markers ?? []) {
     const file = path.join(uses, marker);
     const name = marker.slice(0, marker.indexOf("."));
     const generation = readerGeneration(marker);
     const owner = marker.slice((generation ?? name).length + 1);
-    if (!ProcessOwner.gone(owner, file)) {
-      const present = await io
-        .access(path.join(store, `${name}.json`))
-        .then(() => true, missing);
+    if (!markerGone(owner, file, departed)) {
       if (generation !== undefined) {
         readers.set(marker, generation);
         continue;
       }
+      const present = await io
+        .access(path.join(store, `${name}.json`))
+        .then(() => true, missing);
       if (present) {
         live.add(name);
         continue;
@@ -885,8 +966,8 @@ async function writePayloads(
 
 /**
  * Mark a publication used, so the store keeps the ones its processes still
- * adopt: its time orders the others, and this process's marker keeps it while
- * the process lives and uses no other state of its identity. Publish the
+ * adopt. Its time orders the others. The marker keeps it until this worker
+ * exits or uses another state of its identity. Publish the
  * marker before confirming the lazy payloads. A concurrent prune then sees
  * the marker on its second listing or the reader observes the move (#3299).
  */
@@ -902,8 +983,14 @@ async function markUsed(
   // Released pruners look up everything before the last dot as the
   // publication name. Keep the fingerprint in the suffix with the owner.
   const generation = reader ? `${reader.fingerprint}_` : "";
-  const marker = path.join(uses, `${name}.${generation}${ProcessOwner.name()}`);
-  // Only this process's latest state of an identity stays live.
+  let marker: string;
+  try {
+    marker = path.join(uses, `${name}.${generation}${markerOwner(store)}`);
+  } catch {
+    // A worker that cannot mark its own use must compile locally.
+    return false;
+  }
+  // Only this worker's latest state of an identity stays live.
   const owner = `${path.resolve(store)}\0${name.slice(0, name.indexOf("-"))}`;
   // Markings of one identity run in turn: one that removed a marker an earlier
   // one had yet to write would leave that stale marker live.

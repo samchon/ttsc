@@ -254,6 +254,9 @@ export async function test_shared_compile_store_survives_refused_operations(): P
     assert.ok(reader.publication.result.type === "success");
     const markers = fs.readdirSync(uses);
     assert.equal(markers.length, 1);
+    // Only a publisher depends on the path. The reader keeps its own keys.
+    const publisher = path.join(uses, `${identity}-${state}.${process.pid}`);
+    if (operation === "access") fs.writeFileSync(publisher, "");
 
     const broken = path.join(directory, `${"d".repeat(32)}-${state}.json`);
     const history = path.join(directory, `${"e".repeat(32)}-${state}.json`);
@@ -310,6 +313,7 @@ export async function test_shared_compile_store_survives_refused_operations(): P
     );
     assert.equal(attempts, 1);
     assert.ok(fs.existsSync(path.join(uses, markers[0]!)));
+    if (operation === "access") assert.ok(fs.existsSync(publisher));
     assert.equal(reader.publication.result.typescript["main.ts"], text);
     assert.ok(fs.existsSync(broken));
     assert.ok(fs.existsSync(history));
