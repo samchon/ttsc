@@ -250,7 +250,7 @@ func (s *editorLintState) bindEditorCycle(prog *program, engine *Engine, format 
 
 // syncOverlays makes the resident overlay match the editor's dirty buffers.
 // A buffer whose text is already parsed does not build a generation. A path
-// the Program never read stays on the overlay for the next load.
+// the Program never queried stays on the overlay for the next load.
 //
 // held names further dirty buffers whose text an earlier request brought. The
 // result is false when one of them is not here, so its text is missing. The
@@ -427,15 +427,16 @@ func (c *residentProgramCache) spellings(path string) []string {
   return names
 }
 
-// editorDocuments records what the compiler read while parsing options or
-// resolving modules. Keeping the names and digests separately from the host
-// lets a config outlive a rebuilt graph without retaining its file cache.
+// editorDocuments records the queries an overlay can change. Each canonical
+// name holds a presence answer until a document read supplies a digest. The
+// config keeps its own answers across graph replacements without retaining a
+// compiler host. Each replacement releases the previous graph's queries.
 type editorDocuments struct {
   sensitivity shimtspath.CaseSensitivity
-  files       sync.Map // canonical overlay name -> [sha256.Size]byte
+  files       sync.Map // canonical overlay name -> bool or [sha256.Size]byte
 }
 
-// editorDocumentFS observes successful reads through a single compiler cache.
+// editorDocumentFS observes file queries through a single compiler cache.
 type editorDocumentFS struct {
   vfs.FS
   config bool
@@ -451,39 +452,59 @@ func (d *editorDocuments) key(path string) string {
   return shimtspath.Canonicalize(d.sensitivity, shimtspath.NormalizePath(path))
 }
 
+// Resolution can skip a candidate without reading it. An unsaved file can
+// satisfy that query even though the directory on disk has not changed
+// (#3355). A later existence check must keep a recorded document digest.
+func (fs editorDocumentFS) FileExists(path shimtspath.RootedFilePath) bool {
+  exists := fs.FS.FileExists(path)
+  fs.reads.files.LoadOrStore(fs.reads.key(string(path)), exists)
+  return exists
+}
+
 // Config parsing can open a base under any name. During module resolution
-// the source index already covers code, so only JSON reads need recording.
+// the source index covers successful code reads. Record misses even when
+// the compiler read directly without checking existence first.
 func (fs editorDocumentFS) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
   text, ok := fs.FS.ReadFile(path)
-  if ok && (fs.config || isJSONDocument(string(path))) {
+  if !ok {
+    // A readable overlay also supersedes a failed read after a positive
+    // existence check. Every override supplies both presence and text.
+    fs.reads.files.Store(fs.reads.key(string(path)), false)
+  } else if fs.config || isJSONDocument(string(path)) {
     key := fs.reads.key(string(path))
-    if _, known := fs.reads.files.Load(key); !known {
+    previous, _ := fs.reads.files.Load(key)
+    if _, recorded := previous.([sha256.Size]byte); !recorded {
       fs.reads.files.Store(key, sha256.Sum256([]byte(text)))
     }
   }
   return text, ok
 }
 
-// changedEditorDocument compares only a document this generation consumed.
-// A missing lookup remains pending until the next load, as for new sources.
+// changedEditorDocument checks only this changed name. A presence probe in
+// one phase cannot stand for a content read in the other.
 func (p *program) changedEditorDocument(path string) bool {
   if p.editorConfig == nil {
-    return false
-  }
-  key := p.editorConfig.key(path)
-  before, known := p.editorConfig.files.Load(key)
-  if !known {
-    before, known = p.editorModules.files.Load(key)
-  }
-  if !known {
     return false
   }
   name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
   if !ok {
     return false
   }
-  text, ok := p.readSource(name)
-  return !ok || sha256.Sum256([]byte(text)) != before.([sha256.Size]byte)
+  key := p.editorConfig.key(path)
+  for _, queries := range []*editorDocuments{p.editorConfig, p.editorModules} {
+    before, known := queries.files.Load(key)
+    if !known {
+      continue
+    }
+    if present, probe := before.(bool); probe {
+      if p.sourceDisk().FileExists(name) != present {
+        return true
+      }
+    } else if text, ok := p.readSource(name); !ok || sha256.Sum256([]byte(text)) != before.([sha256.Size]byte) {
+      return true
+    }
+  }
+  return false
 }
 
 // applyKnownSources updates cached programs for sources and inputs that
