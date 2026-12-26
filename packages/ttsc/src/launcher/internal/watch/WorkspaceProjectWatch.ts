@@ -739,6 +739,16 @@ export class WorkspaceProjectWatch {
 
   private topologyCallbacks(unit: Unit): WatchTopologyWorkerProtocol.Callbacks {
     const session = () => (this.owns(unit) ? unit.answering : undefined);
+    // The launcher groups notifications by this registration, even after
+    // another project with the same config takes its place (#3294).
+    const flush = async (): Promise<void> => {
+      if (!this.owns(unit)) return;
+      try {
+        await unit.topology?.flushNotifications();
+      } catch (error) {
+        if (this.owns(unit)) throw error;
+      }
+    };
     return {
       onError: (location, error, reload) => {
         if (!this.owns(unit)) return;
@@ -748,7 +758,7 @@ export class WorkspaceProjectWatch {
       onFailure: (error) => {
         if (this.owns(unit)) this.callbacks.onFailure(error);
       },
-      onInputChange: (change) => this.changed(unit, change, false),
+      onInputChange: (change) => this.changed(unit, change, false, flush),
       onMembershipCandidates: async (paths) =>
         (await session()?.membership?.(paths)) ?? "unknown",
       onProjectInputWatchUnavailable: (roots) => {
@@ -758,17 +768,22 @@ export class WorkspaceProjectWatch {
       },
       onRepeatedRewrite: async (file) =>
         (await session()?.judgeRewrite?.(file)) ?? "unknown",
-      onTopologyChange: () => this.changed(unit, undefined, true),
+      onTopologyChange: () => this.changed(unit, undefined, true, flush),
       onUnresolvedLookups: async () => session()?.unresolvedLookups?.(),
     };
   }
 
   /** Mark a project changed and request a cycle. */
-  private changed(unit: Unit, change?: WatchInputChange, reload = false): void {
+  private changed(
+    unit: Unit,
+    change?: WatchInputChange,
+    reload = false,
+    flush?: () => Promise<void>,
+  ): void {
     if (!this.owns(unit)) return;
     unit.pending.push(change, reload);
     unit.dirty = true;
-    this.callbacks.onChange(change);
+    this.callbacks.onChange(change, flush);
   }
 }
 
@@ -791,7 +806,9 @@ export namespace WorkspaceProjectWatch {
      *
      * @param change What its watch heard, when that asks for the cycle. It
      *   tells when the wait of the batch began.
-     * @evidence contracts/common.md#principled-implementation Called for a project watch's notification, a stale workspace-ownership input a resident check reported, or a differing second check.
+     * @param flush The same function for every notification from one watch.
+     *   A cycle requested by a check has no worker batch to deliver.
+     * @evidence contracts/common.md#principled-implementation Only watch notifications supply a delivery request. A retired watch cannot delay a new batch or fail its replacement.
      * @evidence contracts/common.md#clear-and-simple-design The launcher's trigger already coalesces requests into one cycle.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts Every observed change is forwarded; none is dropped as redundant here.
      * @evidence contracts/common.md#meaningful-documentation The summary states the requested action.
@@ -800,7 +817,7 @@ export namespace WorkspaceProjectWatch {
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature grants no reuse.
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource.
      */
-    onChange(change?: WatchInputChange): void;
+    onChange(change?: WatchInputChange, flush?: () => Promise<void>): void;
     /**
      * A delegated project's watch reported or met an error.
      *
@@ -929,6 +946,7 @@ export namespace WorkspaceProjectWatch {
       | "beginBuild"
       | "close"
       | "endBuild"
+      | "flushNotifications"
       | "followUnresolvedImports"
       | "membershipRevision"
       | "refresh"

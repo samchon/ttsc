@@ -442,6 +442,8 @@ class ScriptedTopology implements ReturnType<
     this.entries.push("setProjectInputs");
   }
 
+  public async flushNotifications(): Promise<void> {}
+
   public async whenIdle(): Promise<void> {}
 
   public async close(): Promise<void> {

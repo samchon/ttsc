@@ -912,6 +912,7 @@ function open(
       },
       setProjectInputs: async ({ files }) =>
         void log.push(`${name} inputs ${JSON.stringify(files)}`),
+      flushNotifications: async () => {},
       whenIdle: async () => {
         await held.get(name);
         refuse(`${name} idle`);

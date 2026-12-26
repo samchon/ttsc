@@ -48,9 +48,9 @@ import { watchChangeWaited } from "./watchChangeWaited";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Silence never stands for idleness: a settle request is answered from the state of every owner. A shutdown failure is reported, not dropped.
  * @evidence contracts/common.md#meaningful-documentation The prose states when the call returns, what joins which build and what closing waits for.
  * @evidence contracts/portability.md#os-neutral-implementation Signals and the parent channel come from the process edge, and messages name paths through the physical path resolver.
- * @evidence contracts/performance.md#efficient-algorithms Each scheduled cycle asks the root worker once to deliver queued changes before draining their sets. The initial build starts after registration without that round trip. Each cycle pays for its build and the reconciliation of its report.
+ * @evidence contracts/performance.md#efficient-algorithms Each scheduled cycle asks the root and each contributing project once for queued notifications. Independent ports answer in parallel. The initial build needs no round trip. Each cycle pays for its build and the reconciliation of its report.
  * @evidence contracts/performance.md#reuse-equivalent-work Delegated projects share resident processes. A build's Program answers the watch's membership. After a plugin watch fails, each subsequent cycle selects execution again without scheduling a cycle just for the loss.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A batch retains one callback per contributing project until the build starts or the watch closes. Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
  */
 export function runWatch(
   options: Options,
@@ -126,6 +126,10 @@ export function runWatch(
     host.stderr.write(`${formatError(error)}\n`);
     void finish();
   };
+  // One delivery per contributing port, including a project first heard
+  // while another port is answering (#3294). A quiet workspace costs none.
+  let contributors: Set<() => Promise<void>> | undefined;
+  let delivering = 0;
   // Each cycle checks the delegated workspace projects a one-shot check would,
   // and watches each one so its own edits start a cycle (#1994).
   const workspace =
@@ -133,7 +137,7 @@ export function runWatch(
       ? edges.workspace(
           { ...invocation, residentCheckProcesses },
           {
-            onChange: (change) => triggerDelegated(change),
+            onChange: (change, flush) => triggerDelegated(change, flush),
             onError: (location, error) => {
               host.stderr.write(
                 `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
@@ -317,8 +321,15 @@ export function runWatch(
   // A delegated workspace project's own watch reports its edits. Alone, they
   // leave the root project's results standing, so the cycle runs only the
   // delegated checks.
-  const triggerDelegated = (change?: WatchInputChange) => {
+  const triggerDelegated = (
+    change?: WatchInputChange,
+    flush?: () => Promise<void>,
+  ) => {
     if (closed) return;
+    if (flush && !contributors?.has(flush)) {
+      (contributors ??= new Set()).add(flush);
+      if (delivering !== 0) joinDelivery(flush());
+    }
     pendingChanges.pushDelegated();
     schedule(change);
   };
@@ -346,6 +357,7 @@ export function runWatch(
       activeSelected: active !== undefined,
     });
     closed = true;
+    contributors = undefined;
     settlement.changed();
     if (timer) clearTimeout(timer);
     timer = null;
@@ -545,10 +557,21 @@ export function runWatch(
         });
     }
   };
+  const delivered = () => {
+    if (--delivering !== 0) return;
+    contributors = undefined;
+    startRun();
+  };
+  const joinDelivery = (reply: Promise<void>) => {
+    ++delivering;
+    void reply.then(delivered, onFailure);
+  };
   const deliverBatch = () => {
-    // The timer can fire halfway through one worker batch (#3261). Keep its
-    // handle until the reply so the remaining notifications join this build.
-    if (!closed) void topology!.flushNotifications().then(startRun, onFailure);
+    // Keep the timer occupied through all replies. FIFO delivery orders a
+    // single port only, even when projects share a worker (#3261, #3294).
+    if (closed) return;
+    joinDelivery(topology!.flushNotifications());
+    if (contributors) for (const flush of contributors) joinDelivery(flush());
   };
   const startRun = () => {
     timer = null;
