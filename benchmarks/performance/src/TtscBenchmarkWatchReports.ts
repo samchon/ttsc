@@ -24,6 +24,11 @@ export class TtscBenchmarkWatchReports {
   /** Outcome of the last complete marker. Unset before the first build. */
   private failed: boolean | undefined;
 
+  /** Read the last complete marker after stdout drains, or undefined before one. */
+  public get lastBuildFailed(): boolean | undefined {
+    return this.failed;
+  }
+
   /** Consume one chunk. A marker can straddle chunks or follow another one. */
   public receive(chunk: string, at: number): void {
     const lines = (this.partial + chunk).split("\n");

@@ -14,17 +14,34 @@ export class TtscBenchmarkPerformanceReleaseWatch {
   /** Process identifier of the launcher. */
   public readonly pid: number;
 
+  /** Monotonic milliseconds immediately before launching the watch. */
   private readonly started: number;
+  /** Launcher owned from fork through close. */
   private readonly child: ChildProcess;
-  private readonly exit: Promise<void>;
+  /** Process result once the launcher and its output pipes have closed. */
+  private readonly closed: Promise<{
+    code: number | null;
+    signal: NodeJS.Signals | null;
+  }>;
+  /** First launcher or IPC failure, absent on a healthy turn. */
+  private failure?: Error;
+  /** Stdout reports, initially empty. */
   private readonly reports = new TtscBenchmarkWatchReports();
   /** Outstanding settlement requests, empty between calls. */
   private readonly settled = new Map<string, { builds?: unknown }>();
+  /** Accept a stop receipt only between the request and launcher close. */
+  private stopping?: { status?: unknown };
+  /** Working directory of the copied project. */
   private readonly directory: string;
+  /** Source text saved on first edit of each path, initially empty. */
   private readonly originals: Map<string, string> = new Map();
+  /** Last 3,000 characters of stderr, initially empty. */
   private stderr = "";
+  /** False until the launcher exits or closes after a failed start. */
   private ended: boolean = false;
+  /** Numbered edits issued in this session, initially zero. */
   private edits: number = 0;
+  /** Settlement requests issued in this session, initially zero. */
   private settles: number = 0;
 
   /** Starts the session using the supplied launcher, by default Node's fork. */
@@ -59,16 +76,37 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     });
     this.child.on(
       "message",
-      (message: { id?: string; type?: string; builds?: unknown }) => {
-        if (message.type !== "ttsc.watch.settled" || !message.id) return;
+      (message: {
+        id?: string;
+        type?: string;
+        builds?: unknown;
+        status?: unknown;
+      }) => {
+        if (
+          message?.type === "ttsc.watch.stopped" &&
+          message.id === "stop" &&
+          this.stopping
+        ) {
+          if ("status" in this.stopping)
+            this.failure ??= new Error("duplicate watch stop receipt");
+          this.stopping.status = message.status;
+        }
+        if (message?.type !== "ttsc.watch.settled" || !message.id) return;
         const receipt = this.settled.get(message.id);
         if (receipt !== undefined) receipt.builds = message.builds;
       },
     );
-    this.exit = new Promise((resolve) => {
-      this.child.once("exit", () => {
+    this.child.on("error", (error) => {
+      this.failure ??= error;
+    });
+    this.child.once("exit", () => {
+      this.ended = true;
+    });
+    this.closed = new Promise((resolve) => {
+      this.child.once("close", (code, signal) => {
         this.ended = true;
-        resolve();
+        this.stopping = undefined;
+        resolve({ code, signal });
       });
     });
   }
@@ -226,10 +264,18 @@ export class TtscBenchmarkPerformanceReleaseWatch {
       const status = () => this.reports.settlement(receipt.builds, minimum);
       this.settled.set(id, receipt);
       try {
-        this.child.send({ id, type: "ttsc.watch.settle" });
+        let sent = false;
+        void this.send(id, "ttsc.watch.settle").then(
+          () => {
+            sent = true;
+          },
+          (error: Error) => {
+            this.failure ??= error;
+          },
+        );
         await this.until(
           "settlement",
-          () => "builds" in receipt && status() !== "pending",
+          () => sent && "builds" in receipt && status() !== "pending",
           deadline,
         );
         if (status() === "renew") continue;
@@ -247,35 +293,106 @@ export class TtscBenchmarkPerformanceReleaseWatch {
    * failed turn, keep the original failure.
    */
   public async close(completed = true): Promise<void> {
+    let failure: unknown;
+    try {
+      await this.stop();
+    } catch (error) {
+      failure = error;
+    }
+    for (const [target, original] of this.originals) {
+      try {
+        fs.writeFileSync(target, original);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    if (completed && failure !== undefined) throw failure;
+  }
+
+  /** A false return from send can mean backpressure. Its callback decides. */
+  private send(
+    id: string,
+    type: "ttsc.watch.stop" | "ttsc.watch.settle",
+  ): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.child.send({ id, type }, (error: Error | null) => {
+        if (error) reject(error);
+        else resolve();
+      });
+    });
+  }
+
+  /** The stop receipt can reach the parent after exit, before close (#3317). */
+  private async stop(): Promise<void> {
     const running =
       !this.ended &&
       this.child.connected &&
       this.child.exitCode === null &&
       this.child.signalCode === null;
-    try {
-      if (running) this.child.send({ id: "stop", type: "ttsc.watch.stop" });
-      if (!this.ended) {
-        await Promise.race([
-          this.exit,
-          sleep(20_000, undefined, { ref: false }),
-        ]);
-        if (!this.ended) this.child.kill("SIGKILL");
-        await this.exit;
+    const receipt: { status?: unknown } = {};
+    if (running) this.stopping = receipt;
+    const sent = running
+      ? this.send("stop", "ttsc.watch.stop").catch((error: Error) => {
+          this.failure ??= error;
+          if (!this.ended) this.kill();
+        })
+      : Promise.resolve();
+    const result = await this.join(Promise.all([sent, this.closed]));
+    if (!result) {
+      if (!this.ended && !this.child.killed) {
+        this.kill();
+        await this.join(this.closed);
       }
-    } finally {
-      for (const [target, original] of this.originals)
-        fs.writeFileSync(target, original);
+      throw this.failure ?? new Error("watch stop timed out");
     }
-    if (completed && !running)
-      throw new Error(`watch ended before stop\n${this.stderr}`);
+    if (this.failure) throw this.failure;
+    if (!running) throw new Error(`watch ended before stop\n${this.stderr}`);
+    if (!("status" in receipt))
+      throw new Error(`missing watch stop receipt\n${this.stderr}`);
+    const { code, signal } = result[1];
+    const { status } = receipt;
+    if (
+      typeof status !== "number" ||
+      !Number.isInteger(status) ||
+      status < 0 ||
+      status > 255 ||
+      signal !== null ||
+      code !== status ||
+      this.reports.lastBuildFailed !== (status !== 0) ||
+      (status !== 0 && this.kind !== "automovie")
+    )
+      throw new Error(
+        `invalid watch stop: status=${status}, code=${code}, signal=${signal}\n` +
+          this.stderr,
+      );
   }
 
+  /** A failed stop still owns a live launcher until it has been terminated. */
+  private kill(): void {
+    if (!this.child.kill("SIGKILL"))
+      throw new Error("could not kill watch", { cause: this.failure });
+  }
+
+  /** Bound a shutdown wait and retire its timer as soon as the owner closes. */
+  private async join<T>(pending: Promise<T>): Promise<T | undefined> {
+    const timeout = Promise.withResolvers<undefined>();
+    const timer = setTimeout(() => timeout.resolve(undefined), 20_000).unref();
+    try {
+      return await Promise.race([pending, timeout.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Poll a condition until it holds or the launcher fails or times out. */
   private async until(
     what: string,
     holds: () => boolean,
     deadline: number = performance.now() + 600_000,
   ): Promise<void> {
-    while (!holds()) {
+    for (;;) {
+      if (this.failure) throw this.failure;
+      if (holds()) return;
       if (this.ended || performance.now() > deadline)
         throw new Error(
           `no ${what}\n${this.reports.output.slice(-3000)}\n${this.stderr}`,

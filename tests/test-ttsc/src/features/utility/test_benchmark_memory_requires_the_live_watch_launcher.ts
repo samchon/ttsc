@@ -66,9 +66,16 @@ export async function test_benchmark_memory_requires_the_live_watch_launcher(): 
       stderr: new PassThrough(),
       exitCode: null,
       signalCode: null,
-      send(message: unknown) {
+      send(message: unknown, done?: (error: Error | null) => void) {
         messages.push(message);
-        child.emit("exit", 0);
+        done?.(null);
+        child.emit("message", {
+          id: "stop",
+          type: "ttsc.watch.stopped",
+          status: 0,
+        });
+        child.emit("exit", 0, null);
+        child.emit("close", 0, null);
       },
     });
     const session = new Watch(
@@ -77,7 +84,11 @@ export async function test_benchmark_memory_requires_the_live_watch_launcher(): 
       "plain",
       () => child as unknown as ChildProcess,
     );
-    if (mode !== "requested") child.emit("exit", 0);
+    child.stdout.write("[ttsc] watch build complete\n");
+    if (mode !== "requested") {
+      child.emit("exit", 0, null);
+      child.emit("close", 0, null);
+    }
     if (mode === "early")
       await assert.rejects(session.close(), /watch ended before stop/);
     else await session.close(mode === "requested");
