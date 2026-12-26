@@ -3162,6 +3162,7 @@ jobs:
           test-ttsc|transform_envelope_requires_complete_dependency_lists|malformed dependencies narrowed watch inputs
           test-ttsc|owning_project_lookup_asks_the_compiler_only_what_moved|a refreshed list followed stale references
           test-ttsc|plugin_observations_expire_on_go_commands|accepted a pre-command observation
+          test-ttsc|native_source_selection_reuses_recorded_answers_until_inputs_change|relisted unchanged packages after refreshing settings
           test-ttsc|plugin_environment_rejects_partial_sdk_reads|qualified a partial SDK reading
           test-ttsc|plugin_build_shares_only_requested_readings|copied unrelated load readings
           test-ttsc|plugin_build_proves_nested_overlays_once|nested overlays copied twice
