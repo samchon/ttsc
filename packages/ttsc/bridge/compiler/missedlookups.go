@@ -276,7 +276,7 @@ func (m MissedLookups) Members(program *Program, disk innervfs.FS) MissedMembers
 // @evidence contracts/common.md#prohibited-implementation-shortcuts File and directory answers come from the resolvers themselves.
 // @evidence contracts/common.md#meaningful-documentation The summary explains which raw misses survive a graph rebuild.
 // @evidence contracts/portability.md#os-neutral-implementation Program keys and the supplied filesystem determine identity.
-// @evidence contracts/performance.md#efficient-algorithms One member pass and one visit per lookup have the bounds of Members across both phases.
+// @evidence contracts/performance.md#efficient-algorithms One member pass distinguishes unique from shared basenames. A directly named member needs a parent lookup only for a shared basename. Both phases visit each distinct file miss once.
 // @evidence contracts/performance.md#reuse-equivalent-work Both phases share member summaries, file probes, link resolutions and package answers until this call returns.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Local summaries end with indexing. Each retained spelling carries its reload requirement until the host replaces the graph.
 func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, config MissedLookups) MissedMembers {
@@ -286,10 +286,14 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
     return MissedMembers{}
   }
   above := map[tspath.PathKey]struct{}{}
-  fileNames := map[string]struct{}{}
+  // A parent link preserves the basename. Only a repeated basename
+  // can give a directly named file another member behind its parent.
+  sharedNames := map[string]bool{}
   for _, file := range program.GetSourceFiles() {
     if files != 0 {
-      fileNames[file.PathKey().BaseName()] = struct{}{}
+      name := file.PathKey().BaseName()
+      _, seen := sharedNames[name]
+      sharedNames[name] = seen
     }
     if directories != 0 {
       indexMissedParents(above, file.PathKey())
@@ -381,9 +385,14 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
     seen[file] = origin
     original := key(file.AsPath())
     member := original
-    if program.GetSourceFileByPath(original) != nil {
+    direct := program.GetSourceFileByPath(original) != nil
+    if direct {
       rememberMiss(found.files, original, file, origin)
-    } else if _, named := fileNames[original.BaseName()]; named {
+    }
+    // The original, parent-derived and final paths can all be roots
+    // of the same Program. Verify the middle one against the leaf (#3435).
+    shared, named := sharedNames[original.BaseName()]
+    if named && (!direct || shared) {
       directory := file.Directory()
       parent, pending := follow(directory, false, origin)
       if unresolved, waiting := pending[directory]; parent == "" || waiting {
@@ -394,13 +403,16 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
           pending[directory] = unresolved
         }
         unresolved.files[file] = origin
-        return
-      }
-      if parent != directory {
+        if !direct {
+          return
+        }
+      } else if parent != directory {
         member = key(parent.ResolveFile(file.BaseName()).AsPath())
       }
-    } else if root := module.NodeModulePackageRootForDirectory(file.Directory()); root != "" && !checkPackage(root, file) {
-      return
+    } else if !direct {
+      if root := module.NodeModulePackageRootForDirectory(file.Directory()); root != "" && !checkPackage(root, file) {
+        return
+      }
     }
     probe(file, original, member, origin)
   }
