@@ -279,6 +279,10 @@ export namespace SourcePackageArtifacts {
     reason: string;
     artifactRoot?: string;
     usageReceiptPath?: string;
+
+    /** Identity of the helper's receipts directory before the build. */
+    usageDirectory?: string;
+
     receipt?: {
       selectedPacks: string[];
       downloadedPacks: number;
@@ -611,6 +615,8 @@ export namespace SourcePackageArtifacts {
     } catch {
       return ordinary("helper-path-unquotable");
     }
+    const location = path.join(opts.artifactRoot, "receipts", receiptName);
+    const usageDirectory = receiptDirectory(location);
     E2ETrace.capabilityResolution("plugin-package-artifacts", {
       pluginName: opts.pluginName,
       selected: true,
@@ -637,24 +643,27 @@ export namespace SourcePackageArtifacts {
       env: { ...opts.env, GOCACHEPROG: program },
       reason: "selected",
       artifactRoot: opts.artifactRoot,
-      usageReceiptPath: path.join(opts.artifactRoot, "receipts", receiptName),
+      usageReceiptPath: location,
+      usageDirectory,
       receipt,
     };
   }
 
   /**
    * Report the completed Go client's bounded local action counters. A missing
-   * or malformed optional receipt never changes build success.
+   * or malformed optional receipt never changes build success. Only the
+   * original directory and a single regular file qualify for consumption.
+   * Cleanup runs before reporting, so a callback may safely reuse the name.
    *
    * @param write Receives the diagnostic line; standard error by default.
    * @evidence contracts/common.md#principled-implementation Successful gets and puts each contribute one action ID until the shared limit. Category counts and the truncation flag must agree with those lists.
    * @evidence contracts/common.md#clear-and-simple-design A single post-build read emits bounded hit/miss diagnostics and removes the one-use receipt.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing receipt is reported as unavailable, not as zero misses or complete publisher coverage.
    * @evidence contracts/common.md#meaningful-documentation The comment separates optional observation failure from the completed build result.
-   * @evidence contracts/portability.md#os-neutral-implementation Native path and file APIs read the helper's one-use receipt under its selected artifact root.
+   * @evidence contracts/portability.md#os-neutral-implementation Native lstat rejects directory and file links. Bigint device and inode pairs bind the opened file and parent to their names. The last check and unlink still require a cooperating local writer.
    * @evidence contracts/performance.md#efficient-algorithms A cold artifact-backed build reads at most one MiB of bounded action IDs once; exact executable hits never enter this path.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each helper process writes a distinct receipt and no prior counters authorize a new build.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Finally removes the owned single receipt after reading or refusal, while the helper and native scope own body pins.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A descriptor closes in finally. Cleanup attempts to unlink the same owned receipt even after refusal. A moved file or a failed unlink can leave a receipt on disk.
    */
   export function reportUsage(
     selection: Selection,
@@ -667,10 +676,7 @@ export namespace SourcePackageArtifacts {
     if (selection.usageReceiptPath === undefined) return;
     const location = selection.usageReceiptPath;
     try {
-      const info = fs.statSync(location);
-      if (!info.isFile() || info.size > 1 << 20)
-        throw new Error("invalid receipt size");
-      const value: unknown = JSON.parse(fs.readFileSync(location, "utf8"));
+      const value: unknown = JSON.parse(consumeReceipt(location, selection));
       if (value === null || typeof value !== "object")
         throw new Error("invalid receipt value");
       const counts = value as Record<string, unknown>;
@@ -748,10 +754,70 @@ export namespace SourcePackageArtifacts {
         );
     } catch {
       if (!quiet) write("ttsc: package artifact usage receipt unavailable.\n");
+    }
+  }
+}
+
+/** The helper creates this directory before it reports preparation. */
+function receiptDirectory(location: string): string | undefined {
+  try {
+    const info = fs.lstatSync(path.dirname(location), { bigint: true });
+    if (info.isDirectory()) return `${info.dev}:${info.ino}`;
+  } catch {
+    // Missing telemetry cannot reject a prepared pack.
+  }
+  return undefined;
+}
+
+/** Finish the one-use read before any trace or diagnostic callback (#3366). */
+function consumeReceipt(
+  location: string,
+  selection: SourcePackageArtifacts.Selection,
+): string {
+  const directory = receiptDirectory(location);
+  if (directory === undefined || directory !== selection.usageDirectory)
+    throw new Error("invalid receipt directory");
+  const file = fs.lstatSync(location, { bigint: true });
+  if (!file.isFile() || file.nlink !== 1n)
+    throw new Error("invalid receipt file");
+  const same = (current: fs.BigIntStats): boolean =>
+    current.isFile() &&
+    current.nlink === 1n &&
+    current.dev === file.dev &&
+    current.ino === file.ino;
+  try {
+    if (file.size > 1n << 20n) throw new Error("invalid receipt size");
+    const fd = fs.openSync(location, "r");
+    try {
+      const opened = fs.fstatSync(fd, { bigint: true });
+      if (!same(opened) || opened.size !== file.size)
+        throw new Error("receipt changed before reading");
+      const buffer = Buffer.alloc(Number(file.size));
+      let offset = 0;
+      while (offset < buffer.length) {
+        const bytes = fs.readSync(
+          fd,
+          buffer,
+          offset,
+          buffer.length - offset,
+          null,
+        );
+        if (!bytes) throw new Error("incomplete receipt");
+        offset += bytes;
+      }
+      return buffer.toString("utf8");
     } finally {
-      try {
-        fs.rmSync(location, { force: true });
-      } catch {}
+      fs.closeSync(fd);
+    }
+  } finally {
+    try {
+      if (
+        receiptDirectory(location) === directory &&
+        same(fs.lstatSync(location, { bigint: true }))
+      )
+        fs.unlinkSync(location);
+    } catch {
+      // A concurrent removal or refused cleanup leaves the build unchanged.
     }
   }
 }

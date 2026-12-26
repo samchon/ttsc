@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
+import { prepareSourcePackage } from "../../internal/prepareSourcePackage";
 
 /**
  * Verifies optional package commands cannot redirect the next write into a
@@ -20,47 +20,11 @@ import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
  * @evidence contracts/testing.md#execution-ownership The unit supplies all Go and helper answers in process. Its fixture owns all files.
  */
 export function test_plugin_cache_rejects_redirected_package_artifacts(): void {
-  const tuple = { goVersion: "go1.27.0" };
-  const manifest = JSON.stringify({
-    release: "unit",
-    tuple,
-    packs: [{ name: "std", length: 1, decodedBytes: 1 }],
-    actions: [
-      {
-        pack: "std",
-        packagePath: "fmt",
-        modulePath: "std",
-        moduleVersion: tuple.goVersion,
-        moduleRole: "standard",
-      },
-    ],
-  });
-  const prepared = JSON.stringify({
-    selectedPacks: ["std"],
-    downloadedPacks: 0,
-    requests: 0,
-    compressedBytes: 0,
-    decodedBytes: 0,
-    downloadMillis: 0,
-    extractMillis: 0,
-    admissionMillis: 0,
-    totalMillis: 0,
-    storage: {
-      baseBytes: 1,
-      baseFiles: 1,
-      overlayBytes: 0,
-      overlayFiles: 0,
-      stagingBytes: 0,
-      stagingFiles: 0,
-      pinnedBytes: 0,
-    },
-  });
   const steps = ["-tuple", "list", "-root", "build"];
   for (const redirect of [...steps, "failed"]) {
     const fixture = new SourceBuildFixture();
     const { source, root, cacheDir, go } = fixture;
-    const file = path.join(root, "manifest.json");
-    fs.writeFileSync(file, manifest);
+    const env = prepareSourcePackage(fixture);
     const artifacts = path.join(cacheDir, "package-artifacts");
     fs.mkdirSync(artifacts, { recursive: true });
     const commands: string[] = [];
@@ -79,9 +43,7 @@ export function test_plugin_cache_rejects_redirected_package_artifacts(): void {
           process.platform === "win32" ? "junction" : "dir",
         );
       }
-      if (command === "-tuple") return { stdout: JSON.stringify(tuple) };
-      if (command === "list") return { stdout: "fmt|std||false\n" };
-      if (command === "-root") return { stdout: prepared };
+      if (command !== "build") return answer(query);
       const token = /-receipt-name ([0-9a-f]{32})$/.exec(
         query.env.GOCACHEPROG!,
       );
@@ -94,18 +56,7 @@ export function test_plugin_cache_rejects_redirected_package_artifacts(): void {
     };
     let failure: unknown;
     try {
-      fixture.build({
-        env: {
-          ...fixture.env,
-          TTSC_PACKAGE_ARTIFACTS: "1",
-          TTSC_PACKAGE_ARTIFACT_HELPER: go.binary,
-          TTSC_PACKAGE_ARTIFACT_MANIFEST: file,
-          TTSC_PACKAGE_ARTIFACT_SHA256: crypto
-            .createHash("sha256")
-            .update(manifest)
-            .digest("hex"),
-        },
-      });
+      fixture.build({ env });
     } catch (error) {
       failure = error;
     }

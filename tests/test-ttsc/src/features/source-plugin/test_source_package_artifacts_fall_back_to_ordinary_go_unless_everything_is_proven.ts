@@ -102,7 +102,7 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     prepare?: answerCommands.IReply;
   }
   const cache = file("cache");
-  fs.mkdirSync(cache);
+  fs.mkdirSync(path.join(cache, "receipts"), { recursive: true });
   let count = 0;
   const prepare = (scene: IScene) => {
     const location = file(`manifest-${++count}.json`);
@@ -700,15 +700,14 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
   };
   const report = (receiptText: string | undefined, quiet = false): string[] => {
     const lines: string[] = [];
-    const location = file("usage");
-    if (receiptText !== undefined) fs.writeFileSync(location, receiptText);
+    if (receiptText !== undefined) fs.writeFileSync(usage, receiptText);
     SourcePackageArtifacts.reportUsage(
-      { env: {}, reason: "selected", usageReceiptPath: location },
+      accepted.selection,
       "packaged",
       quiet,
       (line) => lines.push(line),
     );
-    assert.equal(fs.existsSync(location), false, "a receipt is used once");
+    assert.equal(fs.existsSync(usage), false, "a receipt is used once");
     return lines;
   };
   const summary = [

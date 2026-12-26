@@ -50,6 +50,8 @@ For the Go SDK in an installed ttsc platform package, `ttsc` uses the package na
 
 ## Publisher package artifacts
 
+The helper records cache activity in a one-use file under `package-artifacts/receipts`. Keep that directory and its files unlinked. If the directory changes or the file is linked, the build continues without usage counts.
+
 The optional publisher package cache supplies exact Go package actions to a cold source-plugin build. It is off by default. Set `TTSC_PACKAGE_ARTIFACTS=1` to try it when a release provides a pinned artifact manifest. The current release does not ship a manifest, so the ordinary Go cache remains the default and an opt-in without an operator manifest reports `manifest-unavailable`.
 
 Unset `TTSC_PACKAGE_ARTIFACTS` or set it to `0` to disable preparation on the next cold build. An already validated executable remains eligible for its normal cache hit. Release maintainers can revoke a bad artifact generation by omitting its manifest pin from the next platform package, or by issuing a new pinned manifest after rebuilding and validating its packs. Consumers can disable the backend immediately and use `ttsc clean` after active native tasks settle to reclaim its local files.
