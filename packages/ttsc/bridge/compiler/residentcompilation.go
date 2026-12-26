@@ -276,13 +276,12 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A complete replacement can skip signature comparisons. Leaving a fixed check materializes its deferred outputs in one source pass unless upstream supplied a fresh or restored snapshot.
+// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A full text replacement can exchange the old Program once before parsing and skip signature comparisons after loading. Leaving a fixed check materializes its deferred outputs in one source pass unless upstream supplied a fresh or restored snapshot.
 // @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply old sources for signature comparison. A fixed check-only command keeps semantic checks but skips the additional reverse walk for JavaScript when it writes no build information.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked. The compile releases disk answers, temporary paths, moved declaration keys and write comparisons before returning. A fixed check keeps the pending queue only while declaration checks can still need it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release spent checkers before parsing a full replacement. Every compile drops the previous Program before checking and releases disk answers, paths and comparison keys before returning. A fixed check keeps the pending queue only while declaration checks can still need it.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   wasFixed := c.state.fixedCheckOnly
-  c.rested = false
   recorder := RecordMissedLookups(c.options.FS)
   disk := cachedvfs.From(recorder)
   defer disk.DisableAndClearCache()
@@ -344,6 +343,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
   read := since()
   c.program = program
+  c.rested = false
   started = process.Now()
   c.state.begin(ctx, program, replaced...)
   if restored {
@@ -630,6 +630,11 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     return nil, false, nil
   }
   if len(replaced) > maxFileReplacements {
+    if !c.rested && c.state.fixedCheckOnly && replacesHeldTexts(c.program, readings) {
+      // Keep parsed files to lend, but let the checked generation go before
+      // the replacement allocates its syntax trees (#3307).
+      c.Rest()
+    }
     return loadOver(ctx, c.config, c.program, host, readings), true, nil
   }
   next = c.program
@@ -651,6 +656,27 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     replaced = nil
   }
   return next, false, replaced
+}
+
+// replacesHeldTexts checks the old membership before a large batch loads.
+// Only the new graph can decide whether to discard the snapshot afterwards.
+// A mapped file needs the mapper's own read, outside this batch.
+func replacesHeldTexts(program *Program, readings map[tspath.PathKey]sourceReading) bool {
+  if program.Options().NoCheck.IsTrue() {
+    return false
+  }
+  checked := false
+  for _, file := range program.GetSourceFiles() {
+    if program.SkipTypeChecking(file, true) {
+      continue
+    }
+    reading := readings[file.PathKey()]
+    if reading.file != file || file.ContentMapper() != "" || reading.text == file.Text() {
+      return false
+    }
+    checked = true
+  }
+  return checked
 }
 
 // respelled compares the whole path because a parent rename also changes the
