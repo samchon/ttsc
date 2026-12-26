@@ -74,15 +74,15 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  * because retargeting a junction need not emit events on its old descendants.
  * An event can introduce a link above a still-missing input or replace the
  * input itself with an alias. The wave renews coverage before checking the
- * condition so the new target can report a later change.
- * Every event is re-checked against the input's recorded condition before an
- * owner hears it, so an event that changed nothing the compile observed is
- * silent. Native event names can have aliases missing from lexical indexes.
- * Each settled event batch therefore rechecks all registered conditions of the
- * reporting scope; directory admission still limits native watch coverage. A
- * recheck compares each input's metadata signature first and reads content only
- * when the signature moved or cannot stand for the bytes, so polling or
- * rechecking unchanged inputs costs metadata alone (samchon/ttsc#1965).
+ * condition so the new target can report a later change. Every event is
+ * re-checked against the input's recorded condition before an owner hears it,
+ * so an event that changed nothing the compile observed is silent. Native event
+ * names can have aliases missing from lexical indexes. Each settled event batch
+ * therefore rechecks all registered conditions of the reporting scope;
+ * directory admission still limits native watch coverage. A recheck compares
+ * each input's metadata signature first and reads content only when the
+ * signature moved or cannot stand for the bytes, so polling or rechecking
+ * unchanged inputs costs metadata alone (samchon/ttsc#1965).
  *
  * Large event waves yield between bounded entry slices so native IPC and host
  * requests can advance. Each slice reads current facts with its own fresh
@@ -146,9 +146,11 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   native aliases; unrelated scopes are not selected. Registration also builds
  *   ancestor aliases/contributions and serializes nonmembership evidence. Native
  *   identity queries, owner/condition fanout, membership walks, predicate lists
- *   and plugin-tree proofs retain path/content/entry costs. Admission scans live
- *   membership/tree conditions; one prune per changed scope avoids repeated
- *   retirement scans. Each poll visits at most one rotation of each population
+ *   and plugin-tree proofs retain path/content/entry costs. Exact admission
+ *   uses at most two map lookups. Other spellings check only candidates with
+ *   the same lowercase path. Admission can also scan live membership and tree
+ *   conditions. One prune per changed scope avoids repeated retirement scans.
+ *   Each poll visits at most one rotation of each population
  *   and at most 64 entries and 64 links. This bounds probes. Dependent fanout,
  *   native read bytes and proof duration vary. An input whose separable
  *   signature still holds costs one metadata read; content capture follows
@@ -180,8 +182,9 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   in the same bounded slices as condition checks. A spelling can hold
  *   several conditions for one owner. Replacement releases
  *   every key that owner dropped. Replacing an input with a sibling retains
- *   the parent's case answer. Removal after a rename and reattachment clear
- *   these answers. Unnamed events also retire component observations.
+ *   the parent's case answer. Renames and unnamed events clear these answers
+ *   without changing the exact spellings each input contributes. Reattachment
+ *   rebuilds coverage with fresh observations.
  *   Siblings under one scope share an ancestor walk per slice. A content or
  *   plugin-tree check or a clock rollback needs one clock reference. A new
  *   condition, retargeted link, failed scope or reattachment clears the
@@ -295,16 +298,11 @@ export function createInputObserver(
     });
   };
   let caseIdentities: ReturnType<typeof createCaseIdentities> | undefined;
-  let pathIdentityMemosDirty = false;
-  // A rename calls for rediscovery even for directories still in use.
-  let topologyChanged = false;
 
   /** Drop path facts after topology or ownership changes make them stale. */
   const resetPathIdentityMemos = (): void => {
     caseIdentities = undefined;
     directoryFacts.clear();
-    pathIdentityMemosDirty = false;
-    topologyChanged = false;
   };
 
   // Share the directory prefix and its child policy across sibling inputs.
@@ -331,6 +329,23 @@ export function createInputObserver(
       sensitive !== false,
     );
     return `${key}\0${name}`;
+  };
+
+  // Lowercasing only selects candidates. Compare both spellings under the
+  // current parent policies, even if one predates a rename (#3421).
+  const admitsDirectory = (scope: WatchScope, directory: string): boolean => {
+    const candidates = scope.directories.get(directory.toLowerCase());
+    if (candidates === undefined) return false;
+    if (typeof candidates === "string")
+      return (
+        candidates === directory ||
+        watchPathKey(candidates) === watchPathKey(directory)
+      );
+    if (candidates.has(directory)) return true;
+    const key = watchPathKey(directory);
+    for (const spelling of candidates.keys())
+      if (watchPathKey(spelling) === key) return true;
+    return false;
   };
 
   /** The policies of an entry's membership conditions. */
@@ -433,9 +448,8 @@ export function createInputObserver(
     const absolute = path.resolve(file);
     const parent = path.dirname(absolute);
     if (eventType === "rename") {
-      // Keep admission keys and their case answers together until removal.
+      resetPathIdentityMemos();
       componentLinks.clear();
-      topologyChanged = true;
     }
     changeSequence += 1;
     componentLinks.delete(absolute);
@@ -466,10 +480,17 @@ export function createInputObserver(
     }
     entry.aliases.clear();
     for (const scope of entry.scopes) {
-      for (const key of entry.scopeDirectories.get(scope) ?? []) {
-        const contributors = scope.directories.get(key)! - 1;
-        if (contributors === 0) scope.directories.delete(key);
-        else scope.directories.set(key, contributors);
+      for (const directory of entry.scopeDirectories.get(scope) ?? []) {
+        const key = directory.toLowerCase();
+        const candidates = scope.directories.get(key)!;
+        if (typeof candidates === "string") {
+          scope.directories.delete(key);
+          continue;
+        }
+        const contributors = candidates.get(directory)! - 1;
+        if (contributors === 0) candidates.delete(directory);
+        else candidates.set(directory, contributors);
+        if (candidates.size === 0) scope.directories.delete(key);
       }
       scope.entries.delete(entry);
       // A renewed external spelling still needs the same lexical parent.
@@ -496,7 +517,6 @@ export function createInputObserver(
     componentLinks.clear();
     if (links.size === 0) linkIterator = undefined;
     if (polled.size === 0) pollIterator = undefined;
-    if (topologyChanged) pathIdentityMemosDirty = true;
   };
 
   const releaseCondition = (
@@ -728,7 +748,6 @@ export function createInputObserver(
         refreshConditionCoverage(entry);
       }
     }
-    if (pathIdentityMemosDirty) resetPathIdentityMemos();
     updatePoller();
     for (const owner of reloaded) invalidated.delete(owner);
     if (reloaded.size !== 0 || invalidated.size !== 0) {
@@ -905,7 +924,7 @@ export function createInputObserver(
             updatePoller();
           },
           (directory) =>
-            owned.directories.has(watchPathKey(directory)) ||
+            admitsDirectory(owned, directory) ||
             admitsMembership(owned, directory) ||
             admitsTree(owned, directory),
           // Only the project's own scope may be proven through a probe below
@@ -985,13 +1004,19 @@ export function createInputObserver(
       directory !== scope.root && pathIsWithin(directory, scope.root);
       directory = path.dirname(directory)
     ) {
-      const directoryKey = watchPathKey(directory);
-      if (contributed.has(directoryKey)) break;
-      contributed.add(directoryKey);
-      scope.directories.set(
-        directoryKey,
-        (scope.directories.get(directoryKey) ?? 0) + 1,
-      );
+      if (contributed.has(directory)) break;
+      contributed.add(directory);
+      const key = directory.toLowerCase();
+      let candidates = scope.directories.get(key);
+      if (candidates === undefined) {
+        scope.directories.set(key, directory);
+        continue;
+      }
+      if (typeof candidates === "string") {
+        candidates = new Map([[candidates, 1]]);
+        scope.directories.set(key, candidates);
+      }
+      candidates.set(directory, (candidates.get(directory) ?? 0) + 1);
     }
     scope.watcher?.track?.(file);
     return !scope.failed;
@@ -1524,7 +1549,6 @@ export function createInputObserver(
       ownerInputs.delete(owner);
       ownerRegistrations.delete(owner);
       withdraw(owner, previous);
-      if (pathIdentityMemosDirty) resetPathIdentityMemos();
       updatePoller();
     },
     replace(owner, inputs, failed = false, startedAt) {
@@ -1648,7 +1672,6 @@ export function createInputObserver(
         if (recoveryTree !== undefined) register(input, recoveryTree);
       }
       if (previous !== undefined) withdraw(owner, previous, current);
-      if (pathIdentityMemosDirty) resetPathIdentityMemos();
       if (current.size === 0) {
         ownerInputs.delete(owner);
         ownerRegistrations.delete(owner);

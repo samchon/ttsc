@@ -285,25 +285,14 @@ async function assertViteHardlinkFallbackInvalidates(
  * Verifies case-policy facts survive ordinary replacement and expire on
  * topology changes.
  *
- * Changing an identity context under live event indexes would break lookup;
- * topology removal and server restart must instead re-establish it atomically.
+ * A rename invalidates the policy without probing it again. The next
+ * registration that needs the policy must rediscover it (#3421).
  *
- * 1. Register and replace inputs, requiring policy probe reuse while topology is
- *    stable.
- * 2. Change the supplied policy, emit a rename and require probes after removal.
+ * 1. Replace inputs under a stable parent and require probe reuse.
+ * 2. Change policy, emit a rename and require probes on replacement.
  * 3. Dispose, attach again and require fresh policy probes.
  *
- * Behavioral verification: Literal case probe counts distinguish stable
- * registration reuse, no premature reset on rename, later removal reset and
- * disposed-server rediscovery. Independent expectations: A supplied
- * caseSensitive callback counts actual capability reads. Unchanged counts and
- * strict increases follow the memo lifetime contract, rather than reproducing
- * its map operations. Distinguishing cases: Ordinary replacement, rename before
- * removal, removal after rename and disposal/re-attachment each have distinct
- * probe expectations. Execution ownership: The exported race/lifetime entry
- * invokes this private scenario; a Darwin platform/case capability seam and
- * watch/poll doubles exercise policy lifetimes without native observation.
- * Finally disposes after any assertion.
+ * A simulated Darwin host counts policy reads in its caseSensitive callback.
  */
 async function assertViteCaseIdentityMemosReset(root: string): Promise<void> {
   let caseProbes = 0;
@@ -365,15 +354,14 @@ async function assertViteCaseIdentityMemosReset(root: string): Promise<void> {
     assert.equal(
       caseProbes,
       firstSessionProbes,
-      "a topology event must not switch the identity context underneath live path indexes",
+      "a topology event must not query the case policy during intake",
     );
-    // Removal after the rename is the atomic point that re-probes policy.
     watch.replace(importer, [{ file: other }]);
     register();
     const afterRename = caseProbes;
     assert.ok(
       afterRename > firstSessionProbes,
-      "a removal after a rename must rediscover the case policy",
+      "replacement after a rename must rediscover the case policy",
     );
     await watch.dispose();
     register();
