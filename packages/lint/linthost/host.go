@@ -108,6 +108,9 @@ type program struct {
   // parsed, while module reads follow the current resolution graph.
   editorConfig  *editorDocuments
   editorModules *editorDocuments
+  // A package manifest can point at an imported document with a different
+  // name. Share the reverse lookup while bindings and links hold (#3331).
+  manifestAliases driver.ManifestAliases
   // missed are the files of the Program that its resolutions did not find. An
   // update keeps the resolutions, so such a file needs a new Program.
   missed shimcompiler.MissedMembers
@@ -1026,11 +1029,11 @@ func (p *program) decidesResolution(path string) bool {
   if !isJSONDocument(path) {
     return false
   }
-  if strings.EqualFold(filepath.Base(path), "package.json") {
-    return true
-  }
   name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
-  return ok && driver.IsProjectConfig(p.tsProgram, p.parsed, p.sourceDisk(), name)
+  if !ok {
+    return strings.EqualFold(filepath.Base(path), "package.json")
+  }
+  return p.manifestAliases.IsResolutionInput(p.tsProgram, p.parsed, p.sourceDisk(), name)
 }
 
 // applyChangedSources resolves all notifications against the held Program.
@@ -1105,8 +1108,12 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
 // Program keeps. A moved link names no source, and a source can become a link to
 // equal text, so neither waits for an update of the Program.
 func (p *program) followPhysicalPaths(complete bool, changed []string) {
-  if p.physicalPaths != nil && p.physicalPaths.follow(complete, changed) {
+  moved := p.physicalPaths != nil && p.physicalPaths.follow(complete, changed)
+  if moved {
     p.projectRoots = nil
+  }
+  if moved || !complete {
+    p.manifestAliases = driver.ManifestAliases{}
   }
 }
 
@@ -1116,14 +1123,14 @@ func (p *program) followPhysicalPaths(complete bool, changed []string) {
 // from. The caller has put those texts back first.
 func (p *program) rememberGeneration() (restore func()) {
   tsProgram, checker, lookups, missed := p.tsProgram, p.checker, p.lookups, p.missed
-  editorModules := p.editorModules
+  editorModules, aliases := p.editorModules, p.manifestAliases
   diagnostics, diagnosticsOf := p.diagnostics, p.diagnosticsOf
   return func() {
     if p.tsProgram == tsProgram {
       return
     }
     p.tsProgram, p.checker, p.lookups, p.missed = tsProgram, checker, lookups, missed
-    p.editorModules = editorModules
+    p.editorModules, p.manifestAliases = editorModules, aliases
     p.diagnostics, p.diagnosticsOf = diagnostics, diagnosticsOf
     p.projectCycle = nil
   }
@@ -1268,6 +1275,7 @@ func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebui
     if answers := recorder.Settle(); !reused {
       p.missed = answers.Members(newProg, p.sourceDisk())
       p.editorModules = editorModules
+      p.manifestAliases = driver.ManifestAliases{}
     }
     // The previous generation's answer would keep its Program reachable.
     p.diagnostics, p.diagnosticsOf = nil, nil
