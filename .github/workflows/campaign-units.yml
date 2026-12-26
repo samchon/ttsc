@@ -2773,6 +2773,150 @@ jobs:
           grep -F 'PASS: TestResidentCompilationSharesEqualReadings' "$RUNNER_TEMP/copies_after.log"
           grep -F 'PASS: TestResidentCompilationJoinsFailedSignatures' "$RUNNER_TEMP/copies_after.log"
           grep -F 'PASS: TestResidentCompilationKeepsTextAcrossParseModes' "$RUNNER_TEMP/copies_after.log"
+      # RSS cannot tell live data from the room the collector allows (#3063).
+      # Print both for the workload of the watch benchmark. No limit is set:
+      # the numbers belong to one machine.
+      - name: Trace the resident compiler heap across full replacements
+        id: heap_trace
+        if: always()
+        shell: bash
+        run: |
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/src' EXIT
+          go build -o "$RUNNER_TEMP/ttsc-compile" ./packages/ttsc/cmd/ttsc-compile
+          cat >"$RUNNER_TEMP/heap-trace.cjs" <<'TRACE'
+          const { spawn } = require("node:child_process");
+          const fs = require("node:fs");
+          const { createRequire } = require("node:module");
+          const path = require("node:path");
+          const readline = require("node:readline");
+          const rest = (ms) => new Promise((done) => setTimeout(done, ms));
+          const root = path.resolve("packages/ttsc");
+          const local = createRequire(path.join(root, "package.json"));
+          const manifest = local.resolve("typescript/package.json");
+          const { version, gitHead } = local(manifest);
+          const tsc = path.join(
+            path.dirname(
+              createRequire(manifest).resolve(
+                `@typescript/typescript-linux-${process.arch}/package.json`,
+              ),
+            ),
+            "lib/tsc",
+          );
+          const command = ["-p", "tsconfig.json", "--noEmit"];
+          const start = (program, args) => {
+            const child = spawn(program, args, {
+              cwd: root,
+              env: { ...process.env, GODEBUG: "gctrace=1" },
+            });
+            let trace = "";
+            child.stderr.setEncoding("utf8").on("data", (text) => (trace += text));
+            const memory = (field) => {
+              const status = fs.readFileSync(`/proc/${child.pid}/status`, "utf8");
+              const found = new RegExp(`${field}:\\s+(\\d+) kB`).exec(status);
+              return found ? Number(found[1]) / 1024 : undefined;
+            };
+            // Every collection as start->end->live MB, its goal and its cause.
+            const collections = () => {
+              const found = trace.matchAll(
+                /(\d+->\d+->\d+) MB, (\d+) MB goal[^\n]*?(\(forced\))?\n/g,
+              );
+              const list = [...found].map(
+                ([, sizes, goal, forced]) => `${sizes}/${goal}${forced ? "F" : ""}`,
+              );
+              trace = "";
+              return list.join(" ");
+            };
+            return { child, memory, collections };
+          };
+          const alone = async () => {
+            const { child, memory, collections } = start(tsc, command);
+            child.stdout.resume();
+            let peak = 0;
+            const poll = setInterval(() => {
+              try {
+                peak = Math.max(peak, memory("VmHWM") ?? 0);
+              } catch {}
+            }, 5);
+            const from = performance.now();
+            const status = await new Promise((done) => child.once("close", done));
+            clearInterval(poll);
+            console.log(
+              `tsc alone: status=${status} ms=${(performance.now() - from).toFixed(0)} peak=${peak.toFixed(1)} gc ${collections()}`,
+            );
+          };
+          const main = async () => {
+            const files = fs
+              .readdirSync(path.join(root, "src"), {
+                recursive: true,
+                encoding: "utf8",
+              })
+              .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
+              .sort()
+              .map((file) => path.join(root, "src", file));
+            const originals = files.map((file) => fs.readFileSync(file, "utf8"));
+            for (let i = 0; i < 3; ++i) await alone();
+            const host = start(path.join(process.env.RUNNER_TEMP, "ttsc-compile"), [
+              tsc,
+              version,
+              gitHead,
+              ...command,
+            ]);
+            const lines = readline
+              .createInterface({ input: host.child.stdout })
+              [Symbol.asyncIterator]();
+            const wave = async (name, count, body) => {
+              const changed = files.slice(0, count);
+              changed.forEach((file, i) =>
+                fs.writeFileSync(file, originals[i] + body(i)),
+              );
+              const before = host.memory("VmRSS");
+              fs.writeFileSync(`/proc/${host.child.pid}/clear_refs`, "5");
+              host.collections();
+              const from = performance.now();
+              host.child.stdin.write(
+                JSON.stringify({ complete: true, programFilesHeld: true, changed }) +
+                  "\n",
+              );
+              const { value, done } = await lines.next();
+              if (done) throw new Error(`${name}: the compiler ended`);
+              const ms = performance.now() - from;
+              const reply = JSON.parse(value);
+              if (reply.declined) throw new Error(`${name}: declined`);
+              const { parsedFiles, checkedFiles, reused } = reply.telemetry;
+              console.log(
+                `${name}: status=${reply.status} reused=${reused} parsed=${parsedFiles} checked=${checkedFiles} ms=${ms.toFixed(0)} before=${before.toFixed(1)} peak=${host.memory("VmHWM").toFixed(1)} after=${host.memory("VmRSS").toFixed(1)} gc ${host.collections()}`,
+              );
+            };
+            const pause = async () => {
+              await rest(4000);
+              console.log(
+                `rested: rss=${host.memory("VmRSS").toFixed(1)} gc ${host.collections()}`,
+              );
+            };
+            const clean = (k) => (i) => `\nexport const probeTrace${i} = ${k};\n`;
+            const wrong = (i) => `\nexport const probeTrace${i}: string = ${i};\n`;
+            await wave("first load", 0, clean(0));
+            await pause();
+            await wave("full after rest", files.length, clean(1));
+            await wave("full again", files.length, clean(2));
+            await wave("full errors", files.length, wrong);
+            await wave("full repair", files.length, clean(3));
+            await wave("one edit", 1, clean(4));
+            await wave("100 edits", 100, clean(5));
+            await wave("100 edits again", 100, clean(6));
+            await wave("full after partial", files.length, clean(7));
+            await pause();
+            await wave("one edit after rest", 1, clean(8));
+            await wave("100 edits after rest", 100, clean(9));
+            await pause();
+            host.child.stdin.end();
+          };
+          main().catch((error) => {
+            console.error(error);
+            process.exit(1);
+          });
+          TRACE
+          node "$RUNNER_TEMP/heap-trace.cjs" 2>&1 | tee "$RUNNER_TEMP/heap_trace.log"
       - name: Reproduce stale import names and retained checked bindings
         id: imports_before
         if: always()
