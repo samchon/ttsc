@@ -5,10 +5,10 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 /**
- * Run a case that counts calls in a fresh V8 isolate. Earlier cases in a
- * shared unit worker can leave compiled functions without precise counts.
- * The thread inherits the process guard and registers the authored loader.
- * Only a matching receipt after the assertions and a clean exit count.
+ * Run a case that counts calls in a fresh V8 isolate. Earlier cases in a shared
+ * unit worker can leave compiled functions without precise counts. The thread
+ * inherits the process guard and registers the authored loader. Only a matching
+ * receipt after the assertions and a clean exit count.
  */
 export function runCoverageCase(url: string): Promise<void> {
   const name = path.basename(fileURLToPath(url), ".ts");

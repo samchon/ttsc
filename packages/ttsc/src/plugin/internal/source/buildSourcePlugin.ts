@@ -139,9 +139,9 @@ export function buildSourcePlugin(opts: {
   environmentWitnesses?: Map<string, PluginBuildEnvironmentWitness.Record>;
 
   /**
-   * The successful workspace's external proof and source-replay eligibility.
-   * An adopted binary also lends its final observations for the loader's
-   * immediate source report. Never keep them over a callback, yield or build.
+   * The successful workspace's external proof and source-replay eligibility. An
+   * adopted binary also lends its final observations for the loader's immediate
+   * source report. Never keep them over a callback, yield or build.
    */
   onWorkspaceEnvironment?: (
     workspace: {

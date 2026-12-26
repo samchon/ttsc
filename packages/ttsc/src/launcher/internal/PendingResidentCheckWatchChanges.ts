@@ -14,8 +14,8 @@ import { type WatchInputChange } from "./watch/WatchInputChange";
  *
  * A watcher that failed may never report again, so {@link lose} withdraws both
  * certifications for good. Every later batch then asks for a whole Program
- * load, because a host updates only the files a batch names. A missed change
- * to a config, response file or plugin input can also invalidate the selected
+ * load, because a host updates only the files a batch names. A missed change to
+ * a config, response file or plugin input can also invalidate the selected
  * execution itself (#3218).
  *
  * @evidence contracts/common.md#principled-implementation Two path sets preserve changed versus declared external inputs, while reload dominates and clears narrower state; program invalidation remains a separate supported signal.
