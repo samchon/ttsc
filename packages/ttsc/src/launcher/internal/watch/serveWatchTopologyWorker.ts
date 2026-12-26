@@ -9,6 +9,8 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
 /**
  * Serve ordered topology operations until close joins all outstanding answers.
  *
+ * A flush yields once to deliver queued notifications before a build (#3261).
+ *
  * Mutation runs synchronously when its message arrives. An idle barrier yields
  * so a later close can stop continuous native events; closing then waits for
  * those earlier barriers to answer before closing the callback channel. The
@@ -97,7 +99,7 @@ export function serveWatchTopologyWorker(
   });
 }
 
-/** Dispatch one actual core operation; only the idle barrier yields. */
+/** Dispatch one operation. Only the two delivery barriers yield. */
 async function execute(
   topology: WatchTopology,
   request: WatchTopologyWorkerProtocol.Request,
@@ -151,6 +153,11 @@ async function execute(
       break;
     case "answerLookups":
       answerLookups(request.question, request.answer);
+      break;
+    case "flushNotifications":
+      // Run after decisions already queued by deferNotification. Waiting for
+      // idle here could starve the build during continuous edits (#3261).
+      await new Promise<void>((resolve) => setImmediate(resolve));
       break;
     case "whenIdle":
       await topology.whenIdle();

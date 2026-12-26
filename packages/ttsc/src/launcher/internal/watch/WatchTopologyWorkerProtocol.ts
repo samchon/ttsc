@@ -113,6 +113,8 @@ export namespace WatchTopologyWorkerProtocol {
         question: number;
         answer: ResidentCheckLookups | undefined;
       }
+    /** Deliver queued notifications once, even if more keep arriving. */
+    | { method: "flushNotifications" }
     | { method: "whenIdle" }
     | { method: "close" };
 

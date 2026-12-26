@@ -48,7 +48,7 @@ import { watchChangeWaited } from "./watchChangeWaited";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Silence never stands for idleness: a settle request is answered from the state of every owner. A shutdown failure is reported, not dropped.
  * @evidence contracts/common.md#meaningful-documentation The prose states when the call returns, what joins which build and what closing waits for.
  * @evidence contracts/portability.md#os-neutral-implementation Signals and the parent channel come from the process edge, and messages name paths through the physical path resolver.
- * @evidence contracts/performance.md#efficient-algorithms A cycle costs its build and the reconciliation of its report; changes are merged as sets, so their number does not multiply builds. The first host's owner thread starts beside the registration, so the first build does not wait for it.
+ * @evidence contracts/performance.md#efficient-algorithms Each scheduled cycle asks the root worker once to deliver queued changes before draining their sets. The initial build starts after registration without that round trip. Each cycle pays for its build and the reconciliation of its report.
  * @evidence contracts/performance.md#reuse-equivalent-work Delegated projects share resident processes. A build's Program answers the watch's membership. After a plugin watch fails, each subsequent cycle selects execution again without scheduling a cycle just for the loss.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
  */
@@ -120,6 +120,12 @@ export function runWatch(
       );
     }
   };
+  const onFailure = (error: unknown) => {
+    if (closed) return;
+    lastStatus = lastStatus === 0 ? 2 : lastStatus;
+    host.stderr.write(`${formatError(error)}\n`);
+    void finish();
+  };
   // Each cycle checks the delegated workspace projects a one-shot check would,
   // and watches each one so its own edits start a cycle (#1994).
   const workspace =
@@ -133,12 +139,7 @@ export function runWatch(
                 `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
               );
             },
-            onFailure: (error) => {
-              if (closed) return;
-              lastStatus = lastStatus === 0 ? 2 : lastStatus;
-              host.stderr.write(`${formatError(error)}\n`);
-              void finish();
-            },
+            onFailure,
             onProjectInputWatchUnavailable: reportUnobservedProjectInputRoots,
           },
         )
@@ -335,7 +336,7 @@ export function runWatch(
         ? edges.waited(change)
         : performance.now() - rerunRequestedAt;
     rerunRequestedAt = undefined;
-    timer = scheduleWatchBuild(timer, startRun, elapsed, edges.delay);
+    timer = scheduleWatchBuild(timer, deliverBatch, elapsed, edges.delay);
   };
 
   const close = (): Promise<void> => {
@@ -544,6 +545,11 @@ export function runWatch(
         });
     }
   };
+  const deliverBatch = () => {
+    // The timer can fire halfway through one worker batch (#3261). Keep its
+    // handle until the reply so the remaining notifications join this build.
+    if (!closed) void topology!.flushNotifications().then(startRun, onFailure);
+  };
   const startRun = () => {
     timer = null;
     if (closed || !started) return;
@@ -558,12 +564,7 @@ export function runWatch(
   };
 
   topology = edges.topology(invocation, {
-    onFailure: (error) => {
-      if (closed) return;
-      lastStatus = lastStatus === 0 ? 2 : lastStatus;
-      host.stderr.write(`${formatError(error)}\n`);
-      void finish();
-    },
+    onFailure,
     onError: (location, error, reload) => {
       pendingChanges.lose(reload);
       host.stderr.write(

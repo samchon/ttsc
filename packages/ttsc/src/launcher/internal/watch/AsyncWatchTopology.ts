@@ -389,6 +389,25 @@ export class AsyncWatchTopology {
   }
 
   /**
+   * Receive queued changes from the worker (#3261).
+   *
+   * One check phase lets the current batch finish even during continuous edits.
+   * Later notifications and outstanding host answers can still request builds.
+   *
+   * @evidence contracts/common.md#principled-implementation The worker queues its reply behind deferred decisions. FIFO delivery places their notifications before the reply.
+   * @evidence contracts/common.md#clear-and-simple-design The launcher needs one delivery boundary before it drains the batch.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No elapsed time certifies that an edit has been delivered.
+   * @evidence contracts/common.md#meaningful-documentation The comment distinguishes queued decisions from later work.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The operation uses only the worker port.
+   * @evidence contracts/performance.md#efficient-algorithms One round trip and one check phase per scheduled batch. Worker backlog can delay the reply.
+   * @evidence contracts/performance.md#reuse-equivalent-work The pending batch shares this request until it starts.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The request leaves the pending map on reply, posting error or worker failure. Close joins outstanding replies.
+   */
+  public flushNotifications(): Promise<void> {
+    return this.request({ method: "flushNotifications" });
+  }
+
+  /**
    * Wait for delivered topology work and its preceding callback messages, and
    * for the questions about rewrites those messages raised. A build requested
    * for later, because nobody could answer such a question, is not waited for.

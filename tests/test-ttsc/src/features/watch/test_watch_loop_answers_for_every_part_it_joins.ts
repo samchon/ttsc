@@ -38,7 +38,8 @@ type Watch = ReturnType<typeof open>;
  * 2. A build's request carries the publications, the delegated checks and the
  *    memory of its Program; their arguments and promises pass unchanged. The
  *    topology hears which build may only repeat the last result. What a change
- *    waited before it was heard counts toward the 60 ms of its batch.
+ *    waited before it was heard counts toward the 60 ms of its batch. The
+ *    worker finishes delivering that batch before the build starts.
  * 3. A part that may have missed a change is reported. No later batch claims to be
  *    complete. Load the whole Program after a source loss and reselect the
  *    execution after a plugin loss.
@@ -48,7 +49,7 @@ type Watch = ReturnType<typeof open>;
  *
  * @evidence contracts/testing.md#behavioral-verification The real runWatch runs; the calls it makes on its parts, what it prints, its replies and its exit code are compared.
  * @evidence contracts/testing.md#independent-expectations Transcripts, messages and statuses are authored literals, and each argument is compared with the object the row handed in.
- * @evidence contracts/testing.md#distinguishing-cases Each refusal meets a clean and a failed build, each loss of coverage stands beside a watch that lost nothing, and a watch of one file beside one of a project.
+ * @evidence contracts/testing.md#distinguishing-cases A timer runs before the last change arrives. Delivery, refusal and shutdown lead to different build counts and statuses. Coverage loss and complete batches, and file and project watches are checked separately.
  * @evidence contracts/testing.md#execution-ownership The unit owns one temporary project and supplies every part, so no process, thread or native watcher starts.
  */
 export async function test_watch_loop_answers_for_every_part_it_joins(): Promise<void> {
@@ -88,6 +89,7 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
         }
       },
     ] satisfies Rows[number],
+    ...delivery(root),
     ...ends(root),
   ]) {
     try {
@@ -106,6 +108,55 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
 }
 
 type Rows = [name: string, row: () => Promise<void>][];
+
+/** End the timer between two notifications from one worker batch (#3261). */
+function delivery(root: string): Rows {
+  return (["deliver", "refuse", "close"] as const).map((outcome) => [
+    `worker delivery before a build: ${outcome}`,
+    async () => {
+      const expired = Promise.withResolvers<void>();
+      const sent = Promise.withResolvers<void>();
+      const watch = open(root, {
+        expired: expired.resolve,
+        flush: () => sent.promise,
+      });
+      try {
+        assert.equal(await watch.settle(), 1);
+        watch.edit();
+        await expired.promise;
+        assert.equal(
+          watch.builds.length,
+          1,
+          "started before the worker delivered the batch",
+        );
+        const peer = path.join(root, "src", "peer.ts");
+        watch.hearing.onInputChange({ kind: "compiler", path: peer });
+        if (outcome === "close") watch.signal("SIGINT");
+        if (outcome === "refuse") sent.reject(new Error("delivery failed"));
+        else sent.resolve();
+        if (outcome === "deliver") {
+          assert.equal(await watch.settle(), 2);
+          assert.deepEqual(watch.builds[1], {
+            changed: [watch.main, peer],
+            complete: true,
+          });
+          assert.deepEqual(watch.waits, [60]);
+        } else {
+          await watch.ended;
+          assert.equal(watch.builds.length, 1);
+          assert.equal(watch.host.exitCode, outcome === "close" ? 0 : 2);
+        }
+        assert.deepEqual(
+          watch.errors,
+          outcome === "refuse" ? ["delivery failed\n"] : [],
+        );
+      } finally {
+        sent.resolve();
+        await watch.stop();
+      }
+    },
+  ]);
+}
 
 /** 1. */
 function cycles(root: string): Rows {
@@ -697,6 +748,8 @@ interface Parts {
   build?: Build;
   connected?: boolean;
   env?: Record<string, string>;
+  expired?: () => void;
+  flush?: () => Promise<void>;
   /** Whether only the first build is the authored one. */
   once?: boolean;
   /** Calls that fail once with "refused". */
@@ -804,6 +857,7 @@ function open(root: string, parts: Parts = {}) {
     },
     close: () => close("topology closed", 1),
     endBuild: () => void log.push("end"),
+    flushNotifications: parts.flush ?? (() => Promise.resolve()),
     followUnresolvedImports: (diagnostics: readonly unknown[]) =>
       answer("follow", `follow ${diagnostics.length}`),
     membershipRevision: 7,
@@ -872,7 +926,10 @@ function open(root: string, parts: Parts = {}) {
       // A batch ends with the turn of its first change.
       delay: (start, milliseconds) => {
         waits.push(milliseconds);
-        return setTimeout(start, 0);
+        return setTimeout(() => {
+          start();
+          parts.expired?.();
+        }, 0);
       },
       hold: (signal, listener) => {
         if (refuses(signal)) throw new Error("refused");
