@@ -249,6 +249,9 @@ type ResidentCompilation struct {
   rested bool
   // recorded is the project's own build information as the last compile left it.
   recorded fileStamp
+  // deferredScripts stands for all scripts of a fixed check-only command
+  // while neither declaration work nor build information needs a queue.
+  deferredScripts bool
 }
 
 // NewResidentCompilation returns a host that has compiled nothing yet.
@@ -276,9 +279,9 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses in place before indexing them. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A noEmit reload can compare source texts until it finds a reusable member to avoid declaration work on a complete replacement.
+// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A complete replacement can skip signature comparisons. Leaving a fixed script-only check materializes its deferred queue in one source pass unless upstream supplied a fresh or restored snapshot.
 // @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply old sources for signature comparison. A fixed check-only command keeps semantic checks but skips the additional reverse walk for JavaScript when it writes no build information.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked. The compile releases disk answers, temporary paths, moved declaration keys and write comparisons before returning. Pending output kinds stay with the incremental snapshot.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked. The compile releases disk answers, temporary paths, moved declaration keys and write comparisons before returning. A fixed check without declarations or build information keeps one flag for all pending scripts. Other commands keep the snapshot's pending outputs.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   c.rested = false
@@ -345,8 +348,20 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   c.program = program
   started = process.Now()
   c.state.begin(ctx, program, replaced...)
+  deferScripts := c.state.fixedCheckOnly && incremental.GetFileEmitKind(program.Options())&incremental.FileEmitKindAllDts == 0
   if restored {
     c.state.forgetStrippedSignatures()
+  } else if c.deferredScripts && !deferScripts && !c.state.initial {
+    // A reload can enable build information without a file to restore.
+    // Like upstream's computeProgramFileChanges, queue every current file.
+    // setAffectedFilesPendingEmit filters them when writing the document.
+    // A fresh snapshot already queued them all (#3292).
+    if scripts := incremental.GetFileEmitKind(program.Options()) & incremental.FileEmitKindAllJs; scripts != 0 {
+      snapshot := snapshotOf(c.state.wrapper)
+      for _, file := range program.GetSourceFiles() {
+        snapshot.markOutputs(file.PathKey(), scripts, nil)
+      }
+    }
   }
   if c.config.CompilerOptions().IsIncremental() {
     emit.BuildInfoReadTime, emit.ChangesComputeTime = read, since()
@@ -362,9 +377,14 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   c.state.reached = nil
   c.recorded = c.buildInfo()
   checked := c.state.Checked()
+  c.deferredScripts = deferScripts && !view.refused
   if view.refused {
     // The state counts the output as written.
     c.state.restore(nil)
+  } else if deferScripts {
+    // No script was written. Keeping every key here would copy the whole
+    // queue into the next snapshot even for an unrelated edit (#3292).
+    snapshotOf(c.state.wrapper).pendingEmit.Clear()
   }
 
   var names []string

@@ -73,6 +73,16 @@ func RetainedCompilationPaths(c *ResidentCompilation) (checked, moved int) {
   return cap(c.state.checkedPaths), len(c.state.moved)
 }
 
+// PendingOutputCounts inspects the two independent queues after both calls.
+//
+// @evidenceExclude contracts/testing.md#behavioral-verification This helper counts the held keys without changing them.
+// @evidenceExclude contracts/testing.md#independent-expectations The test decides which client can defer its queue.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The test supplies each mode and generation.
+// @evidence contracts/testing.md#execution-ownership Both clients belong to the calling Go unit.
+func PendingOutputCounts(c *ResidentCompilation, client *ResidentDiagnostics) (int, int) {
+  return snapshotOf(c.state.wrapper).pendingEmit.Size(), snapshotOf(client.wrapper).pendingEmit.Size()
+}
+
 // HoldsWriteComparisons reports which clients still own a write comparison set.
 //
 // @evidenceExclude contracts/testing.md#behavioral-verification The helper reads the two private references.
