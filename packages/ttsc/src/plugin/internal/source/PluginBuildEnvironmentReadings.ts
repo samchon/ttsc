@@ -14,7 +14,8 @@ import { projectClockReferences } from "./projectClockReferences";
 /**
  * Share native build-environment observations between synchronous clients and
  * asynchronous hosts. Variables and pre-read external metadata qualify every
- * reading; an absent or stale cached reading supplies no authority.
+ * reading. A reading without proof of toolchain selection serves only the
+ * current request and takes no space in the cache.
  *
  * Cold asynchronous reads run in an exclusively owned worker. Its complete
  * environment snapshot is passed explicitly to the native reader. Publication
@@ -301,6 +302,8 @@ export namespace PluginBuildEnvironmentReadings {
     scope: Scope,
     clock: typeof projectClockReferences,
   ): void {
+    // Without a later lookup, validating the original bytes once is enough.
+    if (!PluginBuildEnvironmentWitness.hasToolchainProof(witness)) return;
     PluginBuildEnvironmentWitness.promoteExecutables(witness, () => {
       const store =
         projectRoot === undefined
@@ -336,6 +339,10 @@ export namespace PluginBuildEnvironmentReadings {
     directory: string,
     reading: Reading,
   ): void {
+    // A lookup must always repeat an unproved dispatch. Retaining its SDK
+    // witness would displace a variable set that still serves requests (#3280).
+    if (!PluginBuildEnvironmentWitness.hasToolchainProof(reading.witness))
+      return;
     // Other requests can retire a set while the worker is reading. Publish
     // into the current set without bringing its retired siblings back.
     let batch = readings.get(variables);

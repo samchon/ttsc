@@ -29,10 +29,11 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *    assert that the clock probe goes into the scope's installation. Fail a
  *    refresh, then let a synchronous refresh overtake an older worker request.
  *    Keep a large batch current across changes to other callers' variables.
+ *    Check that unproved dispatches cannot displace a reusable reading.
  *
  * @evidence contracts/testing.md#behavioral-verification The production queue, sharing and publication run with an authored worker and synchronous Go answers.
  * @evidence contracts/testing.md#independent-expectations Worker answers are literals. The distinct synchronous result must survive a late reply. Counts follow from the requests and worker exits.
- * @evidence contracts/testing.md#distinguishing-cases A reading that fails keeps its worker and every other failure replaces it. Unchanged variables and files allow publication until a synchronous refresh overtakes the worker.
+ * @evidence contracts/testing.md#distinguishing-cases A reading that fails keeps its worker and every other failure replaces it. A synchronous refresh supersedes a pending reading. A full cache of new variable sets displaces prior readings only when dispatch is proved.
  * @evidence contracts/testing.md#execution-ownership One unit with its own folder; no thread and no process starts.
  */
 export async function test_build_environment_preparation_settles_every_request(): Promise<void> {
@@ -48,8 +49,12 @@ export async function test_build_environment_preparation_settles_every_request()
   const workers: AuthoredWorker[] = [];
   let starts = (): void => {};
   // Without a system temporary directory the installation holds the probe.
-  const clock = (cwd: string) =>
-    PluginContentIdentities.temporaryReference(cwd, new Map(), []).references;
+  let probes = 0;
+  const clock = (cwd: string) => {
+    ++probes;
+    const tick = PluginContentIdentities.temporaryReference(cwd, new Map(), []);
+    return tick.references;
+  };
   const prepare = (
     directory: string,
     refresh?: boolean,
@@ -324,7 +329,28 @@ export async function test_build_environment_preparation_settles_every_request()
   assert.equal(cached("changing", variant(0)), "fresh");
   fs.writeFileSync(tool, "replaced after retirement");
   assert.equal(cached("changing", variant(0)), undefined);
+
+  // Ask for another 64 variable sets, this time without proof of dispatch.
+  await load("stable", scope, "stable");
+  const before = probes;
+  for (let i = 0; i < 64; i++) {
+    const owner = variant(64 + i);
+    const result = prepare("changing", false, undefined, owner);
+    await turn();
+    const record = witness();
+    if (i === 0) PluginBuildEnvironmentWitness.executableDigest(tool, record);
+    PluginBuildEnvironmentWitness.requireToolchainProbe(record);
+    active.emit("message", { environment: String(i), witness: record });
+    assert.equal(await result, String(i));
+    assert.equal(cached("changing", owner), undefined);
+  }
   active.emit("exit", 0);
+  assert.equal(
+    cached("stable", scope),
+    "stable",
+    "unproved toolchains displaced a reusable environment",
+  );
+  assert.equal(probes, before, "unproved dispatch requested a clock probe");
 }
 
 /** The side of a worker its owner sees. */
