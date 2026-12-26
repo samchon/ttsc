@@ -84,19 +84,20 @@ export namespace RuntimeInputContents {
      * before the clock reference, so a listing taken before this call is the
      * one a compile after the reference read. Adding, removing or renaming an
      * entry restamps its directory; editing an entry does not. It throws
-     * {@link UnsettledInput} as a file's witness does, and asks nothing of an
-     * unsettled session or a directory that does not exist.
+     * {@link UnsettledInput} as a file's witness does. Unstamped sessions
+     * ask nothing. A missing directory is ignored unless `nearest` requests
+     * the closest existing ancestor to witness a missing child (#3287).
      *
      * @evidence contracts/common.md#principled-implementation A directory's stamps move with its entries, so stamps that end before the reference show its current entries are those of that instant, as a file's show its bytes are.
      * @evidence contracts/common.md#clear-and-simple-design The same reference and refusal serve directories and files.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts An unordered listing is refused, never recorded as the compile's.
      * @evidence contracts/common.md#meaningful-documentation The prose states what restamps a directory, the call order and the refusal.
      * @evidence contracts/portability.md#os-neutral-implementation Native bigint stat stamps and device numbers, compared per device as files are.
-     * @evidence contracts/performance.md#efficient-algorithms One metadata request per listed directory.
+     * @evidence contracts/performance.md#efficient-algorithms One metadata request per listed directory, plus one per missing level when an ancestor is required.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The check grants no reuse; the recorded listing does.
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
      */
-    settleDirectory(directory: string): void;
+    settleDirectory(directory: string, nearest?: boolean): void;
 
     /**
      * In a settled session, require every link and folder on the way to a
@@ -348,15 +349,21 @@ export namespace RuntimeInputContents {
     };
 
     return {
-      settleDirectory: (location) => {
+      settleDirectory: (location, nearest = false) => {
         if (stamped === false) return;
         let stats: fs.BigIntStats;
-        try {
-          stats = fs.statSync(location, { bigint: true });
-          directory(location);
-        } catch (error) {
-          if (missing(error)) return;
-          throw error;
+        for (;;) {
+          try {
+            stats = fs.statSync(location, { bigint: true });
+            directory(location);
+            break;
+          } catch (error) {
+            if (!missing(error)) throw error;
+            if (!nearest) return;
+            const parent = path.dirname(location);
+            if (parent === location) throw error;
+            location = parent;
+          }
         }
         const references = clock();
         if (!references.has(stats.dev))

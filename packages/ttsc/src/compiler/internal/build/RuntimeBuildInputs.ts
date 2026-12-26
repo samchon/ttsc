@@ -374,6 +374,8 @@ export namespace RuntimeBuildInputs {
         traced = yield* CompilerTraceObservations.observeSteps({
           output,
           configPaths: execution.project.configPaths,
+          rootSelection: execution.project.rootSelection,
+          configFiles: execution.project.configFiles,
           configInputs: execution.project.configInputs ?? [],
           compilerArgs: inspected.args,
           contents,
@@ -455,7 +457,9 @@ export namespace RuntimeBuildInputs {
         // Only private destination values are normalized. The relative layout
         // remains in the identity because source maps are output-relative.
         return (identified = JSON.stringify({
-          format: 4,
+          // Older traces could miss literal includes and inherited roots
+          // (#3287, #3274). Even a same-version rebuild needs a fresh proof.
+          format: 5,
           version: identities.version,
           compiler,
           args: inspected.args.map(privately),

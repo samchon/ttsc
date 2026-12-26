@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
+import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { packageManifestProjection } from "../input/packageManifestProjection";
@@ -32,7 +33,8 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * Four questions the trace does not print are answered from the project's own
  * declarations, each conservatively:
  *
- * - Root membership: the compiler expands `include` by listing directories. The
+ * - Root membership: a literal file include needs only the file's presence.
+ *   The compiler expands the other includes by listing directories. The
  *   listing of every directory below each include base is recorded, so any
  *   entry added or removed there is a changed answer. A listing is taken after
  *   the compile, so a directory whose entries moved after the clock reference
@@ -74,7 +76,7 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, directory listings are recorded whole, and a descent is skipped only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state what the compiler reports, what it does not, how each gap is covered, and why recording replaces the per-run query.
  * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve; directory kinds follow links as the compiler's enumeration does, and names are compared as returned.
- * @evidence contracts/performance.md#efficient-algorithms One pass over the query output; one listing per directory below the include bases; one content witness per read file through the shared session, which reuses rows of unchanged files.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over the output and one content witness per read file. Each include base needs a directory walk or a literal file check. Literals already read need no extra lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work The returned population is stored with the emit and replayed by every later run in place of a compiler query.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The population grows with the Program's files, probes and include directories and transfers to the caller; no handle is retained.
  */
@@ -86,6 +88,8 @@ export namespace CompilerTraceObservations {
    * @param props.output Standard output of the emitting `tsc -p <config>
    *   --listFiles --traceResolution` run with the build's own arguments.
    * @param props.configPaths The project's config chain, base configs first.
+   * @param props.rootSelection Effective root declarations of a resolved project.
+   * @param props.configFiles The declarations that supplied that selection.
    * @param props.configInputs Further files the config chain read.
    * @param props.compilerArgs The build's compiler arguments; restating the
    *   type options leaves the population unrecorded.
@@ -96,7 +100,7 @@ export namespace CompilerTraceObservations {
    * @param props.manifestLine The line of the pinned compiler whose decoder
    *   read those manifests; without it no projection is taken, since only a
    *   pinned decoder's members are known.
-   * @evidence contracts/common.md#principled-implementation Every recorded predicate is one the compiler answered or a whole listing of a directory it could have read; files the Program read carry their compiler-text hash and physical path.
+   * @evidence contracts/common.md#principled-implementation The report supplies reads and resolution probes. Literal file kinds and directory listings cover root membership. Files the Program read carry their compiler-text hash and physical path.
    * @evidence contracts/common.md#clear-and-simple-design Parsing, listing and hashing are local steps of one projection whose result the replay consumes unchanged.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty file list, an unreadable listed file or an unrecognized output shape returns undefined, so the caller keeps its slower proof instead of storing a partial one.
    * @evidence contracts/common.md#meaningful-documentation Parameters state the expected query and the role of each input.
@@ -108,6 +112,8 @@ export namespace CompilerTraceObservations {
   export function observe(props: {
     output: string;
     configPaths: readonly string[];
+    rootSelection?: ITtscParsedProjectConfig["rootSelection"];
+    configFiles?: ITtscParsedProjectConfig["configFiles"];
     configInputs: readonly string[];
     compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
@@ -140,6 +146,8 @@ export namespace CompilerTraceObservations {
   export function* observeSteps(props: {
     output: string;
     configPaths: readonly string[];
+    rootSelection?: ITtscParsedProjectConfig["rootSelection"];
+    configFiles?: ITtscParsedProjectConfig["configFiles"];
     configInputs: readonly string[];
     compilerArgs: readonly string[];
     contents: RuntimeInputContents.Session;
@@ -217,10 +225,17 @@ export namespace CompilerTraceObservations {
         configs.set(file, (config = readJsoncFile(file)));
       return config;
     };
+    // Execution can resolve a different config from the one a later trace
+    // reads. Never bind an earlier root selection to the later config bytes.
+    if (props.rootSelection !== undefined)
+      for (const file of props.configPaths)
+        if (!isDeepStrictEqual(props.configFiles?.get(file), configOf(file)))
+          return undefined;
     const project = compilerIncludeDirectories(
       props.configPaths,
       props.compilerArgs,
       configOf,
+      props.rootSelection,
     );
     if (project === undefined) return undefined;
     const referenced = collectProjectReferences(
@@ -306,17 +321,44 @@ export namespace CompilerTraceObservations {
       props.configPaths,
       props.compilerArgs,
       configOf,
+      props.rootSelection,
     );
-    for (const { base, recursive } of project.includes)
-      list(
-        base,
-        recursive ? project.descends : undefined,
-        at,
-        props.contents,
-        extensions,
+    const roots = (into: typeof at): void => {
+      let parents: Set<string> | undefined;
+      for (const { base, recursive } of project.includes) {
+        if (recursive) {
+          list(base, project.descends, into, props.contents, extensions);
+          if (!project.mixedLiterals?.has(base)) continue;
+        }
+        // A missing file and a new source both fail a directory listing
+        // (#3287). A content witness already proves presence. For any other
+        // literal, order its name against the compile and replay its kind.
+        if (observations[base]?.readFile?.ok) continue;
+        const stat = fs.statSync(base, { throwIfNoEntry: false });
+        // A link's target can appear without changing the link's parent.
+        // A recursive walk has already ordered the target itself.
+        if (!recursive && stat !== undefined)
+          props.contents.settleDirectory(base);
+        into(base).stat =
+          stat === undefined
+            ? "missing"
+            : stat.isDirectory()
+              ? "directory"
+              : "file";
+        const parent = path.dirname(base);
+        (parents ??= new Set()).add(parent);
+      }
+      if (parents !== undefined)
+        for (const parent of parents)
+          props.contents.settleDirectory(parent, true);
+    };
+    roots(at);
+    for (const { configPaths, rootSelection } of referenced.configChains) {
+      const root = CompilerRootNames.sourceRoot(
+        configPaths,
+        configOf,
+        rootSelection,
       );
-    for (const configPaths of referenced.configChains) {
-      const root = CompilerRootNames.sourceRoot(configPaths, configOf);
       if (root !== undefined)
         at(configPaths[configPaths.length - 1]!).sourceRoot = root;
     }
@@ -329,20 +371,14 @@ export namespace CompilerTraceObservations {
         (again[path.resolve(file)] ??= {});
       for (const root of project.typeRoots)
         list(root, undefined, into, props.contents, undefined);
-      for (const { base, recursive } of project.includes)
-        list(
-          base,
-          recursive ? project.descends : undefined,
-          into,
-          props.contents,
-          extensions,
-        );
+      roots(into);
       return Object.entries(again).every(([file, listing]) =>
         isDeepStrictEqual(
-          [listing.directoryExists, listing.accessibleEntries],
+          [listing.directoryExists, listing.accessibleEntries, listing.stat],
           [
             observations[file]?.directoryExists,
             observations[file]?.accessibleEntries,
+            observations[file]?.stat,
           ],
         ),
       );
@@ -624,13 +660,19 @@ export namespace CompilerTraceObservations {
         missingFiles: string[];
         missingDirectories: string[];
         /** Config chain of each referenced project, base configs first. */
-        configChains: string[][];
+        configChains: Pick<
+          ITtscParsedProjectConfig,
+          "configPaths" | "rootSelection"
+        >[];
       }
     | undefined {
     const readFiles = new Set<string>();
     const missingFiles = new Set<string>();
     const missingDirectories = new Set<string>();
-    const configChains: string[][] = [];
+    const configChains: Pick<
+      ITtscParsedProjectConfig,
+      "configPaths" | "rootSelection"
+    >[] = [];
     const visited = new Set<string>([path.resolve(entryConfig)]);
     const queue = [path.resolve(entryConfig)];
 
@@ -699,7 +741,10 @@ export namespace CompilerTraceObservations {
 
         // The config chain is the proof. Unimported `files` entries and the
         // include tree are not inputs of this program (samchon/ttsc#2154).
-        configChains.push([...refProject.configPaths]);
+        configChains.push({
+          configPaths: refProject.configPaths,
+          rootSelection: refProject.rootSelection,
+        });
         queue.push(path.resolve(refProject.path));
       }
     }

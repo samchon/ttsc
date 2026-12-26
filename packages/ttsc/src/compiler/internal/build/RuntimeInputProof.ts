@@ -537,6 +537,7 @@ export namespace RuntimeInputProof {
       return CompilerRootNames.sourceRoot(
         project.configPaths,
         (config) => project.configFiles!.get(config)!,
+        project.rootSelection,
       );
     } catch {
       return undefined;
