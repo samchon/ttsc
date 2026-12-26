@@ -93,6 +93,8 @@ Set `TTSC_EXPLAIN_CACHE=1` to write structured cache decisions to stderr, includ
 
 `ttsx` skips a parked build if its job checksum fails or its output files have changed. It compares regular file names, native file identities, sizes and modification and change times before adoption, publication or incremental reuse. This check reads no output bytes. It cannot detect damage that preserves all those properties. Use `--no-cache` if you suspect such damage.
 
+The system cache keeps the older parked build if the replacement fails these checks, including when the launcher resumes an interrupted move.
+
 `ttsx` declines to cache a compile when it cannot verify a missing referenced configuration or directory against the compile's clock. It derives package metadata and the file hash from the same bytes.
 
 A failed dependency check can supply a verified verdict without outputs. It cannot supply a parked script. If a cached diagnostic is malformed, `ttsx` skips that result.

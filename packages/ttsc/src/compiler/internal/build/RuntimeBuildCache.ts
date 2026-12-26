@@ -318,30 +318,24 @@ export namespace RuntimeBuildCache {
      */
     const current = (): boolean => props.identity() === request;
     /** Validate the required result fields before asking producer policy. */
-    const answers = (
-      document: {
-        identity?: unknown;
-        emitDir?: unknown;
-        result?: TtscBuildResult;
-      },
-      parked = false,
-    ): boolean =>
+    const answers = (document: {
+      identity?: unknown;
+      emitDir?: unknown;
+      result?: TtscBuildResult;
+    }): boolean =>
       document.identity === request &&
       typeof document.emitDir === "string" &&
       path.isAbsolute(document.emitDir) &&
-      validResult(document.result, parked) &&
+      validResult(document.result, false) &&
       storable(document.result);
     /** A damaged park can supply neither a completed emit nor a seed (#3327). */
     const readJob = (file: string, stat: fs.Stats) => {
-      const job = readDocument(file, stat, (text) => {
-        const { checksum, ...payload } = JSON.parse(text);
-        if (checksum !== digest(JSON.stringify(payload))) return undefined;
-        return payload;
-      });
-      return job?.format === PARKED_FORMAT &&
-        typeof job.outputStamp === "string" &&
-        typeof job.recorded === "boolean" &&
-        answers(job, true)
+      const job = readDocument(file, stat, (text) =>
+        unsealJob(JSON.parse(text)),
+      );
+      return job !== undefined &&
+        job.identity === request &&
+        storable(job.result)
         ? job
         : undefined;
     };
@@ -2009,12 +2003,12 @@ export namespace RuntimeBuildCache {
    * @param canChange Current project and path ownership for a system cache.
    * @param recorded Whether the request came from a process's saved plan.
    * @returns Whether the build was parked.
-   * @evidence contracts/common.md#principled-implementation Fresh parking writes the job before moving the outputs. Earlier system candidates may retire only once that exact replacement occupies the target and both jobs prove the same environment variant. Replay can confirm an already-committed move. Adoption recovery returns the carried directory whole.
+   * @evidence contracts/common.md#principled-implementation Fresh parking writes the job before moving the outputs. Earlier system candidates may retire only after the replacement's output stamps match and both jobs prove the same environment variant. Replay checks an already committed move the same way. Adoption recovery returns the carried directory whole.
    * @evidence contracts/common.md#clear-and-simple-design One function serves the launcher's own publication and requests left by its program's processes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed move reports false. Managed rollback only attempts removal of a still-qualified directory created by this call. A refused or failed rollback can leave the partial directory for collection.
    * @evidence contracts/common.md#meaningful-documentation The prose states the order and the failure effect.
    * @evidence contracts/portability.md#os-neutral-implementation Native mkdir, write and rename within the cache root's volume.
-   * @evidence contracts/performance.md#efficient-algorithms The publication uses a job write and bounded moves. Guarded pruning visits only the captured candidates and scans their current owned trees before mutation.
+   * @evidence contracts/performance.md#efficient-algorithms The publication uses a job write and bounded moves. Guarded pruning visits only captured candidates. The first surviving candidate requires one stamp per replacement file and one sort for the whole retirement.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Parking is an effect.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The parked directory lives in the store until a request adopts or discards it, or collection removes it.
    */
@@ -2185,11 +2179,14 @@ export namespace RuntimeBuildCache {
     canChange: (directory: string) => boolean,
     replacement: ParkRequest,
   ): void {
-    if (!Array.isArray(prior)) return;
+    if (!Array.isArray(prior) || prior.length === 0) return;
     const pending = path.dirname(replacement.parked);
-    const key = parkedJobKey(replacement.job);
+    const job = unsealJob(replacement.job);
+    if (job === undefined) return;
+    const key = parkedJobKey(job);
     if (key === undefined || path.basename(pending) !== key + ".pending")
       return;
+    let verified = false;
     for (const candidate of prior)
       try {
         if (
@@ -2201,15 +2198,28 @@ export namespace RuntimeBuildCache {
           !canMoveTree(candidate.directory, canChange) ||
           parkedCandidateIdentity(candidate.directory) !== candidate.identity ||
           parkedJobKey(
-            JSON.parse(
-              fs.readFileSync(
-                path.join(candidate.directory, "job.json"),
-                "utf8",
+            unsealJob(
+              JSON.parse(
+                fs.readFileSync(
+                  path.join(candidate.directory, "job.json"),
+                  "utf8",
+                ),
               ),
             ),
           ) !== key
         )
           continue;
+        // A request can outlive the output it described. A rename proves
+        // the directory arrived but says nothing about its files (#3413).
+        if (!verified) {
+          try {
+            const outputs = path.join(replacement.parked, "outputs");
+            if (captureOutputs(outputs, canChange) !== job.outputStamp) return;
+          } catch {
+            return;
+          }
+          verified = true;
+        }
         if (
           !RuntimeTrash.retire(candidate.directory, store, canChange) &&
           canMoveTree(candidate.directory, canChange) &&
@@ -2278,22 +2288,16 @@ export namespace RuntimeBuildCache {
   }
 
   /** Recover the exact variant from a producer job's recorded inputs. */
-  function parkedJobKey(value: unknown): string | undefined {
-    if (typeof value !== "object" || value === null) return undefined;
-    const job = value as Partial<{
-      format: string;
-      identity: string;
-      result: TtscBuildResult;
-    }>;
+  function parkedJobKey(
+    job: ReturnType<typeof unsealJob>,
+  ): string | undefined {
     // Only a storable result is parked, and the key names whether the request
     // was emit-only, so a result that completed normally keeps its key.
     if (
-      job.format !== PARKED_FORMAT ||
-      !validResult(job.result, true) ||
+      job === undefined ||
       (job.result.status !== 0 && job.result.processCompletedNormally !== true)
     )
       return undefined;
-    if (typeof job.identity !== "string") return undefined;
     const inputs = job.result.environmentInputs;
     if (
       inputs !== undefined &&
@@ -2327,6 +2331,32 @@ export namespace RuntimeBuildCache {
   /** Cover the result, its unfinished proof and its output evidence (#3392). */
   function sealJob(payload: object): object {
     return { ...payload, checksum: digest(JSON.stringify(payload)) };
+  }
+
+  /** Decode the same producer proof for delivery, seeding and retirement. */
+  function unsealJob(value: unknown) {
+    if (typeof value !== "object" || value === null) return undefined;
+    const { checksum, ...job } = value as Record<string, unknown>;
+    if (
+      job.format !== PARKED_FORMAT ||
+      typeof job.identity !== "string" ||
+      typeof job.emitDir !== "string" ||
+      !path.isAbsolute(job.emitDir) ||
+      typeof job.outputStamp !== "string" ||
+      typeof job.recorded !== "boolean" ||
+      !validResult(job.result, true) ||
+      checksum !== digest(JSON.stringify(job))
+    )
+      return undefined;
+    return {
+      format: job.format,
+      identity: job.identity,
+      emitDir: job.emitDir,
+      outputStamp: job.outputStamp,
+      recorded: job.recorded,
+      result: job.result,
+      state: job.state,
+    };
   }
 
   /**
@@ -2463,14 +2493,14 @@ export namespace RuntimeBuildCache {
         return false;
       const jobFile = path.join(request.carried, "job.json");
       if (!fs.lstatSync(jobFile).isFile()) return false;
-      const previous = JSON.parse(fs.readFileSync(jobFile, "utf8"));
+      const previous = unsealJob(JSON.parse(fs.readFileSync(jobFile, "utf8")));
+      const replacement = unsealJob(request.job);
       if (
-        previous?.format !== PARKED_FORMAT ||
+        previous === undefined ||
         (request.job !== undefined &&
-          (typeof request.job !== "object" ||
-            request.job === null ||
-            !("emitDir" in request.job) ||
-            request.job.emitDir !== previous.emitDir))
+          (replacement === undefined ||
+            replacement.emitDir !== previous.emitDir ||
+            replacement.outputStamp !== previous.outputStamp))
       )
         return false;
       const carriedOutput = path.join(request.carried, "outputs");
@@ -2488,8 +2518,8 @@ export namespace RuntimeBuildCache {
           path.basename(path.dirname(request.parked)) !==
             launcherAdoption.key + ".pending" ||
           parkedJobKey(previous) !== launcherAdoption.key ||
-          (request.job !== undefined &&
-            parkedJobKey(request.job) !== launcherAdoption.key) ||
+          (replacement !== undefined &&
+            parkedJobKey(replacement) !== launcherAdoption.key) ||
           parkedIdentity(request.carried) !==
             launcherAdoption.carriedIdentity ||
           parkedIdentity(outputsInCarry ? carriedOutput : request.outputs) !==

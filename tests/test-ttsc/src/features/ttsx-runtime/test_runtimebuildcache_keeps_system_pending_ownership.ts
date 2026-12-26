@@ -17,14 +17,14 @@ import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/laun
  *    hardlinked job, and require their bytes unchanged.
  * 2. Redirect the request and the pending folders by links, and require a build of
  *    its own and nothing written through the links.
- * 3. Replace a parked build. A marker inserted after the request refuses the move,
- *    and an interrupted replacement ends on its replay for the same variant.
+ * 3. Replace a parked build. Require an intact replacement on the original
+ *    move and on replay before retiring a previous build of that variant.
  * 4. Publish inline and deferred, and require the parked output to stay until the
  *    publication is whole.
  *
  * @evidence contracts/testing.md#behavioral-verification The native store reads real saved requests, parks and adopts the original run's output, and preserves foreign trees and an aliased pending parent.
  * @evidence contracts/testing.md#independent-expectations Authored marker and output bytes, original coordinates and an independent producer count distinguish an actual reuse from an uncached build.
- * @evidence contracts/testing.md#distinguishing-cases A project marker added after requesting a move, refused receipts, incomplete or ordinary inline publication, and uncommitted adoption leave stable output. A committed park and its replay retire only the same environment variant. The fixture also checks linked paths and a guarded hardlinked job rewrite.
+ * @evidence contracts/testing.md#distinguishing-cases An inserted marker, a changed job or output, refused receipts, inline publication and uncommitted adoption leave stable output. A committed park and its replay retire only the same environment variant. The fixture also checks linked paths and a guarded hardlinked job rewrite.
  * @evidence contracts/testing.md#execution-ownership The unit uses an owned temporary tree and removes the junction before removing the tree. It starts no compiler or watcher.
  */
 export function test_runtimebuildcache_keeps_system_pending_ownership(): void {
@@ -341,6 +341,50 @@ export function test_runtimebuildcache_keeps_system_pending_ownership(): void {
       fs.readFileSync(path.join(oldB, "outputs", "main.js"), "utf8"),
       "owned build output",
     );
+
+    // Preserve the last intact output when an installed replacement no
+    // longer matches the producer's plan, including after a restart (#3413).
+    for (const damage of ["output", "replay", "job"]) {
+      const variant = { variant: damage };
+      const good = generation(run);
+      assert.equal(build(good, inputChanged, variant).status, 0);
+      const prior = requestFor(good).parked;
+      RuntimeBuildCache.parkRequested(run, store, canChange);
+      assert.ok(fs.existsSync(prior));
+
+      const next = generation(run);
+      assert.equal(build(next, inputChanged, variant).status, 0);
+      const plan = requestFor(next);
+      assert.ok(plan.replacement?.prior.some((row) => row.directory === prior));
+      if (damage === "job") {
+        for (const name of fs.readdirSync(parks)) {
+          const file = path.join(parks, name);
+          const receipt = JSON.parse(fs.readFileSync(file, "utf8"));
+          if (receipt.outputs !== next) continue;
+          receipt.job.result.stdout = "changed";
+          fs.writeFileSync(file, JSON.stringify(receipt));
+        }
+      } else {
+        fs.writeFileSync(path.join(next, "main.js"), "changed");
+        if (damage === "replay") {
+          fs.mkdirSync(plan.parked);
+          fs.writeFileSync(
+            path.join(plan.parked, "job.json"),
+            JSON.stringify(plan.job),
+          );
+          fs.renameSync(next, path.join(plan.parked, "outputs"));
+        }
+      }
+      RuntimeBuildCache.parkRequested(run, store, canChange);
+      assert.ok(
+        fs.existsSync(prior),
+        "damaged replacement retired the prior build",
+      );
+      assert.equal(
+        fs.readFileSync(path.join(prior, "outputs", "main.js"), "utf8"),
+        "owned build output",
+      );
+    }
 
     const recordAddress = pending.replace(/\.pending$/, ".json");
     const bundleAddress = pending.replace(/\.pending$/, ".bundle");
