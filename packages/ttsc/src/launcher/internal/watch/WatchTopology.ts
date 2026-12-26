@@ -127,7 +127,7 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain membership authority, plugin fingerprinting, publication races, physical registration and public lifecycle operations following the documentation skill. Parameters identify each supplied operation and native default beside the constructor. Project-input attribution: Native paragraphs explain stale attention, directory causality, accompanying resolution digests and unselected immediate entries.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths use Node APIs and registration uses realpath; compiler/plugin maps preserve lexical aliases and fold only measured insensitive ASCII components. Project inputs use physical identities, while unknown/native Unicode relations remain conservative event candidates rather than identity proof. Registration paths and read options are passed unchanged; compiler-input readers supply absolute membership paths without replacing the topology's native identity policy. Project-input attribution: The supplied filesystem identity transaction establishes selected names and ancestry without an OS-wide case assumption or lexical alias guess.
  *
- * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Matching rooted reports compare ordered names and share native paths and ownership sets. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. A watch that lost its names compares metadata on 32 lanes and reads only moved files on four (#2147). Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction.
+ * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Matching rooted reports compare ordered names and share native paths and ownership sets. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. A watch that lost its names compares metadata on 32 lanes and reads only moved files on four (#2147). Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction. A scan indexes glob roots by parent once and sorts the counted entries in two disjoint groups only at those parents. Each group retains one digest.
  * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files, including the root project's first membership. Notifications delivered in one poll iteration share reconciliation in the check phase. Consecutive unrelated project events share one matcher and identity transaction until a scan, callback, compiler event or batch boundary. A resident host's answer about the named paths replaces a listing, and a listing no host can replace runs on another thread (#2145).
  * @evidence contracts/performance.md#bound-retention-and-release-resources The topology owns its current and pending maps and live subscriptions. Each resolution replaces the compiler listing. Each failed replacement close queues one report until the next microtask or shutdown. Shutdown attempts every handle without awaiting backend closure. Retained snapshots remain until the facade is released.
  */
@@ -431,7 +431,7 @@ export class WatchTopology {
         index: CompilerTrackedFilesIndex.Index;
       }
     | undefined;
-  private projectInputFingerprints = new Map<string, string>();
+  private projectInputFingerprints = new Map<string, ProjectInputFingerprint>();
 
   /**
    * When each matched project-input file's fingerprint was last known current,
@@ -1938,7 +1938,7 @@ export class WatchTopology {
    * `readAt`.
    */
   private adoptProjectInputFingerprints(
-    fingerprints: Map<string, string>,
+    fingerprints: Map<string, ProjectInputFingerprint>,
     readAt: number,
   ): void {
     this.projectInputFingerprints = fingerprints;
@@ -2027,7 +2027,7 @@ export class WatchTopology {
       this.matchedDirectoryEntries(globKeys),
     );
     const readAt = Date.now();
-    const { changedInputs } = projectInputDelta({
+    const { changedInputs, selectionChanged } = projectInputDelta({
       next: matches,
       nextFingerprints: fingerprints,
       previous: this.projectInputMatches,
@@ -2043,6 +2043,7 @@ export class WatchTopology {
       causedBy,
       changed: causedBy.length === 1 ? causedBy[0] : undefined,
       changedInputs,
+      selectionChanged,
       globs: population.globs,
       reloadDirectories: population.reloadDirectories,
       reloadDirectoryEntries: population.reloadDirectoryEntries,
@@ -5726,26 +5727,58 @@ export class WatchTopology {
   }
 
   /**
-   * The entries that count in a matched directory, or undefined when it counts
-   * whole: a glob or an exact file declaration reached it, or a contributor
-   * needs all of it.
+   * The entries that count in a matched directory. A glob, an exact file
+   * declaration or an unrestricted contributor counts the whole directory.
+   * Index only the immediate parents of glob roots. Resolving the roots once
+   * avoids a physical path query for every entry of every listed directory.
    */
   private matchedDirectoryEntries(
     globKeys: ReadonlySet<string>,
     holders?: (key: string) => Iterable<string>,
-  ): (key: string) => ReadonlySet<string> | undefined {
+  ): (key: string) => ProjectDirectoryEntries {
+    let roots: Map<string, Set<string>> | undefined;
     return (key) => {
-      if (globKeys.has(key)) return undefined;
       const ids = holders?.(key) ?? this.projectInputMatchHolders.get(key);
-      if (ids === undefined) return undefined;
       const known = this.reloadDirectoryEntries();
       const united = new ReloadDirectoryEntries();
-      for (const id of ids) {
-        const names = known.of(id);
-        if (names === undefined) return undefined;
-        united.add("", names);
+      let reload = false;
+      for (const id of ids ?? []) {
+        if (id.startsWith("reload-directory\0")) reload = true;
+        united.add("", known.of(id));
       }
-      return united.of("");
+      const names = globKeys.has(key) ? undefined : united.of("");
+      if (!reload) return { names };
+      const globs = this.projectInputDeclarations("glob");
+      if (globs.length === 0) return { names };
+      if (roots === undefined) {
+        roots = new Map();
+        const identities = this.projectInputIdentities();
+        for (const glob of globs) {
+          const root = identities.resolve(literalGlobRoot(glob));
+          const parent = identities.resolve(path.dirname(root.path));
+          if (parent.key === root.key) continue;
+          let names = roots.get(parent.key);
+          if (names === undefined) roots.set(parent.key, (names = new Set()));
+          names.add(path.basename(root.path));
+        }
+      }
+      const children = roots.get(key);
+      if (children === undefined) return { names };
+      return {
+        names,
+        isData: (location, name) => {
+          if (children.has(name)) return true;
+          // Only an explicit probe can use another case spelling of a real
+          // directory. A listing already supplies its native entry names.
+          if (names === undefined) return false;
+          const identities = this.projectInputIdentities();
+          const target = identities.resolve(path.join(location, name)).path;
+          return (
+            identities.resolve(path.dirname(target)).key === key &&
+            children.has(path.basename(target))
+          );
+        },
+      };
     };
   }
 
@@ -5971,16 +6004,19 @@ export class WatchTopology {
       }
       const nextFingerprints = scanned.fingerprints;
       const readAt = Date.now();
-      const { changedInputs, membershipChanged } = projectInputDelta({
-        next,
-        nextFingerprints,
-        previous: before,
-        previousFingerprints: this.projectInputFingerprints,
-      });
+      const { changedInputs, membershipChanged, selectionChanged } =
+        projectInputDelta({
+          next,
+          nextFingerprints,
+          previous: before,
+          previousFingerprints: this.projectInputFingerprints,
+        });
       const contentChanged = changedInputs.length !== 0;
       const reconciledChange = reconcileProjectInputChange({
         changed,
         changedInputs,
+        globs: population.globs,
+        selectionChanged,
         identities,
         next,
         previous: before,
@@ -5994,6 +6030,7 @@ export class WatchTopology {
       const reloadInput = {
         changed: reconciledChange,
         changedInputs,
+        selectionChanged,
         globs: population.globs,
         reloadDirectories: population.reloadDirectories ?? [],
         reloadDirectoryEntries: population.reloadDirectoryEntries,
@@ -7821,6 +7858,8 @@ function createProjectInputMatcher(
 function reconcileProjectInputChange(input: {
   changed?: string;
   changedInputs: readonly string[];
+  globs: readonly string[];
+  selectionChanged: boolean;
   identities: ProjectInputPathIdentityContext;
   next: ReadonlyMap<string, string>;
   previous: ReadonlyMap<string, string>;
@@ -7849,7 +7888,9 @@ function reconcileProjectInputChange(input: {
   }
   const observed = input.changedInputs.filter((location) => {
     const key = input.identities.resolve(location).key;
-    return !directories.has(key) || !memberAncestors.has(key);
+    return (
+      input.selectionChanged || !directories.has(key) || !memberAncestors.has(key)
+    );
   });
   const changed = input.changed;
   if (changed !== undefined) {
@@ -7861,6 +7902,12 @@ function reconcileProjectInputChange(input: {
       (members.length === 0 &&
         !input.previous.has(key) &&
         !input.next.has(key) &&
+        // A late glob-root event cannot name a different entry's change.
+        (!input.selectionChanged ||
+          !input.globs.some(
+            (glob) =>
+              input.identities.resolve(literalGlobRoot(glob)).key === key,
+          )) &&
         observed.every(
           (location) =>
             input.identities.resolve(location).key ===
@@ -7892,28 +7939,51 @@ function reconcileProjectInputChange(input: {
  */
 function projectInputDelta(input: {
   next: ReadonlyMap<string, string>;
-  nextFingerprints: ReadonlyMap<string, string>;
+  nextFingerprints: ReadonlyMap<string, ProjectInputFingerprint>;
   previous: ReadonlyMap<string, string>;
-  previousFingerprints: ReadonlyMap<string, string>;
-}): { changedInputs: string[]; membershipChanged: boolean } {
+  previousFingerprints: ReadonlyMap<string, ProjectInputFingerprint>;
+}): {
+  changedInputs: string[];
+  membershipChanged: boolean;
+  selectionChanged: boolean;
+} {
   const { next, nextFingerprints, previous, previousFingerprints } = input;
   const changedInputs: string[] = [];
   let retained = 0;
   let membershipChanged = previous.size !== next.size;
+  let selectionChanged = false;
   for (const [key, before] of previous) {
     const after = next.get(key);
     if (before !== after) membershipChanged = true;
-    if (after === undefined) changedInputs.push(before);
-    else {
-      retained++;
-      if (previousFingerprints.get(key) !== nextFingerprints.get(key))
-        changedInputs.push(after);
+    if (after === undefined) {
+      changedInputs.push(before);
+      if (typeof previousFingerprints.get(key) === "object")
+        selectionChanged = true;
+      continue;
     }
+    retained++;
+    const left = previousFingerprints.get(key);
+    const right = nextFingerprints.get(key);
+    if (left === right) continue;
+    if (typeof left === "object" || typeof right === "object") {
+      if (
+        typeof left !== "object" ||
+        typeof right !== "object" ||
+        left.selection !== right.selection
+      )
+        selectionChanged = true;
+      else if (left.data === right.data) continue;
+    }
+    changedInputs.push(after);
   }
   if (retained < next.size)
     for (const [key, location] of next)
-      if (!previous.has(key)) changedInputs.push(location);
-  return { changedInputs, membershipChanged };
+      if (!previous.has(key)) {
+        changedInputs.push(location);
+        if (typeof nextFingerprints.get(key) === "object")
+          selectionChanged = true;
+      }
+  return { changedInputs, membershipChanged, selectionChanged };
 }
 
 function compilerMembershipChange(
@@ -7985,6 +8055,13 @@ function projectInputCompilerMembershipProjectChanges(
   return [...changes.values()].sort();
 }
 
+type ProjectDirectoryEntries = {
+  names: ReadonlySet<string> | undefined;
+  isData?: (location: string, name: string) => boolean;
+};
+
+type ProjectInputFingerprint = string | { data: string; selection: string };
+
 /**
  * Fingerprint every matched project input: a directory by its entries, a file
  * by its bytes.
@@ -8006,12 +8083,12 @@ function fingerprintProjectInputMatches(
     named: string | undefined;
     snapshots: ReadonlyMap<string, WatchFileSnapshot.Stamp>;
   },
-  entriesOf: (key: string) => ReadonlySet<string> | undefined,
+  entriesOf: (key: string) => ProjectDirectoryEntries,
 ): {
-  fingerprints: Map<string, string>;
+  fingerprints: Map<string, ProjectInputFingerprint>;
   snapshots: Map<string, WatchFileSnapshot.Stamp>;
 } {
-  const fingerprints = new Map<string, string>();
+  const fingerprints = new Map<string, ProjectInputFingerprint>();
   const snapshots = new Map<string, WatchFileSnapshot.Stamp>();
   for (const [key, location] of matches) {
     const before = previous.snapshots.get(key);
@@ -8081,26 +8158,39 @@ function fingerprintProjectInputFile(location: string): string {
 function fingerprintProjectInputDirectory(
   location: string,
   readDirectory: typeof fs.readdirSync,
-  names: ReadonlySet<string> | undefined,
-): string {
+  { names, isData }: ProjectDirectoryEntries,
+): ProjectInputFingerprint {
   try {
-    const entries =
-      names === undefined
-        ? readDirectory(location, { withFileTypes: true }).map((entry) =>
-            directoryEntryRecord(location, entry.name, entry),
-          )
-        : [...names].flatMap((name) => {
-            const entry = fs.lstatSync(path.join(location, name), {
-              throwIfNoEntry: false,
-            });
-            return entry === undefined
-              ? []
-              : [directoryEntryRecord(location, name, entry)];
-          });
-    return crypto
-      .createHash("sha256")
-      .update(entries.sort().join("\0"))
-      .digest("hex");
+    // A single notification can observe both the new data directory and a
+    // new selection entry beside it (#3394). Separate them in the original
+    // scan. Files and links can affect resolution even under a glob's name.
+    const selection: string[] = [];
+    const data: string[] | undefined = isData === undefined ? undefined : [];
+    const add = (name: string, entry: fs.Dirent | fs.Stats): void => {
+      const record = directoryEntryRecord(location, name, entry);
+      if (data !== undefined && entry.isDirectory() && isData?.(location, name))
+        data.push(record);
+      else selection.push(record);
+    };
+    if (names === undefined) {
+      for (const entry of readDirectory(location, { withFileTypes: true }))
+        add(entry.name, entry);
+    } else {
+      for (const name of names) {
+        const entry = fs.lstatSync(path.join(location, name), {
+          throwIfNoEntry: false,
+        });
+        if (entry !== undefined) add(name, entry);
+      }
+    }
+    const digest = (entries: string[]): string =>
+      crypto
+        .createHash("sha256")
+        .update(entries.sort().join("\0"))
+        .digest("hex");
+    return data === undefined
+      ? digest(selection)
+      : { data: data.length ? digest(data) : "", selection: digest(selection) };
   } catch {
     return "";
   }

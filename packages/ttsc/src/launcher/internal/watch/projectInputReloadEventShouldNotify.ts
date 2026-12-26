@@ -17,10 +17,12 @@ import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
  *
  * A directory can name the entries that count in it. Any other entry there
  * changes no selection, so neither its event nor its digest is one (#2146).
+ * A scan that proves a selection entry changed sets `selectionChanged`.
+ * Even a simultaneous data event cannot explain that evidence (#3394).
  *
  * @param identities The decision's identity transaction; absence creates a
  *   native one for this classification alone.
- * @evidence contracts/common.md#principled-implementation Exact selection files and immediate resolution-directory entries choose execution reload; a strictly nested declared glob can explain its own ancestor's membership delta without exempting unrelated selection changes.
+ * @evidence contracts/common.md#principled-implementation Exact selection files and immediate resolution-directory entries choose execution reload. An immediate glob root explains only a directory delta without an independent selection change.
  * @evidence contracts/common.md#clear-and-simple-design Exact-file membership, immediate-entry membership and causal explanations have distinct helpers under one classification operation.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A data exemption must explain the same directory's observed delta, not cancel every reload because some unrelated data event occurred.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain caller admission, immediate-directory scope and strict glob exemptions with their reasons, following the documentation skill.
@@ -39,9 +41,11 @@ export function projectInputReloadEventShouldNotify(
     reloadDirectoryEntries?: Readonly<Record<string, readonly string[]>>;
     reloadFiles: readonly string[];
     globs?: readonly string[];
+    selectionChanged?: boolean;
   },
   identities: ProjectInputPathIdentityContext = createProjectInputPathIdentityContext(),
 ): boolean {
+  if (input.selectionChanged) return true;
   const reloadFiles = new Set(
     input.reloadFiles.map((location) => identities.resolve(location).key),
   );
@@ -102,13 +106,8 @@ export function projectInputReloadEventShouldNotify(
     const key = identities.resolve(location).key;
     return reloadDirectories.some((directory) => directory.key === key);
   };
-  // A digest delta on the directory itself is the only signal there is when the
-  // entry that appeared is not a declared match, so it cannot simply be dropped
-  // -- but it also cannot say what appeared. The event being classified in the
-  // same pass can: when it names data, the delta it caused is that data's, and
-  // when it names anything else, or nothing at all, the safe reading is that
-  // resolution moved. A missed reselection is a wrong answer; a spare restart is
-  // a slow one.
+  // Independent selection changes were handled above. Keep any remaining
+  // directory delta cold unless an event names its immediate data entry.
   const explains = (directory: (typeof reloadDirectories)[number]): boolean => {
     const causes =
       input.causedBy ?? (input.changed === undefined ? [] : [input.changed]);
