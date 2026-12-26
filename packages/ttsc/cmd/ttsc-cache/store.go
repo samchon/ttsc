@@ -82,6 +82,10 @@ func openArtifactStore(directory string, manifest *packageartifacts.Manifest) (*
   if err != nil {
     return nil, err
   }
+  physical, err = filepath.Abs(physical)
+  if err != nil {
+    return nil, err
+  }
   root, err := os.OpenRoot(physical)
   if err != nil {
     return nil, err
@@ -305,7 +309,11 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
   if err != nil {
     return "", err
   }
-  if err := store.publishMapping(actionID, value); err != nil {
+  if err = store.publishMapping(actionID, value); err == nil {
+    // Writing and syncing the index can outlive the path checked by pinBody.
+    err = checkDiskPath(location, store.pins[destination].info)
+  }
+  if err != nil {
     // A previous answer still needs its pin. A failed publication owns
     // only the file it just opened, never the shared immutable body.
     if pin := store.pins[destination]; pin.file != previous {
@@ -372,6 +380,17 @@ func sameBodyFile(left, right os.FileInfo) bool {
 
 func (store *artifactStore) checkLiveFile(name string, before os.FileInfo) error {
   after, err := store.root.Lstat(name)
+  return checkFileIdentity(name, before, after, err)
+}
+
+// Go opens DiskPath outside the store. A renamed root or ancestor can
+// redirect that path while every operation through os.Root still succeeds.
+func checkDiskPath(location string, verified os.FileInfo) error {
+  current, err := os.Lstat(location)
+  return checkFileIdentity(location, verified, current, err)
+}
+
+func checkFileIdentity(name string, before, after os.FileInfo, err error) error {
   if err != nil {
     return err
   }
@@ -390,12 +409,18 @@ func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileI
     return "", err
   }
   location := filepath.Join(store.path, filepath.FromSlash(relative))
+  checkPath := func(verified os.FileInfo) error {
+    if checkAdmission != nil {
+      if err := checkAdmission(); err != nil {
+        return err
+      }
+    }
+    return checkDiskPath(location, verified)
+  }
   if pin, exists := store.pins[relative]; exists {
     if sameBodyFile(pin.info, info) {
-      if checkAdmission != nil {
-        if err := checkAdmission(); err != nil {
-          return "", err
-        }
+      if err := checkPath(pin.info); err != nil {
+        return "", err
       }
       return location, nil
     }
@@ -423,8 +448,8 @@ func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileI
   // Go opens the returned path. A repair can withdraw admission or replace
   // that path while the original descriptor still verifies (#3266).
   err = store.checkLiveFile(relative, after)
-  if err == nil && checkAdmission != nil {
-    err = checkAdmission()
+  if err == nil {
+    err = checkPath(after)
   }
   if err != nil {
     file.Close()
