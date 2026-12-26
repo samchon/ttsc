@@ -678,9 +678,11 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/src/launcher/internal/watch/runWatch.ts
-          trap 'git restore --source=HEAD --worktree -- "$file" tests/test-ttsc/src/features/watch/test_watch_loop_answers_for_every_part_it_joins.ts' EXIT
+          # The former loop imports a module that #3443 replaced.
+          timer=packages/ttsc/src/launcher/internal/watch/scheduleWatchBuild.ts
+          trap 'rm -f "$timer"; git restore --source=HEAD --worktree -- "$file" tests/test-ttsc/src/features/watch/test_watch_loop_answers_for_every_part_it_joins.ts' EXIT
           git restore --source="$BATCH_BASE" --worktree -- tests/test-ttsc/src/features/watch/test_watch_loop_answers_for_every_part_it_joins.ts
-          git restore --source=6c9c2cf459fb3d9829a69b9ab3bb38dd601a2511 --worktree -- "$file"
+          git restore --source=6c9c2cf459fb3d9829a69b9ab3bb38dd601a2511 --worktree -- "$file" "$timer"
           log="$RUNNER_TEMP/debug_before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=watch_loop_answers_for_every_part_it_joins >"$log" 2>&1; then
             cat "$log"
@@ -3828,6 +3830,7 @@ jobs:
           ttsc/internal/compileserve|TestLoadedProgramRestsWithItsAnswer|first load: 0 forced collections, want 1;first load: rested=false, want true
           ttsc/internal/compileserve|TestFullReplacementCollectsFirst|every body: 0 forced collections, want 1;one equal body: 0 forced collections, want 1;every body again: loaded the replacement beside the spent generation
           test-ttsc|resident_check_process_keeps_the_last_file_list_of_its_host|release reinstalled a project list
+          test-ttsc|watch_loop_answers_for_every_part_it_joins|a burst of 120 ms took 2 builds;a tool that never pauses was built after 60 ms
           test-ttsc|unresolved_import_watch_finds_named_places_by_path|a burst read 200 places 20000 times
           test-ttsc|resident_check_process_owner_sends_an_unchanged_file_list_once|invalid list over unchanged marker;release carrying a list;first list after release
           '@ | ConvertFrom-Csv -Delimiter '|'
@@ -4153,7 +4156,7 @@ jobs:
             if ($LASTEXITCODE) { throw 'Cannot install the diagnostic client restore unit' }
             git restore --source=HEAD --staged --worktree -- packages/ttsc/internal/compileserve/reload_keeps_acknowledged_files_test.go packages/ttsc/internal/compileserve/full_replacement_collects_first_test.go packages/ttsc/internal/compileserve/loaded_program_rests_with_its_answer_test.go
             if ($LASTEXITCODE) { throw 'Cannot install the resident server units' }
-            git restore --source=HEAD --staged --worktree -- tests/test-ttsc/src/features/watch/test_unresolved_import_watch_finds_named_places_by_path.ts tests/test-ttsc/src/features/compiler/test_resident_check_process_keeps_the_last_file_list_of_its_host.ts tests/test-ttsc/src/features/compiler/test_resident_check_process_owner_sends_an_unchanged_file_list_once.ts
+            git restore --source=HEAD --staged --worktree -- tests/test-ttsc/src/features/watch/test_unresolved_import_watch_finds_named_places_by_path.ts tests/test-ttsc/src/features/watch/test_watch_loop_answers_for_every_part_it_joins.ts tests/test-ttsc/src/features/compiler/test_resident_check_process_keeps_the_last_file_list_of_its_host.ts tests/test-ttsc/src/features/compiler/test_resident_check_process_owner_sends_an_unchanged_file_list_once.ts
             if ($LASTEXITCODE) { throw 'Cannot install the project release units' }
             Invoke-AuditedUnits 'restoreMarks' $restoreMarks
           } finally {

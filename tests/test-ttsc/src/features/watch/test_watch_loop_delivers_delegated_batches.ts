@@ -58,6 +58,14 @@ export async function test_watch_loop_delivers_delegated_batches(): Promise<void
         kind: "compiler",
         path: file(project, name),
       });
+    // A batch ends in steps. End its timers until it asks for a delivery or
+    // starts a build.
+    const expire = async (done: () => boolean) => {
+      while (!done()) {
+        await expireTimer(60);
+        await turn();
+      }
+    };
     const topology = (
       project: string,
       callbacks: WatchTopologyWorkerProtocol.Callbacks,
@@ -154,8 +162,7 @@ export async function test_watch_loop_delivers_delegated_batches(): Promise<void
         [c, {}],
       ]);
       edit(a, "first.ts");
-      await expireTimer(60);
-      await turn();
+      await expire(() => calls.length !== 0 || builds.length !== 1);
       assert.equal(
         builds.length,
         1,
@@ -171,6 +178,9 @@ export async function test_watch_loop_delivers_delegated_batches(): Promise<void
         assert.deepEqual(calls.splice(0), [consumer, a, b]);
         pending.get(b)!.resolve();
         await turn();
+        // The delivery brought changes, so the batch waits once more.
+        await expire(() => builds.length !== 1);
+        assert.deepEqual(calls.splice(0), [consumer]);
         assert.deepEqual(builds, [{}, { delegated: true }]);
         assert.deepEqual(checks.splice(0), [
           [
@@ -183,11 +193,7 @@ export async function test_watch_loop_delivers_delegated_batches(): Promise<void
           [b, { reload: true }],
         ]);
         edit(consumer, "root.ts");
-        await expireTimer(60);
-        await turn();
-        await expireTimer(60);
-        await turn();
-        assert.equal(builds.length, 4);
+        await expire(() => builds.length === 4);
         assert.deepEqual(calls, [consumer, consumer]);
         assert.deepEqual(checks, []);
       } else {
