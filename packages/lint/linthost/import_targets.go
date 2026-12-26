@@ -483,9 +483,18 @@ func (t *importTargets) refresh(workers int) {
     if before == nil {
       continue
     }
+    // A file can shadow an index, or the directory itself can disappear.
+    // Other imports may still read this directory as their parent (#3273).
+    if before.indexed && !next.indexed && filepath.Dir(target) != target {
+      probed := t.directories[target]
+      delete(probed.targets, target)
+      if len(probed.targets) == 0 {
+        delete(t.directories, target)
+      }
+    }
     if next.ok == before.ok && next.path == before.path {
       // The importers keep the object they read, with what now decides it.
-      before.followed = next.followed
+      before.followed, before.indexed = next.followed, next.indexed
       t.targets[target] = before
       continue
     }
