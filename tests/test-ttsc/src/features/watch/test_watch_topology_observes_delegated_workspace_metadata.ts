@@ -49,9 +49,12 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
   const recorded = recordWatchers(watchDirectoryThroughFsWatch);
   const changes: WatchInputChange[] = [];
   let waiting: (() => void) | undefined;
+  const scheduled = (): (() => void) => {
+    assert.ok(waiting, "no metadata reading waits");
+    return waiting;
+  };
   const poll = (): void => {
-    const run = waiting;
-    assert.ok(run, "no metadata reading waits");
+    const run = scheduled();
     waiting = undefined;
     run();
   };
@@ -155,14 +158,14 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
       poll();
       assert.equal(changes.length, round - 1, "one reading takes 256 entries");
       if (round === 1) {
-        const pending = waiting;
+        const pending = scheduled();
         topology.setExtraInputs(
           [plugin],
           undefined,
           PluginBuildEnvironmentWitness.watchInputs([many], root),
         );
         assert.equal(
-          waiting,
+          scheduled(),
           pending,
           "equivalent publication postponed the reading",
         );
@@ -172,8 +175,7 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
     }
     assert.deepEqual(changes[1], { kind: "plugin", path: tool });
 
-    const running = waiting as (() => void) | undefined;
-    assert.ok(running);
+    const running = scheduled();
     topology.close();
     assert.equal(waiting, undefined, "a closed topology still reads");
     running();

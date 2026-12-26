@@ -43,18 +43,14 @@ export function test_plugin_observations_expire_on_go_commands(): void {
     for (const batch of batches) {
       const before = PluginBuildEnvironmentWitness.observations();
       for (const key of ["one", "two"]) {
-        const answer = WitnessedLoadAnswers.read(
+        const actual: string | undefined = WitnessedLoadAnswers.read(
           store,
           "unit",
           key,
           (x): x is string => typeof x === "string",
           batch,
-        );
-        assert.equal(
-          answer?.value,
-          value,
-          "accepted a pre-command observation",
-        );
+        )?.value;
+        assert.equal(actual, value, "accepted a pre-command observation");
       }
       assert.equal(
         PluginBuildEnvironmentWitness.observations() - before,
