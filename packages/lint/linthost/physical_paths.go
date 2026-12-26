@@ -479,10 +479,19 @@ func (p *physicalPaths) answerEntries(files []string, workers int) {
   }
 }
 
-// relist adds what a directory got since its listing, which holds no entry name.
-// An edit can import such a file in the same generation. Outside the listing it
-// would answer itself as a loop does, and every later report would ask it again.
-// Where the listing has the name in another letter case, no new entry is missing.
+// relist refreshes the directory when an import reaches a new ordinary file.
+// Keep outstanding questions open until their own path resolution finishes.
+// Retire deleted names on the same read so case checks and retained keys depend
+// on the current listing even when generated sources rotate forever (#3334).
+//
+// @evidence contracts/common.md#principled-implementation Reconcile exact names on every listed alias. Preserve each existing entry's pending or confirmed state.
+// @evidence contracts/common.md#clear-and-simple-design The index owns the listing and its reverse aliases. File exceptions remain with answerEntries.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The same listing rules apply to all callers and names.
+// @evidence contracts/common.md#meaningful-documentation A generation mismatch or another case spelling leaves this file to its individual answer.
+// @evidence contracts/portability.md#os-neutral-implementation ReadDir supplies each native spelling. EqualFold can avoid a read but cannot grant a plain answer for a different name.
+// @evidence contracts/performance.md#efficient-algorithms One scan checks case variants. A refresh visits the old and new names once per listed spelling of this parent.
+// @evidence contracts/performance.md#reuse-equivalent-work All aliases share one read. A listed name needs no refresh in answerEntries.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each refreshed map keeps only current ordinary names. The index drops the map when its directory leaves the Program.
 func (p *physicalPaths) relist(path, name string) {
   directory := p.directories[path]
   if directory.generation != p.generation {
@@ -495,9 +504,19 @@ func (p *physicalPaths) relist(path, name string) {
   }
   entries := plainEntries(path)
   p.work.listings++
+  // A successful listing of a stable directory includes the ordinary file
+  // that prompted this read. An empty result can mean the read failed.
+  if len(entries) == 0 {
+    return
+  }
   p.eachDirectory(directory.physical, func(_ string, alias *physicalDirectory) {
     if alias.plain == nil {
       return
+    }
+    for entry := range alias.plain {
+      if !entries[entry] {
+        delete(alias.plain, entry)
+      }
     }
     for entry := range entries {
       if _, listed := alias.plain[entry]; !listed {
