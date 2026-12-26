@@ -14,7 +14,7 @@ import { WatchPaths } from "./WatchPaths";
  * @evidence contracts/common.md#clear-and-simple-design One walk produces the watched locations and their lookup keys.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Both containment and path keys use the owning watch policy.
  * @evidence contracts/common.md#meaningful-documentation States the limits of the walk and the input populations.
- * @evidence contracts/portability.md#os-neutral-implementation Native directory traversal uses parent-sensitive lexical identities.
+ * @evidence contracts/portability.md#os-neutral-implementation Containment, lexical keys and parent traversal share the identity context's path grammar.
  * @evidence contracts/performance.md#efficient-algorithms Each holder searches the roots. Shared walks stop at the first previously walked key.
  * @evidence contracts/performance.md#reuse-equivalent-work A known spelling avoids a new path key query under an unchanged case policy.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Only reached spellings enter the new maps. Departed directories leave no reference to a previous case policy.
@@ -27,6 +27,7 @@ export function collectTopologyDirectories(
 ): { directories: Map<string, string>; keys: Map<string, string> } {
   const keys = new Map<string, string>();
   const directories = new Map<string, string>();
+  const { dirname } = identities.platform === "win32" ? path.win32 : path.posix;
   const keyOf = (directory: string): string => {
     let key = keys.get(directory);
     if (key === undefined) {
@@ -63,7 +64,7 @@ export function collectTopologyDirectories(
       walked.add(key);
       directories.set(key, current);
       if (key === matchedRoot) break;
-      const parent = path.dirname(current);
+      const parent = dirname(current);
       if (parent === current) break;
       current = parent;
     }
