@@ -141,10 +141,11 @@ export namespace PluginContentIdentities {
    *
    * The first store of a root creates its folders, up to `node_modules` of the
    * project. Only a recorded `ttsx` build asks whether the project's own folder
-   * is older than the reference (samchon/ttsc#2897). Its store, the `ordered`
-   * one, is minted once the clock tick of those folders has ended, or after 50
-   * ms on a coarser clock. Every other store judges files and waits for
-   * nothing, so a plain `ttsc` launch does not pay for that order.
+   * is older than the reference (samchon/ttsc#2897). An ordered store waits
+   * up to 50 ms for the tick to end when it creates the folders or finds a
+   * recent creation hint. Plain stores never wait. Evicting a hint can cost
+   * reuse on a coarse clock. Every store still checks the stamps against a
+   * fresh reference on their device.
    *
    * @param props.projectRoot Project whose cache root is selected.
    * @param props.cache The load's shared selection for the same project,
@@ -152,8 +153,8 @@ export namespace PluginContentIdentities {
    * @param props.cacheDir Explicit caller cache root, when one was given.
    * @param props.env Effective environment selecting `TTSC_CACHE_DIR`.
    * @param props.sources Plugin source directories the root must lie outside.
-   * @param props.ordered Whether the caller orders folders by the reference, so
-   *   it must follow the folders that this process created for the root.
+   * @param props.ordered Whether to wait for recently created folders before
+   *   minting the reference.
    * @param temporary Mints the other references, given the devices the cache
    *   root's own probe covers.
    * @param settled Waits until folders created here are older than a reference.
@@ -162,9 +163,9 @@ export namespace PluginContentIdentities {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No wall clock or historical stamp substitutes for the minted reference.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe root selection, marker ordering, the lazy probe and the undefined fallback.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and device identities carry filesystem semantics. Environment names use the shared reader.
-   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. The first ordered store after this process created the root waits for what is left of one clock tick, and no other store waits. The optional second step validates each temporary root, its device and directory owner before it writes.
+   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. A creation or a lookup of pending hints resolves the physical root once. Only the first ordered open with a creation or hint calls settle. The optional second step validates each temporary root, its device and directory owner before it writes.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each load needs a freshly minted reference; reusing an older one would defeat the separation premise.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store. The process keeps the path of each root it created until an ordered store takes it.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store. At most 64 physical paths await an ordered open. Their lengths depend on the selected roots.
    */
   export function open(
     props: {
@@ -195,18 +196,20 @@ export namespace PluginContentIdentities {
         root,
         SourceBuildCacheLayout.IDENTITY_CACHE_DIRNAME,
       );
-      if (!fs.existsSync(identities)) {
-        fs.mkdirSync(identities, { recursive: true });
-        createdRoots.add(fs.realpathSync.native(root));
+      const created = !fs.existsSync(identities);
+      if (created) fs.mkdirSync(identities, { recursive: true });
+      if (created || (props.ordered && createdRoots.size !== 0)) {
+        const physical = fs.realpathSync.native(root);
+        // A recreated folder starts a new tick even at the same path.
+        const pending = createdRoots.delete(physical);
+        if (props.ordered) {
+          if (created || pending) settled(root, identities, 50);
+        } else {
+          createdRoots.add(physical);
+          if (createdRoots.size > 64)
+            createdRoots.delete(createdRoots.values().next().value!);
+        }
       }
-      // Creating the cache added an entry to the project's own folder. In the
-      // reference's tick, that would read as a folder that moved after it.
-      if (
-        props.ordered === true &&
-        createdRoots.size !== 0 &&
-        createdRoots.delete(fs.realpathSync.native(root))
-      )
-        settled(root, identities, 50);
       const owned = mint(identities);
       if (owned.references.size === 0) return undefined;
       // The cache root's device covers the project, its installed plugins and
@@ -831,10 +834,10 @@ export namespace PluginContentIdentities {
   const heldRecords = new WeakMap<Store, Map<string, IRecord>>();
 
   /**
-   * Physical roots whose folders this process created before any ordered store
-   * of theirs. A `ttsx` launch opens plain stores first, so part of the tick
-   * has ended when its ordered store asks. That store names its root by the
-   * runtime directory, which spells a linked installation in another way.
+   * A `ttsx` launch can open plain stores before its ordered store names the
+   * same root through a link. Keep the 64 most recent pending physical roots
+   * (#3311), matching the working set of createGoToolMemo. An ordered open
+   * consumes its hint even if the clock has already advanced.
    */
   const createdRoots = new Set<string>();
 
