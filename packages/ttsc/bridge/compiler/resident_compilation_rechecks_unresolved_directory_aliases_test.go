@@ -16,10 +16,12 @@ import (
 //     returns pointing elsewhere.
 //  3. Restore the link to the siblings. Distinguish a directory miss from a
 //     file miss and check the number of probes for a repeated report.
+//  4. Restore a missing package with a link below its ordinary root. Check
+//     the nested misses and remove the package again.
 //
 // @evidence contracts/testing.md#behavioral-verification The recorder, member index and batch query use the same in-memory disk as the Program.
 // @evidence contracts/testing.md#independent-expectations An absent alias has no target. Its eventual destination controls which members it can reach.
-// @evidence contracts/testing.md#distinguishing-cases Realpath initially returns its input, both outside a package and below a present package. An unrelated tree has the same filenames.
+// @evidence contracts/testing.md#distinguishing-cases The link is outside a package or below a present or absent package. An unrelated tree has the same filenames. One root probe covers every nested miss while the package is absent.
 // @evidence contracts/testing.md#execution-ownership The fixture provides the disk, aliases and operation log. No process or native link is needed.
 func TestResidentCompilationRechecksUnresolvedDirectoryAliases(t *testing.T) {
   p := openResidentProject(t, []string{"--noEmit"}, `"strict":true`)
@@ -85,4 +87,42 @@ func TestResidentCompilationRechecksUnresolvedDirectoryAliases(t *testing.T) {
   if !both.Has(disk, other, other) {
     t.Error("a specific file miss hid the directory miss")
   }
+
+  disk.links = nil
+  root := tspath.RootedDirectoryPathFromAbsolute("/deps/node_modules/a")
+  alias := tspath.RootedDirectoryPathFromAbsolute("/deps/node_modules/a/src")
+  file := alias.ResolveFile("value.ts")
+  files := MissedLookups{Files: []tspath.RootedFilePath{file, file}}.Members(p.program(), disk)
+  directories := MissedLookups{
+    Directories: []tspath.RootedDirectoryPath{root, alias, alias},
+    Files:       []tspath.RootedFilePath{file},
+  }.Members(p.program(), disk)
+  absent := func() {
+    t.Helper()
+    for _, misses := range []MissedMembers{files, directories} {
+      disk.asked = nil
+      if misses.Has(disk, value, other, value) || !slices.Equal(disk.asked, []string{"list " + root.AsString()}) {
+        t.Errorf("absent package probes: %v", disk.asked)
+      }
+    }
+  }
+  absent()
+  disk.links = map[string]string{alias.AsString(): "/elsewhere"}
+  if files.Has(disk, value) || directories.Has(disk, value, other) {
+    t.Error("an unrelated link in a restored package invalidated members")
+  }
+  disk.links[alias.AsString()] = "/project/src"
+  if !directories.Has(disk, other, other) {
+    t.Error("restored package hid a missed directory link")
+  }
+  disk.asked = nil
+  want := []string{"list " + root.AsString(), "list " + alias.AsString(), "resolve " + alias.AsString(), "ask " + file.AsString()}
+  if !files.Has(disk, other, value, value) || !slices.Equal(disk.asked, want) {
+    t.Errorf("restored package hid a missed file: %v", disk.asked)
+  }
+  if files.Has(disk, other) {
+    t.Error("a missed file in a restored package included its sibling")
+  }
+  disk.links = nil
+  absent()
 }
