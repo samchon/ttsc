@@ -1732,26 +1732,44 @@ func (p *Program) CheckedFiles() int {
 // reportedChanges accumulates what a host reported since the last linked check.
 type reportedChanges struct {
   paths    []string
+  seen     map[string]struct{}
   reported bool
   partial  bool
 }
 
 // ReportChanges tells the next linked check which paths changed on disk since
 // the previous request. complete certifies that changed names all of them. The
-// reports of several requests add up until a linked check runs.
+// reports of several requests add up until a linked check runs. Preserve
+// first-report order and every distinct spelling. An equal save can keep
+// returning cached diagnostics without consuming this report (#3209).
 //
 // @evidence contracts/common.md#principled-implementation Only the host that watches the filesystem knows the change set, and one partial report makes the sum partial.
-// @evidence contracts/common.md#clear-and-simple-design One append beside the Session's own source updates, which it does not replace.
+// @evidence contracts/common.md#clear-and-simple-design The slice records order. A second distinct name starts the lookup index.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is inferred from the changed source files.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the period, the certification and how reports add up.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Paths are passed on as the caller spelled them.
-// @evidenceExclude contracts/performance.md#efficient-algorithms One append.
-// @evidence contracts/performance.md#reuse-equivalent-work The report lets a linked check keep answers about files outside the Program.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The next whole-Program diagnostic query releases the paths.
+// @evidence contracts/performance.md#efficient-algorithms One pass over reported names uses equality for one pending path and indexed membership for several.
+// @evidence contracts/performance.md#reuse-equivalent-work A linked check needs to inspect each spelling only once even if multiple requests reported it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Storage follows distinct spellings. Running the linked checks releases the list and its index together.
 func (p *Program) ReportChanges(changed []string, complete bool) {
-  p.reportedChanges.paths = append(p.reportedChanges.paths, changed...)
-  p.reportedChanges.reported = true
-  p.reportedChanges.partial = p.reportedChanges.partial || !complete
+  pending := &p.reportedChanges
+  pending.reported = true
+  pending.partial = pending.partial || !complete
+  for _, path := range changed {
+    if len(pending.paths) == 1 {
+      if pending.paths[0] == path {
+        continue
+      }
+      pending.seen = map[string]struct{}{pending.paths[0]: {}}
+    }
+    if pending.seen != nil {
+      if _, duplicate := pending.seen[path]; duplicate {
+        continue
+      }
+      pending.seen[path] = struct{}{}
+    }
+    pending.paths = append(pending.paths, path)
+  }
 }
 
 // ReportedChanges returns the paths reported since the previous linked check,
