@@ -78,10 +78,9 @@ export class AsyncWatchTopology {
   private readonly rewrites = new Map<string, number>();
   /** Questions about a file since the last request that covered it (#3267). */
   private readonly questions = new Map<string, { pending: number }>();
-  private readonly rewriteWaiters = new Set<{
-    resolve(): void;
-    reject(error: unknown): void;
-  }>();
+  private readonly rewriteWaiters = new Set<() => void>();
+  /** Close may cancel a question before the worker replies to an idle request. */
+  private interruptedRewrites = false;
   /**
    * The files nobody could tell about, each with the delay of its last request
    * and what cancels that request, or the build it asked for once it was made.
@@ -421,11 +420,12 @@ export class AsyncWatchTopology {
    * Wait for delivered topology work and its preceding callback messages, and
    * for the rewrite questions a newer edit has not covered. A build requested
    * for later, because nobody could answer such a question, is not waited for.
-   * Close and failure also settle callers already past the worker reply. A host
-   * answer arriving after shutdown cannot affect the watch (#3115).
+   * A request accepted before close can still succeed. It rejects if close
+   * interrupted a rewrite or the worker failed. A late host answer cannot
+   * affect the watch (#3115, #3267).
    *
    * @evidence contracts/common.md#principled-implementation The worker's core barrier observes its scheduled owners, and callbacks sent before the completion reply arrive first on the same FIFO channel.
-   * @evidence contracts/common.md#clear-and-simple-design One request exposes the core's complete queue ownership instead of duplicating queue flags here.
+   * @evidence contracts/common.md#clear-and-simple-design Callers check the same terminal state after the worker reply and after each wake. Only close knows whether it canceled a live rewrite.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual queue completion replaces elapsed quiet-time estimates.
    * @evidence contracts/common.md#meaningful-documentation Prose identifies delivered work and callback ordering.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The operation uses portable MessagePort ordering without a native path or process call.
@@ -437,11 +437,11 @@ export class AsyncWatchTopology {
     await this.request({ method: "whenIdle" });
     for (;;) {
       if (this.failed) throw this.failure;
-      if (this.closing !== undefined)
+      if (this.interruptedRewrites)
         throw new Error("ttsc: watch topology is closing");
       if (this.questions.size === 0) return;
-      await new Promise<void>((resolve, reject) => {
-        this.rewriteWaiters.add({ resolve, reject });
+      await new Promise<void>((resolve) => {
+        this.rewriteWaiters.add(resolve);
       });
     }
   }
@@ -461,7 +461,8 @@ export class AsyncWatchTopology {
    */
   public close(): Promise<void> {
     if (this.closing !== undefined) return this.closing;
-    this.stopRewrites(new Error("ttsc: watch topology is closing"));
+    this.interruptedRewrites = this.questions.size !== 0;
+    this.stopRewrites();
     this.closing = this.finishClose();
     return this.closing;
   }
@@ -541,8 +542,8 @@ export class AsyncWatchTopology {
 
   /**
    * A topology change or a selection reload reads every input. Otherwise a
-   * named compiler edit covers just that file, and cannot replace a reload.
-   * A project rule's own notification does not prove a compiler read.
+   * named compiler edit covers just that file, and cannot replace a reload. A
+   * project rule's own notification does not prove a compiler read.
    *
    * When one delayed reload serves several generators, credit each with the
    * build it asked for so they keep their backoff together (#2884, #3267).
@@ -575,7 +576,7 @@ export class AsyncWatchTopology {
 
   private wakeRewriteWaiters(): void {
     if (this.questions.size !== 0 || this.rewriteWaiters.size === 0) return;
-    for (const waiter of this.rewriteWaiters) waiter.resolve();
+    for (const wake of this.rewriteWaiters) wake();
     this.rewriteWaiters.clear();
   }
 
@@ -629,10 +630,9 @@ export class AsyncWatchTopology {
     this.doubts.delete(file);
   }
 
-  private stopRewrites(error: unknown): void {
+  private stopRewrites(): void {
     this.questions.clear();
-    for (const waiter of this.rewriteWaiters) waiter.reject(error);
-    this.rewriteWaiters.clear();
+    this.wakeRewriteWaiters();
     for (const file of this.doubts.keys()) this.dropDoubt(file);
     this.rewrites.clear();
   }
@@ -728,7 +728,7 @@ export class AsyncWatchTopology {
     if (this.failed) return;
     this.failed = true;
     this.failure = error;
-    this.stopRewrites(error);
+    this.stopRewrites();
     for (const waiting of this.pending.values()) waiting.reject(error);
     this.pending.clear();
     this.callbacks.onFailure(error);
