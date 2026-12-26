@@ -6,6 +6,7 @@ package compiler
 
 import (
   "context"
+  "slices"
   "strings"
   "sync/atomic"
   "time"
@@ -270,12 +271,12 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // Compile answers the command for the disk as it is now. change names what
 // moved since the previous call; the first call loads whatever it says.
 //
-// @evidence contracts/common.md#principled-implementation The held Program is updated only when every change is known and is the text of one of its sources that its resolutions found; the report and the emit then run over upstream's incremental state.
+// @evidence contracts/common.md#principled-implementation Updates require known source changes and recheck missed resolutions. Reading the config proved that its spelling names a file, so the command's directory probe cannot identify a missing alias while that config holds.
 // @evidence contracts/common.md#clear-and-simple-design Follow or load, take the generation over, report and emit: four steps in one place.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A noEmit reload can compare source texts until it finds a reusable member to avoid declaration work on a complete replacement.
+// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses in place before indexing them. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A noEmit reload can compare source texts until it finds a reusable member to avoid declaration work on a complete replacement.
 // @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply the old sources for signature comparison. Reloads retain borrowed trees and preserve comparison when checked text survives or output history matters.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
@@ -321,6 +322,13 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   emit.ParseTime = since()
   // An update keeps every resolution, and so what they missed.
   if missed := recorder.Settle(); loaded {
+    // The command asks whether -p names a directory before reading the
+    // config. Its exact file spelling cannot be a dangling directory while
+    // this config holds. Keep every other alias for member edits (#3229).
+    config := c.config.ConfigName().AsPath()
+    missed.Directories = slices.DeleteFunc(missed.Directories, func(directory tspath.RootedDirectoryPath) bool {
+      return directory.AsPath() == config
+    })
     c.missed = missed.Members(program, c.options.FS)
   }
 
