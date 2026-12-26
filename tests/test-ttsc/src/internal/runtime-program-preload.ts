@@ -46,10 +46,14 @@ function become(root: string): void {
   const { PluginDescriptorInputObservation } = runtime(
     "./PluginDescriptorInputObservation",
   ) as typeof import("../../../../packages/ttsc/src/launcher/internal/runtime/PluginDescriptorInputObservation");
-  // The runtime loads these four on demand, when the loader is gone.
+  // Cache the runtime's deferred modules while the unit loader can still
+  // compile them. Otherwise the runtime tries to compile its own build
+  // helpers as part of the program (#3286, #3308).
   runtime("./RuntimeBuildPath");
   runtime("./RuntimeServePath");
   runtime("../../../compiler/internal/build/NativeHostPath");
+  runtime("../../../compiler/internal/build/RuntimeBuildInputs");
+  runtime("../../../compiler/internal/build/runExternalEmitProvenance");
   runtime("../../../plugin/internal/load/createResolutionInputRecorder");
   const compiler = new Compiler(root, true);
 
