@@ -3158,10 +3158,12 @@ jobs:
             test-ttsc|build_defers_runtime_cache|plain build loaded runtime cache modules
             test-ttsc|build_environment_declines_conflicting_toolchains|conflicting toolchains displaced a reusable environment
             test-ttsc|build_environment_preparation_settles_every_request|unproved toolchains displaced a reusable environment
+            test-ttsc|compilertraceobservations_skip_fixed_reference_walks|a configured reference triggered source root inference
             test-ttsc|compilertraceobservations_track_literal_include_membership|runtime hit missed an added literal include
             test-ttsc|go_mod_reader_requires_proven_toolchain_for_recorded_syntax|unproved toolchain reused a manifest parse
             test-ttsc|readprojectconfig_preserves_diamond_root_precedence|shared base lost root precedence
             test-ttsc|readprojectconfig_preserves_sibling_root_declarations|a null branch hid a sibling root
+            test-ttsc|runtime_builds_reuse_only_what_their_native_hosts_observed|check-only compiler input did not invalidate the emit
             test-ttsc|runtime_check_seed_preserves_existing_build_info|check seed overwrote an occupied build-info path
             test-ttsc|runtimeemitbundle_rolls_back_created_directories|rejected bundle left output directories
             test-ttsc|watch_topology_retires_superseded_rewrites|a direct edit left a delayed rewrite
@@ -3294,8 +3296,9 @@ jobs:
               'watch_topology_drops_a_late_notification_for_an_admitted_file,go_mod_reader'
               'readprojectconfig_reuses_completed_diamond_ancestors,readprojectconfig_preserves_shared_ancestor_observations,readprojectconfig_names_the_config_it_refuses'
               'project_root_lists_outlive_the_run_that_asked_for_them'
-              'compilertraceobservations_,runtimebuildinputs_'
+              'compiler_root_names,compilertraceobservations_,runtimebuildinputs_'
               'one_shot_build_follows,runtime_builds_reuse_only,runtime_serve_path_loads_no_build_chain'
+              'append_build_output_preserves_phase_results,environment_inputs_travel_from_native_envelopes,compiler_program_files_split'
             ) -join ','
           }
           $errorsFound = [Collections.Generic.List[string]]::new()
