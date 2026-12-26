@@ -16,7 +16,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Real publication and parking create the candidates. Served bytes, build counts and policy calls distinguish fallback from adopting a corrupt job.
  * @evidence contracts/testing.md#independent-expectations The input and producer sequence determine the expected bytes. Only an existing record can serve the earlier producer's text.
- * @evidence contracts/testing.md#distinguishing-cases Required fields, recording state and a throwing admission policy exercise both publication modes with and without a usable record.
+ * @evidence contracts/testing.md#distinguishing-cases Required fields, recording state, a rejected check with outputs and a throwing admission policy exercise both publication modes with and without a usable record.
  * @evidence contracts/testing.md#execution-ownership The unit owns one temporary tree and calls the store in process.
  */
 export function test_runtimebuildcache_rejects_malformed_parked_results(): void {
@@ -31,6 +31,7 @@ export function test_runtimebuildcache_rejects_malformed_parked_results(): void 
         "stdout",
         "stderr",
         "recorded",
+        "verdict",
         "policy",
       ]) {
         const directory = path.join(root, `store-${++sequence}`);
@@ -92,6 +93,8 @@ export function test_runtimebuildcache_rejects_malformed_parked_results(): void 
         const job = JSON.parse(fs.readFileSync(file, "utf8"));
         if (damage === "null") job.result = null;
         else if (damage === "recorded") job.recorded = "yes";
+        else if (damage === "verdict")
+          Object.assign(job.result, { checkFailed: true, status: 1 });
         else if (damage !== "policy") delete job.result[damage];
         fs.writeFileSync(file, JSON.stringify(job));
 

@@ -27,11 +27,12 @@ interface Entry {
  *    and as one bundle: the request builds and keeps no restored file.
  * 3. Park a build and serve it. Damage one part at a time and require a
  *    fresh build, including when incremental seeding is enabled.
- * 4. Ask a publisher to store a park that lost a listed map.
+ * 4. Refuse malformed verdicts and diagnostics in both forms. Ask a publisher
+ *    to store a park that lost a listed map.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store reads real records, bundles and parked jobs; the count of builds and the text in the run's folder show what was served.
  * @evidence contracts/testing.md#independent-expectations The test writes each forgery with its own SHA-256 and the store's archive writer, and a build creates its files exclusively, so a leftover fails it.
- * @evidence contracts/testing.md#distinguishing-cases A parked script has provenance, a map has only a listing and a refusal has no body. Missing names, directories and links must not satisfy either output claim. The producer writes exclusively after a miss.
+ * @evidence contracts/testing.md#distinguishing-cases A parked script has provenance, a map has only a listing and a refusal has no body. Missing names, directories and links must not satisfy either output claim. Contradictory verdicts and invalid diagnostic members fail independently of output presence. The producer writes exclusively after a miss.
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary tree and starts no process.
  */
 export function test_runtimebuildcache_serves_a_stored_build_only_when_every_part_holds(): void {
@@ -254,6 +255,33 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
     };
   const removeMap = (parked: string) =>
     fs.unlinkSync(path.join(parked, "outputs", "main.js.map"));
+  const diagnostic = {
+    file: null,
+    category: "warning",
+    code: "plugin",
+    messageText: "message",
+  };
+  const malformed: [string, object][] = [
+    ["an invalid verdict", { checkFailed: "true" }],
+    ["a false presence flag", { checkFailed: false }],
+    ["an invalid completion", { processCompletedNormally: 1 }],
+    ["a missing diagnostic", { diagnostics: [diagnostic, null] }],
+    ...[
+      { file: 3 },
+      { category: "invalid" },
+      { code: null },
+      { messageText: [] },
+      { start: -1 },
+      { length: 1.5 },
+      { line: 0 },
+      { character: "1" },
+    ].map(
+      (part): [string, object] => [
+        `invalid diagnostic ${Object.keys(part)[0]}`,
+        { diagnostics: [{ ...diagnostic, ...part }] },
+      ],
+    ),
+  ];
   const parkedRows: [name: string, damage: (parked: string) => void][] = [
     ["an intact job", job((entry) => entry)],
     [
@@ -294,6 +322,13 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
     ["no output folder", job((entry) => ({ ...entry, emitDir: undefined }))],
     ["a relative folder", job(relative)],
     ["a failed build", job(withResult({ status: 1 }))],
+    ["a parked check claimed outputs", job(withResult({ checkFailed: true }))],
+    ...malformed.map(
+      ([name, part]): [string, (parked: string) => void] => [
+        name,
+        job(withResult(part)),
+      ],
+    ),
     [
       "an output outside its folder",
       job(
@@ -331,7 +366,17 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
     fs.readFileSync(path.join(root, "outside", "main.js"), "utf8"),
     "outside",
   );
-  // 4. Publishing omits the producer's listing, so check it before archiving.
+  // 4. A correct checksum cannot make invalid diagnostic data usable.
+  for (const [name, part] of malformed) {
+    reset();
+    forge(withResult(part));
+    assert.deepEqual(
+      request(store, "store"),
+      { built: true, decision: document },
+      name,
+    );
+  }
+  // Publishing omits the producer's listing, so check it before archiving.
   removeMap(path.join(pending, fs.readdirSync(pending)[0]!));
   assert.equal(request(directory, "store").built, true);
   assert.equal(request(directory, "store").built, false);

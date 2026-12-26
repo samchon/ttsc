@@ -196,7 +196,7 @@ export namespace RuntimeBuildCache {
    *
    * @evidence contracts/common.md#principled-implementation Lookup admits producer inputs and replays the stored observations. Before delivery, all coordinates must relocate inside the run and every claimed output must appear in the validated index. Proof refusals carry diagnostic paths only. Publication brackets the build with a second proof.
    * @evidence contracts/common.md#clear-and-simple-design Identity, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only successful complete emits are published; malformed, oversized, damaged or unproved documents fall through to the caller's real producer without changing compiler selection.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed check may supply an output-free verdict. A parked job must describe an emit. Malformed documents fall through to another candidate or the real producer before policy or delivery.
    * @evidence contracts/common.md#meaningful-documentation Native prose states what names and what proves a build, producer-root coordinates, callback error policy and recoverable cache IO.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links. Relocation uses native separators and requires a normalized absolute path before resolving an alternate spelling. Distinct keys cannot relocate to one output.
    * @evidence contracts/performance.md#efficient-algorithms Only a record that passes admission and replay needs a delivery index. A hit checks membership while relocating each provenance key once. A compiler can separately seed a rebuild from a refused record. Parked adoption and seeding index regular names during the move check without reading bodies. Publication uses its own output listing.
@@ -316,27 +316,25 @@ export namespace RuntimeBuildCache {
      */
     const current = (): boolean => props.identity() === request;
     /** Validate the required result fields before asking producer policy. */
-    const answers = (document: {
-      identity?: unknown;
-      emitDir?: unknown;
-      result?: TtscBuildResult;
-    }): boolean =>
+    const answers = (
+      document: {
+        identity?: unknown;
+        emitDir?: unknown;
+        result?: TtscBuildResult;
+      },
+      parked = false,
+    ): boolean =>
       document.identity === request &&
       typeof document.emitDir === "string" &&
       path.isAbsolute(document.emitDir) &&
-      typeof document.result === "object" &&
-      document.result !== null &&
-      Number.isInteger(document.result.status) &&
-      Array.isArray(document.result.diagnostics) &&
-      typeof document.result.stdout === "string" &&
-      typeof document.result.stderr === "string" &&
+      validResult(document.result, parked) &&
       storable(document.result);
     /** A damaged park can supply neither a completed emit nor a seed (#3327). */
     const readJob = (file: string, stat: fs.Stats) => {
       const job = readDocument(file, stat, JSON.parse);
       return job?.format === PARKED_FORMAT &&
         typeof job.recorded === "boolean" &&
-        answers(job)
+        answers(job, true)
         ? job
         : undefined;
     };
@@ -1463,11 +1461,7 @@ export namespace RuntimeBuildCache {
               )
                 continue;
               const job = readJob(jobFile, stat);
-              if (
-                job === undefined ||
-                job.result.checkFailed === true ||
-                job.result.emittedSources === undefined
-              )
+              if (job === undefined || job.result.emittedSources === undefined)
                 continue;
               const outputsDir = path.join(parked, "outputs");
               if (!fs.lstatSync(outputsDir).isDirectory()) continue;
@@ -2159,6 +2153,58 @@ export namespace RuntimeBuildCache {
       }
   }
 
+  /**
+   * Decode the outcome and its diagnostics before calling a producer or
+   * delivering its answer. A failed check returns before emit and publishes
+   * inline. Only a stored record can carry that verdict (#3359).
+   */
+  function validResult(
+    value: unknown,
+    parked: boolean,
+  ): value is TtscBuildResult {
+    if (typeof value !== "object" || value === null) return false;
+    const result = value as Partial<TtscBuildResult>;
+    return (
+      Number.isInteger(result.status) &&
+      typeof result.stdout === "string" &&
+      typeof result.stderr === "string" &&
+      (result.processCompletedNormally === undefined ||
+        typeof result.processCompletedNormally === "boolean") &&
+      (result.checkFailed === undefined ||
+        (!parked &&
+          result.checkFailed === true &&
+          result.status !== 0 &&
+          result.bundledOutputs === undefined &&
+          result.emittedFiles === undefined &&
+          (result.emittedSources === undefined ||
+            (typeof result.emittedSources === "object" &&
+              result.emittedSources !== null &&
+              !Array.isArray(result.emittedSources) &&
+              Object.keys(result.emittedSources).length === 0)))) &&
+      Array.isArray(result.diagnostics) &&
+      result.diagnostics.every(
+        (item) =>
+          typeof item === "object" &&
+          item !== null &&
+          (item.file === null || typeof item.file === "string") &&
+          (item.category === "error" ||
+            item.category === "warning" ||
+            item.category === "message" ||
+            item.category === "suggestion") &&
+          (typeof item.code === "string" || Number.isInteger(item.code)) &&
+          typeof item.messageText === "string" &&
+          (item.start === undefined ||
+            (Number.isInteger(item.start) && item.start >= 0)) &&
+          (item.length === undefined ||
+            (Number.isInteger(item.length) && item.length >= 0)) &&
+          (item.line === undefined ||
+            (Number.isInteger(item.line) && item.line > 0)) &&
+          (item.character === undefined ||
+            (Number.isInteger(item.character) && item.character > 0)),
+      )
+    );
+  }
+
   /** Recover the exact variant from a producer job's recorded inputs. */
   function parkedJobKey(value: unknown): string | undefined {
     if (typeof value !== "object" || value === null) return undefined;
@@ -2171,8 +2217,8 @@ export namespace RuntimeBuildCache {
     // was emit-only, so a result that completed normally keeps its key.
     if (
       job.format !== PARKED_FORMAT ||
-      (job.result?.status !== 0 &&
-        job.result?.processCompletedNormally !== true)
+      !validResult(job.result, true) ||
+      (job.result.status !== 0 && job.result.processCompletedNormally !== true)
     )
       return undefined;
     if (typeof job.identity !== "string") return undefined;
