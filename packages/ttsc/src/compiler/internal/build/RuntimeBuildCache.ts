@@ -50,7 +50,7 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Misses execute the original build exactly once; failed or absent proofs never manufacture successful output. Every transported output must be a normalized private descendant, without filename or consumer-name exceptions.
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes persistent storage, run-owned copies and proof ownership; run states callback stability and failure behavior, and private helper comments identify byte, path and relocation domains.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths, lstat, relative/join and rename own storage and containment, including Windows drive-relative rejection. Source coordinates remain unchanged; transported symlinks are refused rather than followed.
- * @evidence contracts/performance.md#efficient-algorithms Lookup probes one document per registered variable set. Runtime restoration copies the bundle and verifies its bodies once. Ordinary SDK restoration writes each verified output. Fresh parking and adoption stat each output once and sort the rows to remove enumeration order. Moving the tree reads no output bodies. Publication reads eight outputs at a time when deferred and checks any parked stamps in its existing size pass.
+ * @evidence contracts/performance.md#efficient-algorithms Lookup probes one document per registered variable set. Runtime restoration copies the bundle and verifies its bodies once. Ordinary SDK restoration writes each verified output. Fresh deferred handoff and adoption stat each output once and sort the rows to remove enumeration order. Moving the tree reads no output bodies. Deferred publication checks stamps in its size pass and after its last yield. It reads up to eight outputs at a time.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal identities reuse completed emits only after producer admission and a replay that holds; a hit proves its inputs once, a publication brackets its build with a second proof, and an adopted parked build, proven by its adoption, is stored without a third. A restored run owns its copied bytes and rebased output ledger; an adopting run owns the moved outputs; one run at a time produces a request (RuntimeBuildAdmission) and the others wait once for its build to be stored or parked and reuse it, or build at once when it was not, publishers cannot expose partial documents, and only one adopter can take a parked build.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB, and both join the existing collected single-file cache population; a collected half makes the pair a miss. Each variable set an identity registered is one immutable file of variable names in the same population, touched by every hit it selects; collecting a set leaves its builds unreachable until a build of those values registers it again. Parked builds are discarded by the next request that cannot adopt them and otherwise age out with the collection policy. Identities, documents held for the seed search and output buffers are invocation-owned, the documents only until the build returns; staging removal is attempted in finally and run owners release output. Cleanup or collector failures can retain files; helpers retain no handles or history.
  */
@@ -199,7 +199,7 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed check may supply an output-free verdict. A parked job must describe an emit. Malformed documents fall through to another candidate or the real producer before policy or delivery.
    * @evidence contracts/common.md#meaningful-documentation Native prose states what names and what proves a build, producer-root coordinates, callback error policy and recoverable cache IO.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links. Relocation uses native separators and requires a normalized absolute path before resolving an alternate spelling. Distinct keys cannot relocate to one output.
-   * @evidence contracts/performance.md#efficient-algorithms Only a record that passes admission and replay needs a delivery index. A hit checks membership while relocating each provenance key once. A compiler can separately seed a rebuild from a refused record. Parked adoption and seeding verify the job checksum and sort one stamp per file during the move check. Publication uses its own output listing.
+   * @evidence contracts/performance.md#efficient-algorithms Only a record that passes admission and replay needs a delivery index. A hit checks membership while relocating each provenance key once. A compiler can separately seed a rebuild from a refused record. Parked adoption and seeding verify the job checksum and sort one stamp per file during the move check. Fresh deferred delivery takes that stamp before exposing files. Publication verifies the population on both sides of its reads.
    * @evidence contracts/performance.md#reuse-equivalent-work A format-and-identity digest names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second replay could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Compiler emit seeds retain parsed candidates up to the per-document limit across lookup. Their count depends on the store. A retry, a refused receipt, adoption, seeding or build completion clears them. Publication checks each record and bundle against its byte ceiling. Partial restores roll back and staging removal is attempted in finally. Collector failures can retain files.
    */
@@ -612,6 +612,22 @@ export namespace RuntimeBuildCache {
         return undefined;
       }
     };
+    /** Only a proven compiler marker may relax the directory guard. */
+    const outputGuard = (
+      emitDir: string,
+      result: TtscBuildResult,
+      markers?: RuntimeProjectMarker.Proofs,
+    ) =>
+      markers === undefined || props.canChange === undefined
+        ? props.canChange
+        : (current: string) =>
+            readDependencyCache.canUseEmit(
+              emitDir,
+              current,
+              result.emittedSources ?? {},
+              props.canChange,
+              markers,
+            );
     /**
      * Publish `result`, built with its outputs under `emitDir` and now found
      * under `outputs`, one bounded step per iteration. The generator returns
@@ -633,7 +649,7 @@ export namespace RuntimeBuildCache {
         /** Read the outputs on the thread pool; the caller awaits the yield. */
         parallel?: boolean;
         markerProofs?: RuntimeProjectMarker.Proofs;
-        /** File identities captured when these outputs were first parked. */
+        /** Evidence from before the first handoff to a deferred caller. */
         outputStamp?: string;
       } = {},
     ): Generator<void | Promise<unknown>, boolean | "oversized"> {
@@ -663,23 +679,14 @@ export namespace RuntimeBuildCache {
       }
       yield;
       const names: { file: string; name: string; size: number }[] = [];
+      const allowed = outputGuard(emitDir, result, options.markerProofs);
       const stamps: string[] | undefined =
         options.outputStamp === undefined ? undefined : [];
       let outputBytes = 0;
       const pending = result.checkFailed ? [] : [outputs];
       while (pending.length !== 0) {
         const current = pending.pop()!;
-        if (
-          props.canChange?.(current) === false &&
-          (options.markerProofs === undefined ||
-            !readDependencyCache.canUseEmit(
-              emitDir,
-              current,
-              result.emittedSources ?? {},
-              props.canChange,
-              options.markerProofs,
-            ))
-        )
+        if (allowed?.(current) === false)
           throw new Error("unsafe runtime publication outputs");
         for (const child of fs.readdirSync(current, { withFileTypes: true })) {
           const target = path.join(current, child.name);
@@ -782,6 +789,13 @@ export namespace RuntimeBuildCache {
       if (files.some(([, bytes], i) => bytes.length !== names[i]!.size))
         throw new Error("runtime output changed during publication");
       yield;
+      // The consumer can replace a script between batches without changing
+      // its length. Close the observation after the last yield (#3414).
+      if (
+        options.outputStamp !== undefined &&
+        captureOutputs(outputs, allowed) !== options.outputStamp
+      )
+        throw new Error("runtime outputs changed during publication");
       if (props.canChange !== undefined)
         for (const [name, bytes] of files) {
           if (!systemTempOutsideProject.isProjectMarker(path.basename(name)))
@@ -891,6 +905,20 @@ export namespace RuntimeBuildCache {
       markerProofs?: RuntimeProjectMarker.Proofs,
       admission?: RuntimeBuildAdmission.Held,
     ): boolean => {
+      // A caller can write a private output before the first step or park.
+      // Preserve the original stamps through both paths (#3414).
+      let initialStamp = carried?.outputStamp;
+      if (initialStamp === undefined)
+        try {
+          initialStamp = captureOutputs(
+            props.emitDir,
+            outputGuard(props.emitDir, result, markerProofs),
+          );
+        } catch {
+          // Still deliver a settled publication to the caller.
+          admission?.release();
+          report("not-recorded", "cache-publication-io-or-output-failure", key);
+        }
       // A record step that finished before the program ended is kept: the
       // parked build then carries its observations, and the request that
       // adopts it replays them instead of hashing its inputs again.
@@ -904,9 +932,9 @@ export namespace RuntimeBuildCache {
         proven: carried !== undefined,
         parallel: markerProofs === undefined,
         markerProofs,
-        outputStamp: carried?.outputStamp,
+        outputStamp: initialStamp,
       });
-      let settled = false;
+      let settled = initialStamp === undefined;
       // Refused for its size only: finished stepping, but still parked when
       // the program ends (samchon/ttsc#2153).
       let parkable = false;
@@ -1088,7 +1116,7 @@ export namespace RuntimeBuildCache {
                   format: PARKED_FORMAT,
                   identity: request,
                   emitDir: props.emitDir,
-                  outputStamp: captureOutputs(props.emitDir, props.canChange),
+                  outputStamp: initialStamp,
                   result,
                   recorded,
                   state,
@@ -1108,6 +1136,7 @@ export namespace RuntimeBuildCache {
         }
         return true;
       };
+      if (settled) return props.defer !== undefined && transfer();
       if (props.parkIn === undefined) return transfer();
       if (publishing && markerProofs === undefined) {
         // A prebuild worker stores its builds after building them. Until a
@@ -1157,7 +1186,7 @@ export namespace RuntimeBuildCache {
               ? steps
               : publication(result, props.emitDir, props.emitDir, record, {
                   proven: carried !== undefined,
-                  outputStamp: carried?.outputStamp,
+                  outputStamp: initialStamp,
                 }),
           );
           // An oversized build without a project marker is saved for
