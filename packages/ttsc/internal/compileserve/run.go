@@ -107,7 +107,7 @@ type state struct {
 // @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
 // @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
 // @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle. On a reload the compiler compares acknowledged file names in order before constructing or sending another list.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. An idle compilation gives up its checkers. A replacement of every checked source is parsed only after the former generation is collected, and any other reload is checked only after that.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. A compilation gives up its checkers and is collected once the answer of a load is written, and again when it idles. A replacement of every checked source is parsed only after the former generation is collected, and any other reload is checked only after that.
 func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
   if len(args) < 4 {
     fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
@@ -183,9 +183,18 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
     raw, readErr := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
       memory.BeforeRequest()
+      loads := held.loads
       if err := encoder.Encode(held.handle(line, stderr)); err != nil {
         fmt.Fprintf(stderr, "ttsc compile-serve: write error: %v\n", err)
         return 2
+      }
+      // A load leaves the types of its whole check behind, and a heap
+      // goal set while they were made. The edits that follow would fill
+      // it before the host is ever idle, so both go at once. The next
+      // request waits for the rest but not for the collection (#3442).
+      if held.loads != loads {
+        held.rest()
+        go runtime.GC()
       }
       memory.AfterAnswer()
     }
