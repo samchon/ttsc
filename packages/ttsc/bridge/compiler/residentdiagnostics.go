@@ -103,7 +103,7 @@ import (
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program until the next generation's wrapper is built, and its checkers until then or until a resting host exchanges the Program; pending global changes hold path keys and hashes only.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program until the next wrapper is built, and its checkers until then or until a resting host exchanges the Program. Pending global changes hold path keys and hashes. Only a command writing source outputs keeps extra comparison keys during emit.
 type ResidentDiagnostics struct {
   // BeforeQuery, when set, runs after the new generation's wrapper replaced the
   // previous one and before any file is checked. Nothing the state owns reaches
@@ -133,15 +133,16 @@ type ResidentDiagnostics struct {
   suggestions bool
   checked     int
   whole       bool
-  // Diagnostics exposes the checked paths. Compile reports just a count.
-  keepPaths bool
+  // A Diagnostics query exposes checked paths but never compares output
+  // writes. Compile needs the count and can compare writes during emit.
+  diagnosticsQuery bool
   // settled is the generation whose changes the latest comparison settled and
   // base the one it compared against. moved holds the files whose declarations
   // differ between the two.
   settled, base weak.Pointer[Program]
   moved         map[tspath.PathKey]struct{}
-  // reached holds the files with an output that the latest comparison marked and
-  // upstream did not. Most of them come out as they were.
+  // reached holds extra outputs only while the command can compare their
+  // contents with the files on disk. The snapshot owns pending output work.
   reached map[tspath.PathKey]struct{}
   // checkedPaths lists the files without a stored semantic result when
   // Diagnostics needs their names or recovery may need a second pass.
@@ -542,7 +543,7 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
   s.begin(ctx, program)
-  s.keepPaths = true
+  s.diagnosticsQuery = true
   view := &residentProgram{incrementalProgram: s.wrapper, state: s}
   return GetDiagnosticsOfAnyProgram(ctx, view, nil, false, view.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
     found := view.GetSemanticDiagnostics(ctx, file)
@@ -1115,7 +1116,7 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   // The current snapshot copies diagnostics only for current sources.
   // Count those entries without building a second path list. Recovery
   // from a lost global report still needs the exact set of checked files.
-  if !s.keepPaths && len(s.unlocated) == 0 {
+  if !s.diagnosticsQuery && len(s.unlocated) == 0 {
     s.checked = len(files) - snapshot.semanticDiagnostics.Size()
     return
   }
@@ -1170,12 +1171,12 @@ func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
     // queued every output. Repeating that work writes every entry twice
     // (samchon/ttsc#3089). A non-incremental build may have no such state.
     if !s.initial {
-      s.reached = snapshot.restart(program)
+      snapshot.restart(program, s.writeComparisons())
     }
     s.whole = true
   } else {
     snapshot.dropStale(program)
-    s.reached = snapshot.markReachedScripts(program, s.moved)
+    s.markReachedScripts(program, snapshot)
   }
   s.globals, s.restart = nil, false
   return true
@@ -1293,10 +1294,19 @@ func (s incrementalSnapshot) references() unsafe.Pointer {
   return unsafe.Add(s.pointer, incrementalLayout().references)
 }
 
+// writeComparisons keeps extra marks for writeMoved (#3268). A build-info writer
+// only needs the pending emit kinds recorded by upstream.
+func (s *ResidentDiagnostics) writeComparisons() map[tspath.PathKey]struct{} {
+  if s.diagnosticsQuery || s.wrapper.Options().NoEmit.IsTrue() {
+    return nil
+  }
+  s.reached = make(map[tspath.PathKey]struct{})
+  return s.reached
+}
+
 // restart returns the snapshot to the state of a first generation: no stored
 // result, every signature its file's text hash, and every output to be written.
-// It returns the files that had an output nothing else asked for.
-func (s incrementalSnapshot) restart(program *Program) map[tspath.PathKey]struct{} {
+func (s incrementalSnapshot) restart(program *Program, marked map[tspath.PathKey]struct{}) {
   s.semanticDiagnostics.Range(func(path tspath.PathKey, _ *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     s.semanticDiagnostics.Delete(path)
     return true
@@ -1305,44 +1315,42 @@ func (s incrementalSnapshot) restart(program *Program) map[tspath.PathKey]struct
     *s.signature(info) = info.Version()
     return true
   })
-  marked := make(map[tspath.PathKey]struct{})
   kinds := incremental.GetFileEmitKind(program.Options())
   for _, file := range program.GetSourceFiles() {
     s.markOutputs(file.PathKey(), kinds, marked)
   }
-  return marked
 }
 
-// markReachedScripts has the JavaScript of every file written that references a
-// file of moved, directly or through others, and returns the files upstream had
-// not marked. What a file that affects the global scope says is known to every
-// file. A project that sets assumeChangesOnlyAffectDirectDependencies asked for
-// less.
-func (s incrementalSnapshot) markReachedScripts(program *Program, moved map[tspath.PathKey]struct{}) map[tspath.PathKey]struct{} {
+// markReachedScripts schedules JavaScript for files that reference a moved
+// declaration, directly or through others. A global declaration reaches
+// every file. A project that sets assumeChangesOnlyAffectDirectDependencies
+// asked for less.
+func (s *ResidentDiagnostics) markReachedScripts(program *Program, snapshot incrementalSnapshot) {
   options := program.Options()
   scripts := incremental.GetFileEmitKind(options) & incremental.FileEmitKindAllJs
-  if len(moved) == 0 || scripts == 0 || options.AssumeChangesOnlyAffectDirectDependencies.IsTrue() {
-    return nil
+  if len(s.moved) == 0 || scripts == 0 || options.AssumeChangesOnlyAffectDirectDependencies.IsTrue() {
+    return
   }
-  reached, everywhere := s.dependentsOf(maps.Keys(moved)), false
+  reached, everywhere := snapshot.dependentsOf(maps.Keys(s.moved)), false
   for path := range reached {
-    if info, ok := s.fileInfos.Load(path); ok && info.AffectsGlobalScope() {
+    if info, ok := snapshot.fileInfos.Load(path); ok && info.AffectsGlobalScope() {
       everywhere = true
       break
     }
   }
-  marked := make(map[tspath.PathKey]struct{})
+  marked := s.writeComparisons()
   forEachReachedScript(program, reached, everywhere, func(path tspath.PathKey) {
-    s.markOutputs(path, scripts, marked)
+    snapshot.markOutputs(path, scripts, marked)
   })
-  return marked
 }
 
 // markOutputs has the outputs of kinds written for the file filed under path,
-// and adds it to marked if one of them was not to be written yet.
+// and records extra writes when the caller compares their contents.
 func (s incrementalSnapshot) markOutputs(path tspath.PathKey, kinds incremental.FileEmitKind, marked map[tspath.PathKey]struct{}) {
   if pending, queued := s.pendingEmit.Load(path); pending&kinds != kinds {
-    marked[path] = struct{}{}
+    if marked != nil {
+      marked[path] = struct{}{}
+    }
   } else if queued && s.buildInfoEmitPending.Load() {
     // Even a repeated mark can withdraw declaration diagnostics (#3169).
     if kinds&incremental.FileEmitKindDtsErrors == 0 {

@@ -73,6 +73,16 @@ func RetainedCompilationPaths(c *ResidentCompilation) (checked, moved int) {
   return cap(c.state.checkedPaths), len(c.state.moved)
 }
 
+// HoldsWriteComparisons reports which clients still own a write comparison set.
+//
+// @evidenceExclude contracts/testing.md#behavioral-verification The helper reads the two private references.
+// @evidenceExclude contracts/testing.md#independent-expectations The unit specifies when each set must be gone.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The test selects the output mode and changes.
+// @evidence contracts/testing.md#execution-ownership The unit owns both clients.
+func HoldsWriteComparisons(c *ResidentCompilation, client *ResidentDiagnostics) (bool, bool) {
+  return c.state.reached != nil, client.reached != nil
+}
+
 // CheckEscalation starts after the last source alone was checked, with a
 // locationless diagnostic that the new results no longer contain.
 //

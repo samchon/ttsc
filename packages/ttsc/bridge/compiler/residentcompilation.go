@@ -278,7 +278,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
 // @evidence contracts/performance.md#efficient-algorithms A load filters directory misses in place before indexing them. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A noEmit reload can compare source texts until it finds a reusable member to avoid declaration work on a complete replacement.
 // @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply the old sources for signature comparison. Reloads retain borrowed trees and preserve comparison when checked text survives or output history matters.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked. The compile drops disk answers, temporary paths and moved declaration keys before returning.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked. The compile releases disk answers, temporary paths, moved declaration keys and write comparisons before returning. Pending output kinds stay with the incremental snapshot.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   c.rested = false
@@ -358,6 +358,8 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   // Only Diagnostics clients ask for paths and moved declarations. Here
   // recovery and script scheduling have already taken what they need (#3263).
   c.state.checkedPaths, c.state.moved = nil, nil
+  // writeMoved has finished comparing the extra outputs (#3268).
+  c.state.reached = nil
   c.recorded = c.buildInfo()
   checked := c.state.Checked()
   if view.refused {
