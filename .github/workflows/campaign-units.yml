@@ -3154,6 +3154,7 @@ jobs:
           test-ttsc|watch_link_index_invalidates_sparse_descendants|sparse replacement kept an old listing
           test-ttsc|watch_link_index_bounds_event_history|retained ordinary event names
           test-ttsc|watch_plugin_loss_reloads_execution|plugin loss did not reach the launcher
+          test-ttsc|watch_reload_coverage_follows_declarations|lost configuration coverage
           test-ttsc|watch_loop_answers_for_every_part_it_joins|lost plugin coverage
           test-ttsc|workspace_project_watch_answers_for_every_part_it_joins|evicted project
           test-ttsc|watch_topology_worker_is_shared_by_many_topologies|shared failure stopped before the last owner
@@ -3166,6 +3167,7 @@ jobs:
           test-ttsc|plugin_build_proves_nested_overlays_once|nested overlays copied twice
           test-ttsc|plugin_cache_rejects_redirected_payloads|published through an answers alias
           test-ttsc|ttsx_releases_admission_when_launch_is_abandoned|abandoned runtime admission
+          test-ttsc|runtimebuildcache_publishes_only_a_proven_and_still_build|refused transfer kept the request;refused adoption kept the request
           test-ttsc|dependency_prebuild_keeps_complete_observations|interrupted run replaced the last complete list
           test-ttsc|source_package_artifacts_fall_back_to_ordinary_go_unless_everything_is_proven|six requests for one download
           test-ttsc|benchmark_launch_verifies_the_measured_output|accepted stale JavaScript
@@ -3173,11 +3175,31 @@ jobs:
           test-unplugin|input_observer_releases_overlapping|withdrawn membership still admitted a directory
           test-unplugin|input_observer_limits_link|one realpath per live link up to the poll limit
           test-unplugin|shared_compile_store_charges_only_unpinned_content|the exact history budget lost a shared payload
-          '@ | ConvertFrom-Csv -Delimiter '|' | Group-Object unit
+          '@ | ConvertFrom-Csv -Delimiter '|'
+          # The integrated review found additional cases. The first receipt
+          # rejection hides the second on the original baseline.
+          $review = @'
+          unit|name|reason
+          compiler|TestResidentCompilationRechecksUnresolvedDirectoryAliases|missed directory returned without invalidation
+          compiler|TestResidentCompilationDeclinesCorruptSnapshots|accepted an invalid diagnostic
+          lint/linthost|TestPhysicalPathsShareAliasReports|repeated physical file questions;kept a replaced directory listing
+          ttsc/cmd/ttsc-cache|TestPrepareInterruptedRepair|interrupted repair kept the marker;grew a body before reclaiming space
+          ttsc/driver/configevaluations|TestPhysicalLocationsFollowParentAfterLink|lost physical destination
+          ttsc/driver|TestPreambleTracksIntermediateLinks|missed intermediate preamble link
+          ttsc/test/driver|TestEmitIncrementalReusesUnaffectedFiles|leaf edit expected [leaf.js] checked=1
+          ttsc/utility|TestTransformServeTracksSemanticConfig|reused a different semantic owner
+          test-ttsc|benchmark_memory_requires_the_live_watch_launcher|an orphan was counted as a live watch
+          test-ttsc|plugin_cache_rejects_redirected_payloads|opened metadata inside a source
+          test-ttsc|source_package_artifacts_fall_back_to_ordinary_go_unless_everything_is_proven|preparation cannot hold a pin
+          test-ttsc|watch_topology_rebinds_changed_file_links|gap missed a link to the same owner
+          test-ttsc|workspace_project_watch_answers_for_every_part_it_joins|an evicted project still delivered
+          test-unplugin|input_observer_follows_retargeted_missing_inputs|missed creation behind a retargeted link
+          '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ImportTargets|ResidentObservations|ResidentBoundaryRules|WorkspaceSiblingResultStandsForWhatItRead).*'
             'lint/rule' = 'TestProjectInputTrace.*'
             'ttsc/driver' = 'TestHostInputReplayAcceptsOnlyTheRecordedState'
+            'ttsc/test/driver' = 'TestEmitIncrementalOutdatesWhatAnEditReaches'
             'ttsc/utility' = 'Test(Build|Transform)ServeFollowsWhatItsPreambleRead'
             'ttsc/cmd/ttsc-cache' = 'Test(RetainedPackBytes|PreparePolicies)'
             'test-unplugin' = 'input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile'
@@ -3187,6 +3209,7 @@ jobs:
               'compiler_tracked_files_index_bounds_leaf_queries,resident_check_watch_change_forwards_program_invalidation'
               'resident_transform_serve_host,transform_envelope,resident_transform_lineage,benchmark_memory'
               'buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources,plugin_cache_admission_checks_physical_source_coverage'
+              'capabilityresolutioncache,runtime_probe_is_sent_exactly,resolution_input_recorder_requires_positive'
               'plugin_load_prepares_shared_work_once,dependency_prebuild,managed_dependency_cache,ttsx_starts_only_a_proven'
               'prepared_runs_follow,runtimeemitbundle_stops,single_root_kept_config_use'
             ) -join ','
@@ -3195,12 +3218,12 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'audit.log'
           $PSNativeCommandUseErrorActionPreference = $false
           $env:GOMAXPROCS = '2'
-          function Invoke-AuditedUnits([bool] $before) {
-            $phase = if ($before) { 'baseline' } else { 'HEAD' }
-            foreach ($group in $cases) {
+          function Invoke-AuditedUnits([string] $phase, $checks) {
+            $before = $phase -ne 'HEAD'
+            foreach ($group in ($checks | Group-Object unit)) {
               $unit = $group.Name
               $typescript = $unit.StartsWith('test-')
-              $names = @($group.Group.name)
+              $names = @($group.Group.name | Sort-Object -Unique)
               if (!$before -and $nearby.ContainsKey($unit)) { $names += $nearby[$unit] }
               $env:GOWORK = if ($unit -eq 'compiler') { 'off' } else { $null }
               if ($typescript) {
@@ -3217,12 +3240,28 @@ jobs:
                   $options += "./packages/$unit"
                 }
               }
-              Write-Host "[$phase] $program $options"
+              $previous = $errorsFound.Count
+              "Run [$phase] $program $options" | Tee-Object -FilePath $log -Append
               $output = & $program @options 2>&1 | Tee-Object -FilePath $log -Append
               $code = $LASTEXITCODE
               $output | Out-Host
               $body = ($output -join [Environment]::NewLine) -replace '\x1b\[[0-9;]*m', ''
               if (($code -ne 0) -ne $before) { $errorsFound.Add("[$phase] $unit exit $code") }
+              # TestExecutor prints each case's captured output immediately
+              # before its status. Go starts each nonparallel top-level unit
+              # with RUN, including the worker panic that has no final status.
+              $diagnostics = @{}
+              if ($before -and $typescript) {
+                $start = 0
+                foreach ($status in [regex]::Matches($body, '(?m)^  - test_(\w+): ')) {
+                  $diagnostics[$status.Groups[1].Value] = $body.Substring($start, $status.Index - $start)
+                  $start = $status.Index + $status.Length
+                }
+              } elseif ($before) {
+                foreach ($section in ($body -csplit '(?m)^=== RUN +(?=Test\w+\r?$)')) {
+                  if ($section -cmatch '^(Test\w+)') { $diagnostics[$Matches[1]] = $section }
+                }
+              }
               foreach ($case in $group.Group) {
                 $name = $case.name
                 $result = if ($typescript) {
@@ -3236,45 +3275,73 @@ jobs:
                 }
                 if ($body -cnotmatch $result) { $errorsFound.Add("[$phase] missing $result") }
                 foreach ($reason in $case.reason.Split(';')) {
-                  if ($before -and !$body.Contains($reason)) { $errorsFound.Add("[$phase] $name missing '$reason'") }
+                  if ($before -and !([string]$diagnostics[$name]).Contains($reason)) {
+                    $errorsFound.Add("[$phase] $name missing '$reason'")
+                  }
                 }
+              }
+              if ($errorsFound.Count -ne $previous) {
+                $body.Split([Environment]::NewLine) |
+                  Where-Object { $_ -cmatch 'Error|\[cause\]|panic:|\.go:[0-9]+|^  [+-](?! test_)|FAILED' } |
+                  Select-Object -Last 8 |
+                  ForEach-Object {
+                    $errorsFound.Add("[$phase] $unit $($_.Substring(0, [Math]::Min(200, $_.Length)))")
+                  }
               }
             }
           }
-          # Keep the tests and their new helper modules throughout. The launch
-          # seam and pack accounting helper let units exercise the old consumers.
+          # Keep new helper modules and the launch seam. Go compiles even
+          # unselected tests, so introduce later tests with their prerequisites.
+          $integrated = 'a7470b08e8858f6ddba3f37fbd37b3dd3df92f0b'
+          $later = @(git diff --diff-filter=A --name-only $integrated HEAD -- 'packages/**/*_test.go')
+          if ($LASTEXITCODE -ne 0 -or !$later.Count) { throw 'No integrated review tests' }
           $release = 'benchmarks/performance/src/TtscBenchmarkPerformanceRelease.ts'
-          $files = @(git diff --diff-filter=M --name-only $env:BATCH_BASE HEAD -- 'packages/**/*.ts' 'packages/**/*.go' ':!*_test.go' ':!packages/ttsc/cmd/ttsc-cache/account.go')
+          $memory = 'benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.ts'
+          $files = @(git diff --diff-filter=M --name-only $env:BATCH_BASE HEAD -- 'packages/**/*.ts' 'packages/**/*.go' $release $memory ':!*_test.go' ':!packages/ttsc/cmd/ttsc-cache/account.go')
           if ($LASTEXITCODE -ne 0 -or !$files.Count) { throw 'No audited sources' }
           try {
-            git restore --source=$env:BATCH_BASE --worktree -- @files
+            git restore --source=$env:BATCH_BASE --worktree -- @files @later
             if ($LASTEXITCODE) { throw 'Cannot restore campaign sources' }
             git restore --source=3ae5f48f49acf50992a2d33469f454cc0777c042 --worktree -- $release
             if ($LASTEXITCODE) { throw 'Cannot restore launch seam' }
-            Invoke-AuditedUnits $true
+            Invoke-AuditedUnits 'baseline' $cases
+            git restore --source=$integrated --worktree -- @files
+            if ($LASTEXITCODE) { throw 'Cannot restore integrated sources' }
+            git restore --source=HEAD --worktree -- @later
+            if ($LASTEXITCODE) { throw 'Cannot restore integrated tests' }
+            Invoke-AuditedUnits 'integrated' $review
           } finally {
-            git restore --source=HEAD --worktree -- $release @files
+            git restore --source=HEAD --worktree -- @files @later
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits $false
+          Invoke-AuditedUnits 'HEAD' ($cases + $review)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
-            throw "$($errorsFound.Count) unexpected results"
+            throw 'One or more unit groups disagreed with their expected outcomes'
           }
       - name: Generate public facades for the final tree comparison
+        id: facades
         if: always()
-        shell: bash
+        shell: pwsh
         run: |
-          pnpm --filter ttsc shim:facade
-          GOWORK=off go -C packages/ttsc/shim/core mod tidy
+          $PSNativeCommandUseErrorActionPreference = $true
+          $log = Join-Path $env:RUNNER_TEMP 'facades.log'
+          pnpm --filter ttsc shim:facade 2>&1 | Tee-Object -FilePath $log -Append
+          $env:GOWORK = 'off'
+          go -C packages/ttsc/shim/core mod tidy 2>&1 | Tee-Object -FilePath $log -Append
+          $env:GOWORK = $null
           git hash-object packages/ttsc/shim/core/go.mod
-          pnpm --filter @ttsc/test-ttsc start --include=shipped_go_mod_manifests_need_no_go_tool
+          pnpm --filter @ttsc/test-ttsc start --include=shipped_go_mod_manifests_need_no_go_tool 2>&1 | Tee-Object -FilePath $log -Append
       - name: Verify formatting
+        id: formatting
         if: always()
-        shell: bash
+        shell: pwsh
         run: |
-          pnpm format >"$RUNNER_TEMP/format.log" || { tail -n 30 "$RUNNER_TEMP/format.log"; exit 1; }
-          git diff --unified=1 --exit-code
+          $log = Join-Path $env:RUNNER_TEMP 'formatting.log'
+          pnpm format > $log 2>&1
+          if ($LASTEXITCODE) { Get-Content -LiteralPath $log -Tail 30; exit 1 }
+          git diff --unified=0 --exit-code | Tee-Object -FilePath $log
+          exit $LASTEXITCODE
       - name: Report unsuccessful checks and label before and after measurements
         if: always()
         env:
@@ -3336,11 +3403,18 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|HEAD)\]' |
+                  ForEach-Object { $_.Line }
+                continue
+              }
+              if ($id -eq 'formatting') {
+                Select-String -LiteralPath $file -Pattern '^diff --git' |
                   ForEach-Object { $_.Line }
               }
-              $lines = @(Select-String -LiteralPath $file -Pattern 'FAIL|Error|expected|actual|\.go:[0-9]+|^  [+-]|panic:' |
-                Select-Object -Last 15 -ExpandProperty Line)
+              $lines = @(Get-Content -LiteralPath $file |
+                ForEach-Object { $_ -replace '\x1b\[[0-9;]*m', '' } |
+                Where-Object { $_ -match 'FAIL|Error|\[cause\]|expected|actual|\.go:[0-9]+|^  [+-](?! test_)|panic:' } |
+                Select-Object -Last 15)
               if (!$lines.Count) { $lines = Get-Content -LiteralPath $file -Tail 6 }
               $lines | ForEach-Object { $_.Substring(0, [Math]::Min(220, $_.Length)) }
             }
