@@ -612,11 +612,11 @@ export namespace NativeSourcePackages {
    * @evidence contracts/common.md#principled-implementation Actual Go list uses the supplied pinned tool, effective build environment and builder flags; results are matched to requested physical directories.
    * @evidence contracts/common.md#clear-and-simple-design One command handles distinct entries, framing delegates to parse, and physical lookup restores requested order.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Nonzero status, launch failure and missing package records propagate; no dependency compilation or fabricated success replaces Go output.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states this operation's authority and delegated boundaries; fields retain separate native comments.
-   * @evidence contracts/portability.md#os-neutral-implementation The existing Go spawn owner supports native tools/wrappers, while native realpath matches package identities.
-   * @evidence contracts/performance.md#efficient-algorithms Deduplication and result indexing scan entry/record populations; full output capture/framing and native physical-path lookups add byte/lookup costs.
-   * @evidence contracts/performance.md#reuse-equivalent-work Duplicate entry requests share one command result within this prepared context; no result survives a subsequent read.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Capture cleanup belongs to spawnGoTool; returned records and decoded output are invocation-local, with no independent byte ceiling.
+   * @evidence contracts/common.md#meaningful-documentation The prose describes the prepared workspace and the default and supplied readers.
+   * @evidence contracts/portability.md#os-neutral-implementation spawnGoTool receives an argument array. Native realpath determines physical identity without folding case or treating path separators as URL syntax.
+   * @evidence contracts/performance.md#efficient-algorithms The matching pass scans the records and requests once each after framing the output. Each distinct directory spelling requires one physical lookup.
+   * @evidence contracts/performance.md#reuse-equivalent-work Records and requests share resolutions by exact path after Go exits. The prepared workspace must stay stable during matching. A later read resolves links again (#3380).
+   * @evidence contracts/performance.md#bound-retention-and-release-resources spawnGoTool releases the capture. The two local indexes retain at most one entry per distinct spelling and physical directory respectively. Output bytes have no independent limit here.
    */
   export function read(opts: {
     cwd: string;
@@ -665,16 +665,21 @@ export namespace NativeSourcePackages {
       throw new Error(
         `ttsc: selecting Go packages for plugin "${opts.pluginName}" failed:\n${goCommandFailure(result)}`,
       );
-    const packages = parse(result.stdout);
-    const realpath = opts.realpath ?? fs.realpathSync.native;
-    const selected = new Map(
-      packages.map((input) => [
-        input.Dir === undefined ? undefined : realpath(input.Dir),
-        input,
-      ]),
-    );
+    const realpath: (directory: string) => string =
+      opts.realpath ?? fs.realpathSync.native;
+    const resolved = new Map<string, string>();
+    const physical = (directory: string): string => {
+      const known = resolved.get(directory);
+      if (known !== undefined) return known;
+      const target = realpath(directory);
+      resolved.set(directory, target);
+      return target;
+    };
+    const selected = new Map<string, Package>();
+    for (const input of parse(result.stdout))
+      if (input.Dir !== undefined) selected.set(physical(input.Dir), input);
     return opts.entries.map((entry) => {
-      const dir = realpath(path.resolve(opts.cwd, entry));
+      const dir = physical(path.resolve(opts.cwd, entry));
       const input = selected.get(dir);
       if (input === undefined)
         throw new Error(`ttsc: Go returned no package metadata for ${dir}`);
