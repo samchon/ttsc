@@ -582,10 +582,11 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFiles; no native operation runs here.
 // @evidence contracts/performance.md#efficient-algorithms Resident updates compare recorded resolutions by name. After private restoration, ambiguous names are sorted per source to compare binding digests. Each first-edited implementation needs one declaration emit. The location walk checks mode advice and identifies resolution advice without another traversal of imports.
 // @evidence contracts/performance.md#reuse-equivalent-work A graph reload refreshes extension advice and implicit-any diagnostics for non-relative imports. Relative JavaScript imports and side effects alone keep their results. Unchanged mode advice survives a copy or restoration. A lost report without a location can require checking the remaining files too.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable before checking starts. Diagnostic queries exclude source write comparisons even during restoration. The returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
-  s.begin(ctx, program)
+  // Advancing a restored snapshot can already schedule outputs (#3436).
   s.diagnosticsQuery = true
+  s.begin(ctx, program)
   view := &residentProgram{incrementalProgram: s.wrapper, state: s}
   return GetDiagnosticsOfAnyProgram(ctx, view, nil, false, view.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
     found := view.GetSemanticDiagnostics(ctx, file)
