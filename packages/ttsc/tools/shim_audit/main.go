@@ -910,6 +910,17 @@ func namedInfo(t types.Type) (pkgSuffix, name string, ok bool) {
   return strings.TrimPrefix(path, internalPrefix), obj.Name(), true
 }
 
+// An exposed alias can name a handle without exposing its representation.
+// Follow other aliases one step at a time so an intermediate public name
+// survives, including TableRef = Table = *TableData (samchon/ttsc#3378).
+func exposedAlias(alias *types.Alias, r reachable) bool {
+  pkg, name, internal := namedInfo(alias)
+  if internal {
+    return r.has(pkg, name)
+  }
+  return alias.Obj().Pkg() != nil && alias.Obj().Exported()
+}
+
 // isReachable reports whether a plugin holding only shim-exposed types could
 // name/produce a value of type t.
 func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
@@ -920,6 +931,8 @@ func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
   switch x := t.(type) {
   case *types.Basic:
     return true
+  case *types.Alias:
+    return exposedAlias(x, r) || isReachable(x.Rhs(), r, seen)
   case *types.Pointer:
     return isReachable(x.Elem(), r, seen)
   case *types.Slice:
@@ -1609,7 +1622,7 @@ func escapingTypes(sig *types.Signature, r reachable) [][2]string {
       return
     }
     for i := 0; i < t.Len(); i++ {
-      walkNamed(t.At(i).Type(), func(ps, tn string, exported bool) {
+      walkNamed(t.At(i).Type(), r, func(ps, tn string, exported bool) {
         if exported && !r.has(ps, tn) {
           if _, ok := pkgIsShimmed(ps); ok {
             out = append(out, [2]string{ps, tn})
@@ -1630,19 +1643,23 @@ func escapingTypes(sig *types.Signature, r reachable) [][2]string {
 // layer) it does NOT descend into struct fields, interface/func element types,
 // or a generic Named's type arguments; an escaping type reachable only through
 // one of those is left to the baseline.
-func walkNamed(t types.Type, fn func(ps, tn string, exported bool)) {
+func walkNamed(t types.Type, r reachable, fn func(ps, tn string, exported bool)) {
   switch x := t.(type) {
+  case *types.Alias:
+    if !exposedAlias(x, r) {
+      walkNamed(x.Rhs(), r, fn)
+    }
   case *types.Pointer:
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Slice:
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Array:
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Map:
-    walkNamed(x.Key(), fn)
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Key(), r, fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Chan:
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Named:
     if ps, tn, ok := namedInfo(x); ok {
       fn(ps, tn, x.Obj().Exported())
