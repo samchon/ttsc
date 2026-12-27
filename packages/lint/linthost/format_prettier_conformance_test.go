@@ -37,6 +37,8 @@ func TestFormatPrettierConformance(t *testing.T) {
     }
     names := "\n  " + first + ",\n  " + second + comma + "\n"
     return "const object = {\n  firstProperty: " + first + ",\n  secondProperty: " + second + comma + "\n};\n" +
+      "const {" + names + "} = source;\n" +
+      "const [" + names + "] = source;\n" +
       "new ConstructorWithLongName(" + names + ");\n" +
       "import {" + names + "} from \"module\";\n" +
       "export {" + names + "};\n" +
