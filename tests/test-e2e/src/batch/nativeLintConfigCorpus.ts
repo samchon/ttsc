@@ -12,6 +12,7 @@ import {
   readE2eTraceMeasurements,
 } from "../internal/readE2eTraceMeasurements";
 import { readE2eTracePayload } from "../internal/readE2eTracePayload";
+import { reportMissingCapability } from "../internal/reportMissingCapability";
 import { BatchWorkspace } from "./BatchWorkspace";
 import {
   advanceScriptConfigGraph,
@@ -176,6 +177,7 @@ export function nativeLintConfigCorpus(
     fs.unlinkSync(rawFile);
     rawFileOwned = false;
   }
+  if (!rawNameAdmitted) reportMissingCapability("file-name-outside-utf-8");
   let counterCursor = 0;
   let parityKey: string | undefined;
   let parityDigest: string | undefined;

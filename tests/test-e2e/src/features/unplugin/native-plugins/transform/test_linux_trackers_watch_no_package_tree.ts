@@ -11,6 +11,7 @@ import { LINUX_DIRECTORY_WATCHES } from "../../../../../../../packages/unplugin/
 import { readProjectMembershipPolicy } from "../../../../../../../packages/unplugin/lib/core/tsconfig/readProjectMembershipPolicy.mjs";
 import { waitFor } from "../../../../../../utils/src/internal/waitFor";
 import { FixtureFiles } from "../../../../internal/FixtureFiles";
+import { reportMissingCapability } from "../../../../internal/reportMissingCapability";
 
 /**
  * Verifies the Linux trackers' watch set is fixed by the project and its
@@ -145,7 +146,8 @@ export async function test_linux_trackers_watch_no_package_tree(): Promise<
 
   // Root ignores directory permissions, so only an unprivileged run can make a
   // directory unwatchable.
-  if (process.getuid?.() === 0) return;
+  if (process.getuid?.() === 0)
+    return reportMissingCapability("unreadable-directory");
   fs.mkdirSync(at("src", "locked"));
   fs.chmodSync(at("src", "locked"), 0o000);
   try {

@@ -2,6 +2,7 @@ import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 
 import { FixtureFiles } from "../../../internal/FixtureFiles";
+import { reportMissingCapability } from "../../../internal/reportMissingCapability";
 import {
   STANDARD_DECORATOR_OUTPUT,
   STANDARD_DECORATOR_SOURCE,
@@ -33,6 +34,8 @@ export function test_ttsx_decorator_orphan_reexports_honor_the_owning_project() 
     Number(process.versions.node.split(".")[0]) >= 24
       ? ["commonjs", "esnext"]
       : ["commonjs"];
+  if (modules.length === 1)
+    reportMissingCapability("required-es-module-from-a-hook");
   const profiles = modules.flatMap((module) =>
     [false, true].map((preserve) => ({
       module,

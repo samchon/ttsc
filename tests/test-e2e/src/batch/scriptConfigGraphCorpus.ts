@@ -7,6 +7,7 @@ import {
   type TraceMeasurements,
   readE2eTraceMeasurements,
 } from "../internal/readE2eTraceMeasurements";
+import { reportMissingCapability } from "../internal/reportMissingCapability";
 import { BatchWorkspace } from "./BatchWorkspace";
 
 type Observe = (
@@ -253,6 +254,7 @@ function createState(
       return true;
     } catch (error) {
       if (fs.existsSync(location)) throw error;
+      reportMissingCapability("directory-link-" + path.basename(name));
       return false;
     }
   };
@@ -316,6 +318,7 @@ function createState(
     legacyName = "literal*";
   } catch (error) {
     if (fs.existsSync(target("literal*.probe"))) throw error;
+    reportMissingCapability("asterisk-in-a-file-name");
   }
   const initial = [
     "configs/lint.config.cjs",

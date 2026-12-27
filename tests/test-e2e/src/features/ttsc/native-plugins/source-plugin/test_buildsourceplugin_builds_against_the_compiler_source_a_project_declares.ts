@@ -2,6 +2,7 @@ import { TestProject } from "@ttsc/testing";
 
 import { SourcePluginAdmission } from "../../../../../../../packages/ttsc/lib/plugin/internal/source/SourcePluginAdmission.js";
 import { SourcePluginWorkspace } from "../../../../../../../packages/ttsc/lib/plugin/internal/source/SourcePluginWorkspace.js";
+import { reportMissingCapability } from "../../../../internal/reportMissingCapability";
 import {
   assert,
   buildSourcePlugin,
@@ -105,6 +106,7 @@ export function test_buildsourceplugin_builds_against_the_compiler_source_a_proj
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     if (code !== "EPERM" && code !== "EACCES") throw error;
+    reportMissingCapability("linked-compiler-source");
   }
   if (linked) {
     assert.equal(
@@ -153,7 +155,7 @@ export function test_buildsourceplugin_builds_against_the_compiler_source_a_proj
       fs.chmodSync(readOnlyGoMod, 0o644);
       fs.chmodSync(readOnlyRevision, 0o644);
     }
-  }
+  } else reportMissingCapability("read-only-compiler-source");
 
   const other = path.join(root, "other");
   write(path.join(other, "go.mod"), "module example.com/other\n\ngo 1.24\n");

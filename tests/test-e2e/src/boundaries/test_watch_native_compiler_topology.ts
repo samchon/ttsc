@@ -72,4 +72,6 @@ export async function test_watch_native_compiler_topology(): Promise<void> {
   assert.equal(result.signal, null);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   assert.deepEqual(JSON.parse(result.stdout.toString()), { ok: true });
+  // The worker names there what this host could not run.
+  process.stderr.write(result.stderr);
 }
