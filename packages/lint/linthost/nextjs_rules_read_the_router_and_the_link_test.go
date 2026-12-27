@@ -39,6 +39,9 @@ func TestNextjsRulesReadTheRouterAndTheLink(t *testing.T) {
     {"nextjs/inline-script-id", app, script + "<Script>{a}</Script>; <Script>b</Script>; <Script><b /></Script>; <Script dangerouslySetInnerHTML={c}></Script>; <Script dangerouslySetInnerHTML={d} />;", []string{"<Script>", "<Script>", "<Script>", "<Script dangerouslySetInnerHTML={c}>", "<Script dangerouslySetInnerHTML={d} />"}},
     {"nextjs/inline-script-id", app, script + "<Script id='a'>{b}</Script>; <Script id={c} dangerouslySetInnerHTML={d} />; <Script {...e}>{f}</Script>; <Script src='g'> {/* h */} </Script>; <Script src='i' />; <script>{j}</script>;", nil},
     {"nextjs/inline-script-id", app, "import Script from './script'; <Script>{a}</Script>;", nil},
+    {"nextjs/inline-script-id", app, "import { default as Script, handleClientScriptLoad as Load } from 'next/script'; <Script>{a}</Script>; <Load>{b}</Load>;", []string{"<Script>"}},
+    {"nextjs/inline-script-id", app, "import { 'default' as Script } from 'next/script'; <Script>{a}</Script>;", []string{"<Script>"}},
+    {"nextjs/no-script-component-in-head", page, "import { default as Head } from 'next/head'; import { default as Script } from 'next/script'; <Head><Script /></Head>;", []string{"<Script />"}},
 
     {"nextjs/next-script-for-ga", app, script + "<script src='https://www.googletagmanager.com/gtag/js?id=a' />; <script src='https://www.google-analytics.com/analytics.js' />; <script dangerouslySetInnerHTML={{ __html: 'https://www.googletagmanager.com/gtm.js' }} />; <Script src='https://www.googletagmanager.com/gtag/js' />; <script src='b' />; <script dangerouslySetInnerHTML={c} />; <script dangerouslySetInnerHTML={{ __html() {} }} />;", []string{"<script src='https://www.googletagmanager.com/gtag/js?id=a' />", "<script src='https://www.google-analytics.com/analytics.js' />", "<script dangerouslySetInnerHTML={{ __html: 'https://www.googletagmanager.com/gtm.js' }} />"}},
 

@@ -66,5 +66,26 @@
       "packages/lint/linthost/typed_rules_read_the_declaration_behind_a_name_test.go"
     ],
     "failures": ["return-await on"]
+  },
+  {
+    "issue": 3595,
+    "tests": [
+      "packages/lint/linthost/regexp_rules_judge_syntax_not_bytes_test.go"
+    ],
+    "failures": ["regexp/no-misleading-unicode-character has 0 findings"]
+  },
+  {
+    "issue": 3595,
+    "tests": [
+      "packages/lint/linthost/nextjs_rules_read_the_router_and_the_link_test.go"
+    ],
+    "failures": ["nextjs/inline-script-id"]
+  },
+  {
+    "issue": 3595,
+    "tests": [
+      "packages/lint/linthost/format_trailing_comma_follows_the_mode_for_every_list_test.go"
+    ],
+    "failures": ["object pattern"]
   }
 ]

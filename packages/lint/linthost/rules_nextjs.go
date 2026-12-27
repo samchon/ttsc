@@ -491,6 +491,8 @@ func nextjsCollectDefaultImportName(decl *shimast.ImportDeclaration, names map[s
   if clause != nil && clause.Name() != nil {
     names[identifierText(clause.Name())] = true
   }
+  // `import { default as Script }` binds the default export as well.
+  nextjsCollectNamedImportName(decl, "default", names)
 }
 
 func nextjsCollectNamedImportName(decl *shimast.ImportDeclaration, imported string, names map[string]bool) {
@@ -512,7 +514,7 @@ func nextjsCollectNamedImportName(decl *shimast.ImportDeclaration, imported stri
     }
     importedName := identifierText(s.Name())
     if s.PropertyName != nil {
-      importedName = identifierText(s.PropertyName)
+      importedName = shimast.NodeText(s.PropertyName)
     }
     if importedName == imported {
       names[identifierText(s.Name())] = true

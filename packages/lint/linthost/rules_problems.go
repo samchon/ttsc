@@ -518,36 +518,6 @@ func misleadingSequence(sequence []int, unicodeMode bool, found *[len(misleading
   }
 }
 
-// regexHasSurrogatePair reports whether the regex source text src contains
-// a non-BMP character (code point >= U+10000) inside a character class
-// without the `u` or `v` flag. Such characters are stored as surrogate pairs in
-// the source and the class will only match one half of the pair.
-func regexHasSurrogatePair(src string) bool {
-  end := strings.LastIndex(src, "/")
-  if end < 0 || strings.ContainsAny(src[end+1:], "uv") {
-    return false
-  }
-  inClass, escaped := false, false
-  for _, r := range src[:end] {
-    if inClass && r >= 0x10000 {
-      return true
-    }
-    if escaped {
-      escaped = false
-      continue
-    }
-    switch r {
-    case '\\':
-      escaped = true
-    case '[':
-      inClass = true
-    case ']':
-      inClass = false
-    }
-  }
-  return false
-}
-
 // noLossOfPrecision: a Number literal whose requested significant digits
 // change during IEEE-754 conversion. We read the source form instead of the
 // parser's normalized .Text, which has already lost spelling and precision.

@@ -985,7 +985,7 @@ Source: [`eslint-plugin-regexp`](https://github.com/ota-meshi/eslint-plugin-rege
 - [`regexp/no-empty-character-class`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/regexp-no-empty-character-class.ts): reject empty regex character classes (`[]`).
 - [`regexp/no-empty-group`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/regexp-no-empty-group.ts): reject empty non-capturing groups such as `/(?:)/`.
 - [`regexp/no-empty-lookarounds-assertion`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/regexp-no-empty-lookarounds-assertion.ts): reject empty lookaround assertions such as `/(?=)/` or `/(?!)/`.
-- [`regexp/no-misleading-unicode-character`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/regexp-no-misleading-unicode-character.ts): reject misleading Unicode characters in regex classes.
+- [`regexp/no-misleading-unicode-character`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/regexp-no-misleading-unicode-character.ts): reject a visible character of several parts in a regex class or before a quantifier.
 - [`regexp/no-useless-character-class`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/regexp-no-useless-character-class.ts): reject single-character character classes such as `/[x]/`.
 - [`regexp/no-useless-escape`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/regexp-no-useless-escape.ts): reject unnecessary escapes inside regex literals.
 - [`regexp/no-useless-flag`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/regexp-no-useless-flag.ts): reject regex flags that the literal does not exercise.

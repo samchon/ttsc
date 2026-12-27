@@ -233,8 +233,6 @@ func regexpRuleMessage(name string) string {
     return "Unexpected empty group."
   case "regexp/no-empty-lookarounds-assertion":
     return "Unexpected empty lookaround assertion."
-  case "regexp/no-misleading-unicode-character":
-    return "Unexpected misleading Unicode character in character class."
   case "regexp/no-useless-character-class":
     return "Unexpected character class with one character."
   case "regexp/no-useless-flag":
@@ -1066,9 +1064,7 @@ func init() {
   Register(regexpSourceRule{name: "regexp/no-empty-character-class", check: regexpHasEmptyCharacterClass})
   Register(regexpSourceRule{name: "regexp/no-empty-group", check: regexpHasNode(regexpIsEmptyGroup)})
   Register(regexpSourceRule{name: "regexp/no-empty-lookarounds-assertion", check: regexpHasNode(regexpIsEmptyLookaround)})
-  Register(regexpSourceRule{name: "regexp/no-misleading-unicode-character", check: func(parts regexpLiteralParts) bool {
-    return regexHasSurrogatePair(parts.raw)
-  }})
+  Register(regexpNoMisleadingUnicodeCharacter{})
   Register(regexpSourceRule{name: "regexp/no-useless-character-class", check: regexpHasUselessCharacterClass})
   Register(regexpNoUselessEscapeAlias{})
   Register(regexpSourceRule{

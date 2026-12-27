@@ -27,7 +27,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`regexp/no-empty-character-class`](#rule-regexp-no-empty-character-class): Reject empty regex character classes.
 - [`regexp/no-empty-group`](#rule-regexp-no-empty-group): Reject empty non-capturing groups such as `/(?:)/`.
 - [`regexp/no-empty-lookarounds-assertion`](#rule-regexp-no-empty-lookarounds-assertion): Reject empty lookaround assertions such as `/(?=)/` or `/(?!)/`.
-- [`regexp/no-misleading-unicode-character`](#rule-regexp-no-misleading-unicode-character): Reject misleading Unicode characters in regex classes.
+- [`regexp/no-misleading-unicode-character`](#rule-regexp-no-misleading-unicode-character): Reject a visible character of several parts in a class or before a quantifier.
 - [`regexp/no-useless-character-class`](#rule-regexp-no-useless-character-class): Reject single-character character classes such as `/[x]/`, `/x/` is equivalent.
 - [`regexp/no-useless-escape`](#rule-regexp-no-useless-escape): Reject unnecessary escapes inside regex literals.
 - [`regexp/no-useless-flag`](#rule-regexp-no-useless-flag): Reject regex flags that the literal does not exercise, `i` with nothing to re-case or `m` with nothing to re-anchor.
@@ -146,13 +146,19 @@ const emptyLook = /(?=)/;
 
 ### `regexp/no-misleading-unicode-character`
 
-Reject misleading Unicode characters in regex classes. Alias of the bare misleading-character check.
+Reject a visible character of several parts in a class or before a quantifier. A class matches each part alone, and a quantifier repeats the last part only.
+
+A joined emoji, a national flag and a letter with a combining mark have several parts. Without the `u` or `v` flag, every character beyond U+FFFF has two.
+
+The rule reads the characters as they are written. Core [`no-misleading-character-class`](./core#rule-no-misleading-character-class) also judges escapes such as `\u{1f44d}`, but only in classes. The rule offers no fix.
 
 Example:
 
 ```ts
 // reports: regexp/no-misleading-unicode-character (error)
 const unicode = /[👍]/;
+// reports: regexp/no-misleading-unicode-character (error)
+const repeated = /👍+/;
 ```
 
 <a id="rule-regexp-no-useless-character-class"></a>
