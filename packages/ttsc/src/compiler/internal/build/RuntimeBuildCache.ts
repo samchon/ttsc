@@ -202,7 +202,7 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed check may supply an output-free verdict. A parked job must describe an emit. Malformed documents fall through to another candidate or the real producer before policy or delivery.
    * @evidence contracts/common.md#meaningful-documentation Native prose states what names and what proves a build, producer-root coordinates, callback error policy and recoverable cache IO.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links. Relocation uses native separators and requires a normalized absolute path before resolving an alternate spelling. Distinct keys cannot relocate to one output.
-   * @evidence contracts/performance.md#efficient-algorithms Only a record that passes admission and replay needs a delivery index. A hit checks membership while relocating each provenance key once. After a miss the new holder compares record metadata, park names and set registrations without rereading unchanged inputs. A compiler can seed a rebuild from a refused record. Parked adoption and seeding verify the job checksum and sort one stamp per file during the move check. Fresh deferred delivery takes that stamp before exposing files. Publication verifies the population on both sides of its reads.
+   * @evidence contracts/performance.md#efficient-algorithms Only a record that passes admission and replay needs a delivery index. A hit checks membership while relocating each provenance key once. After a miss the new holder compares record metadata, park names and set registrations without rereading unchanged inputs. A compiler can seed a rebuild from a refused record. Adoption and seeding check for parked outputs before reading the job. They verify its checksum and sort one stamp per file during the move check. Fresh deferred delivery takes that stamp before exposing files. Publication verifies the population on both sides of its reads.
    * @evidence contracts/performance.md#reuse-equivalent-work A format-and-identity digest names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second replay could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Compiler emit seeds retain parsed candidates up to the per-document limit across lookup. Their count depends on the store. A retry, a refused receipt, adoption, seeding or build completion clears them. Publication checks each record and bundle against its byte ceiling. Caller-owned stores prune only the replaced variant after the earlier outputs have arrived. Partial restores roll back and staging removal is attempted in finally. Collector failures can retain files.
    */
@@ -1595,11 +1595,12 @@ export namespace RuntimeBuildCache {
           !canMoveTree(props.emitDir, props.canChange)
         )
           return undefined;
-        // Try verified parked builds first (they are always newer than stored records).
+        // Try parked builds first. A producer may still be moving its
+        // outputs, so check for them before reading the job (#3534).
         for (const candidate of candidates) {
           for (const parked of parkedBuilds(candidate.key)) {
+            if (!arrived(parked)) continue;
             try {
-              if (!fs.lstatSync(parked).isDirectory()) continue;
               const jobFile = path.join(parked, "job.json");
               const stat = fs.lstatSync(jobFile, { bigint: true });
               if (
@@ -1611,8 +1612,6 @@ export namespace RuntimeBuildCache {
               const job = readJob(jobFile, stat);
               if (job === undefined || job.result.emittedSources === undefined)
                 continue;
-              const outputsDir = path.join(parked, "outputs");
-              if (!fs.lstatSync(outputsDir).isDirectory()) continue;
               const relocated = relocate(
                 job.result,
                 job.emitDir,
@@ -1623,7 +1622,7 @@ export namespace RuntimeBuildCache {
                 targetEmitDir: props.emitDir,
                 sourceEmitDir: job.emitDir,
                 relocatedEmittedSources: relocated.emittedSources ?? {},
-                fromDirectory: outputsDir,
+                fromDirectory: path.join(parked, "outputs"),
               });
               if (seeded !== undefined) return seeded;
             } catch {
