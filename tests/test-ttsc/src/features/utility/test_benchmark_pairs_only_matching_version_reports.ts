@@ -10,6 +10,8 @@ import type { ITtscBenchmarkPerformanceRelease as Comparison } from "../../../..
  * 2. Omit a peak and change each identity or unit separately.
  * 3. Pair different processors and write spans with the original timings.
  * 4. Reject invalid samples before and after the JSON round trip.
+ * 5. Judge a time and a peak measured on two CPU models, on one model and without
+ *    a known model: only the time of two models is marked (#3446).
  *
  * @evidence contracts/testing.md#behavioral-verification The production join feeds the same verdict and table used by the workflow.
  * @evidence contracts/testing.md#independent-expectations Disjoint values place the PR above the baseline for time and below it for memory.
@@ -144,4 +146,25 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
   assert.throws(() => collector.record("burst", "MiB", "release", 10));
   slower.writeSpans = { candidate: [0, 160, 7] };
   assert.doesNotThrow(pair);
+
+  for (const [cpu, mark] of [
+    ["CPU B", " (other CPU)"],
+    ["CPU A", ""],
+    [undefined, ""],
+  ] as const) {
+    const report = Report.join(before, {
+      ...after,
+      cpuModels: { candidate: cpu },
+    });
+    const table = Report.render(report);
+    assert.ok(
+      table.includes(`| worse${mark} |`),
+      `a time against ${cpu ?? "an unknown CPU"}`,
+    );
+    assert.ok(table.includes("| better |"), "a peak depends on no CPU model");
+    assert.deepEqual(
+      report.measures.map((measure) => Report.comparable(report, measure)),
+      [mark === "", true],
+    );
+  }
 }

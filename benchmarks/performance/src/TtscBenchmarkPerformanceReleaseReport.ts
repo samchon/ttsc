@@ -170,7 +170,10 @@ export class TtscBenchmarkPerformanceReleaseReport {
       fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
     if (process.env.GITHUB_ACTIONS === "true")
       for (const measure of report.measures)
-        if (TtscBenchmarkPerformanceReleaseReport.verdict(measure) === "worse")
+        if (
+          this.verdict(measure) === "worse" &&
+          this.comparable(report, measure)
+        )
           process.stdout.write(
             `::warning title=Worse than ttsc ${report.release}::` +
               `${report.platform} ${measure.name}\n`,
@@ -204,7 +207,8 @@ export class TtscBenchmarkPerformanceReleaseReport {
       ...report.measures.map(
         (measure) =>
           `| ${measure.name} | ${measure.unit} | ${cell(measure, "release")} | ` +
-          `${cell(measure, "candidate")} | ${this.verdict(measure)} |`,
+          `${cell(measure, "candidate")} | ${this.verdict(measure)}` +
+          `${this.comparable(report, measure) ? "" : " (other CPU)"} |`,
       ),
       ...(report.editPeaks ?? []).map(
         (peak) =>
@@ -225,6 +229,23 @@ export class TtscBenchmarkPerformanceReleaseReport {
       "",
       "",
     ].join("\n");
+  }
+
+  /**
+   * Whether the verdict of a measure speaks about the versions. The time of two
+   * CPU models speaks about the runners just as much.
+   */
+  public static comparable(
+    report: Pick<ITtscBenchmarkPerformanceRelease, "cpuModels">,
+    measure: Pick<ITtscBenchmarkPerformanceRelease.IMeasure, "unit">,
+  ): boolean {
+    const { release, candidate } = report.cpuModels ?? {};
+    return (
+      measure.unit !== "ms" ||
+      release === undefined ||
+      candidate === undefined ||
+      release === candidate
+    );
   }
 
   /**

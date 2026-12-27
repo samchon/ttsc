@@ -89,7 +89,7 @@ Each descendant at the peak also shows its memory in the last sample before edit
 - Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time: as many as for the time in `launch` and `lint`, one in `plugin-strip` and `plugin-lint`, and three in the other lanes. Two equal variants with three samples each lie fully apart in one comparison of ten, so repeat such a row before you explain it. Windows answers more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
 - On macOS, the memory is the physical footprint instead. There the resident memory counts pages that a process has already returned: a resting compiler host had 206 to 220 MiB of it and a footprint of 137 to 144. The run compiles a small reader for it with `cc`, which the command line tools of Xcode bring.
 - A bundler or Metro that has nothing to do is measured in two parts. Its JavaScript counts by what the heaps and buffers of all threads still hold after a forced collection, because the resident memory of an idle Node process depends on when it last collected. In one version that moved from 698 to 1242 MiB. The native processes count by their resident memory.
-- A measure is `worse` or `better` when the middle halves of both sample lists lie apart.
+- A measure is `worse` or `better` when the middle halves of both sample lists lie apart. A time that two CPU models measured is marked `(other CPU)` and raises no warning. Compare it with an earlier run on the same model.
 
 ## The matrix
 

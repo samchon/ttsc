@@ -2148,6 +2148,21 @@ jobs:
           fi
           cat "$log"
           grep -F 'invalid burst duration' "$log"
+      - name: Reproduce verdicts on times from two CPU models
+        id: benchmark_processors_before
+        if: always()
+        shell: bash
+        run: |
+          file=benchmarks/performance/src/TtscBenchmarkPerformanceReleaseReport.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=89041c7db --worktree -- "$file"
+          log="$RUNNER_TEMP/benchmark_processors_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=benchmark_pairs_only >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a time against CPU B' "$log"
       - name: Reproduce a benchmark accepting an empty watch transcript
         id: empty_watch_before
         if: always()
