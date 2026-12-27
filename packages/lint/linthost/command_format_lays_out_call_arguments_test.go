@@ -481,9 +481,10 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
     "a as any": true, "a as unknown": true, "a as number": true, "a as boolean": true, "a as never": true,
     "a as undefined": true, "a as null": true, "a as object": true, "a as symbol": true, "a as bigint": true,
     `a as "x"`: true, "a as `x${string}`": true,
+    "make() - 1": true, "-make()": true, "`x${a}`": true,
 
-    "a ? b : c": false, "[a]": false, "{ a: 1 }": false, "a - b - c": false, "make() - 1": false, "-make()": false,
-    "`x${a}`": false, "make(1, 2)": false, "make(deep(1))": false, "make([1])": false, "make({ a: 1 })": false,
+    "a ? b : c": false, "[a]": false, "{ a: 1 }": false, "a - b - c": false,
+    "make(1) - 1": false, "`x${make(1)}`": false, "make(1, 2)": false, "make(deep(1))": false, "make([1])": false, "make({ a: 1 })": false,
     "make(a.b(1, 2).c)": false, "new Map([a])": false, "new Map(a, b)": false,
     "(a - b) as T": false, "make(1) as T": false, "a as string[][][]": false, "a as Map<A, B>": false,
     "a as A | B": false, "a as () => void": false, "a as [string]": false, "a satisfies A | B": false,
