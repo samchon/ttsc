@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import { ReloadDirectoryEntries } from "../../../compiler/internal/build/ReloadDirectoryEntries";
+import { SourceImports } from "../../../compiler/internal/input/SourceImports";
 import { compilerIncludeDirectories } from "../../../compiler/internal/input/compilerIncludeDirectories";
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
@@ -806,6 +807,7 @@ export class WatchTopology {
         (key) => this.compilerFileSnapshots.get(key)?.fingerprint,
         (file) => this.resolved?.imports.unchecked(file) === true,
         this.resolved?.imports.jsx,
+        this.resolved?.imports.redirected,
       );
       const root = this.compilerListings.values().next().value;
       this.unresolvedImports.follow(
@@ -7171,7 +7173,7 @@ function resolveWatchTopology(
   return {
     analysisOnly,
     basis,
-    imports: unspokenImports(assignments, selection.project),
+    imports: unspokenImports(selection),
     inputs,
     mapped: contentMapperSuffixes(projects),
     directories,
@@ -7322,6 +7324,8 @@ function reviseWatchTopology(
 }
 
 type UnspokenImports = {
+  /** Imports whose ordinary candidates the selected options can override. */
+  redirected: ReturnType<typeof SourceImports.redirects>;
   /** The runtime JSX imports, when the options select one. */
   jsx: string | undefined;
   /** Whether the compiler reports no import of a source without declarations. */
@@ -7336,9 +7340,9 @@ type UnspokenImports = {
  * the check itself only costs the scan of its imports.
  */
 function unspokenImports(
-  values: ReadonlyMap<string, unknown>,
-  project: ITtscParsedProjectConfig,
+  selection: ReturnType<typeof CompilerProjectSelection.read>,
 ): UnspokenImports {
+  const { assignments: values, project } = selection;
   const option = (name: string): unknown =>
     values.has(name) ? values.get(name) : project.compilerOptions[name];
   const implicitAny = option("noImplicitAny");
@@ -7352,6 +7356,7 @@ function unspokenImports(
   const jsx = option("jsx");
   const source = option("jsxImportSource");
   return {
+    redirected: SourceImports.redirects(selection),
     jsx:
       typeof jsx === "string" && /^react-jsx/i.test(jsx)
         ? [

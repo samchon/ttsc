@@ -6,6 +6,7 @@ import path from "node:path";
 import { ParsedTexts } from "../../../internal/ParsedTexts";
 import { detachText } from "../../../internal/detachText";
 import { skipComments } from "../../../launcher/internal/skipComments";
+import type { CompilerProjectSelection } from "../project/CompilerProjectSelection";
 import { readJsonFile } from "../project/readJsonFile";
 import { compilerInputTextBytes } from "./compilerInputTextHash";
 import { literalName } from "./literalName";
@@ -17,10 +18,10 @@ import { literalName } from "./literalName";
  * A watch asks this only to decide whether the compiler has to be asked. An
  * import counts as unanswered unless a member stands at its own path or at the
  * entry of a package on the importing file's ancestor chain. An earlier
- * candidate outside the Program leaves the import unanswered (#3483). Text that
- * merely looks like an import costs one question to the compiler.
+ * candidate outside the Program leaves the import unanswered (#3483). So does
+ * a compiler option that can redirect the lookup (#3537).
  *
- * @evidence contracts/common.md#principled-implementation An import counts as answered only by a member at its own path or at the entry its package's manifest names; everything else is left to the compiler's resolution.
+ * @evidence contracts/common.md#principled-implementation Only an unredirected builtin, member or package entry can answer. A speculative match costs a compiler question.
  * @evidence contracts/common.md#clear-and-simple-design Reading a text, indexing the members and comparing the two are one function each, for every watch question about imports.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
  * @evidence contracts/common.md#meaningful-documentation The prose states what the answers decide and what a false match costs.
@@ -31,14 +32,15 @@ import { literalName } from "./literalName";
  */
 export namespace SourceImports {
   /**
-   * The modules a source may name, relative ones as absolute paths. Compare
-   * `context` as well as names before reusing a previous compiler answer.
+   * The modules a source may name, relative ones as absolute paths. A final
+   * separator keeps a directory distinct from a file. Compare `context` as
+   * well as names before reusing a previous compiler answer.
    *
-   * @evidence contracts/common.md#principled-implementation A name can occur in prose. The prefix through the last candidate distinguishes an edit that turns prose into code. Bare side-effect declarations need only their names. Acorn reads escaped literal values without evaluating them.
+   * @evidence contracts/common.md#principled-implementation The prefix distinguishes prose from code and absolute imports eligible for paths from relative names at the same location. Acorn decodes escapes.
    * @evidence contracts/common.md#clear-and-simple-design One reading serves callers that need all imports and those that need only the silent ones.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A source that cannot be read names nothing and is told as missing.
    * @evidence contracts/common.md#meaningful-documentation The returned fields state what each kind means.
-   * @evidence contracts/portability.md#os-neutral-implementation Native path functions resolve a relative specifier from the source's directory.
+   * @evidence contracts/portability.md#os-neutral-implementation Compiler separators become native ones. The resolved path retains the directory intent of a final separator or dot component.
    * @evidence contracts/performance.md#efficient-algorithms The word search advances independently of the comment scan. Overlapping comments share their terminator and resume together. A quote search stops by the next unescaped delimiter of its kind. One prefix digest covers all speculative matches.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller knows whether the source moved.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy, which refers neither to the text nor to the folders a path was joined of.
@@ -60,8 +62,8 @@ export namespace SourceImports {
     const directory = path.dirname(file);
     const located = (specifier: string): string =>
       detachText(
-        /^\.{1,2}(?:\/|$)/.test(specifier)
-          ? path.resolve(directory, specifier)
+        /^\.{1,2}(?:[/\\]|$)/.test(specifier)
+          ? relativeLocation(directory, specifier)
           : specifier,
       );
     const bindings = new Set<string>();
@@ -133,7 +135,11 @@ export namespace SourceImports {
             quoted === string && bare.test(text) && bare.lastIndex === at;
         }
         through = Math.max(through, quoted.lastIndex);
-        const module = located(literalName(name[0], name[2]!));
+        const specifier = literalName(name[0], name[2]!);
+        // Only the absolute spelling can match paths when the two spellings
+        // have the same location (#3537).
+        if (direct && path.isAbsolute(specifier)) direct = false;
+        const module = located(specifier);
         if ((kinds & EFFECT) !== 0) effects.add(module);
         if ((kinds & (BINDING | CALL)) !== 0) bindings.add(module);
       }
@@ -144,7 +150,7 @@ export namespace SourceImports {
       if (!match) continue;
       const [, kind, , name] = match;
       references.add(
-        detachText(kind === "path" ? path.resolve(directory, name!) : name!),
+        detachText(kind === "path" ? relativeLocation(directory, name!) : name!),
       );
       through = Math.max(through, line.index + match[0].length);
     }
@@ -310,12 +316,69 @@ export namespace SourceImports {
   }
 
   /**
+   * Which names the selected compiler options can redirect (#3537).
+   * An absent predicate permits ordinary candidate checks.
+   *
+   * @evidence contracts/common.md#principled-implementation TypeScript-Go tries paths before builtins and package lookup. Root directories can supply another location and suffixes can change each file probe. A null assignment resets the configured option.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate serves both scans. Only the compiler chooses among matches and resolves targets.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable response frame proves no shortcut. The selected assignments already include inspected response files.
+   * @evidence contracts/common.md#meaningful-documentation The summary defines absence. The comments name the compiler decisions and conservative cases.
+   * @evidence contracts/portability.md#os-neutral-implementation Path patterns compare literal module text. The caller supplies native absolute locations for relative imports.
+   * @evidence contracts/performance.md#efficient-algorithms One pass prepares wildcard prefixes and suffixes. Each name needs an exact property check and at most one pass over those wildcards.
+   * @evidence contracts/performance.md#reuse-equivalent-work The watch keeps one predicate per selection across edits. Its identity separates answers across option changes.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Replacement releases the prior selection's path table and wildcard parts with its last scan.
+   */
+  export function redirects(
+    selection: ReturnType<typeof CompilerProjectSelection.read>,
+  ): ((specifier: string) => boolean) | undefined {
+    if (selection.inspectionError !== undefined) return () => true;
+    const { assignments, project } = selection;
+    const option = (name: string): unknown =>
+      assignments.has(name)
+        ? assignments.get(name)
+        : project.compilerOptions[name];
+    const paths = option("paths") ?? {};
+    const keys = Object.keys(paths);
+    const suffixes = option("moduleSuffixes");
+    const suffixed = Array.isArray(suffixes)
+      ? suffixes.some((suffix) => suffix !== "")
+      : suffixes != null && suffixes !== "";
+    const roots = option("rootDirs");
+    const layered = Array.isArray(roots) && roots.length !== 0;
+    if (!suffixed && !layered && !keys.length) return undefined;
+    // module/resolver.go MatchPatternOrExact and core.Pattern.Matches.
+    // A relative import shares its location with an absolute spelling.
+    // A pattern matching that location can cost an extra compiler question.
+    const patterns: [string, string][] = [];
+    for (const key of keys) {
+      const at = key.indexOf("*");
+      if (at !== -1) patterns.push([key.slice(0, at), key.slice(at + 1)]);
+    }
+    return (specifier) => {
+      if (Object.hasOwn(paths, specifier)) return true;
+      for (const [prefix, suffix] of patterns)
+        if (
+          specifier.length >= prefix.length + suffix.length &&
+          specifier.startsWith(prefix) &&
+          specifier.endsWith(suffix)
+        )
+          return true;
+      // resolveNodeLikeWorker skips URI names before probing files.
+      return (
+        (suffixed && !specifier.startsWith("node:")) ||
+        (layered && path.isAbsolute(specifier))
+      );
+    };
+  }
+
+  /**
    * Whether a member stands where an import looks, or the runtime itself
    * supplies it.
    *
    * @param specifier A module's name, or the absolute path `read` gave.
    * @param file The importing file, which determines package visibility.
-   * @evidence contracts/common.md#principled-implementation A member answers only after ruling out earlier files and installations. Every alternative export target must be accounted for because neither scan knows the active conditions (#3409).
+   * @param redirected Which names need the compiler under this selection.
+   * @evidence contracts/common.md#principled-implementation A member answers only after ruling out option redirects, earlier files and installations. A directory request skips sibling files. All export targets must be accounted for (#3409).
    * @evidence contracts/common.md#clear-and-simple-design One predicate decides for paths, packages and builtin modules.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What the manifest does not plainly name stays unanswered.
    * @evidence contracts/common.md#meaningful-documentation The parameter states both forms.
@@ -328,10 +391,15 @@ export namespace SourceImports {
     answers: Answers,
     specifier: string,
     file: string,
+    redirected?: (specifier: string) => boolean,
   ): boolean {
     try {
-      if (path.isAbsolute(specifier))
+      if (redirected?.(specifier)) return false;
+      if (path.isAbsolute(specifier)) {
+        if (DIRECTORY.test(specifier))
+          return directoryIndex(answers, specifier) !== undefined;
         return matchingMember(answers, path.normalize(specifier)) !== undefined;
+      }
       return isBuiltin(specifier) || entryStands(answers, specifier, file);
     } catch {
       // Failure to inspect an earlier candidate leaves resolution open.
@@ -340,11 +408,21 @@ export namespace SourceImports {
   }
 }
 
+// TypeScript-Go's normalizePathForCJSResolution preserves these endings.
+const DIRECTORY = /(?:[/\\]|(?:^|[/\\])\.{1,2})$/;
+
+function relativeLocation(directory: string, specifier: string): string {
+  const location = path.resolve(directory, specifier.replaceAll("\\", "/"));
+  return DIRECTORY.test(specifier) && !location.endsWith(path.sep)
+    ? location + path.sep
+    : location;
+}
+
 /** The modules one source names. */
 type Imports = {
   /** Those that bind what they import. */
   bindings: readonly string[];
-  /** Prefix digest for candidates that could have been prose (#3360). */
+  /** Prefix digest for speculative or absolute candidates (#3360, #3537). */
   context?: string;
   /** Those imported for their effects alone, silent in every source. */
   effects: readonly string[];
@@ -555,6 +633,8 @@ function entryAnswered(
   // declarations at every ancestor before returning for JavaScript. A JS
   // member alone cannot rule out an unindexed declaration further up.
   const supplied = (target: string): boolean => {
+    // Resolving this spelling to a file would discard directory intent.
+    if (DIRECTORY.test(target)) return false;
     const member = matchingMember(answers, path.resolve(folder, target));
     return member !== undefined && /\.(?:[cm]?ts|tsx)$/.test(member);
   };
@@ -630,16 +710,19 @@ function firstMember(
       if (present(answers, stem + endings[j]!)) return undefined;
     return file;
   }
-  // A file or a manifest can redirect away from the index altogether.
   if (!allowIndex) return undefined;
-  const index = firstMember(answers, path.join(stem, "index"), endings);
-  if (
-    index === undefined ||
-    endings.some((ending) => present(answers, stem + ending)) ||
-    present(answers, path.join(stem, "package.json"))
-  )
-    return undefined;
-  return index;
+  const index = directoryIndex(answers, stem);
+  return index && endings.some((ending) => present(answers, stem + ending))
+    ? undefined
+    : index;
+}
+
+/** A manifest can redirect even an explicit directory request (#3537). */
+function directoryIndex(answers: Answers, folder: string): string | undefined {
+  const index = firstMember(answers, path.join(folder, "index"), SCRIPT_ENDINGS);
+  return index && present(answers, path.join(folder, "package.json"))
+    ? undefined
+    : index;
 }
 
 const TYPED_ENDINGS = [".ts", ".tsx", ".d.ts"];

@@ -13,6 +13,7 @@ import type { ResidentCheckProcessOptions } from "../ResidentCheckProcessOptions
 import { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
 import { type ResidentCheckRequest } from "../ResidentCheckRequest";
 import type { ResidentCheckResult } from "../ResidentCheckResult";
+import { SourceImports } from "../input/SourceImports";
 import { resolveCompileHost } from "../resolveCompileHost";
 import { runNativeCheckWithObservations } from "../runNativeCheckWithObservations";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
@@ -178,6 +179,9 @@ export class ResidentCheckWatchSession {
 
   /** Whether an emit's changes may bring in a source, told before it runs. */
   private readonly joining = new JoiningSourceScan();
+
+  /** Both pre-emit and failed-report checks use the selected options (#3537). */
+  private redirected: ReturnType<typeof SourceImports.redirects>;
 
   /** The last whole list while this selection and membership stand (#3532). */
   private readonly lastProgramFile: {
@@ -410,6 +414,7 @@ export class ResidentCheckWatchSession {
       }
       this.projectInputs = prepared.projectInputs;
       this.execution = execution;
+      this.redirected = SourceImports.redirects(execution.compilerSelection);
       for (const plugin of execution.nativePlugins)
         this.binaries.add(plugin.binary);
     } else {
@@ -485,7 +490,7 @@ export class ResidentCheckWatchSession {
       (normalized ??= residentCheckRequest(change, projectRoot));
     if (this.lastProgramFile.files && change.changed?.length)
       this.lastProgramFile.mayJoin = (files) =>
-        new JoiningSourceScan().joins(request(), files);
+        new JoiningSourceScan().joins(request(), files, this.redirected);
 
     if (!residentCheckExecutionIsCompatible(buildOptions)) {
       return BuildTiming.appendTimingOutput(
@@ -638,6 +643,7 @@ export class ResidentCheckWatchSession {
                 return this.joining.joins(
                   this.pendingChanges.get(EMIT_HOST_ENTRY),
                   files,
+                  this.redirected,
                 );
               },
               residentBuild: (selected, context) =>
@@ -1024,6 +1030,7 @@ export class ResidentCheckWatchSession {
     this.compilerHostKey = undefined;
     this.compilerHostServes = true;
     this.execution = undefined;
+    this.redirected = undefined;
     this.binaries.clear();
     this.root = undefined;
     this.entrySources = [];

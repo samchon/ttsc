@@ -45,6 +45,7 @@ export class SilentImportScan {
   private index: ReturnType<typeof SourceImports.index> | undefined;
   private revisit = false;
   private jsx: string | undefined;
+  private redirected: ReturnType<typeof SourceImports.redirects>;
   private sources = new Map<string, Source>();
   /** The last answer, while no source stands for other imports. */
   private text: string | undefined;
@@ -80,6 +81,7 @@ export class SilentImportScan {
    * @param unchecked Whether no import of a source is reported when it finds no
    *   declarations.
    * @param jsx The runtime JSX imports without naming it.
+   * @param redirected The selection's rules, absent for ordinary lookups.
    * @returns Equal texts for equal imports; empty for none.
    * @evidence contracts/common.md#principled-implementation Sources outside `node_modules` are read as they are; one written meanwhile gets another fingerprint and is read again.
    * @evidence contracts/common.md#clear-and-simple-design One pass over the sources collects what each still misses.
@@ -87,7 +89,7 @@ export class SilentImportScan {
    * @evidence contracts/common.md#meaningful-documentation The parameters state what each answer decides.
    * @evidence contracts/portability.md#os-neutral-implementation Members are native paths.
    * @evidence contracts/performance.md#efficient-algorithms One visit per source. Stable sources reuse their answers until membership, policy or a manifest changes.
-   * @evidence contracts/performance.md#reuse-equivalent-work An unchanged fingerprint and check policy reuse successful readings. Equal answers keep the text.
+   * @evidence contracts/performance.md#reuse-equivalent-work A change in lookup rules rechecks retained imports even with the same files. An unchanged fingerprint and check policy reuse successful readings.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Departed members are dropped with the former map.
    */
   public read(
@@ -95,8 +97,13 @@ export class SilentImportScan {
     fingerprintOf: (key: string) => string | undefined,
     unchecked: (file: string) => boolean,
     jsx?: string,
+    redirected?: ReturnType<typeof SourceImports.redirects>,
   ): string {
     if (this.files !== files) this.admit(files);
+    if (this.redirected !== redirected) {
+      this.redirected = redirected;
+      this.revisit = true;
+    }
     const runtimeChanged = this.jsx !== jsx;
     if (this.revisit || runtimeChanged) this.text = undefined;
     this.jsx = jsx;
@@ -229,7 +236,8 @@ export class SilentImportScan {
     if (specifiers.length === 0) return specifiers;
     const index = (this.index ??= SourceImports.index(this.files!.values()));
     return specifiers.filter(
-      (specifier) => !SourceImports.answered(index, specifier, file),
+      (specifier) =>
+        !SourceImports.answered(index, specifier, file, this.redirected),
     );
   }
 }
