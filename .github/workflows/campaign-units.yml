@@ -11,10 +11,22 @@ jobs:
       # Historical fragments need the callers and fixtures they were tested with.
       BATCH_BASE: 8cf0d7628a5166862a833baed3e78760d6631ba2
       REVIEW_BASE: ff5a8ea4b49c0ce083a35abc93188553a355c47a
+      CONTROL_BASE: ccdcfaa42857ad946be35e3723d20a04a6ea69d8
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      # The controls through #3447 restore individual files from HEAD.
+      # Pin their entire checkout, including every unselected Go test that
+      # compiles alongside a selected case. The audit switches to the push
+      # after comparing the new tests with this control.
+      - name: Select the complete ccdcfaa42 tree for historical replays
+        id: historical
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$CONTROL_BASE" "$GITHUB_SHA"
+          git switch --detach "$CONTROL_BASE"
       - uses: pnpm/action-setup@v6
         with:
           version: 10.6.4
@@ -113,7 +125,7 @@ jobs:
           grep -F 'cold file: known=false resolutions=' "$log"
           grep -F 'FAIL: TestSettledFormatStoreOwnership/file' "$log"
           grep -F 'FAIL: TestSettledFormatStoreOwnership/directory' "$log"
-      - name: Verify settled format keys and ownership on this revision
+      - name: Verify settled format keys and ownership on the control revision
         id: format_after
         if: always()
         shell: bash
@@ -2790,335 +2802,6 @@ jobs:
           grep -F 'PASS: TestResidentCompilationSharesEqualReadings' "$RUNNER_TEMP/copies_after.log"
           grep -F 'PASS: TestResidentCompilationJoinsFailedSignatures' "$RUNNER_TEMP/copies_after.log"
           grep -F 'PASS: TestResidentCompilationKeepsTextAcrossParseModes' "$RUNNER_TEMP/copies_after.log"
-      # RSS cannot tell live data from the room the collector allows (#3063).
-      # Print both for the workload of the watch benchmark. No limit is set:
-      # the numbers belong to one machine.
-      - name: Trace the resident compiler heap across full replacements
-        id: heap_trace
-        if: always()
-        shell: bash
-        run: |
-          trap 'git restore --source=HEAD --worktree -- packages/ttsc/src' EXIT
-          go build -o "$RUNNER_TEMP/ttsc-compile" ./packages/ttsc/cmd/ttsc-compile
-          cat >"$RUNNER_TEMP/heap-trace.cjs" <<'TRACE'
-          const { spawn } = require("node:child_process");
-          const fs = require("node:fs");
-          const { createRequire } = require("node:module");
-          const path = require("node:path");
-          const readline = require("node:readline");
-          const rest = (ms) => new Promise((done) => setTimeout(done, ms));
-          const root = path.resolve("packages/ttsc");
-          const local = createRequire(path.join(root, "package.json"));
-          const manifest = local.resolve("typescript/package.json");
-          const { version, gitHead } = local(manifest);
-          const tsc = path.join(
-            path.dirname(
-              createRequire(manifest).resolve(
-                `@typescript/typescript-linux-${process.arch}/package.json`,
-              ),
-            ),
-            "lib/tsc",
-          );
-          const command = ["-p", "tsconfig.json", "--noEmit"];
-          const start = (program, args) => {
-            const child = spawn(program, args, {
-              cwd: root,
-              env: { ...process.env, GODEBUG: "gctrace=1" },
-            });
-            let trace = "";
-            child.stderr.setEncoding("utf8").on("data", (text) => (trace += text));
-            const memory = (field) => {
-              const status = fs.readFileSync(`/proc/${child.pid}/status`, "utf8");
-              const found = new RegExp(`${field}:\\s+(\\d+) kB`).exec(status);
-              return found ? Number(found[1]) / 1024 : undefined;
-            };
-            // Every collection as start->end->live MB, its goal and its cause.
-            const collections = () => {
-              const found = trace.matchAll(
-                /(\d+->\d+->\d+) MB, (\d+) MB goal[^\n]*?(\(forced\))?\n/g,
-              );
-              const list = [...found].map(
-                ([, sizes, goal, forced]) => `${sizes}/${goal}${forced ? "F" : ""}`,
-              );
-              trace = "";
-              return list.join(" ");
-            };
-            return { child, memory, collections };
-          };
-          const alone = async () => {
-            const { child, memory, collections } = start(tsc, command);
-            child.stdout.resume();
-            let peak = 0;
-            const poll = setInterval(() => {
-              try {
-                peak = Math.max(peak, memory("VmHWM") ?? 0);
-              } catch {}
-            }, 5);
-            const from = performance.now();
-            const status = await new Promise((done) => child.once("close", done));
-            clearInterval(poll);
-            console.log(
-              `tsc alone: status=${status} ms=${(performance.now() - from).toFixed(0)} peak=${peak.toFixed(1)} gc ${collections()}`,
-            );
-          };
-          const main = async () => {
-            const files = fs
-              .readdirSync(path.join(root, "src"), {
-                recursive: true,
-                encoding: "utf8",
-              })
-              .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
-              .sort()
-              .map((file) => path.join(root, "src", file));
-            const originals = files.map((file) => fs.readFileSync(file, "utf8"));
-            for (let i = 0; i < 3; ++i) await alone();
-            const host = start(path.join(process.env.RUNNER_TEMP, "ttsc-compile"), [
-              tsc,
-              version,
-              gitHead,
-              ...command,
-            ]);
-            const lines = readline
-              .createInterface({ input: host.child.stdout })
-              [Symbol.asyncIterator]();
-            const wave = async (name, count, body, first = 0) => {
-              const changed = files.slice(first, first + count);
-              changed.forEach((file, i) =>
-                fs.writeFileSync(file, originals[first + i] + body(first + i)),
-              );
-              const before = host.memory("VmRSS");
-              fs.writeFileSync(`/proc/${host.child.pid}/clear_refs`, "5");
-              host.collections();
-              const from = performance.now();
-              host.child.stdin.write(
-                JSON.stringify({ complete: true, programFilesHeld: true, changed }) +
-                  "\n",
-              );
-              const { value, done } = await lines.next();
-              if (done) throw new Error(`${name}: the compiler ended`);
-              const ms = performance.now() - from;
-              const reply = JSON.parse(value);
-              if (reply.declined) throw new Error(`${name}: declined`);
-              const { parsedFiles, checkedFiles, reused } = reply.telemetry;
-              console.log(
-                `${name}: status=${reply.status} reused=${reused} parsed=${parsedFiles} checked=${checkedFiles} ms=${ms.toFixed(0)} before=${before.toFixed(1)} peak=${host.memory("VmHWM").toFixed(1)} after=${host.memory("VmRSS").toFixed(1)} gc ${host.collections()}`,
-              );
-            };
-            const pause = async () => {
-              await rest(4000);
-              console.log(
-                `rested: rss=${host.memory("VmRSS").toFixed(1)} gc ${host.collections()}`,
-              );
-            };
-            const clean = (k) => (i) => `\nexport const probeTrace${i} = ${k};\n`;
-            const wrong = (i) => `\nexport const probeTrace${i}: string = ${i};\n`;
-            await wave("first load", 0, clean(0));
-            await pause();
-            await wave("full after rest", files.length, clean(1));
-            await wave("full again", files.length, clean(2));
-            await wave("full errors", files.length, wrong);
-            await wave("full repair", files.length, clean(3));
-            await wave("one edit", 1, clean(4));
-            await wave("100 edits", 100, clean(5));
-            await wave("100 edits again", 100, clean(6));
-            await wave("full after partial", files.length, clean(7));
-            await pause();
-            await wave("one edit after rest", 1, clean(8));
-            await wave("100 edits after rest", 100, clean(9));
-            await pause();
-            // The ten edits of the watch benchmark, one build for each.
-            const ten = async (name, body) => {
-              for (let i = 0; i < 10; ++i) {
-                await wave(`${name} ${i + 1}`, 1, body, i);
-                await rest(120);
-              }
-            };
-            await ten("spaced edit", clean(10));
-            await ten("spaced error", wrong);
-            await wave("10 repairs", 10, clean(11));
-            await wave("100 edits after ten", 100, clean(12));
-            await pause();
-            host.child.stdin.end();
-          };
-          main().catch((error) => {
-            console.error(error);
-            process.exit(1);
-          });
-          TRACE
-          node "$RUNNER_TEMP/heap-trace.cjs" 2>&1 | tee "$RUNNER_TEMP/heap_trace.log"
-      # A build over every source starts about 400 ms after the last write.
-      # Profile each thread of the launcher over such waves. No limit is set:
-      # the numbers belong to one machine.
-      - name: Profile the watch threads across full edits
-        id: watch_trace
-        if: always()
-        shell: bash
-        run: |
-          trap 'git restore --source=HEAD --worktree -- packages/ttsc/src' EXIT
-          mkdir -p "$RUNNER_TEMP/watch-bin" "$RUNNER_TEMP/watch-trace"
-          go build -o "$RUNNER_TEMP/watch-bin/" ./packages/ttsc/cmd/ttsc ./packages/ttsc/cmd/ttsc-compile
-          cat >"$RUNNER_TEMP/watch-hook.cjs" <<'HOOK'
-          const fs = require("node:fs");
-          const inspector = require("node:inspector");
-          const path = require("node:path");
-          const { threadId } = require("node:worker_threads");
-          const directory = process.env.WATCH_TRACE;
-          const session = new inspector.Session();
-          session.connect();
-          session.post("Profiler.enable");
-          session.post("Profiler.setSamplingInterval", { interval: 100 });
-          const summarize = ({ nodes, samples, timeDeltas }) => {
-            const byId = new Map(nodes.map((node) => [node.id, node]));
-            for (const node of nodes)
-              for (const child of node.children ?? []) byId.get(child).parent = node;
-            const name = ({ callFrame: f }) =>
-              `${f.functionName || "(anonymous)"} ${path.basename(f.url)}:${f.lineNumber + 1}`;
-            const own = new Map();
-            const all = new Map();
-            const add = (map, key, ms) => map.set(key, (map.get(key) ?? 0) + ms);
-            samples.forEach((id, i) => {
-              const ms = timeDeltas[i] / 1000;
-              let node = byId.get(id);
-              add(own, name(node), ms);
-              const seen = new Set();
-              for (; node !== undefined; node = node.parent) {
-                const key = name(node);
-                if (!seen.has(key)) add(all, key, ms);
-                seen.add(key);
-              }
-            });
-            const top = (map, count) =>
-              [...map]
-                .sort((a, b) => b[1] - a[1])
-                .slice(0, count)
-                .map(([key, ms]) => `    ${ms.toFixed(1).padStart(8)} ${key}`)
-                .join("\n");
-            return `  self\n${top(own, 30)}\n  total\n${top(all, 60)}\n`;
-          };
-          let phase = "";
-          setInterval(() => {
-            let next = "";
-            try {
-              next = fs.readFileSync(path.join(directory, "phase"), "utf8");
-            } catch {}
-            if (next === phase) return;
-            const ended = phase;
-            phase = next;
-            if (next !== "") session.post("Profiler.start");
-            else
-              session.post("Profiler.stop", (error, result) => {
-                fs.writeFileSync(
-                  path.join(directory, `${ended}.${process.pid}.${threadId}.txt`),
-                  error ? String(error.message) : summarize(result.profile),
-                );
-              });
-          }, 20).unref();
-          HOOK
-          cat >"$RUNNER_TEMP/watch-trace.cjs" <<'TRACE'
-          const { fork } = require("node:child_process");
-          const fs = require("node:fs");
-          const path = require("node:path");
-          const directory = process.env.WATCH_TRACE;
-          const phase = path.join(directory, "phase");
-          const rest = (ms) => new Promise((done) => setTimeout(done, ms));
-          const root = path.resolve("packages/ttsc");
-          const main = async () => {
-            const files = fs
-              .readdirSync(path.join(root, "src"), {
-                recursive: true,
-                encoding: "utf8",
-              })
-              .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
-              .sort()
-              .map((file) => path.join(root, "src", file));
-            const originals = files.map((file) => fs.readFileSync(file, "utf8"));
-            const child = fork(
-              path.join(root, "lib/launcher/ttsc.js"),
-              ["--watch", "--preserveWatchOutput", "--noEmit", "-p", "tsconfig.json"],
-              {
-                cwd: root,
-                execArgv: [],
-                stdio: ["ignore", "pipe", "inherit", "ipc"],
-                env: {
-                  ...process.env,
-                  NODE_OPTIONS: `--require ${path.join(process.env.RUNNER_TEMP, "watch-hook.cjs")}`,
-                  TTSC_BINARY: path.join(process.env.RUNNER_TEMP, "watch-bin/ttsc"),
-                },
-              },
-            );
-            let from = performance.now();
-            let marks = [];
-            let ended = false;
-            child.once("exit", () => (ended = true));
-            child.stdout.setEncoding("utf8").on("data", (text) => {
-              const at = (performance.now() - from).toFixed(0);
-              for (const [mark] of text.matchAll(/rebuilding|build (?:complete|failed)/g))
-                marks.push(`${mark}@${at}`);
-            });
-            let sequence = 0;
-            const settle = () =>
-              new Promise((resolve, reject) => {
-                const id = `settle-${++sequence}`;
-                const hear = (message) => {
-                  if (message?.type !== "ttsc.watch.settled" || message.id !== id)
-                    return;
-                  child.off("message", hear);
-                  resolve();
-                };
-                child.on("message", hear);
-                child.once("exit", () => reject(new Error("the watch ended")));
-                child.send({ id, type: "ttsc.watch.settle" });
-              });
-            while (!marks.some((mark) => mark.startsWith("build"))) {
-              if (ended) throw new Error("the watch ended");
-              await rest(20);
-            }
-            await settle();
-            console.log(`first ${marks.join(" ")}`);
-            for (const count of [1, 100, files.length])
-              for (let round = 0; round < 4; ++round) {
-                // The first round warms the threads up.
-                const name = `${count}-files-round-${round}`;
-                if (round !== 0) fs.writeFileSync(phase, name);
-                await rest(200);
-                marks = [];
-                from = performance.now();
-                for (let i = 0; i < count; ++i)
-                  fs.writeFileSync(
-                    files[i],
-                    `${originals[i]}\nexport const probeTrace${i} = ${round};\n`,
-                  );
-                const written = performance.now() - from;
-                while (!marks.some((mark) => mark.startsWith("build"))) {
-                  if (ended) throw new Error("the watch ended");
-                  await rest(5);
-                }
-                await settle();
-                console.log(
-                  `${name}: written=${written.toFixed(0)} ${marks.join(" ")}`,
-                );
-                fs.rmSync(phase, { force: true });
-                await rest(400);
-              }
-            for (const file of fs.readdirSync(directory).sort())
-              if (/round-3\./.test(file))
-                console.log(
-                  `${file}\n${fs.readFileSync(path.join(directory, file), "utf8")}`,
-                );
-            await new Promise((resolve) => {
-              child.once("exit", resolve);
-              child.send({ id: "stop", type: "ttsc.watch.stop" });
-            });
-          };
-          main().then(
-            () => process.exit(0),
-            (error) => {
-              console.error(error);
-              process.exit(1);
-            },
-          );
-          TRACE
-          WATCH_TRACE="$RUNNER_TEMP/watch-trace" timeout 180 node "$RUNNER_TEMP/watch-trace.cjs" 2>&1 | tee "$RUNNER_TEMP/watch_trace.log"
       - name: Reproduce stale import names and retained checked bindings
         id: imports_before
         if: always()
@@ -3492,7 +3175,7 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run '^Test(CompilationSnapshot(ComparesMetadata|ReadsNewAliasesFromTheTarget|MovesOnlyBetweenAgreeingStages|AsksTheDiskWithoutWaiting)|SourceProgramIsReusedOnlyForEqualInputs|InputObservation(IndexesChangedAliases|FollowsLinksAndRenewals))$' ./packages/ttsc/driver 2>&1 | tee "$RUNNER_TEMP/snapshot_metadata_after.log"
-      - name: Reproduce the audited failures together and run the same units on HEAD
+      - name: Reproduce the audited failures together and run the same units on the push
         id: audit
         if: always()
         shell: pwsh
@@ -3861,6 +3544,83 @@ jobs:
           test-ttsc|unresolved_import_watch_finds_named_places_by_path|a burst read 200 places 20000 times
           test-ttsc|resident_check_process_owner_sends_an_unchanged_file_list_once|invalid list over unchanged marker;release carrying a list;first list after release
           '@ | ConvertFrom-Csv -Delimiter '|'
+          $firstLoad = @'
+          unit|name|reason
+          ttsc/internal/compileserve|TestLoadedProgramRestsWithItsAnswer|first load: 1 forced collections, want 0;first load: rested=true, want false
+          '@ | ConvertFrom-Csv -Delimiter '|'
+          # These units call new APIs. Require a named pass on the push.
+          $introduced = @'
+          issue|unit|name
+          3455|test-ttsc|go_units_find_nested_bridge_modules
+          3475|ttsc/driver/residentmemory|TestReleaserCoordinatesCollections
+          '@ | ConvertFrom-Csv -Delimiter '|'
+          $batch = @'
+          issue|file|name|reason
+          3448|tests/test-ttsc/src/features/watch/test_watch_topology_bounds_directory_registration.ts||revisited an output during registration
+          3449|tests/test-ttsc/src/features/watch/test_watch_topology_rechecks_arrivals_during_registration.ts||missing replacement directory watch
+          3449|tests/test-ttsc/src/features/watch/test_watch_topology_lists_only_for_directories_that_can_hold_an_input.ts||a project input cannot retire compiler coverage
+          3450|packages/ttsc/bridge/compiler/resident_compilation_tracks_source_inputs_test.go|TestResidentCompilationTracksSourceInputs|response source was admitted
+          3450|packages/ttsc/driver/session_refuses_source_inputs_test.go|TestSessionRefusesSourceInputs|session accepted a config alias
+          3450|packages/lint/linthost/changed_sources_respect_config_inputs_test.go|TestChangedSourcesRespectConfigInputs|lint replaced a config alias
+          3451|packages/ttsc/bridge/compiler/resident_compilation_declines_corrupt_snapshots_test.go|TestResidentCompilationDeclinesCorruptSnapshots|accepted an invalid diagnostic or file record in semanticDiagnosticsPerFile
+          3451|packages/ttsc/bridge/compiler/resident_compilation_checks_restored_ranges_test.go|TestResidentCompilationChecksRestoredRanges|reused an out-of-bounds location
+          3452|packages/ttsc/cmd/ttscgraph/stored_answers_require_an_independent_base_test.go|TestStoredAnswersRequireAnIndependentBase|restored a step without its base
+          3453|packages/ttsc/cmd/ttscgraph/stored_answers_refuse_redirected_entries_test.go|TestStoredAnswersRefuseRedirectedEntries|followed a redirected graph directory
+          3454|packages/ttsc/cmd/ttsc-cache/prepare_unpublished_pack_test.go|TestUnpublishedPackSkipsBodies|unpublished pack walked bodies
+          3456|tests/test-ttsc/src/features/utility/test_benchmark_watch_checks_the_first_report.ts||accepted a failed first build
+          3457|tests/test-ttsc/src/features/project/test_capability_resolution_tracks_replacement_targets.ts||retained the former replacement
+          3458|tests/test-ttsc/src/features/project/test_capability_resolution_reserves_its_binary.ts||collected a selected binary
+          3459|tests/test-ttsc/src/features/source-plugin/test_plugin_build_keys_effective_batch_flags.ts||discarded a caller batch tag
+          3460|tests/test-ttsc/src/features/source-plugin/test_inspectpluginbuildlock_keeps_other_host_owner_active.ts||fresh diagnostics must keep the holder
+          3461|tests/test-ttsc/src/features/compiler/test_nativetransform_host_witnesses_survive_only_agreement.ts||conflicting transform observations survived
+          3461|tests/test-ttsc/src/features/compiler/test_resident_check_process_requires_agreeing_host_hashes.ts||conflicting resident hashes survived
+          3462|tests/test-ttsc/src/features/compiler/test_resident_transform_lease_follows_dispatch_lifetime.ts||released channel revived its lease
+          3462|tests/test-unplugin/src/features/transform/test_transform_reset_ends_pending_delivery.ts||reset caused a second capture
+          3463|packages/lint/linthost/check_loaded_program_keeps_current_config_evidence_test.go|TestCheckLoadedProgramKeepsCurrentConfigEvidence|stale borrowed configuration proof
+          3464|packages/lint/linthost/check_reports_typescript_errors_beside_a_sibling_config_error_test.go|TestCheckReportsTypeScriptErrorsBesideASiblingConfigError|missing sibling repair input
+          3465|packages/lint/linthost/project_inputs_follow_linked_declarations_test.go|TestProjectInputsFollowLinkedDeclarations|missing linked dependency
+          3466|packages/lint/linthost/workspace_sibling_keeps_declaring_path_test.go|TestWorkspaceSiblingKeepsDeclaringPath|sibling preset selected another parent
+          3467|tests/test-lint/src/features/config/test_plain_json_config_keeps_its_discovery_bytes.ts||lost the contributor between discovery and selection
+          3468|tests/test-ttsc/src/features/ttsx-runtime/test_dependency_lock_corpus_preserves_dead_owner_and_successor_fencing.ts||a predecessor cannot authorize recovery
+          3468|tests/test-ttsc/src/features/ttsx-runtime/test_dependency_lock_release_preserves_unconfirmed_generations.ts||cannot retire an unreadable successor
+          3468|tests/test-ttsc/src/features/ttsx-runtime/test_dependency_build_admission_preserves_live_ownership_when_the_contender_expires.ts||a refused dependency release must stop renewal
+          3468|tests/test-ttsc/src/features/ttsx-runtime/test_runtime_directory_lock_serializes_claim_and_clean.ts||a refused directory release must stop renewal
+          3468|tests/test-ttsc/src/features/ttsx-runtime/test_runtime_build_admission_declines_or_retries_but_never_steals.ts||a refused runtime release must stop renewal
+          3469|tests/test-ttsc/src/features/ttsx-runtime/test_runtimebuildcache_stores_what_a_prebuild_worker_built_or_adopted.ts||replay removed the committed park
+          3470|tests/test-ttsc/src/features/ttsx-runtime/test_runtimebuildcache_rechecks_a_stale_miss_at_admission.ts||reader compiled over the replacement
+          3471|tests/test-ttsc/src/features/compiler/test_compiler_include_directories_keep_the_filesystem_root.ts||absolute include lost its root
+          3472|tests/test-ttsc/src/features/ttsx-runtime/test_workspace_references_stop_at_linked_ancestors.ts||a cyclic or invalid reference disturbed its siblings
+          3473|packages/ttsc/internal/lspserver/lsp_watched_edit_lifetime_test.go|TestLSPWatchedEditLifetime|escaped target returned stale edit, want null;saved disk formatter returned stale edit, want []
+          3474|packages/ttsc/tools/shim_audit/function_coverage_requires_public_exports_test.go|TestFunctionCoverageRequiresPublicExports|public function gaps =
+          3474|packages/ttsc/tools/shim_audit/function_coverage_requires_forwarding_test.go|TestFunctionCoverageRequiresForwarding|missing forwarding gaps =
+          3475|packages/ttsc/internal/compileserve/one_collection_for_a_busy_edit_test.go|TestOneCollectionForABusyEdit|overlapping edit started a second collection
+          3476|tests/test-unplugin/src/features/transform/test_transform_attempt_disposition_preserves_retry_and_terminal_policy.ts||refuted diagnostics cannot settle a stable project
+          3477|tests/test-unplugin/src/features/transform/test_project_record_reader_refuses_every_malformed_field.ts||live workspace evidence cannot come from disk
+          3477|tests/test-unplugin/src/features/transform/test_shared_publication_refuses_every_malformed_field.ts||missing graph edges require a fresh compile
+          3478|tests/test-unplugin/src/features/transform/test_terminal_generation_replay_follows_pass_and_input_frontiers.ts||a changed environment refutes the same-turn verdict
+          3479|tests/test-ttsc/src/features/watch/test_installed_names_read_compiler_text.ts||lost an encoded package
+          3479|tests/test-ttsc/src/features/watch/test_watch_topology_waits_for_a_package_nearer_than_the_resolved_one.ts||a declaration names it
+          3480|tests/test-ttsc/src/features/watch/test_unresolved_import_watch_finds_named_places_by_path.ts||folded lookup candidate
+          3480|tests/test-ttsc/src/features/watch/test_place_watch_asks_its_places_whatever_its_watches_say.ts||lost a literal backslash
+          3481|tests/test-ttsc/src/features/watch/test_unresolved_import_watch_recovers_after_retirement.ts||retirement escaped the answer
+          3482|packages/ttsc/cmd/ttsc-cache/artifact_marker_replacement_test.go|TestArtifactMarkerReplacement|republished marker was not a miss
+          3483|tests/test-ttsc/src/features/compiler/test_source_imports_defer_shadowed_members.ts||a shadowed member answered the import
+          3484|packages/ttsc/bridge/compiler/resident_compilation_refreshes_mixed_mode_advice_test.go|TestResidentCompilationRefreshesMixedModeAdvice|reused stale advice across resolution modes
+          3485|packages/ttsc/bridge/compiler/resident_compilation_follows_independent_aliases_test.go|TestResidentCompilationFollowsIndependentAliases|lost the independent source alias
+          3486|packages/ttsc/driver/session_follows_path_spelling_test.go|TestSessionFollowsPathSpelling|session accepted a renamed member
+          '@ | ConvertFrom-Csv -Delimiter '|' | ForEach-Object {
+            if ($_.file.StartsWith('tests/')) {
+              $unit = $_.file.Split('/')[1]
+              $name = [IO.Path]::GetFileNameWithoutExtension($_.file).Substring('test_'.Length)
+            } elseif ($_.file.StartsWith('packages/ttsc/bridge/compiler/')) {
+              $unit = 'compiler'
+              $name = $_.name
+            } else {
+              $unit = Split-Path -Parent ($_.file.Substring('packages/'.Length))
+              $name = $_.name
+            }
+            [pscustomobject]@{issue=$_.issue; file=$_.file; unit=$unit; name=$name; reason=$_.reason}
+          }
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain|FollowsNestedFileLinks|KeepsEachMissedSpelling|RestsAcrossEditWaves|RestartsSemanticDiagnostics|FollowsPathSpelling)'
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentManifestEditResolvesModulesAgain|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
@@ -3994,6 +3754,7 @@ jobs:
               }
               foreach ($case in $group.Group) {
                 $name = $case.name
+                if ($case.issue) { "[$phase] #$($case.issue) $name" }
                 if ($events) {
                   if (!$failedTests[$name]) { $errorsFound.Add("[$phase] missing failure for $name") }
                 } else {
@@ -4007,8 +3768,9 @@ jobs:
                   }
                   if ($body -cnotmatch $result) { $errorsFound.Add("[$phase] missing $result") }
                 }
+                if (!$before) { continue }
                 foreach ($reason in $case.reason.Split(';')) {
-                  if ($before -and !([string]$diagnostics[$name]).Contains($reason)) {
+                  if (!([string]$diagnostics[$name]).Contains($reason)) {
                     $errorsFound.Add("[$phase] $name missing '$reason'")
                   }
                 }
@@ -4186,15 +3948,409 @@ jobs:
             git restore --source=HEAD --staged --worktree -- tests/test-ttsc/src/features/watch/test_unresolved_import_watch_finds_named_places_by_path.ts tests/test-ttsc/src/features/watch/test_watch_loop_answers_for_every_part_it_joins.ts tests/test-ttsc/src/features/compiler/test_resident_check_process_keeps_the_last_file_list_of_its_host.ts tests/test-ttsc/src/features/compiler/test_resident_check_process_owner_sends_an_unchanged_file_list_once.ts
             if ($LASTEXITCODE) { throw 'Cannot install the project release units' }
             Invoke-AuditedUnits 'restoreMarks' $restoreMarks
+          } catch {
+            $errorsFound.Add("[baseline] historical replay stopped: $_")
+          }
+          try {
+            # #3447 changed the first load after #3442. The earlier control
+            # demonstrates only the missing collection on the first edit.
+            git restore --source=24fc0dada570e94c6388547ee043aaac9f205070 --staged --worktree -- @trees
+            if ($LASTEXITCODE) { throw 'Cannot restore collection after the first load' }
+            git restore --source=HEAD --staged --worktree -- packages/ttsc/internal/compileserve/loaded_program_rests_with_its_answer_test.go
+            if ($LASTEXITCODE) { throw 'Cannot install the first load unit' }
+            Invoke-AuditedUnits 'firstLoad' $firstLoad
+          } catch {
+            $errorsFound.Add("[firstLoad] replay stopped: $_")
+          }
+          try {
+            git restore --source=HEAD --staged --worktree -- @trees
+            if ($LASTEXITCODE) { throw 'Cannot restore the integrated control' }
+            $batchFiles = @($batch.file | Sort-Object -Unique)
+            $batchFiles += 'tests/test-ttsc/src/internal/CapabilityProject.ts'
+            $batchFiles += 'tests/test-ttsc/src/internal/resident-transform-pool-caller.ts'
+            git restore --source=$env:GITHUB_SHA --staged --worktree -- @batchFiles
+            if ($LASTEXITCODE) { throw 'Cannot install the integrated regression units' }
+            # Separate pack marker lookup from opening the observed entry.
+            git restore --source=520ab3ffadc8069de0ee6835ae84bd83ed961a28 --staged --worktree -- packages/ttsc/cmd/ttsc-cache/store.go
+            if ($LASTEXITCODE) { throw 'Cannot install the observation boundary from 520ab3ffa' }
+            # Supply the config reader at the original read sites.
+            git restore --source=5559a31ba55799c5640ff8736aed84c65edb02af --staged --worktree -- packages/lint/src/createTtscPlugin.ts
+            if ($LASTEXITCODE) { throw 'Cannot install the observation boundary from 5559a31ba' }
+            # Expose the original collector request without changing its scheduling.
+            git restore --source=eb80b36b2cbecc70330d447352eba3a6c1550f7e --staged --worktree -- packages/ttsc/internal/compileserve/run.go
+            if ($LASTEXITCODE) { throw 'Cannot install the observation boundary from eb80b36b2' }
+            Invoke-AuditedUnits 'ccdcfaa42' $batch
+          } catch {
+            $errorsFound.Add("[ccdcfaa42] replay stopped: $_")
           } finally {
             git restore --source=HEAD --staged --worktree -- @trees
-            if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
+            if ($LASTEXITCODE) { throw 'Cannot restore the control checkout' }
+            git switch --detach $env:GITHUB_SHA
+            if ($LASTEXITCODE) { throw 'Cannot select the pushed commit' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
           }
+      - name: Compare bridge discovery with the previous test runner
+        id: discovery_modules
+        if: always()
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git ls-files -z -- 'packages/ttsc/bridge/*go.mod' 'packages/ttsc/bridge/*_test.go' |
+            node --input-type=module -e '
+              import assert from "node:assert/strict";
+              import { execFileSync } from "node:child_process";
+              import { readFileSync } from "node:fs";
+              import { goBridgeTestModules } from "./config/goBridgeTestModules.ts";
+              const previous = execFileSync("git", ["show", process.env.CONTROL_BASE + ":config/test-go.mjs"], { encoding: "utf8" });
+              const listed = previous.match(/packages\/ttsc\/bridge\/\w+/g);
+              console.log("Previous explicit bridge modules", listed);
+              assert.deepEqual(listed, ["ast", "compiler", "vfs"].map(name => "packages/ttsc/bridge/" + name));
+              const selected = goBridgeTestModules(readFileSync(0, "utf8").split("\0"));
+              console.log("Selected bridge modules", selected);
+              for (const name of ["ast", "compiler", "core", "diagnosticwriter", "vfs"])
+                assert(selected.includes("packages/ttsc/bridge/" + name), "Missing " + name);
+            '
+      - name: Build the pushed launcher for the watch trace
+        id: launcher
+        if: always()
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          pnpm --filter ttsc exec tsc --noCheck
+          pnpm --filter ttsc exec node build/pack.cjs
+      # RSS cannot tell live data from the room the collector allows (#3063).
+      # Print both for the workload of the watch benchmark. No limit is set:
+      # the numbers belong to one machine.
+      - name: Trace the resident compiler heap across full replacements
+        id: heap_trace
+        if: always()
+        shell: bash
+        run: |
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/src' EXIT
+          go build -o "$RUNNER_TEMP/ttsc-compile" ./packages/ttsc/cmd/ttsc-compile
+          cat >"$RUNNER_TEMP/heap-trace.cjs" <<'TRACE'
+          const { spawn } = require("node:child_process");
+          const fs = require("node:fs");
+          const { createRequire } = require("node:module");
+          const path = require("node:path");
+          const readline = require("node:readline");
+          const rest = (ms) => new Promise((done) => setTimeout(done, ms));
+          const root = path.resolve("packages/ttsc");
+          const local = createRequire(path.join(root, "package.json"));
+          const manifest = local.resolve("typescript/package.json");
+          const { version, gitHead } = local(manifest);
+          const tsc = path.join(
+            path.dirname(
+              createRequire(manifest).resolve(
+                `@typescript/typescript-linux-${process.arch}/package.json`,
+              ),
+            ),
+            "lib/tsc",
+          );
+          const command = ["-p", "tsconfig.json", "--noEmit"];
+          const start = (program, args) => {
+            const child = spawn(program, args, {
+              cwd: root,
+              env: { ...process.env, GODEBUG: "gctrace=1" },
+            });
+            let trace = "";
+            child.stderr.setEncoding("utf8").on("data", (text) => (trace += text));
+            const memory = (field) => {
+              const status = fs.readFileSync(`/proc/${child.pid}/status`, "utf8");
+              const found = new RegExp(`${field}:\\s+(\\d+) kB`).exec(status);
+              return found ? Number(found[1]) / 1024 : undefined;
+            };
+            // Every collection as start->end->live MB, its goal and its cause.
+            const collections = () => {
+              const found = trace.matchAll(
+                /(\d+->\d+->\d+) MB, (\d+) MB goal[^\n]*?(\(forced\))?\n/g,
+              );
+              const list = [...found].map(
+                ([, sizes, goal, forced]) => `${sizes}/${goal}${forced ? "F" : ""}`,
+              );
+              trace = "";
+              return list.join(" ");
+            };
+            return { child, memory, collections };
+          };
+          const alone = async () => {
+            const { child, memory, collections } = start(tsc, command);
+            child.stdout.resume();
+            let peak = 0;
+            const poll = setInterval(() => {
+              try {
+                peak = Math.max(peak, memory("VmHWM") ?? 0);
+              } catch {}
+            }, 5);
+            const from = performance.now();
+            const status = await new Promise((done) => child.once("close", done));
+            clearInterval(poll);
+            console.log(
+              `tsc alone: status=${status} ms=${(performance.now() - from).toFixed(0)} peak=${peak.toFixed(1)} gc ${collections()}`,
+            );
+          };
+          const main = async () => {
+            const files = fs
+              .readdirSync(path.join(root, "src"), {
+                recursive: true,
+                encoding: "utf8",
+              })
+              .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
+              .sort()
+              .map((file) => path.join(root, "src", file));
+            const originals = files.map((file) => fs.readFileSync(file, "utf8"));
+            for (let i = 0; i < 3; ++i) await alone();
+            const host = start(path.join(process.env.RUNNER_TEMP, "ttsc-compile"), [
+              tsc,
+              version,
+              gitHead,
+              ...command,
+            ]);
+            const lines = readline
+              .createInterface({ input: host.child.stdout })
+              [Symbol.asyncIterator]();
+            const wave = async (name, count, body, first = 0) => {
+              const changed = files.slice(first, first + count);
+              changed.forEach((file, i) =>
+                fs.writeFileSync(file, originals[first + i] + body(first + i)),
+              );
+              const before = host.memory("VmRSS");
+              fs.writeFileSync(`/proc/${host.child.pid}/clear_refs`, "5");
+              host.collections();
+              const from = performance.now();
+              host.child.stdin.write(
+                JSON.stringify({ complete: true, programFilesHeld: true, changed }) +
+                  "\n",
+              );
+              const { value, done } = await lines.next();
+              if (done) throw new Error(`${name}: the compiler ended`);
+              const ms = performance.now() - from;
+              const reply = JSON.parse(value);
+              if (reply.declined) throw new Error(`${name}: declined`);
+              const { parsedFiles, checkedFiles, reused } = reply.telemetry;
+              console.log(
+                `${name}: status=${reply.status} reused=${reused} parsed=${parsedFiles} checked=${checkedFiles} ms=${ms.toFixed(0)} before=${before.toFixed(1)} peak=${host.memory("VmHWM").toFixed(1)} after=${host.memory("VmRSS").toFixed(1)} gc ${host.collections()}`,
+              );
+            };
+            const pause = async () => {
+              await rest(4000);
+              console.log(
+                `rested: rss=${host.memory("VmRSS").toFixed(1)} gc ${host.collections()}`,
+              );
+            };
+            const clean = (k) => (i) => `\nexport const probeTrace${i} = ${k};\n`;
+            const wrong = (i) => `\nexport const probeTrace${i}: string = ${i};\n`;
+            await wave("first load", 0, clean(0));
+            await pause();
+            await wave("full after rest", files.length, clean(1));
+            await wave("full again", files.length, clean(2));
+            await wave("full errors", files.length, wrong);
+            await wave("full repair", files.length, clean(3));
+            await wave("one edit", 1, clean(4));
+            await wave("100 edits", 100, clean(5));
+            await wave("100 edits again", 100, clean(6));
+            await wave("full after partial", files.length, clean(7));
+            await pause();
+            await wave("one edit after rest", 1, clean(8));
+            await wave("100 edits after rest", 100, clean(9));
+            await pause();
+            // The ten edits of the watch benchmark, one build for each.
+            const ten = async (name, body) => {
+              for (let i = 0; i < 10; ++i) {
+                await wave(`${name} ${i + 1}`, 1, body, i);
+                await rest(120);
+              }
+            };
+            await ten("spaced edit", clean(10));
+            await ten("spaced error", wrong);
+            await wave("10 repairs", 10, clean(11));
+            await wave("100 edits after ten", 100, clean(12));
+            await pause();
+            host.child.stdin.end();
+          };
+          main().catch((error) => {
+            console.error(error);
+            process.exit(1);
+          });
+          TRACE
+          node "$RUNNER_TEMP/heap-trace.cjs" 2>&1 | tee "$RUNNER_TEMP/heap_trace.log"
+      # A build over every source starts about 400 ms after the last write.
+      # Profile each thread of the launcher over such waves. No limit is set:
+      # the numbers belong to one machine.
+      - name: Profile the watch threads across full edits
+        id: watch_trace
+        if: always()
+        shell: bash
+        run: |
+          trap 'git restore --source=HEAD --worktree -- packages/ttsc/src' EXIT
+          mkdir -p "$RUNNER_TEMP/watch-bin" "$RUNNER_TEMP/watch-trace"
+          go build -o "$RUNNER_TEMP/watch-bin/" ./packages/ttsc/cmd/ttsc ./packages/ttsc/cmd/ttsc-compile
+          cat >"$RUNNER_TEMP/watch-hook.cjs" <<'HOOK'
+          const fs = require("node:fs");
+          const inspector = require("node:inspector");
+          const path = require("node:path");
+          const { threadId } = require("node:worker_threads");
+          const directory = process.env.WATCH_TRACE;
+          const session = new inspector.Session();
+          session.connect();
+          session.post("Profiler.enable");
+          session.post("Profiler.setSamplingInterval", { interval: 100 });
+          const summarize = ({ nodes, samples, timeDeltas }) => {
+            const byId = new Map(nodes.map((node) => [node.id, node]));
+            for (const node of nodes)
+              for (const child of node.children ?? []) byId.get(child).parent = node;
+            const name = ({ callFrame: f }) =>
+              `${f.functionName || "(anonymous)"} ${path.basename(f.url)}:${f.lineNumber + 1}`;
+            const own = new Map();
+            const all = new Map();
+            const add = (map, key, ms) => map.set(key, (map.get(key) ?? 0) + ms);
+            samples.forEach((id, i) => {
+              const ms = timeDeltas[i] / 1000;
+              let node = byId.get(id);
+              add(own, name(node), ms);
+              const seen = new Set();
+              for (; node !== undefined; node = node.parent) {
+                const key = name(node);
+                if (!seen.has(key)) add(all, key, ms);
+                seen.add(key);
+              }
+            });
+            const top = (map, count) =>
+              [...map]
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, count)
+                .map(([key, ms]) => `    ${ms.toFixed(1).padStart(8)} ${key}`)
+                .join("\n");
+            return `  self\n${top(own, 30)}\n  total\n${top(all, 60)}\n`;
+          };
+          let phase = "";
+          setInterval(() => {
+            let next = "";
+            try {
+              next = fs.readFileSync(path.join(directory, "phase"), "utf8");
+            } catch {}
+            if (next === phase) return;
+            const ended = phase;
+            phase = next;
+            if (next !== "") session.post("Profiler.start");
+            else
+              session.post("Profiler.stop", (error, result) => {
+                fs.writeFileSync(
+                  path.join(directory, `${ended}.${process.pid}.${threadId}.txt`),
+                  error ? String(error.message) : summarize(result.profile),
+                );
+              });
+          }, 20).unref();
+          HOOK
+          cat >"$RUNNER_TEMP/watch-trace.cjs" <<'TRACE'
+          const { fork } = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const directory = process.env.WATCH_TRACE;
+          const phase = path.join(directory, "phase");
+          const rest = (ms) => new Promise((done) => setTimeout(done, ms));
+          const root = path.resolve("packages/ttsc");
+          const main = async () => {
+            const files = fs
+              .readdirSync(path.join(root, "src"), {
+                recursive: true,
+                encoding: "utf8",
+              })
+              .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
+              .sort()
+              .map((file) => path.join(root, "src", file));
+            const originals = files.map((file) => fs.readFileSync(file, "utf8"));
+            const child = fork(
+              path.join(root, "lib/launcher/ttsc.js"),
+              ["--watch", "--preserveWatchOutput", "--noEmit", "-p", "tsconfig.json"],
+              {
+                cwd: root,
+                execArgv: [],
+                stdio: ["ignore", "pipe", "inherit", "ipc"],
+                env: {
+                  ...process.env,
+                  NODE_OPTIONS: `--require ${path.join(process.env.RUNNER_TEMP, "watch-hook.cjs")}`,
+                  TTSC_BINARY: path.join(process.env.RUNNER_TEMP, "watch-bin/ttsc"),
+                },
+              },
+            );
+            let from = performance.now();
+            let marks = [];
+            let ended = false;
+            child.once("exit", () => (ended = true));
+            child.stdout.setEncoding("utf8").on("data", (text) => {
+              const at = (performance.now() - from).toFixed(0);
+              for (const [mark] of text.matchAll(/rebuilding|build (?:complete|failed)/g))
+                marks.push(`${mark}@${at}`);
+            });
+            let sequence = 0;
+            const settle = () =>
+              new Promise((resolve, reject) => {
+                const id = `settle-${++sequence}`;
+                const hear = (message) => {
+                  if (message?.type !== "ttsc.watch.settled" || message.id !== id)
+                    return;
+                  child.off("message", hear);
+                  resolve();
+                };
+                child.on("message", hear);
+                child.once("exit", () => reject(new Error("the watch ended")));
+                child.send({ id, type: "ttsc.watch.settle" });
+              });
+            while (!marks.some((mark) => mark.startsWith("build"))) {
+              if (ended) throw new Error("the watch ended");
+              await rest(20);
+            }
+            await settle();
+            console.log(`first ${marks.join(" ")}`);
+            for (const count of [1, 100, files.length])
+              for (let round = 0; round < 4; ++round) {
+                // The first round warms the threads up.
+                const name = `${count}-files-round-${round}`;
+                if (round !== 0) fs.writeFileSync(phase, name);
+                await rest(200);
+                marks = [];
+                from = performance.now();
+                for (let i = 0; i < count; ++i)
+                  fs.writeFileSync(
+                    files[i],
+                    `${originals[i]}\nexport const probeTrace${i} = ${round};\n`,
+                  );
+                const written = performance.now() - from;
+                while (!marks.some((mark) => mark.startsWith("build"))) {
+                  if (ended) throw new Error("the watch ended");
+                  await rest(5);
+                }
+                await settle();
+                console.log(
+                  `${name}: written=${written.toFixed(0)} ${marks.join(" ")}`,
+                );
+                fs.rmSync(phase, { force: true });
+                await rest(400);
+              }
+            for (const file of fs.readdirSync(directory).sort())
+              if (/round-3\./.test(file))
+                console.log(
+                  `${file}\n${fs.readFileSync(path.join(directory, file), "utf8")}`,
+                );
+            await new Promise((resolve) => {
+              child.once("exit", resolve);
+              child.send({ id: "stop", type: "ttsc.watch.stop" });
+            });
+          };
+          main().then(
+            () => process.exit(0),
+            (error) => {
+              console.error(error);
+              process.exit(1);
+            },
+          );
+          TRACE
+          WATCH_TRACE="$RUNNER_TEMP/watch-trace" timeout 180 node "$RUNNER_TEMP/watch-trace.cjs" 2>&1 | tee "$RUNNER_TEMP/watch_trace.log"
       - name: Generate public facades for the final tree comparison
         id: facades
         if: always()
@@ -4204,10 +4360,22 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'facades.log'
           pnpm --filter ttsc shim:facade 2>&1 | Tee-Object -FilePath $log -Append
           $env:GOWORK = 'off'
-          go -C packages/ttsc/shim/core mod tidy 2>&1 | Tee-Object -FilePath $log -Append
+          foreach ($module in 'checker', 'core', 'scanner', 'tsoptions') {
+            $directory = "packages/ttsc/shim/$module"
+            go -C $directory mod tidy 2>&1 | Tee-Object -FilePath $log -Append
+            git hash-object "$directory/go.mod"
+          }
           $env:GOWORK = $null
-          git hash-object packages/ttsc/shim/core/go.mod
           pnpm --filter @ttsc/test-ttsc start --include=shipped_go_mod_manifests_need_no_go_tool 2>&1 | Tee-Object -FilePath $log -Append
+      - name: Print the generated facade patch before formatting
+        id: generated
+        if: always()
+        shell: bash
+        run: |
+          git diff --stat -- packages/ttsc/shim
+          # Log prefixes and blank-line normalization can damage a raw patch.
+          git diff --no-color --binary --full-index -- packages/ttsc/shim |
+            base64 -w 96 | sed 's/^/TTSC-FACADE: /'
       - name: Verify formatting
         id: formatting
         if: always()
@@ -4279,7 +4447,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|publication|885bf7a65|readers|restart|declarations|restoreMarks|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|publication|885bf7a65|readers|restart|declarations|restoreMarks|firstLoad|ccdcfaa42|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }
