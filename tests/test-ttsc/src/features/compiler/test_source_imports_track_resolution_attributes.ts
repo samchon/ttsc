@@ -44,7 +44,11 @@ export function test_source_imports_track_resolution_attributes(): void {
       const source = `${text}\nconst n = ${body};`;
       fs.writeFileSync(file, source);
       const list = joining.joins({ changed: [file], complete: true }, members);
-      const names = silent.read(files, () => source, () => true);
+      const names = silent.read(
+        files,
+        () => source,
+        () => true,
+      );
       assert.equal(names, "dep");
       return { key: silent.lookupKey, list };
     };

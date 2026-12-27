@@ -127,7 +127,7 @@ export namespace SourceImports {
         at = skipComments(text, at, scan);
       }
       // Type imports put a colon between the keyword and the attributes.
-      if (at < scan.until && text[at] === ":" && (kinds & ATTRIBUTE)) {
+      if (at < scan.until && text[at] === ":" && kinds & ATTRIBUTE) {
         kinds = ATTRIBUTE;
         at = skipComments(text, at + 1, scan);
       }
@@ -145,7 +145,7 @@ export namespace SourceImports {
       }
       // An apparent name in a comment inside the attributes must not
       // truncate a later mode. Search keywords independently of names.
-      if ((kinds & ATTRIBUTE) && text[at] === "{" && !direct) {
+      if (kinds & ATTRIBUTE && text[at] === "{" && !direct) {
         if (at >= through) through = attributesEnd(text, at);
         continue;
       }
