@@ -17,12 +17,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    policy.
  * 2. Require reproof for unresolved ASCII names and Unicode aliases in both
  *    directions.
- * 3. On Windows require revalidation for unmatched ASCII and short-name events,
- *    while a natively resolved existing alias records its definite mutation.
+ * 3. On Windows require revalidation for unmatched ASCII and short-name events.
+ * 4. On every system require the definite mutation instead if the real path of an
+ *    ASCII event is the input.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createHostInputMutationTracker through its watch seam. Unresolved ASCII names and Unicode spelling uncertainty set unverified without inventing membershipChanged. Native stat and realpath independently distinguish a currently resolved ASCII alias, which records its exact mutation instead. Every fresh tracker closes its one handle in finally.
  * @evidence contracts/testing.md#independent-expectations Unicode code-unit inequality does not rule out native aliasing. Microsoft's FILE_NOTIFY_INFORMATION allows long or short event names and SetFileShortNameW allows caller-assigned NTFS aliases. Native stat device/inode and realpath equality distinguish the existing ASCII alias without invoking the tracker as an oracle. Unverified true withdraws uncertain authority and membershipChanged false preserves uncertainty; a currently resolved alias instead records membershipChanged true and its reported path.
- * @evidence contracts/testing.md#distinguishing-cases Fresh rows cover unresolved ordinary names, composed/decomposed, Kelvin-to-ASCII and Unicode-requested unmatched ASCII events; Windows adds both long/short directions, including a genuinely resolved existing alias when the native filesystem provides one. An event's code units alone cannot certify irrelevance on other filesystem views either. The observer's unchanged-input case owns the adjacent quiet-state negative. Metadata validation owns the subsequent content verdict.
+ * @evidence contracts/testing.md#distinguishing-cases Fresh rows cover unresolved ordinary names, composed/decomposed, Kelvin-to-ASCII and Unicode-requested unmatched ASCII events; Windows adds both long/short directions. Each ASCII event is a genuinely resolved existing alias where the native filesystem makes it one, as macOS does for the Kelvin sign. An event's code units alone cannot certify irrelevance on other filesystem views either. The observer's unchanged-input case owns the adjacent quiet-state negative. Metadata validation owns the subsequent content verdict.
  * @evidence contracts/testing.md#execution-ownership The test-unplugin runner discovers this async entry and calls authored tracker construction over a real temporary tree through supplied watch/caseSensitive capabilities. Events are invoked in-process; no native watcher, broker or compiler runs. Tracker close executes in finally.
  */
 export async function test_host_input_tracker_rechecks_native_unicode_alias_events(): Promise<void> {
@@ -62,7 +63,9 @@ async function assertTrackerAuthority(
   fs.writeFileSync(input, "{}");
   const reported = path.join(directory, event);
   let resolvedAlias = false;
-  if (process.platform === "win32" && !/[^\x00-\x7f]/.test(name + event)) {
+  // macOS leads from K to a file named with the Kelvin sign, Windows from a
+  // short name to the long one. An event name outside ASCII is never resolved.
+  if (!/[^\x00-\x7f]/.test(event)) {
     try {
       const expected = fs.statSync(input, { bigint: true });
       const observed = fs.statSync(reported, { bigint: true });

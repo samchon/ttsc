@@ -15,6 +15,7 @@ import { registerBrokeredMutationTracker } from "./broker/registerBrokeredMutati
 import { usesWatchBroker } from "./broker/usesWatchBroker";
 import { closeDirectoryWatches } from "./closeDirectoryWatches";
 import { coveringWatchRoot } from "./coveringWatchRoot";
+import { createPathAliasMatcher } from "./createPathAliasMatcher";
 import { openDirectoryWatch } from "./openDirectoryWatch";
 import { pathTraversesSymbolicLink } from "./pathTraversesSymbolicLink";
 import { recordProjectChange } from "./recordProjectChange";
@@ -71,7 +72,8 @@ const MAX_HOST_INPUT_WATCH_SCOPES = 16;
  *   identities; lexical aliases and junctions
  *   cannot certify quiet old physical targets as current inputs.
  *   Unicode spelling and native alternate names cannot be excluded merely by
- *   comparing event code units with the indexed names.
+ *   comparing event code units with the indexed names. An existing object is
+ *   compared by its file id with the tracked names it could share.
  * @evidence contracts/performance.md#efficient-algorithms
  *   Sets and directory maps index inputs, scopes and ancestors; shared ancestry
  *   walks avoid rescanning common components. Event classification follows its
@@ -443,9 +445,10 @@ export async function createHostInputMutationTracker(
    * an event the backend could not attribute to a name may concern any input
    * below the watched directory, so it always counts.
    */
-  // Whether a path names an existing object that no other name can reach:
+  // Whether a path names an existing object with one entry in the file system:
   // not a link, and not a file with a second hard link, whose writes could
-  // land on a tracked input without an event on its name.
+  // land on a tracked input without an event on its name. The one entry can
+  // still answer to several names, which `namesTracked` tells.
   const distinctExistingObject = (location: string): boolean => {
     try {
       const stats = filesystem.lstat(location);
@@ -454,6 +457,11 @@ export async function createHostInputMutationTracker(
       return false;
     }
   };
+  const namesTracked = createPathAliasMatcher(
+    () => tracked.keys(),
+    identities,
+    filesystem,
+  );
   const classify = (
     directory: string,
     filename: string | null,
@@ -495,7 +503,7 @@ export async function createHostInputMutationTracker(
     ) {
       // A different Unicode spelling needs native metadata. It does not
       // establish a membership mutation. An ASCII alias of a Unicode input is
-      // told below, where an existing object resolves to its own identity.
+      // told below by the object that both names lead to.
       tracker.unverified = true;
       return undefined;
     }
@@ -533,16 +541,19 @@ export async function createHostInputMutationTracker(
         return "mutation";
       }
     }
-    // An object that exists now resolves to its own identity under every alias,
-    // so one that is neither a link nor a second name of a file, and resolves
-    // to nothing tracked above, is a different object. A recursive backend
-    // (macOS, Windows) hears every write below the project root, and
-    // withdrawing authority for each sent every later delivery past its
-    // notifications.
-    if (distinctExistingObject(changed)) return undefined;
-    // A missing native alias cannot be recovered by current realpath. Neither
-    // ASCII spelling nor OS name proves this event unrelated to a tracked path.
-    // Keep exact metadata validation without inventing a membership mutation.
+    // An existing object that is neither a link nor a second name of a file,
+    // and that no tracked name leads to, is a different object. Its key alone
+    // does not tell: an input recorded while it was missing keeps the spelling
+    // it was asked by, and a file system can return the spelling it was given.
+    // A recursive backend (macOS, Windows) hears every write below the project
+    // root, and withdrawing authority for each sent every later delivery past
+    // its notifications.
+    if (distinctExistingObject(changed) && !namesTracked(changed, directory))
+      return undefined;
+    // Another name of a tracked path can have changed that path. A missing
+    // native alias cannot be recovered by current realpath. Neither ASCII
+    // spelling nor OS name proves this event unrelated to a tracked path. Keep
+    // exact metadata validation without inventing a membership mutation.
     tracker.unverified = true;
     return undefined;
   };

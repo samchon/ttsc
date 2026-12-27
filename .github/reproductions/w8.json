@@ -82,5 +82,17 @@
       "tests/test-unplugin/src/features/transform/test_inherited_paths_are_cleared_by_null.ts"
     ],
     "failures": ["inherits no alias from below a null"]
+  },
+  {
+    "issue": 3654,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_host_input_tracker_withdraws_for_every_name_of_an_input.ts",
+      "tests/test-unplugin/src/features/transform/test_project_tracker_withdraws_for_every_name_of_a_member.ts"
+    ],
+    "with": ["tests/test-unplugin/src/internal/createAliasingVolume.ts"],
+    "failures": [
+      "an input changed under another name",
+      "authority after src/SETTIN~1.JSO for src/settings.json, aliased"
+    ]
   }
 ]
