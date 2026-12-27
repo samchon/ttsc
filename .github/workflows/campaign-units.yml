@@ -4359,7 +4359,30 @@ jobs:
             git restore --source=HEAD --worktree -- @rootSources
             if ($LASTEXITCODE) { throw 'Cannot restore single-root admission' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers + $rootInputs)
+          $scans = @(
+            [pscustomobject]@{
+              issue = '3499'
+              unit = 'test-ttsc'
+              name = 'typescript_export_scan_discards_stale_names'
+              reason = 'scan kept the old export name'
+            }
+            [pscustomobject]@{
+              issue = '3499'
+              unit = 'test-ttsc'
+              name = 'typescript_export_scan_transfers_only_current_output'
+              reason = 'scan handed off stale code'
+            }
+          )
+          $scan = 'packages/ttsc/src/launcher/internal/runtime/TypeScriptExportScan.ts'
+          try {
+            git restore --source=b2da057a9c3e6941aa4cf1fb284604252970617c --worktree -- $scan
+            if ($LASTEXITCODE) { throw 'Cannot restore the earlier TypeScript scan' }
+            Invoke-AuditedUnits 'b2da057a9' $scans
+          } finally {
+            git restore --source=HEAD --worktree -- $scan
+            if ($LASTEXITCODE) { throw 'Cannot restore TypeScript scan invalidation' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers + $rootInputs + $scans)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
