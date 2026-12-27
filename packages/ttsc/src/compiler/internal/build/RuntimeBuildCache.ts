@@ -43,7 +43,8 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
  * outputs into its own run by another rename, without compiling or reading
  * them; a caller that cannot run a program publishes it in place instead. A
  * parked emit takes priority over a stored check failure when its inputs
- * return. An adoption already published serves as a fallback for a torn pair.
+ * return. Managed copies of completed publications serve as fallbacks for
+ * a torn pair.
  *
  * @evidence contracts/common.md#principled-implementation Hashed identities select a checksummed JSON record. RuntimeEmitBundle binds its index and exact bytes to the record. A parked job instead covers the producer's proof, output names, identities, sizes and timestamps. Damage preserving all those facts is undetectable until a separate byte witness exists. Native normalization rejects absolute, dot, parent and Windows drive-relative output coordinates. Relocation changes producer output coordinates and private-root stream text while retaining source paths.
  * @evidence contracts/common.md#clear-and-simple-design One operation coordinates lookup, proof, restore, adoption and publication, and one Publication hands the deferred part to its caller; RuntimeEmitBundle owns lazy byte representation, while the identity, the replay and producer validation remain separate callbacks.
@@ -195,7 +196,9 @@ export namespace RuntimeBuildCache {
    * admission, when free, until it is stored, parked again or abandoned. A new
    * holder checks for records, parks and variable sets published since lookup,
    * including replacements of refused entries. Both paths allow one retry
-   * through the normal proofs.
+   * through the normal proofs. Managed stores retain parked outputs for
+   * recovery. Only a completed publication moves their lookup behind the
+   * archive.
    *
    * @evidence contracts/common.md#principled-implementation Lookup admits producer inputs and replays the stored observations. Before delivery, all coordinates must relocate inside the run and every claimed output must appear in the validated index. Proof refusals carry diagnostic paths only. Publication brackets the build with a second proof.
    * @evidence contracts/common.md#clear-and-simple-design Identity, proof and build callbacks expose their independent responsibilities while the operation alone owns storage and restore cleanup.
@@ -377,6 +380,7 @@ export namespace RuntimeBuildCache {
     }
     const directory = props.directory;
     if (props.canChange?.(directory) === false) return props.build();
+    const inline = props.defer === undefined && props.parkIn === undefined;
     const launcherAdopts =
       props.canChange !== undefined &&
       props.parkIn === undefined &&
@@ -942,11 +946,12 @@ export namespace RuntimeBuildCache {
       // Refused for its size only: finished stepping, but still parked when
       // the program ends (samchon/ttsc#2153).
       let parkable = false;
-      // A publishing park-in process leaves the build to its run owner until
-      // it is stored, and then takes that back (`withdraw`).
+      // A publishing park-in process leaves the build to its run owner.
+      // Only completing both renames changes that request's priority.
       const publishing =
         props.parkIn !== undefined && props.defer !== undefined;
-      let withdraw: (() => void) | undefined;
+      let receipt = carried?.receipt;
+      let completion: string | undefined;
       // Close the suspended recorder or replay so its input session can end.
       // No later step can run after this transfer or cancellation (#3393).
       function stop(): void {
@@ -993,24 +998,23 @@ export namespace RuntimeBuildCache {
                 admission?.release();
                 return (parkable = true);
               }
-              if (next.value === true) withdraw?.();
-              if (
-                next.value === true &&
-                carried?.launcherAdoption !== undefined
-              ) {
+              if (next.value === true && receipt !== undefined) {
                 try {
-                  if (
-                    props.canChange?.(carried.directory) === true &&
-                    parkedIdentity(carried.directory) ===
-                      carried.launcherAdoption.carriedIdentity
-                  )
-                    fs.writeFileSync(
-                      path.join(carried.directory, PUBLISHED_FALLBACK),
-                      "",
-                      { flag: "wx" },
+                  if (props.canChange === undefined) fs.unlinkSync(receipt);
+                  else if (carried !== undefined)
+                    markPublished(
+                      carried.directory,
+                      carried.launcherAdoption?.carriedIdentity ??
+                        carried.identity,
+                      props.canChange,
                     );
+                  else if (
+                    completion !== undefined &&
+                    props.canChange(path.dirname(completion))
+                  )
+                    fs.writeFileSync(completion, "", { flag: "wx" });
                 } catch {
-                  /* The receipt still preserves the build if marking fails. */
+                  /* An unchanged receipt still preserves the build. */
                 }
               }
               admission?.release();
@@ -1143,41 +1147,18 @@ export namespace RuntimeBuildCache {
       if (settled) return props.defer !== undefined && transfer();
       if (props.parkIn === undefined) return transfer();
       if (publishing && markerProofs === undefined) {
-        // A prebuild worker stores its builds after building them. Until a
-        // build is stored, the request saved for it, or the receipt its
-        // adoption saved, leaves it to the run owner, so a worker stopped
-        // first loses nothing. A stored build takes that back: an ordinary
-        // store forgets it, and a system store keeps an adopted directory as
-        // the fallback a torn record needs.
-        let receipt = carried?.receipt;
+        // A fresh prebuild has no carried directory to mark. Keep its
+        // receipt intact across interruption and signal completion beside
+        // it only after publication (#3538).
         if (carried === undefined && belongs())
           try {
-            receipt = saveParkRequest(
-              props.parkIn,
-              plan(false),
-              props.canChange,
-            );
+            const request = plan(false);
+            receipt = saveParkRequest(props.parkIn, request, props.canChange);
+            if (props.canChange !== undefined && receipt !== undefined)
+              completion = publicationReceipt(props.parkIn, request);
           } catch {
             /* Stopped before it is stored, this build is lost to later runs. */
           }
-        withdraw = () => {
-          try {
-            if (props.canChange === undefined) {
-              if (receipt !== undefined) fs.unlinkSync(receipt);
-            } else if (
-              carried?.identity !== undefined &&
-              props.canChange(carried.directory) &&
-              parkedIdentity(carried.directory) === carried.identity
-            )
-              fs.writeFileSync(
-                path.join(carried.directory, PUBLISHED_FALLBACK),
-                "",
-                { flag: "wx" },
-              );
-          } catch {
-            /* Parked again, the build is adopted and stored by a later run. */
-          }
-        };
         return transfer();
       }
       try {
@@ -1304,6 +1285,13 @@ export namespace RuntimeBuildCache {
           if (publishedFallback) hasPublishedFallback = true;
           if (publishedFallback !== fallbackOnly || !arrived(parked)) continue;
           if (!waited) (inspectedParks ??= new Set()).add(parked);
+          const backup =
+            inline &&
+            !fallbackOnly &&
+            props.canChange !== undefined &&
+            isParkedAddress(directory, parked)
+              ? parkedCandidateIdentity(parked)
+              : undefined;
           const job = (() => {
             try {
               const jobFile = path.join(parked, "job.json");
@@ -1321,7 +1309,7 @@ export namespace RuntimeBuildCache {
           }
           try {
             const outputs = path.join(parked, "outputs");
-            if (props.defer === undefined && props.parkIn === undefined) {
+            if (inline) {
               if (!canMoveTree(parked, props.canChange)) continue;
               // An oversized build stays parked for the runs that adopt it.
               published =
@@ -1342,7 +1330,16 @@ export namespace RuntimeBuildCache {
                 ) === true;
               // Managed readers retain the parked output because the two
               // public files can be torn by another publisher.
-              if (published && props.canChange === undefined) discard(parked);
+              if (published) {
+                if (props.canChange === undefined) discard(parked);
+                else if (backup !== undefined)
+                  markPublished(
+                    parked,
+                    backup,
+                    props.canChange,
+                    parkedCandidateIdentity,
+                  );
+              }
               if (published && fallbackOnly) {
                 const restored = lookup(candidate);
                 if (restored !== "missing" && restored !== undefined)
@@ -1492,8 +1489,8 @@ export namespace RuntimeBuildCache {
     };
     const freshParked = tryParked(false);
     if (freshParked !== undefined) return freshParked;
-    // A fresh parked build may be newer than the record. An adopted launcher
-    // build parked after publication is a backup for a torn record/bundle.
+    // Unpublished work may be newer than the record. Completed publications
+    // keep a managed backup in case either half of the archive is torn.
     let missing = true;
     for (const candidate of candidates) {
       const reused = lookup(candidate);
@@ -1523,8 +1520,7 @@ export namespace RuntimeBuildCache {
     // Managed replacement needs the same listing to remember the previous
     // parks. Capture only those present before the build starts.
     const previousParked =
-      props.canChange === undefined ||
-      (props.defer === undefined && props.parkIn === undefined)
+      props.canChange === undefined || inline
         ? undefined
         : new Array<{ directory: string; identity: string }>();
     const inspectAtAdmission = (recheck: boolean): boolean => {
@@ -1766,10 +1762,7 @@ export namespace RuntimeBuildCache {
           ? undefined
           : RuntimeProjectMarker.capture(props.emitDir, result.emittedSources);
       // A rejected dependency has no execution window for deferred work.
-      if (
-        result.checkFailed ||
-        (props.defer === undefined && props.parkIn === undefined)
-      ) {
+      if (result.checkFailed || inline) {
         finish(
           result,
           publication(result, props.emitDir, props.emitDir, record, {
@@ -1869,7 +1862,7 @@ export namespace RuntimeBuildCache {
      *
      * @evidence contracts/common.md#principled-implementation The request carries exactly what park writes and moves, so performing it later in another process parks the same build.
      * @evidence contracts/common.md#clear-and-simple-design One serializable value separates deciding to park from moving the outputs.
-     * @evidence contracts/common.md#prohibited-implementation-shortcuts A finished publication returns nothing, so a stored build is never parked as well.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A finished publication returns no new request. A managed run can retain a previously saved request for recovery.
      * @evidence contracts/common.md#meaningful-documentation The prose states the cross-process use and the end of the publication.
      * @evidenceExclude contracts/portability.md#os-neutral-implementation The signature performs no native operation.
      * @evidenceExclude contracts/performance.md#efficient-algorithms The signature runs no algorithm.
@@ -1933,6 +1926,32 @@ export namespace RuntimeBuildCache {
    * ({@link Publication.request}) for the launcher.
    */
   const PARKS_DIRNAME = "parks";
+  const COMPLETION_SUFFIX = ".published";
+
+  // A fresh worker and its launcher share only the saved request. Tie the
+  // completion to its exact destination, output directory and sealed job.
+  function publicationReceipt(
+    runDir: string,
+    request: ParkRequest,
+  ): string | undefined {
+    const job = request.job;
+    if (
+      request.replacement === undefined ||
+      typeof job !== "object" ||
+      job === null ||
+      !("checksum" in job) ||
+      typeof job.checksum !== "string"
+    )
+      return undefined;
+    const key = digest(
+      JSON.stringify([
+        request.parked,
+        request.replacement.outputIdentity,
+        job.checksum,
+      ]),
+    );
+    return path.join(runDir, PARKS_DIRNAME, key + COMPLETION_SUFFIX);
+  }
 
   /** Persist a move before adoption can take output out of the store. */
   function saveParkRequest(
@@ -2043,7 +2062,7 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A malformed request is skipped; its outputs go with the run.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it.
    * @evidence contracts/portability.md#os-neutral-implementation Native readdir and read.
-   * @evidence contracts/performance.md#efficient-algorithms One small JSON read and one park per request.
+   * @evidence contracts/performance.md#efficient-algorithms Each receipt needs one JSON read and one park. The listing also includes empty completion markers, skipped without opening them.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Parking is an effect.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
@@ -2063,6 +2082,7 @@ export namespace RuntimeBuildCache {
     }
     for (const name of names)
       try {
+        if (name.endsWith(COMPLETION_SUFFIX)) continue;
         const file = path.join(parks, name);
         if (canChange !== undefined && !fs.lstatSync(file).isFile()) continue;
         const request = JSON.parse(
@@ -2093,6 +2113,8 @@ export namespace RuntimeBuildCache {
    * Perform a park request. A fresh build reserves a new directory and moves
    * its outputs beside its job. An adopted build already carries a job and
    * moves back to the store whole. A replay leaves an occupied address alone.
+   * A completed prebuild's receipt marks its fresh copy for recovery before
+   * readers can see the outputs.
    *
    * @param request A request from {@link Publication.request}.
    * @param runDir The build's owning run for a system cache.
@@ -2100,7 +2122,7 @@ export namespace RuntimeBuildCache {
    * @param canChange Current project and path ownership for a system cache.
    * @param recorded Whether the request came from a process's saved plan.
    * @returns Whether the build was parked.
-   * @evidence contracts/common.md#principled-implementation Fresh parking writes the job before moving the outputs. Earlier system candidates may retire only after the replacement's output stamps match and both jobs prove the same environment variant. Replay checks an already committed move the same way. Adoption recovery returns the carried directory whole.
+   * @evidence contracts/common.md#principled-implementation Fresh parking writes the job before moving the outputs. A completion marker names the destination, native output directory and job checksum. Only the matching directory can transfer that priority. Earlier system candidates may retire only after the replacement's output stamps match and both jobs prove the same environment variant. Replay checks an already committed move the same way. Adoption recovery returns the carried directory whole.
    * @evidence contracts/common.md#clear-and-simple-design One function serves the launcher's own publication and requests left by its program's processes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed move reports false. Only a successful exclusive mkdir permits rollback. A managed store also checks the tree before removal. A refused or failed rollback leaves the partial directory for collection.
    * @evidence contracts/common.md#meaningful-documentation The prose states the order and the failure effect.
@@ -2185,6 +2207,30 @@ export namespace RuntimeBuildCache {
         path.join(request.parked, "job.json"),
         JSON.stringify(request.job),
       );
+      // Only this attempt owns the new directory. Install the marker before
+      // making the backup available to readers.
+      if (
+        recorded &&
+        canChange !== undefined &&
+        runDir !== undefined &&
+        replacement !== undefined
+      )
+        try {
+          const completion = publicationReceipt(runDir, request);
+          if (
+            completion !== undefined &&
+            canChange(path.dirname(completion)) &&
+            fs.lstatSync(completion, { throwIfNoEntry: false })?.isFile() &&
+            parkedIdentity(request.outputs) === replacement.outputIdentity
+          )
+            fs.writeFileSync(
+              path.join(request.parked, PUBLISHED_FALLBACK),
+              "",
+              { flag: "wx" },
+            );
+        } catch {
+          /* Missing completion evidence leaves the build eligible. */
+        }
       fs.renameSync(request.outputs, path.join(request.parked, "outputs"));
       if (
         canChange !== undefined &&
@@ -2682,8 +2728,25 @@ export namespace RuntimeBuildCache {
 
   const PARKED_FORMAT = "ttsx-runtime-parked-v2";
 
-  /** An adopted launcher build kept as fallback after record publication. */
+  /** A managed build kept as a fallback after record publication. */
   const PUBLISHED_FALLBACK = "publication-completed";
+
+  /** A concurrent move can replace the parked tree during publication. */
+  function markPublished(
+    directory: string,
+    identity: string | undefined,
+    canChange: (directory: string) => boolean,
+    identify = parkedIdentity,
+  ): void {
+    if (
+      identity !== undefined &&
+      canChange(directory) &&
+      identify(directory) === identity
+    )
+      fs.writeFileSync(path.join(directory, PUBLISHED_FALLBACK), "", {
+        flag: "wx",
+      });
+  }
 
   /** A value as a publication step sequence with no step of its own. */
   // eslint-disable-next-line require-yield
