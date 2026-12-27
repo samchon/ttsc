@@ -98,7 +98,7 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * @evidence contracts/portability.md#os-neutral-implementation Node URL conversion, native filesystem paths and physical resolution preserve OS spelling boundaries. Actual public-hook probes select runtime capabilities, native emit uses executable arguments without shell interpolation, and unresolved filesystem observation refuses reusable descriptor proof.
  * @evidence contracts/performance.md#efficient-algorithms Source ownership indexes replace repeated whole-emit scans with indexed source/native-identity queries. On runtimes whose require.resolve consults public hooks and whose loader keeps native require, CommonJS JavaScript loads pass through without reading, parsing or rewriting source, and CommonJS TypeScript loads omit CommonJsRuntimeSource.prepare. Export discovery processes source/emit bytes, reexport edges, native resolution and Set/name unions under traversal-local seen sets; separate roots can repeat traversal. Config-chain validation reads discovered inputs and shares ancestor metadata inspections within each before/after batch. Compiler identity brackets and streams executable bytes on valid lookups, refusing failed observations. Native build/name-scan/orphan paths add compilation, path/metadata/IO cost; recursive graphs remain subject to stack limits.
  * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection revalidates candidate existence. Descriptor resolutions share one recorder (PluginDescriptorInputRecorder), which reads each input once and keeps that first reading authoritative. Project and failed-build memos still use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
- * @evidence contracts/performance.md#bound-retention-and-release-resources This installed helper retains hooks, callback and memoized module roles/builds, growing with distinct projects, roots and export scans without an eviction cap. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources This installed helper retains hooks, callback and memoized module roles/builds, growing with distinct projects, roots and export scans without an eviction cap. A failed dependency publication releases its private bundle before checking removal authority. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
  */
 export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
   if (options.prepareEntry !== undefined) {
@@ -2010,13 +2010,27 @@ function buildRoot(
       emittedSourceProofFailures,
     };
   } catch (error) {
-    if (canChange?.(emitDir) === false) throw error;
-    return DependencyBuildGeneration.throwAfterFailedArtifactCleanup(
-      error,
-      emitDir,
-      true,
-    );
+    return abandonDependencyGeneration(error, emitDir, canChange);
   }
+}
+
+/**
+ * The launcher pins the run before allocating its private generations. Release
+ * this one's readers even if directory ownership has since changed (#3552).
+ */
+function abandonDependencyGeneration(
+  error: unknown,
+  emitDir: string,
+  canChange: DependencyCachePaths["canChange"],
+): never {
+  const { DependencyBuildGeneration, RuntimeEmitBundle } = runtimeBuildPath();
+  RuntimeEmitBundle.release(emitDir);
+  if (canChange?.(emitDir) === false) throw error;
+  return DependencyBuildGeneration.throwAfterFailedArtifactCleanup(
+    error,
+    emitDir,
+    true,
+  );
 }
 
 /**
@@ -2620,12 +2634,7 @@ function buildDependency(
     };
   } catch (error) {
     publication?.abandon();
-    if (canChangeRuntimeBuild?.(emitDir) === false) throw error;
-    return DependencyBuildGeneration.throwAfterFailedArtifactCleanup(
-      error,
-      emitDir,
-      true,
-    );
+    return abandonDependencyGeneration(error, emitDir, canChangeRuntimeBuild);
   }
 }
 

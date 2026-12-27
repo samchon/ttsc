@@ -1359,9 +1359,11 @@ export namespace RuntimeBuildCache {
           }
           try {
             const outputs = path.join(parked, "outputs");
-            if (!canMoveTree(parked, props.canChange)) continue;
             if (props.canChange !== undefined && parkedJobKey(job) !== key)
               continue;
+            // Deferred adoption checks the tree and its output stamp together
+            // in parkedFiles after replay. Inline publication never moves it.
+            if (inline && !canMoveTree(parked, props.canChange)) continue;
             const recorded = recordedResult(job, parked, key, marker);
             if (inline) {
               // An oversized build stays parked for the runs that adopt it.
