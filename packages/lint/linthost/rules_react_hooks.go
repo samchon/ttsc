@@ -790,7 +790,7 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps [][
   }
   var missing [][]string
   for _, read := range allCapturedReads(ctx, callback) {
-    for _, path := range reactReadPaths(read.reference) {
+    for _, path := range reactReadPaths(read.reference, "current") {
       if !reactPathCovered(deps, path.parts) && !reactPathCovered(missing, path.parts[:path.named]) && changes(read, callback) {
         missing = append(missing, path.parts[:path.named])
       }
@@ -861,8 +861,8 @@ func reactDependencyPaths(depsNode *shimast.Node) [][]string {
     case member.staticKey == nil:
       list(member.dynamicKey)
       return path, false
-    case !known || *member.staticKey == "current":
-      return path, known
+    case !known:
+      return path, false
     }
     return append(path, *member.staticKey), true
   }
@@ -882,30 +882,48 @@ func reactDependencyPaths(depsNode *shimast.Node) [][]string {
 // reactReadPath is the value that a callback reads: a name with the members taken
 // from it. The first named parts are what the callback depends on. A method call
 // passes its object, so it depends on the object, but an entry that lists the
-// method covers the call too.
+// method covers the call too. The same holds for the member that reactReadPaths
+// stops at.
 type reactReadPath struct {
   parts []string
   named int
 }
 
 // reactReadPaths returns the values that the read of a name takes. A pattern that
-// takes the name apart reads each member it lists. React keeps what `current`
-// belongs to, so a path ends before it.
-func reactReadPaths(reference *shimast.Node) []reactReadPath {
+// takes the name apart reads each member it lists.
+//
+// The reader depends on the object of a member named stop and not on the member.
+// React keeps a ref and writes its `current` without a render. An empty stop
+// names no member.
+func reactReadPaths(reference *shimast.Node, stop string) []reactReadPath {
   parts := []string{identifierText(reference)}
+  stopped := 0
+  take := func(parts []string, name string) reactReadPath {
+    path := reactReadPath{append(slices.Clone(parts), name), len(parts) + 1}
+    if stopped != 0 {
+      path.named = stopped
+    } else if stop != "" && name == stop {
+      path.named = len(parts)
+    }
+    return path
+  }
+  whole := []reactReadPath{{parts, len(parts)}}
   node, parent := outsideWrappers(reference)
   for parent != nil {
     member, ok := referenceMemberParts(parent)
-    if !ok || member.object != node || member.staticKey == nil || *member.staticKey == "current" {
+    if !ok || member.object != node || member.staticKey == nil {
       break
     }
-    parts = append(parts, *member.staticKey)
+    path := take(parts, *member.staticKey)
+    if path.named < len(path.parts) {
+      stopped = path.named
+    }
     node, parent = outsideWrappers(parent)
     if parent != nil && parent.Kind == shimast.KindCallExpression && parent.Expression() == node {
-      return []reactReadPath{{parts, len(parts) - 1}}
+      return []reactReadPath{{path.parts, min(path.named, len(parts))}}
     }
+    parts, whole = path.parts, []reactReadPath{path}
   }
-  whole := []reactReadPath{{parts, len(parts)}}
   if parent == nil || parent.Kind != shimast.KindVariableDeclaration || parent.Initializer() != node ||
     parent.Name().Kind != shimast.KindObjectBindingPattern {
     return whole
@@ -921,7 +939,7 @@ func reactReadPaths(reference *shimast.Node) []reactReadPath {
     if !ok || binding.DotDotDotToken != nil {
       return whole
     }
-    members = append(members, reactReadPath{append(slices.Clone(parts), name), len(parts) + 1})
+    members = append(members, take(parts, name))
   }
   if len(members) == 0 {
     return whole

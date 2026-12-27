@@ -93,6 +93,9 @@
     "tests": [
       "packages/lint/linthost/hook_rules_follow_the_scope_and_the_path_of_a_call_test.go"
     ],
-    "failures": ["react/exhaustive-deps on"]
+    "failures": [
+      "react/exhaustive-deps on",
+      "React Hook has missing dependencies: \\\"p.size\\\"."
+    ]
   }
 ]

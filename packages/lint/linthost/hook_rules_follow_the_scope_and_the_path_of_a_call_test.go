@@ -65,6 +65,13 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"function C(p) { useEffect(() => { const { a, ...c } = p; }, [p.a]); }", `"p"`},
     {"function C(p, i) { useEffect(() => { p[i]; p.a; }, [p[i]]); }", ""},
     {"function C(p, i) { useEffect(() => { p[i]; }, [p.a, i]); }", `"p"`},
+    // A read of `current` depends on its object, which may be a ref. An entry
+    // that lists it covers that member alone.
+    {"function C(p) { useEffect(() => { p.current; p.size; }, [p.current]); }", `"p.size"`},
+    {"function C(p) { useEffect(() => { p.a.current.b; p.a.size; }, [p.a.current]); }", `"p.a.size"`},
+    {"function C(p) { useEffect(() => { p.current.a; p.current.run(); const { current } = p; const { b } = p.current; }, [p.current]); }", ""},
+    {"function C(p) { useEffect(() => { p.current.a; p.current.run(); }, [p.size]); }", `"p"`},
+    {"function C(p) { useEffect(() => { const { current, a } = p; }, []); }", `"p"`},
   } {
     var got, want []string
     for _, finding := range run("react/exhaustive-deps", row.source) {
