@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isMainThread, threadId } from "node:worker_threads";
 
+import { normalizeGraphInputObservation } from "../envelope/normalizeGraphInputObservation";
 import { compilerEnvironment } from "../tsconfig/compilerEnvironment";
 import { ProcessOwner } from "../utils/ProcessOwner";
 import { environmentInputMismatch } from "../validation/environmentInputMismatch";
@@ -195,6 +196,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  * @evidence contracts/common.md#principled-implementation
  *   Filesystem directory creation coordinates independent workers, and owned
  *   tokens distinguish a claim from another holder at the same pathname.
+ *   Adoption checks graph, membership, diagnostic and host evidence before any
+ *   consumer receives it. Damaged evidence leaves the compile path open.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   One identity/state claim selects adoption or compile ownership. Private
@@ -222,8 +225,9 @@ const MARKING = new Map<string, Promise<boolean>>();
  *
  * @evidence contracts/performance.md#efficient-algorithms
  *   Each waiting iteration may reread and parse all manifest bytes, inspect
- *   envelope fields, check both lock and owner kinds, read the token, probe
- *   the process and reclaim a subtree. A move requires a second inspection.
+ *   envelope lists, path maps and nested predicates, check both lock and
+ *   owner kinds, read the token, probe the process and reclaim a subtree.
+ *   A move requires a second inspection.
  *   Backoff intervals are capped, not iteration count or total time.
  *   Each valid read additionally hashes its serialized UTF-8 manifest in O(bytes)
  *   time for attempt-local refutation identity. This is not an input proof.
@@ -1121,10 +1125,9 @@ async function readPublication(
   try {
     const fingerprint = crypto.createHash("sha256").update(bytes).digest("hex");
     if (REFUSED.has(fingerprint)) return undefined;
-    const manifest: unknown = JSON.parse(bytes.toString("utf8"));
-    const keys = payloadKeys(manifest);
-    if (keys === undefined) return undefined;
-    const { format: _format, ...value } = manifest as Record<string, unknown>;
+    const value: unknown = JSON.parse(bytes.toString("utf8"));
+    const keys = payloadKeys(value);
+    if (keys === undefined || !isPublicationRecord(value)) return undefined;
     // A compile that ended in diagnostics is published like one that
     // succeeded (samchon/ttsc#1458); an exception never is.
     if (
@@ -1133,21 +1136,15 @@ async function readPublication(
         typeof value.programGeneration !== "string") ||
       (value.environment !== undefined &&
         typeof value.environment !== "string") ||
-      !isPublicationRecord(value.externalInputHashes) ||
-      !Object.values(value.externalInputHashes).every(
-        (hash) => typeof hash === "string",
-      ) ||
-      !isPublicationRecord(value.externalInputRealpaths) ||
-      !Object.values(value.externalInputRealpaths).every(
-        (realpath) => realpath === null || typeof realpath === "string",
-      ) ||
+      !isPathMap(value.externalInputHashes, isNonemptyText, true) ||
+      !isPathMap(value.externalInputRealpaths, isPhysicalIdentity, true) ||
       typeof value.scratchDirectory !== "string" ||
       (value.temporaryTsconfig !== undefined &&
         typeof value.temporaryTsconfig !== "string")
     ) {
       return undefined;
     }
-    const result = value.result as Record<string, unknown>;
+    const result = value.result;
     const refuse = () => void REFUSED.add(fingerprint);
     const section = <T>(keys: unknown, decode: (text: string) => T) =>
       SharedCompilePayloads.lazy(
@@ -1158,9 +1155,31 @@ async function readPublication(
       );
     return {
       value: {
-        ...value,
+        ...publicationFields(value, [
+          "environment",
+          "externalInputHashes",
+          "externalInputRealpaths",
+          "programGeneration",
+          "scratchDirectory",
+          "temporaryTsconfig",
+        ]),
         result: {
-          ...result,
+          ...publicationFields(result, [
+            "dependencies",
+            "dependenciesComplete",
+            "diagnostics",
+            "discoveryManifestProjections",
+            "environmentInputs",
+            "environmentReadsUndeclared",
+            "graph",
+            "hostInputs",
+            "hostInputHashes",
+            "hostInputProofFailures",
+            "hostInputRealpaths",
+            "pluginSources",
+            "type",
+            "volatile",
+          ]),
           typescript: section(result.typescript, (text) => text),
           ...(result.sourceMaps === undefined
             ? {}
@@ -1188,11 +1207,146 @@ function isPublicationRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Keep supported fields and preserve absence of optional sections. */
+function publicationFields(
+  value: Record<string, unknown>,
+  names: readonly string[],
+): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  for (const name of names)
+    if (Object.hasOwn(value, name)) fields[name] = value[name];
+  return fields;
+}
+
+/** Empty path names and empty opaque witnesses carry no observation. */
+function isNonemptyText(value: unknown): value is string {
+  return typeof value === "string" && value.length !== 0;
+}
+
+/** Null is the producer's explicit absence of a physical identity. */
+function isPhysicalIdentity(value: unknown): boolean {
+  return value === null || (isNonemptyText(value) && path.isAbsolute(value));
+}
+
+/** Content witnesses and discovery projections use lowercase SHA-256 text. */
+function isDigest(value: unknown): boolean {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+/** Both graph and host observations can report unavailable bytes. */
+function isContentWitness(value: unknown): boolean {
+  return value === null || isDigest(value);
+}
+
+/** Lists may be empty, including the adjacencies of graph leaves. */
+function isPathList(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isNonemptyText);
+}
+
+/** Compiler graph keys are logical names. Native witnesses use absolute keys. */
+function isPathMap(
+  value: unknown,
+  accepts: (entry: unknown) => boolean,
+  absolute = false,
+): boolean {
+  if (!isPublicationRecord(value)) return false;
+  for (const file in value)
+    if (
+      Object.hasOwn(value, file) &&
+      (file.length === 0 ||
+        (absolute && !path.isAbsolute(file)) ||
+        !accepts(value[file]))
+    )
+      return false;
+  return true;
+}
+
+/** Require the compiler's full extension and output-directory policy. */
+function isPublicationMembership(value: unknown): boolean {
+  return (
+    isPublicationRecord(value) &&
+    Array.isArray(value.inputExtensions) &&
+    value.inputExtensions.length !== 0 &&
+    value.inputExtensions.every(
+      (extension) =>
+        typeof extension === "string" &&
+        extension.length > 1 &&
+        extension.startsWith(".") &&
+        !extension.includes("/") &&
+        !extension.includes("\\"),
+    ) &&
+    isPhysicalIdentity(value.outDir) &&
+    isPhysicalIdentity(value.declarationDir)
+  );
+}
+
+/** Check listing filters as well as the predicates tested during replay. */
+function isPublicationObservation(value: unknown): boolean {
+  return (
+    isPublicationRecord(value) &&
+    (value.rootExtensions === undefined || isPathList(value.rootExtensions)) &&
+    (value.sourceRoot === undefined || typeof value.sourceRoot === "string") &&
+    normalizeGraphInputObservation(value) !== undefined
+  );
+}
+
+/** Require every member of the graph produced by native decoding. */
+function isPublicationGraph(graph: unknown): boolean {
+  return (
+    isPublicationRecord(graph) &&
+    isPathMap(graph.edges, isPathList) &&
+    isPathList(graph.globals) &&
+    isPathList(graph.configs) &&
+    (graph.compilationSnapshot === undefined ||
+      isNonemptyText(graph.compilationSnapshot)) &&
+    (graph.useCaseSensitiveFileNames === undefined ||
+      typeof graph.useCaseSensitiveFileNames === "boolean") &&
+    (graph.membership === undefined ||
+      isPublicationMembership(graph.membership)) &&
+    (graph.candidates === undefined ||
+      isPathMap(graph.candidates, isPathList)) &&
+    (graph.resolutionInputs === undefined ||
+      isPathList(graph.resolutionInputs)) &&
+    (graph.contentMapperInputs === undefined ||
+      isPathList(graph.contentMapperInputs)) &&
+    (graph.inputHashes === undefined ||
+      isPathMap(graph.inputHashes, isContentWitness)) &&
+    (graph.inputRealpaths === undefined ||
+      isPathMap(graph.inputRealpaths, isPhysicalIdentity)) &&
+    (graph.inputProofFailures === undefined ||
+      isPathMap(
+        graph.inputProofFailures,
+        (reason) =>
+          typeof reason === "string" && /^[a-z0-9-]{1,64}$/.test(reason),
+      )) &&
+    (graph.inputObservations === undefined ||
+      isPathMap(graph.inputObservations, isPublicationObservation))
+  );
+}
+
+/** Global diagnostics have a null file and may omit their coordinates. */
+function isPublicationDiagnostic(value: unknown): boolean {
+  return (
+    isPublicationRecord(value) &&
+    typeof value.messageText === "string" &&
+    (value.file === null || typeof value.file === "string") &&
+    (typeof value.code === "string" || Number.isSafeInteger(value.code)) &&
+    (value.category === "error" ||
+      value.category === "warning" ||
+      value.category === "suggestion" ||
+      value.category === "message") &&
+    (value.start === undefined || Number.isSafeInteger(value.start)) &&
+    (value.length === undefined || Number.isSafeInteger(value.length)) &&
+    (value.line === undefined || Number.isSafeInteger(value.line)) &&
+    (value.character === undefined || Number.isSafeInteger(value.character))
+  );
+}
+
 /**
  * Check consumed envelope fields, including the complete environment witness.
  * `payloadKeys` checked the entries of the text and source map sections.
  */
-function isPublicationResult(value: unknown): boolean {
+function isPublicationResult(value: unknown): value is Record<string, unknown> {
   if (
     !isPublicationRecord(value) ||
     (value.type !== "success" && value.type !== "failure") ||
@@ -1214,24 +1368,27 @@ function isPublicationResult(value: unknown): boolean {
         Object.keys(value.hostInputProofFailures).length !== 0))
   )
     return false;
-  if (value.diagnostics !== undefined) {
-    if (
-      !Array.isArray(value.diagnostics) ||
-      !value.diagnostics.every(
-        (diagnostic) =>
-          isPublicationRecord(diagnostic) &&
-          typeof diagnostic.messageText === "string" &&
-          (diagnostic.file === undefined ||
-            typeof diagnostic.file === "string") &&
-          (diagnostic.line === undefined ||
-            typeof diagnostic.line === "number") &&
-          (diagnostic.character === undefined ||
-            typeof diagnostic.character === "number"),
-      )
-    )
-      return false;
-  } else if (value.type === "failure") return false;
-  return value.graph === undefined || isPublicationRecord(value.graph);
+  return (
+    (value.diagnostics === undefined
+      ? value.type === "success"
+      : Array.isArray(value.diagnostics) &&
+        value.diagnostics.every(isPublicationDiagnostic)) &&
+    (value.dependencies === undefined ||
+      isPathMap(value.dependencies, isPathList)) &&
+    (value.dependenciesComplete === undefined ||
+      isPathList(value.dependenciesComplete)) &&
+    (value.volatile === undefined || isPathList(value.volatile)) &&
+    (value.hostInputs === undefined || isPathList(value.hostInputs)) &&
+    (value.hostInputHashes === undefined ||
+      isPathMap(value.hostInputHashes, isContentWitness, true)) &&
+    (value.hostInputRealpaths === undefined ||
+      isPathMap(value.hostInputRealpaths, isPhysicalIdentity, true)) &&
+    (value.discoveryManifestProjections === undefined ||
+      isPathMap(value.discoveryManifestProjections, isDigest, true)) &&
+    (value.pluginSources === undefined ||
+      isPathMap(value.pluginSources, isNonemptyText, true)) &&
+    (value.graph === undefined || isPublicationGraph(value.graph))
+  );
 }
 
 /** Source maps must support the native source/provenance projection safely. */

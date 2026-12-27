@@ -14,11 +14,11 @@ import type { TtscProjectRecord } from "./TtscProjectRecord";
  * writes it whole.
  *
  * Validate the optional invocation witness, consumed input codecs and
- * membership policy before exposing the parsed record. A JSON object header
- * alone does not establish that observers can safely interpret its nested
- * evidence.
+ * membership policy before exposing the parsed record. Workspace observations
+ * exist only in live deliveries. Only the observer chooses the root membership
+ * codec (#3477).
  *
- * @evidence contracts/common.md#principled-implementation Structural guards validate the record, every consumed input codec and membership policy; predicate proof uses the existing producer-schema normalizer rather than inventing missing observations.
+ * @evidence contracts/common.md#principled-implementation Structural guards validate each consumed codec and membership policy, reject live workspace evidence and reserve the root codec for the observer. Predicate proof uses the producer-schema normalizer.
  * @evidence contracts/common.md#clear-and-simple-design This disk boundary owns untrusted JSON parsing and small schema predicates; filesystem replay and state-change decisions remain with the existing record consumers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Null states, arrays masquerading as dictionaries and malformed policy lists cannot become apparently valid evidence that crashes or misdirects a later observer.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain absent or unreadable records, nested validation and the next-delivery replacement policy; private helper comments state each consumed schema boundary.
@@ -52,6 +52,7 @@ export function readProjectRecordFile(
     !Number.isFinite(candidate.signal) ||
     !isInputEvidenceMap(candidate.inputs, candidate.directoryProof === true) ||
     !isMembership(candidate.membership) ||
+    (candidate.membership !== null && "codec" in candidate.membership) ||
     (candidate.compilerArguments !== undefined &&
       !isCompilerArguments(candidate.compilerArguments)) ||
     (candidate.dependencies !== undefined &&
@@ -80,7 +81,14 @@ export function readProjectRecordFile(
       : { environmentInputs: candidate.environmentInputs }),
     ...(candidate.globals === undefined ? {} : { globals: candidate.globals }),
     inputs: candidate.inputs,
-    membership: candidate.membership,
+    membership:
+      candidate.membership === null
+        ? null
+        : {
+            digest: candidate.membership.digest,
+            directories: candidate.membership.directories,
+            policy: candidate.membership.policy,
+          },
     ...(candidate.privateStorage === true
       ? { privateStorage: true as const }
       : {}),
@@ -224,6 +232,7 @@ function isInputEvidence(
 ): value is TtscProjectRecord["inputs"][string] {
   return (
     isRecord(value) &&
+    value.workspace === undefined &&
     typeof value.identity === "string" &&
     typeof value.missing === "boolean" &&
     (value.unavailable === undefined ||

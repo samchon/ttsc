@@ -15,7 +15,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * adopted result replaces a compile, so a damaged field must lead to a compile
  * instead of a crash or a wrong module.
  *
- * 1. Adopt a manifest with every field, then without each optional one.
+ * 1. Adopt a complete graph and host witnesses, then omit each optional
+ *    section. Check global diagnostics and projection of supported fields.
  * 2. Remove each required field, give every field each wrong shape and add each
  *    marker that forbids sharing. Require a compile for every row.
  * 3. Adopt manifests whose source map payload has each wrong shape. Require the
@@ -23,7 +24,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The real claim reads one authored manifest per row, and the kind of the claim is compared. Source maps are read through the adopted result.
  * @evidence contracts/testing.md#independent-expectations The manifest, its payloads and their SHA-256 names are authored here. No publication writes them.
- * @evidence contracts/testing.md#distinguishing-cases Every field stands once in an adopted manifest and once per wrong shape, so one dropped check fails the row that names its field.
+ * @evidence contracts/testing.md#distinguishing-cases A graph may be absent but a present graph needs every adjacency, list and membership field. Empty leaf lists, explicit null witnesses, negative predicates and global diagnostics contrast with malformed nested evidence. Both successful and failed publications must pass the same guards.
  * @evidence contracts/testing.md#execution-ownership Unit layer: claims of one process over a temporary store. No compile or second process runs.
  */
 export async function test_shared_publication_refuses_every_malformed_field(): Promise<void> {
@@ -70,6 +71,7 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     version: 3,
   };
   const code = payload("export {};\n");
+  const file = path.join(store, "package.json");
   const complete = {
     environment: "publisher",
     externalInputHashes: { "/lib": "x" },
@@ -77,13 +79,50 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     format: 2,
     programGeneration: "host-1",
     result: {
-      diagnostics: [{ character: 1, file: "/main", line: 1, messageText: "x" }],
+      dependencies: { main: ["lib"] },
+      dependenciesComplete: ["main"],
+      diagnostics: [
+        {
+          category: "warning",
+          character: 1,
+          code: 123,
+          file: "/main",
+          length: 1,
+          line: 1,
+          messageText: "x",
+          start: 0,
+        },
+      ],
+      discoveryManifestProjections: { [file]: code },
       environmentInputs: {},
-      graph: {},
+      graph: {
+        candidates: { main: ["lib"] },
+        compilationSnapshot: "snapshot",
+        configs: ["tsconfig.json"],
+        contentMapperInputs: ["template"],
+        edges: { main: ["lib"], lib: [] },
+        globals: ["env.d.ts"],
+        inputHashes: { main: code, absent: null },
+        inputObservations: { absent: { fileExists: false } },
+        inputProofFailures: { other: "unavailable" },
+        inputRealpaths: { main: file, absent: null },
+        membership: {
+          declarationDir: null,
+          inputExtensions: [".ts"],
+          outDir: path.join(store, "dist"),
+        },
+        resolutionInputs: ["lib"],
+        useCaseSensitiveFileNames: false,
+      },
+      hostInputs: [file],
+      hostInputHashes: { [file]: code, [store]: null },
       hostInputProofFailures: {},
+      hostInputRealpaths: { [file]: file, [store]: null },
+      pluginSources: { [store]: "source-state" },
       sourceMaps: { main: payload(JSON.stringify(map)) },
       type: "success",
       typescript: { main: code },
+      volatile: ["main"],
     },
     scratchDirectory: "/scratch",
     temporaryTsconfig: "/scratch/tsconfig.json",
@@ -91,18 +130,47 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
   const text = [1, null, ["x"]];
   const count = ["1", null];
   const dictionary = [null, [], "x", 1];
+  const paths = [null, {}, "x", [1], [""], ["main", null]];
+  const adjacency = [...dictionary, { main: 1 }, { "": [] }, { main: [1] }];
+  const hashes = [...dictionary, { [file]: 1 }, { [file]: "wrong" }];
   const key = ["x", 1, code.toUpperCase(), "0".repeat(64)];
   const optional: Record<string, readonly unknown[]> = {
     programGeneration: text,
+    "result.dependencies": adjacency,
+    "result.dependenciesComplete": paths,
     "result.diagnostics": [null, {}, "x", [null], ["x"]],
     "result.diagnostics.0.character": count,
-    "result.diagnostics.0.file": text,
+    "result.diagnostics.0.length": count,
     "result.diagnostics.0.line": count,
+    "result.diagnostics.0.start": count,
+    "result.discoveryManifestProjections": [...hashes, { [file]: null }],
     environment: text,
     "result.environmentInputs": dictionary,
     "result.graph": dictionary,
+    "result.graph.candidates": adjacency,
+    "result.graph.compilationSnapshot": [...text, ""],
+    "result.graph.contentMapperInputs": paths,
+    "result.graph.inputHashes": [...hashes, { "": code }],
+    "result.graph.inputObservations": [
+      ...dictionary,
+      { main: {} },
+      { main: { fileExists: 1 } },
+      { main: { fileExists: true, rootExtensions: [1] } },
+      { main: { fileExists: true, sourceRoot: {} } },
+      { main: { directoryExists: true, fileExists: true } },
+    ],
+    "result.graph.inputProofFailures": [...dictionary, { main: "?" }],
+    "result.graph.inputRealpaths": [...dictionary, { main: "relative" }],
+    "result.graph.membership": dictionary,
+    "result.graph.resolutionInputs": paths,
+    "result.graph.useCaseSensitiveFileNames": ["false", null, 0],
+    "result.hostInputs": paths,
+    "result.hostInputHashes": [...hashes, { relative: code }],
     "result.hostInputProofFailures": [...dictionary, { "/lib": "moved" }],
+    "result.hostInputRealpaths": [...dictionary, { [file]: "relative" }],
+    "result.pluginSources": [...dictionary, { [file]: null }, { lib: "x" }],
     "result.sourceMaps": dictionary,
+    "result.volatile": paths,
     temporaryTsconfig: text,
   };
   const required: Record<string, readonly unknown[]> = {
@@ -110,7 +178,23 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     externalInputRealpaths: dictionary,
     format: [1, "2", null],
     result: dictionary,
+    "result.diagnostics.0.category": [...text, "unknown"],
+    "result.diagnostics.0.code": [null, {}, false],
+    "result.diagnostics.0.file": [1, ["x"]],
     "result.diagnostics.0.messageText": text,
+    "result.graph.edges": adjacency,
+    "result.graph.globals": paths,
+    "result.graph.configs": paths,
+    "result.graph.membership.inputExtensions": [
+      ...paths,
+      [],
+      ["ts"],
+      ["."],
+      [".a/b"],
+      [".a\\b"],
+    ],
+    "result.graph.membership.outDir": [1, {}, "relative"],
+    "result.graph.membership.declarationDir": [1, {}, "relative"],
     "result.type": ["exception", "x", null],
     "result.typescript": dictionary,
     scratchDirectory: text,
@@ -133,6 +217,26 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
 
   // 1. The complete manifest, its optional fields, and a failed compile.
   assert.equal((await claim(complete))?.kind, "adopt");
+  assert.equal(
+    (await claim(changed(complete, "result.graph.edges", undefined)))?.kind,
+    "compile",
+    "missing graph edges require a fresh compile",
+  );
+  const projected = await claim({
+    ...complete,
+    extra: "outside",
+    result: { ...complete.result, extra: "inside" },
+  });
+  assert.ok(projected?.kind === "adopt");
+  assert.equal("extra" in projected.publication, false);
+  const projectedResult = projected.publication.result;
+  assert.equal("extra" in projectedResult, false);
+  assert.ok(projectedResult.type === "success");
+  assert.deepEqual(projectedResult.graph, complete.result.graph);
+  assert.deepEqual(
+    projectedResult.hostInputHashes,
+    complete.result.hostInputHashes,
+  );
   for (const at of Object.keys(optional))
     assert.equal(
       (await claim(changed(complete, at, undefined)))?.kind,
@@ -141,6 +245,16 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     );
   const failure = changed(complete, "result.type", "failure") as object;
   assert.equal((await claim(failure))?.kind, "adopt");
+  assert.equal(
+    (await claim(changed(failure, "result.diagnostics.0.file", null)))?.kind,
+    "adopt",
+    "global diagnostics have no source file",
+  );
+  assert.equal(
+    (await claim(changed(failure, "result.hostInputs", {})))?.kind,
+    "compile",
+    "diagnostics require the same evidence as successful output",
+  );
   assert.equal(
     (await claim(changed(failure, "result.diagnostics", undefined)))?.kind,
     "compile",
