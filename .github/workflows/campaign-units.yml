@@ -50,6 +50,8 @@ jobs:
               failed=1
             fi
             printf '%s\n' "$report"
+            # Unit names are colored even when the command writes to a pipe.
+            report=$(sed -E 's/\x1B\[[0-9;]*m//g' <<< "$report")
             if grep -Fq TS5011 <<< "$report"; then
               echo "Invalid fixture for $*"
               failed=1
@@ -178,6 +180,8 @@ jobs:
           # Expose the existing owner write through the supplied store on both sides.
           git restore --source=8ecc92957a780aa642e999b94d12144693dd427d --staged --worktree -- \
             packages/unplugin/src/core/transform/session/claimSharedCompile.ts
+          git restore --source=HEAD --staged --worktree -- \
+            tests/test-unplugin/src/features/transform/test_shared_compile_store_shares_results_by_content.ts
           git diff --stat "$before" -- packages tests
           git diff --exit-code
 
@@ -310,6 +314,7 @@ jobs:
           units=test_graph_input_observation_tracks_directory_links.ts
           units+=,test_plugin_build_environment_uses_generation_project.ts
           units+=,test_shared_compile_fences_delayed_owner_writes.ts
+          units+=,test_shared_compile_store_shares_results_by_content.ts
           units+=,test_transform_rechecks_undeclared_environment_reads.ts
           reproduce pnpm --filter @ttsc/test-unplugin start --include="$units"
           for name in ${units//,/ }; do require "${name%.ts}: FAILED"; done
@@ -317,6 +322,7 @@ jobs:
           require "capture lost the prepared project's flags"
           require "in-memory replay ignored the captured plugin environment"
           require "a delayed owner write displaced the successor"
+          require "each edit creates one exclusive owner"
           units=test_evidence_cache_clear_reaches_module_copies.ts
           units+=,test_fact_pack_borrowed_responses.ts
           reproduce pnpm --filter @ttsc/test-metro start --include="$units"
@@ -331,6 +337,18 @@ jobs:
           reproduce pnpm --filter @ttsc/test-strip start --include="$units"
           for name in ${units//,/ }; do require "${name%.ts}: FAILED"; done
           require "strip hashed a device as a regular file"
+
+          controls=HEAD
+          baseline d5a9f4bd45653b7bed8cf2cbdb215b7520887675 \
+            tests/test-ttsc/src/features/watch/test_watch_topology_settles_overlapping_includes.ts \
+            packages/ttsc/driver/callback_report_keeps_parsed_failures_test.go
+          reproduce go test -count=1 -v -run '^TestCallback(DeclarationsKeepDefaultImportTypes|ReportKeepsParsedFailures)$' ./packages/ttsc/driver
+          require "report after callback:" "Cannot find module './dep'"
+          require "expected only the missing parsed import (selected=false)"
+          build_ttsc
+          reproduce pnpm --filter @ttsc/test-ttsc start --include=test_watch_topology_settles_overlapping_includes.ts
+          require "test_watch_topology_settles_overlapping_includes: FAILED"
+          require "registration lost an include from the second project"
           exit "$failed"
       - name: Restore the pushed revision
         id: candidate
