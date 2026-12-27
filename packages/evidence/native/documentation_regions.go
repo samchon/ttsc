@@ -257,6 +257,7 @@ func documentationCodeMates(content string) map[int]int {
 
 // documentationTagEnd keeps quoted attribute delimiters literal without adding
 // an element-specific policy such as treating every pre element as an example.
+// It returns start for text that closes no tag before another one opens.
 func documentationTagEnd(line string, start int) int {
   cursor := start + 1
   if cursor < len(line) && line[cursor] == '/' {
@@ -276,9 +277,11 @@ func documentationTagEnd(line string, start int) int {
       quote = char
     } else if char == '>' {
       return cursor + 1
+    } else if char == '<' {
+      return start
     }
   }
-  return len(line)
+  return start
 }
 
 // documentationColumns measures four-column tab stops while retaining the byte

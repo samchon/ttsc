@@ -1,1 +1,30 @@
-[]
+[
+  {
+    "issue": 3589,
+    "tests": [
+      "packages/evidence/native/graph_resolves_inline_link_through_import_equals_test.go"
+    ],
+    "failures": ["Unimported evidence target '{@link questions.get}'"]
+  },
+  {
+    "issue": 3590,
+    "tests": [
+      "packages/evidence/native/type_script_ambient_namespaces_implicitly_export_members_test.go"
+    ],
+    "failures": ["ambient namespace units:"]
+  },
+  {
+    "issue": 3591,
+    "tests": [
+      "packages/evidence/native/markdown_generated_anchors_preserve_unicode_letters_test.go"
+    ],
+    "failures": ["want \"cafe"]
+  },
+  {
+    "issue": 3592,
+    "tests": [
+      "packages/evidence/native/documentation_html_regions_preserve_real_annotations_test.go"
+    ],
+    "failures": ["an unclosed tag opened the comment behind it"]
+  }
+]

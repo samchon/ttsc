@@ -3,6 +3,7 @@ package evidence
 import (
   "os"
   "path/filepath"
+  "slices"
   "sort"
   "strings"
 
@@ -491,7 +492,7 @@ func scanTypeScriptInventoryAt(
     supportedHosts,
     unitsByID,
     file.IsDeclarationFile,
-    false,
+    exportsUnmarkedDeclarations(file),
     false,
     "",
   )
@@ -1464,7 +1465,7 @@ func collectTypeScriptModule(
       supportedHosts,
       unitsByID,
       moduleAmbient,
-      moduleAmbient,
+      moduleAmbient && !listsExports(module.Body.AsModuleBlock().Statements),
       typeOnlyProjection,
       hidden,
     )
@@ -2002,6 +2003,33 @@ func collectLocalExportNames(
   return exports
 }
 
+// exportsUnmarkedDeclarations reports whether a file publishes its top-level
+// declarations without a modifier. A declaration file that is a module does, and
+// one that is no module declares globals, which no import reaches.
+func exportsUnmarkedDeclarations(file *shimast.SourceFile) bool {
+  return file.IsDeclarationFile && file.ExternalModuleIndicator != nil && !listsExports(file.Statements)
+}
+
+// listsExports reports whether an ambient body holds an export declaration or
+// assignment, `export {}` included. The compiler then exports only what the body
+// marks or lists, and every declaration otherwise.
+func listsExports(statements *shimast.NodeList) bool {
+  return statements != nil && slices.ContainsFunc(statements.Nodes, func(statement *shimast.Node) bool {
+    return statement != nil && (statement.Kind == shimast.KindExportDeclaration || statement.Kind == shimast.KindExportAssignment)
+  })
+}
+
+// isExportedFrom reports whether a body exports a statement. An ambient body
+// that exports unmarked declarations still keeps `declare global` and
+// `declare module "m"` out, because they add to another scope.
+func isExportedFrom(statement *shimast.Node, unmarked bool) bool {
+  if !unmarked || statement == nil || statement.Kind != shimast.KindModuleDeclaration {
+    return unmarked || isSyntacticallyExported(statement)
+  }
+  module := statement.AsModuleDeclaration()
+  return module.Keyword != shimast.KindGlobalKeyword && module.Name().Kind != shimast.KindStringLiteral
+}
+
 func publicTypeScriptNames(
   node *shimast.Node,
   local string,
@@ -2034,7 +2062,7 @@ func publicTypeScriptExports(
     return nil
   }
   names := map[string]exportedName{}
-  if implicitlyExported || isSyntacticallyExported(node) {
+  if isExportedFrom(node, implicitlyExported) {
     names[local] = exportedName{Public: local}
   }
   for _, exported := range exports[local] {

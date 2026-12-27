@@ -126,12 +126,7 @@ func TestFileRulesReuseCleanResultsAndInvalidateOnEdit(t *testing.T) {
     }
     return weak.Make(ephemeral)
   }()
-  for range 5 {
-    runtime.GC()
-    if weakRef.Value() == nil {
-      break
-    }
-  }
+  runtime.GC()
   if weakRef.Value() != nil {
     t.Fatal("fileRuleCache strongly retained a dropped SourceFile across GC")
   }

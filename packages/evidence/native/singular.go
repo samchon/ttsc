@@ -353,12 +353,13 @@ func splitModuleBaseName(fileName string) (string, string) {
 }
 
 func describeIdentities(identities []publicIdentity, content string) string {
+  lines := newLineIndex(content)
   described := make([]string, 0, len(identities))
   for _, identity := range identities {
     described = append(
       described,
       "'"+strings.Join(identity.matchable(), "' / '")+"' (line "+
-        decimal(lineAt(content, identityOffset(identity.Node)))+")",
+        decimal(lines.lineAt(identityOffset(identity.Node)))+")",
     )
   }
   return strings.Join(described, ", ")

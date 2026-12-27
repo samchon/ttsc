@@ -53,6 +53,7 @@ func collectModuleExports(file *shimast.SourceFile) []moduleExport {
   }
   locals := collectLocalExportNames(file.Statements)
   defaults := collectDefaultExportBindings(file.Statements)
+  unmarked := exportsUnmarkedDeclarations(file)
   for _, statement := range file.Statements.Nodes {
     if statement == nil {
       continue
@@ -61,7 +62,7 @@ func collectModuleExports(file *shimast.SourceFile) []moduleExport {
       exports = append(exports, exportDeclarationEntries(statement, locals)...)
       continue
     }
-    if !isSyntacticallyExported(statement) {
+    if !isExportedFrom(statement, unmarked) {
       continue
     }
     if isDefaultExported(statement) {

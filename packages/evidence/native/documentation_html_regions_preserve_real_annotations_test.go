@@ -14,11 +14,12 @@ import (
  *
  * 1. Place every annotation kind inside closed and unclosed HTML comments.
  * 2. Require a real citation, review and withdrawal after a close to survive.
- * 3. Keep delimiters inside code spans, fences and attributes literal.
+ * 3. Keep delimiters inside code spans, fences and attributes literal, and a
+ *    tag that never closes as text.
  *
  * @evidence contracts/testing.md#behavioral-verification Direct shared parser calls reject citation, exclusion, both review kinds and hiding tags inside HTML examples; real following tags retain their targets and offsets.
  * @evidence contracts/testing.md#independent-expectations HTML comments end at their first closing delimiter; equal backtick spans and quoted attribute values contain literal delimiter bytes rather than HTML comment openings.
- * @evidence contracts/testing.md#distinguishing-cases Closed, unclosed, multiple, CRLF, inline-code, multiline-code, fenced, escaped and attribute-delimiter inputs distinguish lexical region ownership and recovery.
+ * @evidence contracts/testing.md#distinguishing-cases Closed, unclosed, multiple, CRLF, inline-code, multiline-code, fenced, escaped, attribute-delimiter and unclosed-tag inputs distinguish lexical region ownership and recovery.
  * @evidence contracts/testing.md#execution-ownership This selectable native Go unit exercises documentation parsers in-process on authored strings without external processes or installation.
  */
 func TestDocumentationHTMLRegionsPreserveRealAnnotations(t *testing.T) {
@@ -31,7 +32,14 @@ func TestDocumentationHTMLRegionsPreserveRealAnnotations(t *testing.T) {
       }
     })
   }
+  for _, opener := range []string{"When a <b fails.\n<!--\n", "<span title=\"<b\">a</span> <b\n<!--\n"} {
+    body := opener + hidden + "\n-->\n@evidence spec.md Real reason."
+    if declarations := parseDeclarations(body); len(declarations) != 1 || declarations[0].Target != "spec.md" {
+      t.Errorf("an unclosed tag opened the comment behind it: %q %#v", opener, declarations)
+    }
+  }
   for _, prefix := range []string{
+    "When a <b fails.\n", "`before` a <b\n",
     "<!--\n" + hidden + "\n-->\n", "<!-- one --> <!-- two -->\n", "<!-->\n", "<!--->\n",
     "`<!--`\n", "``<!-- ` literal``\n", "`literal\n<!--\nend`\n",
     "<span title=\"<!--\">literal</span>\n", "\\<!--\n", "~~~text\n<!--\n~~~\n",

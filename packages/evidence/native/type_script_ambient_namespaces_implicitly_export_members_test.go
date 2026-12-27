@@ -7,22 +7,22 @@ import (
 )
 
 /**
- * Verifies ambient namespace visibility: declaration-space members are
- * implicitly public while ordinary namespace members still require exports.
+ * Verifies ambient visibility: a declaration file that is a module and an
+ * ambient namespace export every declaration until one of them lists exports.
  *
- * TypeScript makes every member of an ambient namespace visible without an
- * `export` keyword. Applying that rule at file scope would overexpose global
- * declarations, so the positive and negative namespaces pin the traversal
- * boundary rather than only one missing member.
+ * The compiler exports unmarked declarations of an ambient body that holds no
+ * export declaration and no export assignment. With either one, `export {}`
+ * included, it exports only what the body marks or lists.
  *
- *  1. Parse declaration-file and `export declare namespace` members.
- *  2. Parse adjacent ordinary and unexported declaration-file namespaces.
+ *  1. Parse a declaration file and namespaces that list no export.
+ *  2. Parse the same shapes with `export {}`, global augmentations and a file
+ *     that is no module.
  *  3. Assert the exact public type, property, and function inventory.
  *
- * @evidence contracts/testing.md#behavioral-verification parseTypeScriptInventory exercises the authored fixture. Assert the exact public type, property, and function inventory.
- * @evidence contracts/testing.md#independent-expectations TypeScript makes every member of an ambient namespace visible without an `export` keyword. Applying that rule at file scope would overexpose global declarations, so the positive and negative namespaces pin the traversal boundary rather than only one missing member. The authored scenario requires this outcome: Assert the exact public type, property, and function inventory.
- * @evidence contracts/testing.md#distinguishing-cases Parse declaration-file and `export declare namespace` members. Parse adjacent ordinary and unexported declaration-file namespaces. Assert the exact public type, property, and function inventory.
- * @evidence contracts/testing.md#execution-ownership TestTypeScriptAmbientNamespacesImplicitlyExportMembers runs as a Go unit entry in the native package. parseTypeScriptInventory executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
+ * @evidence contracts/testing.md#behavioral-verification parseTypeScriptInventory reads four authored files, and their units together must equal the authored list.
+ * @evidence contracts/testing.md#independent-expectations The list follows the export context of the TypeScript binder: ambient, and without an export declaration or assignment. Augmentations of the global scope and of other modules never join it.
+ * @evidence contracts/testing.md#distinguishing-cases Each implicit export stands beside the same declaration behind `export {}`, beside an ordinary namespace, and in a declaration file that is no module. Every one of these keeps its unmarked members out.
+ * @evidence contracts/testing.md#execution-ownership TestTypeScriptAmbientNamespacesImplicitlyExportMembers runs as a Go unit entry in the native package. It parses authored strings in process and reads no file.
  */
 func TestTypeScriptAmbientNamespacesImplicitlyExportMembers(t *testing.T) {
   declaration := parseTypeScriptInventory(t, "src/contracts.d.ts", `
@@ -48,7 +48,33 @@ export namespace Ambient {
   }
 }
 
-declare namespace GlobalOnly {
+declare namespace Unmarked {
+  function reached(): void;
+}
+
+declare global {
+  interface Window { evidence: string; }
+}
+
+declare module "other" {
+  interface Augmented { id: string; }
+}
+`)
+  listed := parseTypeScriptInventory(t, "src/listed.d.ts", `
+export namespace Listed {
+  function kept(): void;
+  export function marked(): void;
+  export {};
+}
+
+declare namespace Withheld {
+  function hidden(): void;
+}
+
+export {};
+`)
+  script := parseTypeScriptInventory(t, "src/globals.d.ts", `
+declare namespace Global {
   function hidden(): void;
 }
 `)
@@ -69,7 +95,7 @@ export namespace Ordinary {
 }
 `)
   units := []string{}
-  for _, inventory := range []*artifactInventory{declaration, declared} {
+  for _, inventory := range []*artifactInventory{declaration, listed, script, declared} {
     for _, unit := range inventory.Units {
       units = append(units, unit.Symbol+":"+unit.Target)
     }
@@ -83,7 +109,9 @@ export namespace Ordinary {
     "function:Ambient.Service.prototype.run",
     "function:Ambient.execute",
     "function:Declared.run",
+    "function:Listed.marked",
     "function:Ordinary.visible",
+    "function:Unmarked.reached",
     "property:Ambient.Input.id",
     "property:Ambient.Nested.active",
     "property:Ambient.Options.enabled",
@@ -98,8 +126,10 @@ export namespace Ordinary {
     "type:Ambient.Service",
     "type:Declared",
     "type:Declared.Input",
+    "type:Listed",
     "type:Ordinary",
     "type:Ordinary.Visible",
+    "type:Unmarked",
   }
   sort.Strings(want)
   if strings.Join(units, "\n") != strings.Join(want, "\n") {

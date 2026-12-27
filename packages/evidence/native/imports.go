@@ -36,7 +36,24 @@ func collectImportBindings(file *shimast.SourceFile) map[string]importBinding {
     return bindings
   }
   for _, statement := range file.Statements.Nodes {
-    if statement == nil || statement.Kind != shimast.KindImportDeclaration {
+    if statement == nil {
+      continue
+    }
+    if statement.Kind == shimast.KindImportEqualsDeclaration {
+      // `import x = require("m")` names the module as a whole, as a namespace
+      // import does. `import x = A.B` names no module.
+      declaration := statement.AsImportEqualsDeclaration()
+      if declaration == nil || declaration.ModuleReference == nil || declaration.ModuleReference.Kind != shimast.KindExternalModuleReference {
+        continue
+      }
+      name := declarationName(statement.Name())
+      specifier := stringLiteralText(declaration.ModuleReference.AsExternalModuleReference().Expression)
+      if name != "" && specifier != "" {
+        bindings[name] = importBinding{Local: name, Specifier: specifier, Namespace: true, TypeOnly: declaration.IsTypeOnly}
+      }
+      continue
+    }
+    if statement.Kind != shimast.KindImportDeclaration {
       continue
     }
     declaration := statement.AsImportDeclaration()

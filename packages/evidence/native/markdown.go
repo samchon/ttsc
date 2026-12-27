@@ -1218,12 +1218,14 @@ func markdownHeadingIdentity(title string) (string, string) {
   return title, markdownSlug(title)
 }
 
+// markdownSlug derives the anchor of a heading that declares none. A mark
+// belongs to the letter before it: a vowel sign, or a decomposed accent.
 func markdownSlug(title string) string {
   var builder strings.Builder
   lastHyphen := false
   for _, char := range strings.ToLower(title) {
     switch {
-    case unicode.IsLetter(char), unicode.IsNumber(char), char == '_':
+    case unicode.IsLetter(char), unicode.IsMark(char), unicode.IsNumber(char), char == '_':
       builder.WriteRune(char)
       lastHyphen = false
     case char == '-' || unicode.IsSpace(char):
