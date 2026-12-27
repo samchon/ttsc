@@ -2,6 +2,7 @@ package driver
 
 import (
   "context"
+  "slices"
   "strings"
 
   ast "github.com/microsoft/typescript-go/shim/ast"
@@ -64,6 +65,7 @@ func (p *Program) handleNoEmit(ctx context.Context) (*shimcompiler.EmitResult, e
 // sources answer as they were loaded and the declarations as the plugins left
 // them: a check of an edited tree reads declarations the binder never saw
 // (#3554), while only the edited tree knows what its declaration file names.
+// An error raised by a plugin's own query closes the gate of its file.
 func (p *Program) sourceGate(ctx context.Context, files []*ast.SourceFile) (*shimcompiler.EmitResult, error) {
   var found []*ast.Diagnostic
   var err error
@@ -74,6 +76,14 @@ func (p *Program) sourceGate(ctx context.Context, files []*ast.SourceFile) (*shi
   }
   if err != nil {
     return nil, err
+  }
+  if len(found) == 0 {
+    for _, diagnostic := range p.queried {
+      if file := diagnostic.File(); files == nil || file == nil ||
+        slices.ContainsFunc(files, func(target *ast.SourceFile) bool { return target.PathKey() == file.PathKey() }) {
+        found = append(found, diagnostic)
+      }
+    }
   }
   if len(found) == 0 && p.TSProgram.Options().GetEmitDeclarations() {
     defer p.checkImports()()

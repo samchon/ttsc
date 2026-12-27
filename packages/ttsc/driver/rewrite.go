@@ -466,6 +466,15 @@ func (p *Program) emitWithBuildInfo(program *shimcompiler.Program, emit shimcomp
   if p.transformed {
     options := program.Options()
     if check || !options.NoEmit.IsTrue() && options.NoEmitOnError.IsTrue() {
+      // Build information cannot record a plugin's own error.
+      if len(p.queried) != 0 {
+        if closed, err := p.sourceGate(ctx, nil); err != nil || closed != nil {
+          if err != nil {
+            return nil, nil, 0, err
+          }
+          return closed, closed.Diagnostics, 0, nil
+        }
+      }
       var err error
       checking, err = p.checkingProgram()
       if err != nil {

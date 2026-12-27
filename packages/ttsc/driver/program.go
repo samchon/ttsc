@@ -398,6 +398,10 @@ type Program struct {
   // hook can insert a declaration the binder never saw or remove a use, so
   // every later check reads this Program instead (#3554).
   parsed *shimcompiler.Program
+  // queried holds what the plugins' own questions raised on the loaded checker
+  // of this generation. No report of the authored sources contains it, and the
+  // checker does not raise an equal finding again.
+  queried []*ast.Diagnostic
   // A host transformer can arrive after a loan or cache publication (#3544).
   // Give it private trees before any callback can change a shared source.
   sharedSources uint32 // concurrent borrowers publish with atomic.StoreUint32
@@ -613,7 +617,7 @@ func (p *Program) Close() error {
   p.incremental = shimcompiler.ResidentDiagnostics{}
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
   p.selectedDiagnostics = nil
-  p.imports, p.parsed = nil, nil
+  p.imports, p.parsed, p.queried = nil, nil, nil
   p.InvalidateLinkedDiagnostics()
   p.plugins.checkState = nil
   if p.checkerRelease != nil {
@@ -1471,7 +1475,8 @@ func (p *Program) ApplyLinkedPlugins() error {
   } else {
     finish := p.prepareLinkedHooks(true)
     defer p.keepChangedImports()
-    if p.pluginsApplyErr = p.plugins.apply(p); p.pluginsApplyErr == nil {
+    p.recordQueries(func() { p.pluginsApplyErr = p.plugins.apply(p) })
+    if p.pluginsApplyErr == nil {
       finish()
     }
   }
@@ -1515,6 +1520,10 @@ func (p *Program) CheckLinkedPlugins() error {
     }
     p.prepareLinkedHooks(false)
     defer p.keepChangedImports()
+    defer p.beginLinkedAnalysis()()
+    var err error
+    p.recordQueries(func() { err = p.plugins.check(p) })
+    return err
   }
   defer p.beginLinkedAnalysis()()
   return p.plugins.check(p)
@@ -2084,6 +2093,18 @@ func (p *Program) parsedProgram() (*shimcompiler.Program, error) {
     p.parsed = parsed
   }
   return p.parsed, nil
+}
+
+// recordQueries runs a hook or a callback and keeps the findings its own
+// checker queries raise. noEmitOnError withholds the output for them.
+func (p *Program) recordQueries(run func()) {
+  options := p.TSProgram.Options()
+  if p.Checker == nil || options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() {
+    run()
+    return
+  }
+  state := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
+  p.queried = append(p.queried, state.Queried(p.TSProgram, p.Checker, run)...)
 }
 
 // checkBeforeHooks takes the report that a guarded or checked emit needs while

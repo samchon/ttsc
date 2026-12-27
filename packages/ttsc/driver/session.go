@@ -463,7 +463,7 @@ func (s *Session) update(name string, rebuild bool) (built, reused bool) {
   // reachable.
   s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
   s.prog.selectedDiagnostics = nil
-  s.prog.imports, s.prog.parsed = nil, nil
+  s.prog.imports, s.prog.parsed, s.prog.queried = nil, nil, nil
   if s.prog.transformed {
     // A report taken before the hook may still own the edited trees.
     s.prog.incremental = shimcompiler.ResidentDiagnostics{}

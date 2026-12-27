@@ -400,9 +400,11 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
         if finish == nil {
           finish = p.prepareEmitHooks()
         }
-        if next := transform(ec, out); next != nil {
-          out = next
-        }
+        p.recordQueries(func() {
+          if next := transform(ec, out); next != nil {
+            out = next
+          }
+        })
       }
       shimast.SetParentInChildrenUnset(out.AsNode())
       restoreOriginalDeclarationSymbols(ec, out.AsNode())
