@@ -98,6 +98,10 @@ const TTSC_SEMANTIC_CONFIG_PATH = "TTSC_SEMANTIC_CONFIG_PATH";
  * cleanup of other resources and always releases claim ownership. Native
  * removal failures can leave storage even after ownership ends.
  *
+ * A session reset prevents dispatch after an asynchronous setup step. An
+ * already running compiler finishes before this attempt releases its scratch
+ * directory and claim. Its answer can no longer start a publication.
+ *
  * @evidence contracts/common.md#principled-implementation Before/after walk agreement, compiler graph read proofs, external dependency witnesses and host validation jointly establish the captured generation's supported reuse premises; adopted publications are validated against their recorded external state on this worker's disk.
  * @evidence contracts/common.md#clear-and-simple-design One capture owns the compile window and final resource handoff, delegating config overlays, shared compile claiming, input selection, proof composition and tracker operations to their owning helpers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Scratch config preserves compiler physical anchoring instead of compensating path guesses; local plugin dependencies require pre-compile witnesses, and adopted dependencies match the publisher's recorded state. Unverifiable graph or host input cannot be upgraded to success by a quiet post-compile watcher.
@@ -187,6 +191,9 @@ export async function captureTransformGeneration(props: {
    * store's lock and publishes its compile once proven.
    */
   session?: string;
+
+  /** Reset of the cache whose session owns this attempt and its lease. */
+  sessionEnd?: AbortSignal;
 
   /**
    * Whether the capture returns while its publication is still being written.
@@ -387,6 +394,7 @@ export async function captureTransformGeneration(props: {
     // precompile endpoints for postcompile admission comparisons; matching
     // endpoints do not independently certify every intervening state
     // (samchon/ttsc#1541).
+    props.sessionEnd?.throwIfAborted();
     const dependencyWitness = witnessExternalDependencies(
       props.witnessedDependencies ?? [],
       props.filesystem,
@@ -430,6 +438,8 @@ export async function captureTransformGeneration(props: {
     if (claim?.kind === "compile") {
       sharedClaim = claim;
     }
+    // A claim can arrive after reset. The finally block returns its lock.
+    props.sessionEnd?.throwIfAborted();
     const adopted = claim?.kind === "adopt" ? claim.publication : undefined;
     // The envelope names paths in the scratch directory of whoever compiled
     // it, and those are what the input selectors below must exclude.
@@ -516,9 +526,11 @@ export async function captureTransformGeneration(props: {
                   invalidate: true,
                   ...(props.lease === undefined ? {} : { lease: props.lease }),
                 };
+        props.sessionEnd?.throwIfAborted();
         result = await (props.filesystem.compile === undefined
           ? new TtscCompiler(context).transformAsync(reuse)
           : props.filesystem.compile(context, reuse));
+        props.sessionEnd?.throwIfAborted();
         // Modules joined from the predecessor read from its spill file, which
         // must stay open while this result can be delivered.
         TransformOutputSpill.adopt(result);
@@ -1107,6 +1119,7 @@ export async function captureTransformGeneration(props: {
     // waiter compile.
     if (sharedClaim !== undefined) {
       if (
+        !props.sessionEnd?.aborted &&
         result.type !== "exception" &&
         result.observationsComplete !== false &&
         result.workspaceReplayRequired !== true &&

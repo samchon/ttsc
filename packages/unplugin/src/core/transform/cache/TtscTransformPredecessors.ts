@@ -36,6 +36,30 @@ export namespace TtscTransformPredecessors {
 
   const RECORDS = new WeakMap<TtscTransformCache, Map<string, IRecord>>();
   const OWNERS = new WeakMap<TtscTransformCache, Map<string, object>>();
+  const SESSIONS = new WeakMap<TtscTransformCache, AbortController>();
+
+  /**
+   * The end of this session, including for calls that join a pending capture.
+   * A reset can reuse the cache and start counting passes from one again.
+   * Neither a pass number nor a missing generation identifies that reset.
+   *
+   * @evidence contracts/common.md#principled-implementation Only release aborts the current signal. A later session receives a different signal even on the same cache.
+   * @evidence contracts/common.md#clear-and-simple-design One signal covers all projects and attempts in the session.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Ending a session neither cancels a running compiler nor changes its answer.
+   * @evidence contracts/common.md#meaningful-documentation The summary distinguishes a reset from eviction and a pass change.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The signal is local to this worker.
+   * @evidence contracts/performance.md#efficient-algorithms One weak lookup per delivery.
+   * @evidence contracts/performance.md#reuse-equivalent-work All callers on the same cache share the signal until release.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One controller per live cache. Pending requests check the signal without attaching listeners.
+   */
+  export function sessionEnd(cache: TtscTransformCache): AbortSignal {
+    let controller = SESSIONS.get(cache);
+    if (controller === undefined) {
+      controller = new AbortController();
+      SESSIONS.set(cache, controller);
+    }
+    return controller.signal;
+  }
 
   /**
    * Keep `cached` as the predecessor of the project `key` names, replacing the
@@ -138,6 +162,9 @@ export namespace TtscTransformPredecessors {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every pin and every lease of the session is released.
    */
   export function release(cache: TtscTransformCache): void {
+    const session = SESSIONS.get(cache);
+    SESSIONS.delete(cache);
+    session?.abort();
     const records = RECORDS.get(cache);
     RECORDS.delete(cache);
     for (const record of records?.values() ?? []) record.unpin();

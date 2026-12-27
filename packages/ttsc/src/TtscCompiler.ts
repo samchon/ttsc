@@ -283,8 +283,9 @@ export class TtscCompiler {
    * follow the certificate updates its Program by those files and answers with
    * what differs; the returned result is joined to the named one and equals the
    * whole answer. Any compiler can name a result another one returned: a host
-   * that does not hold it answers in full. `reuse.lease` keeps the hosts this
-   * call reaches past their idle time until {@link TtscCompiler.release}.
+   * that does not hold it answers in full. With `reuse.lease`, the owner's
+   * latest request can hold a host past its idle time until
+   * {@link TtscCompiler.release}.
    *
    * @param reuse The held result and the change certificate since it.
    * @returns Transformation result containing TypeScript text or diagnostics.
@@ -341,19 +342,21 @@ export class TtscCompiler {
   }
 
   /**
-   * End the lease `transformAsync` took for `owner` with `reuse.lease`. An
-   * owner holds one resident host, the one its latest call reached: a call that
-   * reaches another, such as after a rebuilt plugin, moves the lease. The
-   * released host then retires after the idle time unless another owner still
-   * holds it, such as an overlapping dev-server instance.
+   * End the lease taken with `reuse.lease`. Pending requests can finish, but
+   * only a new request can lease a host again. A newer request supersedes any
+   * delayed messages from an older one. A pool holds the lease on the serving
+   * side until its client releases it, moves it or disconnects.
+   *
+   * After the last owner leaves, the host can retire when idle or under
+   * pressure. A busy host finishes its answer first.
    *
    * @param owner The object given as `reuse.lease`.
    * @evidence contracts/common.md#principled-implementation Only the owner's lease ends.
    * @evidence contracts/common.md#clear-and-simple-design The host registry owns the bookkeeping.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A released host is not stopped at once; it keeps the idle time.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A released host can still finish its active request.
    * @evidence contracts/common.md#meaningful-documentation The summary states the effect on shared hosts.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No process or path operation happens here.
-   * @evidence contracts/performance.md#efficient-algorithms Constant work.
+   * @evidence contracts/performance.md#efficient-algorithms The registry looks up one owner. A final release under pressure can require a recency scan.
    * @evidence contracts/performance.md#reuse-equivalent-work A released host can still answer during its idle time.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Ends the retention a lease added.
    */

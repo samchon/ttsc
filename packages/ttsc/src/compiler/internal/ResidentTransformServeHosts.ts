@@ -202,21 +202,50 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/performance.md#reuse-equivalent-work A matching idle host answers the generation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Admission limits unleased starts. If a lease ends during a reply, retirement resumes as soon as a host is idle.
    */
-  export async function run(
+  export function run(
     call: ICall,
-    start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
-    pool: string | undefined = foreignPool(),
+    start?: StartHostProcess,
+    pool?: string,
     owner?: object,
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
-    const leased = owner === undefined ? undefined : lease(call, owner);
-    if (pool !== undefined) {
-      try {
-        return await requestOwner(pool, call);
-      } catch {
-        // An unavailable session owner leaves the normal local path intact.
+    return dispatch(owner)(call, start, pool);
+  }
+
+  /**
+   * Bind a request before handing it to a worker. A later request or release
+   * revokes its right to hold a host, even if its messages arrive last (#3462).
+   * Its calls can still finish through ordinary unleased admission.
+   *
+   * @evidence contracts/common.md#principled-implementation Only the latest dispatch of a live owner can move its lease. Both local fallback and a pooled reply check ownership after awaiting the socket.
+   * @evidence contracts/common.md#clear-and-simple-design The worker channel and direct calls share one dispatch policy.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A late message still runs the requested transform.
+   * @evidence contracts/common.md#meaningful-documentation The summary states when to bind and when the right ends.
+   * @evidence contracts/portability.md#os-neutral-implementation The owner stays local. A pool holds the remote lease through the request socket on either transport.
+   * @evidence contracts/performance.md#efficient-algorithms One weak lookup checks the request. Only the registry serving it prepares the invocation.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every stage of the worker request shares the same authority.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each owner keeps one weakly indexed dispatch and at most one settled lease. An unfinished exchange owns its socket until settlement.
+   */
+  export function dispatch(owner?: object) {
+    const current = () =>
+      owner !== undefined && requests.get(owner) === send ? owner : undefined;
+    async function send(
+      call: ICall,
+      start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
+      pool: string | undefined = foreignPool(),
+    ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
+      if (pool !== undefined) {
+        try {
+          return await requestOwner(pool, call, current);
+        } catch {
+          // An unavailable session owner leaves the normal local path intact.
+        }
       }
+      const holder = current();
+      const prepared = holder === undefined ? prepare(call) : hold(call, holder);
+      return runLocal(call, start, prepared);
     }
-    return runLocal(call, start, owner === undefined ? prepare(call) : leased);
+    if (owner !== undefined) requests.set(owner, send);
+    return send;
   }
 
   /** The pool this process was given, unless it is the one it opened. */
@@ -298,11 +327,17 @@ export namespace ResidentTransformServeHosts {
     call: ICall,
     owner: object,
   ): ReturnType<typeof prepare> {
+    requests.delete(owner);
+    return hold(call, owner);
+  }
+
+  function hold(call: ICall, owner: object): ReturnType<typeof prepare> {
     const prepared = prepare(call);
+    dropRemote(owner);
     // An invocation no resident host can answer reaches none, so the owner
     // stops holding the one it reached before.
     if (!prepared) {
-      release(owner);
+      dropLocal(owner);
       return undefined;
     }
     const held = HELD.get(owner);
@@ -323,12 +358,14 @@ export namespace ResidentTransformServeHosts {
   }
 
   /**
-   * End the lease `owner` holds. A host without a remaining owner returns to
-   * the unleased population. Busy hosts finish their answer before retirement.
+   * End the lease `owner` holds and revoke earlier dispatches. A foreign host
+   * loses this owner when the serving registry observes the socket close.
+   * A host without a remaining owner returns to the unleased population.
+   * Busy hosts finish their answer before retirement.
    *
    * @param owner The holder given to {@link lease}.
    * @evidence contracts/common.md#principled-implementation Only the owner's own lease ends.
-   * @evidence contracts/common.md#clear-and-simple-design The owner's one key is looked up.
+   * @evidence contracts/common.md#clear-and-simple-design The registry forgets the current dispatch and releases its local key or remote socket.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Idle hosts compete for the available slots by recency. A busy host always completes its answer.
    * @evidence contracts/common.md#meaningful-documentation The summary states what happens to the released host.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No process or path operation happens here.
@@ -337,6 +374,19 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Empty owner sets are removed. An idle host retires under pressure or receives an unreferenced timer.
    */
   export function release(owner: object): void {
+    requests.delete(owner);
+    dropRemote(owner);
+    dropLocal(owner);
+  }
+
+  function dropRemote(owner: object): void {
+    const socket = REMOTE.get(owner);
+    if (socket === undefined) return;
+    REMOTE.delete(owner);
+    socket.destroy();
+  }
+
+  function dropLocal(owner: object): void {
     const held = HELD.get(owner);
     if (held === undefined) return;
     HELD.delete(owner);
@@ -391,21 +441,26 @@ export namespace ResidentTransformServeHosts {
   }
 
   /**
-   * Retire every host. A pending generation resolves `undefined` and runs
-   * one-shot.
+   * Retire every host and disconnect the pool. Pending local generations
+   * resolve `undefined` and can run one-shot.
    *
    * @evidence contracts/common.md#principled-implementation Disposal goes through each host's own shutdown.
-   * @evidence contracts/common.md#clear-and-simple-design One loop over the registry.
+   * @evidence contracts/common.md#clear-and-simple-design Close the pool connections and retire each registered host.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A pending generation falls back rather than failing.
    * @evidence contracts/common.md#meaningful-documentation The summary states the effect on pending generations.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Process termination belongs to the host client.
-   * @evidence contracts/performance.md#efficient-algorithms One pass over all live entries, including held ones.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over all live entries, including held ones, and over the pool connections.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Disposal shares no work.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every host and idle timer is released.
    */
   export function dispose(): void {
     owner?.server.close();
     clearOwner();
+    requests = new WeakMap();
+    for (const socket of REMOTE.values()) socket.destroy();
+    REMOTE.clear();
+    for (const socket of CONNECTIONS) socket.destroy();
+    CONNECTIONS.clear();
     LEASED.clear();
     HELD.clear();
     for (const [key, entry] of [...HOSTS]) retire(key, entry);
@@ -565,7 +620,7 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/portability.md#os-neutral-implementation Windows uses a named pipe. Unix uses a short socket name below the caller's private directory, or, when that path exceeds the socket path limit, below a private directory made under a system temporary directory outside every project; without one no session opens. Disposal and exit remove that directory.
    * @evidence contracts/performance.md#efficient-algorithms One framed request and answer cost linear work in their encoded bytes. The host registry still bounds admission.
    * @evidence contracts/performance.md#reuse-equivalent-work Repeated initialization keeps the inherited session and each worker reaches the same compiler registry.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The listener and accepted sockets are unreferenced. Exit and disposal close the listener and each connection ends after one exchange.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The listener and accepted sockets are unreferenced. An ordinary exchange ends after one answer. A leased connection stays open until replacement, release, disconnect or disposal.
    */
   export function openPool(
     directory: string,
@@ -586,6 +641,11 @@ export namespace ResidentTransformServeHosts {
     const channel = JSON.stringify([address, key.toString("hex")]);
     const server = net.createServer((socket) => {
       socket.unref();
+      CONNECTIONS.add(socket);
+      socket.once("close", () => {
+        CONNECTIONS.delete(socket);
+        dropLocal(socket);
+      });
       socket.on("error", () => socket.destroy());
       void serve(socket, key, start).catch(() => socket.destroy());
     });
@@ -700,20 +760,29 @@ export namespace ResidentTransformServeHosts {
   ): Promise<void> {
     const challenge = randomBytes(32);
     socket.write(challenge);
-    const call = (await decode(socket, key, challenge)) as ICall;
-    const result = await runLocal(call, start, prepare(call));
-    socket.end(
-      encode(
-        key,
-        Buffer.concat([challenge, Buffer.from("reply")]),
-        result ?? null,
-      ),
+    const call = (await decode(socket, key, challenge)) as ICall & {
+      leased?: boolean;
+    };
+    if (socket.destroyed) return;
+    // The socket is the remote owner. A worker exit releases its host even
+    // when the worker never got to call release (#3462).
+    const prepared = call.leased === true ? hold(call, socket) : prepare(call);
+    socket.resume();
+    const result = await runLocal(call, start, prepared);
+    if (socket.destroyed) return;
+    const reply = encode(
+      key,
+      Buffer.concat([challenge, Buffer.from("reply")]),
+      result ?? null,
     );
+    if (HELD.has(socket)) socket.write(reply);
+    else socket.end(reply);
   }
 
   async function requestOwner(
     channel: string,
     call: ICall,
+    current: () => object | undefined,
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
     const [address, secret] = JSON.parse(channel);
     if (
@@ -725,23 +794,45 @@ export namespace ResidentTransformServeHosts {
     const key = Buffer.from(secret, "hex");
     const socket = net.createConnection({ path: address });
     socket.on("error", () => socket.destroy());
+    let retained = false;
     try {
       const challenge = await receive(socket, 32);
-      socket.write(encode(key, challenge, call));
+      const leased = current() !== undefined;
+      socket.write(encode(key, challenge, leased ? { ...call, leased } : call));
       const answer = await decode(
         socket,
         key,
         Buffer.concat([challenge, Buffer.from("reply")]),
       );
+      const holder = current();
+      if (leased && holder !== undefined) {
+        dropLocal(holder);
+        dropRemote(holder);
+        if (!socket.destroyed && !socket.readableEnded) {
+          retained = true;
+          REMOTE.set(holder, socket);
+          socket.once("close", () => {
+            if (REMOTE.get(holder) === socket) REMOTE.delete(holder);
+          });
+          socket.unref();
+          socket.resume();
+        }
+      }
       return (answer ?? undefined) as
         | ResidentTransformServeHost.IAnswer
         | undefined;
     } finally {
-      socket.destroy();
+      if (!retained) socket.destroy();
     }
   }
 
   const HOSTS = new Map<string, IEntry>();
+  /** The latest request started for each owner, forgotten on release. */
+  let requests = new WeakMap<object, object>();
+  /** Client connections holding a lease at the registry that answered. */
+  const REMOTE = new Map<object, net.Socket>();
+  /** Accepted connections, including exchanges still waiting for a request. */
+  const CONNECTIONS = new Set<net.Socket>();
   /** Live entries counted against the limit, including busy requests. */
   const UNLEASED = new Set<IEntry>();
   /** The owners holding each invocation key's host. */
