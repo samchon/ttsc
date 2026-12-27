@@ -124,7 +124,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/related-getter-setter-pairs`](#rule-typescript-related-getter-setter-pairs): Reject a `get` accessor whose declared return type cannot be assigned to the parameter type of its companion `set` accessor.
 - [`typescript/restrict-plus-operands`](#rule-typescript-restrict-plus-operands): Reject `+` expressions whose operands are not both `number`, both `string`, or both `bigint`.
 - [`typescript/restrict-template-expressions`](#rule-typescript-restrict-template-expressions): Reject template-literal interpolations.
-- [`typescript/return-await`](#rule-typescript-return-await): Reject `return promise` inside `try`, `catch`, or `finally`.
+- [`typescript/return-await`](#rule-typescript-return-await): Require `return await promise` where a surrounding `catch`, `finally` or `using` acts on the result.
 - [`typescript/strict-boolean-expressions`](#rule-typescript-strict-boolean-expressions): Reject non-boolean values used in a boolean context.
 - [`typescript/switch-exhaustiveness-check`](#rule-typescript-switch-exhaustiveness-check): Require every enumerable discriminant member to be covered by an explicit `case` by default.
 - [`typescript/triple-slash-reference`](#rule-typescript-triple-slash-reference): Reject `/// <reference path="..." />`, `/// <reference types="" />`, and `/// <reference lib="" />` directives.
@@ -1957,9 +1957,17 @@ const d = `value=${maybe}`;
 
 ### `typescript/return-await`
 
-Reject `return promise` inside `try`, `catch`, or `finally`; require `return await promise`.
+Require `return await promise` where a `catch`, a `finally` or a `using` declaration around the `return` acts on the result.
 
-Without the `await`, the surrounding handler unbinds before the promise settles, so a rejection skips the `catch` block entirely and the `finally` cleanup races the result.
+Without the `await`, the scope ends before the promise settles. A rejection skips the `catch` block, the `finally` cleanup races the result, and a resource is disposed while the promise still uses it.
+
+The rule reports a `return` in these places:
+
+- a `try` block
+- a `catch` block that its own `finally` follows
+- after a `using` or `await using` declaration of the same or an outer scope
+
+A `finally` block, and a `catch` block without one, count as part of the statement around them.
 
 The rule reads only `async` functions, since no other function can await. In `flag ? a() : 1`, `a() ?? b()` and similar expressions it judges each part that can become the result.
 

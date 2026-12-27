@@ -23,7 +23,6 @@ async function returnInsideFinally(): Promise<number> {
   try {
     return 0;
   } finally {
-    // expect: typescript/return-await error
     return getPromise();
   }
 }
@@ -40,6 +39,31 @@ async function returnInsideCatchWithOuterCatch(): Promise<number> {
   } catch (outer) {
     JSON.stringify(outer);
     return 0;
+  }
+}
+
+async function returnInsideCatchWithFinally(): Promise<number> {
+  try {
+    return 0;
+  } catch (err) {
+    JSON.stringify(err);
+    // expect: typescript/return-await error
+    return getPromise();
+  } finally {
+    JSON.stringify("cleanup");
+  }
+}
+
+async function returnInsideCatchOfOuterFinally(): Promise<number> {
+  try {
+    return 0;
+  } finally {
+    try {
+      JSON.stringify("cleanup");
+    } catch (err) {
+      JSON.stringify(err);
+      return getPromise();
+    }
   }
 }
 
@@ -96,6 +120,8 @@ JSON.stringify(returnInsideTry);
 JSON.stringify(returnInsideTryWithFinally);
 JSON.stringify(returnInsideFinally);
 JSON.stringify(returnInsideCatchWithOuterCatch);
+JSON.stringify(returnInsideCatchWithFinally);
+JSON.stringify(returnInsideCatchOfOuterFinally);
 JSON.stringify(returnInsideNestedTry);
 JSON.stringify(returnOutsideTry);
 JSON.stringify(returnAlreadyAwaited);

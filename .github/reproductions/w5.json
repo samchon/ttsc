@@ -59,5 +59,12 @@
       "typescript/ban-ts-comment accepted",
       "format/sort-imports accepted"
     ]
+  },
+  {
+    "issue": 3594,
+    "tests": [
+      "packages/lint/linthost/typed_rules_read_the_declaration_behind_a_name_test.go"
+    ],
+    "failures": ["return-await on"]
   }
 ]

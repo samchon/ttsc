@@ -2704,27 +2704,17 @@ func isPromiseTypedExpression(checker *shimchecker.Checker, t *shimchecker.Type)
   return isThenableType(checker, t)
 }
 
-// returnAwait: `return promise;` inside try/catch/finally lets the rejection
-// escape the surrounding handler instead of being observed by it. Awaiting the
-// promise first (`return await promise;`) keeps the rejection inside the
-// async function's microtask queue, so the enclosing `catch` or `finally` can
-// see it. typescript-eslint recommended-type-checked:
+// returnAwait: a promise that leaves an async function without an `await`
+// settles after the scopes around the return have ended. Its rejection then
+// passes the `catch` and `finally` that would have seen it, and a resource of a
+// `using` declaration is disposed while the promise still runs.
 // https://typescript-eslint.io/rules/return-await/
 //
-// Trigger condition (walks up from the return statement and stops at the
-// nearest function boundary):
-//
-//   - the return is lexically inside a `try` block — fire;
-//   - the return is lexically inside a `finally` block — fire;
-//   - the return is lexically inside a `catch` block AND its own `try` has a
-//     `finally`, or another try/catch/finally context wraps it — fire.
-//
-// Returning a Promise from outside any handler is fine: the caller observes
-// the rejection through its own await. The rule is type-aware: it consults
-// `ctx.Checker.GetTypeAtLocation` and `GetPromisedTypeOfPromise` to skip
-// non-Promise returns. A function that is not async cannot await, so its returns
-// pass. Each value that a conditional, `&&`, `||`, `??` or comma expression can
-// give is judged by its own type, because the type of the whole is a union.
+// returnAwaitReason decides where an `await` matters. The rule is type-aware and
+// skips returns that hold no promise. A function that is not async cannot await,
+// so its returns pass. Each value that a conditional, `&&`, `||`, `??` or comma
+// expression can give is judged by its own type, because the type of the whole
+// is a union.
 type returnAwait struct{}
 
 func (returnAwait) Name() string { return "typescript/return-await" }
@@ -2742,14 +2732,11 @@ func (returnAwait) Check(ctx *Context, node *shimast.Node) {
   if ret == nil || ret.Expression == nil {
     return
   }
-  if !returnAwaitInsideHandler(node) {
-    return
-  }
   if fn := nearestFunctionLike(node); fn == nil || !hasAsyncModifier(fn) {
     return
   }
-  if givesUnawaitedPromise(ctx, ret.Expression) {
-    ctx.Report(node, "Returning a Promise from a try/catch/finally block requires `await` so the surrounding handler observes the rejection.")
+  if reason := returnAwaitReason(node); reason != "" && givesUnawaitedPromise(ctx, ret.Expression) {
+    ctx.Report(node, reason)
   }
 }
 
@@ -2780,70 +2767,49 @@ func givesUnawaitedPromise(ctx *Context, node *shimast.Node) bool {
   return t != nil && ctx.Checker.GetPromisedTypeOfPromise(t) != nil
 }
 
-// returnAwaitInsideHandler walks the parent chain from `node` upward, stops at
-// the nearest function boundary, and reports whether the return statement sits
-// inside a try block, a finally block, or a catch block that its own finally
-// follows or another try/catch/finally context wraps.
+// returnAwaitReason returns why a promise that node returns has to be awaited, or
+// "" when nothing in the function sees the difference.
 //
-// The function boundary stop matches `walkToFinally` in rules_finally: a return
-// inside a nested function targets that inner function, so it cannot escape
-// the outer try/catch/finally and must not trip the rule.
-func returnAwaitInsideHandler(node *shimast.Node) bool {
-  cur := node.Parent
-  for cur != nil {
-    if isFunctionLikeKind(cur) || cur.Kind == shimast.KindSourceFile {
-      return false
-    }
-    if cur.Kind == shimast.KindBlock {
-      grand := cur.Parent
-      if grand != nil && grand.Kind == shimast.KindTryStatement {
-        try := grand.AsTryStatement()
-        if try != nil {
-          if try.TryBlock == cur {
-            return true
-          }
-          if try.FinallyBlock == cur {
-            return true
-          }
-        }
+//   - A `try` block always has a handler behind it.
+//   - A `catch` clause has one only when its own `finally` follows.
+//   - A `finally` block has none. Like a `catch` without a `finally`, it leaves
+//     the decision to the statements around it.
+//   - A `using` declaration before the return disposes its resource when the
+//     scope ends.
+//
+// The walk stops at the function that the return leaves.
+func returnAwaitReason(node *shimast.Node) string {
+  for child, cur := node, node.Parent; cur != nil && !isFunctionLikeKind(cur); child, cur = cur, cur.Parent {
+    if cur.Kind == shimast.KindTryStatement {
+      try := cur.AsTryStatement()
+      if child == try.TryBlock || child != try.FinallyBlock && try.FinallyBlock != nil {
+        return "Returning a Promise from a try/catch/finally block requires `await` so the surrounding handler observes the rejection."
       }
+    } else if declaresUsingBefore(cur, child) {
+      return "Returning a Promise from the scope of a `using` declaration requires `await` so the resource outlives the Promise."
     }
-    if cur.Kind == shimast.KindCatchClause {
-      // Inside a catch: only fires when its own finally would run before the
-      // promise settles, or another try/catch/finally wraps this one so the
-      // rejection can be re-observed.
-      if cur.Parent.AsTryStatement().FinallyBlock != nil || hasEnclosingTryContext(cur.Parent) {
-        return true
-      }
-    }
-    cur = cur.Parent
   }
-  return false
+  return ""
 }
 
-// hasEnclosingTryContext walks upward from `node` and reports whether the path
-// to the nearest function boundary crosses any try block, catch clause, or
-// finally block. Used by the catch-clause arm of returnAwaitInsideHandler to
-// decide whether the catch is itself wrapped by another handler.
-func hasEnclosingTryContext(node *shimast.Node) bool {
-  for cur := node; cur != nil; cur = cur.Parent {
-    if isFunctionLikeKind(cur) || cur.Kind == shimast.KindSourceFile {
-      return false
-    }
-    if cur.Kind == shimast.KindBlock {
-      grand := cur.Parent
-      if grand != nil && grand.Kind == shimast.KindTryStatement {
-        try := grand.AsTryStatement()
-        if try != nil && (try.TryBlock == cur || try.FinallyBlock == cur) {
-          return true
-        }
-      }
-    }
-    if cur.Kind == shimast.KindCatchClause {
+// declaresUsingBefore reports whether a `using` or `await using` declaration of
+// the scope node precedes its child limit. A clause of a switch cannot hold one
+// outside a block.
+func declaresUsingBefore(node, limit *shimast.Node) bool {
+  found := false
+  node.ForEachChild(func(child *shimast.Node) bool {
+    if child == limit {
       return true
     }
-  }
-  return false
+    switch child.Kind {
+    case shimast.KindVariableStatement:
+      found = child.AsVariableStatement().DeclarationList.Flags&shimast.NodeFlagsUsing != 0
+    case shimast.KindVariableDeclarationList:
+      found = child.Flags&shimast.NodeFlagsUsing != 0
+    }
+    return found
+  })
+  return found
 }
 
 // promise/param-names mirrors eslint-plugin-promise's constructor convention:
