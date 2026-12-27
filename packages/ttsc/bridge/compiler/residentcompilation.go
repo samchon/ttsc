@@ -386,8 +386,8 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   if c.config.CompilerOptions().IsIncremental() {
     emit.BuildInfoReadTime, emit.ChangesComputeTime = read, since()
   }
-  // The comparison was the last to read the former Program, whose checkers
-  // would otherwise stay beside those the check makes now (#3440).
+  // The comparison finished with the former Program and removed diagnostic
+  // links to its replaced trees. Collect before checking again (#3440, #3510).
   if retires && c.options.Retired != nil {
     c.options.Retired()
   }

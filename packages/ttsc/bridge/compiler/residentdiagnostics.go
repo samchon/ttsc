@@ -58,8 +58,8 @@ import (
 //     fixed check can omit declarations without readers or global effects.
 //   - An unaffected file's diagnostics are copied with the SourceFiles they were
 //     computed against. A diagnostic that names a file this generation replaced
-//     is dropped before the query, so only the file that owns it is checked
-//     again.
+//     is dropped before the host can collect the previous generation (#3510).
+//     Only the file that owns the diagnostic needs another check.
 //   - A signature is a hash of declaration text, so a file that names the same
 //     modules keeps its signature although they resolve to other files now. Such
 //     a file loses its recorded signature, and its importers are checked again.
@@ -113,7 +113,7 @@ import (
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file diagnostics follow upstream's version, reference and signature proof. Disabling declarations preserves semantic results and pending scripts, and rechecks only the remaining outputs with cached errors.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program until the next wrapper is built, and its checkers until then or until a resting host exchanges the Program. Pending global changes hold path keys and hashes. Only a command writing source outputs keeps extra comparison keys during emit.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds one Program until replacement and its checkers until replacement or rest. The next wrapper drops reports naming replaced trees before retirement. Pending advice keeps one key per affected result until a check or replacement. Pending global changes hold path keys and hashes. Only a command writing source outputs keeps extra comparison keys during emit.
 type ResidentDiagnostics struct {
   // BeforeQuery, when set, runs after the new generation's wrapper replaced the
   // previous one and before any file is checked. Nothing the state owns reaches
@@ -137,10 +137,9 @@ type ResidentDiagnostics struct {
   // initial means upstream already supplied the complete first snapshot.
   // It expires on replacement even if a syntax error postponed the restart.
   initial bool
-  // suggestions is true after modules resolved again, until a check drops the
-  // results whose text can follow that. A generation that stops at a syntax
-  // error keeps them, so build information it emits names what tsc's does.
-  suggestions bool
+  // A syntax error can stop a query before it refreshes package advice.
+  // Keep those reports for build information until a semantic check.
+  suggestions []pendingAdvice
   checked     int
   whole       bool
   // A Diagnostics query exposes checked paths but never compares output
@@ -581,7 +580,7 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Upstream identifies its mode advice by message key and supplies its current arguments. A mismatch withdraws the stored result so the checker decides the new one.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the cold-load equality, the release order and the stopped query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFiles; no native operation runs here.
-// @evidence contracts/performance.md#efficient-algorithms Resident updates compare resolutions by name and mode. Restoration sorts ambiguous bindings per source and checks each diagnostic range during the location walk. Only files with unresolved targets need symbol lookups for ambient modules. Each first-edited implementation needs one declaration emit.
+// @evidence contracts/performance.md#efficient-algorithms Resident updates compare resolutions by name and mode. One walk of copied results checks locations and records keys needing fresh advice. Only these keys need another visit for advice. Restoration sorts ambiguous bindings per source and checks each diagnostic range during the location walk. Only files with unresolved targets need symbol lookups for ambient modules. Each first-edited implementation needs one declaration emit.
 // @evidence contracts/performance.md#reuse-equivalent-work A graph reload refreshes extension advice and implicit-any diagnostics for non-relative imports. Relative JavaScript imports and side effects alone keep their results. Unchanged mode advice survives a copy or restoration. A lost report without a location can require checking the remaining files too.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable before checking starts. Diagnostic queries exclude source write comparisons even during restoration. The returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
@@ -775,11 +774,12 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
   // the cases visible from the loaded graph before waking old checkers
   // (#3431). A successful replacement cannot remove a global file.
   s.restart = s.restart || previous == nil || innertsoptions.CompilerOptionsAffectSemanticDiagnostics(previous.Options(), program.Options())
+  refreshAdvice := len(s.suggestions) != 0
   var prior *Program
   if previous != nil && !fromBuildInfo {
     prior = previous.GetProgram()
     if !ResolutionsOf(prior).Shared(ResolutionsOf(program)) {
-      s.suggestions = true
+      refreshAdvice = true
       s.restart = s.restart || spellsFilesAnew(prior, program)
     }
     if !s.restart && len(replaced) == 0 {
@@ -817,6 +817,7 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
     s.plain = false
     next.dropUnprovenResults(ctx, program, old)
   }
+  s.suggestions = next.dropStale(program, refreshAdvice)
   next.withdrawMovedSignatures(program, old, prior, s.proofs)
   s.proofs = nil
   s.trackGlobals(old, next)
@@ -1242,11 +1243,18 @@ func marksInternal(file *innerast.SourceFile) bool {
 // compare settles the wrapper's pending changes and records the files the query
 // that follows has to check.
 func (s *ResidentDiagnostics) compare(ctx context.Context) {
-  if s.wrapper.Options().NoCheck.IsTrue() || !s.settle(ctx, s.suggestions) {
+  if s.wrapper.Options().NoCheck.IsTrue() || !s.settleChanges(ctx) {
     return
   }
-  s.suggestions = false
   snapshot := snapshotOf(s.wrapper)
+  for _, advice := range s.suggestions {
+    if !advice.emit {
+      snapshot.semanticDiagnostics.Delete(advice.path)
+    } else if _, held := snapshot.emitDiagnostics.Load(advice.path); held {
+      snapshot.retryEmit(s.wrapper.GetProgram(), advice.path)
+    }
+  }
+  s.suggestions = nil
   files := s.wrapper.GetProgram().GetSourceFiles()
   // A first snapshot has no stored results and restart clears them all.
   // The compiler needs only the count. Lint also handles this case as a
@@ -1271,21 +1279,12 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   }
 }
 
-// An emit can follow a syntax error before the semantic stage. Settle
-// declarations for emit but leave resolution advice for the next query.
+// Settle declarations once per generation unless cancelled. An emit can
+// follow a syntax error, so only compare refreshes resolution advice.
 func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
-  return s.settle(ctx, false)
-}
-
-// settle compares pending changes once per generation unless cancelled.
-// Only a semantic query after fresh resolution asks to refresh advice.
-func (s *ResidentDiagnostics) settle(ctx context.Context, refreshAdvice bool) bool {
   snapshot := snapshotOf(s.wrapper)
   program := s.wrapper.GetProgram()
   if s.settled == weak.Make(program) {
-    if refreshAdvice {
-      snapshot.dropStale(program, true)
-    }
     return true
   }
   var before map[tspath.PathKey]string
@@ -1323,7 +1322,6 @@ func (s *ResidentDiagnostics) settle(ctx context.Context, refreshAdvice bool) bo
     }
     s.whole = true
   } else {
-    snapshot.dropStale(program, refreshAdvice)
     s.markReachedScripts(program, snapshot)
   }
   s.globals, s.restart = nil, false
@@ -1517,14 +1515,22 @@ func heldDiagnostics(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFi
   return *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(stored), incrementalLayout().diagnostics))
 }
 
-// dropStale removes results with outdated locations or package advice.
-// Upstream copies an unaffected file's diagnostics with their related locations
-// unchanged, so an edit that keeps a declaration signature leaves its
-// importers' diagnostics at positions in the old text.
-func (s incrementalSnapshot) dropStale(program *Program, refreshAdvice bool) {
+// pendingAdvice identifies a result whose message depends on resolution.
+type pendingAdvice struct {
+  path tspath.PathKey
+  emit bool
+}
+
+// dropStale checks the copied locations before retirement. Even an edit
+// preserving the signature can leave a related location in the old tree.
+// Record advice during this walk so a semantic query need not scan the
+// snapshot again (#3510).
+func (s incrementalSnapshot) dropStale(program *Program, refreshAdvice bool) []pendingAdvice {
+  var pending []pendingAdvice
+  var advice bool
   current := func(diagnostic *innerast.Diagnostic, message bool) bool {
     if refreshAdvice && dependsOnResolutionAdvice(diagnostic) {
-      return false
+      advice = true
     }
     file := diagnostic.File()
     if file != nil && program.GetSourceFileByPath(file.PathKey()) != file {
@@ -1534,20 +1540,36 @@ func (s incrementalSnapshot) dropStale(program *Program, refreshAdvice bool) {
     return !message || modeAdviceMatches(program, diagnostic)
   }
   stale := func(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
+    advice = false
     return !diagnosticsMatch(heldDiagnostics(stored), false, current)
   }
   s.semanticDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     if stale(stored) {
       s.semanticDiagnostics.Delete(path)
+    } else if advice {
+      pending = append(pending, pendingAdvice{path: path})
     }
     return true
   })
   s.emitDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     if stale(stored) {
-      incrementalAddPendingEmit(s.pointer, path, incremental.GetFileEmitKind(program.Options()))
+      s.retryEmit(program, path)
+    } else if advice {
+      pending = append(pending, pendingAdvice{path: path, emit: true})
     }
     return true
   })
+  return pending
+}
+
+// Upstream removes the old result only when declarations are due.
+// A script-only emit must also release the invalid diagnostic.
+func (s incrementalSnapshot) retryEmit(program *Program, path tspath.PathKey) {
+  kinds := incremental.GetFileEmitKind(program.Options())
+  if kinds&incremental.FileEmitKindDtsErrors == 0 {
+    s.emitDiagnostics.Delete(path)
+  }
+  incrementalAddPendingEmit(s.pointer, path, kinds)
 }
 
 // The incremental builder recomputes these messages on the first copy.
@@ -1607,7 +1629,7 @@ func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *P
     return existed && exists && before.Version() == current.Version()
   }
   proven := func(file *innerast.SourceFile, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
-    // Decoding also stores the messages for dropStale to verify at comparison.
+    // Decoding also stores the messages for dropStale to verify.
     return file != nil && diagnosticsMatch(incrementalGetDiagnostics(stored, program, file), false, unchanged)
   }
   s.semanticDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
@@ -1620,13 +1642,7 @@ func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *P
   s.emitDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     file := program.GetSourceFileByPath(path)
     if !proven(file, stored) {
-      kinds := incremental.GetFileEmitKind(program.Options())
-      // Upstream removes the old result only when declarations are due.
-      // A script-only emit must not serialize a damaged location again.
-      if kinds&incremental.FileEmitKindDtsErrors == 0 {
-        s.emitDiagnostics.Delete(path)
-      }
-      incrementalAddPendingEmit(s.pointer, path, kinds)
+      s.retryEmit(program, path)
     }
     return true
   })
