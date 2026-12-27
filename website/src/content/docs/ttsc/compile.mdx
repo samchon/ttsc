@@ -87,6 +87,8 @@ When a cycle changes more than 32 source texts, the resident compiler rebuilds t
 
 After a reload, the plain watch compiler compares the ordered file names with the list the launcher still holds. If they match, it sends only a confirmation. Renaming a file or changing the order of the roots causes the compiler to send the new list.
 
+When a host reports bundled default libraries, watch looks for their files beside the selected compiler. If a file disappears or a link loses its target, watch asks the compiler to list the project again.
+
 During a large partial rebuild under `ttsc --watch --noEmit` without incremental build information, the compiler can skip generating old declarations for a group of edited modules when no file outside the group depends on them and they have no global effect. It still checks the edits. If an unchanged file depends on the group, even indirectly, the compiler keeps the comparisons that can save it a recheck.
 
 Removing a global declaration file or changing the case of a file name on a case-insensitive disk can require a full type check. In that case the same watch command starts with fresh diagnostics and still reuses unchanged syntax trees.
