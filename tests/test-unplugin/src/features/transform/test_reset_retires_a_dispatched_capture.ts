@@ -4,7 +4,8 @@ import { resetTtscTransformCache } from "../../../../../packages/unplugin/src/co
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
 /**
- * Verifies that reset ends delivery while a dispatched compile finishes (#3462).
+ * Verifies that reset ends delivery while a dispatched compile finishes
+ * (#3462).
  *
  * 1. Hold a compiler request and take the cache's pending generation.
  * 2. Reset the session, finish the compile and inspect both promises.

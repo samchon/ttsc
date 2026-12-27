@@ -18,18 +18,21 @@ import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments"
  * Several plugin directories commonly use one SDK. Sharing native queries must
  * still refuse a changed or missing source.
  *
- * 1. Write two plugin sources and prepare the environment supplied for each.
- * 2. Capture both trees and require each its own environment.
- * 3. Edit and remove one source while the other remains valid, requiring refusal,
- *    then restore the actual bytes and require recovery.
+ * 1. Prepare two physical roots and check each environment.
+ * 2. Replace one root with a link to the same bytes. Require refusal without
+ *    another environment request, then restore the directory.
+ * 3. Edit one source and require a refresh for that tree alone.
+ * 4. Remove the source and restore its original bytes to check recovery.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises actual preparePluginBuildEnvironments and captureUniversalHostInputValidation over two native source trees. It asserts complete manifest coverage and each prepared environment, then no admitted manifest and the changed directory's classified failure after authored edits and removal.
- * @evidence contracts/testing.md#independent-expectations Authored source edits and removal determine invalidity independently of implementation hashes. The supplied labels are inputs, not output snapshots; byte restoration establishes the recovery state. Native digest-format correctness and query counts are outside this oracle.
- * @evidence contracts/testing.md#distinguishing-cases Covers multiple prepared directories, unchanged acceptance, one changed tree beside a stable sibling, missing sources and actual restoration. Existing moving-environment capture/validation cases own environment changes during a proof; case_unproven_plugin_source_is_rejected_after_native_preparation owns the initially unprepared missing source and cold worker transport.
+ * @evidence contracts/testing.md#independent-expectations The fixture supplies the environment labels, edits and exact preparation order. A toolchain refresh cannot restore a moved directory.
+ * @evidence contracts/testing.md#distinguishing-cases A link preserves all source bytes but changes the selected root. A content edit preserves the root. Each has a stable sibling and a recovery step.
  * @evidence contracts/testing.md#execution-ownership This discoverable unit calls authored source directly and supplies the build environments. No process runs. No globals or foreign methods are replaced; finally removes its isolated native root.
  */
 export async function test_tree_capture_batches_prepared_environments_without_losing_refusals(): Promise<void> {
-  const root = TestProject.tmpdir("ttsc-batched-tree-capture-");
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-batched-tree-capture-"),
+  );
   const first = path.join(root, "first");
   const second = path.join(root, "second");
   for (const name of ["first", "second"])
@@ -83,7 +86,23 @@ export async function test_tree_capture_batches_prepared_environments_without_lo
       "second environment",
     );
 
+    const moved = path.join(root, "moved");
+    fs.renameSync(second, moved);
+    fs.symlinkSync(moved, second, "junction");
+    await preparePluginBuildEnvironments(result, filesystem, undefined, root);
+    assert.equal(capture().validation, undefined, "accepted a redirected root");
+    assert.deepEqual(
+      host.prepared,
+      [first, second],
+      "refreshed the environment of a redirected root",
+    );
+    fs.unlinkSync(second);
+    fs.renameSync(moved, second);
+    assert.ok(capture().validation, "restored root must recover");
+
     fs.appendFileSync(secondMain, "// actual source edit\n");
+    await preparePluginBuildEnvironments(result, filesystem, undefined, root);
+    assert.deepEqual(host.prepared, [first, second, second]);
     const edited = capture();
     assert.equal(edited.validation, undefined);
     assert.ok(
