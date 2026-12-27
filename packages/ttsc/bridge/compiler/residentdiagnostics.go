@@ -773,6 +773,9 @@ func (s *ResidentDiagnostics) settleUnlocated(program *Program) bool {
 
 // advance wraps program over the current generation and replaces it.
 func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, replaced []*innerast.SourceFile) {
+  // A resident load starts from a copy of its lender's state and can still be
+  // discarded. The lender then answers from its own pending records (#3613).
+  s.globals, s.unlocated = maps.Clone(s.globals), maps.Clone(s.unlocated)
   previous := s.wrapper
   fromBuildInfo := s.fromBuildInfo
   if previous != nil && !fromBuildInfo && previous.GetProgram() == program {
