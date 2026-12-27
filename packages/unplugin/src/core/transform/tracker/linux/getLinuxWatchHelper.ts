@@ -2,6 +2,7 @@ import readline from "node:readline";
 import { resolveBinary } from "ttsc/binary";
 
 import { traceProcessSpawn } from "../../../tracing/traceProcessSpawn";
+import { stopWatchHelper } from "../stopWatchHelper";
 import { LINUX_WATCH_HELPER } from "./LINUX_WATCH_HELPER";
 import type { LinuxWatchHelper } from "./LinuxWatchHelper";
 import { routeLinuxWatchHelperLine } from "./routeLinuxWatchHelperLine";
@@ -18,8 +19,10 @@ import { routeLinuxWatchHelperLine } from "./routeLinuxWatchHelperLine";
  * the helper exits, every subscription ends and every sync is released
  * unanswered, so each watch's observer stops vouching for anything; the next
  * watch starts a new helper. A binary that exits before the decoder receives
- * parsed object output is not tried again. Output receipt is separate from a
- * successful subscription or sync acknowledgment.
+ * parsed object output is not tried again. A start that the system refused for
+ * lack of a resource says nothing of the binary, so the next watch tries again.
+ * Output receipt is separate from a successful subscription or sync
+ * acknowledgment.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The compiler-owned binary resolves the native protocol producer; exit
@@ -86,11 +89,13 @@ export function getLinuxWatchHelper(
     subscriptions: new Map(),
     syncs: new Map(),
   };
-  const fail = (): void => {
+  const fail = (cause?: unknown): void => {
     if (LINUX_WATCH_HELPER.current === helper) {
       LINUX_WATCH_HELPER.current = undefined;
     }
-    if (!helper.answered) LINUX_WATCH_HELPER.refused.add(binary);
+    const code = (cause as NodeJS.ErrnoException | null | undefined)?.code;
+    if (!helper.answered && (code === undefined || !SHORTAGES.has(code)))
+      LINUX_WATCH_HELPER.refused.add(binary);
     const subscriptions = [...helper.subscriptions.values()];
     helper.subscriptions.clear();
     for (const release of [...helper.syncs.values()]) release(false);
@@ -101,14 +106,16 @@ export function getLinuxWatchHelper(
   child.on("exit", fail);
   // Writing to a helper that already exited fails its pipe; the exit reports it.
   child.stdin?.on("error", () => undefined);
-  if (child.stdout !== null) {
+  // Without a file descriptor left, the system starts nothing and Node leaves
+  // the streams undefined, against its types. The error follows in a later turn.
+  if (child.stdout) {
     readline
       .createInterface({ input: child.stdout, crlfDelay: Infinity })
       // Readline repeats an error of its input. A helper nobody can hear is
       // lost, so its watches end and it is stopped.
       .on("error", () => {
         fail();
-        child.kill();
+        stopWatchHelper(child);
       })
       .on("line", (line) => routeLinuxWatchHelperLine(helper, line));
   }
@@ -117,3 +124,11 @@ export function getLinuxWatchHelper(
   LINUX_WATCH_HELPER.current = helper;
   return helper;
 }
+
+/** What `spawn` reports when the system lacks a descriptor or a process slot. */
+const SHORTAGES: ReadonlySet<string> = new Set([
+  "EAGAIN",
+  "EMFILE",
+  "ENFILE",
+  "ENOMEM",
+]);

@@ -7,8 +7,12 @@ import { PassThrough } from "node:stream";
  * plays the process through its streams and events, so none runs.
  */
 export function supplyHelperProcess(
-  /** Whether a process has the pipes its options ask for. */
-  pipes: boolean = true,
+  /**
+   * Whether a process has the pipes its options ask for. `refused` is what
+   * `spawn` returns when the system has no file descriptor left: a child
+   * without an id or streams, which reports `EMFILE` in a later turn.
+   */
+  pipes: boolean | "refused" = true,
 ): {
   /** The processes started, in order. */
   children: (EventEmitter & {
@@ -33,6 +37,7 @@ export function supplyHelperProcess(
       requests.push({ command, args, options });
       const child = Object.assign(new EventEmitter(), {
         kills: 0,
+        pid: 1,
         stdin: new PassThrough(),
         stdout: new PassThrough(),
         ref: () => undefined,
@@ -43,6 +48,19 @@ export function supplyHelperProcess(
         },
       });
       children.push(child);
+      if (pipes === "refused") {
+        process.nextTick(() =>
+          child.emit(
+            "error",
+            Object.assign(new Error("spawn EMFILE"), { code: "EMFILE" }),
+          ),
+        );
+        return Object.assign(child, {
+          pid: undefined,
+          stdin: undefined,
+          stdout: undefined,
+        }) as unknown as ChildProcess;
+      }
       return (pipes
         ? child
         : Object.assign(child, {

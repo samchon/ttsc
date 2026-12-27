@@ -2,6 +2,7 @@ import readline from "node:readline";
 import { resolveBinary } from "ttsc/binary";
 
 import { traceProcessSpawn } from "../../../tracing/traceProcessSpawn";
+import { stopWatchHelper } from "../stopWatchHelper";
 import { WATCH_BROKER } from "./WATCH_BROKER";
 import type { WatchBroker } from "./WatchBroker";
 import { fseventsBindingPath } from "./fseventsBindingPath";
@@ -137,13 +138,18 @@ export function getWatchBroker(
       WATCH_BROKER.current = undefined;
     }
   };
+  // Before anything below can throw: a start that the system refused reports it
+  // in a later turn, and an error nobody hears ends the host.
+  child.on("error", fail);
+  child.on("exit", fail);
   if (native) {
     // All Windows registrations share one direct native child. No Node watcher,
     // nested child, global runtime patch, or access-time system change is needed.
     const input = child.stdin;
     const output = child.stdout;
-    if (input === null || output === null) {
-      child.kill();
+    // Node leaves the streams of a refused start undefined, against its types.
+    if (!input || !output) {
+      stopWatchHelper(child);
       throw new Error("The native watch helper has no protocol pipes");
     }
     broker.transport = {
@@ -154,7 +160,7 @@ export function getWatchBroker(
         input.write(JSON.stringify(message) + "\n", (error) => {
           if (error !== null && error !== undefined) {
             fail();
-            child.kill();
+            stopWatchHelper(child);
           }
         });
         return true;
@@ -178,7 +184,7 @@ export function getWatchBroker(
     };
     const lost = (): void => {
       fail();
-      child.kill();
+      stopWatchHelper(child);
     };
     input.on("error", lost);
     output.on("error", lost);
@@ -198,8 +204,6 @@ export function getWatchBroker(
         routeWatchBrokerMessage(broker, message);
       });
   }
-  child.on("error", fail);
-  child.on("exit", fail);
   child.on("message", (message: unknown) =>
     routeWatchBrokerMessage(broker, message),
   );

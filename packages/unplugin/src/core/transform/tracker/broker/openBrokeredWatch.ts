@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { TtscTransformFilesystemOperations } from "../../filesystem/TtscTransformFilesystemOperations";
 import { ProcessOwner } from "../../utils/ProcessOwner";
+import { stopWatchHelper } from "../stopWatchHelper";
 import { WATCH_BROKER } from "./WATCH_BROKER";
 import { WATCH_PROBE_DIRECTORY_PREFIX } from "./WATCH_PROBE_DIRECTORY_PREFIX";
 import { WATCH_PROBE_TIMEOUT_MS } from "./WATCH_PROBE_TIMEOUT_MS";
@@ -186,7 +187,7 @@ export function openBrokeredWatch(
         }
       }
       try {
-        broker.child.kill();
+        stopWatchHelper(broker.child);
       } catch (error) {
         if (!failed) {
           failed = true;
