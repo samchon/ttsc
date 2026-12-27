@@ -13,6 +13,7 @@ type savedDocument struct {
 // documents.
 func (p *Proxy) followFileOfDocument(document documentNotification) {
   uri := document.TextDocument.URI
+  p.markDocumentClean(uri)
   p.rememberSave(uri)
   p.invalidateResidentPluginsForURIs(uri)
   p.movePluginState()
@@ -58,22 +59,26 @@ func (p *Proxy) documentHasTextOfFile(uri string) bool {
 //
 // The editor pump is the only user of the record.
 func (p *Proxy) rememberSave(uri string) {
-  delete(p.savedDocuments, uri)
-  text, held := p.cachedDocumentText(uri)
   path, local := filePathFromURI(uri)
-  if !held || !local {
+  if !local {
+    return
+  }
+  key := projectInputFileURI(path)
+  delete(p.savedDocuments, key)
+  text, held := p.cachedDocumentText(uri)
+  if !held {
     return
   }
   if file, err := os.Stat(path); err == nil {
     if p.savedDocuments == nil {
       p.savedDocuments = map[string]savedDocument{}
     }
-    p.savedDocuments[uri] = savedDocument{text: text, file: file}
+    p.savedDocuments[key] = savedDocument{text: text, file: file}
   }
 }
 
 // matches checks the file for a change notification. Creation and deletion
-// always invalidate the save. The editor pump checks each URI at most once
+// always invalidate the save. The editor pump checks each path at most once
 // per batch and never holds the diagnostics lock across a disk read (#3376).
 func (saved savedDocument) matches(uri string) bool {
   path, local := filePathFromURI(uri)

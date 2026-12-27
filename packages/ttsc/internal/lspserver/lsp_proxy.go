@@ -139,8 +139,9 @@ type ProxyOptions struct {
 // the session. Closing a document discards its text and diagnostic request.
 // Pending edits observe changes only from registration to reply or cancellation.
 // Closing a document revokes even an action that had no buffer at registration.
-// A watched file change retires edits that rely on its disk text. A formatter
-// that received the live buffer still answers for that buffer (#3376).
+// A save or watched file change retires edits that rely on its disk text,
+// even through another spelling of its file URI. A formatter that received
+// the live buffer still answers for that buffer (#3376, #3473).
 // A disk reply waits for the full batch if a save needs comparison.
 // An intervening change ends the previous save's protection against duplicate
 // notifications, even if a later write restores its text and timestamp.
@@ -239,7 +240,8 @@ type Proxy struct {
   diagnosticSequence          uint64
   diagnosticGeneration        map[string]uint64
   documentGeneration          map[string]map[*editObservation]bool
-  dirtyDocuments              map[string]struct{}
+  dirtyDocuments              map[string]string // editor URI to disk key
+  dirtyEditKeys               map[string]int    // dirty buffers per disk key
   dirtyVersions               map[string]*int
 
   // The editor pump can drop diagnosticsMu to compare a saved file. Only a
@@ -275,7 +277,7 @@ type Proxy struct {
   // json.Unmarshal.
   decodeParams func([]byte, any) error
 
-  // savedDocuments holds the last save by URI until a different disk event
+  // savedDocuments holds the last save by disk key until a different disk event
   // or a close. Only the editor pump reads and writes these records.
   savedDocuments map[string]savedDocument
 
@@ -322,6 +324,7 @@ type pendingExecuteCommandRequest struct {
 // while it ran. No command needs a copy of earlier editor history (#3352).
 type editObservation struct {
   uri      string
+  key      string
   buffered bool
   changed  map[string]bool
 }
@@ -377,7 +380,8 @@ func NewProxy(opts ProxyOptions) *Proxy {
     pluginDiagnostics:              make(map[string]cachedDiagnostics),
     diagnosticGeneration:           make(map[string]uint64),
     documentGeneration:             make(map[string]map[*editObservation]bool),
-    dirtyDocuments:                 make(map[string]struct{}),
+    dirtyDocuments:                 make(map[string]string),
+    dirtyEditKeys:                  make(map[string]int),
     dirtyVersions:                  make(map[string]*int),
     documentText:                   make(map[string]*documentLines),
   }
@@ -444,7 +448,7 @@ func (p *Proxy) documentOverlays() []DocumentOverlay {
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain stream termination and the editor-exit exception, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Native disk reads and physical input matching stay behind path helpers; negotiated UTF-16 and protocol URI spelling remain distinct from native bytes and path case capability.
 // @evidence contracts/performance.md#efficient-algorithms Each pump frames and parses an envelope before routing; handlers also decode method payloads and can marshal rewritten responses. A timer exists for selections with POSIX byte paths, workspace or compiler metadata, and for plugins with a binary file. Each initialized tick checks the plugin binaries, the compiler files, the byte-path files and directory groups, including source listings, and rotates through up to 512 workspace metadata entries, stopping at the first mismatch. Text scans, producer calls, native input probes and registration reconciliation retain their input-dependent costs.
-// @evidence contracts/performance.md#reuse-equivalent-work Each watcher batch checks a saved file at most once. Pending edits and diagnostic refresh share that answer. Disk replies arriving during comparison share one channel until the batch finishes checking edits. A conflicting event retires the save before another batch. The session retains live text, producer corpora and diagnostic publications under their document and producer guards. Actual cache validity and native execution remain with their owners.
+// @evidence contracts/performance.md#reuse-equivalent-work Each watcher batch checks a saved file at most once across equivalent URIs. Pending edits and diagnostic refresh share that answer. Dirty buffers and observers keep their disk key until retirement. Disk replies arriving during comparison share one channel until the batch finishes checking edits. A conflicting event retires the save before another batch. The session retains live text, producer corpora and diagnostic publications under their document and producer guards. Actual cache validity and native execution remain with their owners.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Single-document requests hold one observer each. Each live command holds its argument strings and a set of distinct URIs changed during its execution. Changes visit only active commands. Completion or cancellation releases the observation even when a cancelled source keeps working. Session correlation, text and diagnostics have no general byte budget. Teardown stops timer and scheduler admission and requests source closure once. Running callbacks, copied observers and local tasks are not joined. Injected streams may block indefinitely. The editor-exit exception can return before its pump completes. Closure errors are ignored.
 func (p *Proxy) Run(ctx context.Context) error {
   stopSourceCancellation := context.AfterFunc(ctx, p.shutdownResidentPlugins)
@@ -595,6 +599,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
         p.followFileOfDocument(saved)
       } else {
         // A save that names no document may be any document.
+        p.forgetDiskEdits()
         p.invalidateResidentPluginsForURIs()
         p.movePluginState()
         p.refreshPluginCompletionHints()
@@ -643,7 +648,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
       if closed, ok := p.decodeDocumentNotification(env); ok {
         unsaved := p.isDocumentDirty(closed.TextDocument.URI)
         p.evictDocumentText(closed.TextDocument.URI)
-        delete(p.savedDocuments, closed.TextDocument.URI)
+        delete(p.savedDocuments, editKey(closed.TextDocument.URI))
         p.clearDocumentDiagnostics(closed.TextDocument.URI)
         if unsaved {
           // Plugins answered about the other documents from the text that the
@@ -943,7 +948,7 @@ func (p *Proxy) handleCodeActionRequest(env Envelope) (bool, error) {
     p.pendingMu.Unlock()
     go func() {
       defer p.releaseEdit(pending.generation)
-      if !p.isDocumentCleanAt(pending.uri, pending.generation) {
+      if !p.isDocumentCleanAt(pending.generation) {
         if !finish() {
           return
         }
@@ -951,7 +956,7 @@ func (p *Proxy) handleCodeActionRequest(env Envelope) (bool, error) {
         return
       }
       actions := p.sourceCodeActions(request, pending)
-      if !p.isDocumentCleanAt(pending.uri, pending.generation) {
+      if !p.isDocumentCleanAt(pending.generation) {
         actions = []LSPCodeAction{}
       }
       if !finish() {
@@ -1236,7 +1241,7 @@ func (p *Proxy) completeFormattingRequest(request context.Context, finish func()
   // decision with the frame write, without holding document state across I/O.
   p.lockEditReply(generation)
   defer p.writeMu.Unlock()
-  if !p.documentGeneration[uri][generation] {
+  if !p.documentGeneration[generation.key][generation] {
     edits = []LSPTextEdit{}
   }
   p.diagnosticsMu.Unlock()
@@ -1302,7 +1307,7 @@ func commandArgumentStrings(args []json.RawMessage) map[string]struct{} {
       if values == nil {
         values = make(map[string]struct{})
       }
-      values[v] = struct{}{}
+      values[editKey(v)] = struct{}{}
     case []any:
       for _, item := range v {
         collect(item)
@@ -1328,8 +1333,8 @@ func (p *Proxy) argumentsChangedLocked(pending pendingExecuteCommandRequest) boo
   if pending.generation != nil && !p.documentGeneration[""][pending.generation] {
     return true
   }
-  for uri := range pending.values {
-    if _, dirty := p.dirtyDocuments[uri]; dirty || pending.generation != nil && pending.generation.changed[uri] {
+  for key := range pending.values {
+    if p.dirtyEditKeys[key] != 0 || pending.generation != nil && pending.generation.changed[key] {
       return true
     }
   }
@@ -1341,7 +1346,8 @@ func (p *Proxy) workspaceEditTargetsChangedLocked(edit *LSPWorkspaceEdit, genera
     return false
   }
   for uri := range edit.Changes {
-    if _, dirty := p.dirtyDocuments[uri]; dirty || generation.changed[uri] {
+    key := editKey(uri)
+    if p.dirtyEditKeys[key] != 0 || generation.changed[key] {
       return true
     }
   }
@@ -1369,14 +1375,26 @@ func (p *Proxy) lockEditReply(observation *editObservation) {
   }
 }
 
+// editKey groups disk requests by decoded file path. Keep the original URI
+// for the editor, live buffers and documents outside the file scheme.
+func editKey(uri string) string {
+  if len(uri) >= 5 && strings.EqualFold(uri[:5], "file:") {
+    if path, ok := filePathFromURI(uri); ok {
+      return projectInputFileURI(path)
+    }
+  }
+  return uri
+}
+
 // observeEditLocked registers the exact request, including one for a URI
 // that never opened. An old reply cannot match a reopened URI (#3352).
 func (p *Proxy) observeEditLocked(uri string) *editObservation {
-  observation := &editObservation{uri: uri}
-  if p.documentGeneration[uri] == nil {
-    p.documentGeneration[uri] = make(map[*editObservation]bool)
+  key := editKey(uri)
+  observation := &editObservation{uri: uri, key: key}
+  if p.documentGeneration[key] == nil {
+    p.documentGeneration[key] = make(map[*editObservation]bool)
   }
-  p.documentGeneration[uri][observation] = true
+  p.documentGeneration[key][observation] = true
   return observation
 }
 
@@ -1389,23 +1407,26 @@ func (p *Proxy) releaseEdit(observation *editObservation) {
 }
 
 func (p *Proxy) releaseEditLocked(observation *editObservation) {
-  observers := p.documentGeneration[observation.uri]
+  observers := p.documentGeneration[observation.key]
   delete(observers, observation)
   if len(observers) == 0 {
-    delete(p.documentGeneration, observation.uri)
+    delete(p.documentGeneration, observation.key)
   }
   observation.changed = nil
 }
 
-func (p *Proxy) revokeEditsLocked(uri string) {
-  delete(p.documentGeneration, uri)
-  p.recordCommandChangeLocked(uri)
+func (p *Proxy) forgetDiskEdits() {
+  p.diagnosticsMu.Lock()
+  defer p.diagnosticsMu.Unlock()
+  p.savedDocuments = nil
+  p.revokeEditsLocked("", "")
 }
 
-// revokeDiskEditsLocked runs before resident invalidation can release an
-// older answer. A missing URI leaves every disk request in doubt (#3376).
-func (p *Proxy) revokeDiskEditsLocked(uri string) {
-  if uri == "" {
+// Revoke before resident invalidation can release an older answer. A missing
+// key puts every disk request in doubt. Only a change to the named buffer
+// can revoke a formatter that received its text.
+func (p *Proxy) revokeEditsLocked(key, bufferURI string) {
+  if key == "" {
     for _, observers := range p.documentGeneration {
       for observation := range observers {
         if !observation.buffered {
@@ -1415,17 +1436,17 @@ func (p *Proxy) revokeDiskEditsLocked(uri string) {
     }
     return
   }
-  for observation := range p.documentGeneration[uri] {
-    if !observation.buffered {
+  for observation := range p.documentGeneration[key] {
+    if !observation.buffered || observation.uri == bufferURI {
       p.releaseEditLocked(observation)
     }
   }
-  p.recordCommandChangeLocked(uri)
+  p.recordCommandChangeLocked(key)
 }
 
 // Commands seeing their first change together can share every subsequent
 // change. Releasing one drops its reference without clearing the others' set.
-func (p *Proxy) recordCommandChangeLocked(uri string) {
+func (p *Proxy) recordCommandChangeLocked(key string) {
   var first map[string]bool
   for command := range p.documentGeneration[""] {
     if command.changed == nil {
@@ -1434,7 +1455,7 @@ func (p *Proxy) recordCommandChangeLocked(uri string) {
       }
       command.changed = first
     }
-    command.changed[uri] = true
+    command.changed[key] = true
   }
 }
 
@@ -1628,7 +1649,6 @@ func namesSameFile(left string, right string) bool {
 }
 
 func (p *Proxy) publishPluginDiagnosticsForSavedDocument(params documentNotification) {
-  p.markDocumentClean(params.TextDocument.URI)
   generation, projectGeneration := p.nextDiagnosticsGenerations(params.TextDocument.URI)
   p.diagnosticsMu.Lock()
   p.savesInProgress++
@@ -1866,7 +1886,7 @@ func (p *Proxy) ownDiagnosticsLocked(uri string, version *int) []json.RawMessage
 func (p *Proxy) writeLocalCodeActionsResultIfCurrent(id json.RawMessage, actions []LSPCodeAction, pending pendingCodeActionRequest) error {
   p.lockEditReply(pending.generation)
   defer p.writeMu.Unlock()
-  if _, dirty := p.dirtyDocuments[pending.uri]; dirty || !p.documentGeneration[pending.uri][pending.generation] {
+  if !p.isDocumentCleanAtLocked(pending.generation) {
     actions = []LSPCodeAction{}
   }
   actions = p.rewriteCodeActionCommands(actions)
@@ -1878,7 +1898,7 @@ func (p *Proxy) writeAugmentedCodeActionFrameIfCurrent(pending pendingCodeAction
   p.lockEditReply(pending.generation)
   defer p.writeMu.Unlock()
   frame := augmented
-  if _, dirty := p.dirtyDocuments[pending.uri]; dirty || !p.documentGeneration[pending.uri][pending.generation] {
+  if !p.isDocumentCleanAtLocked(pending.generation) {
     frame = fallback
   }
   p.diagnosticsMu.Unlock()
@@ -1911,11 +1931,10 @@ func (p *Proxy) clearDocumentDiagnostics(uri string) {
   defer p.diagnosticsMu.Unlock()
   p.forgetUpstreamDiagnosticsLocked(uri)
   delete(p.pluginDiagnostics, uri)
-  delete(p.dirtyDocuments, uri)
-  delete(p.dirtyVersions, uri)
+  key := p.forgetDirtyLocked(uri)
   delete(p.openDocuments, uri)
   delete(p.diagnosticGeneration, uri)
-  p.revokeEditsLocked(uri)
+  p.revokeEditsLocked(key, uri)
 }
 
 // cacheDidOpenText stores the buffer text the editor opened so the
@@ -1925,7 +1944,7 @@ func (p *Proxy) cacheDidOpenText(params documentNotification) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
   // A pending disk request can predate the first buffer for this URI.
-  p.revokeEditsLocked(params.TextDocument.URI)
+  p.revokeEditsLocked(editKey(params.TextDocument.URI), params.TextDocument.URI)
   p.documentText[params.TextDocument.URI] = newDocumentLines(params.TextDocument.Text)
 }
 
@@ -2110,7 +2129,12 @@ func (p *Proxy) markDocumentDirtyURI(uri string, version *int) bool {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
   previous := p.pluginDiagnostics[uri]
-  p.dirtyDocuments[uri] = struct{}{}
+  key, dirty := p.dirtyDocuments[uri]
+  if !dirty {
+    key = editKey(uri)
+    p.dirtyDocuments[uri] = key
+    p.dirtyEditKeys[key]++
+  }
   if version != nil {
     copied := *version
     p.dirtyVersions[uri] = &copied
@@ -2121,19 +2145,28 @@ func (p *Proxy) markDocumentDirtyURI(uri string, version *int) bool {
   p.forgetUpstreamDiagnosticsLocked(uri)
   delete(p.diagnosticGeneration, uri)
   p.projectDiagnosticGeneration++
-  p.revokeEditsLocked(uri)
+  p.revokeEditsLocked(key, uri)
   return len(previous.diagnostics) > 0
+}
+
+func (p *Proxy) forgetDirtyLocked(uri string) string {
+  key, dirty := p.dirtyDocuments[uri]
+  if !dirty {
+    return editKey(uri)
+  }
+  p.dirtyEditKeys[key]--
+  if p.dirtyEditKeys[key] == 0 {
+    delete(p.dirtyEditKeys, key)
+  }
+  delete(p.dirtyDocuments, uri)
+  delete(p.dirtyVersions, uri)
+  return key
 }
 
 func (p *Proxy) markDocumentClean(uri string) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  if _, dirty := p.dirtyDocuments[uri]; dirty {
-    // A command may have read a dirty target from disk before this save.
-    p.recordCommandChangeLocked(uri)
-  }
-  delete(p.dirtyDocuments, uri)
-  delete(p.dirtyVersions, uri)
+  p.revokeEditsLocked(p.forgetDirtyLocked(uri), "")
 }
 
 func (p *Proxy) isDocumentDirty(uri string) bool {
@@ -2149,11 +2182,14 @@ func (p *Proxy) documentGenerationFor(uri string) *editObservation {
   return p.observeEditLocked(uri)
 }
 
-func (p *Proxy) isDocumentCleanAt(uri string, generation *editObservation) bool {
+func (p *Proxy) isDocumentCleanAt(generation *editObservation) bool {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  _, dirty := p.dirtyDocuments[uri]
-  return !dirty && p.documentGeneration[uri][generation]
+  return p.isDocumentCleanAtLocked(generation)
+}
+
+func (p *Proxy) isDocumentCleanAtLocked(generation *editObservation) bool {
+  return p.dirtyEditKeys[generation.key] == 0 && p.documentGeneration[generation.key][generation]
 }
 
 // forgetUpstreamDiagnosticsLocked drops what upstream said about a text that is
@@ -2662,13 +2698,11 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
     Changes []struct {
       URI  string `json:"uri"`
       Type *int   `json:"type"`
+      echo bool
     } `json:"changes"`
   }
   if len(env.Params) == 0 || json.Unmarshal(env.Params, &params) != nil || params.Changes == nil {
-    p.savedDocuments = nil
-    p.diagnosticsMu.Lock()
-    p.revokeDiskEditsLocked("")
-    p.diagnosticsMu.Unlock()
+    p.forgetDiskEdits()
     p.invalidateResidentPluginsForURIs()
     p.movePluginState()
     p.refreshPluginCompletionHints()
@@ -2689,15 +2723,17 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
   if len(p.documentGeneration) != 0 || len(p.savedDocuments) != 0 {
     echoes := make(map[string]bool)
     commands := len(p.documentGeneration[""]) != 0
-    for _, change := range params.Changes {
+    for index, change := range params.Changes {
       if change.URI == "" {
         p.savedDocuments = nil
-        p.revokeDiskEditsLocked("")
+        p.revokeEditsLocked("", "")
         break
       }
-      if saved, ok := p.savedDocuments[change.URI]; ok {
+      key := editKey(change.URI)
+      if saved, ok := p.savedDocuments[key]; ok {
         if change.Type != nil && *change.Type == fileChangeTypeChanged {
-          if echoes[change.URI] {
+          if echoes[key] {
+            params.Changes[index].echo = true
             continue
           }
           p.comparingSaves = true
@@ -2705,14 +2741,15 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
           repeated := saved.matches(change.URI)
           p.diagnosticsMu.Lock()
           if repeated {
-            echoes[change.URI] = true
+            echoes[key] = true
+            params.Changes[index].echo = true
             continue
           }
         }
-        delete(p.savedDocuments, change.URI)
+        delete(p.savedDocuments, key)
       }
-      if commands || len(p.documentGeneration[change.URI]) != 0 {
-        p.revokeDiskEditsLocked(change.URI)
+      if commands || len(p.documentGeneration[key]) != 0 {
+        p.revokeEditsLocked(key, "")
       }
       if len(p.documentGeneration) == 0 && len(p.savedDocuments) == 0 {
         break
@@ -2791,12 +2828,12 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
   // and the findings of every open document. The refresh and the requests of a
   // save already read what the watcher tells of that save.
   moved := false
-  for index, change := range params.Changes {
-    if _, repeated := p.savedDocuments[change.URI]; repeated {
+  for _, change := range params.Changes {
+    if change.echo {
       continue
     }
     _, external := externalSet[change.URI]
-    if change.URI == "" || external || watchedChangesMayAffectProgram(params.Changes[index:index+1]) {
+    if change.URI == "" || external || isProjectConfigURI(change.URI) || watchedURIHasProgramInputExtension(change.URI) {
       moved = true
       p.movePluginState()
       p.refreshPluginCompletionHints()
@@ -3180,21 +3217,6 @@ func (p *Proxy) hasDirtyDocuments() bool {
   return len(p.dirtyDocuments) > 0
 }
 
-func watchedChangesMayAffectProgram(changes []struct {
-  URI  string `json:"uri"`
-  Type *int   `json:"type"`
-}) bool {
-  for _, change := range changes {
-    if isProjectConfigURI(change.URI) {
-      return true
-    }
-    if watchedURIHasProgramInputExtension(change.URI) {
-      return true
-    }
-  }
-  return false
-}
-
 func externalWatchedChangeRetainsProgram(
   uri string,
   changeType *int,
@@ -3370,7 +3392,7 @@ func (p *Proxy) appendCodeActions(request context.Context, env Envelope, pending
   if env.IsErrorResponse() {
     return nil, false
   }
-  if !p.isDocumentCleanAt(pending.uri, pending.generation) {
+  if !p.isDocumentCleanAt(pending.generation) {
     return nil, false
   }
   trimmed := bytes.TrimSpace(env.Result)
@@ -3378,7 +3400,7 @@ func (p *Proxy) appendCodeActions(request context.Context, env Envelope, pending
     return nil, false
   }
   actions := p.sourceCodeActions(request, pending)
-  if !p.isDocumentCleanAt(pending.uri, pending.generation) {
+  if !p.isDocumentCleanAt(pending.generation) {
     return nil, false
   }
   if len(actions) == 0 {

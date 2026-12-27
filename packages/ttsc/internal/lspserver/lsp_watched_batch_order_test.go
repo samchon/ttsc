@@ -31,7 +31,7 @@ func TestLSPWatchedBatchOrder(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  uri := testFileURI(file)
+  uri := projectInputFileURI(file)
   command := fmt.Sprintf(`{"jsonrpc":"2.0","id":7,"method":"workspace/executeCommand","params":{"command":"ttsc.format.document","arguments":[%q]}}`, uri)
   const action = `{"jsonrpc":"2.0","id":7,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"` + stateDocument + `"},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"context":{"diagnostics":[]`
   const forwarded = action + `}}}`

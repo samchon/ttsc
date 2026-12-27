@@ -7,22 +7,25 @@ import (
   "fmt"
   "os"
   "path/filepath"
+  "strings"
   "testing"
   "testing/synctest"
   "time"
 )
 
 // TestLSPWatchedEditLifetime verifies that a disk edit cannot outlive the
-// file it describes, even when the target first appears in the reply (#3376).
+// file it describes, even when the target first appears in the reply (#3376,
+// #3473).
 //
 //  1. Hold commands across watched changes to arguments and unknown targets.
 //  2. Restore saved bytes and timestamps after a reported external change.
 //  3. Compare a disk formatter with one formatting the live buffer.
 //  4. Deliver upstream actions after deletion and check their exact result.
+//  5. Release a formatter during the save's resident invalidation.
 //
 // @evidence contracts/testing.md#behavioral-verification A proxy handles editor requests and watcher notifications while a source holds replies. Assertions inspect frames and released observations.
 // @evidence contracts/testing.md#independent-expectations An edit computed against replaced disk text has no valid range. A live buffer and the compiler's own actions still belong to their respective owners.
-// @evidence contracts/testing.md#distinguishing-cases Repeated save notifications contrast with a return to the same bytes and timestamp after an intervening change. Mixed batches exercise a later saved path after the first refresh trigger. Creation, deletion, unreadable reports and unrelated paths distinguish local and global invalidation.
+// @evidence contracts/testing.md#distinguishing-cases Escaped and localhost spellings cover inputs, returned targets and repeated save notifications. Restoring bytes and timestamps after an external change cannot revive a save. A disk answer arriving during invalidation and a live answer arriving after the save distinguish their input lifetimes.
 // @evidence contracts/testing.md#execution-ownership Go discovers this in-package unit. The save uses a temporary file. Frames and plugin calls stay in memory.
 func TestLSPWatchedEditLifetime(t *testing.T) {
   saved := filepath.Join(t.TempDir(), "saved.ts")
@@ -69,6 +72,15 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
     }
 
     const input = "file:///input.ts"
+    const escaped = "file:///ttsc-no-such-folder/%61.ts"
+    reply := command(input)
+    watch(event(escaped, 2))
+    reply <- nil
+    check("escaped target", "null")
+    reply = command("file:///in%70ut.ts")
+    watch(event(input, 2))
+    reply <- nil
+    check("escaped argument", "null")
     for _, kind := range []int{3, 1, 2} {
       reply := command(input)
       watch(event(stateDocument, kind))
@@ -96,6 +108,8 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
     }{
       {event(input, 2), nil, "null"},
       {event(input, 3), errors.New("old input"), "null"},
+      {event("file://localhost/in%70ut.ts", 2), nil, "null"},
+      {event("file:///in%2570ut.ts", 2), nil, "edit"},
       {`[{"uri":"file:///other.ts","type":2},{"uri":"file:///input.ts","type":3}]`, nil, "null"},
       {`[{"type":3}]`, nil, "null"},
       {`"unreadable"`, nil, "null"},
@@ -120,6 +134,7 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
     }
     write("one")
     uri := testFileURI(saved)
+    alias := strings.Replace(uri, "saved.ts", "%73aved.ts", 1)
     if _, err := p.handleEditorEnvelope(didOpenEnvelope(uri, "one"), nil); err != nil {
       t.Fatal(err)
     }
@@ -133,8 +148,8 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
     synctest.Wait()
     before := p.pluginState
     echo := command(uri)
-    watch(fmt.Sprintf(`[{"uri":%q,"type":2},{"uri":%q,"type":2}]`, uri, uri))
-    watch(event(uri, 2))
+    watch(fmt.Sprintf(`[{"uri":%q,"type":2},{"uri":%q,"type":2}]`, alias, uri))
+    watch(event(alias, 2))
     echo <- nil
     check("save echo", "edit")
     if p.pluginState != before {
@@ -142,7 +157,7 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
     }
     changed := command(uri)
     write("two")
-    watch(event(uri, 2))
+    watch(event(alias, 2))
     changed <- nil
     check("external rewrite", "null")
     restored := func(label string) {
@@ -174,26 +189,37 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
     }
 
     save()
-    watch(fmt.Sprintf(`[{"uri":%q,"type":2},{"uri":%q,"type":3}]`, uri, uri))
+    watch(fmt.Sprintf(`[{"uri":%q,"type":2},{"uri":%q,"type":3}]`, uri, alias))
     synctest.Wait()
     restored("restored after a save echo and deletion")
 
     send(stateFormatting)
     disk := <-source.calls
-    watch(event(stateDocument, 3))
+    watch(event(escaped, 3))
     disk <- nil
     check("disk fallback", "[]")
     send(`{"jsonrpc":"2.0","id":7,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"` + stateDocument + `"},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"context":{"diagnostics":[]}}}`)
-    watch(event(stateDocument, 3))
+    watch(event(escaped, 3))
     const answer = `{"jsonrpc":"2.0","id":7,"result":["upstream"]}`
     if p.augmentUpstream(mustParseEnvelope(t, answer), []byte(answer)) != nil {
       t.Fatal("upstream action lost its pending request")
     }
     check("code actions", `["upstream"]`)
     send(stateEdit)
+    send(`{"jsonrpc":"2.0","id":7,"method":"workspace/executeCommand","params":{"command":"ttsc.format.document","arguments":["` + escaped + `"]}}`)
+    synctest.Wait()
+    select {
+    case unexpected := <-source.calls:
+      t.Error("accepted a command for a dirty file under a second spelling")
+      unexpected <- nil
+    default:
+    }
+    check("dirty argument", "null")
     send(stateFormatting)
     live := <-source.calls
     watch(event(stateDocument, 3))
+    const saveBuffer = `{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":"` + stateDocument + `"}}}`
+    send(saveBuffer)
     live <- nil
     check("live buffer", "edit")
 
@@ -202,7 +228,7 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
     p = NewProxy(ProxyOptions{Source: plain, EditorOut: &output})
     send(`{"jsonrpc":"2.0","id":7,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"` + stateDocument + `"},"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"context":{"diagnostics":[],"only":["source.fixAll.ttsc"]}}}`)
     synctest.Wait()
-    watch(event(stateDocument, 1))
+    watch(event(escaped, 1))
     plain.answers <- struct{}{}
     check("local action", "[]")
     send(stateEdit)
@@ -211,12 +237,33 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
     watch(event(stateDocument, 2))
     plain.answers <- struct{}{}
     check("plain formatter", "[]")
+    send(stateFormatting)
+    synctest.Wait()
+    plain.during = func() {
+      plain.answers <- struct{}{}
+      synctest.Wait()
+    }
+    send(saveBuffer)
+    plain.during = nil
+    check("saved disk formatter", "[]")
+    p = NewProxy(ProxyOptions{Source: source, EditorOut: &output})
+    reply = command(input)
+    watch(event("file://localhost/in%70ut.ts", 2))
+    reply <- errors.New("old input")
+    check("escaped command error", "null")
   })
 }
 
 type watchedDiskSource struct {
   NullPluginSource
   answers chan struct{}
+  during  func()
+}
+
+func (s *watchedDiskSource) InvalidateResidentPrograms(...string) {
+  if s.during != nil {
+    s.during()
+  }
 }
 
 func (*watchedDiskSource) CommandIDs() []string { return []string{formatDocumentCommand} }
