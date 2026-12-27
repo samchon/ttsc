@@ -1224,13 +1224,16 @@ export interface ITtscLintTypeScriptRules {
   "typescript/restrict-template-expressions"?: TtscLintRuleSetting;
 
   /**
-   * Reject `return promise` inside `try`, `catch`, or `finally`; require
-   * `return await promise`.
+   * Require `return await promise` where the scopes around the `return` still
+   * act on the result.
    *
-   * Without the `await`, the surrounding handler unbinds before the promise
-   * settles, so a rejection skips the `catch` block entirely and the `finally`
-   * cleanup races the result. Only `async` functions are read, since no other
-   * function can await.
+   * That is inside a `try` block, inside a `catch` whose own `finally` follows,
+   * and after a `using` or `await using` declaration of the same or an outer
+   * scope. Without the `await`, those scopes end before the promise settles: a
+   * rejection skips the `catch`, the `finally` runs too early, and the resource
+   * is disposed while the promise still runs. A `finally` block, and a `catch`
+   * without a `finally`, follow the statement around them. Only `async`
+   * functions are read, since no other function can await.
    *
    * @reference https://typescript-eslint.io/rules/return-await
    */
