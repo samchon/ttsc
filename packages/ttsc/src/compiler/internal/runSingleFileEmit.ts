@@ -41,8 +41,8 @@ import { readProjectConfig } from "./project/readProjectConfig";
  * physical identity lookup for every member (#3495).
  *
  * A watch may reuse a whole list after a certified edit. Even then, project
- * discovery can select a different config and a compiler can be replaced.
- * Check both before accepting an uncounted failure (#3540).
+ * discovery can select a different config and a compiler can be replaced. Check
+ * both before accepting an uncounted failure (#3540).
  *
  * @returns JavaScript text or an empty string for a launcher check.
  * @throws On build failure, a missing source or ambiguous ownership.

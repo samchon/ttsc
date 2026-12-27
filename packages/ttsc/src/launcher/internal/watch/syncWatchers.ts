@@ -28,8 +28,8 @@ import { visitWatchGroup } from "./visitWatchGroup";
  *
  * The opener can accept synchronous notifications through `current`. Once setup
  * ends, only its published handle can deliver them. A later error carries
- * `ended` and the retired handle, even during another open (#3397). The
- * owner can then look up that registration's observations by handle (#3528).
+ * `ended` and the retired handle, even during another open (#3397). The owner
+ * can then look up that registration's observations by handle (#3528).
  *
  * @param covers Whether the watcher under the first key also hears the place of
  *   the second; none does by default.

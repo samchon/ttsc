@@ -96,9 +96,9 @@ export class UnresolvedImportWatch {
   /**
    * Take what the last build left unresolved.
    *
-   * A different question drops the old names immediately. Its answer can
-   * reuse directory watches. If the lookup fails, only places still under
-   * observation for the same question can keep their watches (#3526).
+   * A different question drops the old names immediately. Its answer can reuse
+   * directory watches. If the lookup fails, only places still under observation
+   * for the same question can keep their watches (#3526).
    *
    * @param imports Equal texts stand for equal imports; empty for none.
    * @evidence contracts/common.md#principled-implementation A new question, a reported move or a lookup failure calls for a fresh answer. Other reports recheck the current places and watch coverage.

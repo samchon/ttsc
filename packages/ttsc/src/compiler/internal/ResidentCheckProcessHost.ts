@@ -36,13 +36,13 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * delivery.
  *
  * A plugin can name every Program file for every edit. The worker compares
- * those lists in the host's spelling and sends `programFilesHeld` for an
- * equal list, saving path resolution and copying (#2903).
+ * those lists in the host's spelling and sends `programFilesHeld` for an equal
+ * list, saving path resolution and copying (#2903).
  *
- * The plain compiler compares its own lists (#3531). Its worker forwards
- * each full list without keeping a copy. Both kinds of host can confirm the
- * client's list with a marker. A release ends the list even if the host
- * names files in its final reply for that project.
+ * The plain compiler compares its own lists (#3531). Its worker forwards each
+ * full list without keeping a copy. Both kinds of host can confirm the client's
+ * list with a marker. A release ends the list even if the host names files in
+ * its final reply for that project.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle. Invalid framing or shape retires the stream. Conflicting hashes leave their input declared without reusable evidence.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.

@@ -2793,7 +2793,9 @@ export class WatchTopology {
   ): DirectoryWatcher {
     // Windows watches a file through its directory, which can go or move.
     const directory =
-      this.backend.platform === "win32" ? path.dirname(registration) : undefined;
+      this.backend.platform === "win32"
+        ? path.dirname(registration)
+        : undefined;
     const identity =
       directory === undefined ? undefined : directoryIdentity(directory);
     const watcher = this.openFileWatch(
@@ -2843,8 +2845,7 @@ export class WatchTopology {
     }
     if (missing !== undefined) {
       for (const key of this.reloadFiles.keys())
-        if (missing(key))
-          return this.callbacks.onError(location, error, true);
+        if (missing(key)) return this.callbacks.onError(location, error, true);
     } else if (this.reloadFiles.has(this.pathKey(location)))
       return this.callbacks.onError(location, error, true);
     this.callbacks.onError(location, error);
@@ -5014,8 +5015,7 @@ export class WatchTopology {
             return;
           }
           const changed = path.resolve(location, name);
-          if (this.isPluginInput(changed))
-            this.notePluginNotification(changed);
+          if (this.isPluginInput(changed)) this.notePluginNotification(changed);
         },
       );
     const { target: registration, entry: topologyEntry } = plan;

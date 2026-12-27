@@ -20,7 +20,9 @@ import { collectWatchReferences } from "../../internal/collectWatchReferences";
  * @evidence contracts/testing.md#execution-ownership This unit supplies a recursive backend over temporary directories. It delivers errors in process and checks that shutdown drains the live listeners.
  */
 export async function test_watch_topology_releases_previous_directory_registrations(): Promise<void> {
-  const base = TestProject.physicalPath(TestProject.tmpdir("ttsc-registration-"));
+  const base = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-registration-"),
+  );
   const root = path.join(base, "app");
   const main = path.join(root, "main.ts");
   const tsconfig = path.join(root, "tsconfig.json");

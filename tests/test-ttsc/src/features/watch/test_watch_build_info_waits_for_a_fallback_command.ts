@@ -11,8 +11,8 @@ import { authorWatchCompiler } from "../../internal/authorWatchCompiler";
  * 1. Count new state directories and environment reads on two resident emits.
  * 2. Break the host, recover and replace it. Check removal before the first
  *    request and leave a file to detect another removal on the next request.
- * 3. Break the replacement and decline on restart. Only consecutive commands
- *    with no intervening writer may share incremental state.
+ * 3. Break the replacement and decline on restart. Only consecutive commands with
+ *    no intervening writer may share incremental state.
  * 4. Reload into a resident check. It must leave the last emit state alone.
  *
  * @evidence contracts/testing.md#behavioral-verification The watch selects every command. A real private directory and file reveal allocation, reuse and removal. A getter counts launch snapshots.

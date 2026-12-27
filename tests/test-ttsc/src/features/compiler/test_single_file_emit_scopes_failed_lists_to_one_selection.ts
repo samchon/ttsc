@@ -6,8 +6,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 
 /**
- * Verifies one selected project cannot certify a failed list of another.
- * A new selection can add a root after every member of the old one (#3540).
+ * Verifies one selected project cannot certify a failed list of another. A new
+ * selection can add a root after every member of the old one (#3540).
  *
  * 1. Establish the first project's complete list with a successful emit.
  * 2. Switch configs, stop after the old end and require an independent listing.

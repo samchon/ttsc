@@ -43,8 +43,8 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
  * outputs into its own run by another rename, without compiling or reading
  * them; a caller that cannot run a program publishes it in place instead. A
  * parked emit takes priority over a stored check failure when its inputs
- * return. Managed copies of completed publications serve as fallbacks for
- * a torn pair.
+ * return. Managed copies of completed publications serve as fallbacks for a
+ * torn pair.
  *
  * @evidence contracts/common.md#principled-implementation Hashed identities select a checksummed JSON record. RuntimeEmitBundle binds its index and exact bytes to the record. A parked job instead covers the producer's proof, output names, identities, sizes and timestamps. Damage preserving all those facts is undetectable until a separate byte witness exists. Native normalization rejects absolute, dot, parent and Windows drive-relative output coordinates. Relocation changes producer output coordinates and private-root stream text while retaining source paths.
  * @evidence contracts/common.md#clear-and-simple-design One operation coordinates lookup, proof, restore, adoption and publication, and one Publication hands the deferred part to its caller; RuntimeEmitBundle owns lazy byte representation, while the identity, the replay and producer validation remain separate callbacks.
@@ -2112,8 +2112,8 @@ export namespace RuntimeBuildCache {
   /**
    * Perform a park request. A fresh build reserves a new directory and moves
    * its outputs beside its job. An adopted build already carries a job and
-   * moves back to the store whole. A replay leaves an occupied address alone.
-   * A completed prebuild's receipt marks its fresh copy for recovery before
+   * moves back to the store whole. A replay leaves an occupied address alone. A
+   * completed prebuild's receipt marks its fresh copy for recovery before
    * readers can see the outputs.
    *
    * @param request A request from {@link Publication.request}.

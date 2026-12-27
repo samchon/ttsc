@@ -8,8 +8,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 
 /**
- * Verifies a script rewritten with an inline map leaves no external map in
- * the incremental payload. The old bytes count against admission (#3539).
+ * Verifies a script rewritten with an inline map leaves no external map in the
+ * incremental payload. The old bytes count against admission (#3539).
  *
  * 1. Seed two scripts with external maps for a project with one edited source.
  * 2. Require both the newly written map and the unchanged script's map.

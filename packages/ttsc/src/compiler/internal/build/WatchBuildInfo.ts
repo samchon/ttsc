@@ -7,9 +7,9 @@ import { createProjectTempDirectory } from "../../../internal/createProjectTempD
  * One watch session's private upstream build-info files and transform plans.
  * The session allocates their directory on first use.
  *
- * Several watches over the same sources never share compiler state (#1866).
- * The allocator can use the project's private installation cache when no
- * system temporary directory qualifies. Allocation failure disables private
+ * Several watches over the same sources never share compiler state (#1866). The
+ * allocator can use the project's private installation cache when no system
+ * temporary directory qualifies. Allocation failure disables private
  * incremental state.
  *
  * A cleaner of the temporary root can remove the directory while a watch waits,
@@ -36,9 +36,9 @@ export class WatchBuildInfo {
     | undefined;
 
   /**
-   * The path of one file, or undefined without a private directory. Request
-   * the emit file only for an incremental command. A later writer has to
-   * discard it even when that command failed (#3533).
+   * The path of one file, or undefined without a private directory. Request the
+   * emit file only for an incremental command. A later writer has to discard it
+   * even when that command failed (#3533).
    *
    * @param projectRoot The project the system temporary directory must avoid.
    * @param additionalProjectRoots Further roots it must lie outside of.

@@ -180,7 +180,7 @@ export class ResidentCheckWatchSession {
   /** Whether an emit's changes may bring in a source, told before it runs. */
   private readonly joining = new JoiningSourceScan();
 
-  /** Both pre-emit and failed-report checks use the selected options (#3537). */
+  /** Import redirects for emit planning and failed reports (#3537). */
   private redirected: ReturnType<typeof SourceImports.redirects>;
 
   /** The last whole list while this selection and membership stand (#3532). */
@@ -248,9 +248,9 @@ export class ResidentCheckWatchSession {
    *
    * If a resident withdrew its list and no producer supplied a replacement, the
    * watch gets an empty array to release its copy and list independently
-   * (#3522). An omitted report alone leaves the watch's copy reusable.
-   * A failed compiler's uncounted list must repeat a whole list for the same
-   * Program. Only certified edits can keep that proof (#3532).
+   * (#3522). An omitted report alone leaves the watch's copy reusable. A failed
+   * compiler's uncounted list must repeat a whole list for the same Program.
+   * Only certified edits can keep that proof (#3532).
    *
    * @evidence contracts/common.md#principled-implementation Analysis and emitting cycles share one-shot diagnostic/failure policy: check-stage sidecars stay resident on both lanes, direct `tsgo` checks and emits use private upstream build info, only an emitting transform host without `residentBuild` loads a fresh native Program, and reload, missing binaries and changed normalized dependency topology cold-resolve the next execution.
    * @evidence contracts/common.md#clear-and-simple-design The cycle separates setup/reuse, topology refresh, ordered checks and final diagnostics/timing, delegating each phase to its owning shared operation.

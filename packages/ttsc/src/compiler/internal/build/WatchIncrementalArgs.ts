@@ -29,8 +29,8 @@ export namespace WatchIncrementalArgs {
    * Select `--incremental true --tsBuildInfoFile <file>` when the session
    * supplied a private build-info file and neither the user's effective options
    * nor private output isolation claims incremental state or emitted-file
-   * listing. A watch supplies a function so rejected options never open a
-   * state file (#3533).
+   * listing. A watch supplies a function so rejected options never open a state
+   * file (#3533).
    *
    * @evidence contracts/common.md#principled-implementation User-configured incremental, composite, build-info, listEmittedFiles and private isolation options suppress internal injection; unreadable effective options conservatively decline injection.
    * @evidence contracts/common.md#clear-and-simple-design Checks and emits apply the same gates before asking the watch for its file.

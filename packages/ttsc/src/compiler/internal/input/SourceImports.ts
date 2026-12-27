@@ -18,8 +18,8 @@ import { literalName } from "./literalName";
  * A watch asks this only to decide whether the compiler has to be asked. An
  * import counts as unanswered unless a member stands at its own path or at the
  * entry of a package on the importing file's ancestor chain. An earlier
- * candidate outside the Program leaves the import unanswered (#3483). So does
- * a compiler option that can redirect the lookup (#3537).
+ * candidate outside the Program leaves the import unanswered (#3483). So does a
+ * compiler option that can redirect the lookup (#3537).
  *
  * @evidence contracts/common.md#principled-implementation Only an unredirected builtin, member or package entry can answer. A speculative match costs a compiler question.
  * @evidence contracts/common.md#clear-and-simple-design Reading a text, indexing the members and comparing the two are one function each, for every watch question about imports.
@@ -33,8 +33,8 @@ import { literalName } from "./literalName";
 export namespace SourceImports {
   /**
    * The modules a source may name, relative ones as absolute paths. A final
-   * separator keeps a directory distinct from a file. Compare `context` as
-   * well as names before reusing a previous compiler answer.
+   * separator keeps a directory distinct from a file. Compare `context` as well
+   * as names before reusing a previous compiler answer.
    *
    * @evidence contracts/common.md#principled-implementation The prefix distinguishes prose from code and absolute imports eligible for paths from relative names at the same location. Acorn decodes escapes.
    * @evidence contracts/common.md#clear-and-simple-design One reading serves callers that need all imports and those that need only the silent ones.
@@ -150,7 +150,9 @@ export namespace SourceImports {
       if (!match) continue;
       const [, kind, , name] = match;
       references.add(
-        detachText(kind === "path" ? relativeLocation(directory, name!) : name!),
+        detachText(
+          kind === "path" ? relativeLocation(directory, name!) : name!,
+        ),
       );
       through = Math.max(through, line.index + match[0].length);
     }
@@ -316,8 +318,8 @@ export namespace SourceImports {
   }
 
   /**
-   * Which names the selected compiler options can redirect (#3537).
-   * An absent predicate permits ordinary candidate checks.
+   * Which names the selected compiler options can redirect (#3537). An absent
+   * predicate permits ordinary candidate checks.
    *
    * @evidence contracts/common.md#principled-implementation TypeScript-Go tries paths before builtins and package lookup. Root directories can supply another location and suffixes can change each file probe. A null assignment resets the configured option.
    * @evidence contracts/common.md#clear-and-simple-design One predicate serves both scans. Only the compiler chooses among matches and resolves targets.
@@ -719,7 +721,11 @@ function firstMember(
 
 /** A manifest can redirect even an explicit directory request (#3537). */
 function directoryIndex(answers: Answers, folder: string): string | undefined {
-  const index = firstMember(answers, path.join(folder, "index"), SCRIPT_ENDINGS);
+  const index = firstMember(
+    answers,
+    path.join(folder, "index"),
+    SCRIPT_ENDINGS,
+  );
   return index && present(answers, path.join(folder, "package.json"))
     ? undefined
     : index;

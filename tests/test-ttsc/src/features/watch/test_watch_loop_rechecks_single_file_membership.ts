@@ -14,8 +14,8 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 import { answerCommands } from "../../internal/answerCommands";
 
 /**
- * Verifies a single-file watch cannot lose a new member after a cut list.
- * A compiler stopped after the old last file can exit like a type error.
+ * Verifies a single-file watch cannot lose a new member after a cut list. A
+ * compiler stopped after the old last file can exit like a type error.
  *
  * 1. Add a root and cut the failed build's list at the old end (#3540).
  * 2. Repeat a stable failure, then change the prefix or invalidate the Program.

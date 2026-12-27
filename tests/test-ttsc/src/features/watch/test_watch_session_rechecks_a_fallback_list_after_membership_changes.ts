@@ -9,7 +9,8 @@ import { authorWatchCompiler } from "../../internal/authorWatchCompiler";
  * older list (#3532).
  *
  * 1. Withdraw a resident report or return an empty array. Fail the next compiler
- *    run after its first file. Require both files from the independent listing.
+ *    run after its first file. Require both files from the independent
+ *    listing.
  * 2. Repeat after a reload, compiler replacement and possible membership edits.
  * 3. Omit a report without withdrawing it. Require reuse on a certified cycle.
  * 4. Reject a changed prefix even with the same final path.

@@ -1,8 +1,8 @@
 /**
  * How to start a resident compiler or plugin host for a watch session.
  *
- * The worker receives these options once. A shared plugin host can also
- * receive project arguments in a {@link ResidentCheckRequest}.
+ * The worker receives these options once. A shared plugin host can also receive
+ * project arguments in a {@link ResidentCheckRequest}.
  *
  * @evidence contracts/common.md#principled-implementation The session knows which host it starts and whether that host compares file lists. The worker needs this decision before the first reply.
  * @evidence contracts/common.md#clear-and-simple-design One optional capability controls comparison in the worker without changing native arguments or the environment.
@@ -30,8 +30,8 @@ export interface ResidentCheckProcessOptions {
   env: NodeJS.ProcessEnv;
 
   /**
-   * The host marks unchanged file lists itself. By default the worker
-   * compares full lists for plugins that may repeat them (#3531).
+   * The host marks unchanged file lists itself. By default the worker compares
+   * full lists for plugins that may repeat them (#3531).
    */
   programFilesUnchanged?: boolean;
 }

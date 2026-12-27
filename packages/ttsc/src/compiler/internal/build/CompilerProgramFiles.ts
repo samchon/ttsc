@@ -84,9 +84,9 @@ export namespace CompilerProgramFiles {
    * A compiler that is ended from outside leaves the first part of its list. On
    * Windows it then has an exit status like a run that found errors, so a
    * status other than zero proves nothing. Trust a successful run or the
-   * compiler's own count. Without a count both project and single-file
-   * watches must match the entire earlier list and rule out additional
-   * members (#3532, #3540).
+   * compiler's own count. Without a count both project and single-file watches
+   * must match the entire earlier list and rule out additional members (#3532,
+   * #3540).
    *
    * Two lists of which neither is proved say nothing about each other. The
    * compiler writes in blocks, so two ended runs are cut after the same file.

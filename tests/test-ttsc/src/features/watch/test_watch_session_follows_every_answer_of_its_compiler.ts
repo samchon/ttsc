@@ -20,8 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Emit first, edit, break, mend: one identical request each, the private state
  *    of the first run still there, and the Program's files reported whether or
  *    not the compiler found errors. A list beside a failing status counts with
- *    a count, or by repeating the last whole list after a certified edit.
- *    Two equal cuts prove nothing.
+ *    a count, or by repeating the last whole list after a certified edit. Two
+ *    equal cuts prove nothing.
  * 2. Change a delegated project only: nothing runs after a current emit, and the
  *    emit runs again after a failed one. Reload: the changed configuration is
  *    read and the private state stays. Without a reload the configuration of

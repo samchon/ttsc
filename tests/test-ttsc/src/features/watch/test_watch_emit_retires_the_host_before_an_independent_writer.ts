@@ -4,10 +4,11 @@ import fs from "node:fs";
 import { authorWatchCompiler } from "../../internal/authorWatchCompiler";
 
 /**
- * Verifies an independent full emit retires the previous writer's state (#3533).
+ * Verifies an independent full emit retires the previous writer's state
+ * (#3533).
  *
- * 1. Request a full listing between resident emits. Require the old host to
- *    have exited before the command and a new one to take the next edit.
+ * 1. Request a full listing between resident emits. Require the old host to have
+ *    exited before the command and a new one to take the next edit.
  * 2. Repeat between fallback emits. The next command must start without the
  *    private file that describes the previous writer's outputs.
  *

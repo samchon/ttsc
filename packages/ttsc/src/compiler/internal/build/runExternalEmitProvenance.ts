@@ -39,8 +39,8 @@ import { createPhysicalPathReader } from "./createPhysicalPathReader";
  * come from the caller's own reading of the config. The compiler alone judges
  * whether that config is valid. It fails the emitting run over an invalid one,
  * so only a failed run asks `--showConfig` whether the config was accepted
- * (samchon/ttsc#2203). A failed checked build with no writes or seed needs
- * no ownership proof and skips that query.
+ * (samchon/ttsc#2203). A failed checked build with no writes or seed needs no
+ * ownership proof and skips that query.
  *
  * An observed host, which cannot report, is listed and resolved before it runs
  * and inspected again after: its effective options and physical source paths
@@ -65,8 +65,8 @@ import { createPhysicalPathReader } from "./createPhysicalPathReader";
  * supported upstream naming subset; this adapter does not certify arbitrary
  * compiler behavior.
  *
- * Seed cleanup needs every reported write, including separate source maps.
- * Only scripts and copied project markers need source ownership (#3539).
+ * Seed cleanup needs every reported write, including separate source maps. Only
+ * scripts and copied project markers need source ownership (#3539).
  *
  * A foreign compiler host that cannot report its writes, a plugin library's own
  * executable built before ttsc required provenance, is observed instead: the

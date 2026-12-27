@@ -30,12 +30,12 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * no fixed cap. Retirement rejects pending callers immediately and joins its
  * worker after the terminal receipt. The client retains the Worker object.
  *
- * The client freezes the last file list it receives for each project and
- * tells the host it holds that list. A marker from the compiler (#2771) or
- * a worker comparing plugin lists (#2903) returns that same array. Replies
- * arrive in request order, so each marker refers to the latest list for
- * its project. Withdrawal, project release and host retirement end reuse.
- * A release reply cannot start the next project's list.
+ * The client freezes the last file list it receives for each project and tells
+ * the host it holds that list. A marker from the compiler (#2771) or a worker
+ * comparing plugin lists (#2903) returns that same array. Replies arrive in
+ * request order, so each marker refers to the latest list for its project.
+ * Withdrawal, project release and host retirement end reuse. A release reply
+ * cannot start the next project's list.
  *
  * @evidence contracts/common.md#principled-implementation The independent loop owns every observation needed for retirement, and only its actual child-close receipt permits replacement, keeping parent event-loop blocking outside shutdown timing.
  * @evidence contracts/common.md#clear-and-simple-design The client owns caller serialization and settlement; its worker owns the native transport and shutdown state machine.

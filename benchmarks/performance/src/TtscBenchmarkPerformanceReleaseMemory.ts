@@ -239,8 +239,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    * helper can outlive the launcher. It cannot stand for a running watch when
    * the table omits that launcher's memory (#3257).
    *
-   * @param settle Close the peak window before this wait for idle. Without
-   *   it, request a fresh reading immediately and keep the window unchanged.
+   * @param settle Close the peak window before this wait for idle. Without it,
+   *   request a fresh reading immediately and keep the window unchanged.
    */
   public async idle(
     settle?: () => Promise<void>,

@@ -235,9 +235,9 @@ export type RunBuildOptions = TtscBuildOptions & {
 
   /**
    * The last whole list for this Program. Each watch drops it on invalidation
-   * and supplies `mayJoin` to check whether the selection or edits could
-   * extend a matching list (#3532, #3540). A refused nonempty list triggers
-   * an independent counted listing.
+   * and supplies `mayJoin` to check whether the selection or edits could extend
+   * a matching list (#3532, #3540). A refused nonempty list triggers an
+   * independent counted listing.
    */
   lastProgramFile?: {
     files: readonly string[] | undefined;
@@ -290,10 +290,9 @@ export type RunBuildOptions = TtscBuildOptions & {
   /**
    * Ask the watch's resident compiler host for one run of the installed
    * compiler (samchon/ttsc#2601). The command is that of the process the host
-   * stands for. Read its environment only to start a host. Undefined means
-   * that no host answered and the process must run.
-   * A rejection fails the build, as with `residentBuild`. Only the watch
-   * coordinator sets this.
+   * stands for. Read its environment only to start a host. Undefined means that
+   * no host answered and the process must run. A rejection fails the build, as
+   * with `residentBuild`. Only the watch coordinator sets this.
    */
   residentCompile?: (
     command: {

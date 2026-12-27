@@ -1710,9 +1710,9 @@ export namespace BuildExecution {
    *
    * A watch, which supplies `lastProgramFile`, would list the project after a
    * refused list. The listing runs here so its counted answer can prove the
-   * lists of the next failing runs. Otherwise a project that
-   * fails from its first build is listed in every cycle. When that listing
-   * fails too, the watch lists and reports the failure.
+   * lists of the next failing runs. Otherwise a project that fails from its
+   * first build is listed in every cycle. When that listing fails too, the
+   * watch lists and reports the failure.
    */
   function wholeProgramFiles(
     execution: ReturnType<typeof resolveExecutionContext>,
