@@ -98,12 +98,14 @@ export function test_ttscgraph_requests_read_names_of_every_script(): void {
       "src/shop.ts#charge:function",
       "src/shop.ts#결제:function",
     ],
-    edges: ["abHandler calls charge", "주문Handler calls 결제"],
+    edges: ["abHandler calls charge 11", "주문Handler calls 결제 12"],
   });
   const opened = (guess: string) =>
     runTour(flows, { type: "tour", reinterpretations: [guess] }, "Follow it")
       .result.primaryFlow[0]?.steps;
-  assert.deepEqual(opened("주문"), ["주문Handler -[calls]-> 결제"]);
+  assert.deepEqual(opened("주문"), [
+    "주문Handler -[calls at src/shop.ts:12]-> 결제",
+  ]);
   assert.equal(opened("ab"), undefined);
 
   // 5.
@@ -116,11 +118,19 @@ export function test_ttscgraph_requests_read_names_of_every_script(): void {
       "src/shop.ts#订单.取消:method",
       "src/shop.ts#退款:function",
     ],
-    edges: ["Order.cancel calls refund", "订单.取消 calls 退款"],
+    edges: ["Order.cancel calls refund 21", "订单.取消 calls 退款 34"],
   });
-  const ascii = ["Order", "Order.cancel", "refund"] as const;
-  const other = ["订单", "订单.取消", "退款"] as const;
-  for (const [query, [owner, member, called]] of [
+  const ascii = [
+    "Order",
+    "Order.cancel",
+    "Order.cancel -[calls at src/sale.ts:21]-> refund",
+  ] as const;
+  const other = [
+    "订单",
+    "订单.取消",
+    "订单.取消 -[calls at src/shop.ts:34]-> 退款",
+  ] as const;
+  for (const [query, [owner, member, step]] of [
     ["Order.cancel을 찾아줘", ascii],
     ["Order.cancelの呼び出し元", ascii],
     ["调用Order.cancel的地方", ascii],
@@ -149,7 +159,7 @@ export function test_ttscgraph_requests_read_names_of_every_script(): void {
     assert.deepEqual(
       runTour(sale, { type: "tour", reinterpretations: [] }, query).result
         .primaryFlow[0]?.steps,
-      [`${member} -[calls]-> ${called}`],
+      [step],
       query,
     );
   }
