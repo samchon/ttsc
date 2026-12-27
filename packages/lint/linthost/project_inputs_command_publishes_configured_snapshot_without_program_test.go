@@ -46,7 +46,10 @@ func (commandProjectInputRule) ProjectInputs(ctx *publicrule.ProjectInputContext
 // @evidence contracts/testing.md#distinguishing-cases No tsconfig is supplied and the command must still succeed; the decoded snapshot must list the missing exact file and the config file as watched files, only the config as the reload file, one glob, and the physical root, each compared with an exact literal list. One publishing rule is used, so ordering across several rules is not covered.
 // @evidence contracts/testing.md#execution-ownership Enables a project rule that the test binary registers and that publishes inputs, then calls run project-inputs in process with captured streams and decodes the snapshot; no Program is loaded and no host process is started.
 func TestProjectInputsCommandPublishesConfiguredSnapshotWithoutProgram(t *testing.T) {
-  root := t.TempDir()
+  root, err := filepath.EvalSymlinks(t.TempDir())
+  if err != nil {
+    t.Fatal(err)
+  }
   name := commandProjectInputRule{}.Name()
   seedLintConfig(t, root, map[string]any{
     "rules": map[string]any{
@@ -69,11 +72,7 @@ func TestProjectInputsCommandPublishesConfiguredSnapshotWithoutProgram(t *testin
   if err := json.Unmarshal([]byte(stdout), &snapshot); err != nil {
     t.Fatalf("decode project-inputs stdout: %v\n%s", err, stdout)
   }
-  physicalRoot, err := filepath.EvalSymlinks(root)
-  if err != nil {
-    t.Fatalf("resolve fixture root: %v", err)
-  }
-  physicalRoot, err = filepath.Abs(physicalRoot)
+  physicalRoot, err := filepath.Abs(root)
   if err != nil {
     t.Fatalf("absolute fixture root: %v", err)
   }

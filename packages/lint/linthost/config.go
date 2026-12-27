@@ -1613,6 +1613,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
       proofs,
     )
     if err != nil {
+      store.cache.dependencies = append(store.cache.dependencies, evaluated.dependencyDigests...)
       return err
     }
     appendConfigPaths(store, evaluated.dependencies)
@@ -1869,21 +1870,26 @@ func LoadConfigResolver(entry *PluginEntry, cwd, tsconfigPath string) (RuleResol
   return loadConfigResolverForEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
 }
 
-// A failed load carries only the observed paths. Neither partial rules nor
-// evaluation proofs should outlive the load or enter the resident memo.
+// Failed loads retain the paths and observations needed to watch for repair.
+// No partial policy or reusable evaluation enters the resident memo.
 type configLoadError struct {
   error
-  inputs *ConfigStore
+  inputs   *ConfigStore
+  observed []configDependencyFingerprint
 }
 
 func (e *configLoadError) Unwrap() error { return e.error }
 
 func failedConfig(store *ConfigStore, err error) error {
-  return &configLoadError{err, &ConfigStore{
-    paths:            store.paths,
-    directories:      store.directories,
-    directoryEntries: store.directoryEntries,
-  }}
+  return &configLoadError{
+    error: err,
+    inputs: &ConfigStore{
+      paths:            store.paths,
+      directories:      store.directories,
+      directoryEntries: store.directoryEntries,
+    },
+    observed: store.cache.dependencies,
+  }
 }
 
 type configConflict struct {
@@ -1977,6 +1983,7 @@ func loadConfigResolver(
   evaluated, err := loadConfigFileEvaluationWithin(location, resolutionRoot, proofs)
   if err != nil {
     store := &ConfigStore{paths: []string{location}}
+    store.cache.dependencies = evaluated.dependencyDigests
     appendConfigDiscovery(store, origins, filepath.Dir(location))
     return nil, failedConfig(store, err)
   }
@@ -1990,10 +1997,10 @@ func loadConfigResolver(
   appendConfigPaths(store, evaluated.dependencies)
   appendConfigDirectories(store, evaluated.dependencyDirectories, evaluated.dependencyEntries)
   appendConfigDiscovery(store, origins, filepath.Dir(location))
+  appendResidentConfigEvaluation(store, location, evaluated)
   if err != nil {
     return nil, failedConfig(store, err)
   }
-  appendResidentConfigEvaluation(store, location, evaluated)
   return store, nil
 }
 
@@ -2904,16 +2911,24 @@ func loadJSONConfigEvaluation(location string) (evaluatedConfigFile, error) {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: read config file %s: %w", location, err)
   }
   digest := sha256.Sum256(body)
+  evaluated := evaluatedConfigFile{
+    dependencies:        []string{location},
+    dependenciesTracked: true,
+    dependencyDigests: []configDependencyFingerprint{{
+      Path: filepath.Clean(location), Digest: hex.EncodeToString(digest[:]),
+      IdentityStable: stable, Kind: configDependencyFile, Realpath: physical, Scope: configDependencyWatch,
+    }},
+  }
   body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
   out, err := decodeConfigJSON(body)
   if err != nil {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: parse config file %s: %w", location, err)
+    return evaluated, fmt.Errorf("@ttsc/lint: parse config file %s: %w", location, err)
   }
   if !isConfigObject(out) {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: config file %s must export an ITtscLintConfig object", location)
+    return evaluated, fmt.Errorf("@ttsc/lint: config file %s must export an ITtscLintConfig object", location)
   }
-  return evaluatedConfigFile{value: out, dependencies: []string{location}, dependenciesTracked: true,
-    dependencyDigests: []configDependencyFingerprint{{Path: filepath.Clean(location), Digest: hex.EncodeToString(digest[:]), IdentityStable: stable, Kind: configDependencyFile, Realpath: physical, Scope: configDependencyWatch}}}, nil
+  evaluated.value = out
+  return evaluated, nil
 }
 
 // runConfigLoaderCommand runs a prepared config-loader subprocess (`cmd`),

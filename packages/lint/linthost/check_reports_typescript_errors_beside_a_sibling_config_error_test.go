@@ -4,6 +4,8 @@ package linthost
 
 import (
   "bytes"
+  "crypto/sha256"
+  "fmt"
   "path/filepath"
   "slices"
   "strings"
@@ -22,10 +24,12 @@ import (
 //  2. Require the type error and the configuration error once each, with the
 //     acknowledgement that replaces the recovery check, from the resident and
 //     the one-shot check.
-//  3. Repair the configuration and require a cold check's reply.
+//  3. Extend an external base. Keep its watch through a missing file,
+//     broken JSON and invalid rule options, then repair only the base (#3464).
+//  4. Remove the extension and require a cold check's reply.
 //
 // @evidence contracts/testing.md#behavioral-verification Resident cycles and one-shot checks run over a real temporary workspace with a configuration that does not parse.
-// @evidence contracts/testing.md#independent-expectations The authored type error and broken file determine both messages; a cold check supplies the repaired reply.
+// @evidence contracts/testing.md#independent-expectations The authored type error and broken file determine both messages. SHA-256 over each base's bytes determines its watch value. A cold check supplies the repaired reply.
 // @evidence contracts/testing.md#distinguishing-cases The failure after the TypeScript report contrasts with TestCheckServeReportsProgramFilesAndCompleteDiagnostics, whose failure precedes it. The edit during the failed cycle would expose a finding kept from before it.
 // @evidence contracts/testing.md#execution-ownership Runs in-process over temporary files and starts no daemon or binary.
 func TestCheckReportsTypeScriptErrorsBesideASiblingConfigError(t *testing.T) {
@@ -79,8 +83,35 @@ func TestCheckReportsTypeScriptErrorsBesideASiblingConfigError(t *testing.T) {
   code, text := cold()
   expect("broken one-shot", code, text, strings.Contains(text, token), 0, true)
 
+  base := filepath.Join(root, "external", "base.json")
+  writeFile(t, config, `{"extends":"../../external/base.json"}`)
+  missing := state.run(opts, state.apply(serveCheckRequest{Changed: []string{config}}))
+  if !strings.Contains(missing.Stderr, "read config file") || workspaceInputObservation(missing.WorkspaceInputs, base) != "missing" {
+    t.Fatalf("missing sibling repair input for %s: %v, %s", base, missing.WorkspaceInputs, missing.Stderr)
+  }
+  for _, row := range []struct{ body, diagnostic string }{
+    {"{", "parse config file"},
+    {`{"rules":{"no-restricted-imports":["error",{"patterns":[{"regex":"["}]}]}}`, "invalid options for rule"},
+    {`{"rules":{"no-var":"error"}}`, ""},
+  } {
+    writeFile(t, base, row.body)
+    reply := state.run(opts, state.apply(serveCheckRequest{Changed: []string{base}}))
+    digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(row.body)))
+    if got := workspaceInputObservation(reply.WorkspaceInputs, base); got != digest {
+      t.Fatalf("base %s: watch = %q, want %q", row.body, got, digest)
+    }
+    if row.diagnostic == "" {
+      expect("repaired base", reply.Status, reply.Stderr, reply.TypeScriptDiagnosticsReported, 1, false)
+    } else if reply.Status != 2 || !reply.TypeScriptDiagnosticsReported || strings.Count(reply.Stderr, row.diagnostic) != 1 {
+      t.Fatalf("base %s: %s", row.body, reply.Stderr)
+    }
+  }
+
   seedLintRules(t, api, map[string]string{"no-var": "error"})
   repaired := state.run(opts, state.apply(serveCheckRequest{Changed: []string{config}}))
+  if got := workspaceInputObservation(repaired.WorkspaceInputs, base); got != "" {
+    t.Errorf("watch retained removed base %s: %s", base, got)
+  }
   expect("repaired", repaired.Status, repaired.Stderr, repaired.TypeScriptDiagnosticsReported, 1, false)
   code, text = cold()
   expect("repaired one-shot", code, text, strings.Contains(text, token), 1, false)

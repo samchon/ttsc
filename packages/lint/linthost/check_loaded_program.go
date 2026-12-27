@@ -298,7 +298,7 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
 // @evidence contracts/common.md#meaningful-documentation Native prose states the required lease, compatible inputs and effect boundary.
 // @evidence contracts/portability.md#os-neutral-implementation The existing argument parser, project identity and runtime filesystem choose paths and workspace boundaries.
 // @evidence contracts/performance.md#efficient-algorithms One rule cycle runs over the selected sources. Its observed config and rule inputs are projected once, without another Program load, checker allocation or compiler-input scan.
-// @evidence contracts/performance.md#reuse-equivalent-work The caller supplies an equivalent Program generation and checker. The registration reuses its validated consumer and sibling engines, pure AST and unaffected type-scoped file results, whole-sibling results and workspace membership without extending the lease.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal rule policies reuse engines and valid findings. The current resolver supplies config observations even when the engine predates those reads. Program and checker leases end with the call.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each call has its own input reader. Unreached sibling states and dropped SourceFiles are pruned on return. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
 func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, checker *shimchecker.Checker, fs vfs.FS, args []string, history LoadedProgramHistory) (LoadedProgramCheck, error) {
   opts, err := parseSubcommandFlagsWithIO("check-serve", args, io.Discard, io.Discard)
@@ -315,7 +315,7 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
   s.followChanges(complete, changed)
   physicalPaths := s.followPhysicalPaths(complete, changed)
   registerContributorsOnce()
-  engine, err := s.acquireEngine(opts)
+  engine, rules, err := s.acquireEngine(opts)
   if err != nil {
     return LoadedProgramCheck{}, err
   }
@@ -332,10 +332,15 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
     inputReader:     newProjectInputReader(newInputObservationFS(fs)),
     physicalPaths:   physicalPaths,
   }
-  prog.recordRuleConfigInputs(engine.config)
+  prog.recordRuleConfigInputs(rules)
   s.prepareLintCycle(prog, engine, history.Declarations)
   defer s.finishLintCycle(prog)
   findings, err := collectScopedLint(prog, engine, opts.workspaceProjects, prog.inputReader)
+  if err != nil {
+    // Repair watches survive a failed sibling load, but partial reads
+    // cannot certify a completed lint cycle.
+    prog.inputReader.Unavailable()
+  }
   return LoadedProgramCheck{
     Diagnostics:      findingsToLintDiagnostics(findings),
     UnknownRules:     prog.unknownRules(engine),

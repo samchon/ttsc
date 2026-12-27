@@ -237,6 +237,23 @@ func runWorkspaceLint(
   siblings map[string][]*shimast.SourceFile,
 ) ([]*Finding, []string, error) {
   lints, loadErr := loadSiblings(prog, consulted, siblings)
+  if loadErr != nil {
+    var failed *configLoadError
+    if errors.As(loadErr, &failed) {
+      // A missing base has no digest. Other failed reads must still wake
+      // the watch, without a later read certifying different bytes (#3464).
+      var pathErr *os.PathError
+      missing := errors.As(loadErr, &pathErr) && errors.Is(pathErr, os.ErrNotExist)
+      for _, name := range failed.inputs.paths {
+        observation := "unavailable"
+        if missing && filepath.Clean(pathErr.Path) == filepath.Clean(name) {
+          observation = "missing"
+        }
+        consulted.record(name, observation, false)
+      }
+      recordConfigWorkspaceDependencies(consulted, failed.observed)
+    }
+  }
   serial := consumerEngine.serial
   linted := lints[:0]
   for _, lint := range lints {
@@ -280,15 +297,15 @@ func runWorkspaceLint(
 // reports whether the package needs another lint binary.
 func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs, serial bool) (delegated bool, err error) {
   siblingDir := filepath.Dir(l.config)
+  // Invalid rule options still depend on the files that supplied them.
+  recordRuleConfigWorkspaceInputs(consulted, l.rules)
   engine, err := l.state.acquireEngine(l.rules, l.generation, siblingDir, serial)
   if err != nil {
     return false, err
   }
 
-  // Record all sibling lint.config.* dependencies into both checkObservations
-  // (persistent cache proofs) and consultedWorkspaceInputs (watch invalidation).
+  // Only a prepared policy may contribute persistent cache proofs.
   prog.appendRuleConfigInputs(l.rules, &consulted.configs)
-  recordRuleConfigWorkspaceInputs(consulted, l.rules)
 
   // Only delegate if this sibling requires a Go contributor not compiled
   // into the current binary.
@@ -416,6 +433,10 @@ func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolv
   if consulted == nil || resolver == nil {
     return
   }
+  recordConfigWorkspaceDependencies(consulted, ruleConfigState(resolver).dependencies)
+}
+
+func recordConfigWorkspaceDependencies(consulted *consultedWorkspaceInputs, dependencies []configDependencyFingerprint) {
   recordEntry := func(name, digest string, stable bool) {
     observation := "unavailable"
     if stable && digest != "" {
@@ -435,8 +456,7 @@ func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolv
     }
     consulted.record(name, observation, false)
   }
-  state := ruleConfigState(resolver)
-  for _, dep := range state.dependencies {
+  for _, dep := range dependencies {
     if dep.Scope == configDependencyCache {
       continue
     }
@@ -678,7 +698,9 @@ func readTsconfigPlugins(
   if _, cycling := active[canonical]; cycling {
     return tsconfigPluginsResult{}, fmt.Errorf("@ttsc/lint: circular tsconfig extends detected: %s", canonical)
   }
-  if cached, ok := completed[canonical]; ok {
+  // A link to an active file still closes a cycle. A finished traversal
+  // depends on the spelling that anchors its relative bases (#3466).
+  if cached, ok := completed[configPath]; ok {
     return cached, nil
   }
   data, err := consulted.ReadFile(configPath)
@@ -696,7 +718,7 @@ func readTsconfigPlugins(
   rootObj, ok := jsonObjectFromParsed(raw)
   if !ok {
     result := tsconfigPluginsResult{}
-    completed[canonical] = result
+    completed[configPath] = result
     return result, nil
   }
 
@@ -731,7 +753,7 @@ func readTsconfigPlugins(
       }
     }
   }
-  completed[canonical] = result
+  completed[configPath] = result
   return result, nil
 }
 

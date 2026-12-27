@@ -161,11 +161,13 @@ func (s *LoadedProgramCheckState) resetEngine() {
   s.projectResults.clear()
 }
 
-func (s *LoadedProgramCheckState) acquireEngine(opts *subcommandOpts) (*Engine, error) {
+// The engine belongs to a rule policy. The resolver belongs to the current
+// load, whose dependencies can change while the policy stays equal (#3463).
+func (s *LoadedProgramCheckState) acquireEngine(opts *subcommandOpts) (*Engine, RuleResolver, error) {
   rules, generation, err := s.rules.acquire(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
     s.resetEngine()
-    return nil, err
+    return nil, nil, err
   }
   if s.engine != nil &&
     generation != 0 &&
@@ -173,12 +175,12 @@ func (s *LoadedProgramCheckState) acquireEngine(opts *subcommandOpts) (*Engine, 
     s.engineSerial == opts.singleThreaded &&
     s.engineCwd == opts.cwd {
     s.engine.resetUnknownDirectives()
-    return s.engine, nil
+    return s.engine, rules, nil
   }
   engine := NewEngineWithResolver(rules)
   if err := engine.ConfigError(); err != nil {
     s.resetEngine()
-    return nil, err
+    return nil, nil, err
   }
   engine.SetSerial(opts.singleThreaded)
   engine.SetCurrentDirectory(opts.cwd)
@@ -191,7 +193,7 @@ func (s *LoadedProgramCheckState) acquireEngine(opts *subcommandOpts) (*Engine, 
   } else {
     s.resetEngine()
   }
-  return engine, nil
+  return engine, rules, nil
 }
 
 // apply translates a compatible filesystem transition into incremental Program
@@ -546,7 +548,7 @@ func (s *residentCheckState) run(
     s.program.workspaceUnknownRules = nil
   }
 
-  engine, err := s.acquireEngine(&opts)
+  engine, _, err := s.acquireEngine(&opts)
   if err != nil {
     if s.retired != nil {
       // The load that would have borrowed these files cannot start.

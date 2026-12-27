@@ -19,7 +19,8 @@ import (
 )
 
 // ProjectInputSnapshot is the normalized filesystem dependency publication
-// shared by the CLI launcher and ttscserver.
+// shared by the CLI launcher and ttscserver. A linked dependency keeps both
+// its declared path for retargeting and its physical path for content edits.
 //
 // @evidence contracts/common.md#principled-implementation Root, exact files, glob populations and reload topology preserve separate dependency and execution-selection channels even when inputs are missing.
 // @evidence contracts/common.md#clear-and-simple-design One snapshot groups normalized dependency declarations without including a TypeScript Program or watcher implementation.
@@ -147,13 +148,11 @@ func configInputs(resolver RuleResolver, root string) ProjectInputSnapshot {
   snapshot := ProjectInputSnapshot{Root: filepath.ToSlash(root)}
   if source, ok := resolver.(interface{ ConfigPaths() []string }); ok {
     for _, location := range source.ConfigPaths() {
-      normalized := filepath.ToSlash(realProjectPath(location))
-      // Keep configs in Files for older/LSP consumers that do not decode
-      // ReloadFiles yet, while CLI watch can classify the same path as an
-      // execution-selection transition.
-      snapshot.Files = append(snapshot.Files, normalized)
-      snapshot.ReloadFiles = append(snapshot.ReloadFiles, normalized)
+      snapshot.ReloadFiles = appendProjectInputPaths(snapshot.ReloadFiles, location, false)
     }
+    // Older readers look for configs in Files. CLI watch additionally
+    // uses ReloadFiles to reconsider execution selection.
+    snapshot.Files = slices.Clone(snapshot.ReloadFiles)
   }
   directoryEntries := map[string][]string{}
   if source, ok := resolver.(interface{ ConfigDirectories() []string }); ok {
@@ -165,19 +164,19 @@ func configInputs(resolver RuleResolver, root string) ProjectInputSnapshot {
     }
     whole := map[string]bool{}
     for _, location := range source.ConfigDirectories() {
-      normalized := filepath.ToSlash(realProjectPath(location))
-      snapshot.ReloadDirectories = append(
-        snapshot.ReloadDirectories,
-        normalized,
-      )
-      // Two spellings of one directory unite their names.
       names, ok := narrowed[location]
-      if !ok || whole[normalized] {
-        whole[normalized] = true
-        delete(directoryEntries, normalized)
-        continue
+      // A target unites the names needed through every spelling. A link
+      // retains its own selection in case its next target is different.
+      start := len(snapshot.ReloadDirectories)
+      snapshot.ReloadDirectories = appendProjectInputPaths(snapshot.ReloadDirectories, location, false)
+      for _, path := range snapshot.ReloadDirectories[start:] {
+        if !ok || whole[path] {
+          whole[path] = true
+          delete(directoryEntries, path)
+          continue
+        }
+        directoryEntries[path] = append(directoryEntries[path], names...)
       }
-      directoryEntries[normalized] = append(directoryEntries[normalized], names...)
     }
   }
   snapshot.ReloadDirectories = uniqueProjectInputPatterns(
@@ -236,16 +235,16 @@ func collectProjectInputs(
       continue
     }
     for _, input := range inputs {
-      normalized, err := normalizeProjectInput(root, input)
+      pattern, err := projectInputPattern(root, input)
       if err != nil {
         joined = errors.Join(joined, fmt.Errorf("project rule %q input: %w", name, err))
         continue
       }
       switch input.Kind {
       case publicrule.ProjectInputFile:
-        snapshot.Files = append(snapshot.Files, normalized)
+        snapshot.Files = appendProjectInputPaths(snapshot.Files, pattern, false)
       case publicrule.ProjectInputGlob:
-        snapshot.Globs = append(snapshot.Globs, normalized)
+        snapshot.Globs = appendProjectInputPaths(snapshot.Globs, pattern, true)
       }
     }
   }
@@ -290,7 +289,7 @@ func callProjectInputs(
   return append([]publicrule.ProjectInput(nil), publisher.ProjectInputs(context)...), nil
 }
 
-func normalizeProjectInput(root string, input publicrule.ProjectInput) (string, error) {
+func projectInputPattern(root string, input publicrule.ProjectInput) (string, error) {
   if input.Kind != publicrule.ProjectInputFile && input.Kind != publicrule.ProjectInputGlob {
     return "", fmt.Errorf("kind %q is not file or glob", input.Kind)
   }
@@ -306,10 +305,34 @@ func normalizeProjectInput(root string, input publicrule.ProjectInput) (string, 
   if !filepath.IsAbs(pattern) {
     pattern = filepath.Join(root, pattern)
   }
-  if input.Kind == publicrule.ProjectInputFile {
-    return filepath.ToSlash(realProjectPath(pattern)), nil
+  return filepath.Clean(pattern), nil
+}
+
+// Pending graph nodes are indexed by physical source. Watches additionally
+// depend on each path the rule or configuration selected (#3465).
+func normalizeProjectInput(root string, input publicrule.ProjectInput) (string, error) {
+  pattern, err := projectInputPattern(root, input)
+  if err != nil {
+    return "", err
   }
-  return filepath.ToSlash(realProjectGlob(pattern)), nil
+  return physicalProjectInput(pattern, input.Kind == publicrule.ProjectInputGlob), nil
+}
+
+func physicalProjectInput(pattern string, glob bool) string {
+  if glob {
+    return filepath.ToSlash(realProjectGlob(pattern))
+  }
+  return filepath.ToSlash(realProjectPath(pattern))
+}
+
+func appendProjectInputPaths(paths []string, pattern string, glob bool) []string {
+  declared := filepath.ToSlash(filepath.Clean(pattern))
+  physical := physicalProjectInput(pattern, glob)
+  paths = append(paths, declared)
+  if declared != physical {
+    paths = append(paths, physical)
+  }
+  return paths
 }
 
 func realProjectGlob(pattern string) string {
@@ -317,7 +340,7 @@ func realProjectGlob(pattern string) string {
   volume := filepath.VolumeName(clean)
   remainder := strings.TrimPrefix(clean, volume)
   segments := strings.FieldsFunc(remainder, func(r rune) bool {
-    return r == '/' || r == '\\'
+    return r == filepath.Separator
   })
   prefixCount := 0
   for prefixCount < len(segments) && !strings.ContainsAny(segments[prefixCount], "*?") {

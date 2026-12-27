@@ -17,7 +17,8 @@ import (
 //  1. Add one directory in every order of a whole and a narrowed record. Only
 //     narrowed records keep names, and they unite them.
 //  2. Publish one directory under a link and its own path, with names on both,
-//     on one or on the other. Only names on both survive.
+//     on one or on the other. The target takes the union and the link
+//     keeps its own selection for a future retarget.
 //
 // @evidence contracts/testing.md#behavioral-verification The store collects the records of config evaluations, and the project inputs publish what a watch may ignore.
 // @evidence contracts/testing.md#independent-expectations A file with an unlisted name can decide for the contributor that needs the whole directory, so no list of names may stand.
@@ -86,8 +87,14 @@ func TestConfigDirectoriesCountWholeOnceOneNeedsIt(t *testing.T) {
       if err != nil {
         t.Fatal(err)
       }
-      if !slices.Equal(snapshot.ReloadDirectories, []string{published}) {
-        t.Errorf("%s through %s: directories = %v, want %s", row.name, filepath.Base(link), snapshot.ReloadDirectories, published)
+      declared := filepath.ToSlash(link)
+      directories := []string{published, declared}
+      slices.Sort(directories)
+      if !slices.Equal(snapshot.ReloadDirectories, directories) {
+        t.Errorf("%s through %s: directories = %v, want %v", row.name, filepath.Base(link), snapshot.ReloadDirectories, directories)
+      }
+      if got := snapshot.ReloadDirectoryEntries[declared]; !slices.Equal(got, row.linked) {
+        t.Errorf("%s through %s: link names = %v, want %v", row.name, filepath.Base(link), got, row.linked)
       }
       if got := snapshot.ReloadDirectoryEntries[published]; !slices.Equal(got, row.want) {
         t.Errorf("%s through %s: names = %v, want %v", row.name, filepath.Base(link), got, row.want)
