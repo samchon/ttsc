@@ -2,10 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { CompilerDiagnostics } from "./CompilerDiagnostics";
 import type { RunBuildOptions } from "./RunBuildOptions";
-
-/** The `(line,column): ` that follows a non-pretty diagnostic's file name. */
-const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
 
 /**
  * Read a Program's files as the upstream compiler lists them: from its
@@ -14,10 +12,9 @@ const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
  *
  * The compiler prints each Program file on a line of its own as an absolute
  * path, the same shape `--listFilesOnly` prints and the watch topology already
- * reads. A diagnostic line is no bare path: it carries a position, a category
- * and a code, as `file(1,2): error TS…`, and its continuation lines are
- * indented. A diagnostic of a file on another Windows drive starts with an
- * absolute path, so a line with that position suffix stays output.
+ * reads. Diagnostics on another Windows drive can start with an absolute path.
+ * A position alone can belong to a POSIX file name. Only a full diagnostic
+ * headline distinguishes the two position formats from such names (#3550).
  *
  * @evidence contracts/common.md#principled-implementation The compiler's own list is read as printed, with the same absolute-line rule the topology's listing uses, and a host's bundled library is read as the compiler's file beside its executable, so every source agrees on membership.
  * @evidence contracts/common.md#clear-and-simple-design One pure split returns the list and the remaining text, and one translation serves every reader of a host's report; callers decide whether the list stays displayed.
@@ -40,7 +37,7 @@ export namespace CompilerProgramFiles {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Lines are not filtered by extension or existence; the compiler's answer stands as printed.
    * @evidence contracts/common.md#meaningful-documentation The parameter and result describe the expected run and both outputs.
    * @evidence contracts/portability.md#os-neutral-implementation Native path functions decide absoluteness and spelling.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in output lines.
+   * @evidence contracts/performance.md#efficient-algorithms One scan of the lines delegates only absolute lines with whitespace to the diagnostic parser. Its patterns can backtrack on malformed headlines.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure function of its input.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Call-local arrays only.
    */
@@ -48,13 +45,16 @@ export namespace CompilerProgramFiles {
     const files: string[] = [];
     const rest: string[] = [];
     for (const line of stdout.split(/(?<=\n)/)) {
-      const trimmed = line.trim();
+      const file = line.replace(/\r?\n$/, "");
       if (
-        trimmed.length !== 0 &&
-        path.isAbsolute(trimmed) &&
-        !DIAGNOSTIC_POSITION.test(trimmed)
+        path.isAbsolute(file) &&
+        (!/\s/.test(file) ||
+          CompilerDiagnostics.parseDiagnosticLine(
+            CompilerDiagnostics.stripAnsi(file),
+            undefined,
+          ) === null)
       )
-        files.push(path.resolve(trimmed));
+        files.push(path.resolve(file));
       else rest.push(line);
     }
     return { files, rest: rest.join("") };
