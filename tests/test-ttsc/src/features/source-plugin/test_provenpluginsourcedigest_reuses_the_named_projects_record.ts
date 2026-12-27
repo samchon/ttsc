@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import { provenPluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/provenPluginSourceDigest";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -15,8 +16,8 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * prove reported plugin-source states in processes of their own. Before this
  * entry each of them read every plugin source byte again on its first proof,
  * although the load that reported the state had recorded the digest in the
- * project's plugin cache. Corrupting only the recorded digest distinguishes a
- * reused record from a fresh reading.
+ * project's plugin cache. A checksummed record with an authored digest
+ * distinguishes a reused record from a fresh reading.
  *
  * 1. Record a module's digest through a named project and corrupt it; the next
  *    proof through the same project returns the record.
@@ -82,11 +83,9 @@ export function test_provenpluginsourcedigest_reuses_the_named_projects_record()
       pluginSourceDigest(module),
     );
     const file = record();
-    const entry = JSON.parse(fs.readFileSync(file, "utf8")) as {
-      digest: string;
-    };
+    const entry = PluginCacheRecord.read(file) as { digest: string };
     entry.digest = corrupted;
-    fs.writeFileSync(file, JSON.stringify(entry));
+    fs.writeFileSync(file, PluginCacheRecord.encode(file, entry));
     assert.equal(provenPluginSourceDigest(module, root, env), corrupted);
   });
   verify("without a project the module is read", () => {

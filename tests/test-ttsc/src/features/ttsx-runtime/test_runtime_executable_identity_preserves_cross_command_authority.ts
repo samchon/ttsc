@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { runtimeExecutableIdentity } from "../../../../../packages/ttsc/src/internal/runtimeExecutableIdentity";
+import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -67,9 +68,10 @@ export function test_runtime_executable_identity_preserves_cross_command_authori
   );
   assert.equal(key(store), original);
   const digest = "f".repeat(64);
+  const entry = PluginCacheRecord.read(record) as object;
   fs.writeFileSync(
     record,
-    JSON.stringify({ ...JSON.parse(fs.readFileSync(record, "utf8")), digest }),
+    PluginCacheRecord.encode(record, { ...entry, digest }),
   );
   assert.equal(key(open())?.split("\0").at(-1), digest);
 

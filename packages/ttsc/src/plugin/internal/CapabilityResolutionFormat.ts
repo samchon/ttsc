@@ -48,7 +48,7 @@ export namespace CapabilityResolutionFormat {
    * before that producer rule must be discovered again.
    */
   // Version 9 could have recorded a file as a directory (#3343).
-  const FORMAT = "ttsc-capability-resolution-v11";
+  const FORMAT = "ttsc-capability-resolution-v12";
 
   /**
    * The character that joins fields a path could otherwise forge.

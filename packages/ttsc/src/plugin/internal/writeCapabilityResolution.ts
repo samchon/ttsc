@@ -6,6 +6,7 @@ import { CapabilityResolutionFormat } from "./CapabilityResolutionFormat";
 import type { ITtscCapabilityPluginSource } from "./ITtscCapabilityPluginSource";
 import type { ITtscCapabilityResolutionEntry } from "./ITtscCapabilityResolutionEntry";
 import type { ITtscCapabilityResolutionPlugin } from "./ITtscCapabilityResolutionPlugin";
+import { PluginCacheRecord } from "./PluginCacheRecord";
 import { HostInputObservationPhase } from "./load/HostInputObservationPhase";
 import { PluginContentIdentities } from "./source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./source/SourceBuildCacheLayout";
@@ -249,7 +250,7 @@ export function writeCapabilityResolution(
     SourceBuildCacheLayout.prepareRecordDirectory(file);
     SourceBuildCacheLayout.replaceCacheMetadataFile(
       file,
-      JSON.stringify(entry),
+      PluginCacheRecord.encode(file, entry),
     );
     E2ETrace.capabilityResolution("write-published", {
       file,

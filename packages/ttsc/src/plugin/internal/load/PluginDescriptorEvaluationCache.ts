@@ -6,6 +6,7 @@ import { runtimeBuildEnvironment } from "../../../compiler/internal/build/runtim
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { TrustedNodeOptions } from "../../../internal/TrustedNodeOptions";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
+import { PluginCacheRecord } from "../PluginCacheRecord";
 import type { PluginContentIdentities } from "../source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../source/SourceBuildCacheLayout";
 import type { SourceBuildCachePreparation } from "../source/SourceBuildCachePreparation";
@@ -357,12 +358,7 @@ export namespace PluginDescriptorEvaluationCache {
           realpaths: Map<string, string | null>;
         },
   ): IEvaluation | null {
-    let evaluation: IEvaluation | null;
-    try {
-      evaluation = parseEntry(JSON.parse(fs.readFileSync(file, "utf8")));
-    } catch {
-      return null;
-    }
+    const evaluation = parseEntry(PluginCacheRecord.read(file));
     if (evaluation === null || !declaresHostInputReads(evaluation.descriptor))
       return null;
     const proof = proofOf(evaluation);
@@ -489,7 +485,11 @@ export namespace PluginDescriptorEvaluationCache {
       SourceBuildCacheLayout.prepareRecordDirectory(output);
       // Written beside the entry and renamed, so a reader never sees a partial
       // entry that happens to parse.
-      fs.writeFileSync(staging, JSON.stringify(stored), "utf8");
+      fs.writeFileSync(
+        staging,
+        PluginCacheRecord.encode(output, stored),
+        "utf8",
+      );
       fs.renameSync(staging, output);
     } catch {
       // The cache is an optimization over an evaluation that still works.
@@ -507,7 +507,7 @@ export namespace PluginDescriptorEvaluationCache {
    * an entry written under another rule is evaluated again.
    */
   // Earlier records could have reported a regular file as a directory (#3343).
-  const FORMAT = "ttsc-descriptor-evaluation-v10";
+  const FORMAT = "ttsc-descriptor-evaluation-v11";
 
   /**
    * The stored form of one evaluation. An evaluation has hundreds of inputs,

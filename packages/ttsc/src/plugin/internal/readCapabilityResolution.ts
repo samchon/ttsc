@@ -5,6 +5,7 @@ import { RuntimeFilesystem } from "../../launcher/internal/runtime/RuntimeFilesy
 import { CapabilityResolutionFormat } from "./CapabilityResolutionFormat";
 import type { ITtscCapabilityPluginSource } from "./ITtscCapabilityPluginSource";
 import type { ITtscCapabilityResolutionEntry } from "./ITtscCapabilityResolutionEntry";
+import { PluginCacheRecord } from "./PluginCacheRecord";
 import { DiscoveryManifestProjection } from "./load/DiscoveryManifestProjection";
 import { HostInputObservationPhase } from "./load/HostInputObservationPhase";
 import { hashHostInputPaths } from "./load/hashHostInputPaths";
@@ -87,14 +88,7 @@ export function readCapabilityResolution(options: {
   const file =
     options.file ?? CapabilityResolutionFormat.resolutionFile(options);
   if (file === null) return null;
-  let entry: ITtscCapabilityResolutionEntry;
-  try {
-    entry = JSON.parse(
-      fs.readFileSync(file, "utf8"),
-    ) as ITtscCapabilityResolutionEntry;
-  } catch {
-    return null;
-  }
+  const entry = PluginCacheRecord.read(file);
   if (
     !isEntry(entry) ||
     entry.version !== CapabilityResolutionFormat.formatVersion(options.version)

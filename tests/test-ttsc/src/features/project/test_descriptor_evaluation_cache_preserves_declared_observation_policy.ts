@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { HostInputObservationPhase } from "../../../../../packages/ttsc/src/plugin/internal/load/HostInputObservationPhase";
 import { PluginDescriptorEvaluationCache } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginDescriptorEvaluationCache";
 import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/internal/load/declaresHostInputReads";
@@ -304,11 +305,9 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       const value = evaluation();
       PluginDescriptorEvaluationCache.write(entry, value);
       assert.deepEqual(PluginDescriptorEvaluationCache.read(entry), value);
-      const stored = JSON.parse(fs.readFileSync(entry, "utf8")) as {
-        format: string;
-      };
+      const stored = PluginCacheRecord.read(entry) as { format: string };
       stored.format = "ttsc-descriptor-evaluation-v8";
-      fs.writeFileSync(entry, JSON.stringify(stored));
+      fs.writeFileSync(entry, PluginCacheRecord.encode(entry, stored));
       assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
       PluginDescriptorEvaluationCache.write(entry, value);
       assert.deepEqual(PluginDescriptorEvaluationCache.read(entry), value);
@@ -404,11 +403,9 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
       fs.writeFileSync(entry, "{not json", "utf8");
       assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
       PluginDescriptorEvaluationCache.write(entry, evaluation());
-      const stored = JSON.parse(fs.readFileSync(entry, "utf8")) as {
-        format: string;
-      };
+      const stored = PluginCacheRecord.read(entry) as { format: string };
       stored.format = "foreign-format";
-      fs.writeFileSync(entry, JSON.stringify(stored), "utf8");
+      fs.writeFileSync(entry, PluginCacheRecord.encode(entry, stored));
       assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
       fs.rmSync(entry);
       fs.mkdirSync(entry);
@@ -470,8 +467,11 @@ export function test_descriptor_evaluation_cache_preserves_declared_observation_
         const entry = path.join(root, `${name}.json`);
         PluginDescriptorEvaluationCache.write(entry, evaluation());
         assert.notEqual(PluginDescriptorEvaluationCache.read(entry), null);
-        const stored = JSON.parse(fs.readFileSync(entry, "utf8")) as object;
-        fs.writeFileSync(entry, JSON.stringify({ ...stored, ...damage }));
+        const stored = PluginCacheRecord.read(entry) as object;
+        fs.writeFileSync(
+          entry,
+          PluginCacheRecord.encode(entry, { ...stored, ...damage }),
+        );
         assert.equal(PluginDescriptorEvaluationCache.read(entry), null);
       });
   } catch (cause) {

@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { ITtscCapabilityResolutionEntry } from "../../../../../packages/ttsc/src/plugin/internal/ITtscCapabilityResolutionEntry";
+import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { DiscoveryManifestProjection } from "../../../../../packages/ttsc/src/plugin/internal/load/DiscoveryManifestProjection";
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
 import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/realpathHostInputPaths";
@@ -117,10 +118,13 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     change: (entry: ITtscCapabilityResolutionEntry) => object | null,
   ): void => {
     const file = entryFile();
-    const entry = JSON.parse(
-      fs.readFileSync(file, "utf8"),
-    ) as ITtscCapabilityResolutionEntry;
-    fs.writeFileSync(file, JSON.stringify(change(entry)));
+    // Keep the checksum valid to exercise the proof inside the record.
+    const body = PluginCacheRecord.read(file) as ITtscCapabilityResolutionEntry;
+    const changed = change(body);
+    fs.writeFileSync(
+      file,
+      changed === null ? "null" : PluginCacheRecord.encode(file, changed),
+    );
   };
   const failures: Error[] = [];
   const check = (name: string, run: () => void): void => {

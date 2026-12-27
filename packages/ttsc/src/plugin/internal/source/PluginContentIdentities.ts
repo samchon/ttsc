@@ -6,6 +6,7 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import { PluginCacheRecord } from "../PluginCacheRecord";
 import type { IPluginSourceListing } from "./IPluginSourceListing";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import type { SourceBuildCachePreparation } from "./SourceBuildCachePreparation";
@@ -362,19 +363,13 @@ export namespace PluginContentIdentities {
     const file = recordFile(store, kind, subject);
     const held = heldRecords.get(store);
     const recent = held?.get(file);
-    let known = recent ?? readRecord(file);
+    let known = recent ?? readRecord(file, store.version, kind, subject);
     const before = observe(store.references, known?.listing);
     // Another process may have recorded the population this one now sees.
     if (recent !== undefined && recent.signature !== before?.signature)
-      known = readRecord(file);
+      known = readRecord(file, store.version, kind, subject);
     if (before?.separable === true) {
-      if (
-        known !== undefined &&
-        known.signature === before.signature &&
-        known.version === store.version &&
-        known.kind === kind &&
-        known.subject === subject
-      ) {
+      if (known !== undefined && known.signature === before.signature) {
         // A walk that could state every directory leaves the listing it read,
         // so a record written where the premise was not yet shown, or whose
         // listing moved without changing the population, is replayed next time.
@@ -383,7 +378,7 @@ export namespace PluginContentIdentities {
             SourceBuildCacheLayout.prepareRecordDirectory(file);
             SourceBuildCacheLayout.replaceCacheMetadataFile(
               file,
-              JSON.stringify({
+              PluginCacheRecord.encode(file, {
                 ...known,
                 listing: before.listing,
               } satisfies IRecord),
@@ -429,7 +424,7 @@ export namespace PluginContentIdentities {
         SourceBuildCacheLayout.prepareRecordDirectory(file);
         SourceBuildCacheLayout.replaceCacheMetadataFile(
           file,
-          JSON.stringify({
+          PluginCacheRecord.encode(file, {
             format: FORMAT,
             version: store.version,
             kind,
@@ -818,7 +813,7 @@ export namespace PluginContentIdentities {
    * Record format tag. Move it whenever the record shape or the meaning of a
    * family's digest changes; the ttsc version already separates releases.
    */
-  const FORMAT = "ttsc-content-identity-v2";
+  const FORMAT = "ttsc-content-identity-v3";
 
   /** Directory below the system temporary directory that holds its probes. */
   const TEMPORARY_REFERENCE_DIRNAME = "ttsc-clock-references";
@@ -995,23 +990,23 @@ export namespace PluginContentIdentities {
     );
   }
 
-  function readRecord(file: string): IRecord | undefined {
-    try {
-      const value = JSON.parse(
-        fs.readFileSync(file, "utf8"),
-      ) as Partial<IRecord>;
-      return value.format === FORMAT &&
-        typeof value.version === "string" &&
-        typeof value.kind === "string" &&
-        typeof value.subject === "string" &&
-        typeof value.signature === "string" &&
-        typeof value.digest === "string" &&
-        (value.listing === undefined || isListing(value.listing))
-        ? (value as IRecord)
-        : undefined;
-    } catch {
-      return undefined;
-    }
+  /** Only this population's listing may reach the observer. */
+  function readRecord(
+    file: string,
+    version: string,
+    kind: string,
+    subject: string,
+  ): IRecord | undefined {
+    const value = PluginCacheRecord.read(file) as Partial<IRecord> | undefined;
+    return value?.format === FORMAT &&
+      value.version === version &&
+      value.kind === kind &&
+      value.subject === subject &&
+      typeof value.signature === "string" &&
+      typeof value.digest === "string" &&
+      (value.listing === undefined || isListing(value.listing))
+      ? (value as IRecord)
+      : undefined;
   }
 
   function isListing(value: unknown): value is IPluginSourceListing {
