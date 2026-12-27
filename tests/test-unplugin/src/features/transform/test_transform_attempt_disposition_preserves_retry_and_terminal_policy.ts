@@ -11,8 +11,8 @@ import { selectTransformAttemptDisposition } from "../../../../../packages/unplu
  * These authored facts exercise that classification without producing a
  * compiler result or asserting that a native capture established the facts.
  *
- * 1. Contrast coherent success/current diagnostics with incomplete success, and
- *    preserve the independent incomplete-diagnostic fresh flag.
+ * 1. Reject refuted diagnostics even on stable walks and at the absolute cap.
+ *    Check coherent success and the incomplete-diagnostic fresh flag.
  * 2. Allow fresh local delivery only for lossless, exclusively unavailable host
  *    observations; contrast adoption, mutation and missing proof.
  * 3. Distinguish learned facts, refuted publications and moving windows, then
@@ -20,7 +20,7 @@ import { selectTransformAttemptDisposition } from "../../../../../packages/unplu
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production selectTransformAttemptDisposition used by transformProject. Literal admission/fresh-only/retry/diagnostic/terminal rows check precedence, unavailable-host qualification, learned-fact versus movement accounting, rejected publication payload and both retry caps.
  * @evidence contracts/testing.md#independent-expectations Coherent reusable success needs a complete project snapshot, while current diagnostics may be returned without it. Missing knowledge/refuted publication does not establish movement; loss or mixed evidence cannot excuse it. Literal moved counts, payload strings and cap positions are authored from these distinctions, not calculated by the selector.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts success/failure/exception, true/false/unknown proof, observations incomplete versus named host failures, local versus adopted unavailable proof, empty/mixed/omitted learned facts, refuted versus nonrefuted publication, two movement failures versus four knowledge attempts and diagnostic config coherence versus unavailable config. Retained failure aggregates preserve exact identity and input contents.
+ * @evidence contracts/testing.md#distinguishing-cases Refuted peer diagnostics face both stable and moving walks at exhaustion. Matching peer and local diagnostics remain admissible. Other rows contrast success/failure/exception, true/false/unknown proof, incomplete observations versus named host failures, local versus adopted unavailable proof, empty/mixed/omitted learned facts, two movement failures versus four knowledge attempts and configuration coherence. Retained failure aggregates preserve exact identity and input contents.
  * @evidence contracts/testing.md#execution-ownership One discoverable source unit calls the actual in-process operation with caller-owned proof facts. No compiler, session, native observer, peer or external host runs. Dependency union/membership-policy carry, capture assembly, disposal and terminal error rendering remain caller responsibilities and are not certified by this classification unit.
  */
 export function test_transform_attempt_disposition_preserves_retry_and_terminal_policy(): void {
@@ -64,6 +64,38 @@ export function test_transform_attempt_disposition_preserves_retry_and_terminal_
   };
   const choose = (change: Partial<Input> = {}) =>
     selectTransformAttemptDisposition({ ...base, ...change });
+
+  const adopted = {
+    state: "shared-state",
+    publication: "refuted-state",
+    refuted: true,
+  };
+  const diagnostic = {
+    resultType: "failure",
+    projectHeldStill: true,
+    adopted,
+  } as const;
+  const retry = choose(diagnostic);
+  assert.equal(
+    retry.kind,
+    "retry",
+    "refuted diagnostics cannot settle a stable project",
+  );
+  assert.ok("moved" in retry);
+  assert.equal(retry.moved, 0);
+  assert.equal(retry.rejected, "refuted-state");
+  for (const projectHeldStill of [true, false])
+    assert.equal(
+      choose({ ...diagnostic, projectHeldStill, attempt: 3 }).kind,
+      "terminal",
+      "the absolute cap cannot authorize a refuted diagnostic",
+    );
+  assert.equal(
+    choose({ ...diagnostic, adopted: { ...adopted, refuted: false } }).kind,
+    "accepted",
+  );
+  assert.equal(choose({ adopted, projectSnapshotComplete: true }).kind, "retry");
+  assert.equal(choose({ adopted, snapshotDeliveryOnly: true }).kind, "retry");
 
   for (const [name, change, expected] of [
     [
@@ -121,7 +153,7 @@ export function test_transform_attempt_disposition_preserves_retry_and_terminal_
         adopted: {
           state: "publication-state",
           publication: "publication",
-          refuted: true,
+          refuted: false,
         },
       },
       { kind: "accepted", freshDeliveryOnly: false },

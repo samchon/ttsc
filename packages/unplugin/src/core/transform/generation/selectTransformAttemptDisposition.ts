@@ -7,22 +7,23 @@ import { onlyLearnedCompileFacts } from "./onlyLearnedCompileFacts";
  * Select how one completed capture spends the retry owner's budgets. Supplied
  * facts describe the capture; this policy performs no capture or native proof.
  *
- * Coherent results, including admitted current compiler snapshots, return
- * first. Snapshot delivery does not spend disk-stabilization retries or grant
- * future reuse. A local, lossless host-observation refusal can transfer an
+ * Refutation rules out the entire publication, including its diagnostics
+ * (#3476). Otherwise coherent results, including current compiler snapshots,
+ * return first. Snapshot delivery spends no retries and grants no future
+ * reuse. A local, lossless host-observation refusal can transfer an
  * incomplete local success. TtscGenerationProof owns any sharing of its first
  * module deliveries inside an explicit nonwatching pass; this policy grants no
  * independent native or persistent proof. Rejected attempts spend movement only
  * when they neither refute a publication nor solely learn facts. Two movements
- * or four captures stop retrying, retaining a current diagnostic rather than a
- * terminal instability verdict when its config is not refuted.
+ * or four captures stop retrying. Only a diagnostic whose configuration and
+ * publication still hold can answer at that point.
  *
  * The caller owns learned dependency/case carry, terminal validation, capture
  * disposal and result transfer. Selecting terminal does not certify a baseline
  * or cleanup, and selecting accepted does not independently prove input facts.
  *
  * @evidence contracts/common.md#principled-implementation
- *   Capture flags govern coherent acceptance before retry classification. Only
+ *   A refuted publication cannot answer even when the local walk held. Only
  *   local stable successes with nonempty lossless host-unavailable failures get
  *   fresh-only transfer; refuted publication and learned-only exemptions retain
  *   the absolute cap, while other failures consume the movement budget.
@@ -106,14 +107,21 @@ export function selectTransformAttemptDisposition(props: {
       moved: number;
       rejected: string | undefined;
     } {
-  if (props.resultType === "success" && props.snapshotDeliveryOnly === true)
+  const { adopted } = props;
+  const refuted = adopted?.refuted === true;
+  const coherent = !refuted && props.configStateComplete !== false;
+  if (
+    !refuted &&
+    props.resultType === "success" &&
+    props.snapshotDeliveryOnly === true
+  )
     return { kind: "accepted", freshDeliveryOnly: false };
   const freshDeliveryOnly =
     props.resultType === "failure" &&
     (props.observationsComplete === false ||
       props.hostInputProofFailureCount !== 0);
   if (
-    props.configStateComplete !== false &&
+    coherent &&
     (props.resultType === "success"
       ? props.projectSnapshotComplete === true
       : props.projectHeldStill !== false)
@@ -125,7 +133,7 @@ export function selectTransformAttemptDisposition(props: {
     props.resultType === "success" &&
     props.configStateComplete === true &&
     props.projectHeldStill === true &&
-    props.adopted === undefined &&
+    adopted === undefined &&
     failures.omitted === 0 &&
     failures.entries.length !== 0 &&
     failures.entries.every(
@@ -137,7 +145,7 @@ export function selectTransformAttemptDisposition(props: {
   }
   let moved = props.moved;
   let rejected = props.rejected;
-  if (props.adopted?.refuted === true) rejected = props.adopted.publication;
+  if (refuted) rejected = adopted.publication;
   else if (!onlyLearnedCompileFacts(failures)) moved += 1;
   const last =
     moved === TRANSFORM_MOVEMENT_ATTEMPTS ||
@@ -145,7 +153,7 @@ export function selectTransformAttemptDisposition(props: {
   return {
     kind: !last
       ? "retry"
-      : props.resultType !== "success" && props.configStateComplete !== false
+      : coherent && props.resultType !== "success"
         ? "diagnostic"
         : "terminal",
     freshDeliveryOnly,
