@@ -69,8 +69,9 @@ import { createPhysicalPathReader } from "./createPhysicalPathReader";
  *
  * Seed cleanup needs every reported write, including separate source maps. Only
  * scripts and copied project markers need source ownership (#3539). Without a
- * supported probe, withdraw the seed before the run. A failed proof after
- * emission also withdraws the attempt's private writes before a retry (#3543).
+ * supported probe, withdraw the seed before the run. Only a stable producer
+ * report can establish a failed carry and permit a clean retry. An absent or
+ * truncated source list cannot authorize another emit (#3543, #3548).
  *
  * A foreign compiler host that cannot report its writes, a plugin library's own
  * executable built before ttsc required provenance, is observed instead: the
@@ -166,10 +167,10 @@ export function runExternalEmitProvenance(options: {
   skipDiagnosticsCheck?: boolean;
 
   /**
-   * Called after an unproved attempt is withdrawn so the caller can repeat the
-   * emit once without a seed.
+   * A rejected carry permits one fresh emit after cleanup. A broken report
+   * must stop the runtime before it can fall back to compiling only the entry.
    */
-  onSeedVerificationFailed?: (reason: string) => void;
+  onSeedFailure?: (cause: "carry" | "report") => void;
 
   /**
    * Execute the single emitting command, preserving raw output and whether the
@@ -265,7 +266,7 @@ export function runExternalEmitProvenance(options: {
     readConfig(options) === undefined;
   if (rejected) {
     refusal = UNSUPPORTED_CONFIGURATION;
-    withdraw(writtenFiles);
+    withdraw();
   }
   if (probe === undefined || rejected) {
     for (const output of written) emittedSourceProofFailures[output] = refusal;
@@ -278,10 +279,15 @@ export function runExternalEmitProvenance(options: {
     };
   }
 
-  let stable = observed || listed.length !== 0;
+  const truncated =
+    seed !== undefined && !observed && sourceLines.has(lines.at(-1)!);
+  let stable = observed || (listed.length !== 0 && !truncated);
+  let rejectedCarry = false;
   let failure = stable
     ? undefined
-    : "The emitting run reported no source selection.";
+    : truncated
+      ? "The emitting run ended during its source list."
+      : "The emitting run reported no source selection.";
   let stage = "response-file reinspection";
   try {
     let sources = listed;
@@ -406,6 +412,7 @@ export function runExternalEmitProvenance(options: {
         for (const [output, sources] of Object.entries(verified.carriedSources))
           emittedSources[output] = sources;
       } else {
+        rejectedCarry = true;
         stable = false;
         failure = `Incremental emit seed verification failed: ${verified.reason}.`;
       }
@@ -417,9 +424,9 @@ export function runExternalEmitProvenance(options: {
   }
   if (!stable) {
     if (seed !== undefined && !observed) {
-      withdraw(writtenFiles);
+      withdraw(rejectedCarry ? writtenFiles : undefined);
       if (result.status === 0 || options.skipDiagnosticsCheck === true)
-        options.onSeedVerificationFailed?.(failure!);
+        options.onSeedFailure?.(rejectedCarry ? "carry" : "report");
     }
     for (const output of written) emittedSourceProofFailures[output] = failure!;
   }

@@ -2133,7 +2133,7 @@ export namespace BuildExecution {
       stdout: captured.stdout,
       stderr: captured.stderr,
     });
-    let seedVerificationFailed = false;
+    let retryWithoutSeed = false;
     // Only an installed compiler reads options by the grammar ttsc knows; a
     // custom executable answers for its own.
     const project =
@@ -2154,8 +2154,12 @@ export namespace BuildExecution {
         reportProgramFiles: options.reportProgramFiles,
         seededEmit,
         skipDiagnosticsCheck: options.skipDiagnosticsCheck,
-        onSeedVerificationFailed: () => {
-          seedVerificationFailed = true;
+        onSeedFailure: (cause) => {
+          if (cause === "report")
+            throw new Error(
+              `ttsx: selected emitting producer cannot provide source ownership for ${JSON.stringify(execution.tsconfig)}`,
+            );
+          retryWithoutSeed = true;
         },
         run,
       });
@@ -2165,7 +2169,7 @@ export namespace BuildExecution {
         : answered !== undefined
           ? collect(residentCompileResult(options, answered))
           : run(args).result;
-    if (seedVerificationFailed) result = prove();
+    if (retryWithoutSeed) result = prove();
     if (
       options.forceEmitProvenance === true &&
       result.programFiles !== undefined

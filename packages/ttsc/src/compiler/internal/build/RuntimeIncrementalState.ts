@@ -728,14 +728,15 @@ export namespace RuntimeIncrementalState {
   /**
    * Remove the seed and build information. Before a retry also remove the
    * failed attempt's private writes, including new scripts and maps (#3543). A
-   * cleanup error prevents another emit over the remaining files.
+   * retry requires an empty tree of ordinary directories. A partial report
+   * may have omitted a file. Leave it alone and refuse the retry (#3548).
    *
    * @evidence contracts/common.md#principled-implementation The union of seed and private write paths includes files created only by the discarded attempt. No unrelated directory contents are swept.
    * @evidence contracts/common.md#clear-and-simple-design One helper resolves each recorded relative path under emitDir and unlinks it with build-info.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing files are harmless. Other failures propagate before a retry.
    * @evidence contracts/common.md#meaningful-documentation The comment identifies which paths belong to a discarded emit.
    * @evidence contracts/portability.md#os-neutral-implementation Resolved paths must start with the exact private directory and separator. Native lstat refuses directory links.
-   * @evidence contracts/performance.md#efficient-algorithms One removal per distinct resolved name and one inspection per parent, including path resolution.
+   * @evidence contracts/performance.md#efficient-algorithms One removal per distinct resolved name and one inspection per parent. Only a proposed retry lists the remaining directories once and stops at the first unexpected entry.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Cleanup makes no reuse decision.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Removes recorded files and retains nothing.
    */
@@ -747,8 +748,20 @@ export namespace RuntimeIncrementalState {
     const remove = privateRemoval(emitDir);
     for (const rel of seededFiles) remove(rel);
     remove(BUILD_INFO_FILENAME);
-    if (written !== undefined)
-      for (const output of written) remove(output);
+    if (written === undefined) return;
+    for (const output of written) remove(output);
+    const pending = [emitDir];
+    while (pending.length) {
+      const directory = pending.pop()!;
+      if (!fs.lstatSync(directory).isDirectory())
+        throw new Error(`Invalid private output directory: ${directory}`);
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const file = path.join(directory, entry.name);
+        if (!entry.isDirectory())
+          throw new Error(`Unexpected private output before retry: ${file}`);
+        pending.push(file);
+      }
+    }
   }
 
   /**
