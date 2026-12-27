@@ -335,7 +335,7 @@ func projectInputFileWatchers(
   snapshot LSPProjectInputSnapshot,
 ) []projectInputFileWatcher {
   unique := map[string]projectInputFileWatcher{}
-  for _, file := range snapshot.Files {
+  watchEntry := func(file string) {
     native := filepath.FromSlash(file)
     desiredBase := filepath.Dir(native)
     base := nearestExistingProjectInputDirectory(desiredBase)
@@ -343,13 +343,14 @@ func projectInputFileWatchers(
     watcher := newProjectInputFileWatcher(base, pattern)
     unique[projectInputFileWatcherKey(watcher)] = watcher
   }
+  for _, file := range snapshot.Files {
+    watchEntry(file)
+  }
   for _, file := range snapshot.ReloadFiles {
-    native := filepath.FromSlash(file)
-    desiredBase := filepath.Dir(native)
-    base := nearestExistingProjectInputDirectory(desiredBase)
-    pattern := escapeLSPGlobLiteral(relativeProjectInputPattern(base, native))
-    watcher := newProjectInputFileWatcher(base, pattern)
-    unique[projectInputFileWatcherKey(watcher)] = watcher
+    watchEntry(file)
+  }
+  for _, link := range snapshot.links {
+    watchEntry(link.entry)
   }
   directories := append(
     append([]string(nil), snapshot.ReloadDirectories...),

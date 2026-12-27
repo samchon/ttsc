@@ -25,7 +25,11 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Valid and each invalid category are separate rows.
 // @evidence contracts/testing.md#execution-ownership The discoverable Go unit directly calls normalizeLSPProjectInputSnapshot and isAbsoluteLocalLSPProjectInputPath. An owned temporary root permits real native ancestor/path and missing-reload observations; explicit windows/linux strings select predicate syntax only. It starts no child or product host, installs no consumer and substitutes no operation.
 func TestLSPProjectInputsRejectInvalidAndForeignSnapshots(t *testing.T) {
-  root := t.TempDir()
+  // The ordinary-path counts below require a root without a platform alias.
+  root, err := filepath.EvalSymlinks(t.TempDir())
+  if err != nil {
+    t.Fatal(err)
+  }
   valid := LSPProjectInputSnapshot{
     Root:              root,
     Files:             []string{filepath.Join(root, "docs", "spec.md")},
