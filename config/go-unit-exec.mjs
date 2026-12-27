@@ -17,10 +17,25 @@ const folder = fs.realpathSync.native(
 const environment = Object.fromEntries(
   Object.entries(process.env).filter(
     ([name]) =>
-      !["PATH", "GOROOT", "TTSC_NODE_BINARY"].includes(name.toUpperCase()),
+      ![
+        "PATH", "GOROOT", "TTSC_NODE_BINARY", "TTSC_GO_COVERAGE", "GOCOVERDIR",
+      ].includes(name.toUpperCase()),
   ),
 );
-const child = spawn(process.argv[2], process.argv.slice(3), {
+// Go gives a covered test a folder outside its own, so the counts are written
+// here and join those of the other binaries once the tests are done.
+const shared = process.env.TTSC_GO_COVERAGE;
+const counts = path.join(folder, "go-coverage");
+const words = process.argv.slice(3);
+const assigned = shared
+  ? words.findIndex((word) => word.startsWith("-test.gocoverdir="))
+  : -1;
+if (assigned !== -1) {
+  const given = words[assigned].slice(words[assigned].indexOf("=") + 1);
+  fs.cpSync(given, counts, { recursive: true });
+  words[assigned] = `-test.gocoverdir=${counts}`;
+}
+const child = spawn(process.argv[2], words, {
   env: {
     ...environment,
     PATH: "",
@@ -39,6 +54,22 @@ child.once("error", (error) => {
   process.exitCode = 1;
 });
 child.once("close", (code) => {
+  if (assigned !== -1) shareCounts();
   fs.rmSync(folder, { force: true, maxRetries: 10, recursive: true });
   process.exitCode = code ?? 1;
 });
+
+// Go lists the blocks of every covered package in a file of its own beside the
+// counts, so a package that no test links is known too.
+function shareCounts() {
+  const places = fs.readdirSync(counts).map((name) => path.join(counts, name));
+  const list = path.join(counts, "metafiles.txt");
+  if (fs.existsSync(list))
+    places.push(...JSON.parse(fs.readFileSync(list, "utf8")).MetaFileFragments);
+  for (const place of places) {
+    const name = path.basename(place);
+    // A name holds the digest of what the file describes, or a process and time.
+    if (/^cov(?:meta|counters)\./.test(name))
+      fs.copyFileSync(place, path.join(shared, name));
+  }
+}

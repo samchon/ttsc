@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { createRequire, registerHooks } from "node:module";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { load, resolve, store } from "./typescript-loader.mjs";
 
@@ -166,24 +166,33 @@ extensions[".ts"] = extensions[".tsx"] = (module, filename) => {
   module._compile(compileCommonjs(filename), filename);
 };
 
+function serve(url, context, nextLoad) {
+  // These owners emit CommonJS. Preserve their dependency export conditions,
+  // __dirname and require cache while compiling the authored source in units.
+  if (
+    /\.tsx?$/.test(url) &&
+    commonjsSources.some((prefix) => url.startsWith(prefix))
+  ) {
+    const filename = fileURLToPath(url);
+    return {
+      format: "commonjs",
+      shortCircuit: true,
+      source: compileCommonjs(filename),
+    };
+  }
+  return load(url, context, nextLoad);
+}
+
+/** The JavaScript that an import of an authored source runs in the units. */
+export function compileSource(filename) {
+  return serve(pathToFileURL(filename).href, {}, (url) => {
+    throw new Error(`The unit loader compiles no ${url}`);
+  }).source;
+}
+
 /** The hooks of this loader; a unit that hands its thread over ends them. */
 export const hooks = registerHooks({
-  load(url, context, nextLoad) {
-    // These owners emit CommonJS. Preserve their dependency export conditions,
-    // __dirname and require cache while compiling the authored source in units.
-    if (
-      /\.tsx?$/.test(url) &&
-      commonjsSources.some((prefix) => url.startsWith(prefix))
-    ) {
-      const filename = fileURLToPath(url);
-      return {
-        format: "commonjs",
-        shortCircuit: true,
-        source: compileCommonjs(filename),
-      };
-    }
-    return load(url, context, nextLoad);
-  },
+  load: serve,
   resolve(specifier, context, nextResolve) {
     if (importsTypia(specifier, context))
       return nextResolve(UNTRANSFORMED_TYPIA.href, context);

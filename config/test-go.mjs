@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,8 @@ import platformPackage from "../packages/ttsc/build/platform-package.cjs";
 import { createGoTestReport } from "./go-test-report.mjs";
 import { prepareGoUnitCheck, prepareGoUnitGuard } from "./go-unit-guard.mjs";
 import { goBridgeTestModules } from "./goBridgeTestModules.ts";
+import { judgeUnitCoverage } from "./judgeUnitCoverage.ts";
+import { readGoCoverage } from "./readGoCoverage.ts";
 
 // Keep independent Go populations observable when native tests fail. Go owns
 // package discovery, per-package timeouts and the final test verdicts.
@@ -76,6 +79,14 @@ const mode = process.argv[2] ?? "test";
 if (!["test", "programs", "vet"].includes(mode))
   throw new Error(`Unknown mode: ${mode}`);
 const report = createGoTestReport();
+// With TTSC_CI_COVERAGE, Go counts which statements of the tested packages run.
+// Every test binary leaves its counts here (go-unit-exec.mjs).
+const counts =
+  process.env.TTSC_CI_COVERAGE && mode !== "vet"
+    ? fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-go-coverage-"))
+    : undefined;
+// The driver's tests also run the bridges, whose modules replace the shims.
+const BRIDGES = "github.com/microsoft/TypeScript/tsc/shim/...";
 const { bridges, status } = testFolders();
 const populations = [status];
 // go-unit-guard/check refuses a test that replaces a package variable, and a
@@ -92,7 +103,7 @@ populations.push(await run([
   ...(mode === "programs" ? [] : ["shim/ast", "shim/compiler", "shim/vfs", "tools/gen_facade", "tools/gen_shims", "tools/shim_audit"]).map(
     (name) => `./packages/ttsc/${name}/...`,
   ),
-]));
+], undefined, mode === "programs" ? programs : [...firstParty, BRIDGES]));
 // Modules outside go.work, each with one or two small test binaries. They run
 // together, because most of their time is a link that uses one processor. Every
 // one runs even when another fails.
@@ -103,13 +114,48 @@ if (mode !== "programs") populations.push(...await Promise.all([
   ["packages/unplugin/test/fixtures/native-transform-producer", "."],
   // Go admits the bridges' imports of the compiler's internal tree only inside
   // their own module graph.
-  ...bridges.map((directory) => [directory, "./..."]),
-].map(([module, packages]) => run([packages], module))));
+  ...bridges.map((directory) => [directory, "./...", [BRIDGES]]),
+].map(([module, packages, covered]) => run([packages], module, covered))));
 populations.push(...await Promise.all(checked));
 const unplanned = report.finish();
 for (const failure of unplanned) console.error(failure);
 populations.push(unplanned.length ? 1 : 0);
+if (counts !== undefined)
+  try {
+    populations.push(judgeCoverage(counts));
+  } finally {
+    fs.rmSync(counts, { force: true, recursive: true });
+  }
 process.exitCode = populations.find((status) => status !== 0) ?? 0;
+
+// Holds each package to its limit in unit-coverage.json. A failed test ran less
+// than it does, so its run says nothing about the units.
+function judgeCoverage(folder) {
+  if (populations.some((status) => status !== 0)) {
+    console.error("The coverage of failed tests is not judged.");
+    return 0;
+  }
+  const profile = path.join(folder, "profile.txt");
+  const { status, error } = spawnSync(
+    "go",
+    ["tool", "covdata", "textfmt", `-i=${folder}`, `-o=${profile}`],
+    { cwd: root, stdio: "inherit" },
+  );
+  if (status !== 0) {
+    console.error(`The coverage of the tests is unreadable: ${error ?? status}`);
+    return 1;
+  }
+  const limits = JSON.parse(
+    fs.readFileSync(new URL("./unit-coverage.json", import.meta.url), "utf8"),
+  );
+  const { report, failures } = judgeUnitCoverage(
+    readGoCoverage(fs.readFileSync(profile, "utf8")),
+    mode === "programs" ? limits.programs : limits.go,
+  );
+  console.log(report.join("\n"));
+  for (const failure of failures) console.error(failure);
+  return failures.length ? 1 : 0;
+}
 
 // Discover bridge modules for both vet and test. Lint folders are listed by
 // hand above, so keep refusing lint tests outside those folders.
@@ -180,8 +226,8 @@ function refuseSystemFiles() {
 //
 // TTSC_CI_GO_VETTED says that the mode "vet" already passed for these files on
 // this system, so the tests do not repeat its checks. A `module` lies outside
-// go.work.
-async function run(packages, module) {
+// go.work. The patterns in `covered` name the packages whose statements count.
+async function run(packages, module, covered) {
   const { COMPILE } = platformPackage;
   const tested = mode !== "vet";
   const json = tested ? process.env.TTSC_CI_GO_JSON : undefined;
@@ -197,6 +243,9 @@ async function run(packages, module) {
           "-json",
           ...(process.env.TTSC_CI_GO_VETTED ? ["-vet=off"] : []),
           "-count=1",
+          ...(counts && covered
+            ? ["-cover", "-covermode=set", `-coverpkg=${covered.join(",")}`]
+            : []),
           ...guard,
           "-exec",
           inProcess,
@@ -210,6 +259,7 @@ async function run(packages, module) {
         ...process.env,
         ...COMPILE.env,
         ...(module ? { GOWORK: "off" } : {}),
+        ...(counts ? { TTSC_GO_COVERAGE: counts } : {}),
       },
       stdio: ["inherit", output, "inherit"],
     });

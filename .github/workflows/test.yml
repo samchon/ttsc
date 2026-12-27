@@ -108,6 +108,8 @@ jobs:
           TTSC_CI_GO_JSON: ${{ runner.temp }}/go-7.1.jsonl
           # The other systems still vet the files that only they build.
           TTSC_CI_GO_VETTED: ${{ runner.os == 'Linux' && '1' || '' }}
+          # The limits of config/unit-coverage.json hold for one system.
+          TTSC_CI_COVERAGE: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           pnpm run test:go
@@ -135,6 +137,7 @@ jobs:
         timeout-minutes: 30
         env:
           TTSC_UNIT_TRACE: ${{ runner.temp }}/test-unit-traces
+          TTSC_CI_COVERAGE: ${{ runner.os == 'Linux' && '1' || '' }}
         run: |
           if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           [IO.Directory]::CreateDirectory($env:TTSC_UNIT_TRACE) | Out-Null
@@ -227,6 +230,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:go:programs
         env:
+          TTSC_CI_COVERAGE: "1"
           TTSC_CI_GO_VETTED: "1"
 
   boundaries:
