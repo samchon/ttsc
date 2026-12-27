@@ -1859,7 +1859,7 @@ func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (ma
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
-// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost.
+// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost. A changed module name requires an independent checker over a copy of the file index for the first full answer.
 // @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics also require unchanged external rule inputs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers expire on generation changes or Close. External input changes also release the linked answer. The incremental wrapper keeps its per-file state until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
 func (p *Program) Diagnostics() []Diagnostic {
@@ -1878,7 +1878,7 @@ func (p *Program) Diagnostics() []Diagnostic {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A selection cannot certify whole-program diagnostics or import resolution.
 // @evidence contracts/common.md#meaningful-documentation The caller can distinguish nil, empty, missing and projected entries and a refused check.
 // @evidence contracts/portability.md#os-neutral-implementation The compiler's file index applies its filesystem's case policy.
-// @evidence contracts/performance.md#efficient-algorithms Each new selection shares a checker across files until checking finds a global error. Each new checker copies the program index and may inspect dependencies. Both scopes temporarily restore renamed imports for checking and sort combined findings.
+// @evidence contracts/performance.md#efficient-algorithms Selected files share a checker until a global error. A full report after an import edit also needs a fresh checker. Each independent program copies the file index and reuses parsed sources. Both scopes restore parsed names for checking and sort the findings.
 // @evidence contracts/performance.md#reuse-equivalent-work Clean trees keep each selected answer until the generation changes. Only a full query can populate the whole report or run linked checks.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Replacement and Close release this generation's selected reports, at most one per source with no byte cap. The caller can retain returned diagnostics.
 func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
@@ -2005,6 +2005,13 @@ func (p *Program) compilerDiagnostics(ctx context.Context, program *shimcompiler
 // Repeating the global stage would hide the file errors (#3517). Only inspect
 // an already used checker, leaving the compiler's first stage order intact.
 func (p *Program) checkingProgram() (*shimcompiler.Program, error) {
+  // An emit can cache file diagnostics under a rewritten module name even
+  // with no global errors (#3554). Swapping the literal back for the query
+  // cannot undo an earlier lookup. Retain the parsed trees and resolutions.
+  if len(p.imports) != 0 {
+    defer p.checkImports()()
+    return p.incremental.IndependentProgram(p.TSProgram)
+  }
   if p.usedForEmit.Value() == p.TSProgram || p.resolved.Value() == p.TSProgram || p.wholeDiagnosticsOf == p.TSProgram && p.IncrementalDiagnostics() {
     // A pinned checker already owns every file. A pooled batch has to
     // consult the compiler's aggregate instead.
