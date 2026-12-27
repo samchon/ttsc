@@ -579,6 +579,9 @@ func returnedObjects(node *shimast.Node) []*shimast.Node {
 // runExhaustiveDeps reads every object with a key and a query function. No other
 // library has options with both names, and the object can stand in a variable, a
 // list of queries or a call of a query client.
+//
+// A member in the key covers itself and what lies below it, so `[o.id]` hides no
+// read of `o.name` or of `o`. An object that is missing stands for its members.
 func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
   forEachFileNode(ctx, shimast.KindObjectLiteralExpression, func(node *shimast.Node) {
     functions := tanstackQueryFunctions(objectProperty(node, "queryFn"))
@@ -589,20 +592,63 @@ func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
     if queryKey == nil || queryKey.Kind != shimast.KindArrayLiteralExpression {
       return
     }
-    listed := map[*shadowBinding]bool{}
+    listed := map[*shadowBinding][][]string{}
     walkDescendants(queryKey, func(child *shimast.Node) {
       if isValueReference(child) {
-        listed[lexicalScopesOf(ctx, child).bindingOf(child)] = true
+        binding := lexicalScopesOf(ctx, child).bindingOf(child)
+        for _, path := range reactReadPaths(child, "") {
+          listed[binding] = append(listed[binding], path.parts[:path.named])
+        }
       }
     })
+    type dependency struct {
+      capturedRead
+      path []string
+    }
+    var missing []dependency
+    named := map[*shadowBinding][][]string{}
     for _, function := range functions {
-      for _, read := range capturedReads(ctx, function) {
-        if !listed[read.binding] {
-          ctx.Report(read.reference, fmt.Sprintf("TanStack Query queryKey is missing dependency `%s` used by queryFn.", identifierText(read.reference)))
+      for _, read := range allCapturedReads(ctx, function) {
+        if isCodeOfQueryFunction(read.reference) {
+          continue
+        }
+        for _, path := range reactReadPaths(read.reference, "") {
+          if !reactPathCovered(listed[read.binding], path.parts) && !reactPathCovered(named[read.binding], path.parts) {
+            named[read.binding] = append(named[read.binding], path.parts)
+            missing = append(missing, dependency{read, path.parts})
+          }
         }
       }
     }
+    for _, dependency := range missing {
+      // A later read may have named an object of this path.
+      above := dependency.path[:len(dependency.path)-1]
+      if !reactPathCovered(named[dependency.binding], above) {
+        ctx.Report(dependency.reference, fmt.Sprintf("TanStack Query queryKey is missing dependency `%s` used by queryFn.", strings.Join(dependency.path, ".")))
+      }
+    }
   })
+}
+
+// isCodeOfQueryFunction reports whether a query function runs what the name
+// stands for: `load(id)`, `client.get(id)`, `new Client()` or `e instanceof E`.
+// A key holds data, and no function or client has a place in it.
+func isCodeOfQueryFunction(reference *shimast.Node) bool {
+  node, parent := outsideWrappers(reference)
+  switch parent.Kind {
+  case shimast.KindNewExpression:
+    return parent.Expression() == node
+  case shimast.KindBinaryExpression:
+    operation := parent.AsBinaryExpression()
+    return operation.OperatorToken.Kind == shimast.KindInstanceOfKeyword && operation.Right == node
+  }
+  for {
+    member, ok := referenceMemberParts(parent)
+    if !ok || member.object != node {
+      return parent.Kind == shimast.KindCallExpression && parent.Expression() == node
+    }
+    node, parent = outsideWrappers(parent)
+  }
 }
 
 // tanstackQueryFunctions returns the functions that the property `queryFn` spells:

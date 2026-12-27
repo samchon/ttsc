@@ -22,9 +22,9 @@ export interface ITtscLintTanstackQueryRules {
   /**
    * Require the `queryKey` array of every object with a `queryFn` to include
    * the free lexical names of that function. The function may be a method or a
-   * branch of a condition, and the key a constant. Parameters, local
-   * declarations, imports, known stable names, and property-access names are
-   * excluded.
+   * branch of a condition, and the key a constant. A member in the key covers
+   * itself and what lies below it. Parameters, local declarations, names of the
+   * module and the object or function of a call are excluded.
    *
    * @reference https://tanstack.com/query/latest/docs/eslint/exhaustive-deps
    */

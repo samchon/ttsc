@@ -31,6 +31,8 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 Require TanStack Query `queryKey` arrays to include every variable read by the `queryFn` body, mirroring React Hooks dependency tracking. Globals, imports and other names of the module need no entry.
 
+An entry covers its own value and what lies below it. With `[todo.id]` as the key, a read of `todo.name` or of `todo` is reported. What the function runs needs no entry, because a key holds data: `load` in `load(id)`, `client` in `client.get(id)`, and also `ids` in `ids.join()`.
+
 The rule reads every object that has both a `queryKey` and a `queryFn`, wherever it stands: in a hook, a `queries` list, a variable or a method of a query client. The `queryFn` may be a method, or a condition with `skipToken`. The key may be a constant or an array behind `as const`.
 
 Example:

@@ -92,7 +92,8 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
   }{
     {"tanstack-query/exhaustive-deps", query + "const L = 1; function C(id) { useQuery({ queryKey: ['a'], queryFn: ({ signal }) => fetch(L, { signal, headers: { id: 1 } }).then((r) => r.json()) }); }", nil},
     {"tanstack-query/exhaustive-deps", query + "function C(b, a) { useQuery({ queryKey: [], queryFn: () => f(b, a, b) }); }", []string{"b", "a"}},
-    {"tanstack-query/exhaustive-deps", query + "function C(o, id) { useQuery({ queryKey: [o.id], queryFn: () => f(o, { id }) }); }", []string{"id"}},
+    {"tanstack-query/exhaustive-deps", query + "function C(o, id) { useQuery({ queryKey: [o.id], queryFn: () => f(o, { id }) }); }", []string{"o", "id"}},
+    {"tanstack-query/exhaustive-deps", query + "function C(o) { useQuery({ queryKey: [o.a], queryFn: () => { const { a, b } = o; return f(a, b); } }); }", []string{"o"}},
     {"tanstack-query/exhaustive-deps", query + "function C(o) { useQuery({ queryKey: [o.id], queryFn: function g(o) { return g(o); } }); }", nil},
 
     {"react/rules-of-hooks", "function C() { if (useA()) {} useB() ? 1 : 2; switch (useC()) {} for (let i = useD(); ; ) {} for (const x of useE()) {} useF() && a; useG()?.b; }", nil},
@@ -139,6 +140,32 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     }
     if !reflect.DeepEqual(got, row.want) {
       t.Errorf("%s on %q reports %q, want %q", row.rule, row.source, got, row.want)
+    }
+  }
+
+  for _, row := range []struct {
+    key, reads string
+    missing    []string
+  }{
+    // An entry covers its own member and what lies below it.
+    {"o.id", "o.id, o.id.x, o.name, o.name", []string{"o.name"}},
+    {"o.id", "o.a, o, o.b", []string{"o"}},
+    {"o", "o.a, o", nil},
+    {"o.page.current, `${o.a}`, o.list.join()", "o.page.current, o.page.size, o.a, o.list", []string{"o.page.size"}},
+    // A key holds no code, but what the code is given belongs in it.
+    {"", "o.load(1), o.a.get().b, new o(), 1 instanceof o, run(1)", nil},
+    {"", "new A(o.a), o.b instanceof A, run(o.c)", []string{"o.a", "o.b", "o.c"}},
+  } {
+    source := query + "function C(o, run) { useQuery({ queryKey: [" + row.key + "], queryFn: () => f(" + row.reads + ") }); }"
+    var got, want []string
+    for _, finding := range run("tanstack-query/exhaustive-deps", source) {
+      got = append(got, finding.Message)
+    }
+    for _, name := range row.missing {
+      want = append(want, "TanStack Query queryKey is missing dependency `"+name+"` used by queryFn.")
+    }
+    if !reflect.DeepEqual(got, want) {
+      t.Errorf("the key [%s] with the reads %s gives %q, want %q", row.key, row.reads, got, want)
     }
   }
 

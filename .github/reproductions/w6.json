@@ -88,5 +88,23 @@
       "packages/wasm/cmd/ttsc-wasm/parse_project_resolves_a_relative_directory_test.go"
     ],
     "failures": ["gave no source under its relative key"]
+  },
+  {
+    "issue": 3648,
+    "tests": [
+      "packages/lint/linthost/rules_find_every_form_they_document_test.go"
+    ],
+    "failures": [
+      "unicorn/prefer-switch finds",
+      "unicorn/prefer-export-from finds",
+      "unicorn/prefer-classlist-toggle finds"
+    ]
+  },
+  {
+    "issue": 3647,
+    "tests": [
+      "packages/lint/linthost/hook_rules_follow_the_scope_and_the_path_of_a_call_test.go"
+    ],
+    "failures": ["tanstack-query/exhaustive-deps on", "the key [o.id]"]
   }
 ]
