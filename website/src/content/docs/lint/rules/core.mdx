@@ -638,9 +638,9 @@ Reject a function that spans more than fifty lines, parameters included. A funct
 Example:
 
 ```ts
-// With max set to 10.
 // reports: max-lines-per-function (error)
 function longBody(): number {
+  // ... more than fifty lines in all
   let total = 0;
   total += 1;
   total += 1;
@@ -703,7 +703,7 @@ Long parameter lists are hard to read at the call site because positional argume
 
 Every function-like declaration is checked: function declarations, function expressions, arrow functions, methods, accessors, and constructors. Function types are checked too. A `this: void` parameter does not count, because no caller passes it.
 
-The threshold is fixed at three to match the ESLint default; rule options are deferred.
+The threshold is fixed at three, the default of ESLint. Like the other `max-*` rules, the rule takes no options, and an option is a configuration error.
 
 Example:
 
@@ -2827,7 +2827,7 @@ list.map(
 
 ### `prefer-const`
 
-Require `const` for lexical bindings that are never reassigned after their initial value is established. Same-spelled bindings in sibling, nested, and shadowing scopes are analyzed independently. A declaration followed by one assignment in the same scope is reported without an automatic rewrite.
+Require `const` for lexical bindings that are never reassigned after their initial value is established. Same-spelled bindings in sibling, nested, and shadowing scopes are analyzed independently. A declaration followed by one assignment in the same scope is reported without an automatic rewrite. The rule looks at one file. A script without `import` and `export` shares its top-level names, and a write to such a name from another script is not seen.
 
 The default options match ESLint:
 

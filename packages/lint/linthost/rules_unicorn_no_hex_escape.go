@@ -15,7 +15,7 @@
 // See `literal_escape_scan.go` for the parity and digit-width rules the scan
 // enforces.
 //
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-hex-escape.md
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-hex-escape.md
 package linthost
 
 import (

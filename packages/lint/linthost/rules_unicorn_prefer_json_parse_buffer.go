@@ -11,7 +11,7 @@
 // syntactic shape `JSON.parse(x.toString())`. The receiver type of
 // `x` is not checked, so non-buffer receivers will produce false
 // positives; this is the documented trade for an AST-only port.
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-json-parse-buffer.md
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-json-parse-buffer.md
 package linthost
 
 import shimast "github.com/microsoft/typescript-go/shim/ast"

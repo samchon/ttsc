@@ -62,15 +62,7 @@ func (noUnnecessaryTypeArguments) Check(ctx *Context, node *shimast.Node) {
     argNode := args[i]
     argType := ctx.Checker.GetTypeFromTypeNode(argNode)
     defaultType := ctx.Checker.GetTypeFromTypeNode(defaultNode)
-    if !ctx.Checker.IsTypeAssignableTo(argType, defaultType) {
-      break
-    }
-    if !ctx.Checker.IsTypeAssignableTo(defaultType, argType) {
-      break
-    }
-    // Assignability both ways holds for different types as well: `any` and
-    // everything, `{}` and `{ a?: string }`. The printed type tells them apart.
-    if argType != defaultType && ctx.Checker.TypeToString(argType) != ctx.Checker.TypeToString(defaultType) {
+    if !typesAreSame(ctx.Checker, argType, defaultType) {
       break
     }
     ctx.Report(argNode, "This type argument equals the declared default — drop it.")

@@ -662,8 +662,15 @@ func unusedPropertiesPredictableIndex(index *shimast.Node) bool {
   return false
 }
 
+// unusedPropertiesDynamicName reports whether a pattern takes the property that
+// an expression names at run time, as `const { [key]: value } = object` does.
+func unusedPropertiesDynamicName(name *shimast.Node) bool {
+  return name.Kind == shimast.KindComputedPropertyName && !unusedPropertiesPredictableIndex(stripParens(name.Expression()))
+}
+
 // unusedPropertiesBindingPatternKeys returns the keys an object binding pattern
-// (`const {a, ...rest} = value`) extracts, or that a rest element takes all.
+// (`const {a, ...rest} = value`) extracts, or that a rest element or a key known
+// only at run time can take all.
 func unusedPropertiesBindingPatternKeys(pattern *shimast.Node) (keys []unusedPropertiesKey, every bool) {
   binding := pattern.AsBindingPattern()
   if binding == nil || binding.Elements == nil {
@@ -680,6 +687,9 @@ func unusedPropertiesBindingPatternKeys(pattern *shimast.Node) (keys []unusedPro
     keyNode := element.PropertyName
     if keyNode == nil {
       keyNode = element.Name()
+    }
+    if unusedPropertiesDynamicName(keyNode) {
+      return nil, true
     }
     keys = append(keys, unusedPropertiesKeyOf(keyNode))
   }
@@ -702,6 +712,9 @@ func unusedPropertiesAssignmentPatternKeys(pattern *shimast.Node) (keys []unused
     case shimast.KindSpreadAssignment:
       return nil, true
     case shimast.KindPropertyAssignment, shimast.KindShorthandPropertyAssignment:
+      if unusedPropertiesDynamicName(property.Name()) {
+        return nil, true
+      }
       keys = append(keys, unusedPropertiesKeyOf(property.Name()))
     }
   }

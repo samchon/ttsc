@@ -8,7 +8,9 @@
 //
 // AST-only: visit each `CallExpression`, match a property-access callee
 // whose method identifier is `readAsArrayBuffer` or `readAsText`, and
-// fire on the call. The receiver is not type-checked — the syntactic
+// fire on the call with one argument: `Blob#text()` always decodes UTF-8,
+// so `readAsText(blob, encoding)` has no such spelling. An optional call or
+// member may not run and stays. The receiver is not type-checked — the syntactic
 // shape is the signal regardless of whether the value is statically a
 // `FileReader`.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-blob-reading-methods.md
@@ -30,7 +32,10 @@ func (unicornPreferBlobReadingMethods) Check(ctx *Context, node *shimast.Node) {
     return
   }
   access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
+  if access == nil || hasQuestionDot(node) || hasQuestionDot(call.Expression) {
+    return
+  }
+  if arguments := node.Arguments(); len(arguments) != 1 || arguments[0].Kind == shimast.KindSpreadElement {
     return
   }
   switch identifierText(access.Name()) {

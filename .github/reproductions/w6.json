@@ -40,5 +40,53 @@
       "tests/test-playground/src/features/test_pick_emitted_js_reads_module_extensions.ts"
     ],
     "failures": ["output of src/main.mts"]
+  },
+  {
+    "issue": 3616,
+    "tests": [
+      "packages/lint/linthost/rules_find_every_form_they_document_test.go"
+    ],
+    "failures": ["no-extra-bind finds", "unicorn/prefer-array-flat finds"]
+  },
+  {
+    "issue": 3616,
+    "tests": [
+      "packages/lint/linthost/storybook_addons_are_missing_from_an_empty_manifest_test.go"
+    ],
+    "failures": ["the empty manifest gives 0 reports"]
+  },
+  {
+    "issue": 3617,
+    "tests": [
+      "packages/lint/linthost/rules_pass_correct_code_that_looks_like_a_fault_test.go"
+    ],
+    "failures": [
+      "typescript/no-unnecessary-type-arguments reports",
+      "unicorn/prefer-math-min-max reports"
+    ]
+  },
+  {
+    "issue": 3618,
+    "tests": [
+      "packages/lint/linthost/rules_refuse_options_they_cannot_decode_test.go"
+    ],
+    "failures": [
+      "prefer-const accepted",
+      "typescript/switch-exhaustiveness-check accepted"
+    ]
+  },
+  {
+    "issue": 3619,
+    "tests": [
+      "packages/lint/linthost/storybook_story_filters_survive_an_unterminated_pattern_test.go"
+    ],
+    "failures": ["excludeStories: /one"]
+  },
+  {
+    "issue": 3620,
+    "tests": [
+      "packages/wasm/cmd/ttsc-wasm/parse_project_resolves_a_relative_directory_test.go"
+    ],
+    "failures": ["gave no source under its relative key"]
   }
 ]

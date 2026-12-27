@@ -417,6 +417,10 @@ func (storybookNoUninstalledAddons) Visits() []shimast.Kind {
 
 var storybookNoUninstalledAddonsOptionsCache = newJSONOptionsCache[storybookNoUninstalledAddonsOptions](nil)
 
+func (storybookNoUninstalledAddons) ValidateOptions(raw json.RawMessage) error {
+  return storybookNoUninstalledAddonsOptionsCache.validate(raw)
+}
+
 type storybookInstalledPackagesCycleKey struct {
   dir      string
   explicit string
@@ -447,7 +451,8 @@ func (storybookNoUninstalledAddons) Check(ctx *Context, node *shimast.Node) {
     installed = storybookInstalledPackages(inputs, ctx.File, opts.PackageJSONLocation)
     ctx.setCycleValue(key, installed)
   }
-  if len(installed) == 0 {
+  if installed == nil {
+    // No manifest was read, so nothing is known. An empty one lists no addon.
     return
   }
   ignore := map[string]struct{}{}
@@ -961,7 +966,11 @@ func storybookDescriptors(file *shimast.SourceFile, node *shimast.Node) ([]story
     }
     // The pattern stands in the source, so the cache of the configuration would
     // keep every version of it.
-    pattern, err := regexp.Compile(storybookRegexpPattern(nodeText(file, item)))
+    source, ended := storybookRegexpPattern(nodeText(file, item))
+    if !ended {
+      return nil, false
+    }
+    pattern, err := regexp.Compile(source)
     if err != nil {
       return nil, false
     }
@@ -971,9 +980,14 @@ func storybookDescriptors(file *shimast.SourceFile, node *shimast.Node) ([]story
 }
 
 // storybookRegexpPattern spells a regular expression literal for Go. The other
-// flags do not change which name matches.
-func storybookRegexpPattern(literal string) string {
+// flags do not change which name matches. It returns false for one that has no
+// end.
+func storybookRegexpPattern(literal string) (string, bool) {
   last := strings.LastIndexByte(literal, '/')
+  if last < 1 {
+    // The author is still typing the expression.
+    return "", false
+  }
   pattern, flags := literal[1:last], ""
   for _, flag := range literal[last+1:] {
     switch flag {
@@ -985,9 +999,9 @@ func storybookRegexpPattern(literal string) string {
     }
   }
   if flags == "" {
-    return pattern
+    return pattern, true
   }
-  return "(?" + flags + ")" + pattern
+  return "(?" + flags + ")" + pattern, true
 }
 
 func storybookIsStoryExport(name string, filters storybookStoryFiltersInfo) bool {

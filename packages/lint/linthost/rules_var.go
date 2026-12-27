@@ -1,6 +1,8 @@
 package linthost
 
 import (
+  "encoding/json"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -819,9 +821,20 @@ type preferConstCandidate struct {
   writes           []preferConstWrite
 }
 
-var preferConstOptionsCache = newJSONOptionsCache(func() preferConstOptions {
-  return preferConstOptions{Destructuring: "any"}
+var preferConstOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (preferConstOptions, error) {
+  options := preferConstOptions{Destructuring: "any"}
+  if len(raw) == 0 {
+    return options, nil
+  }
+  if err := json.Unmarshal(raw, &options); err != nil {
+    return options, err
+  }
+  return options, validateOptionChoice("destructuring", options.Destructuring, "any", "all")
 })
+
+func (preferConst) ValidateOptions(raw json.RawMessage) error {
+  return preferConstOptionsCache.validate(raw)
+}
 
 func (preferConst) Name() string { return "prefer-const" }
 func (preferConst) NeedsTypeChecker() bool {
@@ -834,9 +847,6 @@ func (preferConst) Check(ctx *Context, node *shimast.Node) {
   }
 
   options, _ := preferConstOptionsCache.getForContext(ctx)
-  if options.Destructuring != "all" {
-    options.Destructuring = "any"
-  }
 
   candidates := make([]*preferConstCandidate, 0)
   bySymbol := make(map[*shimast.Symbol]*preferConstCandidate)

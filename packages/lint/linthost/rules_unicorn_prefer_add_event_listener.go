@@ -11,7 +11,8 @@
 // the web platform defines (so unrelated names like `once`, `online` or
 // `onClickHandler` don't fire). The
 // assignment node itself is reported so the diagnostic underlines the
-// statement the reader needs to rewrite.
+// statement the reader needs to rewrite. A file that loads `koa` or `sax` is
+// left alone: their objects have `on*` properties and no `addEventListener`.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-add-event-listener.md
 package linthost
 
@@ -44,10 +45,35 @@ func (unicornPreferAddEventListener) Check(ctx *Context, node *shimast.Node) {
     return
   }
   name := identifierText(access.Name())
-  if !isUnicornOnEventName(name) {
+  if !isUnicornOnEventName(name) || unicornLoadsForeignHandlers(ctx) {
     return
   }
   ctx.Report(node, "Prefer `addEventListener` / `removeEventListener` over assigning to `on*` properties.")
+}
+
+type unicornForeignHandlersKey struct{}
+
+// unicornLoadsForeignHandlers reports whether the file loads a package whose
+// `on*` properties belong to no event target.
+func unicornLoadsForeignHandlers(ctx *Context) bool {
+  if cached, ok := ctx.fileValue(unicornForeignHandlersKey{}); ok {
+    return cached.(bool)
+  }
+  loads := false
+  forEachFileNodeOf(ctx, []shimast.Kind{shimast.KindImportDeclaration, shimast.KindCallExpression}, func(node *shimast.Node) {
+    var specifier *shimast.Node
+    if node.Kind == shimast.KindImportDeclaration {
+      specifier = node.AsImportDeclaration().ModuleSpecifier
+    } else if arguments := node.Arguments(); len(arguments) == 1 && readsRequire(node.Expression()) {
+      specifier = arguments[0]
+    }
+    switch stringLiteralText(specifier) {
+    case "koa", "sax":
+      loads = true
+    }
+  })
+  ctx.setFileValue(unicornForeignHandlersKey{}, loads)
+  return loads
 }
 
 // unicornEventNames are the events for which an object of the web platform has

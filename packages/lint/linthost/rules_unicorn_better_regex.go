@@ -15,7 +15,7 @@
 // The one option, `sortCharacterClasses` (default true), maps to blacklisting
 // regexp-tree's `charClassClassrangesMerge` transform when set to false.
 //
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/better-regex.md
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/better-regex.md
 package linthost
 
 import (

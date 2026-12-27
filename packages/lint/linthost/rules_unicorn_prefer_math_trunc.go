@@ -12,7 +12,8 @@
 //     literal `0`. `x >>> 0` makes an unsigned integer and is no truncation.
 //   - `~~x` — a PrefixUnaryExpression with `~` whose operand is itself
 //     a PrefixUnaryExpression with `~` (the parser nests them as
-//     `~(~x)`).
+//     `~(~x)`). A longer run such as `~~~x` holds one truncation, the
+//     innermost pair.
 //
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-math-trunc.md
 package linthost
@@ -47,12 +48,15 @@ func (unicornPreferMathTrunc) Check(ctx *Context, node *shimast.Node) {
       return
     }
     operand := stripParens(outer.Operand)
-    if operand.Kind != shimast.KindPrefixUnaryExpression ||
-      operand.AsPrefixUnaryExpression().Operator != shimast.KindTildeToken {
+    if !isBitwiseNot(operand) || isBitwiseNot(stripParens(operand.AsPrefixUnaryExpression().Operand)) {
       return
     }
   }
   ctx.Report(node, "Prefer `Math.trunc(x)` over a bitwise operation such as `~~x` or `x | 0` for integer truncation.")
+}
+
+func isBitwiseNot(node *shimast.Node) bool {
+  return node.Kind == shimast.KindPrefixUnaryExpression && node.AsPrefixUnaryExpression().Operator == shimast.KindTildeToken
 }
 
 func init() {

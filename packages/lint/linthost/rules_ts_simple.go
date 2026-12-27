@@ -142,6 +142,8 @@ func isValidVoidPosition(node *shimast.Node) bool {
     shimast.KindConstructorType,
     shimast.KindIndexSignature:
     return parent.Type() == node
+  case shimast.KindTypePredicate:
+    return true
   case shimast.KindTypeReference,
     shimast.KindExpressionWithTypeArguments,
     shimast.KindImportType,

@@ -226,7 +226,7 @@ try {
 
 ### `unicorn/consistent-assert`
 
-Enforce consistent assertion style when using `node:assert`.
+Prefer `assert.strictEqual` / `assert.notStrictEqual` over `assert.equal` / `assert.notEqual` of `node:assert`. The call `assert(value)` beside `assert.ok(value)` is not reported.
 
 Example:
 
@@ -575,7 +575,7 @@ export default function () {
 
 ### `unicorn/no-array-callback-reference`
 
-Reject passing a function reference directly as the callback to `map` / `filter` / `forEach` / etc., which silently leaks extra index/array arguments to the callee.
+Reject passing a function reference directly as the callback to `map` / `filter` / `forEach` / etc., which silently leaks extra index/array arguments to the callee. Only a bare name such as `isEven` is reported, not `math.isEven` or `makePredicate()`.
 
 Example:
 
@@ -824,7 +824,7 @@ el.removeEventListener("click", () => {});
 
 ### `unicorn/no-keyword-prefix`
 
-Reject identifiers that start with a reserved word (`newFoo`, `classBar`).
+Reject identifiers that start with a reserved word (`newFoo`, `classBar`) where they are declared. The local name of an import counts, and a renamed import does not: `import { newFoo as foo }` passes.
 
 Example:
 
@@ -1198,7 +1198,7 @@ const r = ((n) => (n > 0.5 ? 1 : 2))(Math.random());
 
 Reject object properties that are never read after definition.
 
-The rule follows every reference to a variable bound to an object literal (or annotated with an inline `{...}` type, including function parameters) and reports the properties no reference can reach. Static accesses must name the key, destructuring must bind it, and matching references recurse into nested objects. Any escape (aliasing, passing, returning, spreading, exporting, mutating, or a dynamic key access) conservatively keeps every property.
+The rule follows every reference to a variable bound to an object literal (or annotated with an inline `{...}` type, including function parameters) and reports the properties no reference can reach. Static accesses must name the key, destructuring must bind it, and matching references recurse into nested objects. Any escape (aliasing, passing, returning, spreading, exporting, mutating, or a dynamic key in an access or a pattern) conservatively keeps every property.
 
 Example:
 
@@ -1386,7 +1386,7 @@ const n = 1E10;
 
 ### `unicorn/numeric-separators-style`
 
-Enforce `_` separator grouping (every 3 digits for decimal, every 4 for hex) in numeric literals.
+Enforce `_` separator grouping (every 3 digits for decimal, every 4 for hex) in numeric literals that already use `_`. A literal without `_` passes, and of a decimal literal only the integer part is read.
 
 Example:
 
@@ -1399,7 +1399,7 @@ const big = 1_2345;
 
 ### `unicorn/prefer-add-event-listener`
 
-Prefer `addEventListener` / `removeEventListener` over assigning to `on*` properties.
+Prefer `addEventListener` / `removeEventListener` over assigning to `on*` properties. A file that loads `koa` or `sax` passes, because their objects have no `addEventListener`.
 
 Example:
 
@@ -1427,7 +1427,7 @@ const first = xs.filter((x) => x > 1)[0];
 
 ### `unicorn/prefer-array-flat`
 
-Prefer `Array#flat` over legacy flattening idioms (`[].concat(...arrs)`, `reduce` with `concat`).
+Prefer `Array#flat` over legacy flattening idioms: `[].concat(...arrs)`, also through `apply` and `call`, `reduce` with `concat` or two spreads, `flatMap((x) => x)` and `_.flatten(arr)`.
 
 Example:
 
@@ -1453,7 +1453,7 @@ const result = [1, 2].map((x) => [x, x]).flat();
 
 ### `unicorn/prefer-array-index-of`
 
-Prefer `indexOf` / `lastIndexOf` over `findIndex` / `findLastIndex` when matching by `===`.
+Prefer `indexOf` / `lastIndexOf` over `findIndex` / `findLastIndex` when matching by `===`. A callback passes when the value it compares with depends on the element or on the callback itself.
 
 Example:
 
@@ -1511,7 +1511,7 @@ const big = BigInt(1);
 
 ### `unicorn/prefer-blob-reading-methods`
 
-Prefer `Blob#arrayBuffer()` / `Blob#text()` over `FileReader#readAsArrayBuffer` / `readAsText`.
+Prefer `Blob#arrayBuffer()` / `Blob#text()` over `FileReader#readAsArrayBuffer` / `readAsText`. `readAsText` with an encoding passes, because `Blob#text()` always reads UTF-8.
 
 Example:
 
@@ -1678,7 +1678,7 @@ const em = new EventEmitter();
 
 ### `unicorn/prefer-export-from`
 
-Prefer `export ... from` over importing-then-re-exporting in two statements.
+Prefer `export ... from` over importing-then-re-exporting in two statements. The rule reports `export { X }` for a name that a named import brings in, both without a rename. Default and namespace imports pass.
 
 Example:
 
@@ -1706,7 +1706,7 @@ const root = window;
 
 ### `unicorn/prefer-import-meta-properties`
 
-Prefer `import.meta.dirname` / `import.meta.filename` over `fileURLToPath` workarounds.
+Prefer `import.meta.dirname` / `import.meta.filename` over `fileURLToPath(import.meta.url)`. Another argument, such as `new URL(".", import.meta.url)`, is not reported.
 
 Example:
 
@@ -1763,7 +1763,7 @@ const code = event.keyCode;
 
 ### `unicorn/prefer-logical-operator-over-ternary`
 
-Prefer `a || b` / `a ?? b` over the equivalent ternary `a ? a : b`.
+Prefer `a || b` / `a ?? b` over the equivalent ternary `a ? a : b`. The negated form `!a ? b : a` is not reported.
 
 Example:
 
@@ -1777,7 +1777,7 @@ const y = x ? x : 0;
 
 ### `unicorn/prefer-math-min-max`
 
-Prefer `Math.min` / `Math.max` over ternaries computing the same value.
+Prefer `Math.min` / `Math.max` over ternaries computing the same value. An operand passes when its literal, its type assertion or the declaration of its variable shows that it is no number, because the built-ins throw for a `bigint` and give a number for a string or `Date`. The rule reads no other types, so an operand whose type is only inferred elsewhere is reported.
 
 Example:
 
@@ -2296,7 +2296,7 @@ Apply the complete canonical replacement table to lexical bindings and their ref
 
 The established `unicorn/prevent-abbreviations` ID is retained for configuration compatibility. Its behavior follows the final upstream version before `eslint-plugin-unicorn` renamed the rule to `name-replacements` in June 2026.
 
-A binding is diagnosed once at its declaration. One collision-free replacement is autofixed across every reference, while ambiguous replacements are editor suggestions. Bindings declared with a named `export` modifier, plus ambient, cross-file-merged, JSX tag, `.vue` source, parameter-property, and attached-JSDoc `@param` bindings, remain diagnostic-only because a source-only rename cannot safely preserve their external names or references. A local binding re-exported through an export list remains fixable because the fixer preserves the external spelling (`export { err }` becomes `export { error as err }`). Default-export local names can likewise change without changing the external `default` name. The conservative `.vue` gate protects template references that are outside TypeScript's source-file AST.
+A binding is diagnosed once at its declaration. One collision-free replacement is autofixed across every reference, while ambiguous replacements are editor suggestions. Bindings declared with a named `export` modifier, plus ambient, cross-file-merged, JSX tag, `.vue` source, parameter-property, and attached-JSDoc `@param` bindings, remain diagnostic-only because a source-only rename cannot safely preserve their external names or references. A local binding re-exported through an export list remains fixable because the fixer preserves the external spelling (`export { err }` becomes `export { error as err }`). Default-export local names can likewise change without changing the external `default` name. The conservative `.vue` gate protects template references that are outside TypeScript's source-file AST. A file without `import` and `export` shares its top-level names with other scripts of the program. The fix renames such a name in its own file only, so rename the uses in other files yourself.
 
 The option object supports `replacements`, `extendDefaultReplacements`, `allowList`, `extendDefaultAllowList`, `ignore`, `checkVariables`, `checkProperties`, `checkFilenames`, `checkShorthandProperties`, `checkDefaultAndNamespaceImports`, and `checkShorthandImports`. Import controls accept `true`, `false`, or `"internal"`. The `ignore` option accepts regular-expression strings.
 

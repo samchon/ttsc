@@ -6,6 +6,7 @@ package linthost
 import (
   "bytes"
   "encoding/json"
+  "fmt"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -281,6 +282,10 @@ func noExtraBindThisBelongsToFunction(node, root *shimast.Node) bool {
     switch ancestor.Kind {
     case shimast.KindComputedPropertyName, shimast.KindDecorator:
       outerEvaluation = true
+    case shimast.KindPropertyAssignment, shimast.KindBindingElement:
+      // The computed name belongs to this property, so it runs in the function
+      // that holds the object or the pattern.
+      outerEvaluation = false
     case shimast.KindClassDeclaration, shimast.KindClassExpression:
       // A class decorator runs outside that class, but still inside any
       // enclosing method/function. Do not carry its marker across the class
@@ -830,24 +835,32 @@ var noReturnAssignAlwaysCache = newRuleOptionsCache(func(rawPayload json.RawMess
   if len(rawPayload) == 0 {
     return false, nil
   }
-  raw := strings.TrimSpace(string(rawPayload))
-  if raw == "" {
-    return false, nil
-  }
-  var slots []json.RawMessage
-  if raw[0] == '[' {
-    if err := json.Unmarshal([]byte(raw), &slots); err != nil {
+  if raw := bytes.TrimSpace(rawPayload); len(raw) != 0 && raw[0] == '[' {
+    var slots []json.RawMessage
+    if err := json.Unmarshal(raw, &slots); err != nil {
+      return false, err
+    }
+    if len(slots) == 0 {
       return false, nil
     }
-  } else {
-    slots = []json.RawMessage{json.RawMessage(raw)}
+    rawPayload = slots[0]
   }
-  if len(slots) == 0 {
+  mode := "except-parens"
+  if err := json.Unmarshal(rawPayload, &mode); err != nil {
+    return false, err
+  }
+  switch mode {
+  case "always":
+    return true, nil
+  case "except-parens":
     return false, nil
   }
-  var mode string
-  return json.Unmarshal(slots[0], &mode) == nil && mode == "always", nil
+  return false, fmt.Errorf(`option must be "always" or "except-parens", got %q`, mode)
 })
+
+func (noReturnAssign) ValidateOptions(raw json.RawMessage) error {
+  return noReturnAssignAlwaysCache.validate(raw)
+}
 
 // noReturnAssignAlways reports whether the rule runs in `always` mode, where a
 // parenthesized assignment is flagged as well. The single positional string
@@ -1171,6 +1184,10 @@ type noUnusedExpressionsOptions struct {
 }
 
 var noUnusedExpressionsOptionsCache = newJSONOptionsCache[noUnusedExpressionsOptions](nil)
+
+func (noUnusedExpressions) ValidateOptions(raw json.RawMessage) error {
+  return noUnusedExpressionsOptionsCache.validate(raw)
+}
 
 func (noUnusedExpressions) Name() string { return "no-unused-expressions" }
 func (noUnusedExpressions) Visits() []shimast.Kind {

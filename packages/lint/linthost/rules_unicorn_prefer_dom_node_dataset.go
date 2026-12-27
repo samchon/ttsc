@@ -9,7 +9,7 @@
 // when the first argument is a `StringLiteral` whose text starts with
 // `data-`. The literal-prefix gate isolates the data-attribute path from
 // every other attribute the same methods reach.
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-dom-node-dataset.md
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-dom-node-dataset.md
 package linthost
 
 import (

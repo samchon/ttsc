@@ -1,7 +1,9 @@
 package linthost
 
 import (
+  "cmp"
   "encoding/json"
+  "errors"
   "path/filepath"
   "regexp"
   "slices"
@@ -25,7 +27,7 @@ type testingLibraryOptionsRule struct {
 }
 
 func (testingLibraryOptionsRule) ValidateOptions(raw json.RawMessage) error {
-  return validatePatternOptions(raw, "testIdPattern")
+  return cmp.Or(validatePatternOptions(raw, "testIdPattern"), testingLibraryConsistentDataTestIDOptionsCache.validate(raw))
 }
 
 func (r testingLibraryRule) Name() string { return "testing-library/" + r.name }
@@ -747,6 +749,13 @@ var testingLibraryConsistentDataTestIDOptionsCache = newRuleOptionsCache(func(ra
       return decodedTestingLibraryConsistentDataTestIDOptions{}, err
     }
   }
+  if attribute := opts.TestIDAttribute; len(attribute) != 0 {
+    var one string
+    var several []string
+    if json.Unmarshal(attribute, &one) != nil && json.Unmarshal(attribute, &several) != nil {
+      return decodedTestingLibraryConsistentDataTestIDOptions{}, errors.New(`option "testIdAttribute" must be a string or an array of strings`)
+    }
+  }
   if opts.TestIDPattern == "" {
     return decodedTestingLibraryConsistentDataTestIDOptions{}, nil
   }
@@ -1021,8 +1030,8 @@ func isPromiseHandled(ctx *Context, node *shimast.Node) bool {
 }
 
 // promiseDestination follows the value of node through the expressions that pass
-// it on. It returns the last of them and whether that one is awaited or
-// returned.
+// it on. It returns the last of them and whether that one is awaited, returned
+// or asserted by a matcher for promises.
 func promiseDestination(node *shimast.Node) (*shimast.Node, bool) {
   for {
     child, parent := outsideWrappers(node)
@@ -1037,6 +1046,10 @@ func promiseDestination(node *shimast.Node) (*shimast.Node, bool) {
       }
       if name == "then" && isCalleeOfCall(parent) {
         // The callback runs once the promise settles.
+        return parent, true
+      }
+      if isPromiseMatcher(name) && isExpectCall(child) {
+        // The assertion takes the promise over, as upstream has it.
         return parent, true
       }
     case shimast.KindCallExpression:
@@ -1069,6 +1082,29 @@ func promiseDestination(node *shimast.Node) (*shimast.Node, bool) {
     }
     node = parent
   }
+}
+
+// isPromiseMatcher reports whether name is a member of an `expect` of Jest,
+// jest-extended, Vitest or Jasmine that settles a promise.
+func isPromiseMatcher(name string) bool {
+  switch name {
+  case "resolves", "rejects", "toResolve", "toReject",
+    "toBeRejected", "toBeRejectedWith", "toBeRejectedWithError", "toBePending", "toBeResolved", "toBeResolvedTo":
+    return true
+  }
+  return false
+}
+
+func isExpectCall(node *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
+  if node.Kind != shimast.KindCallExpression {
+    return false
+  }
+  switch identifierText(node.Expression()) {
+  case "expect", "expectAsync":
+    return true
+  }
+  return false
 }
 
 // promiseCombinatorOf returns the call that gathers the promises of an array,

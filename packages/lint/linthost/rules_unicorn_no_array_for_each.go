@@ -7,7 +7,7 @@
 // The receiver is not type-checked: the syntactic shape is the signal the rule
 // wants to discourage. Libraries whose `forEach` takes the collection as an
 // argument, such as `React.Children.forEach(children, …)`, are no array.
-// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-for-each.md
+// https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-array-for-each.md
 package linthost
 
 import (
