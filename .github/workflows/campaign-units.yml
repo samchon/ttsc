@@ -360,6 +360,13 @@ jobs:
           reproduce pnpm --filter @ttsc/test-ttsc start --include=test_ttsx_programs_run_only_what_their_projects_compiled.ts
           require "test_ttsx_programs_run_only_what_their_projects_compiled: FAILED"
           require "ttsx: selected emitting producer cannot provide source ownership"
+
+          baseline 7bc591bdc19d5959c0084ebded23a2c27f38ae05 \
+            packages/ttsc/driver/plugin_{preparation_borrows_source_lists,queries_close_the_emit_gate}_test.go
+          reproduce go test -count=1 -v -run '^TestPluginQueriesCloseTheEmitGate$' ./packages/ttsc/driver
+          require "round 0 answered [], <nil>, want TS2304"
+          reproduce go test -count=1 -v -run '^TestEmitPluginCompilerErrorsFailTheBuild$' ./packages/ttsc/test/driver
+          require "a late query: answered <nil> with []" "a late query before declarations: answered <nil> with []"
           exit "$failed"
       - name: Restore the pushed revision
         id: candidate
@@ -382,7 +389,7 @@ jobs:
           cases+='|LinkedApply|SessionEdits|Callback|FacadeChecks|FunctionCoverageChecks'
           cases+='|Editor|ProjectInput|ProjectResults|LSPDeleted|LSPProjectInputs|ResidentHosts|ResidentStreams'
           cases+='|Prepare|BannerConfig|StripConfig|ParsedFilesAreShared'
-          cases+='|InsertedDeclarations|EditedPrograms|CheckObservation|APIResults|TransformMessages'
+          cases+='|InsertedDeclarations|EditedPrograms|PluginQueries|PluginPreparation|CheckObservation|APIResults|TransformMessages'
           go test -count=1 -v -run "^Test($cases)" \
             ./packages/ttsc/driver ./packages/ttsc/test/driver ./packages/ttsc/internal/compileserve \
             ./packages/ttsc/utility ./packages/lint/linthost ./packages/ttsc/tools/gen_facade \
