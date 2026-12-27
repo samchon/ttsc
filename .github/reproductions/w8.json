@@ -1,1 +1,79 @@
-[]
+[
+  {
+    "issue": 3626,
+    "tests": [
+      "tests/test-unplugin/src/features/test_a_refused_watch_helper_ends_no_host.ts"
+    ],
+    "with": [
+      "tests/test-unplugin/src/internal/watch-broker/supplyHelperProcess.ts"
+    ],
+    "failures": ["an error that nobody hears ends the host"]
+  },
+  {
+    "issue": 3628,
+    "tests": [
+      "tests/test-metro/src/features/transform/test_worker_reports_why_the_projects_own_worker_failed.ts"
+    ],
+    "failures": ["must report why it did not start"]
+  },
+  {
+    "issue": 3629,
+    "os": ["linux", "win32"],
+    "tests": [
+      "tests/test-unplugin/src/features/adapters/test_a_project_moves_by_the_file_that_can.ts"
+    ],
+    "with": ["tests/test-unplugin/src/internal/refusesWrites.ts"],
+    "failures": ["the record moves although a folder holds the signal's place"]
+  },
+  {
+    "issue": 3630,
+    "os": ["linux", "win32"],
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_an_unchanged_record_is_handed_over_only_if_it_can_move.ts",
+      "tests/test-unplugin/src/features/adapters/test_a_module_whose_signal_refuses_is_told_by_the_project.ts"
+    ],
+    "with": ["tests/test-unplugin/src/internal/refusesWrites.ts"],
+    "failures": [
+      "an unchanged record that refuses a write is passed over",
+      "the project's signal runs the module in the session that delivered it"
+    ]
+  },
+  {
+    "issue": 3631,
+    "os": ["linux", "win32"],
+    "tests": [
+      "tests/test-unplugin/src/features/adapters/test_a_start_that_cannot_invalidate_restores_nothing.ts",
+      "tests/test-unplugin/src/features/adapters/test_rollup_cache_serves_a_delivery_only_under_its_options_and_record.ts"
+    ],
+    "with": [
+      "tests/test-unplugin/src/internal/refusesWrites.ts",
+      "tests/test-unplugin/src/features/internal/adapter-next/loadNext.ts"
+    ],
+    "failures": [
+      "must refuse a stale record that cannot move",
+      "a stale ordinary record that refuses to move restores nothing"
+    ]
+  },
+  {
+    "issue": 3632,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_absent_candidates_are_classified_once_per_lexical_path.ts"
+    ],
+    "failures": ["modules ask about each candidate once"]
+  },
+  {
+    "issue": 3633,
+    "os": ["linux", "win32", "darwin"],
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_host_input_tracker_keeps_authority_below_a_unicode_directory.ts"
+    ],
+    "failures": ["hears asset.txt"]
+  },
+  {
+    "issue": 3634,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_inherited_paths_are_cleared_by_null.ts"
+    ],
+    "failures": ["inherits no alias from below a null"]
+  }
+]
