@@ -46,6 +46,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   private readonly phases: { at: bigint; name: string }[] = [];
   /** Earliest accepted sample in nanoseconds, zero before following. */
   private since = 0n;
+  /** Last eligible peak time in monotonic nanoseconds, unset while open. */
+  private through: bigint | undefined;
   /** Collection time of the latest independent reading, in nanoseconds. */
   private sampled = 0n;
 
@@ -132,8 +134,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         }
         if (at < memory.since) return;
         memory.sampled = at;
-        const phase = memory.phases.findLast((part) => part.at <= at);
-        memory.observe(table, phase?.name ?? "");
+        memory.observe(table);
         ++memory.taken;
       },
     );
@@ -167,14 +168,14 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   }
 
   /**
-   * Largest sum since the start or the last reset, in MiB, or undefined when no
-   * table had the process.
+   * Largest sum in the current peak window in MiB, or undefined when no table
+   * had the process.
    */
   public get peak(): number | undefined {
     return this.largest?.total;
   }
 
-  /** Breakdown at the first observation of the maximum since reset. */
+  /** Breakdown at the first maximum in the current peak window. */
   public get breakdown(): Report.IReading | undefined {
     if (!this.largest || !this.before) return this.largest;
     return {
@@ -237,8 +238,19 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    * Split idle memory, matching processes by PID and start time (#3063). A
    * helper can outlive the launcher. It cannot stand for a running watch when
    * the table omits that launcher's memory (#3257).
+   *
+   * @param settle Close the peak window before this wait for idle. Without
+   *   it, request a fresh reading immediately and keep the window unchanged.
    */
-  public async idle(): Promise<Report.IReading | undefined> {
+  public async idle(
+    settle?: () => Promise<void>,
+  ): Promise<Report.IReading | undefined> {
+    // The worker sends tables in collection order. The fresh idle table
+    // drains every earlier one without delaying the idle request (#3535).
+    if (settle) {
+      this.through ??= this.clock();
+      await settle();
+    }
     const table = await this.next();
     const reading = TtscBenchmarkPerformanceReleaseMemory.maximum(
       undefined,
@@ -286,6 +298,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     this.atPeak = [];
     this.largest = undefined;
     this.since = this.clock();
+    this.through = undefined;
     this.phases.length = 0;
   }
 
@@ -321,7 +334,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   /** Sample Linux commands in this process outside watch memory turns. */
   private async repeat(): Promise<void> {
     while (this.running) {
-      this.observe(TtscBenchmarkPerformanceReleaseMemory.linux(), this.phase);
+      this.observe(TtscBenchmarkPerformanceReleaseMemory.linux());
       ++this.taken;
       await sleep(20);
     }
@@ -330,13 +343,22 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   /** Apply one complete table in collection order. */
   private observe(
     table: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
-    phase: string,
   ): void {
     this.current = TtscBenchmarkPerformanceReleaseMemory.followed(
       this.root,
       this.members,
       table,
     );
+    // Later tables still supply idle readings and the baseline for edits.
+    // Collectors without timestamps keep the peak seen at closure.
+    if (
+      this.through !== undefined &&
+      (!this.worker || this.sampled > this.through)
+    )
+      return;
+    const phase = this.worker
+      ? (this.phases.findLast((part) => part.at <= this.sampled)?.name ?? "")
+      : this.phase;
     const peak = TtscBenchmarkPerformanceReleaseMemory.maximum(
       this.largest,
       this.root,
@@ -595,7 +617,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     let complete = false;
     const read = TtscBenchmarkPerformanceReleaseMemory.tables((table) => {
       complete = true;
-      if (this.root) this.observe(table, this.phase);
+      if (this.root) this.observe(table);
     });
     output.setEncoding("utf8").on("data", (chunk: string) => {
       if (!this.running) return;

@@ -411,20 +411,20 @@ export class TtscBenchmarkPerformanceRelease {
           completed = true;
           return;
         }
+        const settle = () => session.settle(4_500);
+        const built = await memory.idle(settle);
         record(`${name}, peak of the first build`, "MiB", memory.peak);
-        await session.settle(4_500);
-        record(
-          `${name}, 5 s after the first build`,
-          "MiB",
-          (await memory.idle())?.total,
-        );
+        record(`${name}, 5 s after the first build`, "MiB", built?.total);
         memory.reset();
         await edits(500);
-        record(`${name}, peak of the edits`, "MiB", memory.peak);
+        const edited = await memory.idle(settle);
         const peak = memory.breakdown;
+        record(`${name}, peak of the edits`, "MiB", peak?.total);
         if (peak) this.editPeaks.push({ kind, variant, ...peak });
-        const idle = async (when: string) => {
-          const table = await memory.idle();
+        const idle = (
+          when: string,
+          table: ITtscBenchmarkPerformanceRelease.IReading | undefined,
+        ) =>
           record(
             `${name}, ${when} after the edits`,
             "MiB",
@@ -432,11 +432,9 @@ export class TtscBenchmarkPerformanceRelease {
             undefined,
             table,
           );
-        };
-        await session.settle(4_500);
-        await idle("5 s");
+        idle("5 s", edited);
         await sleep(55_000);
-        await idle("a minute");
+        idle("a minute", await memory.idle());
         completed = true;
       } finally {
         try {
