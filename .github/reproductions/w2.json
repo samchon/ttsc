@@ -1,1 +1,25 @@
-[]
+[
+  {
+    "issue": 3599,
+    "os": ["linux", "darwin", "win32"],
+    "tests": [
+      "tests/test-ttsc/src/features/compiler/test_resident_hosts_survive_a_start_the_system_refuses.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/RefusedHostProcess.ts"],
+    "failures": ["a refused start of a host was not survived"]
+  },
+  {
+    "issue": 3600,
+    "os": ["linux", "darwin"],
+    "tests": [
+      "tests/test-ttsc/src/features/build/test_cli_emits_workspace_sources_with_their_project_chain.ts",
+      "tests/test-ttsc/src/features/ttsx-runtime/test_runtime_workspace_ownership_matches_pnpm_packages.ts",
+      "tests/test-ttsc/src/features/watch/test_workspace_inputs_changed_retakes_each_observation_its_own_way.ts"
+    ],
+    "failures": [
+      "the plan of an unchanged workspace was made again",
+      "a regular file in the way withdrew the proof",
+      "a path below a regular file was not missing"
+    ]
+  }
+]
