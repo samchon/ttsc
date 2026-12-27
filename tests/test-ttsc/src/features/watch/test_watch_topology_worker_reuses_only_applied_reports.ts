@@ -86,7 +86,9 @@ export async function test_watch_topology_worker_reuses_only_applied_reports(): 
       expectedMembershipRevision,
       programFiles,
     } satisfies WatchTopologyWorkerProtocol.Request);
-    assert.deepEqual(await answer, [{ id, ok: true }]);
+    // No watch of this topology ever failed. A discarded report runs no refresh,
+    // and the watches of the one before it still stand.
+    assert.deepEqual(await answer, [{ covered: true, id, ok: true }]);
     await topology.whenIdle();
     assert.deepEqual(
       new Set(topology["files"].values()),

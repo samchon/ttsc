@@ -245,7 +245,9 @@ async function verify(lane: Lane): Promise<void> {
     : { changed: [main], invalidate: true };
 
   try {
-    // 1.
+    // 1. The loop registers first and leaves the members to its first build, so
+    // no publication of that build has to list them.
+    await watch.refresh(false, undefined, undefined, "reportFollows");
     await watch.setExtraInputs([plugin]);
     await watch.setProjectInputs({
       files: [path.join(cwd, "rules", "schema.json")],
