@@ -553,7 +553,7 @@ export interface ITtscLintCoreRules {
    * The stricter sibling rule `typescript/no-useless-empty-export` fires only
    * when another module-syntax statement is already present.
    *
-   * @reference https://eslint.org/docs/latest/rules/no-empty-named-blocks
+   * @reference https://github.com/import-js/eslint-plugin-import/blob/main/docs/rules/no-empty-named-blocks.md
    */
   "no-empty-named-blocks"?: TtscLintRuleSetting;
 
@@ -1369,7 +1369,7 @@ export interface ITtscLintCoreRules {
    * Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)`
    * loop when the body uses the index only to read elements of that array.
    *
-   * @reference https://eslint.org/docs/latest/rules/prefer-for-of
+   * @reference https://typescript-eslint.io/rules/prefer-for-of
    */
   "prefer-for-of"?: TtscLintRuleSetting;
 

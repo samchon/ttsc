@@ -27,7 +27,7 @@ export interface ITtscLintReactPerfRules {
    * Reject array literals and directly named `Array(...)` / `new Array(...)`
    * expressions in a JSX prop, including supported branches and wrappers.
    *
-   * @reference https://github.com/cvazac/eslint-plugin-react-perf/blob/master/docs/rules/jsx-no-new-array-as-prop.md
+   * @reference https://github.com/cvazac/eslint-plugin-react-perf/blob/main/docs/rules/jsx-no-new-array-as-prop.md
    */
   "react-perf/jsx-no-new-array-as-prop"?: TtscLintRuleOptionsSetting<ITtscLintReactPerfRuleOptions>;
 
@@ -36,7 +36,7 @@ export interface ITtscLintReactPerfRules {
    * directly named `Function(...)` / `new Function(...)` expressions in a JSX
    * prop.
    *
-   * @reference https://github.com/cvazac/eslint-plugin-react-perf/blob/master/docs/rules/jsx-no-new-function-as-prop.md
+   * @reference https://github.com/cvazac/eslint-plugin-react-perf/blob/main/docs/rules/jsx-no-new-function-as-prop.md
    */
   "react-perf/jsx-no-new-function-as-prop"?: TtscLintRuleOptionsSetting<ITtscLintReactPerfRuleOptions>;
 
@@ -45,14 +45,14 @@ export interface ITtscLintReactPerfRules {
    * expressions in a JSX prop. Supported wrappers and branches are inspected;
    * downstream memoization is not observed.
    *
-   * @reference https://github.com/cvazac/eslint-plugin-react-perf/blob/master/docs/rules/jsx-no-new-object-as-prop.md
+   * @reference https://github.com/cvazac/eslint-plugin-react-perf/blob/main/docs/rules/jsx-no-new-object-as-prop.md
    */
   "react-perf/jsx-no-new-object-as-prop"?: TtscLintRuleOptionsSetting<ITtscLintReactPerfRuleOptions>;
 
   /**
    * Reject JSX elements, self-closing elements, and fragments in a JSX prop.
    *
-   * @reference https://github.com/cvazac/eslint-plugin-react-perf/blob/master/docs/rules/jsx-no-jsx-as-prop.md
+   * @reference https://github.com/cvazac/eslint-plugin-react-perf/blob/main/docs/rules/jsx-no-jsx-as-prop.md
    */
   "react-perf/jsx-no-jsx-as-prop"?: TtscLintRuleOptionsSetting<ITtscLintReactPerfRuleOptions>;
 }

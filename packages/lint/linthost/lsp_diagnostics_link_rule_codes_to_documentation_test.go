@@ -50,7 +50,7 @@ export const empty = null;
 
   want := map[string]string{
     "no-alert":        "https://eslint.org/docs/latest/rules/no-alert",
-    "unicorn/no-null": "https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-null.md",
+    "unicorn/no-null": "https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-null.md",
   }
   wantMessages := map[string]string{
     "no-alert":        "Unexpected alert.",

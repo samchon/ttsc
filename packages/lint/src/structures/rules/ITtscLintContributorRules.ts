@@ -28,7 +28,7 @@ import type { TtscLintSeverity } from "../TtscLintSeverity";
  * Contributor namespaces that are not passed to the generic retain the
  * compatible `unknown` options slot.
  *
- * @reference https://ttsc.dev/lint/development/rules
+ * @reference https://ttsc.dev/docs/lint/contributing
  *
  * @evidence contracts/common.md#principled-implementation The template-literal index accepts namespaced contributor rules and unknown options for every name that no contributor interface passed to the config generic lists.
  * @evidence contracts/common.md#clear-and-simple-design One open interface keeps unlisted contributor names accepted while sharing the existing severity setting type.

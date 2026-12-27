@@ -74,7 +74,7 @@ export interface ITtscLintBoundariesRules {
    *
    * Catches stray files that escape the project's boundary map.
    *
-   * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/no-unknown.md
+   * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/no-unknown-dependencies.md
    */
   "boundaries/no-unknown"?: TtscLintRuleOptionsSetting<ITtscLintBoundariesNoUnknownRuleOptions>;
 
