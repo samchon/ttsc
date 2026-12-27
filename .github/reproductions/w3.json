@@ -1,5 +1,19 @@
 [
   {
+    "issue": 3578,
+    "tests": [
+      "tests/test-ttsc/src/features/source-plugin/test_touchplugincacheentryinuse_keeps_a_recent_use.ts"
+    ],
+    "failures": ["a recent use was written again"]
+  },
+  {
+    "issue": 3579,
+    "tests": [
+      "tests/test-graph/src/features/test_ttscgraph_requests_read_names_of_every_script.ts"
+    ],
+    "failures": ["the words of "]
+  },
+  {
     "issue": 3580,
     "tests": [
       "packages/ttsc/cmd/ttscgraph/serve_claims_a_set_without_artifacts_test.go"

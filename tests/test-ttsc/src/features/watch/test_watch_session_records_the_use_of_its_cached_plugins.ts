@@ -11,8 +11,8 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  * A watch runs a plugin for days without building or finding it anew. An entry
  * that looks unused is the first the cache removes.
  *
- * 1. Place the record of a cache entry beside the binary and edit a source: the
- *    cycle writes the time of its use, and loads nothing.
+ * 1. Place the record of a long unused cache entry beside the binary and edit a
+ *    source: the cycle writes the time of its use, and loads nothing.
  * 2. Remove the binary: the next cycle loads the plugins and starts the host
  *    again.
  *
@@ -30,9 +30,9 @@ export async function test_watch_session_records_the_use_of_its_cached_plugins()
     await watch.cycle({});
 
     // 1.
-    fs.writeFileSync(lastUsed, "");
+    fs.writeFileSync(lastUsed, "0\n");
     await watch.cycle({ changed: [a] });
-    assert.match(fs.readFileSync(lastUsed, "utf8"), /^\d+\n$/);
+    assert.match(fs.readFileSync(lastUsed, "utf8"), /^[1-9]\d*\n$/);
     assert.ok(!log.includes("load"));
 
     // 2.
