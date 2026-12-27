@@ -136,7 +136,7 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   fs.renameSync(`${second}-moved`, second);
 
   // A record of this version that says less, or something else, is a miss.
-  const current = cachePath("v14", "plugins", config);
+  const current = cachePath("v15", "plugins", config);
   const kept = fs.readFileSync(current, "utf8");
   load(unexpected);
   const { dependencies, entries } = JSON.parse(kept);
@@ -287,7 +287,7 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
         };
   fs.writeFileSync(config, '{"extends":"./base.ts","rules":{}}');
   load(typedAnswer, false);
-  const native = cachePath("v14", "config-graph", base);
+  const native = cachePath("v15", "config-graph", base);
   assert.equal(fs.existsSync(native), false, "a disabled cache was written");
   const typed = load(typedAnswer);
   assert.deepEqual(asked, [[config], [config, base]]);
@@ -302,7 +302,7 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
     dependenciesTracked: true,
   });
   assert.equal(
-    fs.existsSync(cachePath("v14", "config-graph", config)),
+    fs.existsSync(cachePath("v15", "config-graph", config)),
     false,
     "the native host reads a JSON config itself",
   );

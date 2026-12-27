@@ -123,8 +123,8 @@ func (s *settledFormats) add(text settledFormat) {
   }
   s.mu.Lock()
   defer s.mu.Unlock()
-  if s.path == "" && len(s.met) >= settledFormatsLimit {
-    clear(s.met)
+  if s.path == "" {
+    makeRoom(s.met, text, settledFormatsLimit)
   }
   s.met[text] = struct{}{}
 }

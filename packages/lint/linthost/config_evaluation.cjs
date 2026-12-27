@@ -344,7 +344,13 @@ function createDependencyGraph(configUrl, resolutionRoot) {
   return graph;
 
   function resolve(specifier, context, nextResolve) {
-    const resolved = nextResolve(specifier, context);
+    let resolved;
+    try {
+      resolved = nextResolve(specifier, context);
+    } catch (error) {
+      recordFailedResolution(specifier, context);
+      throw error;
+    }
     if (typeof resolved.url !== "string" || !resolved.url.startsWith("file:")) {
       return resolved;
     }
@@ -482,6 +488,40 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     }
   }
 
+  // A config may catch a failed request and go on without the module. The places
+  // that were searched then decide the answer as much as a module that was found.
+  function recordFailedResolution(specifier, context) {
+    const parent = context.parentURL && new URL(context.parentURL).href;
+    const parentLocation = parent && graphNodes.get(parent);
+    if (!parentLocation) return;
+    const owners = [parent];
+    if (isLocalModuleSpecifier(specifier)) {
+      recordLocalModuleTopology(specifier, parent, parentLocation, owners);
+      return;
+    }
+    // A URL of another scheme names no file.
+    if (/^[a-z][a-z\d+.-]+:/i.test(specifier)) return;
+    recordPackageManifests(parentLocation, owners);
+    const scoped = packageScopeTarget(specifier, parentLocation, context.conditions);
+    if (scoped !== undefined && scoped.target.startsWith("./")) {
+      const candidate = packageExportsTarget(
+        path.dirname(scoped.manifest),
+        scoped.target,
+      );
+      if (candidate !== undefined) recordPackagePathCandidate(candidate, owners);
+      return;
+    }
+    // An imports field without a target for the request decided by itself.
+    if (scoped === undefined && specifier.startsWith("#")) return;
+    recordNodeModulesSearchDirectories(
+      scoped === undefined ? parentLocation : scoped.manifest,
+      scoped === undefined ? specifier : scoped.target,
+      undefined,
+      owners,
+      context.conditions,
+    );
+  }
+
   // Node settles two kinds of bare request inside the importer's own package
   // scope instead of searching node_modules levels: a "#" subpath import through
   // the scope's imports field (PACKAGE_IMPORTS_RESOLVE), and the package's own
@@ -500,40 +540,10 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     owners,
     conditions,
   ) {
-    const imports = specifier.startsWith("#");
-    const packageName = imports ? undefined : modulePackageName(specifier);
-    if (!imports && packageName === undefined) return false;
-    const manifest = packageScopeManifest(parentLocation);
-    if (manifest === undefined) return false;
-    let metadata;
-    try {
-      metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-    } catch {
-      return false;
-    }
-    if (!isObject(metadata)) return false;
-    const selection = new Set(conditions);
-    let target;
-    if (imports) {
-      if (!isObject(metadata.imports)) return false;
-      target = selectPackageImportsTarget(metadata.imports, specifier, selection);
-    } else {
-      if (
-        metadata.name !== packageName ||
-        metadata.exports === undefined ||
-        metadata.exports === null
-      ) {
-        return false;
-      }
-      target = selectPackageExportsTarget(
-        metadata.exports,
-        "." + specifier.slice(packageName.length),
-        selection,
-      );
-    }
-    if (typeof target !== "string") return false;
+    const scoped = packageScopeTarget(specifier, parentLocation, conditions);
+    if (scoped === undefined) return false;
+    const { manifest, target } = scoped;
     if (!target.startsWith("./")) {
-      if (!imports) return false;
       recordPackageManifests(parentLocation, owners);
       recordNodeModulesSearchDirectories(
         manifest,
@@ -673,6 +683,18 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     }
   }
 
+  // recordSearchedLevel records whether a level of a failed search holds an
+  // installation. Such a search ends at the root of the volume, and the listings
+  // and times of the folders on the way, a home folder among them, change while a
+  // config runs. Only the name itself counts there.
+  function recordSearchedLevel(location, owners) {
+    if (recordAgain("entry", location, owners)) return;
+    recordEntryDependency(location, owners);
+    dependencies.get("entry\0" + location).nameOnly = true;
+  }
+
+  // The search ends at the level that holds the child. Without a child it failed,
+  // and every level up to the root of the volume took part.
   function recordNodeModulesSearchDirectories(
     parentLocation,
     specifier,
@@ -687,8 +709,9 @@ function createDependencyGraph(configUrl, resolutionRoot) {
         : undefined;
     let current = path.dirname(parentLocation);
     while (true) {
-      recordDirectoryDependency(current, owners, ["node_modules"]);
       const modules = path.join(current, "node_modules");
+      if (childLocation === undefined) recordSearchedLevel(modules, owners);
+      else recordDirectoryDependency(current, owners, ["node_modules"]);
       try {
         if (fs.statSync(modules).isDirectory()) {
           // A request that names no package leaves unknown which entry settles it.
@@ -1018,7 +1041,8 @@ function createDependencyGraph(configUrl, resolutionRoot) {
         currentDependencyDigest(dependency.kind, dependency.path) !==
           dependency.digest ||
         dependencyRealpath(dependency.path) !== dependency.realpath ||
-        dependencyMetadataSignature(dependency.path) !== dependency.signature
+        (!dependency.nameOnly &&
+          dependencyMetadataSignature(dependency.path) !== dependency.signature)
       ) {
         // It stays in the record to be watched, and proves nothing.
         dependency.digest = "";
@@ -1158,6 +1182,46 @@ function packageScopeManifest(location) {
     current = parent;
   }
   return undefined;
+}
+
+// packageScopeTarget returns what the importer's own package.json maps a request
+// to, with the manifest, when that manifest settles the request.
+function packageScopeTarget(specifier, parentLocation, conditions) {
+  const imports = specifier.startsWith("#");
+  const packageName = imports ? undefined : modulePackageName(specifier);
+  if (!imports && packageName === undefined) return undefined;
+  const manifest = packageScopeManifest(parentLocation);
+  if (manifest === undefined) return undefined;
+  let metadata;
+  try {
+    metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return undefined;
+  }
+  if (!isObject(metadata)) return undefined;
+  const selection = new Set(conditions);
+  let target;
+  if (imports) {
+    if (!isObject(metadata.imports)) return undefined;
+    target = selectPackageImportsTarget(metadata.imports, specifier, selection);
+  } else {
+    if (
+      metadata.name !== packageName ||
+      metadata.exports === undefined ||
+      metadata.exports === null
+    ) {
+      return undefined;
+    }
+    target = selectPackageExportsTarget(
+      metadata.exports,
+      "." + specifier.slice(packageName.length),
+      selection,
+    );
+  }
+  // Only an imports target may name a package.
+  return typeof target === "string" && (imports || target.startsWith("./"))
+    ? { manifest, target }
+    : undefined;
 }
 
 function selectPackageImportsTarget(imports, specifier, conditions) {
@@ -1507,6 +1571,7 @@ function packagePathCandidateMatchesChild(
   childLocation,
   legacy,
 ) {
+  if (childLocation === undefined) return false;
   let child;
   try {
     child = fs.realpathSync.native(childLocation);

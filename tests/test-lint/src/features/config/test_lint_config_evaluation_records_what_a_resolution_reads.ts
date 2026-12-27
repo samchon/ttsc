@@ -15,8 +15,9 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  * (samchon/ttsc#1955, samchon/ttsc#2146). Node resolves a `#` import and a
  * package's own name through the importer's package scope, a legacy `main`
  * outside its package, conditional and wildcard `exports`, and a linked package
- * by its target. Windows PowerShell 5 starts a manifest with a byte order
- * mark.
+ * by its target. Windows PowerShell 5 starts a manifest with a byte order mark.
+ * A config that catches a failed request depends on the places where that
+ * search found nothing.
  *
  * 1. Evaluate one authored tree per kind of resolution in this process.
  * 2. Supply the result to the factory, which keeps it while its records hold.
@@ -454,6 +455,59 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     )?.scope,
     "watch",
     "a linked workspace package is a watched input",
+  );
+
+  // A config may go on without a module it asked for. What the search passed is
+  // read as well: a missing file, a folder without an index, a package with a
+  // `main` that does not exist, and one that no level up to the root holds.
+  const optional = LintConfigCase.tree({
+    "first/entry.txt": "",
+    "project/package.json": JSON.stringify({
+      name: "own",
+      exports: { "./self": "./self.cjs" },
+      imports: { "#own": "./own/entry.cjs", "#dep": "mapped" },
+    }),
+    "project/nested/lint.config.cjs": [
+      'for (const request of ["./lint.local.cjs", "./folder", "absent/sub", "@scope/absent", "partial", "#own", "#dep", "own/self"])',
+      "  try {",
+      "    require(request);",
+      "  } catch {}",
+      'module.exports = { plugins: { demo: require("./contributor.cjs") } };',
+    ].join("\n"),
+    "project/nested/folder/readme.txt": "",
+    "project/node_modules/partial/package.json": '{"main":"./main.cjs"}\n',
+  });
+  fs.writeFileSync(
+    path.join(optional, "project/nested/contributor.cjs"),
+    exported(path.join(optional, "first")),
+  );
+  await judge(
+    path.join(optional, "project/nested/lint.config.cjs"),
+    [{ namespace: "demo", source: path.join(optional, "first") }],
+    {
+      unread: [
+        create(optional, "unrelated.txt"),
+        create(optional, "project/unrelated.txt"),
+        create(optional, "project/nested/unrelated.txt"),
+        create(optional, "project/nested/folder/unrelated.cjs"),
+        create(optional, "project/node_modules/unrelated/index.js"),
+        create(optional, "project/node_modules/partial/unrelated.js"),
+      ],
+      read: [
+        create(optional, "project/nested/lint.local.cjs"),
+        create(optional, "project/nested/folder/index.js"),
+        create(optional, "project/nested/node_modules/absent/sub.js"),
+        create(optional, "project/node_modules/absent/sub.js"),
+        create(optional, "project/node_modules/@scope/absent/index.js"),
+        create(optional, "project/node_modules/partial/main.cjs"),
+        create(optional, "project/node_modules/partial/index.js"),
+        create(optional, "project/node_modules/mapped/index.js"),
+        create(optional, "project/own/entry.cjs"),
+        create(optional, "project/self.cjs"),
+        // A failed search went on above the project.
+        create(optional, "node_modules/absent/sub.js"),
+      ],
+    },
   );
 
   // What moves while the config runs is recorded, and proves nothing.

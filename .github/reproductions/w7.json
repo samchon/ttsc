@@ -1,1 +1,24 @@
-[]
+[
+  {
+    "issue": 3603,
+    "tests": [
+      "packages/lint/linthost/config_proofs_evaluate_a_shared_config_once_test.go"
+    ],
+    "failures": ["four packages started 4 evaluations"]
+  },
+  {
+    "issue": 3604,
+    "os": ["linux", "win32"],
+    "tests": [
+      "tests/test-lint/src/features/config/test_lint_config_evaluation_records_what_a_resolution_reads.ts"
+    ],
+    "failures": ["no input: project/nested/lint.local.cjs"]
+  },
+  {
+    "issue": 3605,
+    "tests": [
+      "packages/lint/linthost/bounded_caches_answer_beyond_their_limit_test.go"
+    ],
+    "failures": ["1010 visits decoded 1010 payloads"]
+  }
+]

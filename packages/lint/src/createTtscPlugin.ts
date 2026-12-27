@@ -1187,7 +1187,7 @@ export function evaluateConfigWithTtsx(
  * `configCacheVersion`, which reads the records `writeNativeConfigCache`
  * stores; bump both when the shape or evaluator semantics change.
  */
-const CONFIG_CACHE_VERSION = "v14";
+const CONFIG_CACHE_VERSION = "v15";
 
 /**
  * Directory shared by this factory and the Go sidecar for cached lint configs.

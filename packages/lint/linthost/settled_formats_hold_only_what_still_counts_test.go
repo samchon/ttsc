@@ -91,7 +91,7 @@ func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
     binary.BigEndian.PutUint32(text[:], uint32(i))
     return text
   }
-  for path, want := range map[string]int{"": 1, "file": settledFormatsLimit + 1} {
+  for path, want := range map[string]int{"": settledFormatsLimit, "file": settledFormatsLimit + 1} {
     s := newSettledFormats()
     s.path = path
     for i := range settledFormatsLimit {

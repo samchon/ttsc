@@ -2379,7 +2379,8 @@ func loadConfigFileEvaluationWithin(
 // v13 validates a resolution directory by the names probed there.
 // v14 also reads the records the JS plugin factory stores for typed configs, so
 // it must equal CONFIG_CACHE_VERSION in packages/lint/src/createTtscPlugin.ts.
-const configCacheVersion = "v14"
+// v15 records where a failed resolution searched, which older entries lack.
+const configCacheVersion = "v15"
 
 // configEvaluations memoizes evaluated .ts/.js lint config objects for the
 // lifetime of its owner; the on-disk cache (directory) extends the same
@@ -2587,6 +2588,20 @@ func loadCachedConfigEvaluationWithPolicy(
     kind += "\x00" + cacheNamespace
   }
   key := configCacheKey(kind, abs, content)
+  return proofs.loadOnce(key, func() (evaluatedConfigFile, error) {
+    return loadKeptConfigEvaluation(proofs, location, abs, kind, key, eval, dependenciesRequired)
+  })
+}
+
+// loadKeptConfigEvaluation answers with the kept evaluation of a text while its
+// inputs stand, first from memory and then from the disk, and evaluates the
+// config otherwise.
+func loadKeptConfigEvaluation(
+  proofs *configProofs,
+  location, abs, kind, key string,
+  eval func(string) (evaluatedConfigFile, error),
+  dependenciesRequired bool,
+) (evaluatedConfigFile, error) {
   config := kind + "\x00" + abs
   kept := proofs.evaluations()
   cached, ok := kept.find(config, key)
@@ -2615,6 +2630,7 @@ func loadCachedConfigEvaluationWithPolicy(
   defer proofs.forget()
   var evaluated evaluatedConfigFile
   for attempt := 0; attempt < 3; attempt++ {
+    var err error
     evaluated, err = eval(location)
     if err != nil {
       evaluated.traceInvocation.record("config-cache-outcome", map[string]any{

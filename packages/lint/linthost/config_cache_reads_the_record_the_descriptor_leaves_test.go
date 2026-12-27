@@ -74,7 +74,7 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     }
     version := scenario.version
     if version == "" {
-      version = "v14"
+      version = "v15"
     }
     stored := filepath.Join(directory, digest(strings.Join([]string{version, "config-graph", config, text}, "\x00"))+".json")
     writeFile(t, stored, record)
