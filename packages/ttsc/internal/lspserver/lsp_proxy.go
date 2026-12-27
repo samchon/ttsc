@@ -2777,7 +2777,7 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
   externalOwners := make(map[string][]string, len(params.Changes))
   affectedProjectDiagnosticOwners := map[string]struct{}{}
   allProjectDiagnosticOwners := false
-  deleted := make([]string, 0, len(params.Changes))
+  var deleted []string
   localizable := true
   for _, change := range params.Changes {
     if change.URI != "" && change.Type != nil && *change.Type == fileChangeTypeDeleted {
@@ -2847,10 +2847,8 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
       owners: affectedProjectDiagnosticOwners,
     })
   }
-  for _, uri := range deleted {
-    if err := p.withdrawPluginDiagnosticsForDeletedDocument(uri); err != nil {
-      return err
-    }
+  if err := p.withdrawPluginDiagnosticsForDeletedDocument(deleted...); err != nil {
+    return err
   }
   if moved {
     p.followOpenDocuments()
@@ -2858,28 +2856,50 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
   return nil
 }
 
-// withdrawPluginDiagnosticsForDeletedDocument removes ttsc's findings for a
-// document that no longer exists on disk and republishes what remains, so a
-// deleted file cannot keep a plugin squiggle from the last time it was linted.
-//
-// Upstream diagnostics are left in place: the compiler owns its own answer for
-// the same document, and the editor may legitimately keep showing it while the
-// buffer is still open. Forget the current request even before its first answer.
-// Unseen URIs need no entry. Only existing findings require a clear frame.
-func (p *Proxy) withdrawPluginDiagnosticsForDeletedDocument(uri string) error {
+// A watcher can spell a deleted document differently from the compiler.
+// Match each pending request and displayed finding once per batch by disk
+// key. Clear each displayed URI with its own remaining diagnostics (#3563).
+func (p *Proxy) withdrawPluginDiagnosticsForDeletedDocument(uris ...string) error {
+  if len(uris) == 0 {
+    return nil
+  }
   p.writeMu.Lock()
   defer p.writeMu.Unlock()
   p.diagnosticsMu.Lock()
-  hadDiagnostics := len(p.pluginDiagnostics[uri].diagnostics) > 0
-  delete(p.pluginDiagnostics, uri)
-  delete(p.diagnosticGeneration, uri)
-  if !hadDiagnostics {
+  if len(p.diagnosticGeneration) == 0 && len(p.pluginDiagnostics) == 0 {
     p.diagnosticsMu.Unlock()
     return nil
   }
-  body := p.publishDiagnosticsBody(uri, nil, p.mergedDiagnosticsLocked(uri))
+  deleted := make(map[string]bool, len(uris))
+  for _, uri := range uris {
+    deleted[editKey(uri)] = true
+  }
+  for uri := range p.diagnosticGeneration {
+    if _, displayed := p.pluginDiagnostics[uri]; !displayed && deleted[editKey(uri)] {
+      delete(p.diagnosticGeneration, uri)
+    }
+  }
+  var displayed []string
+  for uri, findings := range p.pluginDiagnostics {
+    if deleted[editKey(uri)] {
+      delete(p.diagnosticGeneration, uri)
+      delete(p.pluginDiagnostics, uri)
+      if len(findings.diagnostics) != 0 {
+        displayed = append(displayed, uri)
+      }
+    }
+  }
   p.diagnosticsMu.Unlock()
-  return WriteFrame(p.editorOut, body)
+  sort.Strings(displayed)
+  for _, uri := range displayed {
+    p.diagnosticsMu.Lock()
+    body := p.publishDiagnosticsBody(uri, nil, p.mergedDiagnosticsLocked(uri))
+    p.diagnosticsMu.Unlock()
+    if err := WriteFrame(p.editorOut, body); err != nil {
+      return err
+    }
+  }
+  return nil
 }
 
 // watchedFileChangeIsLocalizable reports whether one watched-file entry can be
