@@ -806,7 +806,7 @@ export class WatchTopology {
         this.files,
         (key) => this.compilerFileSnapshots.get(key)?.fingerprint,
         (file) => this.resolved?.imports.unchecked(file) === true,
-        this.resolved?.imports.jsx,
+        this.resolved?.imports.redirected?.jsx,
         this.resolved?.imports.redirected,
       );
       const root = this.compilerListings.values().next().value;
@@ -7324,10 +7324,8 @@ function reviseWatchTopology(
 }
 
 type UnspokenImports = {
-  /** Imports whose ordinary candidates the selected options can override. */
+  /** Synthetic imports and candidate order for this selection. */
   redirected: ReturnType<typeof SourceImports.redirects>;
-  /** The runtime JSX imports, when the options select one. */
-  jsx: string | undefined;
   /** Whether the compiler reports no import of a source without declarations. */
   unchecked: (file: string) => boolean;
 };
@@ -7353,17 +7351,8 @@ function unspokenImports(
       : option("strict") === false);
   const scripts = option("checkJs") !== true;
   const declarations = option("skipLibCheck") === true;
-  const jsx = option("jsx");
-  const source = option("jsxImportSource");
   return {
     redirected: SourceImports.redirects(selection),
-    jsx:
-      typeof jsx === "string" && /^react-jsx/i.test(jsx)
-        ? [
-            typeof source === "string" ? source : "react",
-            /dev$/i.test(jsx) ? "jsx-dev-runtime" : "jsx-runtime",
-          ].join("/")
-        : undefined,
     unchecked: (file) =>
       loose ||
       (scripts && /\.[cm]?jsx?$/i.test(file)) ||

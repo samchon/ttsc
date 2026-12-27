@@ -34,9 +34,10 @@ export namespace SourceImports {
   /**
    * The modules a source may name, relative ones as absolute paths. A final
    * separator keeps a directory distinct from a file. Compare `context` as well
-   * as names before reusing a previous compiler answer.
+   * as names before reusing a previous compiler answer. The selection supplies
+   * the implicit imports from compiler/fileloader.go (#3541).
    *
-   * @evidence contracts/common.md#principled-implementation The prefix distinguishes prose from code and absolute imports eligible for paths from relative names at the same location. Acorn decodes escapes.
+   * @evidence contracts/common.md#principled-implementation The prefix includes attributes that can override the import mode and possible external module indicators when they control tslib. Acorn decodes escapes.
    * @evidence contracts/common.md#clear-and-simple-design One reading serves callers that need all imports and those that need only the silent ones.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A source that cannot be read names nothing and is told as missing.
    * @evidence contracts/common.md#meaningful-documentation The returned fields state what each kind means.
@@ -45,7 +46,7 @@ export namespace SourceImports {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller knows whether the source moved.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy, which refers neither to the text nor to the folders a path was joined of.
    */
-  export function read(file: string): Imports {
+  export function read(file: string, helpers?: Rules["helpers"]): Imports {
     let text: string;
     try {
       text = compilerInputTextBytes(fs.readFileSync(file)).toString("utf8");
@@ -73,7 +74,7 @@ export namespace SourceImports {
     // Even a leading // can be inside a block, a continued string or a
     // template. Stop skipping at a possible closer or substitution.
     const word =
-      /^[^\S\r\n\u2028\u2029]*\/\/[^*"'$`\r\n\u2028\u2029]*|\b(import|from|require)\b\s*/gm;
+      /^[^\S\r\n\u2028\u2029]*\/\/[^*"'$`\r\n\u2028\u2029]*|\b(import|from|require|with|assert)\b\s*/gm;
     // A candidate's delimiter is the only quote which ends its name (#3361).
     // A word followed by a quote cannot start at an escaped delimiter.
     const string = /(["'])((?:(?!\1)[^\\\r\n]|\\(?:\r\n|[\s\S]))+)\1/y;
@@ -103,7 +104,13 @@ export namespace SourceImports {
       let kinds: number;
       if (next && next.index === at) {
         // A word cannot itself be a name or an opening parenthesis.
-        kinds = next[1] === "import" ? EFFECT : BINDING;
+        const token = next[1];
+        kinds =
+          token === "with" || token === "assert"
+            ? ATTRIBUTE
+            : token === "import"
+              ? EFFECT
+              : BINDING;
         if (waiting.size) waiting.delete(at);
         at = word.lastIndex;
         next = advance();
@@ -115,7 +122,12 @@ export namespace SourceImports {
         scan.until = first();
         at = skipComments(text, at, scan);
       }
-      if (at < scan.until && text[at] === "(" && kinds !== CALL) {
+      // Type imports put a colon between the keyword and the attributes.
+      if (at < scan.until && text[at] === ":" && (kinds & ATTRIBUTE)) {
+        kinds = ATTRIBUTE;
+        at = skipComments(text, at + 1, scan);
+      }
+      if (at < scan.until && text[at] === "(" && (kinds & (BINDING | EFFECT))) {
         kinds = CALL;
         at = skipComments(text, at + 1, scan);
       }
@@ -123,6 +135,13 @@ export namespace SourceImports {
         waiting.set(at, (waiting.get(at) ?? 0) | kinds);
         continue;
       }
+      // An apparent name in a comment inside the attributes must not
+      // truncate a later mode. Search keywords independently of names.
+      if ((kinds & ATTRIBUTE) && text[at] === "{" && !direct) {
+        if (at >= through) through = attributesEnd(text, at);
+        continue;
+      }
+      if (kinds === ATTRIBUTE) continue;
       const quoted = text[at] === "`" ? template : string;
       quoted.lastIndex = at;
       const name = quoted.exec(text);
@@ -154,23 +173,54 @@ export namespace SourceImports {
           kind === "path" ? relativeLocation(directory, name!) : name!,
         ),
       );
-      through = Math.max(through, line.index + match[0].length);
+      const end = line[0].indexOf(">", match[0].length);
+      through = Math.max(
+        through,
+        line.index + (end === -1 ? line[0].length : end + 1),
+      );
     }
     // TypeScript-Go records pragma names in lowercase. Keep both spellings
     // because a mode change need not edit this file. Apparent pragmas in
     // prose can add a question but cannot rule out the project runtime.
     let jsx: Imports["jsx"];
     for (const match of text.matchAll(JSX_SOURCE)) {
+      direct = false;
+      through = Math.max(through, match.index + match[0].length);
+      if (match[2] === "classic") continue;
       const base = match[1] ?? "react";
       jsx ??= { standard: new Set(), dev: new Set() };
       const name = located(`${base}/jsx-runtime`);
       references.add(name);
       jsx.standard.add(name);
       jsx.dev.add(located(`${base}/jsx-dev-runtime`));
-      through = Math.max(through, match.index + match[0].length);
+    }
+    let byFormat = false;
+    if (helpers && !/\.d\.(?:[^/\\]+\.)?[cm]?ts$/i.test(file)) {
+      // JS and isolated or forced modules always import helpers. Otherwise
+      // an edit can activate an apparent import, export or JSX tag in prose.
+      if (
+        /\.[cm]?jsx?$/i.test(file) ||
+        helpers === "all" ||
+        /^\s*export\b/.test(text) ||
+        (helpers !== "legacy" && /\.[cm]ts$/i.test(file))
+      )
+        effects.add("tslib");
+      else {
+        const indicators =
+          helpers === "jsx" && /\.tsx$/i.test(file)
+            ? /\b(?:import|export)\b|</g
+            : /\b(?:import|export)\b/g;
+        for (const match of text.matchAll(indicators)) {
+          effects.add("tslib");
+          direct = false;
+          through = Math.max(through, match.index + match[0].length);
+        }
+        byFormat = helpers !== "legacy" && !effects.has("tslib");
+      }
     }
     return {
       bindings: [...bindings],
+      byFormat,
       context:
         direct && references.size === 0
           ? undefined
@@ -181,6 +231,46 @@ export namespace SourceImports {
       references: [...references],
       suppressed: SUPPRESSION.test(text),
     };
+  }
+
+  /**
+   * Whether the package makes an apparent script import tslib in auto mode.
+   * Only ask for a source whose reading sets `byFormat`.
+   *
+   * @evidence contracts/common.md#principled-implementation TypeScript-Go's GetExternalModuleIndicatorOptions forces modules in an ES module scope. The caller accounts for syntax and extension first.
+   * @evidence contracts/common.md#clear-and-simple-design The source reading stays independent of the manifest. Both watches can recheck the scope without rereading the text.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed inspection leaves the possible import for the compiler.
+   * @evidence contracts/common.md#meaningful-documentation The summary states which sources still need the check.
+   * @evidence contracts/portability.md#os-neutral-implementation The nearest scope follows native parents from the importing directory.
+   * @evidence contracts/performance.md#efficient-algorithms One visit per new ancestor until the nearest manifest or previously visited directory.
+   * @evidence contracts/performance.md#reuse-equivalent-work Self references share the same scope within the scan.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Scope entries expire with the scan's disk readings.
+   */
+  export function moduleScope(answers: Answers, file: string): boolean {
+    try {
+      return scope(answers, path.dirname(file))?.type === "module";
+    } catch {
+      return true;
+    }
+  }
+
+  /**
+   * The project JSX runtime at the importing source, when eligible.
+   *
+   * @evidence contracts/common.md#principled-implementation TypeScript-Go's fileloader.go adds the runtime on JavaScript and TSX inputs.
+   * @evidence contracts/common.md#clear-and-simple-design Both scans use the same project name and importer base. Pragmas are separate speculative candidates.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The extension test follows the source kinds the compiler accepts.
+   * @evidence contracts/common.md#meaningful-documentation Absence covers an unset runtime or a source without a synthetic JSX import.
+   * @evidence contracts/portability.md#os-neutral-implementation Relative names use the same native path conversion as explicit imports.
+   * @evidence contracts/performance.md#efficient-algorithms Only a configured relative runtime needs a path calculation.
+   * @evidence contracts/performance.md#reuse-equivalent-work The selection holds one name. Each source's scan keeps its located import with the others.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the name.
+   */
+  export function runtime(file: string, jsx?: string): string | undefined {
+    if (!jsx || !/\.(?:[cm]?jsx?|tsx)$/i.test(file)) return undefined;
+    return /^\.{1,2}[/\\]/.test(jsx)
+      ? relativeLocation(path.dirname(file), jsx)
+      : jsx;
   }
 
   /**
@@ -318,22 +408,22 @@ export namespace SourceImports {
   }
 
   /**
-   * Which names the selected compiler options can redirect (#3537). An absent
-   * predicate permits ordinary candidate checks.
+   * Prepare lookup rules and implicit imports for both scans. Absence means
+   * ordinary candidate checks without synthetic imports.
    *
-   * @evidence contracts/common.md#principled-implementation TypeScript-Go tries paths before builtins and package lookup. Root directories can supply another location and suffixes can change each file probe. A null assignment resets the configured option.
-   * @evidence contracts/common.md#clear-and-simple-design One predicate serves both scans. Only the compiler chooses among matches and resolves targets.
+   * @evidence contracts/common.md#principled-implementation TypeScript-Go tries paths before package lookup. Core compiler options select export maps and module detection. GetJSXImplicitImportBase also honors a configured source under preserve. Null resets the configured option.
+   * @evidence contracts/common.md#clear-and-simple-design Both scans receive the same selection rules. The compiler chooses among ambiguous targets.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable response frame proves no shortcut. The selected assignments already include inspected response files.
    * @evidence contracts/common.md#meaningful-documentation The summary defines absence. The comments name the compiler decisions and conservative cases.
    * @evidence contracts/portability.md#os-neutral-implementation Path patterns compare literal module text. The caller supplies native absolute locations for relative imports.
    * @evidence contracts/performance.md#efficient-algorithms One pass prepares wildcard prefixes and suffixes. Each name needs an exact property check and at most one pass over those wildcards.
-   * @evidence contracts/performance.md#reuse-equivalent-work The watch keeps one predicate per selection across edits. Its identity separates answers across option changes.
+   * @evidence contracts/performance.md#reuse-equivalent-work The watch keeps one set of rules per selection across edits. Its identity separates answers across option changes.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Replacement releases the prior selection's path table and wildcard parts with its last scan.
    */
   export function redirects(
     selection: ReturnType<typeof CompilerProjectSelection.read>,
-  ): ((specifier: string) => boolean) | undefined {
-    if (selection.inspectionError !== undefined) return () => true;
+  ): Rules | undefined {
+    if (selection.inspectionError !== undefined) return { test: () => true };
     const { assignments, project } = selection;
     const option = (name: string): unknown =>
       assignments.has(name)
@@ -347,7 +437,40 @@ export namespace SourceImports {
       : suffixes != null && suffixes !== "";
     const roots = option("rootDirs");
     const layered = Array.isArray(roots) && roots.length !== 0;
-    if (!suffixed && !layered && !keys.length) return undefined;
+    const ignoreExports = option("resolvePackageJsonExports") === false;
+    const source = option("jsxImportSource");
+    const mode = option("jsx");
+    const automatic =
+      typeof mode === "string" && /^react-jsx(dev)?$/i.test(mode);
+    const base =
+      typeof source === "string" && source ? source : automatic ? "react" : "";
+    const runtime =
+      automatic && /dev$/i.test(mode) ? "jsx-dev-runtime" : "jsx-runtime";
+    const jsx = base ? `${base}/${runtime}` : undefined;
+    let helpers: Rules["helpers"];
+    if (option("importHelpers") === true) {
+      const detection = option("moduleDetection");
+      const module = option("module");
+      if (
+        option("isolatedModules") === true ||
+        option("verbatimModuleSyntax") === true ||
+        (typeof detection === "string" && /^force$/i.test(detection)) ||
+        (!detection && typeof module === "string" && /^node/i.test(module))
+      )
+        helpers = "all";
+      else if (typeof detection === "string" && /^legacy$/i.test(detection))
+        helpers = "legacy";
+      else helpers = automatic ? "jsx" : "auto";
+    }
+    if (
+      !suffixed &&
+      !layered &&
+      !keys.length &&
+      !ignoreExports &&
+      !jsx &&
+      !helpers
+    )
+      return undefined;
     // module/resolver.go MatchPatternOrExact and core.Pattern.Matches.
     // A relative import shares its location with an absolute spelling.
     // A pattern matching that location can cost an extra compiler question.
@@ -356,7 +479,7 @@ export namespace SourceImports {
       const at = key.indexOf("*");
       if (at !== -1) patterns.push([key.slice(0, at), key.slice(at + 1)]);
     }
-    return (specifier) => {
+    const test = (specifier: string): boolean => {
       if (Object.hasOwn(paths, specifier)) return true;
       for (const [prefix, suffix] of patterns)
         if (
@@ -371,6 +494,7 @@ export namespace SourceImports {
         (layered && path.isAbsolute(specifier))
       );
     };
+    return { helpers, ignoreExports, jsx, test };
   }
 
   /**
@@ -393,20 +517,44 @@ export namespace SourceImports {
     answers: Answers,
     specifier: string,
     file: string,
-    redirected?: (specifier: string) => boolean,
+    redirected?: Rules,
   ): boolean {
     try {
-      if (redirected?.(specifier)) return false;
+      if (redirected?.test(specifier)) return false;
       if (path.isAbsolute(specifier)) {
         if (DIRECTORY.test(specifier))
           return directoryIndex(answers, specifier) !== undefined;
         return matchingMember(answers, path.normalize(specifier)) !== undefined;
       }
-      return isBuiltin(specifier) || entryStands(answers, specifier, file);
+      return entryStands(answers, specifier, file, !!redirected?.ignoreExports);
     } catch {
       // Failure to inspect an earlier candidate leaves resolution open.
       return false;
     }
+  }
+}
+
+/** The selected options that affect implicit names and candidate order. */
+type Rules = {
+  helpers?: "all" | "auto" | "jsx" | "legacy";
+  ignoreExports?: boolean;
+  jsx?: string;
+  test: (specifier: string) => boolean;
+};
+
+/**
+ * Keep the complete attribute list, including comments and escaped literals.
+ * Leave any unfamiliar expression in the digest through the end of the file.
+ */
+function attributesEnd(text: string, at: number): number {
+  const token = /(["'`])(?:(?!\1)[^\\]|\\[\s\S])*\1|[\w$:,]+/y;
+  ++at;
+  for (;;) {
+    at = skipComments(text, at);
+    if (text[at] === "}") return at + 1;
+    token.lastIndex = at;
+    if (!token.test(text)) return text.length;
+    at = token.lastIndex;
   }
 }
 
@@ -424,6 +572,8 @@ function relativeLocation(directory: string, specifier: string): string {
 type Imports = {
   /** Those that bind what they import. */
   bindings: readonly string[];
+  /** Whether a module package scope can still add tslib. */
+  byFormat?: boolean;
   /** Prefix digest for speculative or absolute candidates (#3360, #3537). */
   context?: string;
   /** Those imported for their effects alone, silent in every source. */
@@ -445,6 +595,7 @@ type Answers = {
     entries: Map<ReadonlySet<string>, Map<string, boolean>>;
     present: Map<string, boolean>;
     roots: Map<string, boolean>;
+    scopes: Map<string, Record<string, unknown> | undefined>;
     subpaths: Map<string, boolean>;
     texts: ParsedTexts;
   };
@@ -461,6 +612,7 @@ type Packages = ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
 const EFFECT = 1;
 const BINDING = 2;
 const CALL = 4;
+const ATTRIBUTE = 8;
 
 // Keep the whitespace searches on one line even at U+2028 and U+2029.
 const DIRECTIVE = /^[^\S\r\n\u2028\u2029]*\/\/\/.*$/gm;
@@ -468,7 +620,8 @@ const DIRECTIVE = /^[^\S\r\n\u2028\u2029]*\/\/\/.*$/gm;
 const REFERENCE =
   /^\s*\/\/\/\s*<reference\s[^>]*?\b(path|types)\s*=\s*(["'])([^"']+)\2/;
 
-const JSX_SOURCE = /@jsx(?:ImportSource\s+([^\s*]+)|Runtime\s+automatic\b)/gi;
+const JSX_SOURCE =
+  /@jsx(?:ImportSource\s+([^\s*]+)|Runtime\s+(automatic|classic)\b)/gi;
 
 const SUPPRESSION = /@ts-(?:expect-error|ignore|nocheck)\b/;
 
@@ -502,6 +655,7 @@ function readings(answers: Answers): NonNullable<Answers["readings"]> {
     entries: new Map(),
     present: new Map(),
     roots: new Map(),
+    scopes: new Map(),
     subpaths: new Map(),
     texts: new ParsedTexts(),
   });
@@ -550,7 +704,7 @@ function competing(answers: Answers, folder: string, root: boolean): boolean {
 /**
  * A sibling installation cannot answer this file's import (#3073).
  *
- * Only look on disk when an ancestor has a member. Per scan, a missing
+ * A bare builtin also needs to rule out an installation (#3542). A missing
  * node_modules costs one stat shared by all names. At a nearer installation
  * node_modules and @types cost one each. Each package root costs at most eight
  * probes (three file endings, directory, manifest and three index endings).
@@ -562,38 +716,48 @@ function entryStands(
   answers: Answers,
   specifier: string,
   file: string,
+  ignoreExports: boolean,
 ): boolean {
   const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/s.exec(specifier)!;
-  const scopes = answers.packages().get(name!);
-  if (!scopes) return false;
+  const builtin = isBuiltin(specifier);
+  const uri = specifier.startsWith("node:");
+  const scopes = uri ? undefined : answers.packages().get(name!);
+  if (!scopes && !builtin) return false;
   const start = path.dirname(path.normalize(file));
-  let directory = start;
-  let folders = scopes.get(directory);
-  while (!folders) {
-    const parent = path.dirname(directory);
-    if (parent === directory) return false;
-    directory = parent;
-    folders = scopes.get(directory);
-  }
+  // SelfName precedes even the URI check in resolveNodeLikeWorker. It
+  // stays enabled when package exports in node_modules are disabled.
+  const own = scope(answers, start);
+  if (own?.exports && own.name === name) return false;
+  if (uri) return builtin;
 
   // TypeScript-Go's loadModuleFromImmediateNodeModulesDirectory checks the
   // package before @types at each level, including unindexed installations.
   const typed = name!.replace(/^@([^/]+)\//, "$1__");
   const root = subpath === undefined;
-  for (let base = start; base !== directory; base = path.dirname(base)) {
-    const modules = path.join(base, "node_modules");
-    if (!present(answers, modules)) continue;
+  const typedOnly = root && !builtin;
+  let directory = start;
+  let folders = scopes?.get(directory);
+  while (!folders) {
+    const modules = path.join(directory, "node_modules");
+    // Even JavaScript can shadow a bare builtin when no typed member
+    // answers it. Inspect nonempty installations as for subpaths.
     if (
-      competing(answers, path.join(modules, name!), root) ||
-      (present(answers, path.join(modules, "@types")) &&
-        competing(answers, path.join(modules, "@types", typed), root))
+      present(answers, modules) &&
+      (competing(answers, path.join(modules, name!), typedOnly) ||
+        (present(answers, path.join(modules, "@types")) &&
+          competing(answers, path.join(modules, "@types", typed), typedOnly)))
     )
       return false;
+    const parent = path.dirname(directory);
+    if (parent === directory) return builtin;
+    directory = parent;
+    folders = scopes?.get(directory);
   }
   const { entries, texts } = readings(answers);
   let known = entries.get(folders);
   if (!known) entries.set(folders, (known = new Map()));
-  const cached = known.get(specifier);
+  const key = ignoreExports ? "\0" + specifier : specifier;
+  const cached = known.get(key);
   if (cached !== undefined) return cached;
   const modules = path.join(directory, "node_modules");
   const direct = path.join(modules, name!);
@@ -602,9 +766,37 @@ function entryStands(
   const answer =
     (installed || !competing(answers, direct, root)) &&
     folders.has(folder) &&
-    entryAnswered(answers, folder, `.${subpath ?? ""}`, texts);
-  known.set(specifier, answer);
+    entryAnswered(answers, folder, `.${subpath ?? ""}`, texts, ignoreExports);
+  known.set(key, answer);
   return answer;
+}
+
+/**
+ * The first package boundary wins even if it exports nothing. Cache each
+ * traversed folder only for this scan so a new manifest changes the answer.
+ */
+function scope(
+  answers: Answers,
+  start: string,
+): Record<string, unknown> | undefined {
+  const { scopes, texts } = readings(answers);
+  let directory = start;
+  let fields: Record<string, unknown> | undefined;
+  while (!scopes.has(directory)) {
+    const file = path.join(directory, "package.json");
+    if (present(answers, file)) {
+      fields = readJsonFile(file, texts) as Record<string, unknown>;
+      break;
+    }
+    const parent = path.dirname(directory);
+    if (directory === parent) break;
+    directory = parent;
+  }
+  fields ??= scopes.get(directory);
+  for (let base = start; ; base = path.dirname(base)) {
+    scopes.set(base, fields);
+    if (base === directory) return fields;
+  }
 }
 
 /**
@@ -618,6 +810,7 @@ function entryAnswered(
   folder: string,
   entry: string,
   texts: ParsedTexts,
+  ignoreExports: boolean,
 ): boolean {
   let manifest: unknown;
   try {
@@ -634,13 +827,18 @@ function entryAnswered(
   // loadModuleFromNearestNodeModulesDirectory tries TypeScript and
   // declarations at every ancestor before returning for JavaScript. A JS
   // member alone cannot rule out an unindexed declaration further up.
-  const supplied = (target: string): boolean => {
+  const supplied = (target: string, field: boolean): boolean => {
     // Resolving this spelling to a file would discard directory intent.
     if (DIRECTORY.test(target)) return false;
-    const member = matchingMember(answers, path.resolve(folder, target));
+    const location = path.resolve(folder, target);
+    // loadFileNameFromPackageJSONField probes a literal TS target directly.
+    // A package subpath without an export map is a source request instead.
+    if (field && /\.(?:[cm]?ts|tsx)$/.test(location))
+      return answers.members.has(location);
+    const member = matchingMember(answers, location);
     return member !== undefined && /\.(?:[cm]?ts|tsx)$/.test(member);
   };
-  if (exports === undefined || exports === null) {
+  if (ignoreExports || exports === undefined || exports === null) {
     if (typesVersions !== undefined) return false;
     if (
       entry === "." &&
@@ -651,7 +849,7 @@ function entryAnswered(
     // An unrelated index cannot vouch for a declared target.
     const target =
       entry === "." ? (typings ?? types ?? main ?? "index") : entry;
-    return typeof target === "string" && supplied(target);
+    return typeof target === "string" && supplied(target, entry === ".");
   }
   // As in the compiler's loadModuleFromExports, only conditions, arrays and
   // strings can supply a root without an explicit dot entry (#3070).
@@ -668,7 +866,11 @@ function entryAnswered(
   while (pending.length) {
     const target = pending.pop();
     if (typeof target === "string") {
-      if (!target.startsWith("./") || target.includes("*") || !supplied(target))
+      if (
+        !target.startsWith("./") ||
+        target.includes("*") ||
+        !supplied(target, true)
+      )
         return false;
     } else {
       if (typeof target !== "object" || target === null) return false;
@@ -689,7 +891,8 @@ function matchingMember(
   answers: Answers,
   location: string,
 ): string | undefined {
-  const extension = path.extname(location);
+  const extension =
+    /\.d\.[cm]?ts$/.exec(location)?.[0] ?? path.extname(location);
   const endings = FAMILIES.get(extension);
   if (endings)
     return firstMember(answers, location.slice(0, -extension.length), endings);
@@ -735,8 +938,11 @@ const TYPED_ENDINGS = [".ts", ".tsx", ".d.ts"];
 const SCRIPT_ENDINGS = [...TYPED_ENDINGS, ".js", ".jsx"];
 const FAMILIES = new Map([
   [".js", SCRIPT_ENDINGS],
+  [".d.ts", SCRIPT_ENDINGS],
   [".jsx", [".tsx", ".ts", ".d.ts", ".jsx", ".js"]],
   [".mjs", [".mts", ".d.mts", ".mjs"]],
+  [".d.mts", [".mts", ".d.mts", ".mjs"]],
   [".cjs", [".cts", ".d.cts", ".cjs"]],
+  [".d.cts", [".cts", ".d.cts", ".cjs"]],
   [".json", [".d.json.ts", ".json"]],
 ]);

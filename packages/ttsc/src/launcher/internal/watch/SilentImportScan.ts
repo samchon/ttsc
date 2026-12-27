@@ -27,7 +27,9 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * Moving the same name to another source can change where the compiler looks.
  * The scan keeps a key grouping unanswered names by importing file alongside
  * the list of names (samchon/ttsc#3072). Where a match could be prose, the key
- * also keeps the prefix digest from `SourceImports` (#3360).
+ * also keeps the prefix through its attributes (#3360, #3541). The loader can
+ * resolve tslib even when the checker needs no helper, so it counts as an
+ * import for effects.
  *
  * @evidence contracts/common.md#principled-implementation Every unanswered name stays associated with its importing file and the context that can turn a speculative name into a real import.
  * @evidence contracts/common.md#clear-and-simple-design One pass produces the list of names and the lookup key. `UnresolvedImportWatch` owns the question and the places.
@@ -100,6 +102,7 @@ export class SilentImportScan {
     redirected?: ReturnType<typeof SourceImports.redirects>,
   ): string {
     if (this.files !== files) this.admit(files);
+    const helpersChanged = this.redirected?.helpers !== redirected?.helpers;
     if (this.redirected !== redirected) {
       this.redirected = redirected;
       this.revisit = true;
@@ -110,6 +113,7 @@ export class SilentImportScan {
     try {
       // Every source is visited for every edit, so a visit creates no object.
       this.sources.forEach((source) => {
+        if (helpersChanged) source.plain = undefined;
         if (
           (this.revisit && source.imports !== undefined) ||
           (runtimeChanged && source.silent && MARKUP.test(source.file))
@@ -145,24 +149,36 @@ export class SilentImportScan {
       source.fingerprint = fingerprint;
       source.imports = undefined;
       source.names = undefined;
-      source.plain = !asked && SourceImports.plain(file, this.buffer);
+      source.plain =
+        !asked &&
+        !this.redirected?.helpers &&
+        SourceImports.plain(file, this.buffer);
     } else if (asked) source.plain = false;
     const imports = source.plain
       ? undefined
-      : (source.imports ??= SourceImports.read(file));
+      : (source.imports ??= SourceImports.read(file, this.redirected?.helpers));
     source.silent = asked || imports?.suppressed === true;
     if (!moved && names !== undefined && silent === source.silent) return false;
     // A full read can prove the same thing as the byte scan, including after
     // checking resumes. A failed read must still be retried.
-    if (!source.silent && imports?.effects.length === 0 && !imports.missing) {
+    if (
+      !source.silent &&
+      imports?.effects.length === 0 &&
+      !imports.byFormat &&
+      !imports.missing
+    ) {
       source.plain = true;
       source.imports = undefined;
     }
     if (source.plain || imports === undefined) source.names = NOTHING;
-    else if (source.silent) {
-      const all = [...imports.effects, ...imports.bindings];
-      if (MARKUP.test(file)) {
-        if (this.jsx !== undefined) all.push(this.jsx);
+    else {
+      const all = [...imports.effects];
+      if (imports.byFormat && SourceImports.moduleScope(this.answers(), file))
+        all.push("tslib");
+      if (source.silent) for (const name of imports.bindings) all.push(name);
+      if (source.silent && MARKUP.test(file)) {
+        const runtime = SourceImports.runtime(file, this.jsx);
+        if (runtime) all.push(runtime);
         if (imports.jsx) {
           const runtimes = this.jsx?.endsWith("/jsx-dev-runtime")
             ? imports.jsx.dev
@@ -171,7 +187,7 @@ export class SilentImportScan {
         }
       }
       source.names = this.unanswered(file, all);
-    } else source.names = this.unanswered(file, imports.effects);
+    }
     return (
       silent !== source.silent ||
       (source.names.length !== 0 && context !== source.imports?.context) ||
@@ -228,13 +244,17 @@ export class SilentImportScan {
     this.text = undefined;
   }
 
+  private answers(): ReturnType<typeof SourceImports.index> {
+    return (this.index ??= SourceImports.index(this.files!.values()));
+  }
+
   /** Those no member answers. */
   private unanswered(
     file: string,
     specifiers: readonly string[],
   ): readonly string[] {
     if (specifiers.length === 0) return specifiers;
-    const index = (this.index ??= SourceImports.index(this.files!.values()));
+    const index = this.answers();
     return specifiers.filter(
       (specifier) =>
         !SourceImports.answered(index, specifier, file, this.redirected),
