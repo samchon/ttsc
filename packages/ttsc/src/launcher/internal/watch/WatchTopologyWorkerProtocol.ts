@@ -54,6 +54,11 @@ export namespace WatchTopologyWorkerProtocol {
     ConstructorParameters<typeof WatchTopology>[1],
     "beginNotificationBatch"
   > & {
+    /**
+     * A refresh left every wanted watch standing, so the losses told before it
+     * are over. What they missed stays unheard (samchon/ttsc#3642).
+     */
+    onCovered?(): void;
     /** Terminal thread loss requires the launcher to retire its watch session. */
     onFailure(error: unknown): void;
     /**
@@ -139,7 +144,8 @@ export namespace WatchTopologyWorkerProtocol {
    * Callbacks and answers use one FIFO port, preserving their causal order.
    * Change callbacks carry the worker's revision after the notification. A
    * recoverable error carries `reload` when the lost watch covered a config,
-   * response file or other input that selects execution (#3218).
+   * response file or other input that selects execution (#3218). The answer to
+   * a refresh carries `covered` when no loss is left as it is posted.
    *
    * @evidence contracts/common.md#principled-implementation Event tags distinguish callbacks from correlated success or failure, and one MessagePort orders callback transmission before operation completion.
    * @evidence contracts/common.md#clear-and-simple-design One union carries observed changes, coverage reports, recoverable errors and request outcomes.
@@ -151,7 +157,7 @@ export namespace WatchTopologyWorkerProtocol {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Message and correlation retention belongs to worker and facade implementations.
    */
   export type Reply =
-    | { id: number; ok: true }
+    | { id: number; ok: true; covered?: true }
     | { id: number; ok: false; error: unknown }
     | { event: "input"; change: WatchInputChange; membershipRevision: number }
     /** Consecutive named compiler edits after the first, in arrival order. */

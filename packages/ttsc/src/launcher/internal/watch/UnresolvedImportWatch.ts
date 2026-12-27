@@ -233,6 +233,11 @@ export class UnresolvedImportWatch {
       this.places.hear();
   }
 
+  /** Whether a watch failed and is not open; the next build opens it again. */
+  public get incomplete(): boolean {
+    return this.places.incomplete;
+  }
+
   /** The question or decision still in progress, if any. */
   public get pending(): Promise<void> | undefined {
     return this.asking ?? (this.places.pending ? Promise.resolve() : undefined);

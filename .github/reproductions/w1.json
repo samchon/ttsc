@@ -29,5 +29,12 @@
       "a command dropped a part of its request",
       "the build ignores --binary"
     ]
+  },
+  {
+    "issue": 3642,
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_watch_loop_opens_a_watcher_the_system_ended_again.ts"
+    ],
+    "failures": ["a watch that was opened again kept its loss"]
   }
 ]

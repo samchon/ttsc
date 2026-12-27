@@ -141,6 +141,8 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
 export class WatchTopology {
   private analysisOnly = false;
   private closed = false;
+  /** Whether anything failed or stayed unwatched since the last refresh began. */
+  private missed = true;
   private readonly retirementFailures = new Set<() => void>();
   private readonly idle = new WatchIdle();
   /**
@@ -616,10 +618,7 @@ export class WatchTopology {
           rename: true,
         }),
       onError: (error) =>
-        this.callbacks.onError(
-          this.options.tsconfig ?? this.options.cwd,
-          error,
-        ),
+        this.lose(this.options.tsconfig ?? this.options.cwd, error),
       onMoved: (links) => {
         this.callbacks.onInputChange({ invalidate: true, kind: "compiler" });
         // A member named through the link lies in another directory now.
@@ -635,10 +634,7 @@ export class WatchTopology {
       onDue: () => this.beginLexicalTransaction(),
       moved: ({ path: location, state }) => this.rootState(location) !== state,
       onError: (error) =>
-        this.callbacks.onError(
-          this.options.tsconfig ?? this.options.cwd,
-          error,
-        ),
+        this.lose(this.options.tsconfig ?? this.options.cwd, error),
       onMoved: (places) => {
         if (!this.rootListingPending()) {
           // Decided as an event of the directory that holds it.
@@ -738,10 +734,7 @@ export class WatchTopology {
         });
       },
       onError: (error) =>
-        this.callbacks.onError(
-          this.options.tsconfig ?? this.options.cwd,
-          error,
-        ),
+        this.lose(this.options.tsconfig ?? this.options.cwd, error),
       openDirectoryWatch: this.openDirectoryWatch,
     });
   }
@@ -832,7 +825,7 @@ export class WatchTopology {
             ].join("\0"),
       );
     } catch (error) {
-      this.callbacks.onError(this.options.tsconfig ?? this.options.cwd, error);
+      this.lose(this.options.tsconfig ?? this.options.cwd, error);
     }
   }
 
@@ -909,6 +902,9 @@ export class WatchTopology {
       this.unreportedBuild = true;
       if (!this.membershipAwaitsReport && !this.rootListingPending()) return;
     }
+    // Every lane a failure left incomplete is registered again below, and
+    // whatever fails again says so.
+    this.missed = false;
     try {
       this.refreshCompilerInputs(notify, false, false, programFiles, {
         listPending: mode !== "reportFollows",
@@ -916,6 +912,9 @@ export class WatchTopology {
         reportFollows: mode === "reportFollows",
         startedAt,
       });
+    } catch (error) {
+      this.missed = true;
+      throw error;
     } finally {
       // The listing failed too. What was heard while the build ran may be what
       // it needed, and no report will read it (samchon/ttsc#2304).
@@ -924,6 +923,31 @@ export class WatchTopology {
         if (this.heardWhilePending) this.requestPendingReport();
       }
     }
+  }
+
+  /**
+   * Whether every wanted watch stands and nothing failed since the last refresh
+   * began. A refresh registers again what an earlier failure left unwatched, so
+   * an answer after one ends the loss that failure told (samchon/ttsc#3642).
+   *
+   * What changed while a watch was missing stays unheard. A caller that takes
+   * this answer still has to read everything once more.
+   */
+  public get covered(): boolean {
+    return (
+      !this.closed &&
+      !this.missed &&
+      this.projectInputWatchersReady &&
+      !this.memberLinks.incomplete &&
+      !this.pendingRoots.incomplete &&
+      !this.unresolvedImports.incomplete
+    );
+  }
+
+  /** Tell a failure after which a change may stay unheard. */
+  private lose(location: string, error: unknown, reload?: true): void {
+    this.missed = true;
+    this.callbacks.onError(location, error, reload);
   }
 
   /**
@@ -1917,7 +1941,7 @@ export class WatchTopology {
       if (due.release || this.releasePending)
         this.releaseUnnamedPackages(due.since);
     } catch (error) {
-      this.callbacks.onError(this.options.tsconfig ?? this.options.cwd, error);
+      this.lose(this.options.tsconfig ?? this.options.cwd, error);
     }
   }
 
@@ -2390,7 +2414,7 @@ export class WatchTopology {
       const report = (): void => {
         if (!this.retirementFailures.delete(report)) return;
         if (this.closed) throw error;
-        this.callbacks.onError(location, error);
+        this.lose(location, error);
       };
       this.retirementFailures.add(report);
       queueMicrotask(report);
@@ -2842,8 +2866,10 @@ export class WatchTopology {
         missing === undefined &&
         this.endedWatches.file.has(location) &&
         !fs.existsSync(location)
-      )
+      ) {
+        this.missed = true;
         return;
+      }
     } else {
       const gone = this.endedWithDirectory(watcher);
       if (this.reopensEnded("file", location) || gone) {
@@ -2857,10 +2883,10 @@ export class WatchTopology {
     }
     if (missing !== undefined) {
       for (const key of this.reloadFiles.keys())
-        if (missing(key)) return this.callbacks.onError(location, error, true);
+        if (missing(key)) return this.lose(location, error, true);
     } else if (this.reloadFiles.has(this.pathKey(location)))
-      return this.callbacks.onError(location, error, true);
-    this.callbacks.onError(location, error);
+      return this.lose(location, error, true);
+    this.lose(location, error);
   }
 
   /** Report a tracked file if it moved, whichever watch named it. */
@@ -3100,9 +3126,8 @@ export class WatchTopology {
       (location, error, lost) => {
         // A lost config or response file can change execution selection.
         for (const file of this.reloadFiles.keys())
-          if (lost(path.dirname(file)))
-            return this.callbacks.onError(location, error, true);
-        this.callbacks.onError(location, error);
+          if (lost(path.dirname(file))) return this.lose(location, error, true);
+        this.lose(location, error);
       },
       // Decided as lost names: opened again, then searched for what it missed.
       (location) =>
@@ -3274,8 +3299,10 @@ export class WatchTopology {
         lane === "compiler" &&
         this.endedWatches[lane].has(location) &&
         !WatchPaths.isDirectory(location)
-      )
+      ) {
+        this.missed = true;
         return;
+      }
     } else {
       const gone = this.endedWithDirectory(watcher);
       if (gone && lane === "project-input") {
@@ -3824,7 +3851,7 @@ export class WatchTopology {
       try {
         await this.scanLocations(locations);
       } catch (error) {
-        if (!this.closed) this.callbacks.onError(locations[0]!, error);
+        if (!this.closed) this.lose(locations[0]!, error);
       }
     }
     this.lostNamesScan = undefined;
@@ -4118,7 +4145,7 @@ export class WatchTopology {
       try {
         await this.settleMembershipBatch(batch);
       } catch (error) {
-        if (!this.closed) this.callbacks.onError(batch[0]!.location, error);
+        if (!this.closed) this.lose(batch[0]!.location, error);
       }
     }
     this.membershipSettlement = undefined;
@@ -4623,7 +4650,7 @@ export class WatchTopology {
           if (reported.has(this.pathKey(reload))) continue;
           this.callbacks.onInputChange({ kind: "config", path: reload });
         }
-        this.callbacks.onError(
+        this.lose(
           reconciledChange === undefined
             ? (this.options.projectRoot ?? this.options.cwd)
             : path.dirname(reconciledChange),
@@ -5087,7 +5114,7 @@ export class WatchTopology {
       }
       if (gone) return;
     }
-    this.callbacks.onError(location, error, true);
+    this.lose(location, error, true);
   }
 
   /** Coalesce refused aliases into one owned reconciliation turn. */
@@ -5137,9 +5164,9 @@ export class WatchTopology {
           key = this.projectInputIdentities().resolve(plan.target).key;
         } else if (lane !== (plan.root === undefined ? "entry" : "root"))
           continue;
-        if (lost(key)) return this.callbacks.onError(location, error, true);
+        if (lost(key)) return this.lose(location, error, true);
       }
-    this.callbacks.onError(location, error);
+    this.lose(location, error);
   }
 
   /** Resolve a rejection in the current transaction, even for an old watch. */
@@ -6273,7 +6300,7 @@ export class WatchTopology {
       // population scan races that transient gap, so a later create cannot be
       // stranded without a watcher.
       this.syncProjectInputWatchers(skipUnobservedProjectInputWatchRoots);
-      this.callbacks.onError(location, error);
+      this.lose(location, error);
       return false;
     }
   }
@@ -6476,10 +6503,10 @@ export class WatchTopology {
         }
       }
     } catch (error) {
-      this.callbacks.onError(refreshes[0]!.location, error);
+      this.lose(refreshes[0]!.location, error);
     } finally {
       if (refreshFailure !== undefined)
-        this.callbacks.onError(refreshes[0]!.location, refreshFailure.error);
+        this.lose(refreshes[0]!.location, refreshFailure.error);
     }
   }
 

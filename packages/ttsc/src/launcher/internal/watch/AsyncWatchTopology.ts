@@ -155,6 +155,8 @@ export class AsyncWatchTopology {
         const waiting = this.pending.get(reply.id);
         if (waiting === undefined) return;
         this.pending.delete(reply.id);
+        // Told in the order of the port, ahead of the caller that waits.
+        if (reply.ok && reply.covered) this.callbacks.onCovered?.();
         // The worker serializes thrown values; restore them so callers
         // receive an Error with its message, stack and causes.
         if (reply.ok) waiting.resolve();

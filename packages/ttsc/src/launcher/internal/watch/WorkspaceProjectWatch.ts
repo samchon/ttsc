@@ -30,8 +30,9 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * delivering callbacks before any departing topology closes (#3222).
  *
  * After an error of its watch, an edit of the project may go unreported. Every
- * later cycle therefore checks that project again and loads its Program anew.
- * Loss of a plugin watch also requires selecting the execution again (#3218).
+ * later cycle therefore checks that project again and loads its Program anew,
+ * until the first check after all its watches stand again (#3642). Loss of a
+ * plugin watch also requires selecting the execution again (#3218).
  *
  * Delegated checks run either synchronously through `checks()` as a one-shot
  * check or asynchronously through `checksAsync()`, where each delegated project
@@ -772,6 +773,7 @@ export class WorkspaceProjectWatch {
       }
     };
     return {
+      onCovered: () => unit.pending.regain(),
       onError: (location, error, reload) => {
         if (!this.owns(unit)) return;
         unit.pending.lose(reload);

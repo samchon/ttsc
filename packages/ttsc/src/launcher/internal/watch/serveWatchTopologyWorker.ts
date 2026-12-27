@@ -81,7 +81,14 @@ export function serveWatchTopologyWorker(
           )
     ).then(
       () => {
-        if (!disconnected) port.postMessage({ id: request.id, ok: true });
+        if (disconnected) return;
+        // Asked now, after every error posted before this answer.
+        const covered = request.method === "refresh" && topology.covered;
+        port.postMessage({
+          id: request.id,
+          ok: true,
+          ...(covered ? { covered } : {}),
+        });
       },
       (error: unknown) => {
         if (disconnected) return;

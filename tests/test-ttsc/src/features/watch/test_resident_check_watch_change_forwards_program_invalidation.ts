@@ -20,10 +20,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    failed.
  * 5. After a watcher failed, certify neither and ask for a whole Program load in
  *    every batch that asks for no full reload (samchon/ttsc#2991).
+ * 6. Once every watch stands again, ask for everything one last time. A failure
+ *    before that batch keeps the loss (samchon/ttsc#3642).
  *
  * @evidence contracts/testing.md#behavioral-verification PendingResidentCheckWatchChanges and residentCheckRequest retain invalidation and changed/external paths, drain state and make full reload dominate.
  * @evidence contracts/testing.md#independent-expectations Authored event kinds and literal expected request objects define changed/external membership and escalation independently. Native root joins specify the absolute destinations of dot/parent aliases without asking the adapter to compute its own expectations.
- * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, a delegated change alone versus joined by a named, unnamed or reloading root event, a batch with and without an unnamed event, named, delegated, empty and reloading batches after a watcher failure, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
+ * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, a delegated change alone versus joined by a named, unnamed or reloading root event, a batch with and without an unnamed event, named, delegated, empty and reloading batches after a watcher failure, the batches after coverage returned with and without another failure, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
  * @evidence contracts/testing.md#execution-ownership This matching src/features/watch entry calls the actual accumulator and wire adapter directly. Independent scenario failures aggregate; no topology, CLI scheduler, sidecar, native artifact build or consumer installation executes.
  */
 export const test_resident_check_watch_change_forwards_program_invalidation =
@@ -186,6 +188,39 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
         batch.push({ kind: "config" });
         assert.deepEqual(batch.take(), { reload: true });
       }
+    });
+
+    check("a loss ends with the first batch after every watch stands", () => {
+      const edit = () => {
+        batch.push({ kind: "compiler", path: json });
+        return batch.take();
+      };
+      const ordinary = { changed: [json], complete: true };
+      const batch = new PendingResidentCheckWatchChanges();
+      batch.regain();
+      assert.equal(batch.mayMissChanges, false);
+      assert.deepEqual(edit(), ordinary);
+
+      const program = { changed: [json], invalidate: true };
+      batch.lose();
+      assert.deepEqual(edit(), program);
+      batch.regain();
+      assert.equal(batch.mayMissChanges, true, "nobody read what was missed");
+      batch.pushDelegated();
+      assert.deepEqual(batch.take(), { invalidate: true });
+      assert.equal(batch.mayMissChanges, false);
+      batch.pushDelegated();
+      assert.deepEqual(batch.take(), { delegated: true });
+      assert.deepEqual(edit(), ordinary);
+
+      batch.lose(true);
+      batch.regain();
+      batch.lose();
+      for (let cycle = 0; cycle < 2; ++cycle)
+        assert.deepEqual(edit(), { reload: true }, "a new failure was dropped");
+      batch.regain();
+      assert.deepEqual(edit(), { reload: true });
+      assert.deepEqual(edit(), ordinary);
     });
 
     check("wire alias normalization and input preservation", () => {

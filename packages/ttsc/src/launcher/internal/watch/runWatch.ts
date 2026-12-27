@@ -603,6 +603,7 @@ export function runWatch(
   };
 
   topology = edges.topology(invocation, {
+    onCovered: () => pendingChanges.regain(),
     onFailure,
     onError: (location, error, reload) => {
       pendingChanges.lose(reload);

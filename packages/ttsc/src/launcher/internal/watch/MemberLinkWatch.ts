@@ -158,6 +158,11 @@ export class MemberLinkWatch {
     });
   }
 
+  /** Whether a watch failed and is not open; the next build opens it again. */
+  public get incomplete(): boolean {
+    return this.places.incomplete;
+  }
+
   /** Whether an event still waits to be decided. */
   public get pending(): boolean {
     return this.places.pending;
@@ -188,6 +193,10 @@ export class MemberLinkWatch {
     this.readings = readings;
     try {
       this.followMembers(files, since);
+    } catch (error) {
+      // The links were not all found, so equal members must not end the search.
+      this.stale = true;
+      throw error;
     } finally {
       this.readings = undefined;
     }
