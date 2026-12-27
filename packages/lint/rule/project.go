@@ -543,8 +543,13 @@ type ProjectSourceChanges struct {
 //
 // Check may depend only on the inputs the host and rule confirm. The host
 // checks severity, rule options, project identity without LifecycleID and
-// compiler options. It confirms reads through ProjectContext.Inputs and
-// answers from ProjectContext.ResolvedModule, including unresolved names.
+// compiler options. It confirms ProjectInputTrace answers and answers from
+// ProjectContext.ResolvedModule, including unresolved names. A rule using
+// metadata beyond the trace (such as file size or modification time) must
+// call Inputs.Unavailable and verify that metadata in ReuseProjectState
+// or return false. Unavailable alone withdraws the exported proof.
+//
+// A change in the relative order of retained sources repeats Check.
 // ReuseProjectState answers for the sources the rule consumed and for any
 // new source that might change its result. The host asks only a rule whose
 // NeedsTypeChecker returns false and whose UsesProjectInputReader returns true.

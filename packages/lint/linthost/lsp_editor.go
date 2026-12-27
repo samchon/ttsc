@@ -13,6 +13,7 @@ import (
   "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/microsoft/typescript-go/shim/bundled"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
@@ -57,6 +58,8 @@ type editorLintState struct {
   parsed  *shimcompiler.ParsedFileCache
   // overlaid holds the overlay's buffers by the path the editor names.
   overlaid map[string]overlaidBuffer
+  // owners selects one buffer for each canonical spelling in the overlay.
+  owners map[string]string
 
   lintEngine *Engine
   lintGen    uint64
@@ -125,6 +128,7 @@ func newEditorLintState() *editorLintState {
     overlay:        driver.NewOverlayFS(osvfs.FS()),
     parsed:         shimcompiler.NewParsedFileCache(),
     overlaid:       map[string]overlaidBuffer{},
+    owners:         map[string]string{},
     settledFormats: newSettledFormats(),
   }
 }
@@ -291,13 +295,8 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
     held, known := s.overlaid[path]
     if known && held.text == text {
       if discarded {
-        // A removed direct buffer may have shadowed this spelling. The
-        // discard already queued it for the Program update below.
-        for _, spelling := range held.paths {
-          if _, present := s.overlay.Get(spelling); !present {
-            s.overlay.Set(spelling, text)
-          }
-        }
+        // A discarded owner may have shadowed any surviving buffer.
+        s.publishBuffer(path, held)
       }
       continue
     }
@@ -328,22 +327,48 @@ func (s *editorLintState) heldText(uri string) (string, bool) {
   return held.text, known
 }
 
-// hold puts text over path and its other spellings, and returns all of them.
+// hold returns the spellings this buffer supplies. A shadowed edit stays
+// available for a later close without replaying the winner's readers.
 func (s *editorLintState) hold(path, text string, spellings []string) []string {
-  paths := slices.Clone(s.overlaid[path].paths)
-  for _, spelling := range append([]string{path}, spellings...) {
-    if !slices.Contains(paths, spelling) {
-      paths = append(paths, spelling)
-    }
+  paths := s.overlaid[path].paths
+  if len(paths) == 0 {
+    paths = []string{path}
   }
-  for _, spelling := range paths {
-    if _, direct := s.overlaid[spelling]; direct && spelling != path {
-      continue
-    }
-    s.overlay.Set(spelling, text)
+  if len(spellings) != 0 {
+    paths = append(paths, spellings...)
+    slices.Sort(paths[1:])
+    paths = slices.Compact(paths)
   }
-  s.overlaid[path] = overlaidBuffer{text: text, paths: paths}
-  return paths
+  held := overlaidBuffer{text: text, paths: paths}
+  s.overlaid[path] = held
+  return s.publishBuffer(path, held)
+}
+
+func (s *editorLintState) overlayKey(path string) string {
+  return shimtspath.Canonicalize(vfs.CaseSensitivityOf(s.overlay), shimtspath.NormalizePath(path))
+}
+
+// Direct buffers own their spelling. Among equal claims the lexically first
+// editor path wins, independently of map iteration or the last edit (#3570).
+func (s *editorLintState) publishBuffer(path string, held overlaidBuffer) []string {
+  direct := s.overlayKey(path)
+  var written []string
+  for _, spelling := range held.paths {
+    key := s.overlayKey(spelling)
+    if owner, taken := s.owners[key]; taken && owner != path {
+      own, prior := key == direct, key == s.overlayKey(owner)
+      if prior && !own || prior == own && owner < path {
+        continue
+      }
+    }
+    s.owners[key] = path
+    s.overlay.Set(spelling, held.text)
+    if len(held.paths) == 1 {
+      return held.paths
+    }
+    written = append(written, spelling)
+  }
+  return written
 }
 
 // discard removes the buffer of path under every spelling, and returns them.
@@ -351,66 +376,116 @@ func (s *editorLintState) discard(path string) []string {
   held := s.overlaid[path]
   delete(s.overlaid, path)
   for _, spelling := range held.paths {
-    if direct, keep := s.overlaid[spelling]; keep {
-      s.overlay.Set(spelling, direct.text)
-    } else {
+    key := s.overlayKey(spelling)
+    if s.owners[key] == path {
+      delete(s.owners, key)
       s.overlay.Unset(spelling)
     }
   }
   return held.paths
 }
 
-// Before a new load, remove spellings learned from retired Programs. A link
-// can now lead elsewhere, so waiting until after the load would already have
-// supplied another source's buffer (#3162). Keep all direct editor names.
-func (s *editorLintState) resetProgramSpellings(live map[string]*program) {
-  if s == nil {
-    return
+// resetProgramSpellings retires names before a cold load (#3162) and binds
+// the buffers to the new sources after a graph replacement (#3570). Report
+// only spellings whose effective contents changed.
+func (s *editorLintState) resetProgramSpellings(live map[string]*program) []string {
+  if s == nil || len(s.overlaid) == 0 {
+    return nil
   }
-  reset := false
+  type previous struct {
+    text string
+    set  bool
+  }
+  before := map[string]previous{}
   for path, held := range s.overlaid {
-    if len(held.paths) <= 1 {
+    names := programSpellings(live, path)
+    if slices.Equal(held.paths[1:], names) {
       continue
     }
-    for _, alias := range held.paths[1:] {
-      s.overlay.Unset(alias)
-    }
-    held.paths = []string{path}
-    s.overlaid[path] = held
-    reset = true
-  }
-  if !reset {
-    return
-  }
-  // A retired spelling can also be a direct name under the disk's case
-  // policy. Restore those names after all removals.
-  for path, held := range s.overlaid {
-    s.overlay.Set(path, held.text)
-    for _, prog := range live {
-      if names := overlayPathsForProgram(prog, path); len(names) > 1 {
-        s.hold(path, held.text, names[1:])
+    for _, group := range [][]string{held.paths[1:], names} {
+      for _, spelling := range group {
+        if _, seen := before[spelling]; !seen {
+          text, set := s.overlay.Get(spelling)
+          before[spelling] = previous{text, set}
+        }
       }
     }
+    held.paths = append([]string{path}, names...)
+    s.overlaid[path] = held
   }
+  if len(before) == 0 {
+    return nil
+  }
+  for spelling := range before {
+    delete(s.owners, s.overlayKey(spelling))
+    s.overlay.Unset(spelling)
+  }
+  for path, held := range s.overlaid {
+    s.publishBuffer(path, held)
+  }
+  var changed []string
+  for spelling, prior := range before {
+    if text, set := s.overlay.Get(spelling); set != prior.set || text != prior.text {
+      changed = append(changed, spelling)
+    }
+  }
+  return changed
 }
 
-// alignOverlays puts the held buffers over the spellings of a Program that was
-// just loaded. Before the load nothing knew them, so the Program read the disk
-// there. It reports false when the Program must load again to read a buffer.
-func (s *editorLintState) alignOverlays(prog *program) bool {
-  if s == nil {
-    return true
+var errOverlayCycle = errors.New("editor buffers repeatedly changed project resolution")
+
+// The buffers stay fixed during acquisition. Their owners identify the
+// effective overlay even when a pair of imports alternates between graphs.
+// The first change needs no fingerprint. Keep only a digest per later step.
+type overlayProgress map[[sha256.Size]byte]struct{}
+
+func (p *overlayProgress) repeated(s *editorLintState) bool {
+  if *p == nil {
+    *p = overlayProgress{}
+    return false
   }
-  var added []string
-  for path, held := range s.overlaid {
-    before := len(held.paths)
-    added = append(added, s.hold(path, held.text, overlayPathsForProgram(prog, path))[before:]...)
+  hash := sha256.New()
+  for _, name := range slices.Sorted(maps.Keys(s.owners)) {
+    hash.Write([]byte(name))
+    hash.Write([]byte{0})
+    hash.Write([]byte(s.owners[name]))
+    hash.Write([]byte{0})
   }
-  if len(added) == 0 {
-    return true
+  var key [sha256.Size]byte
+  hash.Sum(key[:0])
+  _, seen := (*p)[key]
+  (*p)[key] = struct{}{}
+  return seen
+}
+
+// alignOverlays runs under the cache lock. Applying a newly reached buffer
+// can introduce another import, so follow each replacement graph in turn.
+func (c *residentProgramCache) alignOverlays(s *editorLintState) bool {
+  var progress overlayProgress
+  for s != nil {
+    dirty := false
+    for _, prog := range c.entries {
+      if !prog.editorBindings.aligned {
+        prog.editorBindings.aligned = true
+        dirty = true
+      }
+    }
+    if !dirty {
+      return true
+    }
+    changed := s.resetProgramSpellings(c.entries)
+    if len(changed) == 0 {
+      return true
+    }
+    if progress.repeated(s) {
+      c.invalidateLocked()
+      return false
+    }
+    if applied := c.applyKnownSourcesLocked(changed); len(applied) != 0 {
+      s.followChanges(true, applied)
+    }
   }
-  _, _, ok := prog.applyChangedSources(added, nil)
-  return ok
+  return true
 }
 
 // spellings returns the names the cached Programs have for the file at path.
@@ -420,11 +495,55 @@ func (c *residentProgramCache) spellings(path string) []string {
   }
   c.mu.Lock()
   defer c.mu.Unlock()
-  var names []string
-  for _, prog := range c.entries {
-    names = append(names, overlayPathsForProgram(prog, path)[1:]...)
+  return programSpellings(c.entries, path)
+}
+
+// editorBindings keeps only the additional source spellings, indexed by
+// physical file. The compiler's own index covers the physical name itself.
+type editorBindings struct {
+  aligned bool
+  aliases map[string][]string
+}
+
+func programSpellings(live map[string]*program, path string) []string {
+  if len(live) == 0 {
+    return nil
   }
-  return names
+  var target string
+  var names []string
+  for _, prog := range live {
+    if prog.editorBindings.aliases == nil {
+      prog.prepareWorkspacePaths()
+      aliases := map[string][]string{}
+      for _, file := range prog.tsProgram.SourceFiles() {
+        if file == nil || bundled.IsBundled(string(file.FileName())) {
+          continue
+        }
+        name := absoluteProjectPath(prog.cwd, string(file.FileName()))
+        if physical := prog.resolvePhysicalPath(name); physical != name {
+          aliases[physical] = append(aliases[physical], name)
+        }
+      }
+      prog.editorBindings.aliases = aliases
+    }
+    if target == "" {
+      if file := prog.sourceFileByPath(path); file != nil && filepath.Clean(string(file.FileName())) == path {
+        target = prog.resolvePhysicalPath(path)
+      } else {
+        target = realProjectPath(path)
+      }
+    }
+    if target != path && prog.sourceFileByPath(target) != nil {
+      names = append(names, target)
+    }
+    for _, alias := range prog.editorBindings.aliases[target] {
+      if alias != path {
+        names = append(names, alias)
+      }
+    }
+  }
+  slices.Sort(names)
+  return slices.Compact(names)
 }
 
 // editorDocuments records the queries an overlay can change. Each canonical
@@ -515,6 +634,10 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   }
   c.mu.Lock()
   defer c.mu.Unlock()
+  return c.applyKnownSourcesLocked(paths)
+}
+
+func (c *residentProgramCache) applyKnownSourcesLocked(paths []string) []string {
   applied := make([]string, 0, len(paths))
   seen := map[string]struct{}{}
   for key, prog := range c.entries {

@@ -66,38 +66,51 @@ func (c *residentProgramCache) acquire(opts *lspCommandOptions) (*program, []*sh
     previous.close()
     delete(c.entries, key)
   }
+  editor := opts.resident.editor
+  if prog := c.entries[key]; prog == nil || !prog.editorBindings.aligned {
+    // Either a disk report or a buffer edit can replace the import graph.
+    if !c.alignOverlays(editor) {
+      return nil, nil, noopClose, errOverlayCycle
+    }
+  }
   if prog, ok := c.entries[key]; ok {
     // Drop the prior verb's project-cycle memo so this verb's engine re-runs.
     prog.projectCycle = nil
     prog.identity.LifecycleID = nextLifecycleID()
     return prog, nil, noopClose, nil
   }
-  load := func() (*program, []*shimast.Diagnostic, error) {
-    return loadProgram(opts.cwd, opts.tsconfig, opts.resident.editor.loadOptions(loadProgramOptions{
+  editor.resetProgramSpellings(c.entries)
+  var retries overlayProgress
+  for {
+    prog, diags, err := loadProgram(opts.cwd, opts.tsconfig, editor.loadOptions(loadProgramOptions{
       arguments:          arguments,
       forceNoEmit:        true,
       projectIdentity:    opts.projectIdentity,
       semanticConfigPath: opts.semanticConfigPath,
       process:            opts.process,
     }))
+    if err != nil {
+      return nil, nil, noopClose, err
+    }
+    if len(diags) > 0 || prog == nil {
+      // Invalid compiler arguments or an invalid tsconfig (a save mid-edit)
+      // give no Program to cache. The next verb loads again.
+      return prog, diags, noopClose, nil
+    }
+    c.entries[key] = prog
+    if !c.alignOverlays(editor) {
+      return nil, nil, noopClose, errOverlayCycle
+    }
+    if c.entries[key] != nil {
+      return prog, nil, noopClose, nil
+    }
+    // A newly bound buffer selected compiler options or modules. Load
+    // again with that spelling already installed before resolution. A
+    // config that selects and then excludes its own alias can cycle.
+    if retries.repeated(editor) {
+      return nil, nil, noopClose, errOverlayCycle
+    }
   }
-  opts.resident.editor.resetProgramSpellings(c.entries)
-  prog, diags, err := load()
-  if err == nil && len(diags) == 0 && prog != nil && !opts.resident.editor.alignOverlays(prog) {
-    prog.close()
-    prog, diags, err = load()
-  }
-  if err != nil {
-    return nil, nil, noopClose, err
-  }
-  if len(diags) > 0 || prog == nil {
-    // Invalid compiler arguments or an invalid tsconfig (a save mid-edit) give
-    // no Program to cache, so the next verb loads again. tsgo owns these
-    // diagnostics.
-    return prog, diags, noopClose, nil
-  }
-  c.entries[key] = prog
-  return prog, nil, noopClose, nil
 }
 
 // invalidate releases every cached Program. Called when the editor signals that
@@ -106,6 +119,10 @@ func (c *residentProgramCache) acquire(opts *lspCommandOptions) (*program, []*sh
 func (c *residentProgramCache) invalidate() {
   c.mu.Lock()
   defer c.mu.Unlock()
+  c.invalidateLocked()
+}
+
+func (c *residentProgramCache) invalidateLocked() {
   for key, prog := range c.entries {
     prog.close()
     delete(c.entries, key)

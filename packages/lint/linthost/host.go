@@ -108,6 +108,9 @@ type program struct {
   // parsed, while module reads follow the current resolution graph.
   editorConfig  *editorDocuments
   editorModules *editorDocuments
+  // Only a replacement graph or a moved link changes the names a held
+  // editor buffer can supply. Ordinary source edits keep this index.
+  editorBindings editorBindings
   // A package manifest can point at an imported document with a different
   // name. Share the reverse lookup while bindings and links hold (#3331).
   manifestAliases driver.ManifestAliases
@@ -954,6 +957,7 @@ func (p *program) close() {
   }
   p.checker = nil
   p.physicalPaths = nil
+  p.editorBindings = editorBindings{}
   p.fileCache = nil
   p.incremental = shimcompiler.ResidentDiagnostics{}
   p.diagnostics, p.diagnosticsOf = nil, nil
@@ -1130,6 +1134,7 @@ func (p *program) followPhysicalPaths(complete bool, changed []string) {
   moved := p.physicalPaths != nil && p.physicalPaths.follow(complete, changed)
   if moved {
     p.projectRoots = nil
+    p.editorBindings = editorBindings{}
   }
   if moved || !complete {
     p.manifestAliases = driver.ManifestAliases{Config: p.manifestAliases.Config, Graph: p.manifestAliases.Graph}
@@ -1143,6 +1148,7 @@ func (p *program) followPhysicalPaths(complete bool, changed []string) {
 func (p *program) rememberGeneration() (restore func()) {
   tsProgram, checker, lookups, missed := p.tsProgram, p.checker, p.lookups, p.missed
   editorModules, aliases := p.editorModules, p.manifestAliases
+  bindings := p.editorBindings
   diagnostics, diagnosticsOf := p.diagnostics, p.diagnosticsOf
   return func() {
     if p.tsProgram == tsProgram {
@@ -1150,6 +1156,7 @@ func (p *program) rememberGeneration() (restore func()) {
     }
     p.tsProgram, p.checker, p.lookups, p.missed = tsProgram, checker, lookups, missed
     p.editorModules, p.manifestAliases = editorModules, aliases
+    p.editorBindings = bindings
     p.diagnostics, p.diagnosticsOf = diagnostics, diagnosticsOf
     p.projectCycle = nil
   }
@@ -1294,6 +1301,7 @@ func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebui
     if answers := recorder.Settle(); !reused {
       p.missed = answers.MembersWithConfig(newProg, p.sourceDisk(), p.configLookups)
       p.editorModules = editorModules
+      p.editorBindings = editorBindings{}
       p.manifestAliases = driver.ManifestAliases{Config: p.manifestAliases.Config, Graph: answers.Manifests}
     }
     // The previous generation's answer would keep its Program reachable.

@@ -214,7 +214,8 @@ func linkedSources(sources []*shimast.SourceFile, physical func(string) string) 
 }
 
 // sourceChanges compares two source lists. It reports false when a source that
-// both hold is reached through another physical path.
+// both hold moves to another physical path or changes order relative to
+// another retained source. Neither move fits ProjectSourceChanges (#3571).
 func sourceChanges(before, after []*shimast.SourceFile, linkedBefore, linkedAfter map[string]string) (publicrule.ProjectSourceChanges, bool) {
   var changes publicrule.ProjectSourceChanges
   if slices.Equal(before, after) {
@@ -228,10 +229,11 @@ func sourceChanges(before, after []*shimast.SourceFile, linkedBefore, linkedAfte
     }
     return publicrule.ProjectSource{FileName: name, PhysicalName: path}
   }
-  known := make(map[string]*shimast.SourceFile, len(before))
-  for _, source := range before {
-    known[string(source.FileName())] = source
+  known := make(map[string]int, len(before))
+  for i, source := range before {
+    known[string(source.FileName())] = i
   }
+  last := -1
   for _, source := range after {
     name := string(source.FileName())
     prior, held := known[name]
@@ -240,15 +242,16 @@ func sourceChanges(before, after []*shimast.SourceFile, linkedBefore, linkedAfte
       continue
     }
     delete(known, name)
-    if linkedBefore[name] != linkedAfter[name] {
+    if prior <= last || linkedBefore[name] != linkedAfter[name] {
       return changes, false
     }
-    if prior != source {
+    last = prior
+    if before[prior] != source {
       changes.Replaced = append(changes.Replaced, describe(source, linkedAfter))
     }
   }
-  for _, source := range before {
-    if known[string(source.FileName())] == source {
+  for i, source := range before {
+    if prior, held := known[string(source.FileName())]; held && prior == i {
       changes.Left = append(changes.Left, describe(source, linkedBefore))
     }
   }

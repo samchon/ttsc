@@ -12,6 +12,7 @@ import (
   "sort"
   "sync"
 
+  "github.com/samchon/ttsc/packages/lint/internal/inputpath"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
@@ -62,12 +63,6 @@ func (r *projectInputReader) readsClock() {
 // physical identity with a prior witness. Equal bytes on a retargeted path do
 // not restore authority; retained records grow only with consumed addresses.
 func (r *projectInputReader) record(name string, digest *string, physical *string) {
-  absolute, err := filepath.Abs(name)
-  if err != nil {
-    r.Unavailable()
-    return
-  }
-  name = filepath.Clean(absolute)
   r.mu.Lock()
   defer r.mu.Unlock()
   prior, seen := r.inputs[name]
@@ -146,9 +141,14 @@ func readSettledFile(name string, physicalPath func(name string) *string) (conte
 // ReadFile records the digest of the raw bytes it returns. A failed or
 // unsettled read withdraws authority without rereading for proof.
 func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
+  key, ok := inputpath.Absolute(name)
+  if !ok {
+    r.Unavailable()
+    return os.ReadFile(name)
+  }
   content, physical, settled, err := readSettledFile(name, r.physicalPath)
   if os.IsNotExist(err) {
-    r.record(name, nil, nil)
+    r.record(key, nil, nil)
     return nil, err
   }
   if err != nil || !settled {
@@ -157,21 +157,49 @@ func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
   }
   hash := sha256.Sum256(content)
   digest := hex.EncodeToString(hash[:])
-  r.record(name, &digest, physical)
+  r.record(key, &digest, physical)
   return content, nil
 }
 
 // Stat records native target kind and resolved spelling beside its actual
 // result. Nonregular unsupported kinds and non-absence errors withdraw proof.
 func (r *projectInputReader) Stat(name string) (os.FileInfo, error) {
-  physical, info, err := r.settledEntry(name, os.Stat)
+  return r.entry(name, true)
+}
+
+// Lstat describes the directory entry itself, even for dangling links.
+func (r *projectInputReader) Lstat(name string) (os.FileInfo, error) {
+  return r.entry(name, false)
+}
+
+func (r *projectInputReader) entry(name string, follow bool) (os.FileInfo, error) {
+  stat := os.Stat
+  if !follow {
+    stat = os.Lstat
+  }
+  key, ok := inputpath.Absolute(name)
+  if !ok {
+    r.Unavailable()
+    return stat(name)
+  }
+  physical, info, err := r.settledEntry(name, stat)
   if err != nil {
     if os.IsNotExist(err) {
-      r.observe(name, observedInput{proof: transformInputObservation{Stat: stringPointer("missing")}})
+      r.compiler.observe(key, observedInput{proof: transformInputObservation{Stat: stringPointer("missing")}})
+      if !follow {
+        // A new dangling link still has a missing target. Also prove that
+        // the entry itself was absent, using this call's answer (#3571).
+        r.recordEntry(key, "missing\x00", nil)
+      }
     } else {
       r.Unavailable()
     }
     return info, err
+  }
+  if !follow && info.Mode()&os.ModeSymlink != 0 {
+    // The compiler's target kind cannot represent a link's own metadata.
+    r.Unavailable()
+    return info, nil
   }
   kind := "file"
   if info.IsDir() {
@@ -179,7 +207,7 @@ func (r *projectInputReader) Stat(name string) (os.FileInfo, error) {
   } else if !info.Mode().IsRegular() {
     r.Unavailable()
   }
-  r.observeEntry(name, &kind, physical)
+  r.observeEntry(key, &kind, physical)
   return info, err
 }
 
@@ -210,35 +238,7 @@ func (r *projectInputReader) observeEntry(name string, kind, physical *string) {
     r.Unavailable()
     return
   }
-  r.observe(name, observedInput{proof: transformInputObservation{Stat: kind, Realpath: &transformInputRealpathObservation{OK: true, Path: *physical}}})
-}
-
-// Lstat preserves entry metadata; a link entry cannot be represented by the
-// compiler's target-kind predicate, so it returns normally but withdraws proof.
-func (r *projectInputReader) Lstat(name string) (os.FileInfo, error) {
-  physical, info, err := r.settledEntry(name, os.Lstat)
-  if err != nil {
-    if os.IsNotExist(err) {
-      r.observe(name, observedInput{proof: transformInputObservation{Stat: stringPointer("missing")}})
-    } else {
-      r.Unavailable()
-    }
-    return info, err
-  }
-  // A symlink's own metadata has no representation in the compiler protocol.
-  // Preserve its native answer while declining reusable proof for this cycle.
-  if info.Mode()&os.ModeSymlink != 0 {
-    r.Unavailable()
-    return info, err
-  }
-  kind := "file"
-  if info.IsDir() {
-    kind = "directory"
-  } else if !info.Mode().IsRegular() {
-    r.Unavailable()
-  }
-  r.observeEntry(name, &kind, physical)
-  return info, err
+  r.compiler.observe(name, observedInput{proof: transformInputObservation{Stat: kind, Realpath: &transformInputRealpathObservation{OK: true, Path: *physical}}})
 }
 
 // stringPointer preserves a present string predicate independently of absence.
@@ -247,25 +247,38 @@ func stringPointer(value string) *string { return &value }
 // ReadDir returns the native caller's listing unchanged and records its proof.
 // A listing without one, as of a missing directory, withdraws this cycle.
 func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
+  key, ok := inputpath.Absolute(name)
+  if !ok {
+    r.Unavailable()
+    return os.ReadDir(name)
+  }
   entries, proof, err := r.readDirectory(name)
-  r.recordDirectory(name, proof)
+  r.recordPredicate(r.directoryInputs, key, proof)
   return entries, err
 }
 
 // recordDirectory records the proof of a directory's listing, or withdraws the
 // cycle without one. Two different proofs of one directory withdraw it too.
 func (r *projectInputReader) recordDirectory(name string, proof *nativeInputPredicate) {
-  if proof == nil {
+  key, ok := inputpath.Absolute(name)
+  if !ok {
     r.Unavailable()
     return
   }
-  key := filepath.Clean(absoluteInputName(name))
+  r.recordPredicate(r.directoryInputs, key, proof)
+}
+
+func (r *projectInputReader) recordPredicate(inputs map[string]nativeInputPredicate, key string, proof *nativeInputPredicate) {
   r.mu.Lock()
   defer r.mu.Unlock()
-  if prior, exists := r.directoryInputs[key]; exists && (prior.Digest != proof.Digest || !equalObservedString(prior.Realpath, proof.Realpath)) {
+  if proof == nil {
+    r.incomplete = true
+    return
+  }
+  if prior, exists := inputs[key]; exists && (prior.Digest != proof.Digest || !equalObservedString(prior.Realpath, proof.Realpath)) {
     r.incomplete = true
   }
-  r.directoryInputs[key] = *proof
+  inputs[key] = *proof
 }
 
 // readDirectory lists a directory with the proof of the listing, which is nil
@@ -314,6 +327,11 @@ func (r *projectInputReader) readDirectory(name string) ([]os.DirEntry, *nativeI
 // answer. A changed entry or unexplained failure withdraws the whole generation.
 // The path comes first, as in observeEntry.
 func (r *projectInputReader) Readlink(name string) (string, error) {
+  key, ok := inputpath.Absolute(name)
+  if !ok {
+    r.Unavailable()
+    return os.Readlink(name)
+  }
   physical := r.physicalPath(name)
   before, beforeErr := os.Lstat(name)
   target, err := os.Readlink(name)
@@ -348,31 +366,31 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
     r.Unavailable()
     return target, err
   }
-  sum := sha256.Sum256([]byte(encoded))
-  predicate := nativeInputPredicate{Version: 1, Kind: "entry", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"}
-  r.mu.Lock()
-  key := filepath.Clean(absoluteInputName(name))
-  if !filepath.IsAbs(key) {
-    r.incomplete = true
-  }
-  if prior, exists := r.nativeInputs[key]; exists && (prior.Digest != predicate.Digest || !equalObservedString(prior.Realpath, predicate.Realpath)) {
-    r.incomplete = true
-  }
-  r.nativeInputs[key] = predicate
-  r.mu.Unlock()
+  r.recordEntry(key, encoded, physical)
   return target, err
+}
+
+// recordEntry shares the native entry encoding between Readlink and Lstat.
+func (r *projectInputReader) recordEntry(key, encoded string, physical *string) {
+  sum := sha256.Sum256([]byte(encoded))
+  r.recordPredicate(r.nativeInputs, key, &nativeInputPredicate{Version: 1, Kind: "entry", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"})
 }
 
 // EvalSymlinks returns the caller's native result spelling while recording the
 // physical path; an unresolved native path never becomes a proof.
 func (r *projectInputReader) EvalSymlinks(name string) (string, error) {
+  key, ok := inputpath.Absolute(name)
+  if !ok {
+    r.Unavailable()
+    return filepath.EvalSymlinks(name)
+  }
   physical := r.physicalPath(name)
   resolved, err := filepath.EvalSymlinks(name)
   if err != nil {
     r.Unavailable()
     return resolved, err
   }
-  r.observeEntry(name, nil, physical)
+  r.observeEntry(key, nil, physical)
   return resolved, err
 }
 
@@ -382,21 +400,10 @@ func (r *projectInputReader) WalkDir(root string, visit fs.WalkDirFunc) error {
   return publicrule.WalkProjectInputs(r, root, visit)
 }
 
-// absoluteInputName records the same address the OS call resolved against its
-// current working directory; it does not reinterpret a contributor path as
-// project-root-relative or change that call's native result/error spelling.
-func absoluteInputName(name string) string {
-  absolute, err := filepath.Abs(name)
-  if err != nil {
-    return name
-  }
-  return absolute
-}
-
 // observe records a native predicate only with an absolute call address.
 func (r *projectInputReader) observe(name string, value observedInput) {
-  absolute, err := filepath.Abs(name)
-  if err != nil {
+  absolute, ok := inputpath.Absolute(name)
+  if !ok {
     r.Unavailable()
     return
   }

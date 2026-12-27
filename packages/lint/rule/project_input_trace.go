@@ -8,6 +8,7 @@ import (
   "strings"
   "sync"
 
+  "github.com/samchon/ttsc/packages/lint/internal/inputpath"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
@@ -15,11 +16,12 @@ import (
 // that a later cycle can ask whether the same reads would answer the same.
 //
 // It keeps a digest of each answer and no content. Entry metadata counts by its
-// mode alone: a consumer that reads a size or a time must call Unavailable.
+// mode alone. A consumer of size or time must call Unavailable and verify that
+// metadata itself before accepting a retained result.
 //
 // @evidence contracts/common.md#principled-implementation Each operation passes the native answer through and records what it returned, so validation compares the reads a rule made and no others.
 // @evidence contracts/common.md#clear-and-simple-design One reader serves the host, which keeps results of whole rules, and a rule that keeps a part of its own work.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Two different answers to one read, and a withdrawal, leave the trace unable to confirm anything.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Conflicting answers prevent reuse. Unavailable withdraws exported proof even when a rule can verify its own metadata.
 // @evidence contracts/common.md#meaningful-documentation Native prose states what is compared and what a consumer of other metadata must do.
 // @evidence contracts/portability.md#os-neutral-implementation Paths, modes, link texts and errors are those of the native reader; names are repeated as the rule spelled them.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The type declares storage; its methods own the work.
@@ -35,7 +37,8 @@ type ProjectInputTrace struct {
   unavailable bool
   // A true entry names a read. A false entry is only an ancestor, so a
   // change to a sibling of the read cannot select it (#3238).
-  touched map[string]bool
+  touched   map[string]bool
+  unindexed bool
 }
 
 type tracedOperation uint8
@@ -157,6 +160,7 @@ func (t *ProjectInputTrace) Consistent() bool {
 
 // Touches reports whether replacing path can change a recorded read.
 // A source suffix can name a directory or an intermediate link (#3238).
+// A lookup that cleaning can change needs replay on any reported edit (#3571).
 //
 // @evidence contracts/common.md#principled-implementation A change can name the read, an ancestor of any spelling on its link chain, or a child of a directory the rule listed.
 // @evidence contracts/common.md#clear-and-simple-design One map distinguishes reads from their ancestors. Only direct reads select child changes.
@@ -171,6 +175,9 @@ func (t *ProjectInputTrace) Touches(path string) bool {
   defer t.mu.Unlock()
   if len(t.order) == 0 {
     return false
+  }
+  if t.unindexed {
+    return true
   }
   if t.touched == nil {
     t.touched = make(map[string]bool, 2*len(t.order))
@@ -189,7 +196,12 @@ func (t *ProjectInputTrace) Touches(path string) bool {
     }
     seen := make(map[string]struct{}, len(t.order))
     for _, read := range t.order {
-      name := absoluteInput(read.name)
+      name, ok := inputpath.Absolute(read.name)
+      if !ok {
+        t.unindexed = true
+        t.touched = nil
+        return true
+      }
       if _, known := seen[name]; known {
         continue
       }
@@ -205,7 +217,10 @@ func (t *ProjectInputTrace) Touches(path string) bool {
     _, ok := t.touched[key]
     return ok || t.touched[filepath.Dir(key)]
   }
-  path = absoluteInput(path)
+  path, ok := inputpath.Absolute(path)
+  if !ok {
+    return true
+  }
   parent := filepath.Dir(path)
   if recorded(path) {
     return true
@@ -224,13 +239,6 @@ func (t *ProjectInputTrace) Touches(path string) bool {
     return recorded(filepath.Join(*directory, filepath.Base(path)))
   }
   return false
-}
-
-func absoluteInput(name string) string {
-  if absolute, err := filepath.Abs(name); err == nil {
-    return absolute
-  }
-  return filepath.Clean(name)
 }
 
 func (t *ProjectInputTrace) record(operation tracedOperation, name string, answer tracedAnswer) {
