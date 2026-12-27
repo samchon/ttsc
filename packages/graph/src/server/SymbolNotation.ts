@@ -16,20 +16,47 @@ import { TtscGraphMemory } from "../model/TtscGraphMemory";
  * @evidence contracts/common.md#clear-and-simple-design Lookup, entrypoints and tour read names through these members, so no request finds one that another overlooks.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No particle, language or known name is listed.
  * @evidence contracts/common.md#meaningful-documentation Native prose states what a name is, what is not read and what decides where a name ends.
- * @evidence contracts/performance.md#efficient-algorithms Each text is read once. A run without a caseless letter is a name as it stands; any other asks the symbol index for at most `LONGEST` cuts of each end.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work A question is read once by the request that carries it, and the index belongs to the graph.
+ * @evidence contracts/performance.md#efficient-algorithms Each member reads a text once. A run without a caseless letter is a name as it stands; any other is cut only within `LONGEST` characters of an end, and each member states how often it asks the symbol index.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work No answer is kept, because a question is short and seldom repeats; the index they ask belongs to the graph.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The names transfer to the caller and nothing is retained.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation reads a text in memory; no file, path or process.
  */
 export namespace SymbolNotation {
-  /** The names a text puts between backticks. Other quoted text is no name. */
+  /**
+   * The names a text puts between backticks. Other quoted text is no name.
+   *
+   * @evidence contracts/common.md#principled-implementation Backticks mark where a name starts and ends, so nothing is cut. The trimmed text counts only when all of it is an identifier or identifiers joined by dots.
+   * @evidence contracts/common.md#clear-and-simple-design Lookup and entrypoints take the names from here; it needs no graph, because the writer has set both ends.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The syntax of identifiers decides alone; no name or caller is special.
+   * @evidence contracts/common.md#meaningful-documentation The headline states which text counts and which does not, and the namespace defines a name.
+   * @evidence contracts/performance.md#efficient-algorithms One pass pairs the backticks and one anchored test reads each quoted text, so the cost follows the length of the text.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work One reading of a short text; no answer is kept.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The names transfer to the caller and nothing is retained.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Reads a text in memory; no file, path or process.
+   */
   export function quoted(text: string): string[] {
     return [...text.matchAll(/`([^`]+)`/g)]
       .map((match) => match[1]!.trim())
       .filter((name) => WHOLE.test(name));
   }
 
-  /** The names of two or more parts a text holds, quoted or not. */
+  /**
+   * The names of two or more parts a text holds, quoted or not.
+   *
+   * A run without a caseless letter is a name as it stands. In any other, the
+   * longest declared member with the longest owner that declares it is the
+   * name. Without such a pair, the parts with case are, and then a declared
+   * member behind the owner as written. A run with none of these is prose.
+   *
+   * @evidence contracts/common.md#principled-implementation Words of the sentence can touch only the outer ends of a run, so only its first and last part are cut, and only beside a caseless letter. The declared names choose the cut, longest first, so a particle that belongs to a longer name stays in it.
+   * @evidence contracts/common.md#clear-and-simple-design Lookup, entrypoints and tour take the dotted names from here; the graph is a parameter because only it knows where a name ends.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No particle, language or known name is listed, and a run without a declared name keeps the reading of its parts with case.
+   * @evidence contracts/common.md#meaningful-documentation Native prose gives the order of the readings, and a comment beside the last one tells why its member must be declared.
+   * @evidence contracts/performance.md#efficient-algorithms One pass finds the runs. A run with a caseless letter asks the symbol index once for each cut of its member, and once for each cut of its owner per declared member. `LONGEST` bounds the cuts of each end; the names that one written member starts with are few, though nothing else bounds the pairs.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work No answer is kept. A tour reads its question twice, for the mentions and to learn whether it names a symbol, and the cost of each follows the question, not the graph.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The names transfer to the caller and nothing is retained.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Reads a text in memory; no file, path or process.
+   */
   export function dotted(graph: TtscGraphMemory, text: string): string[] {
     return (text.match(DOTTED) ?? []).flatMap((run) => {
       if (!CASELESS.test(run)) return [run];
@@ -53,7 +80,21 @@ export namespace SymbolNotation {
     });
   }
 
-  /** The names a text puts before a kind, as in "the save method". */
+  /**
+   * The names a text puts before a kind, as in "the save method".
+   *
+   * The longest end of the word that the graph declares is the name. Without
+   * one it is the end written with case, and a word with neither gives none.
+   *
+   * @evidence contracts/common.md#principled-implementation The kind follows behind a space, so only the front of the word can touch the sentence, and only its ends are asked for. The declared names choose, longest first.
+   * @evidence contracts/common.md#clear-and-simple-design Only lookup reads this form, because it ranks by the kind that the same words name.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The kinds are the English words for the declarations a graph holds, not names of a project; no particle or language is listed.
+   * @evidence contracts/common.md#meaningful-documentation Native prose shows the form by example and states both readings and the case without a name.
+   * @evidence contracts/performance.md#efficient-algorithms One pass finds the words before a kind, and each asks the symbol index once for the word and for each of its ends, which `LONGEST` bounds.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A lookup reads its question once; no answer is kept.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The names transfer to the caller and nothing is retained.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Reads a text in memory; no file, path or process.
+   */
   export function introduced(graph: TtscGraphMemory, text: string): string[] {
     return [...text.matchAll(INTRODUCED)].flatMap((match) => {
       const run = match[1]!;

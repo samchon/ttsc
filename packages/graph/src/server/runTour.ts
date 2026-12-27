@@ -17,6 +17,7 @@ import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, docOf, runDetails, signatureOf } from "./runDetails";
 import { runEntrypoints } from "./runEntrypoints";
 import { hasDeclarationBody, runTrace } from "./runTrace";
+import { searchTerms } from "./searchTerms";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
