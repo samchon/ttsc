@@ -8,10 +8,11 @@ import { Worker } from "node:worker_threads";
  * Run a case that counts calls in a fresh V8 isolate. Earlier cases in a shared
  * unit worker can leave compiled functions without precise counts. The thread
  * inherits the process guard and registers the authored loader. Only a matching
- * receipt after the assertions and a clean exit count.
+ * receipt after the assertions and a clean exit count. Decide platform skips
+ * before starting the thread. A skip inside it fails the case (#3574).
  *
  * @param url Module URL of the test that runs directly in the worker.
- * @evidence contracts/common.md#principled-implementation The worker loads the same named test and reports after its assertions. An error, a missing or mismatched receipt or a nonzero exit fails the case.
+ * @evidence contracts/common.md#principled-implementation The worker awaits the named test and reports the runner's false skip result separately. An error, skip, missing or mismatched receipt or nonzero exit fails the case.
  * @evidence contracts/common.md#clear-and-simple-design Each test owns its counts. This helper owns the isolate, loader and completion checks.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Worker startup inherits the process guard and uses the unit loader. No assertion is bypassed or retried.
  * @evidence contracts/common.md#meaningful-documentation The comment states the reason for isolation, the caller's thread branch and the conditions for completion.
@@ -32,7 +33,8 @@ export function runCoverageCase(url: string): Promise<void> {
         const { loader, url, name } = workerData;
         await import(loader);
         const entry = await import(url);
-        await entry[name]();
+        if ((await entry[name]()) === false)
+          return parentPort.postMessage(false);
         parentPort.postMessage({ completed: true, loader, url, name,
           execArgv: process.execArgv, cwd: process.cwd(),
           temporaryRoot: (await import("node:os")).tmpdir() });
@@ -56,6 +58,10 @@ export function runCoverageCase(url: string): Promise<void> {
             cause: failure,
           }),
         );
+        return;
+      }
+      if (receipt === false) {
+        reject(new Error(`${name} skipped in coverage worker`));
         return;
       }
       try {
