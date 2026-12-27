@@ -280,8 +280,10 @@ export class ResidentCheckProcess {
     }
     if (result.programFiles !== undefined)
       this.programFiles.set(project, result.programFiles);
-    else if (programFilesHeld === false) this.programFiles.delete(project);
-    else if (programFilesHeld === true) {
+    else if (programFilesHeld === false) {
+      this.programFiles.delete(project);
+      result.programFilesWithdrawn = true;
+    } else if (programFilesHeld === true) {
       const programFiles = this.programFiles.get(project);
       if (programFiles !== undefined) result.programFiles = programFiles;
     }

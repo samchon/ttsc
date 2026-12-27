@@ -37,6 +37,8 @@ export type ResidentCheckResult = TtscBuildResult & {
   lookups?: ResidentCheckLookups;
   /** The host's answer to {@link ResidentCheckRequest.candidates}. */
   membership?: "moved" | "same" | "unknown";
+  /** The host withdrew its last list instead of omitting this report. */
+  programFilesWithdrawn?: true;
   /** How the sidecar served this cycle. */
   telemetry: ResidentCheckTelemetry;
 };

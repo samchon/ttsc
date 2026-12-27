@@ -197,7 +197,7 @@ export class WorkspaceProjectWatch {
         // report needs the revision the check saw.
         if (
           topology !== undefined &&
-          (membership.programFiles === undefined ||
+          (!membership.programFiles?.length ||
             topology.membershipRevision === membership.revision)
         )
           try {
@@ -235,7 +235,11 @@ export class WorkspaceProjectWatch {
         if (this.closed) return;
         // A membership change since the check already marked the project; the
         // worker applies the report only at the revision the check saw.
-        if (!fresh && topology.membershipRevision === unit.revision) {
+        if (
+          !fresh &&
+          (unit.programFiles?.length === 0 ||
+            topology.membershipRevision === unit.revision)
+        ) {
           await topology.refresh(true, unit.programFiles, unit.revision);
           if (this.closed) return;
           // A watch whose registration was refused now lists, so the next
@@ -594,7 +598,8 @@ export class WorkspaceProjectWatch {
     if (
       programFilesChanged &&
       unit.topology !== undefined &&
-      unit.topology.membershipRevision === revision
+      (result.programFiles?.length === 0 ||
+        unit.topology.membershipRevision === revision)
     ) {
       await unit.topology.refresh(true, result.programFiles, revision);
       if (!this.owns(unit)) return;

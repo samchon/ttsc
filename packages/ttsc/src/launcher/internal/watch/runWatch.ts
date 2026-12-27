@@ -251,11 +251,13 @@ export function runWatch(
     } finally {
       watch.endBuild();
       // A single-file build that failed after loading its Program still
-      // reported it.
+      // reported it. A withdrawal drops the old list even if a newer edit
+      // already superseded this build's diagnostics (#3522).
+      const current = watch.membershipRevision === membershipRevision;
       if (
         (completed || programFiles !== undefined) &&
         !closed &&
-        watch.membershipRevision === membershipRevision
+        (current || programFiles?.length === 0)
       ) {
         try {
           // A filesystem event can arrive after the build reports completion
@@ -268,7 +270,7 @@ export function runWatch(
           await watch.refresh(true, programFiles, membershipRevision);
           // The files an unresolved import waits for are in no Program, so
           // their places are watched on their own (#2231).
-          if (diagnostics !== undefined && !closed)
+          if (current && diagnostics !== undefined && !closed)
             await watch.followUnresolvedImports(diagnostics);
         } catch (error) {
           pendingChanges.lose();

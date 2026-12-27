@@ -201,6 +201,9 @@ export class ResidentCheckWatchSession {
   /** Whether the current cycle reused {@link root} instead of checking. */
   private replayed = false;
 
+  /** A withdrawal waiting for a completed cycle to reach the watch. */
+  private filesWithdrawn = false;
+
   /**
    * Create a session with no selection yet.
    *
@@ -236,6 +239,10 @@ export class ResidentCheckWatchSession {
    * checks, as long as the root's outputs are current, the way tsc's watch does
    * no work for a project none of whose inputs changed.
    *
+   * If a resident withdrew its list and no producer supplied a replacement,
+   * the watch gets an empty array to release its copy and list independently
+   * (#3522). An omitted report alone leaves the watch's copy reusable.
+   *
    * @evidence contracts/common.md#principled-implementation Analysis and emitting cycles share one-shot diagnostic/failure policy: check-stage sidecars stay resident on both lanes, direct `tsgo` checks and emits use private upstream build info, only an emitting transform host without `residentBuild` loads a fresh native Program, and reload, missing binaries and changed normalized dependency topology cold-resolve the next execution.
    * @evidence contracts/common.md#clear-and-simple-design The cycle separates setup/reuse, topology refresh, ordered checks and final diagnostics/timing, delegating each phase to its owning shared operation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed resident transport retires that process and uses the established real check command; the fallback neither drops forwarded compiler options nor converts a nonzero check into success.
@@ -252,7 +259,12 @@ export class ResidentCheckWatchSession {
     let ended!: () => void;
     this.cycle = new Promise((resolve) => (ended = resolve));
     try {
-      return await this.runPublished(options, change);
+      const result = await this.runPublished(options, change);
+      if (!this.filesWithdrawn) return result;
+      this.filesWithdrawn = false;
+      return result.programFiles === undefined
+        ? { ...result, programFiles: [] }
+        : result;
     } catch (error) {
       this.readers = undefined;
       throw error;
@@ -1474,6 +1486,7 @@ export class ResidentCheckWatchSession {
       return undefined;
     }
     this.assertOpen(generation);
+    if (reply.programFilesWithdrawn) this.filesWithdrawn = true;
     if (process.env.TTSC_WATCH_DEBUG_INPUTS)
       process.stdout.write(
         `[ttsc:debug] resident reply ${JSON.stringify({
@@ -1599,6 +1612,7 @@ export class ResidentCheckWatchSession {
       const reply = await resident.request(props.request());
       // A reply queued before retirement cannot republish its host (#3423).
       this.assertOpen(props.generation);
+      if (reply.programFilesWithdrawn) this.filesWithdrawn = true;
       this.readers?.add(resident);
       if (
         reply.answersCandidates === true ||

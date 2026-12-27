@@ -318,7 +318,7 @@ The optional `programFiles` lists every file of the resident Program after the r
 
 The launcher keeps a valid nonempty list and sends `"programFilesHeld": true` on later checks of that project. If the same files remain in the same order, the host may then send `"programFilesUnchanged": true` in place of the list. Either report lets the watch skip a separate listing when all bundled libraries resolve.
 
-Send `"programFiles": []` when the loaded Program has no files. An empty or malformed list clears the launcher's previous list, even alongside `"programFilesUnchanged": true`. If a load fails before the host knows the files, omit both fields. That preserves the previous list for a later check. In both cases the watch must determine membership independently for the current check.
+Send `"programFiles": []` when the loaded Program has no files. An empty or malformed list clears the previous list in the launcher and its watch worker, even alongside `"programFilesUnchanged": true`. If a load fails before the host knows the files, omit both fields. That preserves the previous list for a later check. In both cases the watch must determine membership independently for the current check.
 
 A host that declares `residentCheckCandidates` also tells whether a path outside its Program can move that population. When an entry appears, leaves or is renamed, the watch sends its absolute path in place of a check:
 

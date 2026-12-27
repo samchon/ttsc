@@ -89,8 +89,8 @@ export class AsyncWatchTopology {
     string,
     { change: WatchInputChange; delay: number; next: (() => void) | number }
   >();
-  /** The report the worker received last, which it keeps. */
-  private reported: readonly string[] | undefined;
+  /** The worker's last list, or a withdrawal still waiting for delivery. */
+  private reported: readonly string[] | "withdrawn" | undefined;
   private failure: unknown;
   private failed = false;
   private terminating = false;
@@ -297,7 +297,8 @@ export class AsyncWatchTopology {
    *
    * A resident host hands out one array until a member moves, so the array the
    * worker received last is not cloned again (#2840). A caller must therefore
-   * never change an array it reported.
+   * never change an array it reported. An empty array withdraws both copies
+   * and asks for a listing. Omission asks for a listing but keeps both copies.
    *
    * @evidence contracts/common.md#principled-implementation The worker compares the expected revision against its own notifications even if a callback is still in flight. On a match it executes the core's refresh before replying, using any supplied list from the actual build.
    * @evidence contracts/common.md#clear-and-simple-design This operation frames one refresh and delegates transport correlation to request.
@@ -306,7 +307,7 @@ export class AsyncWatchTopology {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The method frames data and passes paths unchanged. The worker and core own native execution.
    * @evidence contracts/performance.md#efficient-algorithms Framing adds one pending entry, and cloning visits the reported path text only of an array the worker does not hold. The worker checks one scalar before the core can list, traverse or hash.
    * @evidence contracts/performance.md#reuse-equivalent-work An accepted compiler report replaces a listing. A superseded refresh performs neither operation because the newer notification owns another cycle.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Correlation remains live until reply or worker failure; no deadline is imposed. One reported array is kept until the next one replaces it.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Correlation remains live until reply or worker failure. One reported array survives until replacement, withdrawal or shutdown. A refused withdrawal retries on the next listing.
    */
   public refresh(
     notify: boolean,
@@ -314,19 +315,24 @@ export class AsyncWatchTopology {
     expectedMembershipRevision?: number,
     mode?: "reportFailed" | "reportFollows",
   ): Promise<void> {
-    const report: readonly string[] | "unchanged" | undefined =
-      programFiles !== undefined && programFiles === this.reported
-        ? "unchanged"
-        : programFiles;
-    return this.request({
+    const operation: WatchTopologyWorkerProtocol.Operation = {
       expectedMembershipRevision,
       method: "refresh",
       notify,
-      ...(report === undefined
-        ? {}
-        : { programFiles: report, startedAt: this.build?.startedAt }),
       ...(mode === undefined ? {} : { mode }),
-    });
+    };
+    if (programFiles?.length) {
+      operation.programFiles =
+        programFiles === this.reported ? "unchanged" : programFiles;
+      operation.startedAt = this.build?.startedAt;
+    } else {
+      // Drop the array now. If posting fails, the next listing still has to
+      // tell the worker to release its copy (#3522).
+      if (programFiles !== undefined && this.reported !== undefined)
+        this.reported = "withdrawn";
+      if (this.reported === "withdrawn") operation.programFiles = "withdrawn";
+    }
+    return this.request(operation);
   }
 
   /**
@@ -462,6 +468,7 @@ export class AsyncWatchTopology {
   public close(): Promise<void> {
     if (this.closing !== undefined) return this.closing;
     this.interruptedRewrites = this.questions.size !== 0;
+    this.reported = undefined;
     this.stopRewrites();
     this.closing = this.finishClose();
     return this.closing;
@@ -716,7 +723,10 @@ export class AsyncWatchTopology {
           operation.programFiles !== undefined &&
           operation.programFiles !== "unchanged"
         )
-          this.reported = operation.programFiles;
+          this.reported =
+            operation.programFiles === "withdrawn"
+              ? undefined
+              : operation.programFiles;
       } catch (error) {
         this.pending.delete(id);
         reject(error);
@@ -728,6 +738,7 @@ export class AsyncWatchTopology {
     if (this.failed) return;
     this.failed = true;
     this.failure = error;
+    this.reported = undefined;
     this.stopRewrites();
     for (const waiting of this.pending.values()) waiting.reject(error);
     this.pending.clear();

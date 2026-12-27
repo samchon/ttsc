@@ -28,7 +28,7 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidenceExclude contracts/portability.md#os-neutral-implementation MessagePort supplies portable FIFO transport; the core owns native work.
  * @evidence contracts/performance.md#efficient-algorithms Dispatch and correlation use constant structural work per message plus cloned reply bytes; delegated topology work retains its original costs. Shutdown visits outstanding promises once.
  * @evidence contracts/performance.md#reuse-equivalent-work A matching membership revision allows the core to reuse a build's reported list, with the time the revision began as a bound on the build's reads; an intervening notification supersedes that report before any listing or reconciliation.
- * @evidence contracts/performance.md#bound-retention-and-release-resources In-flight answers occupy an uncapped set and leave it on completion. One reported list is retained until the next one replaces it. Close releases the port after all accepted answers settle; core close failure still reaches the caller, which owns worker termination.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources In-flight answers occupy an uncapped set and leave it on completion. One reported list survives until replacement, withdrawal or disconnect. Close releases the port after all accepted answers settle and the caller owns worker termination on failure.
  */
 export function serveWatchTopologyWorker(
   topology: WatchTopology,
@@ -46,6 +46,7 @@ export function serveWatchTopologyWorker(
   let reported: readonly string[] | undefined;
   port.once("close", () => {
     disconnected = true;
+    reported = undefined;
     if (closing) return;
     // Terminating a shared endpoint closes only its port. Its siblings
     // still need the thread, so release this topology here (#3124).
@@ -60,11 +61,11 @@ export function serveWatchTopologyWorker(
   port.on("message", (request: WatchTopologyWorkerProtocol.Request) => {
     // Kept even if a newer notification supersedes the report: the launcher
     // does not send the same list again.
-    if (
-      request.method === "refresh" &&
-      typeof request.programFiles === "object"
-    )
-      reported = request.programFiles;
+    if (request.method === "refresh") {
+      if (request.programFiles === "withdrawn") reported = undefined;
+      else if (typeof request.programFiles === "object")
+        reported = request.programFiles;
+    }
     const answering = (
       closing
         ? Promise.reject(new Error("ttsc: watch topology is closing"))
