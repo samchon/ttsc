@@ -3641,6 +3641,7 @@ jobs:
             'test-unplugin' = 'linux_watch_,linux_directory_observer_,input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags,vite_compiler_watch_preserves_race_and_fallback_lifetimes'
             'test-ttsc' = @(
               'watch_type_check_reports,shown_options,ordinary_builds'
+              'watch_topology_preserves_response,runtime_builds_equal_a_fresh_compile_after_any_edit'
               'watch_topology_keeps_an_unmoved_membership,watch_topology_keeps_newer_equal,watch_topology_models_effective,watch_topology_asks_for_imports,ttsc_sidecar_env_owns'
               'watch_paths_select_outermost_directories_by_prefix,watch_topology_follows_links_and_replaced_directories'
               'watch_topology_hears_a_package_it_watches_leave,watch_topology_hears_edits_before_the_streams_deliver_them'
@@ -4174,7 +4175,22 @@ jobs:
             git restore --source=HEAD --worktree -- @listingOwners
             if ($LASTEXITCODE) { throw 'Cannot restore the current listing lookup' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest)
+          $responseReads = [pscustomobject]@{
+            issue = '3493'
+            unit = 'test-ttsc'
+            name = 'watch_topology_bounds_response_reads'
+            reason = 'rechecked cached references'
+          }
+          $topology = 'packages/ttsc/src/launcher/internal/watch/WatchTopology.ts'
+          try {
+            git restore --source=4a603005def40c018b2fca58e2b32762c9c4bc02 --worktree -- $topology
+            if ($LASTEXITCODE) { throw 'Cannot restore per-project response checks' }
+            Invoke-AuditedUnits '4a603005d' @($responseReads)
+          } finally {
+            git restore --source=HEAD --worktree -- $topology
+            if ($LASTEXITCODE) { throw 'Cannot restore shared response checks' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

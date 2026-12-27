@@ -1411,7 +1411,7 @@ export class WatchTopology {
     const next = resolveWatchTopology(
       this.options,
       this.lexicalIdentities,
-      (project, options, question, selection) => {
+      (project, options, question, selection, checkListing) => {
         const last = this.compilerListings.get(project.path);
         // Resolved root first, so a referenced project sees whether any config
         // before it moved. A build can report before that config's event.
@@ -1504,7 +1504,10 @@ export class WatchTopology {
         else if (background !== undefined) {
           if ("error" in background) throw background.error;
           inputs = background.inputs.slice();
-        } else inputs = this.getCompilerInputs(project, options).slice();
+        } else {
+          inputs = this.getCompilerInputs(project, options).slice();
+          checkListing?.();
+        }
         // A native listing after registration can confirm the same membership
         // without repeating the compiler's original slash spelling.
         if (
@@ -6937,6 +6940,7 @@ function resolveWatchTopology(
     options: WatchTopologyOptions,
     question: string,
     selection: string,
+    checkListing?: () => void,
   ) => string[],
   previous?: ResolvedWatchTopology,
 ): ResolvedWatchTopology {
@@ -6945,16 +6949,20 @@ function resolveWatchTopology(
   options = selected.options;
   const question = listingQuestion(selected);
   const selections = projects.map(listingSelection);
-  const inputs = projects.map((project, index) => {
-    const compilerInputs = getCompilerInputs(
+  // Check a synchronous compiler call before proceeding to another project.
+  // Reports and cached answers execute no compiler. Check the response files
+  // once for the whole batch, including any last compiler call (#3493).
+  const check = () => CompilerProjectSelection.assertCurrent(selection);
+  const inputs = projects.map((project, index) =>
+    getCompilerInputs(
       project,
       options,
       question,
       selections[index]!,
-    );
-    CompilerProjectSelection.assertCurrent(selection);
-    return compilerInputs;
-  });
+      index + 1 < projects.length ? check : undefined,
+    ),
+  );
+  check();
   // JSON strings escape newlines, so the parts need no second encoding.
   const basis = [
     JSON.stringify([

@@ -53,7 +53,7 @@ On Windows, input matching follows each directory's observed case policy, includ
 
 Input decisions run on a separate thread so compiler listings, plugin content scans and filesystem case probes do not block the launcher's process retirement. Each build, including one that reuses unchanged project declarations, waits for its plugin and project-input baselines to be published before reading those inputs.
 
-When a build reports the root project's files, the watcher can reuse the file lists of unchanged references. A change inside a nested response file invalidates those lists even if the command line stays the same. The watcher also checks the project configuration and environment overrides before accepting a background listing.
+When a build reports the root project's files, the watcher can reuse the file lists of unchanged references. It checks the response files once for all reused lists. A change inside a nested response file invalidates those lists even if the command line stays the same. The watcher also checks the project configuration and environment overrides before accepting a background listing.
 
 On macOS, directory watches use the optional `fsevents` binding. Its dropped-event notices make the watcher re-read the affected inputs, and moving a watch to a shared ancestor stream does not leave an unobserved interval. The binding holds a change back for up to 100 ms, so a second watch, Node's recursive `fs.watch`, tells edits of the program's files earlier. What it misses still arrives through the binding.
 
