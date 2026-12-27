@@ -40,12 +40,16 @@ let bare = 0;
  *
  * The project's signal file moves with it (`projectSignals`), first, because
  * that is the file the module hosts depend on. Once it moved, the record says
- * that all modules were told (`TtscProjectRecord.told`).
+ * that all modules were told (`TtscProjectRecord.told`). Where something else
+ * than a file holds the signal's place, hosts depend on the record instead
+ * (`registerProjectRecord`), so the record moves although the signal cannot.
+ * Private storage refuses such a place, and then nothing moves.
  *
  * @returns Whether either file moved, which a host that does not watch them is
  *   then told (`openHostWatchBridge`).
- * @throws When startup requires a signal and the native update fails.
- * @evidence contracts/common.md#principled-implementation A readable record preserves its project proof while choosing a distinct finite signal even beyond safe-integer precision; an unreadable existing file receives a bare marker without creating a deleted project's file.
+ * @throws When startup requires a signal and a file a host may depend on, the
+ *   record or an existing signal file, does not move.
+ * @evidence contracts/common.md#principled-implementation Each file is moved whether or not the other could be, since some host depends on either. A readable record preserves its project proof while choosing a distinct finite signal even beyond safe-integer precision; an unreadable existing file receives a bare marker without creating a deleted project's file.
  * @evidence contracts/common.md#clear-and-simple-design The operation advances the number where the writer always puts it, uses the shared reader and writer for a file whose end it cannot read, and a bounded in-place write for an undecodable one.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed write cannot claim invalidation success, and process-local sequencing is not presented as an atomic cross-process counter. An end that does not parse as the record's last members takes the full decode.
  * @evidence contracts/common.md#meaningful-documentation The prose distinguishes readable and bare signals, existing-file ownership, what a signal leaves unproven, and the concurrency limit of its content changes.
@@ -59,44 +63,65 @@ export function signalProjectRecordFile(
   privateStorage = false,
   required = false,
 ): boolean {
-  let moved = false;
+  let told = false;
+  let recorded = false;
+  // The first refusal that leaves a host behind.
+  let refusal: { cause: unknown } | undefined;
   try {
     if (privateStorage && !privateProjectRecordAvailable(file))
       throw new Error(`unavailable private project record: ${file}`);
-    moved = projectSignals.move(projectSignals.ofProject(file), privateStorage);
-    if (advanceInPlace(file, privateStorage, moved)) return true;
-    const record = readProjectRecordFile(file);
-    if (record === undefined) {
-      bare = bare < Number.MAX_SAFE_INTEGER ? bare + 1 : 0;
-      const text = `${process.pid}:${bare}`;
-      // `r+` and not a write that creates: a file that is gone stays gone,
-      // whichever process removed it between the read above and here.
-      const handle = fs.openSync(file, "r+");
-      try {
-        fs.writeSync(handle, text, 0, "utf8");
-        fs.ftruncateSync(handle, Buffer.byteLength(text));
-      } finally {
-        fs.closeSync(handle);
-      }
-      return true;
+    const signal = projectSignals.ofProject(file);
+    try {
+      told = projectSignals.move(signal, privateStorage);
+    } catch (cause) {
+      if (privateStorage) throw cause;
+      // No host was handed a place that holds no file.
+      if (fs.lstatSync(signal, { throwIfNoEntry: false })?.isFile() === true)
+        refusal = { cause };
     }
-    writeProjectRecordFile(file, {
-      ...record,
-      ...(privateStorage ? { privateStorage: true as const } : {}),
-      signal: following(record.signal),
-      ...(moved ? { told: true as const } : {}),
-    });
-    return true;
+    moveRecord(file, privateStorage, told);
+    recorded = true;
   } catch (cause) {
-    if (required)
-      throw new Error(
-        `@ttsc/unplugin: cannot invalidate project record before cache restoration: ${file}`,
-        { cause },
-      );
-    // A record that cannot be written signals nothing. The host's next pass
-    // still re-proves the generation against the filesystem.
-    return moved;
+    refusal ??= { cause };
   }
+  if (required && refusal !== undefined)
+    throw new Error(
+      `@ttsc/unplugin: cannot invalidate project record before cache restoration: ${file}`,
+      refusal,
+    );
+  // A record that cannot be written signals nothing. The host's next pass
+  // still re-proves the generation against the filesystem.
+  return told || recorded;
+}
+
+/** Move the record's own bytes, and mark it if its modules were `told`. */
+function moveRecord(
+  file: string,
+  privateStorage: boolean,
+  told: boolean,
+): void {
+  if (advanceInPlace(file, privateStorage, told)) return;
+  const record = readProjectRecordFile(file);
+  if (record === undefined) {
+    bare = bare < Number.MAX_SAFE_INTEGER ? bare + 1 : 0;
+    const text = `${process.pid}:${bare}`;
+    // `r+` and not a write that creates: a file that is gone stays gone,
+    // whichever process removed it between the read above and here.
+    const handle = fs.openSync(file, "r+");
+    try {
+      fs.writeSync(handle, text, 0, "utf8");
+      fs.ftruncateSync(handle, Buffer.byteLength(text));
+    } finally {
+      fs.closeSync(handle);
+    }
+    return;
+  }
+  writeProjectRecordFile(file, {
+    ...record,
+    ...(privateStorage ? { privateStorage: true as const } : {}),
+    signal: following(record.signal),
+    ...(told ? { told: true as const } : {}),
+  });
 }
 
 /**
