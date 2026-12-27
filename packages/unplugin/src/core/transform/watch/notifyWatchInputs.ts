@@ -41,9 +41,9 @@ import { routedWatchInputs } from "./routedWatchInputs";
  * registrations; without module hooks, delivery stops after project handoff. A
  * serve hook can register the generation union once and use the exact module
  * dependency selection when an observed input changes. Routing and membership
- * remain per delivery. A host can reuse its changed set between calls.
- * Vite and the project bridge share one immutable set across importers
- * for each change, so they can also share a reverse graph walk.
+ * remain per delivery. A host can reuse its changed set between calls. Vite and
+ * the project bridge share one immutable set across importers for each change,
+ * so they can also share a reverse graph walk.
  *
  * @evidence contracts/common.md#principled-implementation Module delivery derives the selected file's dependencies. Grouped importers match changed paths against those dependencies. The Vite owner reloads conservatively when a change list is unavailable or matching throws. Project delivery records the full generation and its routing configs. Membership remains opt-in.
  * @evidence contracts/common.md#clear-and-simple-design Both host models share one routing observation batch, with dependency selection, evidence mapping and record persistence delegated to their actual owners.
@@ -236,9 +236,9 @@ function groupedWatchMatcher(
 
 /**
  * Match changed paths against importers using only the routing data borrowed
- * from their generation. Internal groups share one immutable change set
- * across importers (samchon/ttsc#2326). An external host can change its
- * set between calls, so look up just its module each time (#3508).
+ * from their generation. Internal groups share one immutable change set across
+ * importers (samchon/ttsc#2326). An external host can change its set between
+ * calls, so look up just its module each time (#3508).
  */
 function makeWatchMatcher(
   ...[state, graph, options, dependencies, pluginSources]: MatcherSource

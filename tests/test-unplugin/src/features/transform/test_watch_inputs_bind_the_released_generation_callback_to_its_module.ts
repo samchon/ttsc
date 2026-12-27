@@ -72,7 +72,10 @@ export function test_watch_inputs_bind_the_released_generation_callback_to_its_m
       );
       assert.equal(owner, direct.scratchDirectory);
       assert.deepEqual(inputs.map((input) => input.file).sort(), [a, b]);
-      assert.deepEqual(local.map((input) => input.file), [direct.tsconfig]);
+      assert.deepEqual(
+        local.map((input) => input.file),
+        [direct.tsconfig],
+      );
       matches.push(affected);
       return accept;
     },

@@ -155,8 +155,8 @@ export namespace installRuntimeHooks {
   }
 
   /**
-   * Store completed builds after each successful {@link prebuild}. If the
-   * worker stops first, the run owner can still park the completed builds.
+   * Store completed builds after each successful {@link prebuild}. If the worker
+   * stops first, the run owner can still park the completed builds.
    */
   export async function publishPrebuilt(): Promise<void> {
     const batch = prebuiltPublications.splice(0);
