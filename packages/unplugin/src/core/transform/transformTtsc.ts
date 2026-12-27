@@ -41,6 +41,7 @@ import { stripQuery } from "./utils/stripQuery";
 import { TtscGenerationProof } from "./validation/TtscGenerationProof";
 import type { TtscTransformHooks } from "./watch/TtscTransformHooks";
 import type { TtscWatchSelection } from "./watch/TtscWatchSelection";
+import { WATCH_PROJECT_GENERATION } from "./watch/WATCH_PROJECT_GENERATION";
 import { notifyRejectedGenerationInputs } from "./watch/notifyRejectedGenerationInputs";
 import { prepareProjectRecordDirectories } from "./watch/prepareProjectRecordDirectories";
 import { recordedDependencyWitnesses } from "./watch/recordedDependencyWitnesses";
@@ -304,7 +305,9 @@ async function runTransformTtsc(
         if (preparing) return undefined;
         continue;
       }
-      const grouped = hooks?.watchGeneration !== undefined;
+      const grouped =
+        hooks?.[WATCH_PROJECT_GENERATION] !== undefined ||
+        hooks?.watchGeneration !== undefined;
       let proof =
         grouped && epoch === undefined
           ? TtscGenerationProof.currentWatch(cached, file)

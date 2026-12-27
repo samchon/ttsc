@@ -2,6 +2,7 @@ import { MANAGED_PROJECT_RECORDS } from "../../bridge/MANAGED_PROJECT_RECORDS";
 import type { TtscProjectRegistration } from "./TtscProjectRegistration";
 import type { TtscWatchInput } from "./TtscWatchInput";
 import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
+import { WATCH_PROJECT_GENERATION } from "./WATCH_PROJECT_GENERATION";
 
 /**
  * How a host learns what one delivery depends on. A host takes one of two
@@ -32,11 +33,33 @@ import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
  */
 export interface TtscTransformHooks {
   /**
+   * Register the generation's inputs and this module's local inputs together.
+   * Call `affected` with resolved native paths to check this module against
+   * the current contents of the set. Return false for flat registration.
+   *
+   * @evidence contracts/common.md#principled-implementation The four arguments bind the predicate to this delivery as in v0.41.2 (samchon/ttsc#3508).
+   * @evidence contracts/common.md#clear-and-simple-design Hosts need only supply the changed paths for this module.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Refusal retains the per-module handoff.
+   * @evidence contracts/common.md#meaningful-documentation The comment specifies the path set and refusal.
+   * @evidence contracts/portability.md#os-neutral-implementation Changes use the native spellings registered with the host.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The host implements registration.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The host owns grouping.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature retains no data.
+   */
+  watchGeneration?: (
+    owner: string,
+    inputs: readonly TtscWatchInput[],
+    local: readonly TtscWatchInput[],
+    affected: (changed: ReadonlySet<string>) => boolean,
+  ) => boolean;
+
+  /**
    * Join a shared compiler generation with this module's routing and membership
    * inputs. `owner` names the generation and `project` the project it compiled,
    * which its later generations share. The callback can use `affected` to
-   * decide if changed paths reach a module of the generation. Returning false
-   * requests ordinary per-module registration.
+   * decide if changed paths reach a module of the generation. Supply one
+   * immutable set per change. This internal registration takes precedence
+   * over `watchGeneration`. Returning false requests flat registration.
    *
    * @evidence contracts/common.md#principled-implementation The callback receives the generation owner, its project and its input set, the module's input set, and the generation's invalidation predicate over its modules.
    * @evidence contracts/common.md#clear-and-simple-design The callback separates group registration from module dependency selection and reports whether it accepted the handoff.
@@ -47,7 +70,7 @@ export interface TtscTransformHooks {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The host decides whether its generation registrations can be shared.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The declaration retains no input set or native watcher.
    */
-  watchGeneration?: (
+  [WATCH_PROJECT_GENERATION]?: (
     owner: string,
     project: string,
     inputs: readonly TtscWatchInput[],

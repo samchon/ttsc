@@ -3,7 +3,6 @@ import path from "node:path";
 import type { InputObserverOperations } from "../observer/InputObserverOperations";
 import { createInputObserver } from "../observer/createInputObserver";
 import { hostDeclaresPolling } from "../transform/tracker/hostDeclaresPolling";
-import type { TtscTransformHooks } from "../transform/watch/TtscTransformHooks";
 import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
 import type { ViteDevServerLike } from "./ViteDevServerLike";
 import type { ViteServeInputWatch } from "./ViteServeInputWatch";
@@ -250,7 +249,9 @@ export function createViteServeInputWatch(
 
 /** The importers that share one generation's recorded inputs. */
 interface InputGroup {
-  affected: Parameters<NonNullable<TtscTransformHooks["watchGeneration"]>>[4];
+  affected: Parameters<
+    NonNullable<ViteServeInputWatch["replaceGeneration"]>
+  >[6];
 
   /** Each importer, with whether its reload was requested since it joined. */
   importers: Map<string, boolean>;

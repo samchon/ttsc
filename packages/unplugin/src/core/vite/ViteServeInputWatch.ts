@@ -1,5 +1,6 @@
 import type { TtscTransformHooks } from "../transform/watch/TtscTransformHooks";
 import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
+import type { WATCH_PROJECT_GENERATION } from "../transform/watch/WATCH_PROJECT_GENERATION";
 import type { ViteDevServerLike } from "./ViteDevServerLike";
 
 /**
@@ -52,7 +53,7 @@ export interface ViteServeInputWatch {
     importer: string,
     startedAt: number,
     ...registration: Parameters<
-      NonNullable<TtscTransformHooks["watchGeneration"]>
+      NonNullable<TtscTransformHooks[typeof WATCH_PROJECT_GENERATION]>
     >
   ): boolean;
 
