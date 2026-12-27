@@ -25,9 +25,9 @@ import { literalName } from "./literalName";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
  * @evidence contracts/common.md#meaningful-documentation The prose states what the answers decide and what a false match costs.
  * @evidence contracts/portability.md#os-neutral-implementation Relative specifiers are resolved by the native path functions; another spelling of a member only asks once more.
- * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members and bounded candidate checks per ancestor for a known package.
- * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps the member index across edits. A scan shares manifest readings and candidate presence checks.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is kept here.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over a text and one over new members. The first package lookup groups the normalized paths by installation.
+ * @evidence contracts/performance.md#reuse-equivalent-work A frozen Program list shares its path index across edits. Each scan owns its manifest readings and candidate presence checks.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One weak entry per indexed frozen list retains its members and any package groups. Callers own the observations on disk.
  */
 export namespace SourceImports {
   /**
@@ -234,25 +234,56 @@ export namespace SourceImports {
     return true;
   }
 
+  const programs = new WeakMap<readonly string[], Answers>();
+
   /**
-   * Index the members of one membership for `answered`.
+   * Start a scan over a reported Program. Only a frozen list of file names
+   * identifies the same members across edits (#3530).
+   *
+   * @evidence contracts/common.md#principled-implementation The same frozen string array gives the same native paths and package folders. Every scan starts without observations of files on disk.
+   * @evidence contracts/common.md#clear-and-simple-design The plan checks members and the joining scan also checks imports against the same index.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A readonly type alone cannot rule out edits through a mutable alias.
+   * @evidence contracts/common.md#meaningful-documentation The summary identifies the condition for reuse.
+   * @evidence contracts/portability.md#os-neutral-implementation The index uses native separators without assuming a case policy.
+   * @evidence contracts/performance.md#efficient-algorithms One lookup per scan. Only a miss inspects the list and checks whether it is frozen.
+   * @evidence contracts/performance.md#reuse-equivalent-work Scans share the normalized set and lazy package lookup. Each gets its own readings.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A weak key releases its index with the last owner of the list. Mutable inputs leave no entry.
+   */
+  export function program(files: readonly string[]): Answers {
+    let shared = programs.get(files);
+    if (shared === undefined) {
+      shared = index(files);
+      if (!Object.isFrozen(files)) return shared;
+      programs.set(files, shared);
+    }
+    return { ...shared };
+  }
+
+  /**
+   * Index members for `answered`. Relative imports use the paths alone.
    *
    * @evidence contracts/common.md#principled-implementation Members answer by their own path, and by the package folder they lie in.
-   * @evidence contracts/common.md#clear-and-simple-design One pass builds every table.
+   * @evidence contracts/common.md#clear-and-simple-design The package lookup shares the native paths already computed for membership.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only members count, never what else lies on disk.
    * @evidence contracts/common.md#meaningful-documentation The summary names the function that takes the index.
    * @evidence contracts/portability.md#os-neutral-implementation The compiler's slashes become native ones before a path is split.
-   * @evidence contracts/performance.md#efficient-algorithms One visit per member, whose path is divided only below a `node_modules` folder.
+   * @evidence contracts/performance.md#efficient-algorithms One visit per member. Only a package query needs another pass over distinct paths, splitting only those below node_modules.
    * @evidence contracts/performance.md#reuse-equivalent-work The index holds for as long as the members stay.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the index, which holds the members' own texts instead of others made of them.
    */
   export function index(files: Iterable<string>): Answers {
-    const packages = new Map<string, Map<string, Set<string>>>();
     const members = new Set<string>();
     for (const member of files) {
       const normalized = path.normalize(member);
-      const file = normalized === member ? member : normalized;
-      members.add(file);
+      members.add(normalized === member ? member : normalized);
+    }
+    let packages: Packages | undefined;
+    return { members, packages: () => (packages ??= groupPackages(members)) };
+  }
+
+  function groupPackages(members: ReadonlySet<string>): Packages {
+    const packages = new Map<string, Map<string, Set<string>>>();
+    for (const file of members) {
       if (!file.includes(`${path.sep}node_modules${path.sep}`)) continue;
       const parts = file.split(path.sep);
       const at = parts.lastIndexOf("node_modules");
@@ -275,7 +306,7 @@ export namespace SourceImports {
       if (!folders) scopes.set(parent, (folders = new Set()));
       folders.add(parts.slice(0, at + (scoped ? 3 : 2)).join(path.sep));
     }
-    return { members, packages };
+    return packages;
   }
 
   /**
@@ -340,8 +371,10 @@ type Answers = {
   /** The members' native paths. */
   members: ReadonlySet<string>;
   /** Package folders by import name and the parent of node_modules. */
-  packages: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
+  packages(): Packages;
 };
+
+type Packages = ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
 
 // A shared comment can follow several words. A call has already consumed
 // its parenthesis, so only the other two forms may still take one (#3074).
@@ -451,7 +484,7 @@ function entryStands(
   file: string,
 ): boolean {
   const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/s.exec(specifier)!;
-  const scopes = answers.packages.get(name!);
+  const scopes = answers.packages().get(name!);
   if (!scopes) return false;
   const start = path.dirname(path.normalize(file));
   let directory = start;

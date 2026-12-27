@@ -10,6 +10,7 @@ import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProje
 import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
+import { SourceImports } from "../input/SourceImports";
 import { isOutsideRelativePath } from "../isOutsideRelativePath";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import { isLinkedTransform } from "../sharedHost/isLinkedTransform";
@@ -43,8 +44,8 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
  * @evidence contracts/common.md#meaningful-documentation The prose identifies discovery, admission and fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Absolute native paths preserve the compiler spelling alongside physical package identity.
  * @evidence contracts/performance.md#efficient-algorithms One directory cache, owner map and registration map serve each invocation. An unrestricted root can reach the workspace root from a child package without listing candidates. At the workspace root, bounded discovery can rule out a compiler listing even with forwarded options.
- * @evidence contracts/performance.md#reuse-equivalent-work The check, or a watch's resident host, supplies membership when available, and one registration can serve multiple owners with distinct entry options. A certified edit of known sources costs one stat per edited file instead of another walk of the workspace.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One classification and one file list are kept per watched execution and leave with it; any other build keeps none. Persistent descriptor and binary reuse belongs to the source loader.
+ * @evidence contracts/performance.md#reuse-equivalent-work A frozen report shares its normalized paths with the joining scan. Each certified edit still checks the edited files on disk. One registration can serve owners with distinct entry options.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A watched execution holds its latest report and one classification with a snapshot for mutable inputs. Withdrawal clears both. Only a live frozen list retains its normalized index.
  */
 export namespace WorkspaceTransformPlan {
   type Execution = ReturnType<typeof BuildExecution.resolveExecutionContext>;
@@ -146,8 +147,8 @@ export namespace WorkspaceTransformPlan {
    * Compare the files the upstream compiler reported after an emit with those
    * its plan knew, and keep them for the next plan (samchon/ttsc#2470).
    *
-   * @param members The files the compile reported, or undefined when it
-   *   reported none; the next plan then lists.
+   * @param members The files the compile reported. An absent or withdrawn
+   *   report leaves the next plan to list the Program.
    * @returns True when a source joined that the plan did not know. It may
    *   belong to another package, so the caller plans again over `members`.
    * @evidence contracts/common.md#principled-implementation The compiler's own report judges the plan that let it emit.
@@ -155,37 +156,51 @@ export namespace WorkspaceTransformPlan {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Without a report nothing is remembered, and no joined source is taken for the project's own.
    * @evidence contracts/common.md#meaningful-documentation The parameter and the result say what each outcome asks of the caller.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Both lists carry the compiler's own spelling.
-   * @evidence contracts/performance.md#efficient-algorithms One set and one pass over the files.
-   * @evidence contracts/performance.md#reuse-equivalent-work The report spares the next plan a second load of the Program.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One list is kept for each watched execution and leaves with it.
+   * @evidence contracts/performance.md#efficient-algorithms An unchanged frozen list costs no traversal. Other reports need at most one ordered comparison and a set difference for joined sources.
+   * @evidence contracts/performance.md#reuse-equivalent-work The report spares the next plan a second load. Equal files in the same order transfer the classification to the new report.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A replacement or withdrawal releases the prior report. A watch keeps at most one classification and its list.
    */
   export function confirm(
     execution: Execution,
     members: readonly string[] | undefined,
   ): boolean {
-    nameFiles(execution, members);
     const known = programs.get(execution);
-    if (known === undefined) return false;
-    if (members === undefined) {
-      programs.delete(execution);
-      return false;
-    }
+    const planned = ownerships.get(execution)?.files;
+    nameFiles(execution, members);
+    if (known === undefined || !members?.length) return false;
     programs.set(execution, members);
+    return joined(planned ?? known, members);
+  }
+
+  /** A plan names the exact paths the compiler reported. */
+  function joined(
+    known: readonly string[],
+    members: readonly string[],
+  ): boolean {
+    if (known === members) return false;
     const named = new Set(known);
     return members.some((file) => !isDeclaration(file) && !named.has(file));
   }
 
   /**
-   * Name the files of a project that reaches no other package. Its answer needs
-   * none, so only the compile's report tells later which edits are its
-   * sources.
+   * A project that reaches no other package first learns its files here.
+   * Otherwise the classification follows an equal report, so later edits no
+   * longer compare it with the original listing (#3530).
    */
   function nameFiles(
     execution: Execution,
     files: readonly string[] | undefined,
   ): void {
+    if (!files?.length) {
+      programs.delete(execution);
+      ownerships.delete(execution);
+      return;
+    }
     const held = ownerships.get(execution);
-    if (held?.reachable === false && files !== undefined) held.files = files;
+    if (held === undefined || held.files === files) return;
+    if (!held.reachable) held.files = files;
+    else if (!same(held.files!, files)) ownerships.delete(execution);
+    else if (Object.isFrozen(files)) held.files = files;
   }
 
   /**
@@ -199,7 +214,8 @@ export namespace WorkspaceTransformPlan {
   ): Ownership | undefined {
     const held = ownerships.get(execution);
     if (edited === undefined || held?.files === undefined) return undefined;
-    const sources = new Set(held.files.map((file) => path.normalize(file)));
+    if (edited.length === 0) return held;
+    const sources = SourceImports.program(held.files).members;
     return edited.every(
       (file) =>
         sources.has(file) &&
@@ -357,10 +373,14 @@ export namespace WorkspaceTransformPlan {
           ? standing
           : assign(files);
       const { owners } = answer;
-      const unowned = [...answer.unowned];
       if (inputs !== undefined && answer !== standing)
         ownerships.set(execution, {
-          files: reachable ? files : operations.files,
+          // An alias can change a caller's array after we assign the owners.
+          files: reachable
+            ? Object.isFrozen(files)
+              ? files
+              : Object.freeze(files.slice())
+            : operations.files,
           reachable,
           owners,
           unowned: answer.unowned,
@@ -414,6 +434,15 @@ export namespace WorkspaceTransformPlan {
         continue;
       }
       const { entries, registrations, transforms } = admission;
+      if (
+        transforms.length === 0 ||
+        (!alone && admission.roots.every((root) => root === undefined))
+      ) {
+        if (!unproved()) return yield* ordinary();
+        files = undefined;
+        continue;
+      }
+      const unowned = [...answer.unowned];
       const projects = [
         {
           cwd: execution.projectRoot,
@@ -426,11 +455,6 @@ export namespace WorkspaceTransformPlan {
         const sources = owners.get(tsconfig)!;
         if (cwd === undefined) appendItems(unowned, sources);
         else projects.push({ cwd, tsconfig, sources });
-      }
-      if ((projects.length === 1 && !alone) || transforms.length === 0) {
-        if (!unproved()) return yield* ordinary();
-        files = undefined;
-        continue;
       }
       const plan = JSON.stringify({
         projects,
@@ -463,13 +487,15 @@ export namespace WorkspaceTransformPlan {
         if (result !== undefined) {
           const members = result.programFiles;
           if (members !== undefined) {
-            programs.set(execution, members);
+            const planned = ownerships.get(execution)?.files;
+            nameFiles(execution, members);
+            if (members.length !== 0) programs.set(execution, members);
             // The host refused a source that joined its Program. It keeps that
             // Program, so asking with the completed plan only emits.
-            const named = new Set(files);
             if (
               result.status !== 0 &&
-              members.some((file) => !isDeclaration(file) && !named.has(file))
+              members.length !== 0 &&
+              joined(planned ?? files, members)
             ) {
               files = members;
               current = true;
@@ -537,8 +563,9 @@ export namespace WorkspaceTransformPlan {
 
   function same(left: readonly string[], right: readonly string[]): boolean {
     return (
-      left.length === right.length &&
-      left.every((file, index) => file === right[index])
+      left === right ||
+      (left.length === right.length &&
+        left.every((file, index) => file === right[index]))
     );
   }
 

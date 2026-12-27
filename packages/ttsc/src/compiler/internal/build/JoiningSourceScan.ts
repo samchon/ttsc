@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import type { ResidentCheckRequest } from "../ResidentCheckRequest";
 import { SourceImports } from "../input/SourceImports";
 
@@ -27,8 +25,8 @@ import { SourceImports } from "../input/SourceImports";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An import nobody plainly answers is never taken for a harmless one.
  * @evidence contracts/common.md#meaningful-documentation The prose states both ways a source joins and what is remembered.
  * @evidence contracts/portability.md#os-neutral-implementation Changed paths and members are compared as native paths; another spelling of a member only lists once more.
- * @evidence contracts/performance.md#efficient-algorithms Only changed files are read. Only a new name or context needs a member index.
- * @evidence contracts/performance.md#reuse-equivalent-work The same imports in the same context ask nothing after a body edit.
+ * @evidence contracts/performance.md#efficient-algorithms Only changed files are read. A new package name or context can require grouping the members by package.
+ * @evidence contracts/performance.md#reuse-equivalent-work The plan and scan share the index of each frozen list. Unchanged imports in the same context need no resolution.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Each edited member keeps its imports and at most one prefix digest until an emit whose changes were not read here.
  */
 export class JoiningSourceScan {
@@ -36,6 +34,8 @@ export class JoiningSourceScan {
     string,
     { imports: ReadonlySet<string>; context?: string }
   >();
+  /** Which members the retained imports were last checked against (#3530). */
+  private checked: WeakRef<ReadonlySet<string>> | undefined;
 
   /**
    * Whether the changes may bring in a source the known members lack.
@@ -47,24 +47,28 @@ export class JoiningSourceScan {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A changed path that is no member, or cannot be read, counts as one that may.
    * @evidence contracts/common.md#meaningful-documentation The parameters state which emit each belongs to.
    * @evidence contracts/portability.md#os-neutral-implementation Paths are normalized before they are compared.
-   * @evidence contracts/performance.md#efficient-algorithms One reading per changed member and at most one index.
-   * @evidence contracts/performance.md#reuse-equivalent-work A known name skips lookup only while the evidence for its occurrence holds.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The index is dropped on return, and the imports of a source that is no member any more before the comparison.
+   * @evidence contracts/performance.md#efficient-algorithms One lookup per change and one reading per changed member. Only a new or mutable membership needs normalization and a pass over the remembered imports.
+   * @evidence contracts/performance.md#reuse-equivalent-work A known name skips lookup only while its context holds. The plan shares only paths and package groups with the scan.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The list owns the index. Disk observations expire on return. A departed member loses its imports before the comparison, even on a change without edits.
    */
   public joins(
     change: ResidentCheckRequest | undefined,
     members: readonly string[],
   ): boolean {
-    if (change?.complete !== true) this.forget();
+    if (change?.complete !== true || members.length === 0) this.forget();
     let joins = change?.invalidate === true;
     const changed = change?.changed ?? [];
+    if (changed.length === 0 && this.known.size === 0) return joins;
+    const index = SourceImports.program(members);
+    const named = index.members;
+    if (this.checked?.deref() !== named) {
+      // One that left may be edited unread before it returns.
+      for (const file of this.known.keys())
+        if (!named.has(file)) this.known.delete(file);
+      this.checked = new WeakRef(named);
+    }
     if (changed.length === 0) return joins;
-    const named = new Set(members.map((file) => path.normalize(file)));
-    // One that left may be edited unread before it returns.
-    for (const file of this.known.keys())
-      if (!named.has(file)) this.known.delete(file);
     const external = new Set(change!.external);
-    let index: ReturnType<typeof SourceImports.index> | undefined;
     for (const file of changed) {
       if (!named.has(file)) {
         joins ||= !external.has(file);
@@ -86,7 +90,6 @@ export class JoiningSourceScan {
         if (joins) break;
         if (last?.context === source.context && last?.imports.has(specifier))
           continue;
-        index ??= SourceImports.index(members);
         joins = !SourceImports.answered(index, specifier, file);
       }
     }
@@ -109,5 +112,6 @@ export class JoiningSourceScan {
    */
   public forget(): void {
     this.known.clear();
+    this.checked = undefined;
   }
 }
