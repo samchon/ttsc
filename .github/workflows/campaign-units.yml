@@ -3643,6 +3643,7 @@ jobs:
             'test-metro' = 'evidence_cache_stores_fail_closed,evidence_cache_clear_stops_pending_publications,evidence_cache_rewrap_uses_the_new_context,fact_pack_'
             'test-unplugin' = 'linux_watch_,linux_directory_observer_,input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags,vite_compiler_watch_preserves_race_and_fallback_lifetimes'
             'test-ttsc' = @(
+              'e2etrace_preserves_failed_spawn'
               'watch_type_check_reports,shown_options,ordinary_builds'
               'watch_topology_preserves_response,runtime_builds_equal_a_fresh_compile_after_any_edit'
               'project_root_lists,prepared_runs,single_file_emit,in_memory_transform,resolvetsgo,sidecar_env'
@@ -4452,7 +4453,22 @@ jobs:
             git restore --source=HEAD --worktree -- @leaseSources
             if ($LASTEXITCODE) { throw 'Cannot restore the lease admission check' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers + $rootInputs + $scans + $admission + $lease)
+          $traceRow = [pscustomobject]@{
+            issue = '3502'
+            unit = 'test-ttsc'
+            name = 'trace_row_publication'
+            reason = 'first trace row exposed'
+          }
+          $traceSource = 'packages/ttsc/src/internal/appendTraceRow.ts'
+          try {
+            git restore --source=c9112af1c95bb8493fd101a4eb88d1bf05a1c177 --worktree -- $traceSource
+            if ($LASTEXITCODE) { throw 'Cannot restore the direct trace append' }
+            Invoke-AuditedUnits 'c9112af1c' @($traceRow)
+          } finally {
+            git restore --source=HEAD --worktree -- $traceSource
+            if ($LASTEXITCODE) { throw 'Cannot restore trace publication' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers + $rootInputs + $scans + $admission + $lease + $traceRow)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

@@ -9,8 +9,8 @@ import { ResidentCheckProcess } from "../../../../../packages/ttsc/src/compiler/
  * A late request would have no reply and no later rejection.
  *
  * 1. Leave one request waiting and retire the client from the next payload.
- * 2. Require one retirement command, no second request and the same rejection
- *    for both callers and a later one.
+ * 2. Require one retirement command, no second request and the same rejection for
+ *    both callers and a later one.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client posts commands to an in-process owner and rejects callers through its public API.
  * @evidence contracts/testing.md#independent-expectations The expected command order and failure come from the authored retirement.
