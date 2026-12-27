@@ -2,14 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createProjectTempDirectory } from "../../internal/createProjectTempDirectory";
+import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
 import { EmitOwnershipIndex } from "./EmitOwnershipIndex";
 import { WatchInputPublication } from "./build/WatchInputPublication";
 import { runBuild } from "./build/runBuild";
 import { CompilerProjectSelection } from "./project/CompilerProjectSelection";
 import { readProjectConfig } from "./project/readProjectConfig";
-import { readEffectiveCompilerOptions } from "./readEffectiveCompilerOptions";
-import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
 /**
  * Emit one source file by building its project into a temporary directory.
@@ -32,14 +31,17 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * discovery. Watch-input handlers must complete synchronously; use
  * {@link runSingleFileEmit.async} for promise-returning handlers.
  *
- * @returns The transformed JavaScript source text.
- * @throws When the build exits non-zero, proves no JavaScript for the requested
- *   source or cannot establish unique ownership.
+ * A launcher request that explicitly suppresses JavaScript checks membership
+ * in the compiler's reported Program instead. A spelling miss can require a
+ * physical identity lookup for every member (#3495).
+ *
+ * @returns JavaScript text or an empty string for a launcher check.
+ * @throws On build failure, a missing source or ambiguous ownership.
  * @evidence contracts/common.md#principled-implementation The supplied invocation selection or legacy locator establishes one project and compiler argument base; current response observations, effective rootDir precedence and isolated emission preserve that producing invocation; its emitted-source provenance and current physical source identity select the actual written output before optional caller-directed writing.
  * @evidence contracts/common.md#clear-and-simple-design One operation owns project emission, optional public copy and returned text. A supplied existing selection replaces repeated discovery; delegated option interpretation and provenance retain their owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing or ambiguous provenance cannot become ownership through basename, source-map presence or extension precedence; inferred-root pinning addresses the compiler's injected-outDir requirement.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain exact-source selection, missing owned output and temporary lifetime.
- * @evidence contracts/performance.md#efficient-algorithms A supplied project avoids another discovery; otherwise legacy discovery remains. Sequential response freshness checks and effective-option inspection precede one full project build, followed by publication reobservation. Output enumeration visits directory entries and sorts output paths; provenance indexing resolves native output identities and processes source associations. Only selected output content is read here, with optional caller output writing; path/association/output bytes and delegated native/build costs remain part of this call.
+ * @evidence contracts/performance.md#efficient-algorithms One project build owns compiler option reporting. A check searches its reported files and resolves aliases on a spelling miss. An emit enumerates and sorts outputs, indexes producer associations and reads only the selected file. Both paths verify the supplied response observations.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This invocation observes the project's current compiler/plugin effects and owns no valid-generation cache; equivalent build sharing belongs to higher-level runtime owners.
  *
@@ -98,23 +100,10 @@ export namespace runSingleFileEmit {
       });
     const tsconfig = project.path;
     const compilerArgsCwd = selection?.compilerArgsCwd ?? project.root;
-    if (selection !== undefined)
-      CompilerProjectSelection.assertCurrent(selection);
-    // The root tsgo lays the outputs against: a `--rootDir` forwarded on the
-    // command line, which reaches it after the config; otherwise the declared
-    // one, which `readProjectConfig` already absolutized; otherwise the project's
-    // own directory, which `pinInferredRootDir` hands it below.
-    const effective = readEffectiveCompilerOptions(
-      project,
-      options.passthrough,
-      options.binary,
-      SidecarEnvironment.reader(options.env),
-      compilerArgsCwd,
-    )?.("rootDir");
-    const rootDir =
-      typeof effective === "string"
-        ? path.resolve(compilerArgsCwd, effective)
-        : project.root;
+    const checkOnly =
+      selection !== undefined &&
+      options.out === undefined &&
+      CompilerProjectSelection.fileEmit(selection) === "check";
     if (selection !== undefined)
       CompilerProjectSelection.assertCurrent(selection);
     const outDir = createProjectTempDirectory(
@@ -140,7 +129,7 @@ export namespace runSingleFileEmit {
         // declares no output at all, while the producing invocation reports its
         // actual source/output ownership separately.
         pinInferredRootDir: true,
-        reportProgramFiles: options.onProgramFiles !== undefined,
+        reportProgramFiles: checkOnly || options.onProgramFiles !== undefined,
         resolvedProject: project,
         tsconfig,
       });
@@ -155,9 +144,21 @@ export namespace runSingleFileEmit {
             (result.stderr || result.stdout),
         );
       }
+      if (checkOnly) {
+        CompilerProjectSelection.assertCurrent(selection);
+        const files = result.programFiles ?? [];
+        if (!files.includes(sourceFile)) {
+          const identities = createFilesystemPathIdentityContext();
+          const source = identities.resolve(sourceFile).key;
+          if (!files.some((file) => identities.resolve(file).key === source))
+            throw new Error(
+              `ttsc single-file check: ${tsconfig} did not report ${sourceFile} in its Program`,
+            );
+        }
+        return "";
+      }
       const emitted = new EmitOwnershipIndex({
         emitDir: outDir,
-        rootDir,
         emittedSources: result.emittedSources,
         emittedSourceProofFailures: result.emittedSourceProofFailures,
         outputs: EmitOwnershipIndex.listOutputs(outDir),

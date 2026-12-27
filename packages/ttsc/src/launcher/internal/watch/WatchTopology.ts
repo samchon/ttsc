@@ -7039,17 +7039,17 @@ function resolveWatchTopology(
     );
     if (
       positionalInputs.length === 1 &&
-      (options.emit ?? project.compilerOptions.noEmit !== true)
+      CompilerProjectSelection.fileEmit(selection, options.emit) === "copy"
     ) {
       const output = resolveSingleFileOutput(
         {
           cliOutDir: options.outDir,
           cwd: options.cwd,
           file: positionalInputs[0]!,
-          passthrough: options.passthrough,
           tsconfig: options.tsconfig,
         },
         project,
+        assignments,
       );
       addPaths(fixedOutputFiles, [output], identities);
       addOutput(output);

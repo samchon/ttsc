@@ -4226,7 +4226,37 @@ jobs:
             git restore --source=HEAD --worktree -- @launchOwners
             if ($LASTEXITCODE) { throw 'Cannot restore shared launch preparation' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment)
+          $positional = @(
+            [pscustomobject]@{
+              issue = '3495'
+              unit = 'test-ttsc'
+              name = 'positional_response_options_control_the_public_copy'
+              reason = 'positional response output'
+            }
+            [pscustomobject]@{
+              issue = '3495'
+              unit = 'test-ttsc'
+              name = 'watch_topology_models_effective_adjacent_and_incremental_outputs'
+              reason = 'positional response watch output'
+            }
+          )
+          $positionalOwners = @(
+            'packages/ttsc/src/compiler/internal/EmitOwnershipIndex.ts'
+            'packages/ttsc/src/compiler/internal/project/CompilerProjectSelection.ts'
+            'packages/ttsc/src/compiler/internal/runSingleFileEmit.ts'
+            'packages/ttsc/src/launcher/internal/resolveSingleFileOutput.ts'
+            'packages/ttsc/src/launcher/internal/runTtsc.ts'
+            $topology
+          )
+          try {
+            git restore --source=eb6679e09137e6b61ea34ff579f5048cb61b36e6 --worktree -- @positionalOwners
+            if ($LASTEXITCODE) { throw 'Cannot restore positional output planning' }
+            Invoke-AuditedUnits 'eb6679e09' $positional
+          } finally {
+            git restore --source=HEAD --worktree -- @positionalOwners
+            if ($LASTEXITCODE) { throw 'Cannot restore the shared positional output decision' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

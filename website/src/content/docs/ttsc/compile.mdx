@@ -61,6 +61,8 @@ If the binding cannot load, `ttsc` warns once (`TTSC_WATCH_FSEVENTS_UNAVAILABLE`
 
 Compiler response files participate in project selection and the watch session. Visible `-p`, `--project` and `--tsconfig` operands resolve against the invocation directory. Their order beside response-file project options determines the final config; that config supplies the plugin selection, compiler membership and output policy. The visible project locator establishes the original compiler argument directory before response expansion. Relative response filenames and compiler options keep that directory even when a response selects another project. Editing a response file reloads selection and output classification. A project reset (`null` or an empty value) searches from the compiler argument directory.
 
+For a positional file such as `ttsc src/view.tsx @flags.rsp`, the launcher and watcher use the same JSX suffix and honor a response-file reset of the configured output directory. An explicit launcher `--outDir` still controls where the single file is copied. If the forwarded options request `--noEmit` or `--emitDeclarationOnly`, the launcher checks that the compiler included the source and copies no JavaScript.
+
 On POSIX, a selected config and its project root must have physical paths that can be represented as UTF-8. A symlink to a path containing invalid UTF-8 bytes produces a configuration error before the config is read.
 
 Each cycle resolves the config of every delegated workspace project. The watch rechecks the project if its config disappears, becomes available again or resolves to a different target. The check uses the workspace path and follows the projects it reports.

@@ -527,7 +527,8 @@ function runSingleFile(
   const file = path.resolve(cwd, options.files[0]!);
   const selection = CompilerProjectSelection.read({ ...options, cwd, file });
   const project = selection.project;
-  const emit = options.emit ?? project.compilerOptions.noEmit !== true;
+  const emit =
+    CompilerProjectSelection.fileEmit(selection, options.emit) === "copy";
   // The emitter reaches the runtime bundle through its ownership index.
   // A project build and a project watch never need that index (#3308).
   const {
@@ -542,10 +543,10 @@ function runSingleFile(
         cliOutDir: options.outDir,
         cwd,
         file,
-        passthrough: options.passthrough,
         tsconfig: options.tsconfig,
       },
       project,
+      selection.assignments,
     );
   }
   const result = execute({ ...options, cwd, file, out }, selection);

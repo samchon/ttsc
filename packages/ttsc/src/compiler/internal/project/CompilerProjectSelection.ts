@@ -159,6 +159,38 @@ export namespace CompilerProjectSelection {
   }
 
   /**
+   * Decide what a positional invocation can publish (#3495).
+   *
+   * Forwarded options can suppress the private JavaScript emit. The launcher
+   * forbids a public copy in check mode even after a reset.
+   *
+   * @evidence contracts/common.md#principled-implementation A reset clears the project's noEmit. The private build clears configured declaration-only mode before applying the forwarded options.
+   * @evidence contracts/common.md#clear-and-simple-design The launcher and watch use the same decision. The producer distinguishes a private emit from a check with no JavaScript to look up.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The selected compiler assignments include inspected response files and retain native argument order.
+   * @evidence contracts/common.md#meaningful-documentation The summary identifies the two levels of output control and their order.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation This decision reads booleans and a reset from canonical names.
+   * @evidence contracts/performance.md#efficient-algorithms Two map lookups and a configured boolean suffice.
+   * @evidence contracts/performance.md#reuse-equivalent-work Both readers use the assignments already prepared for project selection.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The operation retains nothing.
+   */
+  export function fileEmit(
+    selection: ReturnType<typeof read>,
+    emit?: boolean,
+  ): "check" | "private" | "copy" {
+    const noEmit = selection.assignments.get("noEmit");
+    if (
+      noEmit === true ||
+      selection.assignments.get("emitDeclarationOnly") === true
+    )
+      return "check";
+    if (emit === false) return "private";
+    if (emit === true || noEmit === false || noEmit === null) return "copy";
+    return selection.project.compilerOptions.noEmit === true
+      ? "private"
+      : "copy";
+  }
+
+  /**
    * Reject a changed response generation before a consumer publishes or runs
    * it. This is a sequential reobservation, not an atomic producer snapshot.
    *

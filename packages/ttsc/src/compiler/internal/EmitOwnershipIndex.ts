@@ -41,8 +41,8 @@ export class EmitOwnershipIndex {
   /** Absolute native directory containing this build's isolated outputs. */
   public readonly emitDir: string;
 
-  /** Source root retained as build context, without inferring output ownership. */
-  public readonly rootDir: string;
+  /** Optional runtime context. Only the producer record proves ownership. */
+  public readonly rootDir?: string;
 
   /** A second distinct output makes this source ambiguous (#3118). */
   private readonly bySource = new Map<string, string | Set<string>>();
@@ -62,8 +62,8 @@ export class EmitOwnershipIndex {
     /** Native isolated output directory owned by the build. */
     emitDir: string;
 
-    /** Native source-root context of the completed invocation. */
-    rootDir: string;
+    /** Native source root when already known to the runtime. */
+    rootDir?: string;
 
     /** Only an admitted runtime result authorizes reading a private bundle. */
     bundledOutputs?: true;
@@ -90,7 +90,7 @@ export class EmitOwnershipIndex {
         : undefined;
     if (props.bundledOutputs === true && this.bundle === undefined)
       throw new Error("ttsc: admitted runtime output bundle is missing");
-    this.rootDir = path.resolve(props.rootDir);
+    if (props.rootDir !== undefined) this.rootDir = path.resolve(props.rootDir);
     const inputRoot = path.resolve(props.emitDir);
     const inputPrefix = inputRoot + path.sep;
     // The private directory holds only what the compiler wrote into it, so a
