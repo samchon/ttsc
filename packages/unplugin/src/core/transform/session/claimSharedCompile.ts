@@ -567,8 +567,8 @@ function releaseLock(lock: string, token: string): void {
 }
 
 /**
- * A takeover after the ownership check removes the private destination.
- * A delayed unlink by name could instead remove the successor's manifest.
+ * A takeover after the ownership check removes the private destination. A
+ * delayed unlink by name could instead remove the successor's manifest.
  */
 async function retireManifest(
   file: string,
@@ -632,7 +632,8 @@ function holdLock(
         } catch (error) {
           // Windows refuses to replace a file another worker has open.
           if (!owns(lock, token)) throw error;
-          if (!(await retireManifest(publication, lock, token, io))) throw error;
+          if (!(await retireManifest(publication, lock, token, io)))
+            throw error;
           await io.rename(temporary, publication);
         }
         await confirm();

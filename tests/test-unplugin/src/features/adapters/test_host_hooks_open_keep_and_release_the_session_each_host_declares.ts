@@ -36,8 +36,8 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *    qualifies its fallback storage (samchon/ttsc#2444). Deliver a module whose
  *    output no cache may hold, and start webpack passes over records that
  *    cannot be proven, and then can.
- * 4. Build one project in two workers and outside a pool. Hold a watching
- *    host's manifest write through delivery and restart after it finishes.
+ * 4. Build one project in two workers and outside a pool. Hold a watching host's
+ *    manifest write through delivery and restart after it finishes.
  *
  * @evidence contracts/testing.md#behavioral-verification Real plugin hooks use a supplied compiler, bridge and serve observer. The store waits at the native manifest move until all module deliveries finish. Restart checks compilation counts after the move.
  * @evidence contracts/testing.md#independent-expectations Every call list and compile count is written from the host's documented lifecycle, not read from the plugin.
