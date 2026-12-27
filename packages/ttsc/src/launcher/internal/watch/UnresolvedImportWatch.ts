@@ -120,19 +120,23 @@ export class UnresolvedImportWatch {
    * Take an event of a directory the topology hears itself.
    *
    * @param location The entry it names, or none when the names were lost.
-   * @returns Whether the entry is a file waited for, one an import ended at or
-   *   a manifest it read. Its own state then decides whether a build starts,
-   *   and nothing else has to be asked about it.
+   * @returns Whether the entry exactly names a file or manifest waited for
+   *   and the topology has no member there. Only then can this watch take
+   *   sole responsibility for the event (#3480).
    * @evidence contracts/common.md#principled-implementation The event only asks the question the place's present state answers.
    * @evidence contracts/common.md#clear-and-simple-design `PlaceWatch` decides as for its own watchers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over; that search names the files that appeared.
    * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
-   * @evidence contracts/portability.md#os-neutral-implementation Two paths are equal where Node's `path.relative` finds them so: Windows folds their case and no other platform does.
-   * @evidence contracts/performance.md#efficient-algorithms An event costs two lookups however many places wait. Indexing visits each place and its new ancestors once.
+   * @evidence contracts/portability.md#os-neutral-implementation A folded spelling prompts a check. The topology's own member lookup and exact spelling decide exclusive delivery.
+   * @evidence contracts/performance.md#efficient-algorithms An event costs a bounded number of lookups however many places wait. Indexing visits each place and its new ancestors once.
    * @evidence contracts/performance.md#reuse-equivalent-work Every event shares one index until the places are replaced.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One index belongs to the present places, and close drops it.
    */
   public hear(location?: string): boolean {
+    if (this.places.places.length === 0) {
+      this.named = undefined;
+      return false;
+    }
     if (location === undefined) {
       if (
         this.places.places.some(
@@ -145,11 +149,12 @@ export class UnresolvedImportWatch {
         this.places.hear();
       return false;
     }
-    const key = nativeKey(location);
+    const resolved = path.resolve(location);
+    const key = PlaceWatch.candidateKey(resolved);
     const { above, ends } = this.namedPlaces();
-    const named = ends.get(key);
-    if (named !== undefined || above.has(key)) this.places.hear(location);
-    return named === true;
+    if (!ends.has(key) && !above.has(key)) return false;
+    this.places.hear(resolved);
+    return ends.get(resolved) === true && !this.topology.holds(resolved);
   }
 
   /**
@@ -164,9 +169,11 @@ export class UnresolvedImportWatch {
     const ends = new Map<string, boolean>();
     for (const { kind, path: place } of places) {
       if (kind === "directory") continue;
-      const key = nativeKey(place);
+      const resolved = path.resolve(place);
+      const key = PlaceWatch.candidateKey(resolved);
+      if (!ends.has(key)) ends.set(key, false);
       // The members can have been found through the same link.
-      ends.set(key, ends.get(key) === true || kind !== "link");
+      if (kind !== "link") ends.set(resolved, true);
       // What a directory above it took along names nothing below that.
       if (kind === "file") continue;
       for (
@@ -237,53 +244,59 @@ export class UnresolvedImportWatch {
   /** Ask where the present imports were looked for, until the answer is theirs. */
   private async ask(): Promise<void> {
     await Promise.resolve();
-    while (!this.closed && this.stale) {
-      const imports = this.imports;
-      this.stale = false;
-      let located: ReturnType<typeof locateUnresolvedImports>;
-      try {
-        located = await this.topology.locate();
-      } catch (error) {
-        if (this.closed) break;
-        if (this.stale || this.imports !== imports) continue;
-        // The next build's report asks again.
-        this.stale = true;
-        this.topology.onError(error);
+    try {
+      while (!this.closed && this.stale) {
+        const imports = this.imports;
+        this.stale = false;
+        try {
+          const located = await this.topology.locate();
+          if (this.closed) break;
+          if (this.stale || this.imports !== imports) continue;
+          this.install(located);
+        } catch (error) {
+          if (this.closed) break;
+          if (this.stale || this.imports !== imports) continue;
+          // A failed lookup or registration must not keep a rejected
+          // question in place of the next report (#3481).
+          this.stale = true;
+          this.topology.onError(error);
+        }
         break;
       }
-      if (this.closed) break;
-      if (this.stale || this.imports !== imports) continue;
-      const places = located.places.filter(
-        // The topology follows its own members.
-        ({ kind, path: file }) =>
-          kind !== "found" || !this.topology.holds(file),
-      );
-      this.places.expect([
-        ...places.map((place) =>
-          place.kind === "directory"
-            ? { ...place, entries: true as const }
-            : place,
-        ),
-        ...passedLinks(places),
-      ]);
-      this.answered = true;
-      try {
-        this.places.settle();
-      } finally {
-        this.answered = false;
-      }
-      const hears = this.topology.hears();
-      const unseen = located.files.find(
-        (file) =>
-          !this.topology.holds(file) &&
-          (hears(path.dirname(file)) === false ||
-            WatchFileSnapshot.stat(file) === undefined),
-      );
-      if (unseen !== undefined)
-        this.announce([{ kind: "found", path: unseen }], true);
-      break;
+    } finally {
+      this.asking = undefined;
     }
-    this.asking = undefined;
+  }
+
+  /** Apply the current answer and account for changes during registration. */
+  private install(located: ReturnType<typeof locateUnresolvedImports>): void {
+    const places = located.places.filter(
+      // The topology follows its own members.
+      ({ kind, path: file }) => kind !== "found" || !this.topology.holds(file),
+    );
+    this.places.expect([
+      ...places.map((place) =>
+        place.kind === "directory"
+          ? { ...place, entries: true as const }
+          : place,
+      ),
+      ...passedLinks(places),
+    ]);
+    this.answered = true;
+    try {
+      this.places.settle();
+    } finally {
+      this.answered = false;
+    }
+    const hears = this.topology.hears();
+    const unseen = located.files.find(
+      (file) =>
+        !this.topology.holds(file) &&
+        (hears(path.dirname(file)) === false ||
+          WatchFileSnapshot.stat(file) === undefined),
+    );
+    if (unseen !== undefined)
+      this.announce([{ kind: "found", path: unseen }], true);
   }
 
   /**
@@ -339,17 +352,11 @@ type Place = UnresolvedImportPlace & { readonly entries?: true };
 type NamedPlaces = {
   /** The directories above a place that can move with them. */
   readonly above: ReadonlySet<string>;
-  /** The places themselves, and whether one is more than a link. */
+  /** Folded candidates, with true only at exact non-link spellings. */
   readonly ends: ReadonlyMap<string, boolean>;
   /** The list this index was made from. */
   readonly places: readonly Place[];
 };
-
-/** Equal for two paths that `path.relative` finds equal. */
-function nativeKey(location: string): string {
-  const resolved = path.resolve(location);
-  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-}
 
 /**
  * The links passed on the way to the places. Where one leads nowhere, what it

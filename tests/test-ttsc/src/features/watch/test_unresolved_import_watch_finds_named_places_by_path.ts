@@ -13,8 +13,8 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * (samchon/ttsc#3441).
  *
  * 1. Wait at one place of every kind. Name each one, what lies above, beside and
- *    below it, and another spelling of its case: only the named place answers,
- *    and only what can have moved it asks about it.
+ *    below it, and another spelling of its case. A folded match asks about
+ *    the place but leaves a tracked member's event to the topology.
  * 2. Wait at 200 files and hear 100 unrelated edits: the places are read at most
  *    once. Hear 100 more after a build that left the same imports unresolved:
  *    they are not read again.
@@ -22,7 +22,7 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner answers authored events over real files. A counting property shows how often a burst reads the places.
  * @evidence contracts/testing.md#independent-expectations Every row follows from what an event can say: its own entry, or a directory that took along what lies below it. A missing file cannot leave with its directory.
- * @evidence contracts/testing.md#distinguishing-cases Each kind of place; an equal, enclosing, sibling and nested name; a case that only Windows folds; a second burst and replaced places. On the unrepaired code the burst reads every place once per event.
+ * @evidence contracts/testing.md#distinguishing-cases Each kind of place, exact and folded member lookups, enclosing and nested names, a second burst and replaced places separate event ownership from rechecking.
  * @evidence contracts/testing.md#execution-ownership One in-process owner per step over a test-owned directory; no compiler or native watch starts.
  */
 export async function test_unresolved_import_watch_finds_named_places_by_path(): Promise<void> {
@@ -37,11 +37,12 @@ export async function test_unresolved_import_watch_finds_named_places_by_path():
     new Promise((resolve) => setImmediate(resolve));
 
   let places: UnresolvedImportPlace[] = [];
+  let member: ((file: string) => boolean) | undefined;
   const builds: (string | undefined)[] = [];
   const watch = new UnresolvedImportWatch({
     // The topology hears every directory, so its events are the only ones.
     hears: () => () => true,
-    holds: () => false,
+    holds: (file) => member?.(file) === true,
     inspect: () => ({ directories: [], holds: false }),
     locate: async () => ({ files: [], places }),
     onAppear: (location) => builds.push(location),
@@ -74,7 +75,17 @@ export async function test_unresolved_import_watch_finds_named_places_by_path():
         stamp: UnresolvedImportPlace.stamp(manifest),
       },
     ]);
-    const folds = process.platform === "win32";
+    const upper = at("src", "MISSING.ts");
+    const lower = at("src", "missing.ts");
+    for (const folds of [false, true]) {
+      member = (file) => file === upper || (folds && file === lower);
+      assert.equal(watch.hear(upper), false, "folded lookup candidate claimed");
+      assert.ok(watch.pending, "folded lookup candidate ignored");
+      await turn();
+      assert.equal(watch.hear(lower), !folds, "member takes its own event");
+      await turn();
+    }
+    member = undefined;
     for (const [location, named, asks] of [
       [at("src", "missing.ts"), true, true],
       [at("pkg", "index.js"), true, true],
@@ -89,8 +100,8 @@ export async function test_unresolved_import_watch_finds_named_places_by_path():
       [at("pk"), false, false],
       [at("src", "other.ts"), false, false],
       [at("pkg", "index.js", "below"), false, false],
-      [at("src", "MISSING.ts"), folds, folds],
-      [at("PKG"), false, folds],
+      [upper, false, true],
+      [at("PKG"), false, true],
     ] as [string, boolean, boolean][]) {
       const name = path.relative(base, location);
       assert.equal(watch.hear(location), named, `${name}: names a place`);
