@@ -826,7 +826,7 @@ async function prunePublications(
       .map(async (entry) => {
         const file = path.join(store, entry);
         const name = entry.slice(0, -".json".length);
-        const stat = await io.stat(file);
+        const stat = await io.stat(file, { bigint: true });
         const manifest = await manifestKeys(file, stat, memo, io);
         return {
           entry,
@@ -835,8 +835,8 @@ async function prunePublications(
           live:
             generations.delete(`${name}.${manifest.fingerprint}`) ||
             live.has(name),
-          size: stat.size,
-          used: stat.mtimeMs,
+          size: Number(stat.size),
+          used: stat.mtimeNs,
           keys: manifest.keys,
         };
       }),
@@ -850,7 +850,7 @@ async function prunePublications(
   // slots and payloads before charging anything to history (#3240).
   dated.sort(
     (left, right) =>
-      Number(right.live) - Number(left.live) || right.used - left.used,
+      Number(right.live) - Number(left.live) || Number(right.used - left.used),
   );
   const sizeOf = async (key: string): Promise<number> => {
     const known = memo.sizes.get(key);
@@ -978,7 +978,7 @@ async function prunePublications(
       if (!entry.endsWith(".json")) continue;
       const file = path.join(store, entry);
       try {
-        const stat = await io.stat(file);
+        const stat = await io.stat(file, { bigint: true });
         for (const key of (await manifestKeys(file, stat, memo, io)).keys ?? [])
           keys.add(key);
       } catch (error) {
@@ -1005,22 +1005,27 @@ async function evictManifest(
   const token = await acquire(lock, io);
   if (token === undefined) return false;
   try {
-    if (manifestWitness(await io.stat(file)) !== witness) return false;
+    if (manifestWitness(await io.stat(file, { bigint: true })) !== witness)
+      return false;
     return await retireManifest(file, lock, token, io);
   } finally {
     releaseLock(lock, token);
   }
 }
 
-/** Replacement installs a new file. Marking a use changes only its times. */
-function manifestWitness(stat: fs.Stats): string {
-  return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}:${stat.size}`;
+/**
+ * Replacement installs a new file. Marking a use changes only its times.
+ *
+ * Plain stats round a 64-bit file id, so two files could share a witness.
+ */
+function manifestWitness(stat: fs.BigIntStats): string {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}:${stat.size}`;
 }
 
 /** The manifest's fingerprint and keys, with no keys for a malformed file. */
 async function manifestKeys(
   file: string,
-  stat: fs.Stats,
+  stat: fs.BigIntStats,
   memo: StoreMemo,
   io: SharedCompilePayloads.IO,
 ) {

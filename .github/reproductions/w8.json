@@ -94,5 +94,12 @@
       "an input changed under another name",
       "authority after src/SETTIN~1.JSO for src/settings.json, aliased"
     ]
+  },
+  {
+    "issue": 3665,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_shared_compile_evicts_only_the_inspected_manifest.ts"
+    ],
+    "failures": ["neighbor: an old prune removed the replacement"]
   }
 ]
