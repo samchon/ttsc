@@ -13,8 +13,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies reports without diagnostics follow implicit imports (#3541).
  *
- * 1. Preserve JSX with and without an explicit import source.
- * 2. Compare scripts, modules and declarations under importHelpers.
+ * 1. Compare JSX runtimes with and without tags or an explicit import source.
+ * 2. Compare checked and unchecked modules, scripts and declarations under
+ *    importHelpers.
  * 3. Repeat each report and reset options on the command line.
  *
  * @evidence contracts/testing.md#behavioral-verification The topology and joining scan read each source and effective options. The lookup callback counts questions after empty reports.
@@ -24,6 +25,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  */
 export async function test_watch_topology_follows_implicit_imports(): Promise<void> {
   const jsx = { jsx: "preserve", jsxImportSource: "view", noCheck: true };
+  const automatic = {
+    jsx: "react-jsx",
+    jsxImportSource: "../view",
+    strict: true,
+  };
   const helpers = {
     importHelpers: true,
     module: "nodenext",
@@ -32,11 +38,17 @@ export async function test_watch_topology_follows_implicit_imports(): Promise<vo
   const script = "const n = 1;";
   const view = "const view = <a />;";
   const cases: [string, string, object, string[], number][] = [
+    ["tsx", "export {};", automatic, [], 1],
+    ["tsx", "export {};", { ...automatic, noCheck: true }, [], 1],
+    ["js", script, { ...automatic, allowJs: true, checkJs: true }, [], 1],
+    ["ts", script, automatic, [], 0],
     ["tsx", view, jsx, [], 1],
     ["tsx", view, jsx, ["--jsxImportSource", "null"], 0],
     ["ts", script, jsx, [], 0],
     ["ts", script, helpers, [], 0],
     ["ts", "export {};", helpers, [], 1],
+    ["ts", "export {};", { ...helpers, noCheck: true }, [], 1],
+    ["ts", script, { ...helpers, noCheck: true }, [], 0],
     ["ts", "export {};", helpers, ["--importHelpers", "null"], 0],
     ["ts", script, { ...helpers, isolatedModules: true }, [], 1],
     ["ts", script, { ...helpers, verbatimModuleSyntax: true }, [], 1],

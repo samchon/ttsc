@@ -6,6 +6,7 @@ import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCh
 import { ReloadDirectoryEntries } from "../../../compiler/internal/build/ReloadDirectoryEntries";
 import { SourceImports } from "../../../compiler/internal/input/SourceImports";
 import { compilerIncludeDirectories } from "../../../compiler/internal/input/compilerIncludeDirectories";
+import { isDeclarationFile } from "../../../compiler/internal/isDeclarationFile";
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { normalizeCompilerEnumValue } from "../../../flags/normalizeCompilerEnumValue";
@@ -686,11 +687,20 @@ export class WatchTopology {
         // beside it (samchon/ttsc#2895).
         const report = this.unresolvedReport;
         const startedAt = this.reportStartedAt;
+        // The bridge gets missing path references from diagnostics. When a
+        // check is skipped, the source itself names the missing files (#3558).
+        const references = this.silentImports.referenceFiles.map((file) => ({
+          kind: "file" as const,
+          path: file,
+        }));
         const held = await this.callbacks.onUnresolvedLookups?.();
         if (held !== undefined)
           return {
             files: held.files.map((file) => path.resolve(file)),
-            places: unresolvedImportPlaces(held.lines, project.root, since),
+            places: [
+              ...references,
+              ...unresolvedImportPlaces(held.lines, project.root, since),
+            ],
           };
         // Read before the listing runs, as near to the build as it can be.
         const reported = reportedLookups(report);
@@ -707,6 +717,7 @@ export class WatchTopology {
             ),
           ],
           places: [
+            ...references,
             ...listed.places,
             ...unresolvedImportPlaces(reported.lines, project.root, since),
           ],
@@ -781,7 +792,7 @@ export class WatchTopology {
    *   empty for none.
    * @evidence contracts/common.md#principled-implementation The imports are compared together with the parsed config they were resolved under, since either moves where the compiler looks.
    * @evidence contracts/common.md#clear-and-simple-design One owner holds the places and their watchers; the topology supplies the project.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The places come from the compiler, never from the text.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Module and type lookups remain the compiler's. An unchecked path directive names its own file candidates even when no diagnostic survives.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it and the parameter what equality means.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The method passes text on.
    * @evidence contracts/performance.md#efficient-algorithms One visit per member, one comparison, and one background question when it differs, none of which the caller waits for.
@@ -1273,6 +1284,7 @@ export class WatchTopology {
       new Set(packages.map(({ name }) => name)),
       this.files,
       (key) => this.compilerFileSnapshots.get(key)?.fingerprint,
+      this.resolved?.imports.redirected,
     );
     let released = false;
     for (const { keys, name } of packages) {
@@ -7356,7 +7368,7 @@ function unspokenImports(
     unchecked: (file) =>
       loose ||
       (scripts && /\.[cm]?jsx?$/i.test(file)) ||
-      (declarations && /\.d\.(?:[^.]+\.)?[cm]?ts$/i.test(file)),
+      (declarations && isDeclarationFile(file)),
   };
 }
 
@@ -7473,7 +7485,7 @@ function visitCompilerOutputs(
   for (const input of inputs) {
     if (unchanged?.has(input)) continue;
     const extension = path.extname(input).toLowerCase();
-    if (/\.d\.(?:ts|mts|cts)$/i.test(input)) continue;
+    if (isDeclarationFile(input)) continue;
     const stem = input.slice(0, -extension.length);
     const mappedStem = (
       directory: string | undefined,

@@ -52,6 +52,12 @@ export class SilentImportScan {
   /** The last answer, while no source stands for other imports. */
   private text: string | undefined;
   private lookups = "";
+  private paths: string[] = [];
+
+  /** Exact path candidates whose diagnostics the compiler can skip (#3558). */
+  public get referenceFiles(): readonly string[] {
+    return this.paths;
+  }
 
   /** Unanswered names grouped by importing file and candidate context. */
   public get lookupKey(): string {
@@ -108,6 +114,7 @@ export class SilentImportScan {
       this.revisit = true;
     }
     const runtimeChanged = this.jsx !== jsx;
+    const revisitRuntime = runtimeChanged || (this.revisit && !!jsx);
     if (this.revisit || runtimeChanged) this.text = undefined;
     this.jsx = jsx;
     try {
@@ -116,7 +123,7 @@ export class SilentImportScan {
         if (helpersChanged) source.plain = undefined;
         if (
           (this.revisit && source.imports !== undefined) ||
-          (runtimeChanged && source.silent && MARKUP.test(source.file))
+          (revisitRuntime && MARKUP.test(source.file))
         )
           source.names = undefined;
         if (this.renamed(source, fingerprintOf(source.key), unchecked))
@@ -164,29 +171,46 @@ export class SilentImportScan {
     if (
       !source.silent &&
       imports?.effects.length === 0 &&
+      !imports.jsx &&
       !imports.byFormat &&
       !imports.missing
     ) {
       source.plain = true;
       source.imports = undefined;
     }
-    if (source.plain || imports === undefined) source.names = NOTHING;
+    source.paths = undefined;
+    // The loader can import the runtime even when no tag is checked.
+    const runtime = SourceImports.runtime(file, this.jsx);
+    if (source.plain || imports === undefined)
+      source.names = runtime ? this.unanswered(file, [runtime]) : NOTHING;
     else {
       const all = [...imports.effects];
       if (imports.byFormat && SourceImports.moduleScope(this.answers(), file))
         all.push("tslib");
       if (source.silent) for (const name of imports.bindings) all.push(name);
-      if (source.silent && MARKUP.test(file)) {
-        const runtime = SourceImports.runtime(file, this.jsx);
-        if (runtime) all.push(runtime);
-        if (imports.jsx) {
-          const runtimes = this.jsx?.endsWith("/jsx-dev-runtime")
-            ? imports.jsx.dev
-            : imports.jsx.standard;
-          for (const name of runtimes) all.push(name);
-        }
+      if (runtime) all.push(runtime);
+      if (imports.jsx && MARKUP.test(file)) {
+        const runtimes = this.jsx?.endsWith("/jsx-dev-runtime")
+          ? imports.jsx.dev
+          : imports.jsx.standard;
+        for (const name of runtimes) all.push(name);
       }
-      source.names = this.unanswered(file, all);
+      source.names = this.unanswered(
+        file,
+        all,
+        runtime ? undefined : imports.mode,
+      );
+      if (source.silent && imports.directives) {
+        const paths: string[] = [];
+        const directives = SourceImports.unresolved(
+          imports.directives,
+          this.answers(),
+          this.redirected,
+          paths,
+        );
+        source.names = [...source.names, ...directives];
+        if (paths.length) source.paths = paths;
+      }
     }
     return (
       silent !== source.silent ||
@@ -199,11 +223,13 @@ export class SilentImportScan {
   /** What all sources leave unanswered, as one text. */
   private compose(): string {
     const names = new Set<string>();
+    const paths = new Set<string>();
     const groups: string[] = [];
     for (const source of this.sources.values()) {
       const imports = source.names!;
       if (imports.length === 0) continue;
       for (const name of imports) names.add(name);
+      if (source.paths) for (const file of source.paths) paths.add(file);
       const unique =
         imports.length === 1 ? imports : [...new Set(imports)].sort();
       const context = source.imports?.context;
@@ -216,6 +242,7 @@ export class SilentImportScan {
       );
     }
     this.lookups = groups.sort().join("\n");
+    this.paths = [...paths];
     return [...names].sort().join("\n");
   }
 
@@ -252,12 +279,13 @@ export class SilentImportScan {
   private unanswered(
     file: string,
     specifiers: readonly string[],
+    mode?: ReturnType<typeof SourceImports.read>["mode"],
   ): readonly string[] {
     if (specifiers.length === 0) return specifiers;
     const index = this.answers();
     return specifiers.filter(
       (specifier) =>
-        !SourceImports.answered(index, specifier, file, this.redirected),
+        !SourceImports.answered(index, specifier, file, this.redirected, mode),
     );
   }
 }
@@ -273,6 +301,8 @@ type Source = {
   key: string;
   /** Its silent imports no member answers, once they were asked for. */
   names?: readonly string[];
+  /** Files missing from unchecked path references. */
+  paths?: readonly string[];
   /** Whether a check reports each of its imports, once it was read. */
   plain?: boolean;
   /** Whether its bindings are silent as well as its imports for effects. */

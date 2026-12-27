@@ -85,25 +85,34 @@ export class JoiningSourceScan {
       }
       const source = SourceImports.read(file, redirected?.helpers);
       joins ||= source.missing;
-      const imports = new Set([
-        ...source.bindings,
-        ...source.effects,
-        ...source.references,
-      ]);
+      const imports = new Set([...source.bindings, ...source.effects]);
       const runtime = SourceImports.runtime(file, redirected?.jsx);
       if (runtime) imports.add(runtime);
       if (source.byFormat && SourceImports.moduleScope(index, file))
         imports.add("tslib");
-      // This scan has no per-file compiler options. The standard runtime
-      // in references cannot account for the development entry (#3410).
-      if (source.jsx) for (const name of source.jsx.dev) imports.add(name);
+      // This scan has no per-file compiler options (#3410).
+      if (source.jsx && /\.(?:[cm]?jsx?|tsx)$/i.test(file)) {
+        for (const name of source.jsx.standard) imports.add(name);
+        for (const name of source.jsx.dev) imports.add(name);
+      }
       const last = this.known.get(file);
       this.known.set(file, { imports, context: source.context });
+      // The prefix covers every directive, including its kind and attributes.
+      if (source.directives && last?.context !== source.context)
+        joins ||=
+          SourceImports.unresolved(source.directives, index, redirected)
+            .length !== 0;
       for (const specifier of imports) {
         if (joins) break;
         if (last?.context === source.context && last?.imports.has(specifier))
           continue;
-        joins = !SourceImports.answered(index, specifier, file, redirected);
+        joins = !SourceImports.answered(
+          index,
+          specifier,
+          file,
+          redirected,
+          specifier === runtime ? undefined : source.mode,
+        );
       }
     }
     return joins;

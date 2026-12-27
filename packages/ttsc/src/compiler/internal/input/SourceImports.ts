@@ -6,6 +6,7 @@ import path from "node:path";
 import { ParsedTexts } from "../../../internal/ParsedTexts";
 import { detachText } from "../../../internal/detachText";
 import { skipComments } from "../../../launcher/internal/skipComments";
+import { isDeclarationFile } from "../isDeclarationFile";
 import type { CompilerProjectSelection } from "../project/CompilerProjectSelection";
 import { readJsonFile } from "../project/readJsonFile";
 import { compilerInputTextBytes } from "./compilerInputTextHash";
@@ -81,6 +82,7 @@ export namespace SourceImports {
     const template = /(`)((?:[^`\\]|\\[\s\S])+)`/y;
     const bare = /[\s;]*import\s*/y;
     let direct = true;
+    let requires = true;
     let through = 0;
     const scan = { until: Infinity, line: -1, block: -1 };
     // A comment that spans another word waits for its end. All line
@@ -110,7 +112,9 @@ export namespace SourceImports {
             ? ATTRIBUTE
             : token === "import"
               ? EFFECT
-              : BINDING;
+              : token === "require"
+                ? REQUIRE
+                : BINDING;
         if (waiting.size) waiting.delete(at);
         at = word.lastIndex;
         next = advance();
@@ -127,8 +131,12 @@ export namespace SourceImports {
         kinds = ATTRIBUTE;
         at = skipComments(text, at + 1, scan);
       }
-      if (at < scan.until && text[at] === "(" && (kinds & (BINDING | EFFECT))) {
-        kinds = CALL;
+      if (
+        at < scan.until &&
+        text[at] === "(" &&
+        kinds & (BINDING | EFFECT | REQUIRE)
+      ) {
+        kinds = kinds === REQUIRE ? REQUIRE : CALL;
         at = skipComments(text, at + 1, scan);
       }
       if (at >= scan.until) {
@@ -160,34 +168,27 @@ export namespace SourceImports {
         if (direct && path.isAbsolute(specifier)) direct = false;
         const module = located(specifier);
         if ((kinds & EFFECT) !== 0) effects.add(module);
-        if ((kinds & (BINDING | CALL)) !== 0) bindings.add(module);
+        if ((kinds & (BINDING | CALL | REQUIRE)) !== 0) bindings.add(module);
+        requires &&= kinds === REQUIRE;
       }
     }
+    let directives: Directive[] | undefined;
     const references = new Set<string>();
     for (const line of text.matchAll(DIRECTIVE)) {
-      const match = REFERENCE.exec(line[0]);
-      if (!match) continue;
-      const [, kind, , name] = match;
-      references.add(
-        detachText(
-          kind === "path" ? relativeLocation(directory, name!) : name!,
-        ),
-      );
-      const end = line[0].indexOf(">", match[0].length);
-      through = Math.max(
-        through,
-        line.index + (end === -1 ? line[0].length : end + 1),
-      );
+      const directive = reference(line[0], directory);
+      if (!directive) continue;
+      (directives ??= []).push(directive);
+      references.add(directive.name);
+      through = Math.max(through, line.index + line[0].length);
     }
     // TypeScript-Go records pragma names in lowercase. Keep both spellings
     // because a mode change need not edit this file. Apparent pragmas in
     // prose can add a question but cannot rule out the project runtime.
     let jsx: Imports["jsx"];
-    for (const match of text.matchAll(JSX_SOURCE)) {
+    for (const base of pragmas(text, (end) => {
       direct = false;
-      through = Math.max(through, match.index + match[0].length);
-      if (match[2] === "classic") continue;
-      const base = match[1] ?? "react";
+      through = Math.max(through, end);
+    })) {
       jsx ??= { standard: new Set(), dev: new Set() };
       const name = located(`${base}/jsx-runtime`);
       references.add(name);
@@ -195,7 +196,7 @@ export namespace SourceImports {
       jsx.dev.add(located(`${base}/jsx-dev-runtime`));
     }
     let byFormat = false;
-    if (helpers && !/\.d\.(?:[^/\\]+\.)?[cm]?ts$/i.test(file)) {
+    if (helpers && !isDeclarationFile(file)) {
       // JS and isolated or forced modules always import helpers. Otherwise
       // an edit can activate an apparent import, export or JSX tag in prose.
       if (
@@ -225,12 +226,42 @@ export namespace SourceImports {
         direct && references.size === 0
           ? undefined
           : createHash("sha256").update(text.slice(0, through)).digest("hex"),
+      directives,
       effects: [...effects],
       jsx,
       missing: false,
+      mode:
+        requires && bindings.size && !effects.size && !byFormat && !jsx
+          ? "require"
+          : direct
+            ? "static"
+            : undefined,
       references: [...references],
       suppressed: SUPPRESSION.test(text),
     };
+  }
+
+  /**
+   * Possible runtime bases in an already decoded source. The optional visitor
+   * records the prefix to compare even for a pragma that disables a runtime.
+   *
+   * @evidence contracts/common.md#principled-implementation The parser lowercases pragma names. An automatic runtime without a base can select React.
+   * @evidence contracts/common.md#clear-and-simple-design Installed files and project sources share the pragma grammar.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A possible classic pragma cannot rule out a separate source or the configured runtime.
+   * @evidence contracts/common.md#meaningful-documentation The summary describes the base and prefix callback.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The names are source text.
+   * @evidence contracts/performance.md#efficient-algorithms One search yields bases in source order.
+   * @evidence contracts/performance.md#reuse-equivalent-work Both callers supply the text they already read.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The iterator borrows the text only during the scan. Callers copy retained names.
+   */
+  export function* pragmas(
+    text: string,
+    through?: (end: number) => void,
+  ): Iterable<string> {
+    for (const match of text.matchAll(JSX_SOURCE)) {
+      through?.(match.index + match[0].length);
+      if (match[2] !== "classic") yield match[1] ?? "react";
+    }
   }
 
   /**
@@ -285,12 +316,12 @@ export namespace SourceImports {
    * @param buffer Where the bytes are read to. A source that fills it is not
    *   searched and counts as not plain.
    * @returns False also where only the text of the source could tell.
-   * @evidence contracts/common.md#principled-implementation An import for effects has a name or a comment behind its word, and every suppression begins with the same bytes; whatever else may match is left to `read`.
+   * @evidence contracts/common.md#principled-implementation An import for effects has a name or a comment behind its word. A suppression or JSX pragma starts with an ASCII prefix the parser folds to lowercase.
    * @evidence contracts/common.md#clear-and-simple-design One question beside `read`, which alone names the imports.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No extension and no size decides: a source that does not fit is read in full.
    * @evidence contracts/common.md#meaningful-documentation The prose states what the answer spares, and the return value which side a doubt falls on.
    * @evidence contracts/portability.md#os-neutral-implementation Node opens the native path. UTF-16 marks defer to the compiler decoder. ASCII words are contiguous in UTF-8.
-   * @evidence contracts/performance.md#efficient-algorithms Native searches pass over the bytes once each, and only what follows an import's word is looked at.
+   * @evidence contracts/performance.md#efficient-algorithms Native searches pass over the bytes once each. Only bytes after an at sign or import word need inspection.
    * @evidence contracts/performance.md#reuse-equivalent-work One buffer serves every source of a caller.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes in finally, and no text is made.
    */
@@ -319,7 +350,22 @@ export namespace SourceImports {
     // across two-byte units, so leave those files to the text scan (#3407).
     if (length !== 0 && buffer[0]! >= 0xfe) return false;
     const bytes = buffer.subarray(0, length);
-    if (bytes.includes(SUPPRESSION_START)) return false;
+    for (
+      let at = bytes.indexOf(0x40);
+      at !== -1;
+      at = bytes.indexOf(0x40, at + 1)
+    ) {
+      // The parser folds pragma names, including @TS-NOCHECK (#3558).
+      const first = bytes[at + 1]! | 0x20;
+      const second = bytes[at + 2]! | 0x20;
+      if (
+        (first === 0x74 && second === 0x73 && bytes[at + 3] === 0x2d) ||
+        (first === 0x6a &&
+          second === 0x73 &&
+          (bytes[at + 3]! | 0x20) === 0x78)
+      )
+        return false;
+    }
     for (
       let at = bytes.indexOf(IMPORT_WORD);
       at !== -1;
@@ -437,6 +483,20 @@ export namespace SourceImports {
       : suffixes != null && suffixes !== "";
     const roots = option("rootDirs");
     const layered = Array.isArray(roots) && roots.length !== 0;
+    const allowJs = (option("allowJs") ?? option("checkJs")) === true;
+    const typeRoots = option("typeRoots");
+    const customRoots = Array.isArray(typeRoots) && typeRoots.length !== 0;
+    const module = option("module");
+    const strategy = option("moduleResolution");
+    const resolution =
+      typeof strategy === "string" ? strategy.toLowerCase() : "";
+    const nodeModule = typeof module === "string" && /^node/i.test(module);
+    const node =
+      resolution === "nodenext" ||
+      resolution === "node16" ||
+      (nodeModule && resolution !== "bundler");
+    const commonJs =
+      nodeModule || (typeof module === "string" && /^commonjs$/i.test(module));
     const ignoreExports = option("resolvePackageJsonExports") === false;
     const source = option("jsxImportSource");
     const mode = option("jsx");
@@ -450,12 +510,11 @@ export namespace SourceImports {
     let helpers: Rules["helpers"];
     if (option("importHelpers") === true) {
       const detection = option("moduleDetection");
-      const module = option("module");
       if (
         option("isolatedModules") === true ||
         option("verbatimModuleSyntax") === true ||
         (typeof detection === "string" && /^force$/i.test(detection)) ||
-        (!detection && typeof module === "string" && /^node/i.test(module))
+        (!detection && nodeModule)
       )
         helpers = "all";
       else if (typeof detection === "string" && /^legacy$/i.test(detection))
@@ -465,6 +524,10 @@ export namespace SourceImports {
     if (
       !suffixed &&
       !layered &&
+      !allowJs &&
+      !customRoots &&
+      !node &&
+      !commonJs &&
       !keys.length &&
       !ignoreExports &&
       !jsx &&
@@ -494,7 +557,57 @@ export namespace SourceImports {
         (layered && path.isAbsolute(specifier))
       );
     };
-    return { helpers, ignoreExports, jsx, test };
+    return {
+      allowJs,
+      commonJs,
+      customRoots,
+      helpers,
+      ignoreExports,
+      jsx,
+      node,
+      test,
+    };
+  }
+
+  /**
+   * Directives the members cannot answer. A skipped diagnostic can hide a
+   * missing path even from the compiler's lookup report, so the watch also
+   * collects its candidate files (#3558).
+   *
+   * @evidence contracts/common.md#principled-implementation getSourceFileFromReference accepts an explicit path unchanged and tries the first supported extension group otherwise. Types and library lookups have their own compiler rules.
+   * @evidence contracts/common.md#clear-and-simple-design Both scans keep directives separate from modules even when their spellings coincide.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only membership at a path candidate can spare a question. No package or module substitution answers a directive.
+   * @evidence contracts/common.md#meaningful-documentation The summary explains the additional file collection.
+   * @evidence contracts/portability.md#os-neutral-implementation Native paths were resolved against each importing source.
+   * @evidence contracts/performance.md#efficient-algorithms Each directive needs at most five membership tests.
+   * @evidence contracts/performance.md#reuse-equivalent-work The callers compare source context or fingerprints before checking directives again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only unresolved paths survive in the current watch question.
+   */
+  export function unresolved(
+    directives: readonly Directive[],
+    answers: Answers,
+    redirected?: Rules,
+    paths?: string[],
+  ): string[] {
+    const names: string[] = [];
+    for (const { kind, name } of directives) {
+      if (kind === "path") {
+        const endings = redirected?.allowJs ? SCRIPT_ENDINGS : TYPED_ENDINGS;
+        const candidates = path.extname(name)
+          ? [name]
+          : endings.map((ending) => name + ending);
+        const member = candidates.findIndex((file) =>
+          answers.members.has(file),
+        );
+        if (member !== -1) {
+          candidates.length = member;
+          if (!candidates.some((file) => present(answers, file))) continue;
+        }
+        paths?.push(...candidates);
+      }
+      names.push(name);
+    }
+    return names;
   }
 
   /**
@@ -504,13 +617,15 @@ export namespace SourceImports {
    * @param specifier A module's name, or the absolute path `read` gave.
    * @param file The importing file, which determines package visibility.
    * @param redirected Which names need the compiler under this selection.
-   * @evidence contracts/common.md#principled-implementation A member answers only after ruling out option redirects, earlier files and installations. A directory request skips sibling files. All export targets must be accounted for (#3409).
+   * @param mode A source with only direct imports or only require calls can
+   *   narrow the eligible branches. Otherwise both must be covered.
+   * @evidence contracts/common.md#principled-implementation A member answers only after ruling out option redirects, earlier files and installations. Export maps must cover the possible modes. The fallback to @types searches declarations only.
    * @evidence contracts/common.md#clear-and-simple-design One predicate decides for paths, packages and builtin modules.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What the manifest does not plainly name stays unanswered.
    * @evidence contracts/common.md#meaningful-documentation The parameter states both forms.
    * @evidence contracts/portability.md#os-neutral-implementation Entries are resolved against native folders.
    * @evidence contracts/performance.md#efficient-algorithms Check only candidates ahead of the first matching member. Missing node_modules folders cost one probe per ancestor across all packages. A competing package needs at most its first directory entry.
-   * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per installation scope and scan. Subpaths share the same parsed manifest. Only the current scan shares filesystem probes.
+   * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per installation scope, mode and scan. Subpaths share the same parsed manifest. Only the current scan shares filesystem probes.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller drops the readings or the entire index after each scan. Each opened directory closes in finally.
    */
   export function answered(
@@ -518,6 +633,7 @@ export namespace SourceImports {
     specifier: string,
     file: string,
     redirected?: Rules,
+    mode?: Imports["mode"],
   ): boolean {
     try {
       if (redirected?.test(specifier)) return false;
@@ -526,7 +642,7 @@ export namespace SourceImports {
           return directoryIndex(answers, specifier) !== undefined;
         return matchingMember(answers, path.normalize(specifier)) !== undefined;
       }
-      return entryStands(answers, specifier, file, !!redirected?.ignoreExports);
+      return entryStands(answers, specifier, file, redirected, mode);
     } catch {
       // Failure to inspect an earlier candidate leaves resolution open.
       return false;
@@ -536,9 +652,13 @@ export namespace SourceImports {
 
 /** The selected options that affect implicit names and candidate order. */
 type Rules = {
+  allowJs?: boolean;
+  commonJs?: boolean;
+  customRoots?: boolean;
   helpers?: "all" | "auto" | "jsx" | "legacy";
   ignoreExports?: boolean;
   jsx?: string;
+  node?: boolean;
   test: (specifier: string) => boolean;
 };
 
@@ -576,17 +696,23 @@ type Imports = {
   byFormat?: boolean;
   /** Prefix digest for speculative or absolute candidates (#3360, #3537). */
   context?: string;
+  /** Triple-slash directives, separate from module resolution. */
+  directives?: readonly Directive[];
   /** Those imported for their effects alone, silent in every source. */
   effects: readonly string[];
   /** Runtime candidates from pragmas, grouped by the compiler's JSX mode. */
   jsx?: { standard: Set<string>; dev: Set<string> };
   /** Whether the source could not be read. */
   missing: boolean;
+  /** Whether every explicit module candidate uses the same syntax. */
+  mode?: "require" | "static";
   /** Reference directives and the standard runtime of each JSX pragma. */
   references: readonly string[];
   /** Whether a comment may hide the report of an import. */
   suppressed: boolean;
 };
+
+type Directive = { kind: "path" | "types" | "lib"; name: string };
 
 /** What the members of one membership answer. */
 type Answers = {
@@ -613,19 +739,40 @@ const EFFECT = 1;
 const BINDING = 2;
 const CALL = 4;
 const ATTRIBUTE = 8;
+const REQUIRE = 16;
 
 // Keep the whitespace searches on one line even at U+2028 and U+2029.
 const DIRECTIVE = /^[^\S\r\n\u2028\u2029]*\/\/\/.*$/gm;
 
-const REFERENCE =
-  /^\s*\/\/\/\s*<reference\s[^>]*?\b(path|types)\s*=\s*(["'])([^"']+)\2/;
+/** Follow parser.extractPragmas and its directive precedence (#3558). */
+function reference(line: string, directory: string): Directive | undefined {
+  const tag = /^\s*\/\/\/\s*<reference\b/i.exec(line);
+  if (!tag) return undefined;
+  const attribute = /\s*([a-z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/iy;
+  attribute.lastIndex = tag[0].length;
+  const args = new Map<string, string>();
+  for (let match; (match = attribute.exec(line)); )
+    args.set(match[1]!.toLowerCase(), match[2] ?? match[3]!);
+  if (args.get("no-default-lib") === "true") return undefined;
+  for (const kind of ["types", "lib", "path"] as const) {
+    const value = args.get(kind);
+    if (value !== undefined)
+      return {
+        kind,
+        name: detachText(
+          kind === "path"
+            ? path.resolve(directory, value.replaceAll("\\", "/"))
+            : value,
+        ),
+      };
+  }
+  return undefined;
+}
 
 const JSX_SOURCE =
   /@jsx(?:ImportSource\s+([^\s*]+)|Runtime\s+(automatic|classic)\b)/gi;
 
-const SUPPRESSION = /@ts-(?:expect-error|ignore|nocheck)\b/;
-
-const SUPPRESSION_START = Buffer.from("@ts-");
+const SUPPRESSION = /@ts-(?:expect-error|ignore|nocheck)\b/i;
 
 const IMPORT_WORD = Buffer.from("import");
 
@@ -716,7 +863,8 @@ function entryStands(
   answers: Answers,
   specifier: string,
   file: string,
-  ignoreExports: boolean,
+  rules: Rules | undefined,
+  mode: Imports["mode"],
 ): boolean {
   const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/s.exec(specifier)!;
   const builtin = isBuiltin(specifier);
@@ -749,14 +897,19 @@ function entryStands(
     )
       return false;
     const parent = path.dirname(directory);
-    if (parent === directory) return builtin;
+    // resolveFromTypeRoot runs after node_modules even with types: [].
+    // The URI branch above never falls through to it (#3559).
+    if (parent === directory) return builtin && !rules?.customRoots;
     directory = parent;
     folders = scopes?.get(directory);
   }
   const { entries, texts } = readings(answers);
   let known = entries.get(folders);
   if (!known) entries.set(folders, (known = new Map()));
-  const key = ignoreExports ? "\0" + specifier : specifier;
+  const modes = exportModes(mode, file, own?.type, rules);
+  const key = rules?.ignoreExports
+    ? "\0" + specifier
+    : (rules?.node ? "node" : "") + modes + specifier;
   const cached = known.get(key);
   if (cached !== undefined) return cached;
   const modules = path.join(directory, "node_modules");
@@ -766,9 +919,36 @@ function entryStands(
   const answer =
     (installed || !competing(answers, direct, root)) &&
     folders.has(folder) &&
-    entryAnswered(answers, folder, `.${subpath ?? ""}`, texts, ignoreExports);
+    entryAnswered(
+      answers,
+      folder,
+      `.${subpath ?? ""}`,
+      texts,
+      rules,
+      !installed,
+      modes,
+    );
   known.set(key, answer);
   return answer;
+}
+
+const IMPORT_MODE = 1;
+const REQUIRE_MODE = 2;
+
+/** Both modes remain possible when the source syntax is ambiguous. */
+function exportModes(
+  mode: Imports["mode"],
+  file: string,
+  type: unknown,
+  rules: Rules | undefined,
+): number {
+  if (mode === "require") return REQUIRE_MODE;
+  if (mode === undefined) return IMPORT_MODE | REQUIRE_MODE;
+  if (/\.c[jt]s$/i.test(file)) return REQUIRE_MODE;
+  if (/\.m[jt]s$/i.test(file)) return IMPORT_MODE;
+  if (type === "commonjs") return REQUIRE_MODE;
+  if (type === "module") return IMPORT_MODE;
+  return rules?.commonJs ? REQUIRE_MODE : IMPORT_MODE;
 }
 
 /**
@@ -810,7 +990,9 @@ function entryAnswered(
   folder: string,
   entry: string,
   texts: ParsedTexts,
-  ignoreExports: boolean,
+  rules: Rules | undefined,
+  declarationsOnly: boolean,
+  modes: number,
 ): boolean {
   let manifest: unknown;
   try {
@@ -831,6 +1013,21 @@ function entryAnswered(
     // Resolving this spelling to a file would discard directory intent.
     if (DIRECTORY.test(target)) return false;
     const location = path.resolve(folder, target);
+    // @types is searched with extensionsDeclaration only. A listed
+    // implementation cannot account for the adjacent declaration (#3559).
+    if (declarationsOnly) {
+      if (isDeclarationFile(location)) return answers.members.has(location);
+      const extension = path.extname(location);
+      if (extension && !/^\.[cm]?jsx?$/.test(extension)) return false;
+      const stem = location.slice(0, location.length - extension.length);
+      const suffix =
+        extension === ".mjs"
+          ? ".d.mts"
+          : extension === ".cjs"
+            ? ".d.cts"
+            : ".d.ts";
+      return answers.members.has(stem + suffix);
+    }
     // loadFileNameFromPackageJSONField probes a literal TS target directly.
     // A package subpath without an export map is a source request instead.
     if (field && /\.(?:[cm]?ts|tsx)$/.test(location))
@@ -838,7 +1035,7 @@ function entryAnswered(
     const member = matchingMember(answers, location);
     return member !== undefined && /\.(?:[cm]?ts|tsx)$/.test(member);
   };
-  if (ignoreExports || exports === undefined || exports === null) {
+  if (rules?.ignoreExports || exports === undefined || exports === null) {
     if (typesVersions !== undefined) return false;
     if (
       entry === "." &&
@@ -862,9 +1059,15 @@ function entryAnswered(
     Object.keys(exports).some((key) => key[0] === "." || key[0] === "#")
   )
     return false;
-  const pending = [entry === "." && own === undefined ? exports : own];
+  // Every target still needs a member (#3409). In addition, at least one
+  // branch must be active for each possible syntax. An unknown condition
+  // cannot establish that, even when all its files are listed (#3559).
+  const pending = [
+    { target: entry === "." && own === undefined ? exports : own, modes },
+  ];
+  let covered = 0;
   while (pending.length) {
-    const target = pending.pop();
+    const { target, modes: active } = pending.pop()!;
     if (typeof target === "string") {
       if (
         !target.startsWith("./") ||
@@ -872,14 +1075,28 @@ function entryAnswered(
         !supplied(target, true)
       )
         return false;
+      covered |= active;
     } else {
       if (typeof target !== "object" || target === null) return false;
-      const alternatives = Object.values(target);
+      const alternatives = Object.entries(target);
       if (!alternatives.length) return false;
-      for (const alternative of alternatives) pending.push(alternative);
+      for (const [condition, alternative] of alternatives) {
+        let branch = active;
+        if (!Array.isArray(target)) {
+          if (condition === "import") branch &= IMPORT_MODE;
+          else if (condition === "require") branch &= REQUIRE_MODE;
+          else if (
+            condition !== "types" &&
+            condition !== "default" &&
+            !(condition === "node" && rules?.node)
+          )
+            branch = 0;
+        }
+        pending.push({ target: alternative, modes: branch });
+      }
     }
   }
-  return true;
+  return covered === modes;
 }
 
 /**

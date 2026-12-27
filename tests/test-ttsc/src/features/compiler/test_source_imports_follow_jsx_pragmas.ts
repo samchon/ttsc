@@ -73,7 +73,7 @@ export function test_source_imports_follow_jsx_pragmas(): void {
     fs.writeFileSync(file, "// @ts-nocheck\n/** @JSXIMPORTSOURCE custom */");
     assert.equal(read(dev, files, "suppressed", false), development);
     fs.writeFileSync(file, text);
-    assert.equal(read(dev, files, "checked", false), "");
+    assert.equal(read(dev, files, "checked", false), development);
     assert.equal(read(dev, files, "checked", true), development);
   }
   const file = path.join(root, "automatic.tsx");
