@@ -21,6 +21,9 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Direct, copied, bound and formatting consumers cover shared ownership, including copying a store after first cache use; custom engines, a typed-nil store, direct/nil contexts, valid/invalid patterns and post-owner use distinguish fallbacks and safe retirement. Resident reload and failure transitions belong to the resident case.
 // @evidence contracts/testing.md#execution-ownership Resolver parsing, engine construction, compilation and GC execute directly in one Go test process; no native host or installed consumer is required.
 func TestUserPatternCacheFollowsResolverOwnership(t *testing.T) {
+  // A collection scans the frame it interrupts in a running goroutine without a
+  // stack map, so another test could keep a dead object alive.
+  runAlone(t)
   retired, re := func() (weak.Pointer[userPatternCache], interface{ MatchString(string) bool }) {
     store, err := parseExternalConfigStore(map[string]any{
       "rules": map[string]any{"default-case": "error"},

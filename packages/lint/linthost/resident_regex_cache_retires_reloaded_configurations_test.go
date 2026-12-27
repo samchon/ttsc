@@ -28,6 +28,9 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Sixteen changed valid configurations, unchanged repeated use, a malformed JSON load, recovery without a regex rule, resident invalidation and one intentionally retained old engine cover success, failure, replacement and transfer. Direct malformed regex and concurrent requests have separate cases.
 // @evidence contracts/testing.md#execution-ownership The in-process resolver reads a temporary JSON project and Engine.Run walks its parsed source; the resident invalidation handler uses the in-process resident state of the test. No native producer, consumer installation or daemon process is required.
 func TestResidentRegexCacheRetiresReloadedConfigurations(t *testing.T) {
+  // A collection scans the frame it interrupts in a running goroutine without a
+  // stack map, so another test could keep a dead object alive.
+  runAlone(t)
   source := "declare const foo: number;\nswitch (foo) {\n case 0: break;\n // round-marker\n}\n"
   root := seedLintProject(t, source)
   file := parseTSFile(t, filepath.Join(root, "src/main.ts"), source)

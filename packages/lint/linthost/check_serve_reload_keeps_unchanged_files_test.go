@@ -37,6 +37,9 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A kept versus a re-parsed file separates lending from a cold build, and an unnamed rewrite separates text proof from trusting the request.
 // @evidence contracts/testing.md#execution-ownership The Go test owns its temporary project and closes the state.
 func TestCheckServeReloadKeepsUnchangedFiles(t *testing.T) {
+  // A collection scans the frame it interrupts in a running goroutine without a
+  // stack map, so another test could keep a dead object alive.
+  runAlone(t)
   root := seedLintProject(t, "import \"./alpha\";\nimport \"./beta\";\n")
   src := filepath.Join(root, "src")
   main := filepath.Join(src, "main.ts")
