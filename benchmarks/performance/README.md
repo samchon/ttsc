@@ -42,7 +42,7 @@ The first run packs the local `ttsc` workspace into tarballs, clones each fixtur
 
 ## Comparison with the last release
 
-`release` measures time and memory. Every pull request runs two Linux x64 jobs in `.github/workflows/benchmark.yml`. One installs npm `0.41.2` and the other packs the PR head. Both run `watch` and `launch` on the same revision of the fixture. Each uploads its own samples. A job that sees both artifacts prints the comparison and warns on regressions. Different runners can affect the result even when their processor counts match.
+`release` measures time and memory. Every pull request runs two Linux x64 jobs in `.github/workflows/benchmark.yml`. One installs npm `0.41.2` and the other packs the PR head. Both run `watch` and `launch` on the same revision of the fixture. Each uploads its own samples. The job that finishes later compares both results and warns on regressions. The earlier one logs that it has nothing to compare yet. Different runners can affect the result even when their processor counts match.
 
 ```bash
 pnpm run build --host                                      # what the checkout variant packs

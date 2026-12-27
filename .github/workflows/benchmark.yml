@@ -15,8 +15,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { variant: release, label: "0.41.2" }
-          - { variant: candidate, label: "PR" }
+          - { variant: release, other: candidate, label: "0.41.2" }
+          - { variant: candidate, other: release, label: "PR" }
     env:
       TTSC_BENCH_RELEASE: "0.41.2"
     steps:
@@ -53,15 +53,23 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
-      # The last job to upload sees both results. No separate comparison job.
+      # The later job compares the results. No separate comparison job. The list of
+      # artifacts can still omit the one just uploaded, so this job uses its own
+      # files. A single match unpacks without a directory of its name, so the
+      # path names it.
       - uses: actions/download-artifact@v8
         with:
-          pattern: benchmark-*
-          path: benchmarks/performance/.work/results
+          pattern: benchmark-${{ matrix.other }}
+          path: benchmarks/performance/.work/results/benchmark-${{ matrix.other }}
+          merge-multiple: true
       - name: Compare completed version reports
         working-directory: benchmarks/performance
         shell: bash
         run: |
-          if [[ -d .work/results/benchmark-release && -d .work/results/benchmark-candidate ]]; then
+          mkdir -p .work/results/benchmark-${{ matrix.variant }}
+          cp .work/release-*-linux-x64.json .work/results/benchmark-${{ matrix.variant }}/
+          if compgen -G ".work/results/benchmark-${{ matrix.other }}/*.json" > /dev/null; then
             pnpm run release compare
+          else
+            echo "No comparison yet. The ${{ matrix.other }} results are not uploaded."
           fi
