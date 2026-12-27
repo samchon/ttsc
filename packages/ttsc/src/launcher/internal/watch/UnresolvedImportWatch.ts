@@ -233,9 +233,13 @@ export class UnresolvedImportWatch {
       this.places.hear();
   }
 
-  /** Whether a watch failed and is not open; the next build opens it again. */
+  /**
+   * Whether a watch failed and is not open, or the places are unknown because
+   * the compiler has yet to answer for them. The next report of a build repairs
+   * both.
+   */
   public get incomplete(): boolean {
-    return this.places.incomplete;
+    return this.stale || this.places.incomplete;
   }
 
   /** The question or decision still in progress, if any. */

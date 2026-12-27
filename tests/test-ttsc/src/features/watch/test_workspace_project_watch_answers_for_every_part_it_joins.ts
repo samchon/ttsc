@@ -29,10 +29,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    later batch, and the project is checked in every later cycle, also in one
  *    without a change of it (samchon/ttsc#2991). Once its watch tells that
  *    every part stands again, one more check loads everything and its result is
- *    repeated as before (samchon/ttsc#3642). Closing, waiting, the questions
- *    for a resident session and a terminal failure reach the part or the owner
- *    they are for. A session is asked nothing after a check that ran once in
- *    its place. A lost plugin watch requires a fresh execution. A retired
+ *    repeated as before (samchon/ttsc#3642). If that check fails, the next one
+ *    selects the execution again. Closing, waiting, the questions for a
+ *    resident session and a terminal failure reach the part or the owner they
+ *    are for. A session is asked nothing after a check that ran once in its
+ *    place. A lost plugin watch requires a fresh execution. A retired
  *    registration cannot fail its replacement or use its session, even while
  *    another departing project is still closing. Retargeting a link or removing
  *    and restoring a direct config replaces stale delegations and sessions
@@ -40,7 +41,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
- * @evidence contracts/testing.md#distinguishing-cases Compare resident and one-shot checks, changed and unchanged inputs, plugin and ordinary coverage loss, and late callbacks and idle failures with the same events on a live registration. A direct config keeps one spelling across removal and restoration.
+ * @evidence contracts/testing.md#distinguishing-cases Compare resident and one-shot checks, changed and unchanged inputs, plugin and ordinary coverage loss, a recovered project whose whole check succeeds or fails, and late callbacks and idle failures with the same events on a live registration. A direct config keeps one spelling across removal and restoration.
  * @evidence contracts/testing.md#execution-ownership The unit supplies the checks, sessions and watches. Real config links live in the unit's temporary folder. No process, thread or watcher starts.
  */
 export async function test_workspace_project_watch_answers_for_every_part_it_joins(): Promise<void> {
@@ -685,6 +686,32 @@ function certainty(root: string): Rows {
           watch.edit("a");
           assert.deepEqual(await checks(), [
             'a check {"changed":["index.ts"],"complete":true}',
+          ]);
+          await watch.watch.close();
+        },
+      ],
+      [
+        "a recovered project whose whole check failed",
+        async () => {
+          const watch = open(root, "resident", { a: [{}, { throws: true }] });
+          const told: string[][] = [];
+          for (let turn = 0; turn < 4; ++turn) {
+            watch.take();
+            await watch.cycle(["a"]);
+            await watch.watch.settle();
+            told.push(
+              watch.take().filter((line) => line.startsWith("a check")),
+            );
+            if (turn !== 0) continue;
+            const hearing = watch.hearing("a");
+            hearing.onError(watch.config("a"), new Error("lost source"));
+            hearing.onCovered!();
+          }
+          assert.deepEqual(told, [
+            ["a check {}"],
+            ['a check {"invalidate":true}'],
+            ['a check {"reload":true}'],
+            [],
           ]);
           await watch.watch.close();
         },

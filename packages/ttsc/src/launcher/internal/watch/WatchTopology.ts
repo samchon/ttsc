@@ -533,6 +533,9 @@ export class WatchTopology {
   /** What the last build reported, for the question to the compiler. */
   private unresolvedReport = "";
 
+  /** Whether that report failed before its places could be asked for. */
+  private importsUnread = false;
+
   /** When the build that reported the members last began. */
   private reportStartedAt: number | undefined;
 
@@ -824,7 +827,9 @@ export class WatchTopology {
               root?.question ?? "",
             ].join("\0"),
       );
+      this.importsUnread = false;
     } catch (error) {
+      this.importsUnread = true;
       this.lose(this.options.tsconfig ?? this.options.cwd, error);
     }
   }
@@ -940,6 +945,7 @@ export class WatchTopology {
       this.projectInputWatchersReady &&
       !this.memberLinks.incomplete &&
       !this.pendingRoots.incomplete &&
+      !this.importsUnread &&
       !this.unresolvedImports.incomplete
     );
   }

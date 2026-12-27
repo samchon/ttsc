@@ -25,13 +25,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Refuse one lane while the topology registers: the loss reaches the launcher,
  *    and the next batch asks for everything.
  * 2. Report another build while the lane is still refused: the next batch still
- *    asks for everything.
+ *    asks for everything. So it does after a build that tells nothing of its
+ *    imports.
  * 3. Accept the lane and report again. The batch taken next asks for everything
  *    once more, and the one after it names only its edit.
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology registers its lanes, the real thread protocol carries each error and each answer, and the accumulator returns what the next builds are told.
  * @evidence contracts/testing.md#independent-expectations Which lane selects execution is authored per row. An edit made while a lane was closed was told to nobody, so exactly one whole load has to follow the repair.
- * @evidence contracts/testing.md#distinguishing-cases A source directory, a member's own watch, a plugin source, a project input, the place of an unresolved import and a listing fail apart. Only the plugin asks for another execution. The import's place is opened after the report was answered, so its loss ends one build later.
+ * @evidence contracts/testing.md#distinguishing-cases A source directory, a member's own watch, a plugin source, a project input, the place and the lookup of an unresolved import and a listing fail apart. Only the plugin asks for another execution. The import's places are asked for and opened after the report was answered, so their loss ends one build later and outlasts a build that names no import.
  * @evidence contracts/testing.md#execution-ownership An in-process endpoint serves the real protocol with supplied subscriptions, listings and lookups. No native watch, compiler, host or thread runs.
  */
 export async function test_watch_loss_ends_once_every_watch_stands_again(): Promise<void> {
@@ -65,7 +66,8 @@ interface Places {
 type Asked =
   | { kind: "directory"; location: string; recursive: boolean }
   | { kind: "file"; location: string }
-  | { kind: "listing" };
+  | { kind: "listing" }
+  | { kind: "lookup" };
 
 const LANES: readonly Lane[] = [
   {
@@ -100,6 +102,12 @@ const LANES: readonly Lane[] = [
     platform: "linux",
     refuses: ({ vendor }, asked) =>
       asked.kind === "directory" && asked.location === vendor,
+    unresolved: true,
+  },
+  {
+    name: "the lookup of an unresolved import",
+    platform: "linux",
+    refuses: (_, asked) => asked.kind === "lookup",
     unresolved: true,
   },
   {
@@ -156,10 +164,13 @@ async function verify(lane: Lane): Promise<void> {
       undefined,
       undefined,
       async () => list(),
-      async () => ({
-        files: [],
-        places: [{ kind: "file", path: path.join(vendor, "missing.ts") }],
-      }),
+      async () => {
+        ask({ kind: "lookup" });
+        return {
+          files: [],
+          places: [{ kind: "file", path: path.join(vendor, "missing.ts") }],
+        };
+      },
       { platform: lane.platform, streams: () => false },
     );
   const thread = new EventEmitter();
@@ -194,8 +205,12 @@ async function verify(lane: Lane): Promise<void> {
     },
     shared.connect,
   );
-  /** Hand over what a build reported, as the watch loop does. */
-  const report = async (): Promise<void> => {
+  /**
+   * Hand over what a build reported, as the watch loop does.
+   *
+   * @param imports Whether the build told which imports it left unresolved.
+   */
+  const report = async (imports = true): Promise<void> => {
     try {
       await watch.refresh(
         true,
@@ -205,18 +220,19 @@ async function verify(lane: Lane): Promise<void> {
     } catch {
       lose();
     }
-    await watch.followUnresolvedImports(
-      lane.unresolved
-        ? [
-            {
-              category: "error",
-              code: 2307,
-              file: main,
-              messageText: "Cannot find module '../vendor/missing'.",
-            },
-          ]
-        : [],
-    );
+    if (imports)
+      await watch.followUnresolvedImports(
+        lane.unresolved
+          ? [
+              {
+                category: "error",
+                code: 2307,
+                file: main,
+                messageText: "Cannot find module '../vendor/missing'.",
+              },
+            ]
+          : [],
+      );
     await watch.whenIdle();
   };
   /** What the next build is told after one edit. */
@@ -245,6 +261,9 @@ async function verify(lane: Lane): Promise<void> {
     await report();
     assert.deepEqual(edited(), everything);
     assert.deepEqual(edited(), everything, "a refused lane heard nothing");
+    await report(false);
+    assert.deepEqual(edited(), everything);
+    assert.deepEqual(edited(), everything, "a silent build ended the loss");
 
     // 3.
     refusing = false;

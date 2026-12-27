@@ -21,10 +21,13 @@ import { AuthoredWatchLoop } from "../../internal/AuthoredWatchLoop";
  * 3. End it twice without an event between: it stays closed until the next build,
  *    which a delegated project starts and which reads the root project too. It
  *    hears again after that build, and the second edit is an ordinary one.
+ * 4. End it once more and let the last build that has to read everything fail: the
+ *    next one selects the execution again, and only the one after that is
+ *    ordinary.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop runs with the real topology over a real project; the builds it starts, their change records and the printed errors are observed.
  * @evidence contracts/testing.md#independent-expectations Only the project root covers tsconfig.json. The reported directory and every later batch must agree with the expected coverage.
- * @evidence contracts/testing.md#distinguishing-cases Both directory layouts see an edit after failure, a silent write, repeated failures and a delegated change alone. After each repair, the first build loads everything and the second names its one edit.
+ * @evidence contracts/testing.md#distinguishing-cases Both directory layouts see an edit after failure, a silent write, repeated failures and a delegated change alone. After each repair, the first build loads everything and the second names its one edit, unless the first one failed.
  * @evidence contracts/testing.md#execution-ownership The unit owns both temporary projects and supplies events, builds and signals. No process, thread or native watcher starts.
  */
 export async function test_watch_loop_opens_a_watcher_the_system_ended_again(): Promise<void> {
@@ -101,8 +104,30 @@ async function recover(
       ],
       STILL_LOST,
     );
+
+    // 4.
+    watch.fail(new Error("ended"));
+    assert.equal(await watch.settle(), 8);
+    for (const count of [9, 10, 11, 12]) {
+      if (count === 10)
+        watch.next(() => {
+          throw new Error("the build ended early");
+        });
+      watch.edit("main.ts");
+      assert.equal(await watch.settle(), count);
+    }
+    assert.deepEqual(
+      builds.splice(0),
+      [
+        sourceChange("main.ts"),
+        sourceChange("main.ts"),
+        { reload: true },
+        ordinary("main.ts"),
+      ],
+      "a build that failed took the last whole load with it",
+    );
     const ended = `[ttsc] watch error on ${location}: ended\n`;
-    assert.deepEqual(watch.errors.splice(0), [ended, ended, ended]);
+    assert.deepEqual(watch.errors.splice(0), [ended, ended, ended, ended]);
   } finally {
     await watch.stop();
   }
