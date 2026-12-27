@@ -39,6 +39,7 @@ import { isHostWrapperQuery } from "./utils/isHostWrapperQuery";
 import { pluginsAreDisabled } from "./utils/pluginsAreDisabled";
 import { stripQuery } from "./utils/stripQuery";
 import { TtscGenerationProof } from "./validation/TtscGenerationProof";
+import { generationEnvironmentMatches } from "./validation/generationEnvironmentMatches";
 import type { TtscTransformHooks } from "./watch/TtscTransformHooks";
 import type { TtscWatchSelection } from "./watch/TtscWatchSelection";
 import { WATCH_PROJECT_GENERATION } from "./watch/WATCH_PROJECT_GENERATION";
@@ -253,11 +254,11 @@ async function runTransformTtsc(
         }
         if (
           terminal instanceof TtscPassVerdictError &&
-          terminal.resultType === "failure"
+          terminal.resultType === "failure" &&
+          terminal.epoch !== epoch
         ) {
-          // The pass ended the replay, not the compile: the failed generation
-          // recorded the snapshot a success records, so admission below proves
-          // it again and recompiles only if an input moved.
+          // A new pass can still prove the failed generation below. Within
+          // its own pass the verdict failed an environment check already.
           TERMINAL_TRANSFORM_GENERATIONS.delete(transformed);
         } else {
           evictGeneration(cache, key, transformed);
@@ -273,6 +274,20 @@ async function runTransformTtsc(
       const cached = await awaitOrEvict(cache, key, transformed).catch(
         (rejection: unknown) => {
           sessionEnd?.throwIfAborted();
+          // A joined rejection bypassed terminal replay while still pending.
+          // Its producer may have compiled under different plugin inputs.
+          if (rejection instanceof TtscUnstableGenerationError) {
+            const { result, compilerArguments } = rejection.validation.cached;
+            if (
+              result.type !== "exception" &&
+              !generationEnvironmentMatches(
+                result,
+                compilerArguments?.wholeEnvironment,
+                compilerEnvironment,
+              )
+            )
+              return undefined;
+          }
           if (!preparing)
             notifyRejectedGenerationInputs(
               hooks,
@@ -283,6 +298,11 @@ async function runTransformTtsc(
           throw rejection;
         },
       );
+      if (cached === undefined) {
+        if (preparing && cache?.get(key) !== transformed) return undefined;
+        evictGeneration(cache, key, transformed);
+        continue;
+      }
       TRANSFORM_RESULT_FILESYSTEM.set(cached.result, filesystem);
       // While this caller awaited the old Promise, another caller may have
       // invalidated it and installed a newer authoritative generation.

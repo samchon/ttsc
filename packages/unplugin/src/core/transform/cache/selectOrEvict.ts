@@ -74,6 +74,7 @@ export function selectOrEvict(
   epoch: number | undefined,
   props: {
     file: string;
+    wholeEnvironment?: string;
     projectRoot: string;
     result: ITtscCompilerTransformation;
     tsconfig: string;
@@ -94,6 +95,7 @@ export function selectOrEvict(
       epoch,
       props.result,
       error,
+      props.wholeEnvironment,
     );
     if (verdict !== undefined) {
       throw verdict;
