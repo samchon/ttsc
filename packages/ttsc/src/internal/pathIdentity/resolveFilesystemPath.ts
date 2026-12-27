@@ -17,6 +17,7 @@ import path from "node:path";
  * (samchon/ttsc#2895).
  *
  * @param platform Path semantics; defaults to the host platform.
+ * @param native Node's own resolution, which writes a new text for its answer.
  * @evidence contracts/common.md#principled-implementation Native path resolution removes only recognized drive and UNC extended-length aliases; it normalizes lexical spelling without pretending to establish filesystem identity.
  * @evidence contracts/common.md#clear-and-simple-design One Windows normalization branch precedes the selected path API, keeping lexical syntax separate from physical realpath and case-policy decisions.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Recognized Windows path prefixes are native syntax, not consumer exceptions; no filesystem method or global state is replaced.
@@ -29,20 +30,22 @@ import path from "node:path";
 export function resolveFilesystemPath(
   location: string,
   platform: NodeJS.Platform = process.platform,
+  native: Record<"posix" | "win32", Pick<path.PlatformPath, "resolve">> = path,
 ): string {
   if (platform !== "win32")
     return location.startsWith("/") && !UNRESOLVED_POSIX.test(location)
       ? location
-      : path.posix.resolve(location);
+      : native.posix.resolve(location);
   const normalized = location.replaceAll("/", "\\");
   if (DRIVE_PATH.test(normalized) && !UNRESOLVED_WIN32.test(normalized))
     return normalized;
   if (normalized.startsWith("\\\\?\\")) {
     const rest = normalized.slice(4);
-    if (/^unc\\/i.test(rest)) return path.win32.resolve(`\\\\${rest.slice(4)}`);
-    if (/^[A-Za-z]:\\/.test(rest)) return path.win32.resolve(rest);
+    if (/^unc\\/i.test(rest))
+      return native.win32.resolve(`\\\\${rest.slice(4)}`);
+    if (/^[A-Za-z]:\\/.test(rest)) return native.win32.resolve(rest);
   }
-  return path.win32.resolve(normalized);
+  return native.win32.resolve(normalized);
 }
 
 /** An empty, `.` or `..` segment, or a separator at the end. */
