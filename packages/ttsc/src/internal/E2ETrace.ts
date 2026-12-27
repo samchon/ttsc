@@ -8,6 +8,8 @@ import { errorMonitor } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
+import { appendTraceRow } from "./appendTraceRow";
+
 /**
  * Private opt-in observations of maintained process primitives and separately
  * classified runtime source preparation inputs, watch-shutdown phases and
@@ -554,6 +556,7 @@ interface Writer {
   ordinal: number;
   sequence: number;
   bytes: number;
+  published: boolean;
   failed: boolean;
 }
 
@@ -579,6 +582,7 @@ function admit(selected: string): Writer | undefined {
       ordinal: 0,
       sequence: 0,
       bytes: 0,
+      published: false,
       failed: false,
     };
   }
@@ -610,22 +614,20 @@ function fail(token: E2ETrace.Token | undefined, root?: string): void {
 }
 
 function append(writer: Writer, value: Buffer): void {
-  const fd = fs.openSync(
+  appendTraceRow(
     path.join(writer.root, `${process.pid}-${writer.instance}.jsonl`),
-    "a",
-    0o600,
+    !writer.published,
+    (fd) => {
+      let offset = 0;
+      while (offset < value.length) {
+        const written = fs.writeSync(fd, value, offset, value.length - offset);
+        if (written <= 0) throw new Error("trace short write");
+        offset += written;
+        writer.bytes += written;
+      }
+    },
   );
-  try {
-    let offset = 0;
-    while (offset < value.length) {
-      const written = fs.writeSync(fd, value, offset, value.length - offset);
-      if (written <= 0) throw new Error("trace short write");
-      offset += written;
-      writer.bytes += written;
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
+  writer.published = true;
 }
 
 function event(
