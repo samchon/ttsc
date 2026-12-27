@@ -18,5 +18,16 @@
       "put over a body that is changed",
       "put: artifact body failed validation"
     ]
+  },
+  {
+    "issue": 3637,
+    "tests": [
+      "tests/test-ttsc/src/features/ttsx-runtime/test_commands_refuse_what_they_would_drop.ts",
+      "tests/test-ttsc/src/features/ttsx-runtime/test_prepare_builds_what_clean_removes_and_neither_goes_further.ts"
+    ],
+    "failures": [
+      "a command dropped a part of its request",
+      "the build ignores --binary"
+    ]
   }
 ]

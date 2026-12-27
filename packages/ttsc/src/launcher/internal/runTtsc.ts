@@ -8,6 +8,7 @@ import { resolveProjectConfig } from "../../compiler/internal/project/resolvePro
 import { getBoolean } from "../../flags/getBoolean";
 import { getString } from "../../flags/getString";
 import { parseFlags } from "../../flags/parseFlags";
+import { readCompilerOptionOccurrence } from "../../flags/readCompilerOptionOccurrence";
 import { resolveFlagSpec } from "../../flags/resolveFlagSpec";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { isFilesystemPathIdentityWithin } from "../../internal/pathIdentity/isFilesystemPathIdentityWithin";
@@ -132,10 +133,9 @@ function runCompatibleBuild(
   output: IOutput,
 ): number {
   const checkOnly = mode !== "build";
-  const options = prepareTtscBuildMode(
-    normalizeTtscBuildOptions(parseTtscBuildArgs(argv)),
-    mode,
-  );
+  const parsed = parseTtscBuildArgs(argv);
+  if (parsed.help) return runTtsc(["--help"], output);
+  const options = prepareTtscBuildMode(normalizeTtscBuildOptions(parsed), mode);
   if (options.watch) {
     const watch: typeof import("./watch/runWatch") = require("./watch/runWatch");
     return watch.runWatch(options, checkOnly, (request) =>
@@ -153,12 +153,16 @@ function runCompatibleBuild(
 }
 
 function runPrepare(argv: readonly string[], output: ICommandHost): number {
-  const options = parseProjectArgs(argv);
+  const options = parseProjectArgs("prepare", argv);
+  if (options.terminal !== undefined)
+    return runTtsc([options.terminal], output);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   // The public compiler imports the plugin builder. A plain project build
   // defers that chain until it discovers a native host (samchon/ttsc#3101).
   const api: typeof import("../../TtscCompiler") = require("../../TtscCompiler");
   const compiler = new api.TtscCompiler({
+    // A plugin is built for the compiler that a build with this option uses.
+    binary: options.binary,
     cacheDir: options.cacheDir,
     cwd,
     env: output.environment,
@@ -185,7 +189,9 @@ function runPrepare(argv: readonly string[], output: ICommandHost): number {
 
 function runClean(argv: readonly string[], output: ICommandHost): number {
   const { directories, environment = process.env } = output;
-  const options = parseProjectArgs(argv);
+  const options = parseProjectArgs("clean", argv);
+  if (options.terminal !== undefined)
+    return runTtsc([options.terminal], output);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const projectRoot = resolveCleanProjectRoot(cwd, options.tsconfig);
   const cleanup: typeof import("../../internal/cleanCompilerCaches") = require("../../internal/cleanCompilerCaches");
@@ -390,17 +396,55 @@ function formatProjectPath(cwd: string, target: string): string {
   return !relative || isOutsideRelativePath(relative) ? target : relative;
 }
 
-function parseProjectArgs(argv: readonly string[]) {
-  // `prepare` and `clean` are project-shaped commands. They share the same
-  // schema as the build lane; the engine forwards unknown flags as well as
-  // build-only flags (e.g. `--strict`) to the launcher's passthrough list, so
-  // an unknown option is not a separate error path.
+/**
+ * Read the options of `prepare` or `clean`, or the `--help` or `--version` that
+ * replaces the command.
+ *
+ * Both commands accept the flags of a build, such as `--strict`, and ignore
+ * them. They start no compiler, so nobody else would report a token that no
+ * build knows either. A mistyped `--cache-dir` must not delete the default
+ * caches (samchon/ttsc#3637).
+ */
+function parseProjectArgs(
+  command: "prepare" | "clean",
+  argv: readonly string[],
+) {
   const result = parseFlags({
     argv,
     errorPrefix: "ttsc:",
-    subcommand: "prepare",
+    subcommand: command,
   });
+  const refuse = (token: string): never => {
+    throw new Error(
+      `ttsc: ${command} does not support ${JSON.stringify(token)}`,
+    );
+  };
+  let terminal: "--help" | "--version" | undefined;
+  for (let index = 0; index < result.passthrough.length; ) {
+    const token = result.passthrough[index]!;
+    const [name, inline] = splitInlineFlag(token);
+    const { booleanValue, option, width } =
+      inline === undefined
+        ? readCompilerOptionOccurrence(result.passthrough, index)
+        : readCompilerOptionOccurrence([name], 0);
+    index += width;
+    if (option !== undefined) {
+      if (booleanValue !== true || inline === "false") continue;
+      if (option.name === "help") terminal ??= "--help";
+      if (option.name === "version") terminal ??= "--version";
+      continue;
+    }
+    const flag = resolveFlagSpec(name);
+    if (
+      token !== "" &&
+      !(flag?.kind === "boolean" && flag.subcommands.includes("build"))
+    )
+      refuse(token);
+  }
+  for (const token of result.positional) refuse(token);
   return {
+    terminal,
+    binary: getString(result, "--binary"),
     cacheDir: getString(result, "--cache-dir"),
     cwd: getString(result, "--cwd"),
     tsconfig: getString(result, "--tsconfig"),
@@ -458,6 +502,7 @@ function printHelp(output: IOutput): void {
       "  ttsc cache paths --json    Print source-plugin and Go build cache paths for CI.",
       "  ttsc prepare [options]     Build configured source-plugin binaries into cache.",
       "  ttsc clean [options]       Delete source-plugin cache directories.",
+      "  prepare and clean refuse options and arguments that no build knows.",
     ].join("\n"),
   );
   output.stdout.write("\n");

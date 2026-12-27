@@ -18,10 +18,11 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  * back.
  *
  * 1. Prepare a project without a plugin, then with one, again, through a link to
- *    the project, and once with a source Go refuses. Compare the report, the
- *    builds and the files.
- * 2. Clean with a project-wide Go cache directory and with the user's own cache
- *    inside the named directory. The prepared binary must stay.
+ *    the project, once with a source Go refuses and once for another compiler.
+ *    Compare the report, the builds and the files.
+ * 2. Give both commands an option they do not know, a request for help and an
+ *    argument. Clean with a project-wide Go cache directory and with the user's
+ *    own cache inside the named directory. The prepared binary must stay.
  * 3. Clean the project and what bundler sessions kept for it in the temporary
  *    directory of the account, then clean again with nothing left.
  *
@@ -68,7 +69,13 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
   AuthoredGoTool.settle();
   let builds = 0;
   let failure: answerCommands.IReply | undefined;
+  /** The compilers whose version a plugin build asked for. */
+  const compilers = new Set<string>();
   go.reply = (query) => {
+    if (query.args[0] === "--version") {
+      compilers.add(query.binary);
+      return { stdout: "Version 7.1.0\n" };
+    }
     if (query.binary !== go.binary) return evaluator.answer(query);
     if (query.args[0] !== "build") return undefined;
     ++builds;
@@ -151,7 +158,27 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
   assert.deepEqual([refused.status, refused.stdout], [2, ""]);
   assert.match(refused.stderr, /main\.go:2: bad/);
 
+  failure = undefined;
+  const compiler = file("compiler");
+  fs.writeFileSync(compiler, "authored compiler\n", { mode: 0o755 });
+  AuthoredGoTool.settle();
+  compilers.clear();
+  const chosen = ttsc(["prepare", ...plugin, "--binary", compiler]);
+  assert.deepEqual([chosen.status, chosen.builds], [0, 1], chosen.stderr);
+  assert.deepEqual([...compilers], [compiler], "the build ignores --binary");
+
   // 2. What clean must not do.
+  for (const [argv, status] of [
+    [["--cache-dirr", "elsewhere"], 2],
+    [["."], 2],
+    [["--help"], 0],
+  ] as const)
+    for (const command of ["clean", "prepare"]) {
+      const answered = ttsc([command, ...plugin, ...argv]);
+      assert.deepEqual([answered.status, answered.builds], [status, 0]);
+      assert.doesNotMatch(answered.stdout, /ttsc: (?:prepared|removed)/);
+      kept(`${command} ${argv[0]} does not start its work`);
+    }
   const project = ttsc(["clean"], { TTSC_GO_CACHE_DIR: root });
   assert.deepEqual([project.status, project.stdout], [2, ""]);
   assert.match(project.stderr, /refusing to clean .* contains project root/);
