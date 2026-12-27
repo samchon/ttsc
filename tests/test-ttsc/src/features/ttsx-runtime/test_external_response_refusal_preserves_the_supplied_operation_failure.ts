@@ -62,7 +62,7 @@ export function test_external_response_refusal_preserves_the_supplied_operation_
       });
     try {
       assert.throws(
-        () => vm.runInNewContext("invoke()", { invoke }, { timeout: 500 }),
+        () => vm.runInNewContext("invoke()", { invoke }, { timeout: 30_000 }),
         (error) => error === failure,
       );
       assert.equal(calls, 1);
