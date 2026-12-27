@@ -49,11 +49,14 @@ func (projectInputSnapshotRule) ProjectInputs(ctx *publicrule.ProjectInputContex
 //     remain in their data and cold-reload protocol lanes.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual bound project input publication preserves missing docs/missing.md and zero-match api JSON glob, deduplicates repeated exact declarations, and publishes config files/directories in their correct cold-reload lanes.
-// @evidence contracts/testing.md#independent-expectations Authored relative patterns and config provenance independently define all expected lists; standard-library EvalSymlinks of the temporary root plus literal path joins supplements existing product canonicalizer comparisons.
+// @evidence contracts/testing.md#independent-expectations Standard-library EvalSymlinks resolves the temporary root. Authored relative patterns and config provenance define every expected path below it.
 // @evidence contracts/testing.md#distinguishing-cases No dependency is created, so membership cannot be inferred from successful reads; duplicate exact declarations, separate data/reload lanes and unmatched glob distinguish configured topology from discovered existing files.
 // @evidence contracts/testing.md#execution-ownership Real resolver binding and input publisher execute in-process over a rule this file contributes and an isolated native temp root; this unit publishes dependency data without a watcher, native producer, consumer install or committed fixture existence check.
 func TestProjectInputSnapshotPreservesMissingFilesZeroMatchGlobsAndConfigProvenance(t *testing.T) {
-  root := t.TempDir()
+  root, err := filepath.EvalSymlinks(t.TempDir())
+  if err != nil {
+    t.Fatal(err)
+  }
   config := filepath.Join(root, "lint.config.json")
   configDependencyDirectory := filepath.Join(root, "config-deps")
   options := json.RawMessage(`{"file":"docs/missing.md","glob":"api/**/*.json"}`)
@@ -79,19 +82,22 @@ func TestProjectInputSnapshotPreservesMissingFilesZeroMatchGlobsAndConfigProvena
   if err != nil {
     t.Fatalf("collect project inputs: %v", err)
   }
+  if snapshot.Root != filepath.ToSlash(root) {
+    t.Fatalf("root = %q, want %q", snapshot.Root, root)
+  }
   wantFiles := []string{
-    filepath.ToSlash(realProjectPath(filepath.Join(root, "docs", "missing.md"))),
-    filepath.ToSlash(realProjectPath(config)),
+    filepath.ToSlash(filepath.Join(root, "docs", "missing.md")),
+    filepath.ToSlash(config),
   }
   if !reflect.DeepEqual(snapshot.Files, wantFiles) {
     t.Fatalf("files = %#v, want %#v", snapshot.Files, wantFiles)
   }
-  wantReloadFiles := []string{filepath.ToSlash(realProjectPath(config))}
+  wantReloadFiles := []string{filepath.ToSlash(config)}
   if !reflect.DeepEqual(snapshot.ReloadFiles, wantReloadFiles) {
     t.Fatalf("reload files = %#v, want %#v", snapshot.ReloadFiles, wantReloadFiles)
   }
   wantReloadDirectories := []string{
-    filepath.ToSlash(realProjectPath(configDependencyDirectory)),
+    filepath.ToSlash(configDependencyDirectory),
   }
   if !reflect.DeepEqual(
     snapshot.ReloadDirectories,
@@ -104,16 +110,9 @@ func TestProjectInputSnapshotPreservesMissingFilesZeroMatchGlobsAndConfigProvena
     )
   }
   wantGlobs := []string{
-    filepath.ToSlash(realProjectGlob(filepath.Join(root, "api", "**", "*.json"))),
+    filepath.ToSlash(filepath.Join(root, "api", "**", "*.json")),
   }
   if !reflect.DeepEqual(snapshot.Globs, wantGlobs) {
     t.Fatalf("globs = %#v, want %#v", snapshot.Globs, wantGlobs)
-  }
-  physical, err := filepath.EvalSymlinks(root)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if snapshot.Root != filepath.ToSlash(physical) || !reflect.DeepEqual(snapshot.Files, []string{filepath.ToSlash(filepath.Join(physical, "docs", "missing.md")), filepath.ToSlash(filepath.Join(physical, "lint.config.json"))}) || !reflect.DeepEqual(snapshot.ReloadFiles, []string{filepath.ToSlash(filepath.Join(physical, "lint.config.json"))}) || !reflect.DeepEqual(snapshot.ReloadDirectories, []string{filepath.ToSlash(filepath.Join(physical, "config-deps"))}) || !reflect.DeepEqual(snapshot.Globs, []string{filepath.ToSlash(filepath.Join(physical, "api", "**", "*.json"))}) {
-    t.Fatalf("authored missing/config dependency topology lost independently: %#v", snapshot)
   }
 }

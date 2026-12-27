@@ -4,7 +4,6 @@ import (
   "runtime"
   "slices"
   "strings"
-  "sync"
   "sync/atomic"
   "weak"
 
@@ -91,6 +90,9 @@ type graphNode struct {
   // to it. Only resolved references are edges, so the many files that declare
   // ambient modules cost no edge per Program file.
   global bool
+  // bindings masks only those names whose targets the Program left out.
+  // A nil view uses the graph's own resolution maps.
+  bindings *shimcompiler.ProgramResolutions
   // missing marks a reference that resolved to a file the Program left out. The
   // file can enter later without changing this node's resolutions.
   missing   bool
@@ -306,19 +308,19 @@ func (g *residentProgramGraph) compareFiles(
     change.everything = change.everything || node.global
     delete(g.nodes, key)
   }
-  moved := make([]bool, len(kept))
+  remapped := make([]bool, len(kept))
   index := make([]int, len(kept))
   for i := range index {
     index[i] = i
   }
   parallelEach(program, index, func(i int) {
     node := kept[i]
-    moved[i] = node.missing || len(node.file.ReferencedFiles) != 0 || !g.resolutions.Same(resolutions, node.key)
+    remapped[i] = !g.resolutions.Same(resolutions, node.key)
   })
   reread := append(added, replaced...)
   for i, node := range kept {
     _, importedRemoved := stale[node]
-    if moved[i] || importedRemoved {
+    if remapped[i] || node.missing || len(node.file.ReferencedFiles) != 0 || importedRemoved {
       reread = append(reread, node)
     }
     if format := program.GetSourceFileMetaData(node.key); format != node.format {
@@ -334,36 +336,59 @@ func (g *residentProgramGraph) compareFiles(
 // stayed and whose targets differ resolves elsewhere now, so its types moved.
 func (g *residentProgramGraph) readReferences(program *shimcompiler.Program, nodes []*graphNode, change *graphChange) {
   type result struct {
-    targets []*graphNode
-    missing bool
+    targets  []*graphNode
+    bindings *shimcompiler.ProgramResolutions
+    moved    bool
+    missing  bool
   }
+  resolutions := shimcompiler.ResolutionsOf(program)
   results := make([]result, len(nodes))
   index := make([]int, len(nodes))
   for i := range index {
     index[i] = i
   }
   parallelEach(program, index, func(i int) {
-    targets, missing := g.targetsOf(program, nodes[i])
-    results[i] = result{targets: targets, missing: missing}
+    node := nodes[i]
+    refs, missing, bindings := resolutions.BoundReferences(program, node.file)
+    results[i] = result{targets: g.targetsOf(node, refs), bindings: bindings, missing: missing}
+    // Two names can exchange targets without changing the edges (#3225).
+    // A script outside the Program changes only the disk observation, even
+    // when another import in this same file binds a Program file (#2170).
+    if _, moved := change.moved[node]; moved {
+      return
+    }
+    if _, edited := change.edited[node]; edited {
+      return
+    }
+    before, after := g.resolutions, resolutions
+    if node.bindings != nil {
+      before = *node.bindings
+    }
+    if bindings != nil {
+      after = *bindings
+    }
+    results[i].moved = !before.SameBindings(after, node.key)
   })
   g.referenceReads.Add(int64(len(nodes)))
   for i, node := range nodes {
-    node.missing = results[i].missing
-    if slices.Equal(node.targets, results[i].targets) {
+    node.bindings, node.missing = results[i].bindings, results[i].missing
+    sameTargets := slices.Equal(node.targets, results[i].targets)
+    if !results[i].moved && sameTargets {
       continue
     }
     if _, edited := change.edited[node]; !edited || len(node.file.ReferencedFiles) != 0 || len(change.edited[node].file.ReferencedFiles) != 0 {
       change.moved[node] = struct{}{}
       change.everything = change.everything || node.global
     }
-    g.setTargets(node, results[i].targets)
+    if !sameTargets {
+      g.setTargets(node, results[i].targets)
+    }
   }
 }
 
 // targetsOf returns the nodes node's file references, sorted by creation order
 // and without repeats, libraries or the node itself.
-func (g *residentProgramGraph) targetsOf(program *shimcompiler.Program, node *graphNode) ([]*graphNode, bool) {
-  references, missing := shimcompiler.GetResolvedReferences(program, node.file)
+func (g *residentProgramGraph) targetsOf(node *graphNode, references []*shimast.SourceFile) []*graphNode {
   targets := make([]*graphNode, 0, len(references))
   for _, reference := range references {
     if target := g.nodes[shimast.SourceFilePathKey(reference)]; target != nil && target != node {
@@ -373,9 +398,9 @@ func (g *residentProgramGraph) targetsOf(program *shimcompiler.Program, node *gr
   slices.SortFunc(targets, func(a, b *graphNode) int { return a.order - b.order })
   targets = slices.Compact(targets)
   if len(targets) == 0 {
-    return nil, missing
+    return nil
   }
-  return slices.Clip(targets), missing
+  return slices.Clip(targets)
 }
 
 func (g *residentProgramGraph) setTargets(node *graphNode, targets []*graphNode) {
@@ -472,27 +497,18 @@ func isBundledSourceFile(file *shimast.SourceFile) bool {
 // order when program is single-threaded or the items are few.
 func parallelEach[T any](program *shimcompiler.Program, items []T, work func(T)) {
   const block = 64
-  workers := min(runtime.GOMAXPROCS(0), (len(items)+block-1)/block)
+  blocks := (len(items) + block - 1) / block
+  workers := min(runtime.GOMAXPROCS(0), blocks)
   if workers < 2 || program.SingleThreaded() {
     for _, item := range items {
       work(item)
     }
     return
   }
-  var next atomic.Int64
-  var group sync.WaitGroup
-  for range workers {
-    group.Go(func() {
-      for {
-        start := int(next.Add(block)) - block
-        if start >= len(items) {
-          return
-        }
-        for _, item := range items[start:min(start+block, len(items))] {
-          work(item)
-        }
-      }
-    })
-  }
-  group.Wait()
+  runWorkers(workers, blocks, func(index int) {
+    start := index * block
+    for _, item := range items[start:min(start+block, len(items))] {
+      work(item)
+    }
+  })
 }

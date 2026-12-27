@@ -1,12 +1,11 @@
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
 import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import { realPath } from "../../../internal/pathIdentity/realPath";
-import { isPathWithin } from "../source/isPathWithin";
+import { resolvePackageTarget } from "../../../internal/resolvePackageTarget";
 import { isRelativePluginSpecifier } from "./isRelativePluginSpecifier";
 import { moduleResolutionBaseSelects } from "./moduleResolutionBaseSelects";
 import { pluginResolutionFailure } from "./pluginResolutionFailure";
@@ -620,118 +619,6 @@ export namespace PluginPackageResolution {
     return Object.entries(target).some(
       ([key, value]) =>
         key === condition || containsCondition(value, condition),
-    );
-  }
-
-  /**
-   * Node's `PACKAGE_TARGET_RESOLVE` for an `exports` target whose pattern is
-   * already substituted: the absolute file it selects, `null` when a matched
-   * branch blocks it, or `undefined` when no branch matches.
-   *
-   * A string must be a `./` URL target whose segments name no `.`, `..`, or
-   * `node_modules`, and must stay inside the package after URL resolution and
-   * native filename decoding; anything else is an invalid target. An object
-   * tries its keys in package order and returns the first branch that matches,
-   * so a matched `null` ends the search instead of falling through to
-   * `default`. An array returns its first matching entry, passing over entries
-   * that are invalid or `null`, and ends with the last of those outcomes.
-   */
-  function resolvePackageTarget(
-    target: unknown,
-    conditions: ReadonlySet<string>,
-    packageDir: string,
-    packageJson: string,
-  ): string | null | undefined {
-    if (typeof target === "string") {
-      if (
-        !target.startsWith("./") ||
-        INVALID_TARGET_SEGMENT.test(target.slice(2))
-      ) {
-        throw invalidPackageTarget(target, packageJson);
-      }
-      const file = fileURLToPath(new URL(target, pathToFileURL(packageJson)));
-      if (!isPathWithin(file, packageDir)) {
-        throw invalidPackageTarget(target, packageJson);
-      }
-      return file;
-    }
-    if (Array.isArray(target)) {
-      if (target.length === 0) return null;
-      let last: { error: unknown } | null | undefined;
-      for (const entry of target) {
-        let resolved: string | null | undefined;
-        try {
-          resolved = resolvePackageTarget(
-            entry,
-            conditions,
-            packageDir,
-            packageJson,
-          );
-        } catch (error) {
-          if (!isInvalidPackageTarget(error)) throw error;
-          last = { error };
-          continue;
-        }
-        if (resolved === undefined) continue;
-        if (resolved === null) {
-          last = null;
-          continue;
-        }
-        return resolved;
-      }
-      if (last === undefined || last === null) return last;
-      throw last.error;
-    }
-    if (target === null) return null;
-    if (typeof target === "object") {
-      const entries = Object.entries(target as Record<string, unknown>);
-      if (
-        entries.some(([key]) => {
-          const numeric = Number(key);
-          return (
-            String(numeric) === key && numeric >= 0 && numeric < 0xffffffff
-          );
-        })
-      ) {
-        throw packageResolutionError(
-          "ERR_INVALID_PACKAGE_CONFIG",
-          `ttsc: "exports" in ${packageJson} cannot contain numeric condition keys`,
-        );
-      }
-      for (const [key, value] of entries) {
-        if (!conditions.has(key)) continue;
-        const resolved = resolvePackageTarget(
-          value,
-          conditions,
-          packageDir,
-          packageJson,
-        );
-        if (resolved !== undefined) return resolved;
-      }
-      return undefined;
-    }
-    throw invalidPackageTarget(String(target), packageJson);
-  }
-
-  /**
-   * A path segment an `exports` target may not name: `.`, `..`, or
-   * `node_modules`, each also percent-encoded, as Node's resolver rejects
-   * them.
-   */
-  const INVALID_TARGET_SEGMENT =
-    /(^|\\|\/)((\.|%2e)(\.|%2e)?|(n|%6e|%4e)(o|%6f|%4f)(d|%64|%44)(e|%65|%45)(_|%5f)(m|%6d|%4d)(o|%6f|%4f)(d|%64|%44)(u|%75|%55)(l|%6c|%4c)(e|%65|%45)(s|%73|%53))(\\|\/|$)/i;
-
-  function invalidPackageTarget(target: string, packageJson: string): Error {
-    return packageResolutionError(
-      "ERR_INVALID_PACKAGE_TARGET",
-      `ttsc: invalid "exports" target ${JSON.stringify(target)} for plugin resolution in ${packageJson}`,
-    );
-  }
-
-  function isInvalidPackageTarget(error: unknown): boolean {
-    return (
-      (error as { code?: unknown } | null)?.code ===
-      "ERR_INVALID_PACKAGE_TARGET"
     );
   }
 

@@ -5,6 +5,7 @@ import path from "node:path";
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
+import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import {
@@ -21,11 +22,11 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * WARNING (#1728): the topology read every reported plugin source by content
  * before the first build, although the load proves the same directories from
  * the plugin cache's records a moment later; typia's Go module cost each watch
- * start 0.3-0.6 s. Corrupting only the recorded digest makes the baseline's
- * provenance observable: a baseline taken from the record differs from a
- * content reading of unchanged files. A load records nothing for a file that
- * changed in the tick of its clock reference, so the sources are settled before
- * each load, and every case under a store requires the record itself.
+ * start 0.3-0.6 s. A checksummed record with an authored digest distinguishes a
+ * baseline taken from the record from a content reading of unchanged files. A
+ * load records nothing for a file that changed in the tick of its clock
+ * reference, so the sources are settled before each load, and every case under
+ * a store requires the record itself.
  *
  * 1. Record the plugin module's digest in a store and corrupt it, then report the
  *    module with that store: the baseline is the record, so a later
@@ -98,12 +99,13 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
       .filter((name) => name.endsWith(".json"));
     assert.equal(names.length, 1, "the load recorded the module");
     const file = path.join(directory, names[0]!);
-    return { entry: JSON.parse(fs.readFileSync(file, "utf8")), file };
+    const entry = PluginCacheRecord.read(file) as { digest: string };
+    return { entry, file };
   };
   const corrupt = (): void => {
     const { entry, file } = recorded();
     entry.digest = "0".repeat(64);
-    fs.writeFileSync(file, JSON.stringify(entry));
+    fs.writeFileSync(file, PluginCacheRecord.encode(file, entry));
   };
   const failures: unknown[] = [];
   const verify = async (

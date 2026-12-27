@@ -15,7 +15,8 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * abandoned only when its process certainly ended, or when it belongs to
  * another process table and this process watched it show no sign of life long
  * enough (`LockHolder.ended`). A record a machine crash emptied proves that its
- * holder ended (`LockRecord.lost`). An otherwise ownerless generation becomes
+ * holder ended (`LockRecord.lost`). A readable owner naming a different
+ * generation proves nothing about this one. An ownerless generation becomes
  * recoverable after the protocol's stale interval. Failed owner
  * read/parse/validation also uses that owner-missing policy; it is not proof
  * that the file or a running process is absent. Reads and age probes are
@@ -33,7 +34,7 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No fixture age or broad pid-probe failure marks a valid owner dead; ownerless recovery is the protocol's supported corruption policy rather than a fabricated lease.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe uncertainty and recovery grounds, and the acquisition-order comment explains why an unreadable generation cannot be stolen safely.
  * @evidence contracts/portability.md#os-neutral-implementation Native fs/path and conservative host/pid probes supply observations. Missing-directory age is released, other stat errors yield zero age; owner read errors instead yield no valid owner and can enter the stale-age policy. The shared process identity decides which processes can be probed here.
- * @evidence contracts/performance.md#efficient-algorithms At most two record reads, two more for an owner that does not match, and one stat avoid history scans, but actual path/record bytes, trimming/grammar, JSON parsing, diagnostic host/time text and native liveness/IO contribute cost. Record contents are read before validation without a fixed byte cap. Only an abandoned answer adds one observer registration.
+ * @evidence contracts/performance.md#efficient-algorithms Two record reads, a lost-record check on mismatch and the applicable age or liveness probe avoid history scans. LockHolder bounds the filesystem clock probes. Records have no byte cap. Only an abandoned answer adds one observer registration.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Lock state changes between observations, so an earlier classification cannot replace a fresh recovery decision.
  *
@@ -67,6 +68,12 @@ export function inspectDependencyBuildLock(
     return abandoned(lockDir, fence, "a machine crash emptied its record");
   if (owner !== null) {
     const label = describeDependencyLockOwner(owner);
+    if (owner.generation !== generation)
+      return {
+        state: "active",
+        owner: `${label} with unconfirmed generation metadata`,
+        fence,
+      };
     const ended = LockHolder.ended({
       lockDir,
       generation,

@@ -19,7 +19,7 @@ import (
 // Verifies: the helper advertises capabilities, echoes IDs, returns local hits and misses, writes a bounded usage receipt, and refuses malformed body transport.
 // 1. Send real Go-style request headers and separate base64 body values through the in-process server.
 // 2. Read every response and compare IDs, capabilities, paths and body metadata.
-// 3. Break JSON, base64 and body framing, and observe a body while it arrives; require terminal failure, no hit for the unfinished action and the earlier hit.
+// 3. Break headers, base64 and framing with matching and mismatched digests. Reopen the store and require the earlier hit. Check that lookup errors leave the receipt consistent.
 // 4. Break the response of a hit, and require its error and the same hit afterwards.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the production protocol loop against an actual temporary store, parses its public JSON responses, reads the post-close local usage receipt and reopens the store after a failure.
@@ -101,6 +101,95 @@ func TestCacheProtocol(t *testing.T) {
   }
   if usage.Truncated || len(usage.MissActionIDs) != 2 || len(usage.OverlayActionIDs) != 2 || len(usage.PutActionIDs) != 2 || usage.MissActionIDs[0] != fmt.Sprintf("%x", missing) || usage.OverlayActionIDs[0] != fmt.Sprintf("%x", action) || usage.PutActionIDs[0] != fmt.Sprintf("%x", action) {
     t.Fatalf("usage receipt lost full requested action identities: %+v", usage)
+  }
+
+  t.Run("one header value", func(t *testing.T) {
+    header := strings.TrimSpace(requestLine(1, "close", nil, nil, 0))
+    for _, suffix := range []string{" {}", "!", " \t\r"} {
+      var stream bytes.Buffer
+      err := serve(strings.NewReader(header+suffix+"\n"), &stream, store)
+      if (err == nil) != (suffix == " \t\r") {
+        t.Errorf("header suffix %q: %v", suffix, err)
+      }
+    }
+  })
+  t.Run("failed lookups", func(t *testing.T) {
+    broken := bytes.Repeat([]byte{0x3c}, 32)
+    absent := bytes.Repeat([]byte{0x4d}, 32)
+    index := filepath.Join(store.path, "overlay", "actions", fmt.Sprintf("%x", broken))
+    if err := os.WriteFile(index, []byte("invalid"), 0600); err != nil {
+      t.Fatal(err)
+    }
+    store.receiptName = strings.Repeat("b", 32)
+    input := requestLine(1, "get", broken, nil, 0) +
+      requestLine(2, "get", broken[:31], nil, 0) +
+      requestLine(3, "get", absent, nil, 0) +
+      requestLine(4, "get", action, nil, 0) +
+      requestLine(5, "close", nil, nil, 0)
+    var stream bytes.Buffer
+    if err := serve(strings.NewReader(input), &stream, store); err != nil {
+      t.Fatal(err)
+    }
+    decoder := json.NewDecoder(&stream)
+    for id := range 6 {
+      var answer response
+      if err := decoder.Decode(&answer); err != nil || answer.ID != int64(id) ||
+        (answer.Err != "") != (id == 1 || id == 2) || answer.Miss != (id == 3) {
+        t.Fatalf("response %d: %+v %v", id, answer, err)
+      }
+    }
+    raw, err := os.ReadFile(filepath.Join(store.path, "receipts", store.receiptName))
+    if err != nil {
+      t.Fatal(err)
+    }
+    var usage usageReceipt
+    if err := json.Unmarshal(raw, &usage); err != nil {
+      t.Fatal(err)
+    }
+    if usage.Gets != 2 || usage.BaseHits != 0 || usage.OverlayHits != 1 || usage.Misses != 1 ||
+      len(usage.MissActionIDs) != 1 || usage.MissActionIDs[0] != fmt.Sprintf("%x", absent) ||
+      len(usage.OverlayActionIDs) != 1 || usage.OverlayActionIDs[0] != fmt.Sprintf("%x", action) {
+      t.Fatalf("failed reads changed the hit and miss totals: %+v", usage)
+    }
+  })
+
+  for _, frame := range []struct {
+    name    string
+    payload string
+    claimed string
+  }{
+    {"missing quote", "\"YXJj", "arc"},
+    {"bad terminator", "\"YXJj\"x", "arc"},
+    {"extra decoded bytes", "\"YXJj\"\n", "a"},
+    {"bad padding", "\"YR==\"\n", "a"},
+  } {
+    t.Run(frame.name, func(t *testing.T) {
+      root := t.TempDir()
+      writer, err := openArtifactStore(root, nil)
+      if err != nil {
+        t.Fatal(err)
+      }
+      digest := sha256.Sum256([]byte(frame.claimed))
+      input := requestLine(1, "put", action, emptyID[:], 0) +
+        requestLine(2, "put", action, digest[:], int64(len(frame.claimed))) +
+        frame.payload + requestLine(3, "close", nil, nil, 0)
+      err = serve(strings.NewReader(input), io.Discard, writer)
+      if closeErr := writer.close(); closeErr != nil {
+        t.Fatal(closeErr)
+      }
+      if err == nil {
+        t.Error("accepted a broken put frame")
+      }
+      reader, err := openArtifactStore(root, nil)
+      if err != nil {
+        t.Fatal(err)
+      }
+      defer reader.close()
+      value, _, hit, err := reader.get(fmt.Sprintf("%x", action))
+      if err != nil || !hit || value.OutputID != fmt.Sprintf("%x", emptyID) {
+        t.Fatalf("invalid frame displaced the existing action: %+v hit=%v err=%v", value, hit, err)
+      }
+    })
   }
 
   root := t.TempDir()

@@ -31,7 +31,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Remove a directory whose only member has a name outside ASCII, and one whose
  *    index was built for another path grammar: both still held a member. Let
  *    files come and leave, down to the last of an extension and a directory:
- *    each revised index equals a new one.
+ *    each revised index equals a new one. Retire half a tree under a non-ASCII
+ *    parent and count reads of unrelated entries (#3111).
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises `CompilerTrackedFilesIndex.create`, `WatchPaths.pathKey` and `planCompilerDirectoryWatchEvent` directly against real temporary paths and explicit case-policy contexts.
  * @evidence contracts/testing.md#independent-expectations Unindexed `planCompilerDirectoryWatchEvent` and `identities.lexicalKey` act as exact reference oracles alongside explicit semantic assertions on each event plan.
@@ -286,5 +287,44 @@ export function test_compiler_tracked_files_index_matches_unindexed_event_planni
   step([], ["/work/src/deep/next.graphql", "/work/src/main.ts"]);
   assert.deepEqual([...revised.extensions], [".ts"]);
   assert.ok(!revised.ancestorLowers.has("/work/src"));
-  assert.deepEqual(revised.nonAscii, ["/work/src/café.ts"]);
+  assert.deepEqual([...revised.nonAscii], ["/work/src/café.ts"]);
+
+  const names = Array.from({ length: 256 }, (_, i) => `/work/한글/${i}.ts`);
+  const original = CompilerTrackedFilesIndex.create(mapOf(names), "linux");
+  let reads = 0;
+  let scans = 0;
+  const observed = new Proxy(original.nonAscii, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && /^\d+$/.test(key)) ++reads;
+      if (
+        key === Symbol.iterator ||
+        key === "entries" ||
+        key === "keys" ||
+        key === "values" ||
+        key === "forEach"
+      )
+        ++scans;
+      if (target instanceof Set) {
+        const value = Reflect.get(target, key);
+        return typeof value === "function" ? value.bind(target) : value;
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  const kept = names.slice(0, 128);
+  const removed = names.slice(128);
+  const next = CompilerTrackedFilesIndex.revise(
+    { ...original, nonAscii: observed },
+    mapOf(kept),
+    [],
+    removed,
+  );
+  assert.ok(reads <= removed.length, "retirement scanned unrelated members");
+  assert.equal(scans, 0);
+  assert.deepEqual([...next.nonAscii], kept);
+  const returning = removed.reverse();
+  const all = mapOf([...kept, ...returning]);
+  const restored = CompilerTrackedFilesIndex.revise(next, all, returning, []);
+  assert.deepEqual([...restored.nonAscii], [...all.values()]);
+  assert.deepEqual([...restored.extensions], [".ts"]);
 }

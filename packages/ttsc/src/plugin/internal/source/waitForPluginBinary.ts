@@ -1,6 +1,5 @@
-import fs from "node:fs";
-
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
+import { PluginBinaryUse } from "./PluginBinaryUse";
 import type { PluginBinaryWaitResult } from "./PluginBinaryWaitResult";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 import { formatDuration } from "./formatDuration";
@@ -68,7 +67,7 @@ export function waitForPluginBinary(
   let nextStatusAt = startedAt + PLUGIN_BUILD_LOCK_STATUS_MS;
   for (;;) {
     OwnedSynchronousProcess.checkpoint();
-    const published = fs.existsSync(opts.binaryPath);
+    const published = PluginBinaryUse.published(opts.binaryPath);
     const lock = inspect(opts.lockDir, true);
     OwnedSynchronousProcess.checkpoint();
     if (lock.state === "released") {
@@ -76,7 +75,7 @@ export function waitForPluginBinary(
       // this observation. That is a normal release, not abandonment: prefer the
       // binary when it landed inside that window, otherwise hand the free key
       // back to the caller.
-      return fs.existsSync(opts.binaryPath)
+      return PluginBinaryUse.published(opts.binaryPath)
         ? { outcome: "published" }
         : { outcome: "released" };
     }

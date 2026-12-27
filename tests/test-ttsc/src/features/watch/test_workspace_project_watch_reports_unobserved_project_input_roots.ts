@@ -76,6 +76,7 @@ export async function test_workspace_project_watch_reports_unobserved_project_in
           refresh: async () => {},
           setExtraInputs: async () => {},
           setProjectInputs: async () => {},
+          flushNotifications: async () => {},
           whenIdle: async () => {},
         };
       },

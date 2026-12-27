@@ -34,15 +34,13 @@ export function resolveSourceBuildCachePaths(
   const goBuild = resolveGoBuildCacheRoot(root, projectRoot, env);
   return {
     root,
-    pluginRoot: path.join(root, PLUGIN_CACHE_DIRNAME),
+    pluginRoot: path.join(root, SourceBuildCacheLayout.PLUGIN_CACHE_DIRNAME),
     goBuildRoot: goBuild.root,
     goBuildRootSource: goBuild.source,
   };
 }
 
 const LOCAL_CACHE_PARENT_DIRNAME = ".cache";
-
-const PLUGIN_CACHE_DIRNAME = "plugins";
 
 // Directories whose presence marks a monorepo/workspace root, so every package
 // in the workspace can select one cache location. Reuse of a compiled plugin

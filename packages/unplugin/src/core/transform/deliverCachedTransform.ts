@@ -76,6 +76,7 @@ export function deliverCachedTransform(props: {
     try {
       output = selectOrEvict(cache, key, generation, epoch, {
         file,
+        wholeEnvironment: cached.compilerArguments?.wholeEnvironment,
         projectRoot: cached.projectRoot,
         result: cached.result,
         tsconfig: cached.tsconfig,

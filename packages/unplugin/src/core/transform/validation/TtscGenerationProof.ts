@@ -144,7 +144,11 @@ export namespace TtscGenerationProof {
         : {
             environments: pluginBuildEnvironments(
               resultFilesystem(cached.result),
-            ).cachedAll(selectPluginSourceInputs(cached.result).keys()),
+            ).cachedAll(
+              selectPluginSourceInputs(cached.result).keys(),
+              undefined,
+              cached.projectRoot,
+            ),
           }),
     };
   }

@@ -1,6 +1,7 @@
 package driver_test
 
 import (
+  "encoding/json"
   "os"
   "path/filepath"
   "sort"
@@ -18,11 +19,13 @@ import (
 // build information is corrupt.
 //
 //  1. Load a multi-file project with incremental build info configured and run
-//     a cold EmitIncremental pass, capturing emitted JS files and build info.
+//     a cold EmitIncremental pass. Capture JS files and round-trip the build
+//     information as a JSON object, as a host does when relocating paths.
 //  2. Edit a private implementation in one leaf file and run EmitIncremental
 //     seeded with the saved build info; require only 1 checked file and 1 JS emit.
 //     Require every file again when a plugin may change trees.
-//  3. Corrupt the build info bytes and confirm EmitIncremental falls back to
+//  3. Edit an exported enum and require the model and consumer to emit.
+//  4. Corrupt the build info bytes and confirm EmitIncremental falls back to
 //     checking and emitting every file.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs driver.LoadProgram and Program.EmitIncremental directly over a real temporary project and counts actual WriteFile JavaScript outputs and returned checked file counts.
@@ -90,10 +93,18 @@ func TestEmitIncrementalReusesUnaffectedFiles(t *testing.T) {
   if len(coldJS) != 3 || len(bi1) == 0 || coldChecked < 3 {
     t.Fatalf("cold expected 3 JS files & buildInfo, got js=%v checked=%d biLen=%d", coldJS, coldChecked, len(bi1))
   }
+  var document map[string]json.RawMessage
+  if err := json.Unmarshal(bi1, &document); err != nil || document["fileNames"] == nil {
+    t.Fatalf("expected a build information object with file names, got %s (error %v)", bi1, err)
+  }
+  seed, err := json.Marshal(document)
+  if err != nil {
+    t.Fatal(err)
+  }
 
   // 2. Private leaf edit: only leaf.js emitted and 1 file checked.
   write("src/leaf.ts", "export function leaf(): number { return 2; }\n")
-  leafJS, leafChecked, bi2, diags := run("leaf-edit", bi1)
+  leafJS, leafChecked, bi2, diags := run("leaf-edit", seed)
   if len(diags) != 0 {
     t.Fatalf("leaf-edit diagnostics: %v", diags)
   }

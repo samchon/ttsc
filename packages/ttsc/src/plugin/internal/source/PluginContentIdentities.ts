@@ -6,15 +6,17 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import { PluginCacheRecord } from "../PluginCacheRecord";
 import type { IPluginSourceListing } from "./IPluginSourceListing";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import type { SourceBuildCachePreparation } from "./SourceBuildCachePreparation";
 import { collectClockProbes } from "./collectClockProbes";
 import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
+import { pluginSourceCacheConflict } from "./pluginSourceCacheConflict";
 import { pluginSourceCovers } from "./pluginSourceCovers";
-import { pluginSourceDigest } from "./pluginSourceDigest";
 import { pluginSourceDirectoryEvidence } from "./pluginSourceDirectoryEvidence";
 import { pluginSourceFilesSignature } from "./pluginSourceFilesSignature";
+import { readPluginSourceDigest } from "./readPluginSourceDigest";
 import { recordCacheFileUse } from "./recordCacheFileUse";
 import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
 import { ttscBuildLabel } from "./ttscBuildLabel";
@@ -140,10 +142,11 @@ export namespace PluginContentIdentities {
    *
    * The first store of a root creates its folders, up to `node_modules` of the
    * project. Only a recorded `ttsx` build asks whether the project's own folder
-   * is older than the reference (samchon/ttsc#2897). Its store, the `ordered`
-   * one, is minted once the clock tick of those folders has ended, or after 50
-   * ms on a coarser clock. Every other store judges files and waits for
-   * nothing, so a plain `ttsc` launch does not pay for that order.
+   * is older than the reference (samchon/ttsc#2897). An ordered store waits up
+   * to 50 ms for the tick to end when it creates the folders or finds a recent
+   * creation hint. Plain stores never wait. Evicting a hint can cost reuse on a
+   * coarse clock. Every store still checks the stamps against a fresh reference
+   * on their device.
    *
    * @param props.projectRoot Project whose cache root is selected.
    * @param props.cache The load's shared selection for the same project,
@@ -151,8 +154,8 @@ export namespace PluginContentIdentities {
    * @param props.cacheDir Explicit caller cache root, when one was given.
    * @param props.env Effective environment selecting `TTSC_CACHE_DIR`.
    * @param props.sources Plugin source directories the root must lie outside.
-   * @param props.ordered Whether the caller orders folders by the reference, so
-   *   it must follow the folders that this process created for the root.
+   * @param props.ordered Whether to wait for recently created folders before
+   *   minting the reference.
    * @param temporary Mints the other references, given the devices the cache
    *   root's own probe covers.
    * @param settled Waits until folders created here are older than a reference.
@@ -161,9 +164,9 @@ export namespace PluginContentIdentities {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No wall clock or historical stamp substitutes for the minted reference.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe root selection, marker ordering, the lazy probe and the undefined fallback.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and device identities carry filesystem semantics. Environment names use the shared reader.
-   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. The first ordered store after this process created the root waits for what is left of one clock tick, and no other store waits. The optional second step validates each temporary root, its device and directory owner before it writes.
+   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. A creation or a lookup of pending hints resolves the physical root once. Only the first ordered open with a creation or hint calls settle. The optional second step validates each temporary root, its device and directory owner before it writes.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each load needs a freshly minted reference; reusing an older one would defeat the separation premise.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store. The process keeps the path of each root it created until an ordered store takes it.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store. At most 64 physical paths await an ordered open. Their lengths depend on the selected roots.
    */
   export function open(
     props: {
@@ -194,18 +197,20 @@ export namespace PluginContentIdentities {
         root,
         SourceBuildCacheLayout.IDENTITY_CACHE_DIRNAME,
       );
-      if (!fs.existsSync(identities)) {
-        fs.mkdirSync(identities, { recursive: true });
-        createdRoots.add(fs.realpathSync.native(root));
+      const created = !fs.existsSync(identities);
+      if (created) fs.mkdirSync(identities, { recursive: true });
+      if (created || (props.ordered && createdRoots.size !== 0)) {
+        const physical = fs.realpathSync.native(root);
+        // A recreated folder starts a new tick even at the same path.
+        const pending = createdRoots.delete(physical);
+        if (props.ordered) {
+          if (created || pending) settled(root, identities, 50);
+        } else {
+          createdRoots.add(physical);
+          if (createdRoots.size > 64)
+            createdRoots.delete(createdRoots.values().next().value!);
+        }
       }
-      // Creating the cache added an entry to the project's own folder. In the
-      // reference's tick, that would read as a folder that moved after it.
-      if (
-        props.ordered === true &&
-        createdRoots.size !== 0 &&
-        createdRoots.delete(fs.realpathSync.native(root))
-      )
-        settled(root, identities, 50);
       const owned = mint(identities);
       if (owned.references.size === 0) return undefined;
       // The cache root's device covers the project, its installed plugins and
@@ -284,7 +289,7 @@ export namespace PluginContentIdentities {
   }
 
   /**
-   * The store when its root lies outside every one of `sources`, otherwise
+   * The store when its root and record folders lie outside `sources`, otherwise
    * `undefined`. A loader opens its store before descriptor evaluation names
    * the plugin sources, then narrows it here before any source is proven, so a
    * misplaced cache, which the build rejects, never receives records inside a
@@ -292,13 +297,13 @@ export namespace PluginContentIdentities {
    *
    * @param store The opened store, if any.
    * @param sources Plugin source directories the root must lie outside.
-   * @evidence contracts/common.md#principled-implementation The build's own containment predicate (`pluginSourceCovers`) decides, so a root below a pruned directory is admitted exactly as the build admits it.
+   * @evidence contracts/common.md#principled-implementation The build and store check both spellings and current targets with the same source directory exclusions.
    * @evidence contracts/common.md#clear-and-simple-design One predicate shared by open and late narrowing.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A covered root withdraws persistence rather than writing into a source.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains the two-phase opening.
    * @evidence contracts/portability.md#os-neutral-implementation Containment uses native path grammar.
-   * @evidence contracts/performance.md#efficient-algorithms One relative-path check per source.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A predicate over current arguments.
+   * @evidence contracts/performance.md#efficient-algorithms Up to two containment checks per source and destination plus native resolution of each distinct root or its existing prefix.
+   * @evidence contracts/performance.md#reuse-equivalent-work The cache target is shared across source checks in this call only.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
   export function outside(
@@ -350,33 +355,30 @@ export namespace PluginContentIdentities {
   ): string {
     if (
       store === undefined ||
-      pluginSourceCovers(subject, store.root, "directory")
+      (kind === "plugin-source"
+        ? coversRoot(store.root, [subject])
+        : pluginSourceCovers(subject, store.root, "directory"))
     )
       return read();
     const file = recordFile(store, kind, subject);
     const held = heldRecords.get(store);
     const recent = held?.get(file);
-    let known = recent ?? readRecord(file);
+    let known = recent ?? readRecord(file, store.version, kind, subject);
     const before = observe(store.references, known?.listing);
     // Another process may have recorded the population this one now sees.
     if (recent !== undefined && recent.signature !== before?.signature)
-      known = readRecord(file);
+      known = readRecord(file, store.version, kind, subject);
     if (before?.separable === true) {
-      if (
-        known !== undefined &&
-        known.signature === before.signature &&
-        known.version === store.version &&
-        known.kind === kind &&
-        known.subject === subject
-      ) {
+      if (known !== undefined && known.signature === before.signature) {
         // A walk that could state every directory leaves the listing it read,
         // so a record written where the premise was not yet shown, or whose
         // listing moved without changing the population, is replayed next time.
         if (before.listing !== undefined && before.listing !== known.listing)
           try {
+            SourceBuildCacheLayout.prepareRecordDirectory(file);
             SourceBuildCacheLayout.replaceCacheMetadataFile(
               file,
-              JSON.stringify({
+              PluginCacheRecord.encode(file, {
                 ...known,
                 listing: before.listing,
               } satisfies IRecord),
@@ -419,10 +421,10 @@ export namespace PluginContentIdentities {
       before.signature === after.signature;
     if (recorded) {
       try {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
+        SourceBuildCacheLayout.prepareRecordDirectory(file);
         SourceBuildCacheLayout.replaceCacheMetadataFile(
           file,
-          JSON.stringify({
+          PluginCacheRecord.encode(file, {
             format: FORMAT,
             version: store.version,
             kind,
@@ -457,6 +459,8 @@ export namespace PluginContentIdentities {
    * @param directory The source directory.
    * @param enumerate The walk a proof falls back to when it cannot replay the
    *   recorded listing.
+   * @param observe Receive selected paths from proofs and reads. A miss can
+   *   report a path more than once.
    * @evidence contracts/common.md#principled-implementation The signature walks, or replays a recorded listing of, the same `collectPluginSourceFiles` population the digest reads, with the capability cache's separable-stamp evidence; additions, removals and renames change that population and the stamps of the directory they happen in.
    * @evidence contracts/common.md#clear-and-simple-design Selection and hashing remain with their owners; this adapter only names the family and subject and supplies the store's evidence.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Links and unreadable files fail as the content reader would; no metadata stands for a file the digest does not read, and a directory whose stamps moved is listed again.
@@ -470,24 +474,32 @@ export namespace PluginContentIdentities {
     store: Store | undefined,
     directory: string,
     enumerate: typeof collectPluginSourceFiles = collectPluginSourceFiles,
+    observe?: (file: string) => void,
   ): string {
     const resolved = path.resolve(directory);
     return digest(
       store,
       "plugin-source",
       resolved,
-      (references, known) =>
-        pluginSourceFilesSignature(
+      (references, known) => {
+        const evidence = sourceEvidence(references);
+        return pluginSourceFilesSignature(
           resolved,
-          sourceEvidence(references),
+          observe === undefined
+            ? evidence
+            : (file) => {
+                observe(file);
+                return evidence(file);
+              },
           {
             directory: (entry) =>
               pluginSourceDirectoryEvidence(entry, references, store!.listings),
             known,
           },
           enumerate,
-        ),
-      () => pluginSourceDigest(resolved),
+        );
+      },
+      () => readPluginSourceDigest(resolved, observe),
     );
   }
 
@@ -496,7 +508,7 @@ export namespace PluginContentIdentities {
    * stamp is separable; `undefined` when it cannot be stated.
    *
    * @param references The store's device references.
-   * @param file The file, normally already resolved to its physical path.
+   * @param file Physical or followed path, including raw POSIX filename bytes.
    * @evidence contracts/common.md#principled-implementation Device, inode, mode, size and both stamps move on replacement or write; separability requires a same-device reference strictly newer than both the modification and change stamps (#2197).
    * @evidence contracts/common.md#clear-and-simple-design One stat produces both fields used by digest.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A non-regular or unreadable file yields no observation, so the content reader decides.
@@ -508,7 +520,7 @@ export namespace PluginContentIdentities {
    */
   export function fileObservation(
     references: ReadonlyMap<bigint, bigint>,
-    file: string,
+    file: string | Buffer,
   ): Observation | undefined {
     try {
       return statObservation(references, fs.statSync(file, { bigint: true }));
@@ -801,7 +813,7 @@ export namespace PluginContentIdentities {
    * Record format tag. Move it whenever the record shape or the meaning of a
    * family's digest changes; the ttsc version already separates releases.
    */
-  const FORMAT = "ttsc-content-identity-v2";
+  const FORMAT = "ttsc-content-identity-v3";
 
   /** Directory below the system temporary directory that holds its probes. */
   const TEMPORARY_REFERENCE_DIRNAME = "ttsc-clock-references";
@@ -817,10 +829,10 @@ export namespace PluginContentIdentities {
   const heldRecords = new WeakMap<Store, Map<string, IRecord>>();
 
   /**
-   * Physical roots whose folders this process created before any ordered store
-   * of theirs. A `ttsx` launch opens plain stores first, so part of the tick
-   * has ended when its ordered store asks. That store names its root by the
-   * runtime directory, which spells a linked installation in another way.
+   * A `ttsx` launch can open plain stores before its ordered store names the
+   * same root through a link. Keep the 64 most recent pending physical roots
+   * (#3311), matching the working set of createGoToolMemo. An ordered open
+   * consumes its hint even if the clock has already advanced.
    */
   const createdRoots = new Set<string>();
 
@@ -946,10 +958,24 @@ export namespace PluginContentIdentities {
   }
 
   function coversRoot(root: string, sources: readonly string[]): boolean {
-    const resolved = path.resolve(root);
-    return sources.some((source) =>
-      pluginSourceCovers(path.resolve(source), resolved, "directory"),
-    );
+    if (sources.length === 0) return false;
+    try {
+      // A source can itself be named "answers" or "identities" under an
+      // otherwise safe parent. Check both before minting the first probe.
+      return (
+        pluginSourceCacheConflict(
+          [
+            root,
+            path.join(root, SourceBuildCacheLayout.IDENTITY_CACHE_DIRNAME),
+            path.join(root, SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME),
+          ],
+          sources,
+        ) !== undefined
+      );
+    } catch {
+      // The optional store needs positive evidence that writes are safe.
+      return true;
+    }
   }
 
   function recordFile(store: Store, kind: string, subject: string): string {
@@ -964,23 +990,23 @@ export namespace PluginContentIdentities {
     );
   }
 
-  function readRecord(file: string): IRecord | undefined {
-    try {
-      const value = JSON.parse(
-        fs.readFileSync(file, "utf8"),
-      ) as Partial<IRecord>;
-      return value.format === FORMAT &&
-        typeof value.version === "string" &&
-        typeof value.kind === "string" &&
-        typeof value.subject === "string" &&
-        typeof value.signature === "string" &&
-        typeof value.digest === "string" &&
-        (value.listing === undefined || isListing(value.listing))
-        ? (value as IRecord)
-        : undefined;
-    } catch {
-      return undefined;
-    }
+  /** Only this population's listing may reach the observer. */
+  function readRecord(
+    file: string,
+    version: string,
+    kind: string,
+    subject: string,
+  ): IRecord | undefined {
+    const value = PluginCacheRecord.read(file) as Partial<IRecord> | undefined;
+    return value?.format === FORMAT &&
+      value.version === version &&
+      value.kind === kind &&
+      value.subject === subject &&
+      typeof value.signature === "string" &&
+      typeof value.digest === "string" &&
+      (value.listing === undefined || isListing(value.listing))
+      ? (value as IRecord)
+      : undefined;
   }
 
   function isListing(value: unknown): value is IPluginSourceListing {

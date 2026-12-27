@@ -58,7 +58,7 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
     ["plain.ts", "", false, runtime, ""],
     ["markup.tsx", "", false, runtime, runtime],
     ["markup.jsx", "", false, runtime, runtime],
-    ["checked.tsx", "", true, runtime, ""],
+    ["checked.tsx", "", true, runtime, runtime],
     ["ignored.tsx", "// @ts-ignore\n", true, runtime, runtime],
     ["both.tsx", binding, false, runtime, `library\n${runtime}`],
   ] as const)
@@ -154,8 +154,8 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
     member("rest/view.tsx", effect.replace("library", "style"), "1"),
   );
   for (const [name, checked, jsx, expected] of [
-    ["both checked", true, runtime, "style"],
-    ["again", true, runtime, "style"],
+    ["both checked", true, runtime, `${runtime}\nstyle`],
+    ["again", true, runtime, `${runtime}\nstyle`],
     ["neither checked", false, runtime, `library\n${runtime}\nstyle`],
     ["another runtime", false, "other/jsx", "library\nother/jsx\nstyle"],
     ["no runtime", false, undefined, "library\nstyle"],

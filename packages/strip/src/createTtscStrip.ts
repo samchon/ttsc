@@ -17,8 +17,8 @@ import path from "node:path";
  * fingerprints candidate state; it neither evaluates config nor rewrites ASTs.
  *
  * Each evaluation probes seven candidates per visited directory and hashes the
- * bytes of readable files. An explicit path limits discovery to one candidate.
- * Input arrays and maps are fresh per call; the factory retains no watchers,
+ * bytes of readable regular files. An explicit path probes one candidate. Input
+ * arrays and maps are fresh per call; the factory retains no watchers,
  * subprocesses or cross-call cache. Host reuse must validate the returned
  * candidate observations, including absent files and physical targets. These
  * observations describe descriptor evaluation, not complete native dependency
@@ -29,7 +29,10 @@ import path from "node:path";
  *   every supported filename through the first directory with a candidate,
  *   including absent alternatives that can change native selection. Content
  *   digests and physical targets represent different causes of invalidation;
- *   null observations preserve read failures rather than inventing contents.
+ *   a file whose bytes produce the directory marker keeps its path but no
+ *   hash. The marker proves only directories.
+ *   A special file also stops discovery without a digest. The factory
+ *   follows links and reads only a matching regular file descriptor.
  *   Native evaluation owns config validation and the resulting transformation.
  *
  * @evidence contracts/common.md#clear-and-simple-design
@@ -187,7 +190,7 @@ function stripConfigInputs(context: TtscStripFactoryContext): TtscStripInputs {
       : path.resolve(base, configFile);
     const observed = observeConfigCandidate(file);
     return {
-      hashes: { [file]: observed.hash },
+      hashes: observed.hash === undefined ? {} : { [file]: observed.hash },
       inputs: [file],
       realpaths: { [file]: observed.realpath },
     };
@@ -201,7 +204,7 @@ function stripConfigInputs(context: TtscStripFactoryContext): TtscStripInputs {
       const candidate = path.join(directory, name);
       const observed = observeConfigCandidate(candidate);
       inputs.push(candidate);
-      hashes[candidate] = observed.hash;
+      if (observed.hash !== undefined) hashes[candidate] = observed.hash;
       realpaths[candidate] = observed.realpath;
       if (observed.existsAsFile) foundFile = true;
     }
@@ -227,12 +230,12 @@ function hostInputRealpath(file: string): string | null {
  */
 function observeConfigCandidate(file: string): {
   existsAsFile: boolean;
-  hash: string | null;
+  hash?: string | null;
   realpath: string | null;
 } {
-  let stat: fs.Stats;
+  let stat: fs.BigIntStats;
   try {
-    stat = fs.statSync(file);
+    stat = fs.statSync(file, { bigint: true });
   } catch {
     return { existsAsFile: false, hash: null, realpath: null };
   }
@@ -240,12 +243,32 @@ function observeConfigCandidate(file: string): {
   if (stat.isDirectory()) {
     return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
   }
+  if (!stat.isFile()) return { existsAsFile: true, realpath };
   try {
-    const hash = crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(file))
-      .digest("hex");
-    return { existsAsFile: true, hash, realpath };
+    // A pipe may replace the file after stat. Never wait for a writer (#3572).
+    const descriptor = fs.openSync(
+      file,
+      fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0),
+    );
+    try {
+      const opened = fs.fstatSync(descriptor, { bigint: true });
+      if (
+        !opened.isFile() ||
+        opened.dev !== stat.dev ||
+        opened.ino !== stat.ino
+      )
+        return { existsAsFile: true, realpath };
+      const hash = crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(descriptor))
+        .digest("hex");
+      // Only a directory may publish the host's directory marker (#3343).
+      if (hash === DIRECTORY_INPUT_HASH)
+        return { existsAsFile: true, realpath };
+      return { existsAsFile: true, hash, realpath };
+    } finally {
+      fs.closeSync(descriptor);
+    }
   } catch {
     return { existsAsFile: true, hash: null, realpath };
   }

@@ -58,7 +58,7 @@ func (p *Proxy) movePluginState() {
   // opened document is shown at once, and corrected by the next following one.
   following := p.following
   if following.uri != "" && p.diagnosticGeneration[following.uri] == following.generation {
-    p.diagnosticGeneration[following.uri]++
+    delete(p.diagnosticGeneration, following.uri)
   }
 }
 
@@ -101,8 +101,7 @@ func (p *Proxy) nextFollowingDocument() (followingAnswer, uint64) {
     }
   }
   if next != nil {
-    p.diagnosticGeneration[p.following.uri]++
-    p.following.generation = p.diagnosticGeneration[p.following.uri]
+    p.following.generation = p.nextDocumentDiagnosticLocked(p.following.uri)
   }
   return p.following, p.projectDiagnosticGeneration
 }
@@ -112,7 +111,7 @@ func (p *Proxy) nextFollowingDocument() (followingAnswer, uint64) {
 func (p *Proxy) startDiagnosticsRequest(uri string, generation uint64) bool {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  if _, dirty := p.dirtyDocuments[uri]; dirty || p.diagnosticGeneration[uri] != generation {
+  if _, dirty := p.dirtyDocuments[uri]; dirty || generation == 0 || p.diagnosticGeneration[uri] != generation {
     return false
   }
   if document, open := p.openDocuments[uri]; open {

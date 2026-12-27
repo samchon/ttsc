@@ -19,10 +19,11 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  * 2. Create a file in the package's directory and take it away again. Resolve a
  *    module once more, then end the evaluation.
  * 3. Require the directory to prove nothing, and the files in it to stand.
+ * 4. Probe a directory in place of a manifest, then replace it during a load.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the resolve hook an evaluation registers with authored answers, and reads the records it hands to its caller.
- * @evidence contracts/testing.md#independent-expectations The authored tree says which file is new in a request. The passing entry changes the directory's time and leaves its content.
- * @evidence contracts/testing.md#distinguishing-cases A new module contrasts with a repeated one, a relative request with a bare one, and a directory that moved with files that did not.
+ * @evidence contracts/testing.md#independent-expectations The authored tree says which file is new in a request. An optional non-file has the missing digest and retains its real path.
+ * @evidence contracts/testing.md#distinguishing-cases New and repeated requests differ. A passing entry changes a directory's time alone. A new manifest changes a skipped candidate into a file.
  * @evidence contracts/testing.md#execution-ownership Runs in the test process over a tree of its own, imports nothing from it and starts nothing.
  */
 export function test_lint_config_evaluation_reads_each_input_once(): void {
@@ -88,4 +89,24 @@ export function test_lint_config_evaluation_reads_each_input_once(): void {
       [true, true],
       name,
     );
+
+  const child = at("child/lint.config.cjs");
+  const manifest = at("child/package.json");
+  fs.mkdirSync(manifest, { recursive: true });
+  fs.writeFileSync(child, "");
+  const probe = (graph: LintConfigCase.IGraph) =>
+    graph.finalizeDependencies().find((record) => record.path === manifest);
+  const stable = probe(LintConfigCase.graph(child));
+  assert.equal(stable?.kind, "optional-file");
+  assert.equal(stable?.digest, LintConfigCase.sha256("missing\0"));
+  assert.equal(stable?.realpath, fs.realpathSync.native(manifest));
+  assert.equal(stable?.identityStable, true);
+  assert.equal(stable?.scope, "watch");
+  const changing = LintConfigCase.graph(child);
+  fs.rmdirSync(manifest);
+  fs.writeFileSync(manifest, "{}");
+  const moved = probe(changing);
+  assert.equal(moved?.identityStable, false);
+  assert.equal(moved?.digest, "");
+  assert.equal(probe(LintConfigCase.graph(child))?.kind, "file");
 }

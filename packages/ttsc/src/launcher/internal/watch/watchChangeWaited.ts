@@ -3,8 +3,7 @@ import type { WatchInputChange } from "./WatchInputChange";
 
 /**
  * How long a change waited in the system before the watch heard it, in
- * milliseconds, so that it counts toward the wait of its batch
- * (`scheduleWatchBuild`).
+ * milliseconds, so that it counts toward the wait of its batch (`WatchBatch`).
  *
  * The `fsevents` binding opens its streams with a latency of 100 ms and holds
  * the first change back for that long. A batch counted from the notification

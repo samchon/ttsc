@@ -2385,7 +2385,8 @@ export function createSnapshotRecorder(
       }
       if (
         input.evidence?.state?.codec === "predicates" &&
-        input.evidence.state.observation.accessibleEntries !== undefined &&
+        (input.evidence.state.observation.accessibleEntries !== undefined ||
+          input.evidence.state.observation.directoryLinks !== undefined) &&
         !state.accessibleEntries.has(file)
       ) {
         state.files.add(file);

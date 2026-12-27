@@ -1,5 +1,7 @@
 import fs from "node:fs";
 
+import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
+
 /**
  * Native filesystem observations shared by descriptor checks, runtime hooks and
  * dependency locks.
@@ -95,11 +97,12 @@ export namespace RuntimeFilesystem {
    * avoids waiting on a pipe substituted after that observation. The opened
    * POSIX descriptor supplies the final regular-file check. A caller that has
    * native `O_NOFOLLOW` can prohibit following the final component. Windows
-   * reads the classified path directly.
+   * reads the classified path directly. A parser can request the native
+   * directory read error from the same descriptor without reopening a name.
    *
    * @evidence contracts/common.md#principled-implementation POSIX opens a nonblocking descriptor, verifies its type and reads that descriptor. Windows uses the regular-file observation supplied by the caller and its ordinary file read.
    * @evidence contracts/common.md#clear-and-simple-design Shares the guarded content-read boundary between host-input and LSP fingerprints.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Nonregular handles return undefined and native failures propagate for the caller's existing unavailable marker.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Nonregular handles never supply bytes. A requested directory error comes from the opened directory itself.
    * @evidence contracts/common.md#meaningful-documentation Documents the required preliminary file classification and how a replacement pipe is handled.
    * @evidence contracts/portability.md#os-neutral-implementation POSIX supplies O_NONBLOCK and checks the opened descriptor. Windows uses its ordinary readFileSync path.
    * @evidence contracts/performance.md#efficient-algorithms The Windows path uses one readFileSync. POSIX opens and verifies a descriptor before reading. Work and temporary memory scale with the bytes read.
@@ -109,6 +112,7 @@ export namespace RuntimeFilesystem {
   export function readObservedRegularFile(
     candidate: string | Buffer,
     noFollow: boolean = false,
+    reportDirectoryError: boolean = false,
   ): Buffer | undefined {
     if (process.platform === "win32") return fs.readFileSync(candidate);
     const descriptor = fs.openSync(
@@ -118,9 +122,11 @@ export namespace RuntimeFilesystem {
         (noFollow ? fs.constants.O_NOFOLLOW : 0),
     );
     try {
-      return fs.fstatSync(descriptor).isFile()
-        ? fs.readFileSync(descriptor)
-        : undefined;
+      const stats = fs.fstatSync(descriptor);
+      if (stats.isFile()) return fs.readFileSync(descriptor);
+      if (reportDirectoryError && stats.isDirectory())
+        fs.readSync(descriptor, Buffer.alloc(1), 0, 1, null);
+      return undefined;
     } finally {
       fs.closeSync(descriptor);
     }
@@ -167,5 +173,47 @@ export namespace RuntimeFilesystem {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Read the source bytes for one cache selection. Before publishing the
+   * result, check that both the metadata and bytes still agree (#3497).
+   *
+   * A replacement can restore the original contents. Native file identity and
+   * timestamps catch observable replacements. This cannot detect changes that
+   * restore every observation or prevent writes after the last check.
+   *
+   * @evidence contracts/common.md#principled-implementation A regular-file observation and a guarded read supply the keyed bytes. Revalidation compares native identity and content and permanently refuses an observed mismatch for this selection.
+   * @evidence contracts/common.md#clear-and-simple-design Single-root and isolated builds share the same observation and stability check.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable input supplies no bytes. Empty files remain valid.
+   * @evidence contracts/common.md#meaningful-documentation The prose identifies the two observations and the limits of sequential reads.
+   * @evidence contracts/portability.md#os-neutral-implementation The native stat follows the selected source. The shared reader checks the opened descriptor on POSIX and uses the classified path on Windows.
+   * @evidence contracts/performance.md#efficient-algorithms The initial read and an equal-metadata recheck each cost the source byte length. A changed identity stops before a second read.
+   * @evidence contracts/performance.md#reuse-equivalent-work The digest and the final comparison use the same initial bytes. A different request must observe a possible rewrite again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller holds one uncapped source buffer through admission. The check can temporarily read a second. Descriptor cleanup belongs to readObservedRegularFile. No file history is retained.
+   */
+  export function captureSource(file: string) {
+    const stat = fs.statSync(file, { bigint: true });
+    const bytes = stat.isFile() ? readObservedRegularFile(file) : undefined;
+    if (bytes === undefined)
+      throw new Error(`ttsx: expected a regular source file: ${file}`);
+    const signature = HostInputMetadataSignatures.identity(stat);
+    let valid = true;
+    return {
+      bytes,
+      held(): boolean {
+        if (!valid) return false;
+        try {
+          const current = fs.statSync(file, { bigint: true });
+          valid =
+            current.isFile() &&
+            HostInputMetadataSignatures.identity(current) === signature &&
+            readObservedRegularFile(file)?.equals(bytes) === true;
+        } catch {
+          valid = false;
+        }
+        return valid;
+      },
+    };
   }
 }

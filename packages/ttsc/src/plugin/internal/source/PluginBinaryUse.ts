@@ -42,6 +42,26 @@ const RENEWAL_MS = 24 * 60 * 60 * 1000;
  */
 export namespace PluginBinaryUse {
   /**
+   * Check a binary slot before admission. Only absence permits a build.
+   *
+   * @evidence contracts/common.md#principled-implementation Publication requires an ordinary executable file at the exact cache name.
+   * @evidence contracts/common.md#clear-and-simple-design All adoption paths share this test for missing and invalid entries.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A link or directory fails before reuse or replacement.
+   * @evidence contracts/common.md#meaningful-documentation The caller can distinguish absence from a malformed publication.
+   * @evidence contracts/portability.md#os-neutral-implementation Native lstat checks the entry itself on each platform.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata lookup requires no executable bytes.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each admission needs a current observation.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No state survives the lookup.
+   */
+  export function published(binary: string): boolean {
+    const entry = fs.lstatSync(binary, { throwIfNoEntry: false });
+    if (entry === undefined) return false;
+    if (!entry.isFile())
+      throw new Error(`ttsc: invalid plugin binary: ${binary}`);
+    return true;
+  }
+
+  /**
    * Register this process under the key lease before its binary is returned.
    * One record serves repeated acquisitions of this same key until exit. A
    * record that another module instance of this process published is renewed,
@@ -77,8 +97,7 @@ export namespace PluginBinaryUse {
     hasLiveOwners(identity.path);
     const token = path.join(root, tokenName(owner));
     if (fs.existsSync(token)) {
-      const previous = PluginBuildLockOwner.read(token);
-      if (previous === null || tokenName(previous) !== tokenName(owner)) {
+      if (!ownsToken(token)) {
         throw new Error(
           `ttsc: invalid plugin binary reader ownership: ${token}`,
         );
@@ -104,20 +123,18 @@ export namespace PluginBinaryUse {
   }
 
   /**
-   * Whether the pathname of this process's previously published reader token
-   * still exists. This permits local reuse under the cooperating cache-owner
-   * premise; existence alone does not revalidate its kind, record or
-   * incarnation. Asking is a use, so it renews a record older than a day.
+   * Whether this reader's token still contains the owner that named it. Asking
+   * is a use, so it renews a record older than a day.
    *
    * @param cacheDir Cache entry whose binary is about to be used.
    * @param held Reservations of this module instance.
    * @param now Current time in milliseconds.
-   * @evidence contracts/common.md#principled-implementation Only a pathname previously recorded by retain authorizes local reuse, and an absent pathname requires acquisition again. This existence query assumes cache ownership prevents external token replacement; it does not reread ownership or pin an incarnation.
-   * @evidence contracts/common.md#clear-and-simple-design One process map and native existence observation answer the previously-owned-token question without interpreting other consumers.
+   * @evidence contracts/common.md#principled-implementation The retained path and ordinary owner record must name the same reader. A missing or redirected record requires fresh admission.
+   * @evidence contracts/common.md#clear-and-simple-design Registration and reuse apply the same owner check to the selected token.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A recent use timestamp or matching binary filename cannot supply a missing reader reservation.
-   * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes previously published pathname existence from revalidation of token ownership.
+   * @evidence contracts/common.md#meaningful-documentation The comment states what the token proves and when a use renews it.
    * @evidence contracts/portability.md#os-neutral-implementation Node observes the token path directly without platform-specific process enumeration.
-   * @evidence contracts/performance.md#efficient-algorithms Delegated native cache-entry identity resolution includes path text and case-policy observations; one expected-constant map lookup and a token existence check avoid reader population scans, with one metadata write a day. Hashing the identity key also depends on its string length.
+   * @evidence contracts/performance.md#efficient-algorithms Native cache-entry identity resolution includes path text and case-policy observations. A map lookup and one owner record read and hash avoid scanning other readers. Renewal writes at most once a day.
    * @evidence contracts/performance.md#reuse-equivalent-work A repeated key reuses its process-owned token until it is absent or the process ends.
    *
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources retain owns the token and map lifetime; this query acquires no handle.
@@ -129,13 +146,30 @@ export namespace PluginBinaryUse {
   ): boolean {
     const key = createFilesystemPathIdentityContext().resolve(cacheDir).key;
     const reservation = held.get(key);
-    if (reservation === undefined || !fs.existsSync(reservation.token))
+    if (reservation === undefined || !ownsToken(reservation.token))
       return false;
     if (now - reservation.renewedAt > RENEWAL_MS) {
       reservation.renewedAt = now;
       renew(reservation.token, now);
     }
     return true;
+  }
+
+  /** Reject redirected or replaced reader records before reuse or renewal. */
+  function ownsToken(token: string): boolean {
+    const record = path.join(
+      token,
+      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
+    );
+    const options = { throwIfNoEntry: false } as const;
+    if (
+      !fs.lstatSync(path.dirname(token), options)?.isDirectory() ||
+      !fs.lstatSync(token, options)?.isDirectory() ||
+      !fs.lstatSync(record, options)?.isFile()
+    )
+      return false;
+    const owner = PluginBuildLockOwner.read(token);
+    return owner !== null && tokenName(owner) === path.basename(token);
   }
 
   /** The name of a reader's record, which tells its whole identity. */

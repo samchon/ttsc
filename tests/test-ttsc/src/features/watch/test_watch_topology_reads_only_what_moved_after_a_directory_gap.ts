@@ -64,6 +64,7 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
     JSON.stringify({ compilerOptions: { noEmit: true }, include: ["src"] }),
   );
   const open = (listed?: Promise<void>) => {
+    const view = crowdDirectory();
     let listings = 0;
     const changes: WatchInputChange[] = [];
     const questions: string[][] = [];
@@ -86,7 +87,7 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
       fs.readdirSync,
       () => members,
       undefined,
-      undefined,
+      view.snapshots,
       async () => {
         ++listings;
         await listed;
@@ -127,6 +128,7 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
       },
       settled,
       topology,
+      view,
     };
   };
 
@@ -171,7 +173,6 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
   // listing its registration starts has ended.
   let end: () => void = () => {};
   const undated = open(new Promise<void>((resolve) => (end = resolve)));
-  let release: () => void = () => {};
   try {
     undated.topology.refresh(false, members);
     const lost = undated.lose(
@@ -183,11 +184,10 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
       await new Promise<void>((resolve) => setImmediate(resolve));
     end();
     await lost;
-    release = crowdDirectory(write("a/b/new.ts", ""), 1_024);
+    undated.view.add(write("a/b/new.ts", ""), 1_024);
     await undated.lose({ listings: 1 }, "more names than one question holds");
   } finally {
     undated.topology.close();
-    release();
   }
 }
 

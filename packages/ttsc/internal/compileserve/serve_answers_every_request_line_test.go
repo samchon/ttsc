@@ -8,6 +8,7 @@ import (
   "os"
   "path/filepath"
   "reflect"
+  "runtime"
   "runtime/debug"
   "strings"
   "sync"
@@ -187,15 +188,15 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   }
 }
 
-// TestServeRestsTheIdleCompilation verifies the host gives up the checkers of
-// its Program once no request came for the idle period, and not before or after
-// the end of its input.
+// TestServeRestsTheIdleCompilation verifies the host gives up the checkers an
+// edit in place left once no request came for the idle period, and not before
+// or after the end of its input.
 //
-//  1. Ask for one build, as a watch without a further edit does, and let the
-//     idle period pass but for a moment: the Program is the one that was built.
+//  1. Build, edit the one source in place twice and let the idle period pass
+//     but for a moment: the Program is the one the second edit left.
 //  2. Let the moment pass: another Program stands in its place, and the next
 //     request is answered from it without a load.
-//  3. Build again, end the input and let the idle period pass: the Program is
+//  3. Edit again, end the input and let the idle period pass: the Program is
 //     the one the host ended with.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual request loop runs with the release it makes for itself, over a real project.
@@ -213,6 +214,9 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
       t.Fatal(err)
     }
   }
+  // Two small edits stay far below a quarter of this, so only idleness rests them.
+  ballast := make([]byte, 128<<20)
+  defer runtime.KeepAlive(ballast)
   synctest.Test(t, func(t *testing.T) {
     held := &state{options: shimcompiler.ResidentCompilationOptions{
       Args:             []string{"-p", config},
@@ -239,9 +243,25 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
     program := func() uintptr {
       return reflect.ValueOf(held.compilation).Elem().FieldByName("program").Pointer()
     }
+    // Only a file to check gives the rested Program its checkers back.
+    edit := func(text string) {
+      if err := os.WriteFile(filepath.Join(root, "main.ts"), []byte(text), 0o644); err != nil {
+        t.Fatal(err)
+      }
+      line, err := json.Marshal(request{Changed: []string{filepath.Join(root, "main.ts")}, Complete: true})
+      if err != nil {
+        t.Fatal(err)
+      }
+      if edited := ask(string(line)); edited.Declined || !edited.Telemetry.Reused || edited.Telemetry.ParsedFiles != 1 {
+        t.Fatalf("the edit: %+v", edited)
+      }
+    }
     if first := ask("{}"); first.Declined || first.Telemetry.ProgramLoads != 1 {
       t.Fatalf("the build: %+v", first)
     }
+    // The first edit also collects what the build left.
+    edit("const main = 1.5;\n")
+    edit("const main = 2;\n")
     built := program()
     time.Sleep(residentmemory.IdlePeriod - time.Millisecond)
     synctest.Wait()
@@ -256,13 +276,7 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
     if next := ask(`{"complete":true}`); !next.Telemetry.Reused || next.Telemetry.ProgramLoads != 1 || next.Telemetry.CheckedFiles != 0 {
       t.Errorf("after the rest: %+v", next)
     }
-    // Only a file to check gives the rested Program its checkers back.
-    if err := os.WriteFile(filepath.Join(root, "main.ts"), []byte("const main = 2;\n"), 0o644); err != nil {
-      t.Fatal(err)
-    }
-    if edited := ask(`{"invalidate":true}`); edited.Declined {
-      t.Fatalf("the edit: %+v", edited)
-    }
+    edit("const main = 3;\n")
     left := program()
     if err := requests.Close(); err != nil {
       t.Fatal(err)
@@ -318,9 +332,9 @@ func TestServeKeepsAReleaseOutOfARequest(t *testing.T) {
     FS:               readingDisk{FS: osvfs.FS(), read: start},
     Start:            command.Start,
   }
-  var out bytes.Buffer
-  if code := serve(held, strings.NewReader("{}\n"), &out, io.Discard); code != 0 || strings.Contains(out.String(), `"declined":true`) {
-    t.Fatalf("the build: %d %s", code, out.String())
+  // The request loop rests a loaded Program by itself, so only the handler runs.
+  if answer := held.handle("{}", io.Discard); answer.Declined {
+    t.Fatalf("the build: %+v", answer)
   }
   <-released
   if !reflect.ValueOf(held.compilation).Elem().FieldByName("rested").Bool() {

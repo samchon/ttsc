@@ -169,8 +169,6 @@ func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
         return formatOutcome{}, code
       }
       state.clearResidentLintState()
-      state.fileCache.clear()
-      state.projectResults.clear()
     }
   }
   for _, file := range prog.projectSourceFiles() {

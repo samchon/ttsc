@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-/** The `(line,column): ` that follows a non-pretty diagnostic's file name. */
-const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
+import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { CompilerDiagnostics } from "./CompilerDiagnostics";
+import type { RunBuildOptions } from "./RunBuildOptions";
 
 /**
  * Read a Program's files as the upstream compiler lists them: from its
@@ -11,19 +12,18 @@ const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
  *
  * The compiler prints each Program file on a line of its own as an absolute
  * path, the same shape `--listFilesOnly` prints and the watch topology already
- * reads. A diagnostic line is no bare path: it carries a position, a category
- * and a code, as `file(1,2): error TS…`, and its continuation lines are
- * indented. A diagnostic of a file on another Windows drive starts with an
- * absolute path, so a line with that position suffix stays output.
+ * reads. Diagnostics on another Windows drive can start with an absolute path.
+ * A position alone can belong to a POSIX file name. Only a full diagnostic
+ * headline distinguishes the two position formats from such names (#3550).
  *
  * @evidence contracts/common.md#principled-implementation The compiler's own list is read as printed, with the same absolute-line rule the topology's listing uses, and a host's bundled library is read as the compiler's file beside its executable, so every source agrees on membership.
  * @evidence contracts/common.md#clear-and-simple-design One pure split returns the list and the remaining text, and one translation serves every reader of a host's report; callers decide whether the list stays displayed.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No file is inferred: only lines the compiler printed become members, an empty list is returned as empty for the caller to treat as unavailable, and a bundled library the compiler lacks withdraws a host's report.
  * @evidence contracts/common.md#meaningful-documentation Native prose states the printed shape, why diagnostic lines cannot match it, and why a host names libraries differently.
  * @evidence contracts/portability.md#os-neutral-implementation path.isAbsolute, path.resolve and path.join interpret the compiler's spelling natively, turning forward slashes into the platform separator on Windows.
- * @evidence contracts/performance.md#efficient-algorithms One pass over the output lines or reported files; storage follows their size.
- * @evidence contracts/performance.md#reuse-equivalent-work A list that a resident host keeps is translated once; the text of one run is read once by its own caller.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only the translation of a list is kept, and it leaves with that list.
+ * @evidence contracts/performance.md#efficient-algorithms One pass splits output or translates host paths. Library checks can also read the compiler directory.
+ * @evidence contracts/performance.md#reuse-equivalent-work A stable host list shares its translation. Each report checks the library names it needs.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each live host list retains at most one translation and its library names.
  */
 export namespace CompilerProgramFiles {
   /**
@@ -37,7 +37,7 @@ export namespace CompilerProgramFiles {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Lines are not filtered by extension or existence; the compiler's answer stands as printed.
    * @evidence contracts/common.md#meaningful-documentation The parameter and result describe the expected run and both outputs.
    * @evidence contracts/portability.md#os-neutral-implementation Native path functions decide absoluteness and spelling.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in output lines.
+   * @evidence contracts/performance.md#efficient-algorithms One scan of the lines delegates only absolute lines with whitespace to the diagnostic parser. Its patterns can backtrack on malformed headlines.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure function of its input.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Call-local arrays only.
    */
@@ -45,13 +45,16 @@ export namespace CompilerProgramFiles {
     const files: string[] = [];
     const rest: string[] = [];
     for (const line of stdout.split(/(?<=\n)/)) {
-      const trimmed = line.trim();
+      const file = line.replace(/\r?\n$/, "");
       if (
-        trimmed.length !== 0 &&
-        path.isAbsolute(trimmed) &&
-        !DIAGNOSTIC_POSITION.test(trimmed)
+        path.isAbsolute(file) &&
+        (!/\s/.test(file) ||
+          CompilerDiagnostics.parseDiagnosticLine(
+            CompilerDiagnostics.stripAnsi(file),
+            undefined,
+          ) === null)
       )
-        files.push(path.resolve(trimmed));
+        files.push(path.resolve(file));
       else rest.push(line);
     }
     return { files, rest: rest.join("") };
@@ -80,39 +83,78 @@ export namespace CompilerProgramFiles {
    *
    * A compiler that is ended from outside leaves the first part of its list. On
    * Windows it then has an exit status like a run that found errors, so a
-   * status other than zero proves nothing. The list is whole when the run
-   * succeeded, when the compiler printed as many `Files:` after it, or when it
-   * ends with the same file as an earlier list that was whole: the last file of
-   * a Program seldom changes.
+   * status other than zero proves nothing. Trust a successful run or the
+   * compiler's own count. Without a count both project and single-file watches
+   * must match the entire earlier list and rule out additional members (#3532,
+   * #3540).
    *
    * Two lists of which neither is proved say nothing about each other. The
    * compiler writes in blocks, so two ended runs are cut after the same file.
    *
    * @param run The files of one run, its exit status and its standard output.
-   * @param last The end of the last whole list. A list known to be whole
-   *   replaces it; a refused one leaves it.
+   * @param last The last whole list for this selection. The watch invalidates
+   *   it when it loses track of changes or a host withdraws its report.
    * @returns False when the list may be a part. Its reader lists the project.
-   * @evidence contracts/common.md#principled-implementation Success, the compiler's own count and the end of a list proved before are the only proofs.
+   * @evidence contracts/common.md#principled-implementation A count must match when supplied on failure. Without a count each watch checks all paths and possible additions.
    * @evidence contracts/common.md#clear-and-simple-design One predicate serves listings and builds; only a repeated build supplies the memory.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unproved list is refused instead of taken for a smaller Program.
    * @evidence contracts/common.md#meaningful-documentation The prose names the outcome that looks alike on Windows and each proof.
    * @evidence contracts/portability.md#os-neutral-implementation The rule never reads the platform, so a cut list is refused alike everywhere.
-   * @evidence contracts/performance.md#efficient-algorithms One search of the text, only for a run that failed.
-   * @evidence contracts/performance.md#reuse-equivalent-work A build that keeps failing over one Program needs no listing after its first.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The memory is one path of the caller's.
+   * @evidence contracts/performance.md#efficient-algorithms Only failures search stdout for a count. Without one, matching the earlier list costs a pass over its paths before any changed sources need scanning.
+   * @evidence contracts/performance.md#reuse-equivalent-work A repeated failure needs no listing while the caller establishes unchanged membership.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller holds one whole list until replacement or invalidation.
    */
   export function known(
     run: { files: readonly string[]; status: number | null; stdout: string },
-    last?: { file?: string },
+    last?: RunBuildOptions["lastProgramFile"],
   ): boolean {
-    const end = run.files.at(-1);
-    if (run.status === null || end === undefined) return false;
-    const whole =
-      run.status === 0 ||
-      last?.file === end ||
-      Number(/^Files:\s+(\d+)\s*$/m.exec(run.stdout)?.[1]) === run.files.length;
-    if (whole && last !== undefined) last.file = end;
-    return whole;
+    const { files, status } = run;
+    if (status === null || files.length === 0) return false;
+    if (status !== 0) {
+      const count = /^Files:\s+(\d+)\s*$/m.exec(run.stdout);
+      if (count !== null) {
+        if (Number(count[1]) !== files.length) {
+          remember(last, []);
+          return false;
+        }
+      } else {
+        const previous = last?.files;
+        if (
+          previous === undefined ||
+          previous.length !== files.length ||
+          !previous.every((file, index) => file === files[index])
+        )
+          return false;
+        if (last?.mayJoin?.(previous)) {
+          remember(last, []);
+          return false;
+        }
+      }
+    }
+    remember(last, files);
+    return true;
+  }
+
+  /**
+   * Replace a watch's proof with a current, complete report. An empty list
+   * withdraws it. An omitted report leaves it alone.
+   *
+   * @evidence contracts/common.md#principled-implementation A current report accounts for all preceding edits. Withdrawal clears the proof its owner keeps.
+   * @evidence contracts/common.md#clear-and-simple-design Checks, emits and independent listings share this update.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A producer that names no files establishes no positive proof.
+   * @evidence contracts/common.md#meaningful-documentation The summary distinguishes empty and absent reports.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Paths pass through unchanged.
+   * @evidence contracts/performance.md#efficient-algorithms One length check decides whether to retain the list.
+   * @evidence contracts/performance.md#reuse-equivalent-work The list is borrowed from the producer for comparison after a later failure.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A watch retains one list and releases the previous comparison callback.
+   */
+  export function remember(
+    last: RunBuildOptions["lastProgramFile"],
+    files: readonly string[] | undefined,
+  ): void {
+    if (last === undefined || files === undefined) return;
+    last.files = files.length === 0 ? undefined : files;
+    last.mayJoin = undefined;
   }
 
   /**
@@ -124,61 +166,77 @@ export namespace CompilerProgramFiles {
    * whichever of them answered, or it reads the difference as a topology change
    * and tries to watch a name no filesystem holds.
    *
-   * A resident host's transport returns the same array while the Program keeps
-   * its files, so the last answer for an array is kept as long as the array is,
-   * and stands while the library directory is the same (samchon/ttsc#2801).
+   * A resident host keeps its array until membership changes. Reuse its path
+   * translation (#2801) but check the libraries on each report. A directory
+   * timestamp can repeat and a link can lose its target elsewhere (#3521).
    *
-   * @param files The host's Program files: native paths and bundled library
-   *   names. The caller must not change the array afterwards.
+   * @param files Native paths and bundled libraries named by a single path
+   *   component. The caller must not change the array afterwards.
    * @param compilerBinary The selected compiler executable, whose directory
    *   holds its default libraries.
-   * @returns The files with every bundled library replaced by the compiler's
-   *   own file, or `undefined` when one has no file there: the report then
-   *   cannot name the Program, and the caller lists the project itself.
-   * @evidence contracts/common.md#principled-implementation The compiler's own library file stands for the bundled one it embeds, so a host report and a compiler listing name one membership.
-   * @evidence contracts/common.md#clear-and-simple-design One translation serves every reader of a host's Program files.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A bundled library the compiler lacks withdraws the report instead of passing an unwatchable name on.
-   * @evidence contracts/common.md#meaningful-documentation The parameters, both spellings and the withdrawn result are described.
-   * @evidence contracts/portability.md#os-neutral-implementation node:path joins the library name under the compiler's native directory.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in the files, with an existence check per bundled library; a list translated before costs one directory stat.
-   * @evidence contracts/performance.md#reuse-equivalent-work One list is translated once for one state of one compiler directory; another list, a replaced compiler and a withdrawn report are translated again.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources A weak map holds one answer per list and drops it with the list.
+   * @returns The frozen translated list, or `undefined` if a library cannot be
+   *   confirmed as a regular file. The caller then lists the project itself.
+   * @evidence contracts/common.md#principled-implementation A regular directory entry confirms a library beside the executable. Stat follows links and checks names the listing could not confirm.
+   * @evidence contracts/common.md#clear-and-simple-design Both resident and one-shot callers use the same translation and file checks.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No earlier observation proves that a library is still present.
+   * @evidence contracts/common.md#meaningful-documentation The caller owns the immutable input. The result establishes membership at observation time only.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path operations resolve each library name. Stat handles links and different case or normalization without inferring filesystem policy.
+   * @evidence contracts/performance.md#efficient-algorithms One pass maps a new list. One library needs one stat. Several share one directory listing and a linear pass over its entries, with a stat per unconfirmed name.
+   * @evidence contracts/performance.md#reuse-equivalent-work The same list and compiler directory share the translated array and distinct library paths. Validation never revisits project files.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One weak entry per live list retains its paths and library map. The directory entries and pending names expire on return.
    */
   export function fromHost(
     files: readonly string[],
     compilerBinary: string,
   ): readonly string[] | undefined {
-    const libraries = path.dirname(compilerBinary);
-    // Adding or removing a library changes its directory.
-    const directory = fs.statSync(libraries, {
-      bigint: true,
-      throwIfNoEntry: false,
-    });
-    const state = `${libraries}\0${directory?.ino}\0${directory?.mtimeNs}`;
-    const last = translated.get(files);
-    if (last?.state === state) return last.files;
-    const resolved: string[] = [];
-    for (const file of files) {
-      if (!file.startsWith(BUNDLED_LIBRARY_PREFIX)) {
-        resolved.push(file);
-        continue;
+    const directory = path.dirname(compilerBinary);
+    let last = translated.get(files);
+    if (last?.directory !== directory) {
+      const libraries = new Map<string, string>();
+      const resolved: string[] = [];
+      for (const file of files) {
+        if (!file.startsWith(BUNDLED_LIBRARY_PREFIX)) {
+          resolved.push(file);
+          continue;
+        }
+        const name = file.slice(BUNDLED_LIBRARY_PREFIX.length);
+        if (!name || path.basename(name) !== name) return undefined;
+        const library = path.join(directory, name);
+        libraries.set(name, library);
+        resolved.push(library);
       }
-      const library = path.join(
-        libraries,
-        file.slice(BUNDLED_LIBRARY_PREFIX.length),
-      );
-      if (!fs.existsSync(library)) return undefined;
-      resolved.push(library);
+      last = { directory, files: Object.freeze(resolved), libraries };
+      translated.set(files, last);
     }
-    translated.set(files, { files: resolved, state });
-    return resolved;
+    let pending = last.libraries;
+    if (pending.size > 1) {
+      const remaining = new Map(pending);
+      try {
+        const entries = fs.readdirSync(directory, { withFileTypes: true });
+        for (const entry of entries) {
+          // A lossy decoding of a native name cannot confirm its spelling.
+          if (entry.isFile() && !entry.name.includes("\ufffd"))
+            remaining.delete(entry.name);
+        }
+      } catch {
+        // A directory can allow lookup of known names but refuse a listing.
+      }
+      pending = remaining;
+    }
+    for (const library of pending.values())
+      if (!RuntimeFilesystem.isFile(library)) return undefined;
+    return last.files;
   }
 }
 
 /** The last translation of each list that is still held somewhere. */
 const translated = new WeakMap<
   readonly string[],
-  { files: readonly string[]; state: string }
+  {
+    directory: string;
+    files: readonly string[];
+    libraries: ReadonlyMap<string, string>;
+  }
 >();
 
 /** How a Go host names a default library it read from its bundle. */

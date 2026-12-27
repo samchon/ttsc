@@ -18,7 +18,8 @@ import type { ResidentCheckResult } from "../../../../../packages/ttsc/src/compi
  * without a native host.
  *
  * 1. Lease two projects under one key and a third under another environment;
- *    require two processes, project-tagged requests and a refused duplicate.
+ *    require two processes, one reading of a changing project argument,
+ *    project-tagged requests and a refused duplicate.
  * 2. Release one of two leases and require a release request while the process
  *    lives on; release the last and require its retirement and a fresh spawn.
  * 3. Fail one lease's request and require the process retired for every lease
@@ -56,7 +57,12 @@ export const test_resident_check_process_pool_shares_one_process_among_projects 
     assert.notEqual(other, key);
 
     // 1. One process per key; requests name their project.
-    const alpha = pool.acquire(key, options("alpha"), ["--cwd", "alpha"])!;
+    const args = ["--cwd", "alpha"];
+    let reads = 0;
+    Object.defineProperty(args, 1, {
+      get: () => (++reads === 1 ? "alpha" : "beta"),
+    });
+    const alpha = pool.acquire(key, options("alpha"), args)!;
     const beta = pool.acquire(key, options("beta"), ["--cwd", "beta"])!;
     assert.equal(
       pool.acquire(key, options("alpha"), ["--cwd", "alpha"]),
@@ -67,6 +73,11 @@ export const test_resident_check_process_pool_shares_one_process_among_projects 
     assert.equal(spawned[0]!.options.cwd, "alpha");
     assert.equal(spawned[1]!.options.cwd, "gamma");
     await alpha.request({ changed: ["alpha.ts"] });
+    assert.deepEqual(
+      spawned[0]!.requests[0]!.project,
+      ["--cwd", "alpha"],
+      "the lease sent a different project",
+    );
     await beta.request({});
     assert.deepEqual(spawned[0]!.requests, [
       { changed: ["alpha.ts"], project: ["--cwd", "alpha"] },

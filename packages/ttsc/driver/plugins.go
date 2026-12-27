@@ -13,6 +13,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // LinkedPluginsEnv is the environment variable ttsc sets to pass the JSON
@@ -334,7 +335,9 @@ func (ctx PluginContext) Env(name string) (string, bool) {
 
 // ReportHostInputHash declares the exact file state consumed by a native
 // plugin. hash is a lowercase SHA-256 digest for an observed file and nil for
-// a missing candidate. Conflicting observations are retained as host inputs
+// a missing candidate. Reserve configevaluations.DirectoryDigest for a
+// directory. For file bytes with that digest call ReportHostInput alone.
+// Conflicting observations are retained as host inputs
 // but omitted from PluginHostInputHashes, forcing persistent adapters to
 // decline narrow reuse without failing the transform.
 // This reporter validates digest syntax and forwards the supplied observation;
@@ -372,14 +375,14 @@ func (ctx PluginContext) ReportHostInputHash(file string, hash *string) {
 // a missing candidate. Conflicting observations remain host inputs but are
 // omitted from PluginHostInputRealpaths so adapters cannot attach an earlier
 // result to a retargeted symlink or junction.
-// This method validates supplied path syntax; it does not call Realpath or
-// independently verify physical resolution, absence or alias equivalence.
+// POSIX targets outside UTF-8 use the recorder's byte witness in JSON.
+// The caller supplies the resolution. This method checks absolute syntax only.
 //
 // @evidence contracts/common.md#principled-implementation Consumption-time identity becomes unknown when invalid rather than defaulting to lexical identity.
 // @evidence contracts/common.md#clear-and-simple-design Normalize and validate before delivering one ledger observation.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a later realpath read nor the lexical filename substitutes for missing proof.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains absolute identity and retarget safety following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation File spellings resolve against Cwd with native Join/Clean; supplied nonnil identity must have native absolute-path syntax and is cleaned without resolving links or guessing case policy. Nil is the caller's absence report, not a new stat result, and accepted absolute spelling alone does not authenticate physical identity.
+// @evidence contracts/portability.md#os-neutral-implementation Native Join and Clean resolve file names against Cwd. An absolute target retains its native spelling or the lossless POSIX byte witness. Nil is the caller's absence report.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Normalized file/identity strings transfer to the caller-owned hook ledger, whose callback copies pointer values and folds repeated-path conflicts into unknown state. Distinct paths retain keys and identity metadata without a cap imposed here. No native handle is acquired; scope lifetime and any separately retained context callbacks remain outside this reporter's disposal control.
 // @evidence contracts/performance.md#efficient-algorithms Trimming, native absolute/path checks and Join/Clean process file/cwd/identity text; ledger delivery adds locking, key hashing and string comparison/value copying. There is no filesystem traversal or native identity query, but path-length work is not a fixed number of byte operations.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Reporting supplied identity metadata is not sharing an artifact computation; the ledger merges evidence and reuse consumers own validation/admission. This reporter caches no native query or output from a previous filesystem generation.
@@ -400,7 +403,7 @@ func (ctx PluginContext) ReportHostInputRealpath(file string, realpath *string) 
       }
       return
     }
-    resolved := filepath.Clean(*realpath)
+    resolved := configevaluations.PhysicalPathWitness(filepath.Clean(*realpath))
     realpath = &resolved
   }
   ctx.reportHostInputRealpath(file, realpath)
@@ -768,6 +771,7 @@ type pluginHostInputs struct {
   files                 map[string]struct{}
   hashes                map[string]pluginHostInputHash
   realpaths             map[string]pluginHostInputHash
+  preambleLinks         []string
   observationIncomplete bool
   mu                    sync.Mutex
 }
@@ -855,6 +859,7 @@ func (inputs *pluginHostInputScopes) snapshot() []*pluginHostInputs {
 }
 
 func (inputs *pluginHostInputs) addObservation(target map[string]pluginHostInputHash, file string, value *string) {
+  inputs.preambleLinks = nil
   inputs.files[file] = struct{}{}
   previous, exists := target[file]
   if !exists {
@@ -1230,9 +1235,8 @@ func (state linkedPluginState) hasMutatingCheckPlugins() bool {
   return false
 }
 
-// keepsASTs reports that no linked plugin can change a loaded Program's ASTs
-// in place: none is a ProgramPlugin, so neither a check nor an apply mutates.
-// Only such a Program may share its parsed files with another project's.
+// keepsASTs reports that neither a linked check nor an apply mutates.
+// Emit callbacks get a private generation if the sources are shared.
 func (state linkedPluginState) keepsASTs() bool {
   return !state.hasProgramPlugins()
 }
@@ -1261,20 +1265,31 @@ func (state linkedPluginState) projectWide(index int) bool {
   return runs && !owned
 }
 
-// emitTransforms prepares one chain per project. Host hooks form a common prefix.
-// Unrestricted linked hooks participate in every chain at their registered position.
-func (state linkedPluginState) emitTransforms(program *Program, host []PluginTransform) (linkedEmitTransforms, error) {
+// Source identities belong to one generation. Rebind an existing selection
+// after isolating shared files without running a factory twice (#3544).
+func (state linkedPluginState) selectEmitSources(program *Program, out *linkedEmitTransforms) error {
   owners, fallback, err := state.transformScopes.sourceProjects(program)
   if err != nil {
-    return linkedEmitTransforms{}, err
+    return err
   }
   // An incomplete plan must not run a factory twice or publish its inputs.
   var files []*shimast.SourceFile
   if plan := state.transformScopes; plan != nil && plan.Default != nil && !plan.inactive && !program.TSProgram.Options().NoEmit.IsTrue() {
     files = shimcompiler.SourceFilesToEmit(&pluginEmitHost{program: program.TSProgram, checker: program.Checker})
     if err := plan.validateCoverage(program, owners, files); err != nil {
-      return linkedEmitTransforms{}, err
+      return err
     }
+  }
+  out.sources, out.fallback, out.files = owners, fallback, files
+  return nil
+}
+
+// emitTransforms prepares one chain per project. Host hooks form a common prefix.
+// Unrestricted linked hooks participate in every chain at their registered position.
+func (state linkedPluginState) emitTransforms(program *Program, host []PluginTransform) (linkedEmitTransforms, error) {
+  var out linkedEmitTransforms
+  if err := state.selectEmitSources(program, &out); err != nil {
+    return linkedEmitTransforms{}, err
   }
   chainCount := 1
   if state.transformScopes != nil {
@@ -1286,7 +1301,8 @@ func (state linkedPluginState) emitTransforms(program *Program, host []PluginTra
       prefix = append(prefix, transform)
     }
   }
-  out := linkedEmitTransforms{files: files, sources: owners, fallback: fallback, chains: make([][]PluginTransform, chainCount), active: len(prefix) != 0}
+  out.chains = make([][]PluginTransform, chainCount)
+  out.active = len(prefix) != 0
   for index := range out.chains {
     // Appending linked hooks must allocate a chain independent of the shared prefix.
     out.chains[index] = prefix[:len(prefix):len(prefix)]

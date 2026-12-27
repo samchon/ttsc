@@ -123,6 +123,7 @@ export async function test_dependency_prebuild_starts_at_the_first_compile_of_a_
       try {
         const removed = prepare("removed");
         removed.prebuild.listen();
+        removed.prebuild.listen();
         assert.equal(open.size, 1, "the launcher listens");
         fs.rmSync(removed.runDir, { recursive: true });
         await waitFor(

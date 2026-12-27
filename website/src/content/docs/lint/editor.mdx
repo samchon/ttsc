@@ -79,6 +79,8 @@ Project rules may declare exact local files and glob populations derived from th
 
 ## Suggestions, fixes, and format
 
+If the editor reports a disk change during a fix, the server discards the fix when the command names or edits that file. Disk edits wait while the server checks the whole notification for repeated saves. Repeated notifications of the same save are harmless. After an intervening disk change, restoring the saved text counts as another change. Review the new text and run the fix again. Format-on-save still uses your live buffer.
+
 Rules can offer suggestions for repairs that require a choice. Put the cursor on the diagnostic and open **Quick Fix** to select one. Suggestions are editor-only actions and never run automatically during `ttsc fix`.
 
 Automatic fixes are available through **ttsc: Fix all lint issues** or the `source.fixAll.ttsc` code action. To run fix-all explicitly on save:

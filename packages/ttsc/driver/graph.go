@@ -196,6 +196,9 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
   if prog == nil || prog.TSProgram == nil {
     return nil, 0
   }
+  // The incremental reference helper looks up the same module names as
+  // the build information writer. A linked hook can already have run (#3536).
+  defer prog.checkImports()()
   // A file is the target of many edges, an ambient module's of one per file, so
   // each path is converted once.
   names := map[*ast.SourceFile]string{}

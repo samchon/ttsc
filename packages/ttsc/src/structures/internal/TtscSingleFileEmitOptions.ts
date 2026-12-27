@@ -1,5 +1,8 @@
+import type { CompilerInputs } from "../../compiler/internal/build/CompilerInputs";
+import type { ResidentCheckWatchChange } from "../../compiler/internal/build/ResidentCheckWatchChange";
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerTransformation } from "../ITtscCompilerTransformation";
+import type { ITtscParsedProjectConfig } from "./ITtscParsedProjectConfig";
 import type { ITtscProjectInputSnapshot } from "./ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "./TtscBuildResult";
 import type { TtscCommonOptions } from "./TtscCommonOptions";
@@ -8,7 +11,7 @@ import type { TtscCommonOptions } from "./TtscCommonOptions";
  * Internal options for emitting one source file through the file-argument path.
  *
  * @evidence contracts/common.md#principled-implementation The required source file selects a single-file operation; optional config/output controls preserve discovery and destination defaults, while callbacks publish distinct source and project-rule watch inputs.
- * @evidence contracts/common.md#clear-and-simple-design Shared process policy is inherited, and two explicit notifications keep plugin-source roots separate from richer project-rule topology.
+ * @evidence contracts/common.md#clear-and-simple-design Plugin, project and Program callbacks publish distinct inputs. Only a whole report carries the selection that can certify a later failure.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Watch notifications are caller hooks receiving actual discovered inputs, not foreign watcher replacements or synthetic paths for tests.
  * @evidence contracts/common.md#meaningful-documentation Native comments identify path bases, config discovery, quiet behavior and callback payloads; member and tag separation follow the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native file/config/output paths retain their documented resolution bases, and watch inputs are structured path populations; no command string or POSIX-only parsing is encoded in the input shape.
@@ -59,11 +62,30 @@ export interface TtscSingleFileEmitOptions extends TtscCommonOptions {
   ) => void;
 
   /**
-   * The end of the last list known to be whole, which the watch's owner keeps
-   * from build to build so a failing build's list can be known to be whole
-   * (samchon/ttsc#2461).
+   * Keep one object per watch across serialized builds. The emitter replaces
+   * its contents with the whole Program and its selection, even on diagnostics.
+   * Without a report it drops the previous proof (#2461, #3540).
    */
-  lastProgramFile?: { file?: string };
+  lastProgramFile?: {
+    previous?: {
+      files: readonly string[];
+      compiler: CompilerInputs;
+      selection: {
+        binary?: string;
+        compilerArgsCwd: string;
+        observations?: ReadonlyMap<string, string>;
+        passthrough?: readonly string[];
+        project: ITtscParsedProjectConfig;
+      };
+    };
+  };
+
+  /**
+   * Changes since the last build. A watch supplies every batch, even an
+   * uncertified one. A direct caller sharing memory without a batch must keep
+   * the inputs of the selected project stable.
+   */
+  watchChange?: ResidentCheckWatchChange;
 }
 
 /**

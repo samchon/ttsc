@@ -69,11 +69,37 @@ export function test_go_environment_readings_ask_only_for_what_moved(): void {
 
   // 1. The run is a variable of every launch and does not choose the file.
   const located = AuthoredGoTool.settings({ cwd: module, env: base }).file;
+  const recordedHome = path.join(root, "recorded");
+  const recordedEnv = {
+    ...base,
+    APPDATA: recordedHome,
+    HOME: recordedHome,
+    XDG_CONFIG_HOME: recordedHome,
+  };
+  const recordedFile = AuthoredGoTool.settings({
+    cwd: module,
+    env: recordedEnv,
+  }).file;
+  PluginLoadAnswers.write(
+    store,
+    "go-environment-file",
+    [
+      go.binary,
+      [
+        null,
+        recordedHome,
+        recordedHome,
+        recordedHome,
+        process.platform === "win32" ? recordedHome : null,
+      ],
+    ],
+    recordedFile,
+  );
+
   for (const [name, env, identities, asked] of [
     ["unknown", { ...base, RUN: "1" }, store, 2],
     ["known to the process", { ...base, RUN: "1" }, undefined, 1],
-    ["recorded by another process", { ...base, RUN: "2" }, store, 1],
-    ["without a record store", { ...base, RUN: "3" }, undefined, 2],
+    ["recorded by another process", recordedEnv, store, 1],
     [
       "of another user",
       { ...base, APPDATA: other, HOME: other, XDG_CONFIG_HOME: other },
@@ -90,6 +116,9 @@ export function test_go_environment_readings_ask_only_for_what_moved(): void {
       name,
     );
   }
+
+  const scratch = read({ ...base, GOTMPDIR: root }, undefined);
+  const launch = read({ ...base, RUN: "3" }, undefined);
 
   const naming =
     (next: () => string) =>
@@ -136,6 +165,17 @@ export function test_go_environment_readings_ask_only_for_what_moved(): void {
     assert.equal(reading.value?.local, true, name);
     assert.equal(reading.witness.has(go.binary), true, name);
   }
+  const version = read(
+    { ...free, RUN: "1", TEMP: root, GOTMPDIR: root },
+    undefined,
+    other,
+  );
+  assert.equal(version.value?.local, true);
+  assert.deepEqual(
+    [scratch.asked, launch.asked, version.asked],
+    [1, 1, 1],
+    "unneeded Go location or version queries",
+  );
 
   // 2. A caller can still refuse the tool before it starts.
   const recorded = (env: NodeJS.ProcessEnv, beforeGo: () => void) =>

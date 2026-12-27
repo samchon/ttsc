@@ -38,7 +38,7 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish source notification, environment authority and metadata-qualified digest reuse before param tags.
  * @evidence contracts/portability.md#os-neutral-implementation Supported plugin-source APIs and capability-qualified native trackers own source/toolchain observation without OS-wide watcher assumptions.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One environment witness per current manifest tree is replaced in place; no delivery history is retained.
- * @evidence contracts/performance.md#efficient-algorithms An exact-generation synchronous transaction supplies one current batched environment qualification; otherwise each tree pays the shared environment reader's variable-key construction and native dependency qualification. Qualified silent sources avoid enumeration; other trees enumerate and sort the selected file population, inspect metadata and hash source bytes whenever population, metadata or clock evidence cannot qualify reuse. The synchronous owner can also refresh native environment authority after a mismatch.
+ * @evidence contracts/performance.md#efficient-algorithms Prepared readings share one batch from the generation transaction or this call. Standalone synchronous results read each environment directly. Qualified silent sources avoid enumeration. Other trees enumerate and sort files, inspect metadata and hash bytes when the digest cannot be reused.
  * @evidence contracts/performance.md#reuse-equivalent-work Generation environment witnesses and the owning digest cache share prior proof only while source and toolchain identities remain valid.
  */
 export function matchesUniversalHostInputTrees(
@@ -48,15 +48,22 @@ export function matchesUniversalHostInputTrees(
 ): boolean {
   const filesystem = resultFilesystem(cached.result);
   const readings = pluginBuildEnvironments(filesystem);
+  const environments = usesPreparedPluginBuildEnvironments(cached.result)
+    ? proof?.cached === cached && proof.environments !== undefined
+      ? proof.environments
+      : readings.cachedAll(
+          validation.trees.keys(),
+          undefined,
+          cached.projectRoot,
+        )
+    : undefined;
   for (const [directory, digest] of validation.trees) {
     // Read before any proof, so the environment recorded below is one the
     // proof saw or older, never a newer one it did not prove.
-    const prepared = usesPreparedPluginBuildEnvironments(cached.result);
-    const environment = prepared
-      ? proof?.cached === cached && proof.environments !== undefined
-        ? proof.environments.get(directory)
-        : readings.cachedAll([directory]).get(directory)
-      : readings.read(directory, false, cached.projectRoot);
+    const environment =
+      environments === undefined
+        ? readings.read(directory, false, cached.projectRoot)
+        : environments.get(directory);
     if (environment === undefined) return false;
     if (
       trackerProvesInputUnchanged(cached.hostInputMutationTracker, directory) &&
@@ -68,7 +75,7 @@ export function matchesUniversalHostInputTrees(
         directory,
         digest,
         filesystem,
-        prepared ? { environment } : undefined,
+        environments === undefined ? undefined : { environment },
         cached.projectRoot,
       )
     )

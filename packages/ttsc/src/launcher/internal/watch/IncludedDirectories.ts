@@ -25,9 +25,9 @@ import type { DirectoryReadings } from "./DirectoryReadings";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No pattern is matched against a file name; a listing or the host decides about files.
  * @evidence contracts/common.md#meaningful-documentation The prose states why members do not tell these directories and why the caller asks again.
  * @evidence contracts/portability.md#os-neutral-implementation Node's path functions and native physical paths serve every platform.
- * @evidence contracts/performance.md#efficient-algorithms Each directory is listed once, and once more only when it changed since the first listing.
+ * @evidence contracts/performance.md#efficient-algorithms Each project visits the paths its rules admit. Overlapping walks share directory readings. A settling parent tests each new child against the rules that reached it.
  * @evidence contracts/performance.md#reuse-equivalent-work One instance serves a config as long as it stands; patterns of a project with one base share its walk, and the caller's readings list a directory it read already no second time.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Path strings alone are kept, until the caller drops the instance.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Registration keeps visited paths and the latest batch with its descent rules. The first empty answer releases both. Only bases, named paths and type roots serve later events.
  */
 export class IncludedDirectories {
   /** The present directories the patterns start from. */
@@ -42,7 +42,8 @@ export class IncludedDirectories {
   /** Whether `found` was returned already. */
   private answered = false;
   private found: Found[] = [];
-  private readonly walked = new Set<string>();
+  /** Pending directories collect rules. Settled paths need only a key. */
+  private readonly walked = new Map<string, Found | undefined>();
 
   /**
    * Walk every base once.
@@ -66,27 +67,19 @@ export class IncludedDirectories {
         project.configPaths,
         [],
         (file) => project.configFiles?.get(file) ?? readJsoncFile(file),
+        project.rootSelection,
       );
       if (declared === undefined) continue;
       for (const file of declared.files) named.add(file);
       for (const root of declared.typeRoots) typeRoots.add(root);
-      const recursive = new Map<string, boolean>();
-      for (const include of declared.includes)
-        recursive.set(
-          include.base,
-          include.recursive || recursive.get(include.base) === true,
-        );
-      for (const [base, deep] of recursive) {
-        const outside = !passesOver(base);
-        const present = this.walk(
-          base,
-          deep
-            ? (directory, name) =>
-                declared.descends(directory, name) &&
-                !(outside && passesOver(path.join(directory, name)))
-            : undefined,
-          readings,
-        );
+      const outside: Descent = (directory, name) =>
+        declared.descends(directory, name) &&
+        !passesOver(path.join(directory, name));
+      const inside: Descent = (directory, name) =>
+        declared.descends(directory, name);
+      for (const { base, recursive } of declared.includes) {
+        const rule = passesOver(base) ? inside : outside;
+        const present = this.walk(base, recursive ? rule : undefined, readings);
         (present ? bases : named).add(base);
       }
     }
@@ -102,14 +95,14 @@ export class IncludedDirectories {
    * @param readings Tells whether a directory changed since it was read, now
    *   that its watch is open.
    * @returns Each directory with its physical path; empty once all are known.
-   * @evidence contracts/common.md#principled-implementation A directory's own time tells whether an entry appeared after it was read.
+   * @evidence contracts/common.md#principled-implementation Each project that reached a shared parent can admit a new child. Only rules admitting that child can cover its descendants (#3575).
    * @evidence contracts/common.md#clear-and-simple-design The caller repeats one call.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The window is looked at again instead of being assumed empty.
    * @evidence contracts/common.md#meaningful-documentation The summary and the result state both kinds of answers.
    * @evidence contracts/portability.md#os-neutral-implementation `changedBeforeRead` allows for each filesystem's time granularity.
    * @evidence contracts/performance.md#efficient-algorithms One comparison of a time per directory of the last answer, which the readings remember.
-   * @evidence contracts/performance.md#reuse-equivalent-work A directory walked before is not entered again.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Only the last answer waits for the next call.
+   * @evidence contracts/performance.md#reuse-equivalent-work One settled listing serves all projects. Each distinct rule admitting a new child walks it once.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One entry per visited directory prevents duplicates across batches. The first empty answer ends that registration and clears the history.
    */
   public next(
     readings: DirectoryReadings,
@@ -117,29 +110,34 @@ export class IncludedDirectories {
     if (this.answered) {
       const last = this.found;
       this.found = [];
-      for (const { descends, directory } of last) {
-        if (descends === undefined || !readings.settle(directory)) continue;
+      for (const { rules, directory } of last) {
+        this.walked.set(directory, undefined);
+        if (rules === undefined || !readings.settle(directory)) continue;
         const entries = listCompilerEntries(directory, {
           ...nativeCompilerInputFilesystem,
           readdir: (location) => readings.list(location),
         });
         for (const name of entries?.directories ?? []) {
           const child = path.join(directory, name);
-          if (!this.walked.has(child) && descends(directory, name))
-            this.walk(child, descends, readings);
+          if (this.walked.has(child)) continue;
+          for (const rule of rules)
+            if (rule(directory, name)) this.walk(child, rule, readings);
         }
       }
     }
     this.answered = true;
+    // No parent remains to settle after an empty batch (#3527).
+    if (this.found.length === 0) this.walked.clear();
     return this.found;
   }
 
   /** @returns Whether the base is a directory. */
   private walk(
     base: string,
-    descends: Found["descends"],
+    descends: Descent | undefined,
     readings: DirectoryReadings,
   ): boolean {
+    const rules = descends && [descends];
     for (let attempt = 1; ; ++attempt)
       try {
         let present = false;
@@ -154,10 +152,25 @@ export class IncludedDirectories {
           const { directory, entries, physical, returns } = step;
           if (entries === undefined || physical === undefined) continue;
           present ||= directory === base;
-          if (this.walked.has(directory)) continue;
-          this.walked.add(directory);
           // One that leads back above itself is watched there.
-          if (!returns) this.found.push({ descends, directory, physical });
+          if (returns) {
+            if (!this.walked.has(directory))
+              this.walked.set(directory, undefined);
+            continue;
+          }
+          const prior = this.walked.get(directory);
+          if (prior !== undefined) {
+            if (prior.rules === undefined) prior.rules = rules;
+            else if (descends !== undefined) {
+              if (!(prior.rules instanceof Set))
+                prior.rules = new Set(prior.rules);
+              prior.rules.add(descends);
+            }
+          } else if (!this.walked.has(directory)) {
+            const entry: Found = { directory, physical, rules };
+            this.walked.set(directory, entry);
+            this.found.push(entry);
+          }
         }
         return present;
       } catch (error) {
@@ -167,9 +180,11 @@ export class IncludedDirectories {
   }
 }
 
+type Descent = (directory: string, name: string) => boolean;
+
 type Found = {
-  /** Whether the walk enters a child; undefined where it stays. */
-  descends: ((directory: string, name: string) => boolean) | undefined;
+  /** Share one rule across a walk. Allocate a set only at overlaps. */
+  rules: readonly Descent[] | Set<Descent> | undefined;
   directory: string;
   physical: string;
 };

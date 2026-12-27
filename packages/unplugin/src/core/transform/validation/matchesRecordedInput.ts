@@ -4,6 +4,7 @@ import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTrans
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { derivationIdentity } from "../envelope/derivationIdentity";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
+import { InputStateHash } from "../inputs/InputStateHash";
 import { discoveryManifestHolds } from "../inputs/discoveryManifestHolds";
 import { graphInputStateHash } from "../inputs/graphInputStateHash";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
@@ -104,7 +105,9 @@ export function matchesRecordedInput(
   // Prefer the out-of-walk spelling's own snapshot when it exists. A lexical
   // alias can point back into the walked project, where the physical target's
   // project hash is a different authority (and graph text uses BOM decoding).
-  const recorded = externalHash ?? projectHash;
+  const recorded =
+    externalHash ??
+    (projectHash === undefined ? undefined : InputStateHash.file(projectHash));
   if (recorded === undefined) {
     return false;
   }

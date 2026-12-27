@@ -38,16 +38,20 @@ type Watch = ReturnType<typeof open>;
  * 2. A build's request carries the publications, the delegated checks and the
  *    memory of its Program; their arguments and promises pass unchanged. The
  *    topology hears which build may only repeat the last result. What a change
- *    waited before it was heard counts toward the 60 ms of its batch.
+ *    waited before it was heard counts toward the 60 ms of its batch. The
+ *    worker finishes delivering that batch before the build starts. A burst of
+ *    writes that outlasts the wait takes one build, and a tool that never
+ *    pauses is built after 500 ms (#3443).
  * 3. A part that may have missed a change is reported. No later batch claims to be
- *    complete, and each asks for a whole Program load.
+ *    complete. Load the whole Program after a source loss and reselect the
+ *    execution after a plugin loss.
  * 4. Each failure ends the watch with its message, and keeps the status of a build
  *    that had failed already. Shutdown closes the shared process after
  *    everything that leases it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real runWatch runs; the calls it makes on its parts, what it prints, its replies and its exit code are compared.
  * @evidence contracts/testing.md#independent-expectations Transcripts, messages and statuses are authored literals, and each argument is compared with the object the row handed in.
- * @evidence contracts/testing.md#distinguishing-cases Each refusal meets a clean and a failed build, each loss of coverage stands beside a watch that lost nothing, and a watch of one file beside one of a project.
+ * @evidence contracts/testing.md#distinguishing-cases One edit, a burst and an endless writer differ in when the build starts. Root and delegated edits during a build distinguish a quiet last interval from one with a change. Moving a write from 440 to 459 ms lets the same build take the edit at 465 ms. Delivery, refusal and shutdown lead to different build counts and statuses. Coverage loss and complete batches, and file and project watches are checked separately.
  * @evidence contracts/testing.md#execution-ownership The unit owns one temporary project and supplies every part, so no process, thread or native watcher starts.
  */
 export async function test_watch_loop_answers_for_every_part_it_joins(): Promise<void> {
@@ -66,6 +70,30 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
     ...cycles(root),
     ...requests(root),
     ...certainty(root),
+    [
+      "lost plugin coverage at the root",
+      async () => {
+        const watch = open(root, {});
+        try {
+          await watch.settle();
+          watch.edit();
+          watch.hearing.onError(root, new Error("lost plugin"), true);
+          assert.equal(await watch.settle(), 2);
+          watch.hearing.onError(root, new Error("lost source"));
+          watch.delegation.onChange();
+          assert.equal(await watch.settle(), 3);
+          assert.deepEqual(watch.builds.slice(1), [
+            { reload: true },
+            { reload: true },
+          ]);
+        } finally {
+          await watch.stop();
+        }
+      },
+    ] satisfies Rows[number],
+    ...delivery(root),
+    ...bursts(root),
+    ...queuedBursts(root),
     ...ends(root),
   ]) {
     try {
@@ -84,6 +112,190 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
 }
 
 type Rows = [name: string, row: () => Promise<void>][];
+
+/** End the timer between two notifications from one worker batch (#3261). */
+function delivery(root: string): Rows {
+  return (["deliver", "refuse", "close"] as const).map((outcome) => [
+    `worker delivery before a build: ${outcome}`,
+    async () => {
+      const expired = Promise.withResolvers<void>();
+      const sent = Promise.withResolvers<void>();
+      const watch = open(root, {
+        expired: expired.resolve,
+        flush: () => sent.promise,
+      });
+      try {
+        assert.equal(await watch.settle(), 1);
+        watch.edit();
+        await expired.promise;
+        assert.equal(
+          watch.builds.length,
+          1,
+          "started before the worker delivered the batch",
+        );
+        const peer = path.join(root, "src", "peer.ts");
+        watch.hearing.onInputChange({ kind: "compiler", path: peer });
+        if (outcome === "close") watch.signal("SIGINT");
+        if (outcome === "refuse") sent.reject(new Error("delivery failed"));
+        else sent.resolve();
+        if (outcome === "deliver") {
+          assert.equal(await watch.settle(), 2);
+          assert.deepEqual(watch.builds[1], {
+            changed: [watch.main, peer],
+            complete: true,
+          });
+          // What the delivery brought asks for one more step.
+          assert.deepEqual(watch.waits, [40, 20, 20]);
+        } else {
+          await watch.ended;
+          assert.equal(watch.builds.length, 1);
+          assert.equal(watch.host.exitCode, outcome === "close" ? 0 : 2);
+        }
+        assert.deepEqual(
+          watch.errors,
+          outcome === "refuse" ? ["delivery failed\n"] : [],
+        );
+      } finally {
+        sent.resolve();
+        await watch.stop();
+      }
+    },
+  ]);
+}
+
+/**
+ * Files written while a batch waits and while a build runs. The clock of a row
+ * moves by what the watch asked to wait and by the 400 ms of a build.
+ */
+function bursts(root: string): Rows {
+  const run = async (writes: number[]) => {
+    let clock = 0;
+    let opened = false;
+    const starts: number[] = [];
+    const pass = (milliseconds: number): void => {
+      const end = clock + milliseconds;
+      while (writes.length !== 0 && writes[0]! <= end) {
+        clock = writes.shift()!;
+        watch.edit();
+      }
+      clock = end;
+    };
+    const watch: Watch = open(root, {
+      build: () => {
+        if (opened) {
+          starts.push(clock);
+          pass(400);
+        }
+        return {};
+      },
+      once: false,
+      now: () => clock,
+      passes: pass,
+    });
+    try {
+      await watch.settle();
+      opened = true;
+      pass(0);
+      await watch.settle();
+      return { starts, waits: watch.waits };
+    } finally {
+      await watch.stop();
+    }
+  };
+  const every = (step: number, last: number) =>
+    Array.from({ length: last / step + 1 }, (_, index) => index * step);
+  return [
+    [
+      "one edit",
+      async () =>
+        assert.deepEqual(await run([0]), { starts: [60], waits: [40, 20] }),
+    ],
+    [
+      "edits that end before the last step",
+      async () =>
+        assert.deepEqual(await run([0, 20, 40]), {
+          starts: [60],
+          waits: [40, 20],
+        }),
+    ],
+    [
+      "a burst of writes",
+      async () => {
+        const { starts, waits } = await run(every(10, 120));
+        assert.equal(
+          starts.length,
+          1,
+          `a burst of 120 ms took ${starts.length} builds`,
+        );
+        // The step from 120 to 140 ms is the first that brings nothing.
+        assert.deepEqual(starts, [140]);
+        assert.deepEqual(waits, [40, 20, 20, 20, 20, 20]);
+      },
+    ],
+    [
+      "a burst that continues after a running build",
+      async () => {
+        // The first build ends at 460 ms. Only the second schedule has
+        // a quiet interval before that, so its last edit needs a new build.
+        const busy = await run([0, 400, 459, 465]);
+        const quiet = await run([0, 400, 440, 465]);
+        assert.deepEqual(busy.starts, [60, 500]);
+        assert.deepEqual(quiet.starts, [60, 460, 860]);
+      },
+    ],
+    [
+      "a tool that never pauses",
+      async () => {
+        const { starts } = await run(every(10, 700));
+        assert.equal(
+          starts[0],
+          500,
+          `a tool that never pauses was built after ${starts[0]} ms`,
+        );
+        assert.deepEqual(starts, [500, 900]);
+      },
+    ],
+  ];
+}
+
+/** Edits in the last interval of a running build count too (#3443). */
+function queuedBursts(root: string): Rows {
+  const cases = [
+    { last: 40, end: 50, waits: [10] },
+    { last: 41, end: 50, waits: [10, 20] },
+    { last: 40, end: 60, waits: [0] },
+    { last: 59, end: 60, waits: [0, 20] },
+    { last: 79, end: 80, waits: [0, 20], waited: 60 },
+    { last: 499, end: 500, waits: [0] },
+  ];
+  return cases.map(({ last, end, waits, waited }) => [
+    `second edit at ${last} ms before the build ends at ${end} ms`,
+    async () => {
+      let time = waited ?? 0;
+      const watch: Watch = open(root, {
+        now: () => time,
+        waited,
+        passes: (milliseconds) => {
+          time += milliseconds;
+        },
+        build: () => {
+          watch.edit();
+          time = last;
+          watch.delegation.onChange();
+          time = end;
+          return {};
+        },
+      });
+      try {
+        assert.equal(await watch.settle(), 2);
+        assert.deepEqual(watch.waits, waits);
+        assert.equal(watch.measured.length, 1);
+      } finally {
+        await watch.stop();
+      }
+    },
+  ]);
+}
 
 /** 1. */
 function cycles(root: string): Rows {
@@ -320,12 +532,13 @@ function requests(root: string): Rows {
         await watch.settle();
         const change = { kind: "compiler", path: watch.main } as const;
         watch.edit();
-        // It joins the batch, which counts from its first change.
+        // It joins the batch, which counts from its first change. It came in the
+        // last step, so another one follows.
         watch.hearing.onInputChange({ invalidate: true, kind: "compiler" });
         assert.equal(await watch.settle(), 2);
         watch.delegation.onChange(change);
         assert.equal(await watch.settle(), 3);
-        assert.deepEqual(watch.waits, [15, 15]);
+        assert.deepEqual(watch.waits, [15, 20, 15]);
         assert.deepEqual(watch.measured, [change, change]);
         await watch.stop();
       },
@@ -359,7 +572,15 @@ function requests(root: string): Rows {
           watch.hearing.onInputChange({ kind: "compiler", path: place });
           watch.hearing.onInputChange({ invalidate: true, kind: "compiler" });
           await watch.hearing.onMembershipCandidates!([place]);
-          watch.hearing.onProjectInputWatchRoots!([place]);
+          let rootReads = 0;
+          watch.hearing.onProjectInputWatchRoots?.(
+            new Proxy([place], {
+              get(target, key, receiver) {
+                if (key === "0") ++rootReads;
+                return Reflect.get(target, key, receiver);
+              },
+            }),
+          );
           await watch.settle();
           assert.deepEqual(
             watch.log.filter((line) => line.startsWith("[ttsc:debug]")),
@@ -374,7 +595,32 @@ function requests(root: string): Rows {
                 ].map((line) => `[ttsc:debug] ${line}`)
               : [],
           );
+          // A config change reloads the project without needing the name.
+          // Only a debug message should ask for it (#3114).
+          let pathReads = 0;
+          watch.hearing.onInputChange({
+            kind: "config",
+            get path() {
+              ++pathReads;
+              return place;
+            },
+          });
+          await watch.settle();
           await watch.stop();
+          if (env.TTSC_WATCH_DEBUG_INPUTS) {
+            assert.equal(rootReads, 1);
+            assert.ok(watch.log.includes("[ttsc:debug] change config src"));
+          } else
+            assert.deepEqual(
+              [rootReads, pathReads],
+              [0, 0],
+              "disabled debug read watch paths",
+            );
+          assert.equal(
+            watch.hearing.onProjectInputWatchRoots !== undefined,
+            Boolean(env.TTSC_WATCH_DEBUG_INPUTS),
+            "watch subscribed to roots without debug",
+          );
         }
       },
     ],
@@ -642,8 +888,13 @@ interface Parts {
   build?: Build;
   connected?: boolean;
   env?: Record<string, string>;
+  expired?: () => void;
+  flush?: () => Promise<void>;
+  now?: () => number;
   /** Whether only the first build is the authored one. */
   once?: boolean;
+  /** Hears how long each timer of a batch waited, before the timer acts. */
+  passes?: (milliseconds: number) => void;
   /** Calls that fail once with "refused". */
   refusals?: string[];
   /** How long every change waited before it was heard, in milliseconds. */
@@ -749,6 +1000,7 @@ function open(root: string, parts: Parts = {}) {
     },
     close: () => close("topology closed", 1),
     endBuild: () => void log.push("end"),
+    flushNotifications: parts.flush ?? (() => Promise.resolve()),
     followUnresolvedImports: (diagnostics: readonly unknown[]) =>
       answer("follow", `follow ${diagnostics.length}`),
     membershipRevision: 7,
@@ -798,6 +1050,7 @@ function open(root: string, parts: Parts = {}) {
   // The wait of a batch.
   const measured: unknown[] = [];
   const waits: number[] = [];
+  let timerElapsed = 0;
   const returned = runWatch(
     parseTtscBuildArgs([
       "--cwd",
@@ -814,10 +1067,15 @@ function open(root: string, parts: Parts = {}) {
       return result.status;
     },
     {
-      // A batch ends with the turn of its first change.
+      // Advance only by the requested delay, regardless of machine load.
       delay: (start, milliseconds) => {
         waits.push(milliseconds);
-        return setTimeout(start, 0);
+        return setTimeout(() => {
+          parts.passes?.(milliseconds);
+          timerElapsed += milliseconds;
+          start();
+          if (timerElapsed >= 60) parts.expired?.();
+        }, 0);
       },
       hold: (signal, listener) => {
         if (refuses(signal)) throw new Error("refused");
@@ -828,6 +1086,7 @@ function open(root: string, parts: Parts = {}) {
         };
       },
       host: host as unknown as Edges["host"],
+      now: parts.now ?? (() => timerElapsed),
       pool: () => pool,
       session: (given) => {
         pools.push(given);
@@ -915,7 +1174,7 @@ function open(root: string, parts: Parts = {}) {
       signals.get("SIGINT")?.();
       await ended;
     },
-    /** How long each batch was asked to wait, in milliseconds. */
+    /** How long each timer of a batch was asked to wait, in milliseconds. */
     waits,
   };
 }

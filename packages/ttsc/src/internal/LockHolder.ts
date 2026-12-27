@@ -14,9 +14,9 @@ import { ProcessIdentity } from "./ProcessIdentity";
  * `holder-<generation>` beside its generation while it holds the lock:
  *
  * - Windows and macOS let a process open a file so that no other can, and free it
- *   when the process ends, however it ends. A pid that is in use while the file
- *   is free belongs to another process. On Linux the owner record's start time
- *   shows the same.
+ *   when the process ends, however it ends. The holder also closes the file
+ *   after its work ends if retirement fails. On Linux the owner record's start
+ *   time detects pid reuse but cannot prove task completion.
  * - A waiter on another process table, such as another container on the same
  *   volume, watches the file's modification time. The holder's event loop
  *   renews it. Work that blocks the loop for long renews it from a thread of
@@ -158,6 +158,31 @@ export namespace LockHolder {
   }
 
   /**
+   * Stop this process's renewals after the protected work ends. Leave the file
+   * in place when the holder could not confirm retirement (#3387).
+   *
+   * @evidence contracts/common.md#principled-implementation A finished task no longer needs renewal. A waiter can still observe the closed file or its age.
+   * @evidence contracts/common.md#clear-and-simple-design Stopping local work is separate from removing a sign after retirement.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only this process's recorded generation can have its renewal stopped here.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the completion precondition and what stays on disk.
+   * @evidence contracts/portability.md#os-neutral-implementation Node closes the original descriptor without following a possibly replaced path.
+   * @evidence contracts/performance.md#efficient-algorithms One map lookup, deletion, stop request and close suffice.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Stopping a renewal is an effect.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The timer stops or the worker receives its stop request. The descriptor close is best effort.
+   */
+  export function stop(generation: string): void {
+    const own = held.get(generation);
+    if (own === undefined) return;
+    held.delete(generation);
+    own.stop();
+    try {
+      fs.closeSync(own.descriptor);
+    } catch {
+      // Closed already.
+    }
+  }
+
+  /**
    * End the signs of a generation that is no longer held: by its holder, or by
    * the process that took the lock from it.
    *
@@ -171,15 +196,8 @@ export namespace LockHolder {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Frees the descriptor, the thread, the file and the waiter's own memory of the lock.
    */
   export function drop(lockDir: string, generation: string): void {
-    const own = held.get(generation);
-    held.delete(generation);
+    stop(generation);
     watched.delete(lockDir);
-    own?.stop();
-    try {
-      if (own !== undefined) fs.closeSync(own.descriptor);
-    } catch {
-      // Closed already.
-    }
     try {
       fs.rmSync(holderFile(lockDir, generation), { force: true });
     } catch {
@@ -202,8 +220,8 @@ export namespace LockHolder {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every inconclusive answer keeps the holder, and a changed sign starts the watch anew.
    * @evidence contracts/common.md#meaningful-documentation The parameters state what each fact is used for.
    * @evidence contracts/portability.md#os-neutral-implementation Any refusal to open the file keeps the holder, whatever code the platform gives.
-   * @evidence contracts/performance.md#efficient-algorithms One probe and at most one open or one stat for each poll; the age check for an unsigned holder runs once per watch.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness is observed anew at every poll; the watch keeps history, not an answer.
+   * @evidence contracts/performance.md#efficient-algorithms A remote poll reads one sign. An unsigned holder adds one stat per trace and one filesystem clock probe, at most once per renewal interval while kept.
+   * @evidence contracts/performance.md#reuse-equivalent-work Only a decision to wait can carry over, for one renewal interval under the same sign. Reclamation always requires fresh evidence.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One small watch per lock directory held on another process table, until the lock changes hands here or the process ends.
    */
   export function ended(props: {
@@ -255,7 +273,7 @@ const held = new Map<
 /** What this process saw of a holder on another process table, by lock. */
 const watched = new Map<
   string,
-  { sign: string; at: number; silentMs: number; unsignedEnded?: boolean }
+  { sign: string; at: number; silentMs: number; keptAt?: number }
 >();
 
 function holderFile(lockDir: string, generation: string): string {
@@ -299,10 +317,19 @@ function silence(
     return watch.silentMs >= LockHolder.SILENCE_MS
       ? "belongs to another process table and has shown no sign of life for two minutes"
       : undefined;
-  watch.unsignedEnded ??= isOutlived(lockDir, traces);
-  return watch.unsignedEnded
-    ? "belongs to another process table and left no trace for an hour"
-    : undefined;
+  // A build can write diagnostics without changing its empty holder file
+  // (#3460). Recheck before every takeover. While waiting, probe the filesystem
+  // clock at the rate of a holder's renewals, even after a failed probe.
+  if (
+    watch.keptAt !== undefined &&
+    now >= watch.keptAt &&
+    now - watch.keptAt < RENEWAL_MS
+  )
+    return undefined;
+  if (isOutlived(lockDir, traces))
+    return "belongs to another process table and left no trace for an hour";
+  watch.keptAt = now;
+  return undefined;
 }
 
 /**

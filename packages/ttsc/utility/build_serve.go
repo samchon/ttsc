@@ -18,8 +18,10 @@ import (
 // moves it to the request's state as check-serve does, and takes the
 // diagnostics from it. Linked plugins never touch that Program: each request
 // emits from a generation made for it (driver.Program.EmitGeneration), so any
-// linked plugin may be served. Exit status 2 reports a startup, read or
-// response-write failure; build failures travel in each response.
+// linked plugin may be served. As in check-serve, a process-wide compilation
+// snapshot is refused at startup. Startup, read and write failures exit with
+// status 2. A mapper shutdown error changes a successful cycle to status 3,
+// or a clean exit to status 3 at the end of the stream.
 //
 // @evidence contracts/common.md#principled-implementation Every request reports the current generation's diagnostics and runs the emit of the one-shot build over a generation resolved in the same order.
 // @evidence contracts/common.md#clear-and-simple-design check-serve's loop, transport and reload policy serve both commands; only the answer of a cycle differs.
@@ -35,15 +37,17 @@ func RunBuildServe(in io.Reader, out io.Writer, args []string) int {
 
 // emit writes prog's output as one build would and reports what the plugins of
 // this emit read.
-func (s *checkServeState) emit(opts hostOptions, prog *driver.Program, diags []driver.Diagnostic, response *checkServeResponse) int {
+func (s *checkServeState) emit(opts hostOptions, prog *driver.Program, diags []driver.Diagnostic, response *checkServeResponse) (status int) {
   generation, err := prog.EmitGeneration()
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)
     return 2
   }
-  defer generation.Close()
+  defer func() {
+    status = reportProgramFinalization(opts.stderr, status, generation.Close())
+  }()
   response.Telemetry.CheckedFiles += generation.CheckedFiles()
-  status := emitProgram(opts, generation, s.entries, diags)
+  status = emitProgram(opts, generation, s.entries, diags)
   response.reportHostInputs(generation)
   return status
 }

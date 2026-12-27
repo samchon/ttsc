@@ -15,7 +15,7 @@ import { assertNoSolutionBuild } from "./assertNoSolutionBuild";
  * @evidence contracts/performance.md#efficient-algorithms Shared parsing and the solution-build guard traverse argv and parsed flag identities; name normalization, operand lookahead and validation also depend on token text lengths. Fixed option accessors add bounded field projections, and the returned file/passthrough snapshots copy at most the parsed argument references without reparsing them.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each invocation owns different argv; this parser coordinates no shared computation.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned options are invocation values; no retained memo, process or handle is acquired.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation Parses argv tokens only; file arguments are returned verbatim and are neither resolved nor normalized here.
+ * @evidence contracts/portability.md#os-neutral-implementation The compiler accepts either separator for its project and output options. Positional files and launcher directories keep their native spelling.
  */
 export function parseTtscBuildArgs(argv: readonly string[]) {
   const compilerProjectSelections: {
@@ -86,7 +86,7 @@ export function parseTtscBuildArgs(argv: readonly string[]) {
     files,
     fix: false,
     format: false,
-    outDir: getString(result, "--outDir"),
+    outDir: getString(result, "--outDir")?.replaceAll("\\", "/"),
     passthrough,
     // `false` is the build pipeline's "no plugin entry" selection, the same
     // value ttsx passes, so plugin discovery never starts (#1867).
@@ -96,7 +96,7 @@ export function parseTtscBuildArgs(argv: readonly string[]) {
     preserveWatchOutput: getBoolean(result, "--preserveWatchOutput") === true,
     quiet,
     singleThreaded: getBoolean(result, "--singleThreaded") === true,
-    tsconfig: getString(result, "--tsconfig"),
+    tsconfig: getString(result, "--tsconfig")?.replaceAll("\\", "/"),
     watch: getBoolean(result, "--watch") === true,
   };
 }

@@ -61,11 +61,29 @@ type cachedFileLint struct {
   observedFindings []*Finding
   observedTargets  []*importTarget
   // observedIndex and observedVersion name the import target index and its
-  // version when the findings were made.
+  // version when the findings were made or their targets last confirmed.
   observedIndex      *importTargets
   observedVersion    uint64
   observedTypesValid bool
   observedUnwatched  bool
+}
+
+// countImports accounts for a result entering or leaving a file cache.
+// Different package caches can share an answer. A borrowed check already
+// retains only what the current cycle asked for.
+func (entry *cachedFileLint) countImports(delta int) {
+  index := entry.observedIndex
+  if len(entry.observedTargets) == 0 || index == nil || !index.standalone {
+    return
+  }
+  index.mu.Lock()
+  for _, target := range entry.observedTargets {
+    target.readers += delta
+    if target.readers == 0 {
+      index.candidates = append(index.candidates, target)
+    }
+  }
+  index.mu.Unlock()
 }
 
 // residentFileLintCache caches per-file pure-AST and type-scoped lint results
@@ -81,6 +99,8 @@ type residentFileLintCache struct {
   engine  *Engine
   cwd     string
   entries map[*shimast.SourceFile]cachedFileLint
+  // imports is set only when this cache acquired standalone import readers.
+  imports *importTargets
   // links are the ones every entry was made under, or still stands under.
   links    *pathLinks
   hits     atomic.Int64
@@ -97,6 +117,7 @@ func (c *residentFileLintCache) prepare(engine *Engine, cwd string) {
   c.mu.Lock()
   defer c.mu.Unlock()
   if c.engine != engine || c.cwd != cwd {
+    c.releaseImports()
     c.engine = engine
     c.cwd = cwd
     clear(c.entries)
@@ -111,7 +132,7 @@ func (c *residentFileLintCache) follow(engine *Engine, links *pathLinks) {
   if moved := links.movedSince(c.links, engine.config); moved != nil {
     for file := range c.entries {
       if moved(string(file.FileName())) {
-        delete(c.entries, file)
+        c.remove(file)
       }
     }
   }
@@ -157,6 +178,7 @@ func (c *residentFileLintCache) clear() {
   }
   c.mu.Lock()
   defer c.mu.Unlock()
+  c.releaseImports()
   c.engine = nil
   c.cwd = ""
   c.entries = nil
@@ -170,7 +192,27 @@ func (c *residentFileLintCache) lookup(file *shimast.SourceFile) (cachedFileLint
   c.mu.RLock()
   entry, ok := c.entries[file]
   c.mu.RUnlock()
+  // Confirm outside the cache lock. A borrowed check may need to list a
+  // directory here, and only the observed part can lose its authority.
+  if !entry.observedIndex.confirmTargets(entry.observedTargets) {
+    entry.observedIndex = nil
+  }
   return entry, ok
+}
+
+// confirmImports admits a whole sibling only after every retained file
+// supplied its current import proof. Called before any file workers start.
+func (c *residentFileLintCache) confirmImports(index *importTargets, files []*shimast.SourceFile) bool {
+  if index == nil || index.previous == nil {
+    return true
+  }
+  for _, file := range files {
+    entry, ok := c.entries[file]
+    if !ok || entry.hasObservedRules && (entry.observedIndex != index || !index.confirmTargets(entry.observedTargets)) {
+      return false
+    }
+  }
+  return true
 }
 
 func (c *residentFileLintCache) store(file *shimast.SourceFile, entry cachedFileLint) {
@@ -181,6 +223,12 @@ func (c *residentFileLintCache) store(file *shimast.SourceFile, entry cachedFile
   if c.entries == nil {
     c.entries = make(map[*shimast.SourceFile]cachedFileLint)
   }
+  if c.imports != nil {
+    if before, ok := c.entries[file]; ok {
+      before.countImports(-1)
+    }
+  }
+  c.keepImports(&entry)
   c.entries[file] = entry
   c.mu.Unlock()
 }
@@ -191,8 +239,17 @@ func (c *residentFileLintCache) drop(file *shimast.SourceFile) {
     return
   }
   c.mu.Lock()
-  delete(c.entries, file)
+  c.remove(file)
   c.mu.Unlock()
+}
+
+// remove forgets one entry while the caller holds the cache lock.
+func (c *residentFileLintCache) remove(file *shimast.SourceFile) {
+  if c.imports != nil {
+    entry := c.entries[file]
+    entry.countImports(-1)
+  }
+  delete(c.entries, file)
 }
 
 func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, findings []*Finding) {
@@ -208,6 +265,22 @@ func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, fin
   c.mu.Unlock()
 }
 
+// confirmTargetVersion saves a successful scan of a nonempty standalone
+// target list. A change elsewhere would otherwise cost another scan on every
+// subsequent hit (#3303). Only the version changes, so readers stay in place.
+func (c *residentFileLintCache) confirmTargetVersion(file *shimast.SourceFile, checked *cachedFileLint) {
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  current, ok := c.entries[file]
+  // Only stamp the exact immutable list that stood before taking the lock.
+  if ok && current.observedIndex == checked.observedIndex &&
+    len(current.observedTargets) == len(checked.observedTargets) &&
+    &current.observedTargets[0] == &checked.observedTargets[0] {
+    current.observedVersion = checked.observedIndex.version
+    c.entries[file] = current
+  }
+}
+
 // updateObserved keeps the observed rules' part of entry for file.
 func (c *residentFileLintCache) updateObserved(file *shimast.SourceFile, entry cachedFileLint) {
   if c == nil || file == nil {
@@ -216,6 +289,8 @@ func (c *residentFileLintCache) updateObserved(file *shimast.SourceFile, entry c
   c.mu.Lock()
   defer c.mu.Unlock()
   if current, ok := c.entries[file]; ok {
+    current.countImports(-1)
+    c.keepImports(&entry)
     current.observedFindings = entry.observedFindings
     current.observedTargets = entry.observedTargets
     current.observedIndex, current.observedVersion = entry.observedIndex, entry.observedVersion
@@ -225,15 +300,21 @@ func (c *residentFileLintCache) updateObserved(file *shimast.SourceFile, entry c
   }
 }
 
-// collectTargets adds the import targets the cached findings read.
-func (c *residentFileLintCache) collectTargets(live map[*importTarget]struct{}) {
-  c.mu.RLock()
-  defer c.mu.RUnlock()
-  for _, entry := range c.entries {
-    for _, target := range entry.observedTargets {
-      live[target] = struct{}{}
+func (c *residentFileLintCache) keepImports(entry *cachedFileLint) {
+  if len(entry.observedTargets) != 0 && entry.observedIndex != nil && entry.observedIndex.standalone {
+    c.imports = entry.observedIndex
+    entry.countImports(1)
+  }
+}
+
+// releaseImports runs under the cache lock before retiring an engine.
+func (c *residentFileLintCache) releaseImports() {
+  if c.imports != nil && c.imports.standalone {
+    for _, entry := range c.entries {
+      entry.countImports(-1)
     }
   }
+  c.imports = nil
 }
 
 // prune drops any cached entry whose *ast.SourceFile is no longer part of the
@@ -246,7 +327,7 @@ func (c *residentFileLintCache) prune(live map[*shimast.SourceFile]struct{}) {
   defer c.mu.Unlock()
   for file := range c.entries {
     if _, ok := live[file]; !ok {
-      delete(c.entries, file)
+      c.remove(file)
     }
   }
 }

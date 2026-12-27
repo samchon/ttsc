@@ -238,5 +238,6 @@ function requestRuntimeEmit(
   if (result.status !== 0) throw new Error("dependency emit failed");
   const content = fs.readFileSync(output, "utf8");
   if (build) publication?.park();
+  else publication?.abandon();
   return content;
 }

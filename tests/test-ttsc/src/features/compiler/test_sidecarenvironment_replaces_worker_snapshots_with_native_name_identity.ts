@@ -116,5 +116,22 @@ export function test_sidecarenvironment_replaces_worker_snapshots_with_native_na
         assert.deepEqual(target, expected, "an environment replaces itself");
       });
   }
+  for (const platform of systems)
+    for (const name of ["__proto__", "constructor", "toString"])
+      ledger.row(`${platform} owns ${name}`, () => {
+        const env: Env = {};
+        const key = platform === "win32" ? name.toUpperCase() : name;
+        const read = () => SidecarEnvironment.read(env, name, platform);
+        assert.equal(read(), undefined);
+        SidecarEnvironment.write(env, name, "", platform);
+        assert.equal(read(), "");
+        assert.ok(Object.hasOwn(env, key));
+        SidecarEnvironment.replace(env, { [name]: "value" }, platform);
+        assert.equal(read(), "value");
+        assert.equal(Object.getPrototypeOf(env), Object.prototype);
+        SidecarEnvironment.write(env, name, undefined, platform);
+        assert.equal(read(), undefined);
+        assert.deepEqual(env, {});
+      });
   ledger.throwIfFailed("an environment broke the name rule of its system");
 }

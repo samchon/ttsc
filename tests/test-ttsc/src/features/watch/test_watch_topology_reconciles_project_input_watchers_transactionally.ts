@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
 import { createProjectInputPathIdentityContext } from "../../../../../packages/ttsc/src/internal/pathIdentity/createProjectInputPathIdentityContext";
+import { closeWatchers } from "../../../../../packages/ttsc/src/launcher/internal/watch/closeWatchers";
 import { projectInputAvailableWatchDirectory } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputAvailableWatchDirectory";
 import { syncWatchers } from "../../../../../packages/ttsc/src/launcher/internal/watch/syncWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -18,7 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Reject descendant creation and assert the ancestor stays open while the
  *    watcher of another directory closes. Retry successfully and assert
- *    creation precedes ancestor closure.
+ *    creation precedes ancestor closure. Retire, replace and end a watcher.
+ *    Only the live registration can report a failure (#3130).
  * 2. Replace two watchers by two others in a system that grants two, and assert
  *    both open without a report.
  * 3. Desire three in a system that grants one and assert one report that names the
@@ -66,6 +69,40 @@ export function test_watch_topology_reconciles_project_input_watchers_transactio
   assert.equal(synchronize(watcher), true);
   assert.deepEqual(events, ["create descendant", "close ancestor"]);
   assert.deepEqual([...watchers.keys()], ["descendant"]);
+
+  for (const retire of ["replace", "shutdown"]) {
+    const live = new Map<string, FakeWatcher>();
+    const reports: unknown[] = [];
+    let closed = 0;
+    const install = (next: FakeWatcher) =>
+      syncWatchers(
+        live,
+        desired,
+        () => next,
+        (_location, error) => reports.push(error),
+      );
+    const prior = new FakeWatcher(() => {
+      if (++closed === 1) prior.emit("error", new Error("during close"));
+    });
+    assert.equal(install(prior), true);
+    if (retire === "shutdown") closeWatchers([live]);
+    else {
+      const unexpected = () => assert.fail("retirement opened a watch");
+      syncWatchers(live, new Map(), unexpected, unexpected);
+    }
+    const current = new FakeWatcher(() => ++closed);
+    assert.equal(install(current), true);
+    prior.emit("error", new Error("after close"));
+    assert.deepEqual(reports, [], "retired owner reported a watch loss");
+    assert.equal(live.get("descendant"), current);
+    assert.equal(closed, 1);
+    const loss = new Error("current");
+    current.emit("error", loss);
+    current.emit("error", new Error("duplicate"));
+    assert.equal(live.size, 0);
+    assert.deepEqual(reports, [loss]);
+    assert.equal(closed, 2);
+  }
 
   for (const [code, platform, limit] of [
     ["ENOSPC", "linux", "fs.inotify.max_user_watches"],
@@ -136,15 +173,13 @@ export function test_watch_topology_reconciles_project_input_watchers_transactio
   );
 }
 
-class FakeWatcher {
-  public constructor(private readonly onClose: () => void) {}
+class FakeWatcher extends EventEmitter {
+  public constructor(private readonly onClose: () => void) {
+    super();
+  }
 
   public close(): void {
     this.onClose();
-  }
-
-  public on(_event: "error", _listener: (error: Error) => void): FakeWatcher {
-    return this;
   }
 }
 

@@ -21,13 +21,15 @@ import { authorTransformServe } from "../../internal/authorTransformServe";
  * messages.
  *
  * 1. Decode the recorded transform, check and compile results and require every
- *    member in the decoded value.
+ *    member in the decoded value. Add an empty path to a complete compile
+ *    report and require the output to survive without its proof. A graph keeps
+ *    its other observations alongside the failure.
  * 2. Ask a resident host with every reuse grant, require the recorded request, and
  *    read the recorded reply.
  *
  * @evidence contracts/testing.md#behavioral-verification The production decoders and the production resident client handle the recorded messages, and complete values are compared.
  * @evidence contracts/testing.md#independent-expectations The messages are recorded literals to which the Go units hold the types that write and read them.
- * @evidence contracts/testing.md#distinguishing-cases Every member of each message is set, so a renamed, added or lost one changes a comparison, in both directions of the resident protocol.
+ * @evidence contracts/testing.md#distinguishing-cases Every member of each message is set. An empty path beside valid entries invalidates the whole compiler proof even when the associated predicate is well formed.
  * @evidence contracts/testing.md#execution-ownership A unit over one recorded file. The check record passes through the private file the launcher names, and the resident host lives in this process.
  */
 export async function test_host_messages_survive_the_launcher(): Promise<void> {
@@ -86,6 +88,35 @@ export async function test_host_messages_survive_the_launcher(): Promise<void> {
     parseNativeCompileOutput(JSON.stringify(messages.compile), ""),
     { ...compile, compilerObservations },
   );
+  const incomplete = {
+    ...messages.compile,
+    observations: {
+      ...(compilerObservations as Record<string, unknown>),
+      "": { fileExists: false },
+    },
+  };
+  assert.deepEqual(
+    parseNativeCompileOutput(JSON.stringify(incomplete), ""),
+    compile,
+    "an empty compiler path admitted an in-memory proof",
+  );
+  const graph = {
+    configs: ["tsconfig.json"],
+    inputObservations: {
+      "main.ts": { fileExists: true },
+      "": { stat: "file" },
+    },
+  };
+  const decoded = parseNativeTransformOutput(
+    JSON.stringify({ typescript: {}, graph }),
+    "",
+  );
+  assert.deepEqual(decoded.graph?.inputObservations, {
+    "main.ts": { fileExists: true },
+  });
+  assert.deepEqual(decoded.graph?.inputProofFailures, {
+    "": "malformed-observation",
+  });
 
   // 2. The resident host's request and reply. The launcher runs one project per
   // host from its own folder, so it leaves out the three members that say so.

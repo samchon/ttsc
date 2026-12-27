@@ -18,7 +18,6 @@ import { systemTempOutsideProject } from "../../../internal/systemTempOutsidePro
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
-import { parseCommonJsExports } from "../parseCommonJsExports";
 import { CommonJsRuntimeSource } from "./CommonJsRuntimeSource";
 import type { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { JavaScriptExportMetadata } from "./JavaScriptExportMetadata";
@@ -35,6 +34,7 @@ import { RuntimeLoaderCapabilities } from "./RuntimeLoaderCapabilities";
 import type { RuntimeManifest } from "./RuntimeManifest";
 import type { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
 import { RuntimeProjectMarker } from "./RuntimeProjectMarker";
+import { TypeScriptExportScan } from "./TypeScriptExportScan";
 import { advertiseTypeScriptExtensions } from "./advertiseTypeScriptExtensions";
 import { checkNodeRuntimeSupport } from "./checkNodeRuntimeSupport";
 import { commonJsExportNames } from "./commonJsExportNames";
@@ -98,7 +98,7 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * @evidence contracts/portability.md#os-neutral-implementation Node URL conversion, native filesystem paths and physical resolution preserve OS spelling boundaries. Actual public-hook probes select runtime capabilities, native emit uses executable arguments without shell interpolation, and unresolved filesystem observation refuses reusable descriptor proof.
  * @evidence contracts/performance.md#efficient-algorithms Source ownership indexes replace repeated whole-emit scans with indexed source/native-identity queries. On runtimes whose require.resolve consults public hooks and whose loader keeps native require, CommonJS JavaScript loads pass through without reading, parsing or rewriting source, and CommonJS TypeScript loads omit CommonJsRuntimeSource.prepare. Export discovery processes source/emit bytes, reexport edges, native resolution and Set/name unions under traversal-local seen sets; separate roots can repeat traversal. Config-chain validation reads discovered inputs and shares ancestor metadata inspections within each before/after batch. Compiler identity brackets and streams executable bytes on valid lookups, refusing failed observations. Native build/name-scan/orphan paths add compilation, path/metadata/IO cost; recursive graphs remain subject to stack limits.
  * @evidence contracts/performance.md#reuse-equivalent-work Entry emits and dependency generations are shared within the current run; project/root keys include the same captured plugin policy compilation consumes, root keys also include source bytes, and orphan keys include source bytes, format, lowering policy and content-proven compiler identity. Nearest-config selection revalidates candidate existence. Descriptor resolutions share one recorder (PluginDescriptorInputRecorder), which reads each input once and keeps that first reading authoritative. Project and failed-build memos still use a helper-instance module-evaluation snapshot and do not certify arbitrary mid-run config or dependency edits.
- * @evidence contracts/performance.md#bound-retention-and-release-resources This installed helper retains hooks, callback and memoized module roles/builds, growing with distinct projects, roots and export scans without an eviction cap. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources This installed helper retains hooks, callback and memoized module roles/builds, growing with distinct projects, roots and export scans without an eviction cap. A failed dependency publication releases its private bundle before checking removal authority. Synchronous isolated output/publication staging paths attempt cleanup; failed native removal can propagate or add a causal cleanup error rather than certify release. WeakMap indexes do not independently retain their build keys. Node module caches and cross-process generations have their separate retention owners.
  */
 export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
   if (options.prepareEntry !== undefined) {
@@ -134,13 +134,13 @@ export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
  * Entry points of the runtime that run without installing its hooks.
  *
  * @evidence contracts/common.md#principled-implementation The worker reaches the same project build the hooks reach, under the same per-process selection.
- * @evidence contracts/common.md#clear-and-simple-design One member exposes the existing build; nothing is duplicated.
+ * @evidence contracts/common.md#clear-and-simple-design The worker builds synchronously and can await the store's reads after publishing the generation marker.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No separate build path exists for workers.
- * @evidence contracts/common.md#meaningful-documentation The member states its caller.
+ * @evidence contracts/common.md#meaningful-documentation The members describe the worker's build and publication order.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The namespace delegates every native operation.
- * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace delegates its work.
+ * @evidence contracts/performance.md#efficient-algorithms Only a completed generation enters the queue. Each publication advances once per store step.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The delegated build owns reuse.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The delegated build owns its resources.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A failed build abandons its own publication before removing outputs. The worker drains successful builds before starting the next project and abandons unfinished steps on error.
  */
 export namespace installRuntimeHooks {
   /**
@@ -155,21 +155,26 @@ export namespace installRuntimeHooks {
   }
 
   /**
-   * Store the builds the last {@link prebuild} produced or adopted, so a later
-   * run restores them instead of adopting a parked build again. A build the
-   * worker is stopped before storing stays with the run owner, which parks it.
+   * Store completed builds after each successful {@link prebuild}. If the worker
+   * stops first, the run owner can still park the completed builds.
    */
   export async function publishPrebuilt(): Promise<void> {
-    for (const publication of prebuiltPublications.splice(0))
-      for (;;) {
-        const progress = publication.step();
-        if (progress === true) break;
-        if (progress !== false) await progress;
+    const batch = prebuiltPublications.splice(0);
+    let index = 0;
+    try {
+      while (index < batch.length) {
+        const progress = batch[index]!.step();
+        if (progress === true) index++;
+        else if (progress !== false) await progress;
       }
+    } catch (error) {
+      for (; index < batch.length; index++) batch[index]!.abandon();
+      throw error;
+    }
   }
 }
 
-/** Publications of this prebuild worker's builds, stored after building. */
+/** Only generations with a published completion marker can enter this queue. */
 const prebuiltPublications: RuntimeBuildCache.Publication[] = [];
 
 let buildPath: typeof import("./RuntimeBuildPath") | undefined;
@@ -459,9 +464,11 @@ function pluginDescriptorInputHash(file: string): string | null {
     const content = info.isFile()
       ? RuntimeFilesystem.readObservedRegularFile(file)
       : undefined;
-    return content === undefined
-      ? null
-      : crypto.createHash("sha256").update(content).digest("hex");
+    if (content === undefined) return null;
+    const hash = crypto.createHash("sha256").update(content).digest("hex");
+    if (hash === PLUGIN_DESCRIPTOR_DIRECTORY_HASH)
+      PluginDescriptorInputObservation.invalidate();
+    return hash;
   } catch {
     return null;
   }
@@ -505,16 +512,7 @@ function rememberRuntimeEntry(
 const projectBuilds =
   new MemoizedProjectBuild<DependencyBuildGeneration.BuiltProject>();
 
-const commonJsNameScanMetadata = new Map<
-  string,
-  ReturnType<typeof parseCommonJsExports> | null
->();
-
-/**
- * The latest small project output an export-name scan read, until the module's
- * load takes it or another scan replaces it. The emit already lives on disk.
- */
-let scannedProjectSource: { file: string; output: ServedSource } | undefined;
+const typeScriptExports = new TypeScriptExportScan<ServedSource>();
 
 function load(
   url: string,
@@ -738,7 +736,7 @@ function runtimeCommonJsExportNames(
     filename,
     (target) =>
       isTypeScriptSource(target)
-        ? readCommonJsExportMetadata(target)
+        ? typeScriptExports.read(target, readCommonJsScanSource)
         : javaScriptExports.of(target),
     (parent, specifier) => {
       // A barrel resolves every edge from one parent.
@@ -816,9 +814,11 @@ let processEntry: { spelling: string; physical: string } | undefined;
  */
 function readPluginDescriptorProjectConfig(
   tsconfig: string,
+  templateOptions?: Record<string, unknown>,
 ): ReturnType<typeof readProjectConfig> {
   const { readProjectConfig: readConfig } = runtimeBuildPath();
-  const read = () => readConfig({ cwd: path.dirname(tsconfig), tsconfig });
+  const read = () =>
+    readConfig({ cwd: path.dirname(tsconfig), tsconfig }, templateOptions);
   if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return read();
 
   const observed = new Set<string>([path.resolve(tsconfig)]);
@@ -839,6 +839,10 @@ function readPluginDescriptorProjectConfig(
     const beforeSignatures = HostInputMetadataSignatures.observeAll(inputs);
     let candidate: ReturnType<typeof readProjectConfig>;
     try {
+      // A retry can drop an inherited option. Keep only this read's paths.
+      if (templateOptions !== undefined)
+        for (const key of Object.keys(templateOptions))
+          delete templateOptions[key];
       candidate = read();
     } catch (error) {
       recordPluginDescriptorProjectInputs(observed, true);
@@ -983,12 +987,7 @@ function resolveServedSource(
   }
   // A barrel's export-name scan read this output moments ago; its load takes
   // that reading over instead of reading the output a second time.
-  const scanned =
-    scannedProjectSource?.file === real
-      ? scannedProjectSource.output
-      : undefined;
-  if (scanned !== undefined) scannedProjectSource = undefined;
-  const built = scanned ?? serveProjectEmit(real);
+  const built = typeScriptExports.take(real) ?? serveProjectEmit(real);
   if (built !== null) {
     holdDescriptorEmit(real, built.source);
     return withInlineSourceMap(built);
@@ -1166,7 +1165,7 @@ function emitOrphanSource(
     // keyed one, is what the key names; otherwise the lowering serves this run
     // and is not recorded.
     if (lowered !== null && cache !== null) {
-      const sourceHeld = orphanSourceHeld(filename, cache);
+      const sourceHeld = cache.held();
       const currentCompiler = sourceHeld ? compilerIdentity(tsgo) : undefined;
       if (sourceHeld && currentCompiler === cache.compiler)
         writeOrphanCache(cache.file, lowered);
@@ -1225,9 +1224,10 @@ function emitOrphanSource(
  * `real` is the target's physical path, which the name scan resolved when it
  * followed the edge.
  */
-function readCommonJsExportMetadata(
+function readCommonJsScanSource(
   real: string,
-): ReturnType<typeof parseCommonJsExports> | null {
+  offer: (output: ServedSource | null) => void,
+): string | null {
   const {
     RuntimeIsolatedEmit,
     RuntimeModuleFormat,
@@ -1235,17 +1235,6 @@ function readCommonJsExportMetadata(
     resolveTsgo,
     spawnNative,
   } = runtimeBuildPath();
-  const cached = commonJsNameScanMetadata.get(real);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const remember = (source: string | null) => {
-    // Copy the names and specifiers so a lexer substring cannot retain the emit.
-    const metadata =
-      source === null ? null : structuredClone(parseCommonJsExports(source));
-    commonJsNameScanMetadata.set(real, metadata);
-    return metadata;
-  };
   // The owned lanes can fail loudly: a root the program reaches outside every
   // checked build stops the run when its check fails. A name scan only looks
   // ahead of that load, so it falls back to the isolated emit and leaves the
@@ -1255,10 +1244,7 @@ function readCommonJsExportMetadata(
     served = serveEntryEmit(real);
     if (served === null) {
       served = serveProjectEmit(real);
-      scannedProjectSource =
-        served !== null && served.source.length <= 128 * 1024
-          ? { file: real, output: served }
-          : undefined;
+      offer(served);
     }
   } catch {
     served = null;
@@ -1267,13 +1253,13 @@ function readCommonJsExportMetadata(
     served !== null &&
     RuntimeModuleFormat.moduleFormat(real, served.moduleOptions) === "commonjs"
   ) {
-    return remember(served.source);
+    return served.source;
   }
   let tsgo: string;
   try {
     tsgo = resolveTsgo.binary({ cwd: path.dirname(real) });
   } catch {
-    return remember(null);
+    return null;
   }
   const outDir = createProjectTempDirectory(
     "ttsx-export-scan-",
@@ -1295,10 +1281,10 @@ function readCommonJsExportMetadata(
       { cwd: outDir, encoding: "utf8", projectless: true },
     );
     const emitted = isolatedEmitOf(input, outDir);
-    return remember(emitted === null ? null : readFileOrNull(emitted));
+    return emitted === null ? null : readFileOrNull(emitted);
   } catch (error) {
     if (error instanceof RuntimeEmitOwnershipError) throw error;
-    return remember(null);
+    return null;
   } finally {
     fs.rmSync(outDir, { force: true, recursive: true });
   }
@@ -1461,8 +1447,8 @@ let ownPackageVersionCache: string | undefined;
  * of the path alone kept serving the old compiler's output.
  *
  * The source is read here, and the emit reads it again. The answer carries the
- * bytes and the file's metadata before they were read, so `orphanSourceHeld`
- * can prove the emit read the same source.
+ * initial bytes and metadata so publication can check that the source held
+ * still during the emit.
  */
 function orphanCacheFile(
   filename: string,
@@ -1471,14 +1457,11 @@ function orphanCacheFile(
 ): {
   compiler: string;
   file: string;
-  signature: string;
-  source: Buffer;
+  held: () => boolean;
 } | null {
-  const signature = orphanSourceSignature(filename);
-  if (signature === undefined) return null;
-  let source: Buffer;
+  let input: ReturnType<typeof RuntimeFilesystem.captureSource>;
   try {
-    source = fs.readFileSync(filename);
+    input = RuntimeFilesystem.captureSource(filename);
   } catch {
     return null;
   }
@@ -1502,45 +1485,14 @@ function orphanCacheFile(
     .update(filename)
     .update("\0" + format)
     .update("\0")
-    .update(source)
+    .update(input.bytes)
     .digest("hex")
     .slice(0, 32);
   return {
     compiler,
     file: path.join(cacheRoot, `${key}.js`),
-    signature,
-    source,
+    held: input.held,
   };
-}
-
-/**
- * Whether an orphan source held still from the read that keyed its cache entry
- * through the emit that lowered it: the same bytes, and the same metadata,
- * whose change time moves with every write even when the bytes return to what
- * they were.
- */
-function orphanSourceHeld(
-  filename: string,
-  cache: { signature: string; source: Buffer },
-): boolean {
-  if (orphanSourceSignature(filename) !== cache.signature) return false;
-  try {
-    return fs.readFileSync(filename).equals(cache.source);
-  } catch {
-    return false;
-  }
-}
-
-/** The metadata identity of an orphan source, or `undefined` when unreadable. */
-function orphanSourceSignature(filename: string): string | undefined {
-  try {
-    const stat = fs.statSync(filename, { bigint: true });
-    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
-      ":",
-    );
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -1888,9 +1840,13 @@ function ensureRootBuilt(
   tsconfig: string,
   source: string,
 ): DependencyBuildGeneration.BuiltProject {
-  const { DependencyBuildAdmission, readDependencyCache } = runtimeBuildPath();
-  const identity = `${source}\0${contentDigest(source)}`;
-  const paths = dependencyCachePaths(tsconfig, identity);
+  const {
+    DependencyBuildAdmission,
+    DependencyBuildGeneration,
+    readDependencyCache,
+  } = runtimeBuildPath();
+  const rootInput = DependencyBuildGeneration.captureRoot(source);
+  const paths = dependencyCachePaths(tsconfig, rootInput.identity);
   const { cacheDir, lockDir, metaPath, root, canChange } = paths;
   const memo = cacheDir;
   const cached = rootBuilds.get(memo, (value) =>
@@ -1914,14 +1870,13 @@ function ensureRootBuilt(
       cacheDir,
       metaPath,
       lockDir,
-      () => buildRoot(tsconfig, source, paths),
+      () => buildRoot(tsconfig, rootInput, paths),
       undefined,
       canChange,
     );
   } catch (error) {
-    // The same content fails the same way, so a second reach of this root in
-    // the process (a name scan, then the load) reports without building again.
-    rootBuilds.setError(memo, error);
+    // Never replay the error of an intervening rewrite under the old key.
+    rootBuilds.setError(memo, error, rootInput.held);
     throw error;
   }
   if (canChange !== undefined) dependencyEmitGuards.set(built, canChange);
@@ -1932,17 +1887,6 @@ function ensureRootBuilt(
 const rootBuilds =
   new MemoizedProjectBuild<DependencyBuildGeneration.BuiltProject>();
 
-/** SHA-256 of a file's bytes, or of nothing when it cannot be read. */
-function contentDigest(file: string): string {
-  const hash = crypto.createHash("sha256");
-  try {
-    hash.update(fs.readFileSync(file));
-  } catch {
-    // The build reports the unreadable file itself; the key only has to exist.
-  }
-  return hash.digest("hex");
-}
-
 /**
  * Compile `source` alone through the options of `tsconfig` into a fresh
  * generation directory, then publish its completion marker. The generation and
@@ -1951,9 +1895,10 @@ function contentDigest(file: string): string {
  */
 function buildRoot(
   tsconfig: string,
-  source: string,
+  input: ReturnType<typeof DependencyBuildGeneration.captureRoot>,
   paths: DependencyCachePaths,
 ): DependencyBuildGeneration.BuiltProject {
+  const { source } = input;
   const { cacheDir, metaPath, compilerProof, plugins, canChange } = paths;
   const {
     DependencyBuildGeneration,
@@ -1965,7 +1910,10 @@ function buildRoot(
   } = runtimeBuildPath();
   // Read through the descriptor-input recorder, so a plugin descriptor that
   // reaches this root reports the config chain it was compiled under.
-  const project = readPluginDescriptorProjectConfig(tsconfig);
+  const templateOptions = paths.templateOptions ?? {};
+  const project =
+    paths.project ??
+    readPluginDescriptorProjectConfig(tsconfig, templateOptions);
   const generation = DependencyBuildGeneration.newDependencyGeneration();
   const emitDir = DependencyBuildGeneration.dependencyGenerationDir(
     cacheDir,
@@ -1988,6 +1936,7 @@ function buildRoot(
     );
     const built = buildSingleRootProject({
       checked: rootIsChecked(source),
+      original: { project, templateOptions },
       emitDir,
       key: `${process.pid}-${generation}`,
       options: {
@@ -2036,16 +1985,20 @@ function buildRoot(
       );
     }
     assertCompilerStillCurrent(tsconfig, compilerProof);
-    publishDependencyMeta(metaPath, {
-      generation,
-      bundledOutputs: built.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
-      emittedProjectMarkers,
-      emittedSourceProofFailures,
-    });
+    DependencyBuildGeneration.publish(
+      metaPath,
+      {
+        generation,
+        bundledOutputs: built.bundledOutputs,
+        moduleOptions,
+        outputs,
+        rootDir,
+        emittedSources,
+        emittedProjectMarkers,
+        emittedSourceProofFailures,
+      },
+      input,
+    );
     return {
       emitDir,
       bundledOutputs: built.bundledOutputs,
@@ -2057,9 +2010,27 @@ function buildRoot(
       emittedSourceProofFailures,
     };
   } catch (error) {
-    if (canChange?.(emitDir) === false) throw error;
-    throwAfterFailedArtifactCleanup(error, emitDir, true);
+    return abandonDependencyGeneration(error, emitDir, canChange);
   }
+}
+
+/**
+ * The launcher pins the run before allocating its private generations. Release
+ * this one's readers even if directory ownership has since changed (#3552).
+ */
+function abandonDependencyGeneration(
+  error: unknown,
+  emitDir: string,
+  canChange: DependencyCachePaths["canChange"],
+): never {
+  const { DependencyBuildGeneration, RuntimeEmitBundle } = runtimeBuildPath();
+  RuntimeEmitBundle.release(emitDir);
+  if (canChange?.(emitDir) === false) throw error;
+  return DependencyBuildGeneration.throwAfterFailedArtifactCleanup(
+    error,
+    emitDir,
+    true,
+  );
 }
 
 /**
@@ -2290,6 +2261,9 @@ interface DependencyCachePaths {
 
   /** The selected config already read for managed ownership. */
   project?: ReturnType<typeof readPluginDescriptorProjectConfig>;
+
+  /** Restated paths from that selection, only for a single root (#3498). */
+  templateOptions?: Record<string, unknown>;
 }
 
 function dependencyCachePaths(
@@ -2330,10 +2304,12 @@ function dependencyCachePaths(
   let canChange: DependencyCachePaths["canChange"];
   let privateFallback: DependencyCachePaths["privateFallback"];
   let project: DependencyCachePaths["project"];
+  let templateOptions: Record<string, unknown> | undefined;
   if (owner !== undefined) {
     const run = path.dirname(root);
     const cache = path.dirname(path.dirname(run));
-    project = readPluginDescriptorProjectConfig(tsconfig);
+    if (rootSource !== undefined) templateOptions = {};
+    project = readPluginDescriptorProjectConfig(tsconfig, templateOptions);
     const projectRoots = [
       ...owner.systemProjectRoots!,
       cwd,
@@ -2367,6 +2343,7 @@ function dependencyCachePaths(
     system,
     privateFallback,
     project,
+    templateOptions,
   };
 }
 
@@ -2491,6 +2468,10 @@ function buildDependency(
     fs.mkdirSync(cacheDir, { recursive: true });
     fs.mkdirSync(emitDir);
   }
+  // One runBuild hands off at most one publication, fresh or adopted. Keep it
+  // here until the marker commits. The worker skips publishPrebuilt on any
+  // failure, so queuing earlier would strand this request's lock (#3515).
+  let publication: RuntimeBuildCache.Publication | undefined;
   try {
     if (canChangeRuntimeBuild === undefined)
       fs.mkdirSync(emitDir, { recursive: true });
@@ -2557,7 +2538,9 @@ function buildDependency(
       runtimePublicationRunDir: parkIn,
       deferRuntimePublication:
         prebuilding && parkIn !== undefined
-          ? (publication) => prebuiltPublications.push(publication)
+          ? (pending) => {
+              publication = pending;
+            }
           : undefined,
       runtimeBuildRunDir: system?.run ?? publicationRun,
       canChangeRuntimeBuild,
@@ -2628,7 +2611,7 @@ function buildDependency(
       result.bundledOutputs === true,
     );
     assertCompilerStillCurrent(tsconfig, compilerProof);
-    publishDependencyMeta(metaPath, {
+    DependencyBuildGeneration.publish(metaPath, {
       generation,
       bundledOutputs: result.bundledOutputs,
       moduleOptions,
@@ -2638,6 +2621,7 @@ function buildDependency(
       emittedProjectMarkers,
       emittedSourceProofFailures,
     });
+    if (publication !== undefined) prebuiltPublications.push(publication);
     return {
       emitDir,
       bundledOutputs: result.bundledOutputs,
@@ -2649,8 +2633,8 @@ function buildDependency(
       emittedSourceProofFailures,
     };
   } catch (error) {
-    if (canChangeRuntimeBuild?.(emitDir) === false) throw error;
-    throwAfterFailedArtifactCleanup(error, emitDir, true);
+    publication?.abandon();
+    return abandonDependencyGeneration(error, emitDir, canChangeRuntimeBuild);
   }
 }
 
@@ -2668,51 +2652,6 @@ function dependencyPublicationRunDir(): string | undefined {
   )
     return undefined;
   return runDir;
-}
-
-/**
- * Publish the completion marker atomically: write it to a private temp name in
- * the same directory, then rename onto `metaPath`. Successful native rename
- * replaces the whole marker rather than writing it in place; refusal propagates
- * with an attempted temporary-file cleanup. The producer calls this after emit
- * presence and provenance checks. Stable layout and retained immutable emit
- * remain cooperative premises, and no fsync establishes crash durability.
- */
-function publishDependencyMeta(
-  metaPath: string,
-  meta: DependencyBuildGeneration.DependencyCacheMeta,
-): void {
-  const tmp = `${metaPath}.${process.pid}.${Date.now()}.${crypto
-    .randomBytes(6)
-    .toString("hex")}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(meta), "utf8");
-    fs.renameSync(tmp, metaPath);
-  } catch (error) {
-    throwAfterFailedArtifactCleanup(error, tmp, false);
-  }
-}
-
-/**
- * Remove only the artifact owned by the failed publication. Preserve its
- * original failure; a refused removal adds a second causal outcome rather than
- * replacing the compiler or marker error with a filesystem error.
- */
-function throwAfterFailedArtifactCleanup(
-  error: unknown,
-  location: string,
-  recursive: boolean,
-): never {
-  try {
-    fs.rmSync(location, { force: true, recursive });
-  } catch (cleanupError) {
-    throw new AggregateError(
-      [error, cleanupError],
-      `ttsx: publication failed and its private artifact could not be removed: ${location}`,
-      { cause: error },
-    );
-  }
-  throw error;
 }
 
 /**

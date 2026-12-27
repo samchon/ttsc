@@ -5,8 +5,11 @@ package configevaluations
 
 import (
   "crypto/sha256"
+  "encoding/base64"
+  "encoding/hex"
   "errors"
   "fmt"
+  "io"
   "io/fs"
   "os"
   "path/filepath"
@@ -15,7 +18,13 @@ import (
   "strings"
   "sync"
   "syscall"
+  "unicode/utf8"
 )
+
+// DirectoryDigest is the host protocol's SHA-256 of "ttsc:host-input:directory\x00".
+// Only a directory can report it. A regular file with this digest remains an
+// input without a fingerprint (#3343).
+const DirectoryDigest = "fd0fa85627c31fbf7205edf2a65a517a63bc9e66d7907804e0c613cf5b691cb1"
 
 // Evaluation is an evaluated config value with the inputs its evaluation read.
 //
@@ -31,8 +40,9 @@ type Evaluation struct {
   // Complete reports whether the loader could observe every resolution. It says
   // nothing about the stability of a single input.
   Complete bool
-  // Hashes holds the SHA-256 digest of each input, and nil for an absent one. An
-  // input without an entry moved during the evaluation and has no proof.
+  // Hashes holds each file digest, DirectoryDigest for a directory and nil
+  // for an absent input. An unstable input or a file with the reserved
+  // digest has no entry and supplies no proof.
   Hashes map[string]*string
   // Inputs lists every path the evaluation read or looked for.
   Inputs []string
@@ -87,8 +97,9 @@ type request struct {
   cwd string
 }
 
-// Evaluate returns the kept evaluation of a config while it is current, and else
-// what load returns.
+// Evaluate returns the kept evaluation of an executable config while it is
+// current. Before invoking load, it refuses known special files, including
+// links to devices and pipes. The loader owns missing and directory errors.
 //
 // A failure, an incomplete observation and an input that moved during the
 // evaluation prove nothing, so such an answer is given once and not kept.
@@ -97,17 +108,17 @@ type request struct {
 // @evidence contracts/common.md#clear-and-simple-design The caller supplies the evaluation as a function, so the store knows no format and no process.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An unproven answer passes through unkept, and a failure removes the value it replaced.
 // @evidence contracts/common.md#meaningful-documentation The comment states when load runs and which answers are not kept.
-// @evidence contracts/portability.md#os-neutral-implementation A process without a readable working directory evaluates without the store.
-// @evidence contracts/performance.md#efficient-algorithms One digest of the environment precedes the inputs, whose comparison stops at the first that changed.
+// @evidence contracts/portability.md#os-neutral-implementation Stat follows native links even when the store is absent or the working directory is unavailable.
+// @evidence contracts/performance.md#efficient-algorithms One digest of the environment precedes input comparison, which stops at the first change. Only a fresh load probes the entry again.
 // @evidence contracts/performance.md#reuse-equivalent-work The lock covers the evaluation, so a second request for the same config waits for its answer.
 // @evidence contracts/performance.md#bound-retention-and-release-resources An outdated entry is dropped before its replacement is evaluated, and the lock is released on every return.
 func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluation, error)) (Evaluation, error) {
   if s == nil {
-    return load()
+    return loadExecutableConfig(location, load)
   }
   cwd, err := os.Getwd()
   if err != nil {
-    return load()
+    return loadExecutableConfig(location, load)
   }
   key := request{location: location, resolutionRoot: resolutionRoot, cwd: cwd}
   environment := environmentDigest(os.Environ(), runtime.GOOS)
@@ -117,7 +128,7 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
     return kept.evaluation, nil
   }
   delete(s.entries, key)
-  loaded, err := load()
+  loaded, err := loadExecutableConfig(location, load)
   if err == nil && loaded.Proven() {
     if s.entries == nil {
       s.entries = map[request]entry{}
@@ -125,6 +136,13 @@ func (s *Store) Evaluate(location, resolutionRoot string, load func() (Evaluatio
     s.entries[key] = entry{environment: environment, evaluation: loaded}
   }
   return loaded, err
+}
+
+func loadExecutableConfig(location string, load func() (Evaluation, error)) (Evaluation, error) {
+  if stat, err := os.Stat(location); err == nil && !stat.IsDir() && !stat.Mode().IsRegular() {
+    return Evaluation{Complete: true, Inputs: []string{location}}, fmt.Errorf("config file %s must be a regular file", location)
+  }
+  return load()
 }
 
 // invocationVariables are the names a host sets anew for each of its requests.
@@ -183,8 +201,8 @@ func (e Evaluation) Proven() bool {
   return true
 }
 
-// Current reports that every input of a proven evaluation still has the state it
-// saw.
+// Current reports that every input still has the state the evaluation saw.
+// An incomplete or unproven evaluation cannot be current.
 //
 // @evidence contracts/common.md#principled-implementation Content, existence and physical path are read again and compared with the observation.
 // @evidence contracts/common.md#clear-and-simple-design One comparison serves an evaluation of this process and one read back from a file.
@@ -195,39 +213,147 @@ func (e Evaluation) Proven() bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is an observation of the present state, so an earlier one cannot replace it.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No handle outlives the call and nothing is retained.
 func (e Evaluation) Current() bool {
+  if !e.Complete || len(e.Inputs) == 0 {
+    return false
+  }
   for _, input := range e.Inputs {
-    if !inputIsCurrent(input, e.Hashes[input], e.Realpaths[input]) {
+    hash, hashed := e.Hashes[input]
+    realpath, resolved := e.Realpaths[input]
+    // The config recorder inspects the entry itself. A dangling link is
+    // present even when its target is missing.
+    if !hashed || !resolved || !inputIsCurrent(input, hash, realpath, os.Lstat) {
       return false
     }
   }
   return true
 }
 
-// inputIsCurrent compares one path with its observation: absent, or a file or
-// directory of that digest at that physical path.
-func inputIsCurrent(input string, hash, realpath *string) bool {
-  if hash == nil || realpath == nil {
-    // A link without a target is not absent: Lstat still finds it.
-    _, err := os.Lstat(input)
+// HostInputMatches checks one reported digest and physical path. Pass two
+// nil values only for an observed missing target. Driver discovery follows
+// links even for a missing candidate (#3395).
+//
+// @evidence contracts/common.md#principled-implementation Stat repeats discovery's target lookup. A present answer requires the recorded kind, content and physical identity.
+// @evidence contracts/common.md#clear-and-simple-design Driver and config replay share one comparison and differ only in how they observed absence.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A partial pair, an unreadable path or a nonregular file cannot certify reuse.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes a missing target from an unavailable observation.
+// @evidence contracts/portability.md#os-neutral-implementation Native missing errors include ENOTDIR. Unix opens without waiting for a pipe writer. Every platform checks the open handle before reading.
+// @evidence contracts/performance.md#efficient-algorithms Missing targets cost one stat. Existing inputs need physical resolution and regular files add a single pass over their bytes.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Every call observes the current filesystem.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The call closes its file and releases its bounded read buffer and path strings.
+func HostInputMatches(input string, hash, realpath *string) bool {
+  return inputIsCurrent(input, hash, realpath, os.Stat)
+}
+
+func inputIsCurrent(input string, hash, realpath *string, probeMissing func(string) (os.FileInfo, error)) bool {
+  if (hash == nil) != (realpath == nil) {
+    return false
+  }
+  if hash == nil {
+    _, err := probeMissing(input)
     return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
   }
   stat, err := os.Stat(input)
   if err != nil {
     return false
   }
-  // The recorder gives every directory one digest, whatever it holds.
-  body := []byte("ttsc:host-input:directory\x00")
-  if !stat.IsDir() {
-    if !stat.Mode().IsRegular() {
-      return false
-    }
-    if body, err = os.ReadFile(input); err != nil {
-      return false
-    }
+  if stat.IsDir() != (*hash == DirectoryDigest) {
+    return false
   }
-  if fmt.Sprintf("%x", sha256.Sum256(body)) != *hash {
+  if !stat.IsDir() && !regularFileMatches(input, stat, *hash) {
     return false
   }
   physical := PhysicalPath(input)
-  return physical != nil && *physical == filepath.Clean(*realpath)
+  if physical == nil {
+    return false
+  }
+  recorded := filepath.Clean(*realpath)
+  return *physical == recorded || PhysicalPathWitness(*physical) == recorded
+}
+
+// ReadConfigFile reads a native config and records the inputs for its parser.
+// Only a missing target proves absence. A special file or a target replaced
+// during open remains a watched path without a reusable fingerprint (#3572).
+//
+// @evidence contracts/common.md#principled-implementation Both native JSON loaders observe the bytes they parse even when parsing fails.
+// @evidence contracts/common.md#clear-and-simple-design Loading and replay share one regular file opener. The plugin owns parsing and diagnostics.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Only bytes from the verified descriptor produce a content hash. Stat failures other than absence leave proof unavailable.
+// @evidence contracts/common.md#meaningful-documentation The comment explains what the caller may reuse after a failed read.
+// @evidence contracts/portability.md#os-neutral-implementation Stat follows links, Unix opens nonblocking and every platform compares native file identities before reading.
+// @evidence contracts/performance.md#efficient-algorithms A stat rejects nonregular inputs before opening. Reading and hashing take linear time in the config size.
+// @evidence contracts/performance.md#reuse-equivalent-work The digest and caller share the same bytes. No second read supplies a proof.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes on every return. The caller owns the file bytes and a single input observation.
+func ReadConfigFile(location string) ([]byte, Evaluation, error) {
+  observed := Evaluation{Complete: true, Inputs: []string{location}}
+  stat, err := os.Stat(location)
+  if err != nil {
+    if errors.Is(err, fs.ErrNotExist) {
+      observed.Hashes, observed.Realpaths = map[string]*string{location: nil}, map[string]*string{location: nil}
+    }
+    return nil, observed, err
+  }
+  file, err := openRegularInput(location, stat)
+  if err != nil {
+    return nil, observed, err
+  }
+  defer file.Close()
+  body, err := io.ReadAll(file)
+  if err != nil {
+    return nil, observed, err
+  }
+  observed.Hashes = FileHashes(location, body)
+  observed.Realpaths = map[string]*string{location: PhysicalPath(location)}
+  return body, observed, nil
+}
+
+func openRegularInput(input string, before os.FileInfo) (*os.File, error) {
+  if !before.Mode().IsRegular() {
+    return nil, errors.New("expected a regular file")
+  }
+  file, err := os.OpenFile(input, os.O_RDONLY|inputOpenFlags, 0)
+  if err != nil {
+    return nil, err
+  }
+  opened, err := file.Stat()
+  if err != nil {
+    file.Close()
+    return nil, err
+  }
+  if !opened.Mode().IsRegular() || !os.SameFile(before, opened) {
+    file.Close()
+    return nil, errors.New("regular file changed during open")
+  }
+  return file, nil
+}
+
+func regularFileMatches(input string, before os.FileInfo, hash string) bool {
+  file, err := openRegularInput(input, before)
+  if err != nil {
+    return false
+  }
+  defer file.Close()
+  // Use ReadFile's minimum for virtual files and cap at io.Copy's ordinary
+  // buffer size. Hide WriteTo so small manifests use the supplied buffer.
+  size := min(max(before.Size(), 512), 32*1024)
+  digest := sha256.New()
+  _, err = io.CopyBuffer(digest, struct{ io.Reader }{file}, make([]byte, size))
+  return err == nil && hex.EncodeToString(digest.Sum(nil)) == hash
+}
+
+// PhysicalPathWitness returns the JSON spelling of an absolute native
+// physical path. Only POSIX paths outside UTF-8 need the recorder's byte
+// encoding. Keep the native name for filesystem calls (#3395).
+//
+// @evidence contracts/common.md#principled-implementation The recorder uses unpadded base64url for the full native byte string when UTF-8 would lose information.
+// @evidence contracts/common.md#clear-and-simple-design Reporting and replay share the conversion at the host protocol boundary.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts NUL cannot occur in a native path, so ordinary names cannot alias the reserved prefix.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes native paths from their JSON witnesses.
+// @evidence contracts/portability.md#os-neutral-implementation Windows keeps native text. POSIX filenames can contain bytes outside UTF-8.
+// @evidence contracts/performance.md#efficient-algorithms UTF-8 validation and any needed encoding take linear time in the path length.
+// @evidence contracts/performance.md#reuse-equivalent-work A valid string or an already encoded witness passes through unchanged.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only the witness escapes and no file is opened.
+func PhysicalPathWitness(physical string) string {
+  if runtime.GOOS == "windows" || utf8.ValidString(physical) {
+    return physical
+  }
+  return "/\x00ttsc-raw/" + base64.RawURLEncoding.EncodeToString([]byte(physical))
 }

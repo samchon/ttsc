@@ -55,13 +55,13 @@ import { witnessLSPReloadInputs } from "./witnessLSPReloadInputs";
  * - Delegate with inherited stdio and convert a reported POSIX signal to an exit
  *   status. Windows termination has no POSIX signal number.
  *
- * @evidence contracts/common.md#principled-implementation The native host's shared parser resolves the complete original invocation before project reads; its effective cwd/config/binary drive preparation while final caller argv remains intact. A discovered project hands off a selection whose inputs provably stood since before its load, or one that a repeated selection, current reload fingerprints and the unmoved state of each input the repetition does not prove confirm; native metadata dispatch skips preparation, and a failed implicit config reading hands over the files it asked for in place of plugins. Native refusal and final status or reported signal propagate, without certifying descendant completion.
+ * @evidence contracts/common.md#principled-implementation The native parser resolves the invocation before project reads and the caller's argv stays intact. Startup requires stable inputs or a repeated selection with current fingerprints and unchanged unproved inputs. Failed implicit reads also recheck unproved inputs before starting without plugins. Native metadata dispatch skips preparation. Native refusal and final status or signal propagate without certifying descendant completion.
  * @evidence contracts/common.md#clear-and-simple-design A private native query supplies effective launch options to Node-owned package preparation. No JavaScript flag parser competes with the Go parser; selection confirmation, snapshots and manifest transport remain private responsibilities beneath this synchronous launcher.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Bounded confirmation addresses real startup filesystem drift and fails explicitly when unstable; native process and environment APIs carry the selected plugins without foreign patching or test-specific branches.
  * @evidence contracts/common.md#meaningful-documentation The native description names setup responsibilities and platform-specific termination meaning; private context/member documentation records ownership with paragraph and tag separation following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Shared environment merge/removal resolves Windows variable aliases while POSIX names remain exact; native paths and argv avoid shell quoting, and chmod plus signal status are isolated to their supported native platforms.
  * @evidence contracts/performance.md#efficient-algorithms One native launch query parses argv and returns selected option strings before project startup. A selection whose inputs stood since before its load is loaded once (`selectStableLSPPlugins`); otherwise startup allows three confirmation attempts, each containing two plugin loads and project-input captures. Native config/source/environment/runtime observations, delegated builds/queries, manifest/argv/result bytes, fingerprint reads and sorted snapshot serialization contribute work beyond plugin counts. Transport keys deduplicate binary/context-mode queries within one capture; attempt count is not a total time or child-count bound.
- * @evidence contracts/performance.md#reuse-equivalent-work Each capture reuses one project-input snapshot per binary/context mode; plugin loader and binary owners supply validated persistent reuse, while confirmation must observe current selection rather than reuse an unchecked snapshot.
+ * @evidence contracts/performance.md#reuse-equivalent-work Each capture reuses one project-input snapshot per binary and context. Plugin and binary loaders validate their own records. After a failed config read, hashes and realpaths share one observation phase. Only inputs lacking a proof need another observation after capture.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The launcher owns the synchronous native query and final host invocation and, when allocated, its manifest disposer in finally. Query output has no independent byte ceiling; the matching native host returns selected argv strings. Startup helpers own their additional native children/files; selected and confirmation maps coexist during an attempt and serialized records have no input-size ceiling here. Disposal failures remain observable and can prevent status return; abnormal interruption does not guarantee cleanup or descendant settlement.
  */
 export function runTtscserver(
@@ -421,7 +421,9 @@ function readImplicitProject(
   launch: LSPLaunchOptions,
   edges: LSPLaunchEdges,
 ): { project: ITtscParsedProjectConfig } | { unreadable: LSPExecutionContext } {
-  let recorded: ReturnType<typeof recordHostInputs> | undefined;
+  let recorded:
+    | { names: string; settled: ReturnType<typeof observeHostInputs> }
+    | undefined;
   for (
     let reading = 0;
     reading <= LSP_SELECTION_STABILITY_ATTEMPTS;
@@ -436,20 +438,30 @@ function readImplicitProject(
       };
     } catch {
       const files = [...asked];
-      if (
-        recorded !== undefined &&
-        recorded.hostInputs.join("\0") === files.join("\0")
-      ) {
+      const names = files.join("\0");
+      if (recorded?.names === names) {
         const { compilerInputs, tsgoBinary } = selectLSPCompiler(
           edges,
           launch,
           cwd,
         );
+        const loaded = {
+          deferredHostInputs: [],
+          hostInputHashes: recorded.settled.hashes,
+          hostInputRealpaths: recorded.settled.realpaths,
+          hostInputs: files,
+        };
         const selectionInputs = captureLSPPluginSelectionInputs({
-          ...recorded,
+          ...loaded,
           compilerInputs,
+          pluginSources: {},
         });
-        if (selectionInputs !== undefined)
+        // Marker bytes have no host hash. A repair during compiler selection
+        // must still invalidate the failed reading (#3417).
+        if (
+          selectionInputs !== undefined &&
+          unprovenInputsStand(recorded.settled, loaded)
+        )
           return {
             unreadable: {
               initialProjectInputs: new Map(),
@@ -459,23 +471,12 @@ function readImplicitProject(
             },
           };
       }
-      recorded = recordHostInputs(files);
+      recorded = { names, settled: observeHostInputs(files) };
     }
   }
   throw new Error(
     `project configuration kept changing across ${LSP_SELECTION_STABILITY_ATTEMPTS} bounded startup attempts`,
   );
-}
-
-/** The present state of files, as a plugin load records its own inputs. */
-function recordHostInputs(files: readonly string[]) {
-  return {
-    deferredHostInputs: [],
-    hostInputHashes: hashHostInputPaths(files),
-    hostInputRealpaths: realpathHostInputPaths(files),
-    hostInputs: files,
-    pluginSources: {},
-  };
 }
 
 /**
@@ -562,6 +563,7 @@ function unprovenInputsStand(
   confirming: LoadedHostInputs,
 ): boolean {
   const files = unprovenHostInputs(confirming);
+  if (files.length === 0) return true;
   const { hashes, realpaths } = observeHostInputs(files);
   return files.every(
     (file) =>

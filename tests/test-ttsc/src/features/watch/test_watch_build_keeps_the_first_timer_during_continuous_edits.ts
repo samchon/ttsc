@@ -1,44 +1,132 @@
 import assert from "node:assert/strict";
 
-import { scheduleWatchBuild } from "../../../../../packages/ttsc/src/launcher/internal/watch/scheduleWatchBuild";
+import { WatchBatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchBatch";
 
 /**
- * Verifies later edits keep the first scheduled build to prevent starvation.
+ * Verifies later edits never restart the wait of a batch, and that only edits
+ * in its last 20 ms prolong it, up to a limit.
  *
- * 1. Schedule a build and deliver more edits before it starts, some of which
- *    waited during a build themselves.
- * 2. Check that every edit shares the first timer, which was started once, with
- *    the whole wait and the build itself.
- * 3. Schedule batches that waited during a build for none, a part, all and more
- *    than all of the wait: each starts once the rest is over.
+ * 1. Open batches that waited during a build for none, a part, all and more than
+ *    all of the 60 ms, and one that waited all but 5 ms.
+ * 2. Hear edits before the last step, during it and during its delivery.
+ * 3. Hear one in every step: the batch ends about 500 ms after it began, and the
+ *    next one has its own steps.
+ * 4. Count time spent behind a build toward the limit. Close a waiting batch.
  *
- * @evidence contracts/testing.md#behavioral-verification The launcher scheduling operation receives a burst and starts the timers of the case, which record what they were asked for.
- * @evidence contracts/testing.md#independent-expectations Issue #2117 requires keeping the first timer, and the documented wait is 60 ms from the first edit.
- * @evidence contracts/testing.md#distinguishing-cases Idle edits share a timer. Batches that waited nothing, a part, the entire interval and longer differ in the rest. The resident change tests cover batch contents.
+ * @evidence contracts/testing.md#behavioral-verification The batch itself starts the timers of the case, which record what they were asked for, and the case runs them.
+ * @evidence contracts/testing.md#independent-expectations Issue #2117 requires that edits cannot starve a build. Issue #3443 states the 60 ms, the steps of 20 ms and the limit of about 500 ms.
+ * @evidence contracts/testing.md#distinguishing-cases A late arrival during the timer or delivery extends the wait. Delays of 480, 490 and 500 ms leave 20, 10 and zero milliseconds respectively. The first timer fires at 495 or 510 ms with five or zero milliseconds left to schedule. A late reply also counts toward the deadline. A new batch has its own allowance.
  * @evidence contracts/testing.md#execution-ownership In-process unit; the timer is a function of the case, so no time passes and no global changes.
  */
 export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
   (): void => {
-    const start = (): void => assert.fail("only a timer starts a build");
-    const started: [() => void, number][] = [];
-    const delay = (callback: () => void, milliseconds: number) => {
-      started.push([callback, milliseconds]);
-      return { batch: started.length } as unknown as NodeJS.Timeout;
+    const waits: number[] = [];
+    let due: (() => void) | undefined;
+    let deliveries = 0;
+    let clock = 0;
+    const batch = new WatchBatch(
+      () => ++deliveries,
+      (start, milliseconds) => {
+        assert.equal(due, undefined, "one timer at a time");
+        waits.push(milliseconds);
+        due = start;
+        return setTimeout(() => {}, 0);
+      },
+      () => clock,
+    );
+    const expire = (late = 0): void => {
+      clock += waits.at(-1)! + late;
+      const start = due!;
+      due = undefined;
+      start();
+    };
+    const open = (elapsed: number): void => {
+      waits.length = deliveries = 0;
+      batch.start(elapsed);
+      assert.equal(batch.open, true);
     };
 
-    const first = scheduleWatchBuild(null, start, undefined, delay);
-    for (const elapsed of [undefined, 0, 45, 90])
-      assert.equal(scheduleWatchBuild(first, start, elapsed, delay), first);
-    assert.deepEqual(started, [[start, 60]], "one timer for the burst");
-
-    for (const [elapsed, rest] of [
-      [0, 60],
-      [45, 15],
-      [60, 0],
-      [90, 0],
+    for (const [elapsed, expected] of [
+      [0, [40, 20]],
+      [30, [10, 20]],
+      [45, [15]],
+      [55, [5]],
+      [60, [0]],
+      [90, [0]],
     ] as const) {
-      started.length = 0;
-      scheduleWatchBuild(null, start, elapsed, delay);
-      assert.deepEqual(started, [[start, rest]], `${elapsed} ms waited`);
+      open(elapsed);
+      for (const _ of expected) expire();
+      assert.deepEqual(waits, expected, `${elapsed} ms waited`);
+      assert.equal(deliveries, 1);
+      assert.equal(batch.complete(), true);
+      assert.equal(batch.open, false);
     }
+
+    // Before the last step, during it and during the delivery.
+    open(0);
+    batch.hear();
+    expire();
+    batch.hear();
+    expire();
+    assert.equal(batch.complete(), false);
+    assert.equal(batch.open, true);
+    expire();
+    batch.hear();
+    assert.equal(batch.complete(), false);
+    expire();
+    assert.equal(batch.complete(), true);
+    assert.deepEqual(waits, [40, 20, 20, 20]);
+    assert.equal(deliveries, 3);
+
+    for (const [elapsed, remaining] of [
+      [0, 500],
+      [480, 20],
+      [490, 10],
+      [500, 0],
+      [710, 0],
+      [0, 500],
+    ] as const) {
+      open(elapsed);
+      if (elapsed === 0) expire();
+      do {
+        batch.hear();
+        expire();
+      } while (!batch.complete());
+      assert.equal(
+        waits.reduce((sum, wait) => sum + wait),
+        remaining,
+        `endless batch after ${elapsed} ms behind a build`,
+      );
+    }
+
+    // The first timer arrives at 495 ms. A queued change at the end of
+    // the five remaining milliseconds cannot extend the wait.
+    open(0);
+    expire(455);
+    batch.hear();
+    expire();
+    assert.equal(batch.complete(), true);
+    assert.deepEqual(waits, [40, 5]);
+
+    // The first timer has already yielded and exhausted the budget.
+    open(0);
+    expire(470);
+    assert.equal(deliveries, 1);
+    assert.equal(batch.open, true);
+    batch.hear();
+    assert.equal(batch.complete(), true);
+    assert.deepEqual(waits, [40]);
+
+    // Notification delivery runs across the deadline.
+    open(0);
+    expire();
+    expire();
+    clock += 450;
+    batch.hear();
+    assert.equal(batch.complete(), true);
+    assert.deepEqual(waits, [40, 20]);
+
+    open(0);
+    batch.close();
+    assert.equal(batch.open, false);
   };

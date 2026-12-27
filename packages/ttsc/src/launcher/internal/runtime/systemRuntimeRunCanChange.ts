@@ -4,6 +4,7 @@ import path from "node:path";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
+import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**
@@ -11,7 +12,7 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * directories must keep their ordinary physical spelling and remain outside
  * current project boundaries.
  *
- * @evidence contracts/common.md#principled-implementation The ordinary index and run use exact native identities. Project markers and selected roots are checked at the run, where ownership can change after cache selection.
+ * @evidence contracts/common.md#principled-implementation Only a request digest names a producer lock. The protocol selects its current and retired directories and the two registration directories under current. Existing paths must keep their physical spelling outside project boundaries.
  * @evidence contracts/common.md#clear-and-simple-design System callers share one optional mutation guard across claim and cleanup. Explicit cache callers retain their own policy.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A former owner record cannot authorize an alias, a project tree or an unobservable run.
  * @evidence contracts/common.md#meaningful-documentation Describes current qualification and the absent-run claim case.
@@ -36,7 +37,8 @@ export function systemRuntimeRunCanChange(
     first === SourceBuildCacheLayout.RUNTIME_BUILD_CACHE_DIRNAME &&
     (second === undefined ||
       second === RuntimeTrash.DIRNAME ||
-      /^[0-9a-f]{64}\.(?:pending|environment)$/.test(second));
+      /^[0-9a-f]{64}\.(?:pending|environment)$/.test(second) ||
+      (/^[0-9a-f]{64}\.lock$/.test(second) && lockDirectory(rest)));
   if (
     first !== RuntimeTrash.DIRNAME &&
     !inStore &&
@@ -74,4 +76,19 @@ export function systemRuntimeRunCanChange(
   } catch {
     return false;
   }
+}
+
+/** Only the coordinates that runtime admission can request (#3514). */
+function lockDirectory(parts: string[]): boolean {
+  if (parts.length === 0) return true;
+  if (parts[0] === DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR)
+    return parts.length === 1;
+  if (parts[0] !== DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR)
+    return false;
+  return (
+    parts.length === 1 ||
+    (parts.length === 2 &&
+      (parts[1] === DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAITERS_DIR ||
+        parts[1] === DependencyBuildLockProtocol.DEP_BUILD_LOCK_OBSERVERS_DIR))
+  );
 }

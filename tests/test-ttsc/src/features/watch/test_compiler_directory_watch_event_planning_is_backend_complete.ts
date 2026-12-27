@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { createProjectInputPathIdentityContext } from "../../../../../packages/ttsc/src/internal/pathIdentity/createProjectInputPathIdentityContext";
+import { CompilerTrackedFilesIndex } from "../../../../../packages/ttsc/src/launcher/internal/watch/CompilerTrackedFilesIndex";
 import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent";
 
 /**
@@ -51,6 +52,84 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
     ]);
     const exists = (location: string): boolean =>
       location === source || location === config;
+
+    // A new name has one existence, kind and containment decision per event.
+    // Reuse the spelling across different observations (#3125).
+    const entry = path.join(root, "incoming.ts");
+    for (const platform of ["linux", "darwin", "win32"] as const)
+      for (const kind of ["file", "absent", "directory"]) {
+        let probes = 0;
+        let kinds = 0;
+        let comparisons = 0;
+        let inspections = 0;
+        const decision = planCompilerDirectoryWatchEvent({
+          changed: entry,
+          event: kind === "directory" ? "rename" : "change",
+          exists: () => {
+            ++probes;
+            return kind !== "absent";
+          },
+          identities: {
+            ...identities,
+            lexicalIsWithin: (parent, file) => {
+              ++comparisons;
+              return identities.lexicalIsWithin(parent, file);
+            },
+          },
+          inspectDirectory: () => {
+            ++inspections;
+            return { directories: [entry], holds: false };
+          },
+          isDirectory: () => {
+            ++kinds;
+            return kind === "directory";
+          },
+          location: root,
+          platform,
+          trackedFiles,
+        });
+        assert.deepEqual(
+          decision,
+          kind === "directory"
+            ? { changes: [], observe: [entry], refresh: false }
+            : { changes: [], refresh: true },
+        );
+        assert.deepEqual(
+          [probes, kinds, inspections],
+          [1, Number(kind !== "absent"), Number(kind === "directory")],
+          `repeated directory probes for ${platform} ${kind}`,
+        );
+        assert.ok(comparisons <= trackedFiles.size, "repeated containment");
+      }
+
+    // A different key can still lead to the very same spelling (#3127).
+    const windows = createProjectInputPathIdentityContext({
+      caseSensitive: () => undefined,
+      platform: "win32",
+      realpath: (file) => file,
+    });
+    const member = "D:\\Work\\Main.ts";
+    for (const previous of [member, member.toLowerCase()]) {
+      const held = new Map([[previous, member]]);
+      for (const trackedIndex of [
+        undefined,
+        CompilerTrackedFilesIndex.create(held, "win32"),
+      ])
+        assert.deepEqual(
+          planCompilerDirectoryWatchEvent({
+            changed: member,
+            event: "rename",
+            exists: (file) => file === member,
+            identities: windows,
+            location: "D:\\Work",
+            platform: "win32",
+            trackedFiles: held,
+            trackedIndex,
+          }),
+          { changes: [member], refresh: false },
+          "literal survivor mistaken for a possible alias",
+        );
+    }
 
     for (const platform of ["linux", "darwin", "win32"] as const)
       for (const event of ["change", "rename"]) {

@@ -8,7 +8,9 @@ import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITts
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { CompilerArgumentsInspection } from "../CompilerArgumentsInspection";
 import { ensureExecutable } from "../ensureExecutable";
+import { isDeclarationFile } from "../isDeclarationFile";
 import { readEffectiveCompilerOptions } from "../readEffectiveCompilerOptions";
+import { resolveCompilerArgumentPath } from "../resolveCompilerArgumentPath";
 import { spawnNative } from "../spawnNative";
 import { CompilerDiagnostics } from "./CompilerDiagnostics";
 import { PassthroughFlags } from "./PassthroughFlags";
@@ -39,8 +41,8 @@ import { createPhysicalPathReader } from "./createPhysicalPathReader";
  * come from the caller's own reading of the config. The compiler alone judges
  * whether that config is valid. It fails the emitting run over an invalid one,
  * so only a failed run asks `--showConfig` whether the config was accepted
- * (samchon/ttsc#2203). A build whose errors gate its output and that wrote
- * nothing has no owner to refuse, so it asks nothing.
+ * (samchon/ttsc#2203). A failed checked build with no writes or seed needs no
+ * ownership proof and skips that query.
  *
  * An observed host, which cannot report, is listed and resolved before it runs
  * and inspected again after: its effective options and physical source paths
@@ -65,6 +67,13 @@ import { createPhysicalPathReader } from "./createPhysicalPathReader";
  * supported upstream naming subset; this adapter does not certify arbitrary
  * compiler behavior.
  *
+ * Seed cleanup needs every reported write, including separate source maps. Only
+ * scripts and copied project markers need source ownership (#3539). Without a
+ * supported probe, withdraw the seed before the run. An absent or truncated
+ * source list cannot authorize another emit. After a complete list, a failed
+ * carry and an input that changed during the emit both permit a clean retry.
+ * The caller then finds what changed and reports it (#3543, #3548).
+ *
  * A foreign compiler host that cannot report its writes, a plugin library's own
  * executable built before ttsc required provenance, is observed instead: the
  * selected tsgo answers the same read-only probes, the host runs unchanged, and
@@ -80,8 +89,8 @@ import { createPhysicalPathReader } from "./createPhysicalPathReader";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The selected executable and original arguments remain authoritative for the read-only probes and the emitting command. Unknown layouts are reported unknown instead of switching compilers, guessing same-stem ownership or consulting source maps.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain producer preservation, unknown states and the non-atomic observation limitation; the investigation record documents the supported upstream naming subset.
  * @evidence contracts/portability.md#os-neutral-implementation Native node:path and filesystem realpath/stat separate writer spelling from physical source identity. Executables receive separate argv entries through spawnNative, without a shell or OS-based case folding.
- * @evidence contracts/performance.md#efficient-algorithms A reporting producer costs the emitting run, preceded by one showConfig query unless its command pins the layout and its caller supplies the config; its sources are resolved only when they own a written output, with one native resolution and one listing per directory and one lstat per owning file. Source and output indexes avoid cross-product matching; changed observed roots add one native source probe and a deduplicated union of the two populations. Response inspection uses an iterative frame stack and active physical-path set. Response/executable observations read and hash complete files; showConfig text, source/output lists, signature JSON, candidate path components and byte buffers are processed at their actual sizes. No native duration or report-size ceiling follows from using one index.
- * @evidence contracts/performance.md#reuse-equivalent-work Each source observation and predicted output index is shared by all outputs in this invocation. Cross-build reuse is unavailable because arbitrary external producer and filesystem dependencies have no invalidation contract.
+ * @evidence contracts/performance.md#efficient-algorithms A reporting producer emits once. A pinned layout with supplied settings defers the configuration query to failures needing proof. Unpinned layouts require reinspection. Written outputs share one listing and resolution per source directory, with individual resolution for links or unlisted names. Seed verification also checks the program and build information. Source and output indexes avoid cross-product matching. Changed observed roots add one source probe and a deduplicated union of both populations. Response inspection uses an iterative frame stack and active physical-path set. Executable and response observations hash whole files. Reports, signatures and paths cost their actual sizes with no duration or size limit.
+ * @evidence contracts/performance.md#reuse-equivalent-work One write set serves ownership, seed cleanup and rollback. Carried outputs need fresh build information. Each invocation observes its own external producer and filesystem dependencies.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Response/config/source tokens and predicted owner sets live for this invocation; returned provenance/refusal records transfer to the caller. Retained bytes grow with complete reports, expanded arguments, paths and observations; files are hashed in parts, so the compiler's size does not count while it runs. Probe capture cleanup is delegated and may be best effort; no timeout, output ceiling or descendant-release certification is provided here.
  */
 export function runExternalEmitProvenance(options: {
@@ -159,11 +168,11 @@ export function runExternalEmitProvenance(options: {
   skipDiagnosticsCheck?: boolean;
 
   /**
-   * Called when `seededEmit` verification fails so the caller can clear seeded
-   * outputs and fall back to a clean unseeded emit rather than mixing
-   * generations.
+   * Called after a seeded emit that proved nothing was withdrawn. `retry`
+   * permits one fresh emit. A broken `report` must stop the runtime before it
+   * can fall back to compiling only the entry.
    */
-  onSeedVerificationFailed?: (reason: string) => void;
+  onSeedFailure?: (outcome: "retry" | "report") => void;
 
   /**
    * Execute the single emitting command, preserving raw output and whether the
@@ -192,6 +201,16 @@ export function runExternalEmitProvenance(options: {
     observed && probe !== undefined
       ? observePredictedOutputs(probe)
       : undefined;
+  const seed = options.seededEmit;
+  const withdraw = (written?: ReadonlySet<string>): void => {
+    if (seed !== undefined)
+      RuntimeIncrementalState.clearSeededFiles(
+        path.dirname(seed.buildInfoFile),
+        seed.seededFiles,
+        written,
+      );
+  };
+  if (probe === undefined || observed) withdraw();
   const { result, completedNormally } = options.run(
     probe === undefined || observed
       ? options.args
@@ -215,19 +234,25 @@ export function runExternalEmitProvenance(options: {
           .split(/(?<=\n)/)
           .filter((line) => !sourceLines.has(line.replace(/\r?\n$/, "")))
           .join("");
-  if (!completedNormally)
+  if (!completedNormally) {
+    withdraw();
     return {
       ...result,
       emittedSources: undefined,
       emittedSourceProofFailures: undefined,
       stdout,
     };
-  const written =
+  }
+  const writtenFiles =
     outputsBefore !== undefined
       ? movedOutputs(outputsBefore)
       : observed
-        ? []
-        : writtenOutputs(result.stdout, options.cwd);
+        ? new Set<string>()
+        : writtenOutputs(lines, options.cwd);
+  const written: string[] = [];
+  for (const output of writtenFiles)
+    if (/\.(?:js|jsx|mjs|cjs)$/i.test(output) || isCopiedProjectMarker(output))
+      written.push(output);
   const emittedSources: Record<string, readonly string[]> = Object.create(null);
   const emittedSourceProofFailures: Record<string, string> =
     Object.create(null);
@@ -241,7 +266,10 @@ export function runExternalEmitProvenance(options: {
       options.skipDiagnosticsCheck === true ||
       options.seededEmit !== undefined) &&
     readConfig(options) === undefined;
-  if (rejected) refusal = UNSUPPORTED_CONFIGURATION;
+  if (rejected) {
+    refusal = UNSUPPORTED_CONFIGURATION;
+    withdraw();
+  }
   if (probe === undefined || rejected) {
     for (const output of written) emittedSourceProofFailures[output] = refusal;
     return {
@@ -253,10 +281,15 @@ export function runExternalEmitProvenance(options: {
     };
   }
 
-  let stable = observed || listed.length !== 0;
+  const truncated =
+    seed !== undefined && !observed && sourceLines.has(lines.at(-1)!);
+  const reported = observed || (listed.length !== 0 && !truncated);
+  let stable = reported;
   let failure = stable
     ? undefined
-    : "The emitting run reported no source selection.";
+    : truncated
+      ? "The emitting run ended during its source list."
+      : "The emitting run reported no source selection.";
   let stage = "response-file reinspection";
   try {
     let sources = listed;
@@ -314,11 +347,11 @@ export function runExternalEmitProvenance(options: {
       if (!stable)
         failure = `Compiler response file changed during post-emission inspection: ${JSON.stringify(file)}.`;
     }
+    let predictOutputs: ReturnType<typeof createOutputPrediction> | undefined;
     if (stable && written.length !== 0) {
       stage = "output prediction";
       const owners = new Map<string, Set<string>>();
-      const predictOutputs = createOutputPrediction(probe.config, probe.base);
-      const writes = new Set(written);
+      predictOutputs = createOutputPrediction(probe.config, probe.base);
       // A source that no longer resolves has no owner to name, so it fails the
       // inspection instead of keeping its spelling.
       const identity = createPhysicalPathReader({
@@ -331,7 +364,7 @@ export function runExternalEmitProvenance(options: {
         // Only a source whose predicted output was written is an owner, so
         // only those sources are resolved to their physical identity.
         const outputs = predictOutputs(source).filter((output) =>
-          writes.has(output),
+          writtenFiles.has(output),
         );
         if (outputs.length === 0) continue;
         predictedSources++;
@@ -371,8 +404,9 @@ export function runExternalEmitProvenance(options: {
         emitDir: path.dirname(options.seededEmit.buildInfoFile),
         seed: options.seededEmit,
         listed,
-        written: new Set(written),
-        predictOutputs: createOutputPrediction(probe.config, probe.base),
+        written: writtenFiles,
+        predictOutputs:
+          predictOutputs ?? createOutputPrediction(probe.config, probe.base),
         status: result.status,
         skipDiagnosticsCheck: options.skipDiagnosticsCheck === true,
       });
@@ -380,7 +414,6 @@ export function runExternalEmitProvenance(options: {
         for (const [output, sources] of Object.entries(verified.carriedSources))
           emittedSources[output] = sources;
       } else {
-        options.onSeedVerificationFailed?.(verified.reason);
         stable = false;
         failure = `Incremental emit seed verification failed: ${verified.reason}.`;
       }
@@ -390,8 +423,14 @@ export function runExternalEmitProvenance(options: {
     failure = `Provenance failed during ${stage}: ${error instanceof Error ? error.message : String(error)}.`;
     for (const output of written) emittedSources[output] = [];
   }
-  if (!stable)
+  if (!stable) {
+    if (seed !== undefined && !observed) {
+      withdraw(reported ? writtenFiles : undefined);
+      if (result.status === 0 || options.skipDiagnosticsCheck === true)
+        options.onSeedFailure?.(reported ? "retry" : "report");
+    }
     for (const output of written) emittedSourceProofFailures[output] = failure!;
+  }
   const programFiles =
     options.reportProgramFiles === true && !observed && listed.length !== 0
       ? listed.map((file) => path.resolve(file))
@@ -648,7 +687,7 @@ function resolvePinnedConfig(
     if (value === undefined || value === null || value === "") continue;
     compilerOptions[name] =
       typeof value === "string" && (name === "outDir" || name === "rootDir")
-        ? path.resolve(options.cwd, value)
+        ? resolveCompilerArgumentPath(options.cwd, value)
         : value;
   }
   return {
@@ -708,7 +747,7 @@ function projectBase(args: readonly string[], cwd: string): string | undefined {
     index += occurrence.width;
   }
   if (selected === undefined) return undefined;
-  const project = path.resolve(cwd, selected);
+  const project = resolveCompilerArgumentPath(cwd, selected);
   return fs.statSync(project).isDirectory() ? project : path.dirname(project);
 }
 
@@ -804,7 +843,7 @@ function createOutputPrediction(
     if (
       options.noEmit === true ||
       options.emitDeclarationOnly === true ||
-      /\.d\.(?:ts|mts|cts)$/i.test(source)
+      isDeclarationFile(source)
     )
       return [];
     const extension = path.extname(source);
@@ -881,11 +920,11 @@ function observePredictedOutputs(probe: {
  * stays invisible, which is why a host that can report its writes must declare
  * `emitProvenance` instead.
  */
-function movedOutputs(before: ReadonlyMap<string, string>): string[] {
-  const written: string[] = [];
+function movedOutputs(before: ReadonlyMap<string, string>): Set<string> {
+  const written = new Set<string>();
   for (const [output, observation] of before) {
     const after = outputObservation(output);
-    if (after !== "missing" && after !== observation) written.push(output);
+    if (after !== "missing" && after !== observation) written.add(output);
   }
   return written;
 }
@@ -907,18 +946,13 @@ function outputObservation(file: string): string {
 }
 
 /** The writer's TSFILE report, rather than existing files, establishes writes. */
-function writtenOutputs(stdout: string, cwd: string): string[] {
+function writtenOutputs(lines: readonly string[], cwd: string): Set<string> {
   const outputs = new Set<string>();
-  for (const line of stdout.split(/\r?\n/)) {
+  for (const line of lines) {
     const match = /^TSFILE: +(.+)$/.exec(line);
-    if (
-      match &&
-      (/\.(?:js|jsx|mjs|cjs)$/i.test(match[1]!) ||
-        isCopiedProjectMarker(match[1]!))
-    )
-      outputs.add(path.resolve(cwd, match[1]!));
+    if (match) outputs.add(path.resolve(cwd, match[1]!));
   }
-  return [...outputs];
+  return outputs;
 }
 
 /** The JSON subset of the native runtime's recognized project markers. */

@@ -56,14 +56,17 @@ export function writeProjectRecordFile(
   const target = path.join(directory, path.basename(file));
   if (fs.lstatSync(target, { throwIfNoEntry: false })?.isSymbolicLink())
     throw new Error(`@ttsc/unplugin: unsafe project record file: ${target}`);
-  const text = JSON.stringify(record, (_key, value: unknown) =>
-    value !== null && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(
-          Object.keys(value as Record<string, unknown>)
-            .sort()
-            .map((key) => [key, (value as Record<string, unknown>)[key]]),
-        )
-      : value,
+  // Older records could give the directory marker to a file (#3343).
+  const text = JSON.stringify(
+    { ...record, directoryProof: true },
+    (_key, value: unknown) =>
+      value !== null && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.keys(value as Record<string, unknown>)
+              .sort()
+              .map((key) => [key, (value as Record<string, unknown>)[key]]),
+          )
+        : value,
   );
   const digest = projectRecordDigest(text);
   try {

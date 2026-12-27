@@ -281,24 +281,25 @@ func newAliasIndex(bridges []bridge) aliasIndex {
       if !ok || !obj.Exported() || !obj.IsAlias() {
         continue
       }
-      alias, ok := obj.Type().(*types.Alias)
+      export, ok := obj.Type().(*types.Alias)
       if !ok {
         continue
       }
       ref := aliasRef{bridgePath: b.pkg.Path(), name: name}
-      // A chain of internal aliases is spelled by the same bridge alias.
-      for {
+      // The facade instantiates the bridge alias. An intermediate alias
+      // can drop a parameter that the bridge still requires (#3420).
+      for alias := export; ; {
         rhs := alias.Rhs()
         next, isAlias := rhs.(*types.Alias)
         if isAlias {
-          if key, ok := internalKey(next.Obj()); ok && sameTypeParams(alias.TypeParams(), next.TypeArgs()) {
+          if key, ok := internalKey(next.Obj()); ok && coversType(export, next.TypeParams(), next.TypeArgs()) {
             add(key, ref)
           }
           alias = next
           continue
         }
         if named, isNamed := rhs.(*types.Named); isNamed {
-          if key, ok := internalKey(named.Obj()); ok && sameTypeParams(alias.TypeParams(), named.TypeArgs()) {
+          if key, ok := internalKey(named.Obj()); ok && coversType(export, named.TypeParams(), named.TypeArgs()) {
             add(key, ref)
           }
         }
@@ -317,18 +318,26 @@ func internalKey(obj *types.TypeName) (string, bool) {
   return obj.Pkg().Path() + "." + obj.Name(), true
 }
 
-// sameTypeParams reports whether args instantiate a generic type with exactly
-// params, in order, so the alias stands for the whole generic type.
-func sameTypeParams(params *types.TypeParamList, args *types.TypeList) bool {
-  if params.Len() != args.Len() {
+// coversType checks that the bridge forwards its parameters in order and
+// accepts every argument the target allows. Instantiating in reverse also
+// substitutes references between parameters in dependent constraints (#3557).
+func coversType(export *types.Alias, target *types.TypeParamList, args *types.TypeList) bool {
+  params := export.TypeParams()
+  if params.Len() != args.Len() || params.Len() != target.Len() {
     return false
   }
+  if params.Len() == 0 {
+    return true
+  }
+  reverse := make([]types.Type, params.Len())
   for i := range params.Len() {
-    if arg, ok := args.At(i).(*types.TypeParam); !ok || arg.Obj() != params.At(i).Obj() {
+    if !types.Identical(params.At(i), args.At(i)) {
       return false
     }
+    reverse[i] = target.At(i)
   }
-  return true
+  _, err := types.Instantiate(nil, export, reverse, true)
+  return err == nil
 }
 
 // importSet assigns each imported package one local name in a facade file.
@@ -401,17 +410,16 @@ func (p *printer) typeName(obj *types.TypeName, args *types.TypeList) (string, e
   if obj.Pkg() == nil {
     return obj.Name(), nil // universe: any, error, comparable
   }
-  if !obj.Exported() || obj.Parent() != obj.Pkg().Scope() {
-    return "", errUnnameable{obj.Pkg().Path() + "." + obj.Name()}
-  }
   base := ""
   if key, internal := internalKey(obj); internal {
+    // Only the bridge spelling appears in the facade. Two exported aliases
+    // can meet at a package-private target in the compiler (#3420).
     ref, ok := p.index[key]
     if !ok {
       return "", errUnnameable{key}
     }
     base = p.imports.local(ref.bridgePath, bridgeName(ref.bridgePath)) + "." + ref.name
-  } else if strings.HasPrefix(obj.Pkg().Path(), internalPrefix) {
+  } else if !obj.Exported() || obj.Parent() != obj.Pkg().Scope() || strings.HasPrefix(obj.Pkg().Path(), internalPrefix) {
     return "", errUnnameable{obj.Pkg().Path() + "." + obj.Name()}
   } else {
     base = p.qualified(obj.Pkg(), obj.Name())
@@ -435,14 +443,14 @@ func (p *printer) typ(t types.Type) (string, error) {
   case *types.Alias:
     obj := t.Obj()
     if obj.Pkg() != nil && strings.HasPrefix(obj.Pkg().Path(), internalPrefix) {
-      // An internal alias is spelled by its bridge alias when one exists,
-      // otherwise by what it denotes.
+      // Follow one alias at a time. A bridge can expose an intermediate
+      // handle while keeping its representation private (#3420).
       if key, ok := internalKey(obj); ok {
         if _, exposed := p.index[key]; exposed {
           return p.typeName(obj, t.TypeArgs())
         }
       }
-      return p.typ(types.Unalias(t))
+      return p.typ(t.Rhs())
     }
     return p.typeName(obj, t.TypeArgs())
   case *types.Named:
@@ -601,7 +609,8 @@ func (p *printer) signature(sig *types.Signature, names *[]string) (string, erro
 
 // renderFacade writes the facade of one bridge: an alias of every exported
 // type, a constant or variable of every exported value, and a forwarding
-// function of every exported function. A function whose signature names an
+// function of every exported function except released variables (#3504).
+// A function whose signature names an
 // internal type no bridge aliases becomes a variable holding the bridge
 // function, which a facade can declare without spelling that type; such a
 // generic function cannot be expressed and fails generation.
@@ -639,7 +648,7 @@ func renderFacade(b bridge, index aliasIndex) ([]byte, []string, error) {
       fmt.Fprintf(&body, "var %s = %s\n\n", name, target)
     case *types.Func:
       saved := p.imports.clone()
-      forward, err := p.forward(name, target, obj.Signature())
+      forward, err := p.forward(b.rel, name, target, obj.Signature())
       var unnameable errUnnameable
       switch {
       case err == nil:
@@ -739,8 +748,56 @@ func facadeManifest(path string, rel string, bridgeRoot string, bridges []string
   return modfile.Format(file.Syntax), nil
 }
 
-// forward spells a function that calls the bridge function target.
-func (p *printer) forward(name string, target string, sig *types.Signature) (string, error) {
+// releasedFunctionVariable identifies bridge functions published as variables
+// in v0.41.2. Exposing a type in their signatures must preserve their addresses
+// and assignability (#3504). The list comes from the "holds the bridge function"
+// declarations in that tag's shim/*/facade_gen.go files.
+func releasedFunctionVariable(rel, name string) bool {
+  switch rel + "." + name {
+  case
+    "compiler.GetOutputPathsFor",
+    "compiler.NewCachedFSCompilerHost",
+    "compiler.NewCompilerHost",
+    "compiler.OutputPathsFor",
+    "compiler.ResolveModuleName",
+    "compiler.SourceFileForResolvedModule",
+    "scanner.ComputePositionOfLineAndUTF16Character",
+    "scanner.GetECMALineAndUTF16CharacterOfPosition",
+    "scanner.GetECMAPositionOfLineAndUTF16Character",
+    "scanner.IsIdentifierPartEx",
+    "scanner.IsIdentifierText",
+    "tsoptions.CommandLineRawOptions",
+    "tsoptions.CreateDiagnosticAtReferenceSyntax",
+    "tsoptions.CreateDiagnosticForNodeInSourceFile",
+    "tsoptions.CreateDiagnosticForNodeInSourceFileOrCompilerDiagnostic",
+    "tsoptions.GetContentMapperDiagnosticLocation",
+    "tsoptions.GetContentMapperOptionDiagnosticLocation",
+    "tsoptions.GetParsedCommandLineOfConfigFile",
+    "tsoptions.GetParsedCommandLineOfConfigFilePath",
+    "tsoptions.NewParsedCommandLine",
+    "tsoptions.ParseBuildOptions",
+    "tsoptions.ParseJsonSourceFileConfigFileContent",
+    "tsoptions.ParseTypeAcquisition",
+    "tsoptions.TargetToLibMap",
+    "tsoptions.UnmarshalRawCompilerOptions":
+    return true
+  }
+  return false
+}
+
+// forward spells the public signature once, either on the released variable
+// or on a function calling target. Both forms can encounter a private type.
+func (p *printer) forward(rel, name, target string, sig *types.Signature) (string, error) {
+  if releasedFunctionVariable(rel, name) {
+    if sig.TypeParams().Len() != 0 {
+      return "", errors.New("a released function variable cannot be generic")
+    }
+    spelled, err := p.signature(sig, nil)
+    if err != nil {
+      return "", err
+    }
+    return fmt.Sprintf("var %s func%s = %s\n\n", name, spelled, target), nil
+  }
   decl, use, err := p.typeParams(sig.TypeParams())
   if err != nil {
     return "", err

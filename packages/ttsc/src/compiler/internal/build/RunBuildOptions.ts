@@ -234,13 +234,15 @@ export type RunBuildOptions = TtscBuildOptions & {
   reportProgramFiles?: boolean;
 
   /**
-   * The last file of the last list known to be whole, kept by the watch's owner
-   * for one project. A failing run's list counts only when it is known to be
-   * whole (`CompilerProgramFiles.known`). With this memory a refused list is
-   * replaced by one counted listing, whose end the next failing run repeats;
-   * without it the reader lists the project after every failing run.
+   * The last whole list for this Program. Each watch drops it on invalidation
+   * and supplies `mayJoin` to check whether the selection or edits could extend
+   * a matching list (#3532, #3540). A refused nonempty list triggers an
+   * independent counted listing.
    */
-  lastProgramFile?: { file?: string };
+  lastProgramFile?: {
+    files: readonly string[] | undefined;
+    mayJoin?: (files: readonly string[]) => boolean;
+  };
 
   /**
    * Hear each file that decides which compiler is selected, just before it is
@@ -258,12 +260,11 @@ export type RunBuildOptions = TtscBuildOptions & {
   watchWriteIfChanged?: boolean;
 
   /**
-   * Session-private upstream `.tsbuildinfo` path for an emitting watch cycle's
-   * direct TypeScript-Go compile. Kept outside the project and removed on watch
-   * reset/disposal; ignored when the user already configured incremental
-   * options or private output isolation.
+   * Open the session's private emit state only for a direct compiler command
+   * that accepts incremental flags. The watch discards it before a different
+   * writer takes the outputs and releases the directory on disposal.
    */
-  watchBuildInfoFile?: string;
+  watchBuildInfoFile?: () => string | undefined;
 
   /**
    * Ask the watch's resident transform host for an emit. Undefined means that
@@ -289,15 +290,15 @@ export type RunBuildOptions = TtscBuildOptions & {
   /**
    * Ask the watch's resident compiler host for one run of the installed
    * compiler (samchon/ttsc#2601). The command is that of the process the host
-   * stands for. Undefined means that no host answered and the process must run.
-   * A rejection fails the build, as with `residentBuild`. Only the watch
-   * coordinator sets this.
+   * stands for. Read its environment only to start a host. Undefined means that
+   * no host answered and the process must run. A rejection fails the build, as
+   * with `residentBuild`. Only the watch coordinator sets this.
    */
   residentCompile?: (
     command: {
       args: readonly string[];
       cwd: string;
-      env: NodeJS.ProcessEnv;
+      readonly env: NodeJS.ProcessEnv;
     },
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
   ) => Promise<
@@ -320,8 +321,11 @@ export type RunBuildOptions = TtscBuildOptions & {
    */
   editedFiles?: readonly string[];
 
-  /** Retire upstream incremental state when a workspace host takes over emit. */
-  onWorkspaceEmit?: () => void;
+  /** Retire the host and private state before another writer can emit. */
+  retireCompilerState?: () => void | Promise<void>;
+
+  /** Join the resident transform before a compiler or one-shot host emits. */
+  retireTransformHost?: () => void | Promise<void>;
 
   /** Include owner Go sources in the watch's plugin reload population. */
   onWorkspaceSources?: TtscPluginSourceInputsHandler;

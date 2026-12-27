@@ -52,6 +52,8 @@ export function authorWorkspaceEmits() {
   /** What the test authors before a save. */
   const state = {
     compile: { reports: true, status: 0 },
+    /** Whether the compile prints its file count after the paths. */
+    counted: false,
     /** What a listing names instead of the Program's files. */
     listed: undefined as readonly string[] | undefined,
     listStatus: 0,
@@ -149,7 +151,9 @@ export function authorWorkspaceEmits() {
         signal: null,
         status: lists ? state.listStatus : state.compile.status,
         stderr: "",
-        stdout: files.map((file) => `${file}\n`).join(""),
+        stdout:
+          files.map((file) => `${file}\n`).join("") +
+          (!lists && state.counted ? `Files: ${files.length}\n` : ""),
       };
     },
   });

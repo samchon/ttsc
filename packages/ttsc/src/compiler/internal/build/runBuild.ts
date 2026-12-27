@@ -4,8 +4,6 @@ import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResu
 import { BuildExecution } from "./BuildExecution";
 import { BuildTiming } from "./BuildTiming";
 import type { RunBuildOptions } from "./RunBuildOptions";
-import { RuntimeBuildCache } from "./RuntimeBuildCache";
-import { RuntimeBuildInputs } from "./RuntimeBuildInputs";
 import { WatchInputPublication } from "./WatchInputPublication";
 import { runtimeCompileEnvironment } from "./runtimeCompileEnvironment";
 
@@ -41,7 +39,7 @@ export function runBuild(options: RunBuildOptions = {}): TtscBuildResult {
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Awaiting changes only publication completion, preserves compiler/plugin selection and project-free terminal behavior, and sends publication failure through existing setup and cleanup rather than bypassing a pending baseline.
  * @evidence contracts/common.md#meaningful-documentation Entry prose states the publication barrier, order before compilation and internal callers' obligation to complete the sequence and deliver rejection.
  * @evidence contracts/portability.md#os-neutral-implementation BuildExecution retains native cwd, path identity and argument-array ownership across suspension; the namespace adds no independent native boundary.
- * @evidence contracts/performance.md#efficient-algorithms Each selected terminal, context, discovery and preparation phase runs once; eligible runtime requests add executable and content proofs, without another compiler run, before restoring or compiling. Each publication adds one await and constant sequence state.
+ * @evidence contracts/performance.md#efficient-algorithms Each selected phase runs once. Only a runtime cache or bundle request loads the proof modules. Eligible requests prove inputs without another compiler run. Each publication adds one await and constant sequence state.
  * @evidence contracts/performance.md#reuse-equivalent-work One resolved execution context serves preparation and compilation without reloading plugins; the delegated runtime store reuses completed bytes only under an equal request identity, a replay that holds and valid producer witnesses, with ordinary compilation on any miss.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The invocation owns its sequence, ledger, context and current handoff while callbacks settle. Selected results transfer to the caller, delegated resource ownership and cleanup stay unchanged, and no resident history is retained.
  */
@@ -86,10 +84,19 @@ export namespace runBuild {
       execution,
       setupStartedAt,
     );
-    const proof =
-      prepared.result === undefined
-        ? RuntimeBuildInputs.create(prepared.buildOptions, execution)
+    if (prepared.result !== undefined)
+      return BuildTiming.appendTimingOutput(prepared.result, timing);
+    // A bundle without a store still explains why persistence is disabled.
+    // Ordinary builds need neither proofs nor that explanation (#3286).
+    const inputs: typeof import("./RuntimeBuildInputs") | undefined =
+      prepared.buildOptions.runtimeCacheDir !== undefined ||
+      prepared.buildOptions.bundleRuntimeOutputs === true
+        ? require("./RuntimeBuildInputs")
         : undefined;
+    const proof = inputs?.RuntimeBuildInputs.create(
+      prepared.buildOptions,
+      execution,
+    );
     const build = (incremental?: {
       checkDir?: () => string | undefined;
       incrementalEmit?: boolean;
@@ -124,30 +131,28 @@ export namespace runBuild {
         effectiveBuildOptions,
       );
     };
-    const result =
-      prepared.result ??
-      (proof === undefined
-        ? build()
-        : RuntimeBuildCache.run({
-            directory: options.runtimeCacheDir,
-            canChange: options.canChangeRuntimeBuild,
-            runDir: options.runtimeBuildRunDir,
-            emitDir: options.isolateOutputsTo!,
-            bundle: options.bundleRuntimeOutputs,
-            project: execution.tsconfig,
-            projectRoot: execution.projectRoot,
-            additionalProjectRoots: [path.dirname(execution.tsconfig)],
-            incremental:
-              options.forceEmitProvenance === true &&
-              options.isolateOutputsTo !== undefined,
-            ...proof,
-            // The observations a record needs are completed when it is
-            // published, which a launcher defers until its program runs.
-            defer: options.deferRuntimePublication,
-            parkIn: options.runtimePublicationRunDir,
-            onParkRequest: options.onRuntimePublicationParkRequest,
-            build,
-          }));
+    if (proof === undefined)
+      return BuildTiming.appendTimingOutput(build(), timing);
+    const {
+      RuntimeBuildCache,
+    }: typeof import("./RuntimeBuildCache") = require("./RuntimeBuildCache");
+    const result = RuntimeBuildCache.run({
+      directory: options.runtimeCacheDir,
+      canChange: options.canChangeRuntimeBuild,
+      runDir: options.runtimeBuildRunDir,
+      emitDir: options.isolateOutputsTo!,
+      bundle: options.bundleRuntimeOutputs,
+      project: execution.tsconfig,
+      projectRoot: execution.projectRoot,
+      additionalProjectRoots: [path.dirname(execution.tsconfig)],
+      ...proof,
+      // The observations a record needs are completed when it is
+      // published, which a launcher defers until its program runs.
+      defer: options.deferRuntimePublication,
+      parkIn: options.runtimePublicationRunDir,
+      onParkRequest: options.onRuntimePublicationParkRequest,
+      build,
+    });
     return BuildTiming.appendTimingOutput(result, timing);
   }
 }

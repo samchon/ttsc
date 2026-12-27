@@ -64,6 +64,7 @@ export function createTtscTransformCache(
     compile: operations.compile,
     pause: operations.pause,
     platform: operations.platform,
+    storeIO: operations.storeIO,
     watch: operations.watch,
   });
   return cache;

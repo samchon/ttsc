@@ -17,8 +17,8 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *    directory has the one watch, and the entry that is both a step and a place
  *    is told as a place. The name of a directory above asks as well.
  * 2. Deliver an unrelated name, the next step in other spellings, no name, a gap
- *    and the directory's own name: all but the first ask the places. Close
- *    while a decision is due: nothing is reported.
+ *    and the directory's own name. Preserve a literal POSIX backslash. Close
+ *    while a decision is due and require no report.
  * 3. End the watch of a directory that stands: it is opened again once, and a
  *    second failure is reported and left to the next `settle`. An event between
  *    two failures gives a new attempt. End the watch of a directory that was
@@ -31,7 +31,7 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner decides over real directories; only the backend's watches are authored.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the nearest directory and what stands; the counts follow from one attempt per failure.
- * @evidence contracts/testing.md#distinguishing-cases Both orders of nested places; case, normalization and deeper spellings against an unrelated name; a standing, a removed and a replaced directory; a refused watch beside an opened one.
+ * @evidence contracts/testing.md#distinguishing-cases Both orders of nested places, case, normalization, a literal backslash and deeper spellings against an unrelated name, a standing, removed and replaced directory, and a refusal beside a successful open.
  * @evidence contracts/testing.md#execution-ownership One in-process owner over a test-owned directory; no process or native watch starts.
  */
 export async function test_place_watch_asks_its_places_whatever_its_watches_say(): Promise<void> {
@@ -143,6 +143,23 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   }
   assert.deepEqual(heard.moved, []);
   assert.equal(heard.watches.length, 1, "asking opens nothing");
+  if (path.sep === "/") {
+    const literal = "a\\b";
+    const file = path.join(names, literal);
+    const waiting = open([file]);
+    try {
+      fs.writeFileSync(file, "");
+      waiting.watches[0]!.listener("rename", literal);
+      await turn();
+      assert.deepEqual(waiting.moved, [file], "lost a literal backslash");
+    } finally {
+      waiting.watch.close();
+    }
+  }
+  const variant = path.join(names, accented.toUpperCase());
+  assert.equal(heard.watch.hear(variant), false);
+  assert.equal(heard.watch.pending, true);
+  await turn();
 
   fs.writeFileSync(path.join(names, accented), "");
   assert.equal(say(null), true);

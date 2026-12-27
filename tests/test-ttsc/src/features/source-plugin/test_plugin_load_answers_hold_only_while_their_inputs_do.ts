@@ -21,16 +21,13 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * descriptor again on each one, seconds per load after every input was proven
  * unchanged (samchon/ttsc#1852).
  *
- * 1. Read a build environment whose C compiler is a fixture file into a fresh
- *    record store, mark the record, and read again: the marked record is
- *    served. Write the compiler file: the record moves and a fresh reading
- *    replaces it.
+ * 1. Reuse an environment, damage its digest, then edit the compiler.
  * 2. Locate a descriptor evaluation under environments that differ only in a ttsx
  *    per-run channel, a reporting switch, or an ordinary variable.
  *
- * @evidence contracts/testing.md#behavioral-verification The production reader and descriptor locator run over real files and real record stores; a marked record coming back is the observable proof that it, not a fresh reading, answered, and a fresh answer after a change proves the witness or identity refused it.
+ * @evidence contracts/testing.md#behavioral-verification The reader checks the saved compiler witness through a supplied observation map on a hit. Changing one digest digit must force a fresh answer and repair the record before the next hit.
  * @evidence contracts/testing.md#independent-expectations The fixture C compiler is a file the environment digest hashes and the witness stats; per-run channels name directories no evaluation reads, while any other variable reaches the evaluator.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs against a written C compiler; a per-run channel and a reporting switch against an ordinary variable.
+ * @evidence contracts/testing.md#distinguishing-cases An intact hit, damage with unchanged witnesses and a real compiler edit have distinct outcomes. Per-run channels and reporting switches contrast with an ordinary variable.
  * @evidence contracts/testing.md#execution-ownership The unit owns a temporary project and cache; it starts no process, since the build environment is read without a Go tool and the descriptor locator runs no evaluation.
  */
 export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void {
@@ -42,19 +39,6 @@ export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void
     cacheDir,
     SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME,
   );
-  /** The only answer file of `kind`, with its entry rewritten by `mark`. */
-  const markAnswer = (kind: string, mark: (value: any) => unknown): void => {
-    const files = fs
-      .readdirSync(answers)
-      .map((name) => path.join(answers, name))
-      .filter(
-        (file) => JSON.parse(fs.readFileSync(file, "utf8")).kind === kind,
-      );
-    assert.equal(files.length, 1, `one ${kind} record`);
-    const entry = JSON.parse(fs.readFileSync(files[0]!, "utf8"));
-    entry.value = mark(entry.value);
-    fs.writeFileSync(files[0]!, JSON.stringify(entry));
-  };
 
   // 1. The build environment.
   const compiler = path.join(root, "cc.cmd");
@@ -62,7 +46,7 @@ export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void
   const env = { CC: `"${compiler}"`, CGO_ENABLED: "1" };
   const store = () =>
     PluginContentIdentities.open({ projectRoot: root, cacheDir, env });
-  const read = (): string => {
+  const read = (observed?: Map<string, string>): string => {
     const witness: PluginBuildEnvironmentWitness.Record = new Map();
     const digest = readPluginBuildEnvironment(
       undefined,
@@ -70,21 +54,42 @@ export function test_plugin_load_answers_hold_only_while_their_inputs_do(): void
       env,
       witness,
       store(),
+      observed,
     );
     assert.ok(witness.has(compiler), "the caller receives the witness");
     return digest;
   };
   nextFilesystemTick(root);
   const fresh = read();
-  markAnswer("plugin-build-environment", (value) => ({
-    ...value,
-    value: "marked",
-  }));
-  assert.equal(read(), "marked", "an unchanged environment serves its record");
+  const hit = () => {
+    const observed = new Map<string, string>();
+    assert.equal(read(observed), fresh);
+    assert.ok(observed.has(compiler), "the stored witness was checked");
+  };
+  hit();
+  const files = fs
+    .readdirSync(answers)
+    .map((name) => path.join(answers, name))
+    .filter(
+      (file) =>
+        JSON.parse(fs.readFileSync(file, "utf8")).kind ===
+        "plugin-build-environment",
+    );
+  assert.equal(files.length, 1);
+  const file = files[0]!;
+  const original = fs.readFileSync(file, "utf8");
+  const changed = (fresh[0] === "0" ? "1" : "0") + fresh.slice(1);
+  const damaged = original.replace(fresh, changed);
+  assert.equal(JSON.parse(damaged).value.value, changed);
+  fs.writeFileSync(file, damaged);
+  const refused = new Map<string, string>();
+  assert.equal(read(refused), fresh, "damaged plugin answer was reused");
+  assert.equal(refused.size, 0);
+  assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).value.value, fresh);
+  hit();
   nextFilesystemTick(root);
   fs.writeFileSync(compiler, "compiler-b\n");
   const moved = read();
-  assert.notEqual(moved, "marked", "a moved witness refuses its record");
   assert.notEqual(moved, fresh, "the compiler's bytes reach the digest");
 
   // 2. Descriptor evaluations under a ttsx run's channels.

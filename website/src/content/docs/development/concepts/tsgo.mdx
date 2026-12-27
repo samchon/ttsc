@@ -79,6 +79,10 @@ Useful shim sub-packages:
 
 Do not import `github.com/microsoft/typescript-go/internal/...` directly. The shim is the plugin boundary.
 
+When you write a helper around a scanner or config parser, use the types from `shim/core` in its signature. For example, scanner positions use `shimcore.UTF16Offset`, and `ParseBuildOptions` fills a `*shimcore.BuildOptions`. The same package provides `LanguageVariant`, `ScriptTarget`, `ProjectReference` and `TypeAcquisition`.
+
+The checker owns each `shimchecker.NodeBuilderContext`. Use the builder only inside the callback to `shimchecker.WithNodeBuilderContext`. For expandable hover text, pass a fresh `shimchecker.VerbosityContext` to `TypeToStringEx` and read `CanIncreaseVerbosity` after the call.
+
 ## Compiler Targets
 
 TypeScript 7.1 is the minimum version. Keep importing the existing `github.com/microsoft/typescript-go/shim/...` packages. They alias the types of the pinned `github.com/microsoft/TypeScript/tsc` compiler.
@@ -101,6 +105,22 @@ A compiler source declared with `TTSC_TSGO_SOURCE` may also provide the `interna
 When the compiler source supplies the batch hook, ttsc adds it to the last `-tags` setting Go would use. This works with Go's quoted space-separated tags and comma-separated tags, including settings stored with `go env -w GOFLAGS`.
 
 When that directory is present, the build uses the `ttsc_compiler_batch` Go tag and connects `shim/compiler.BeginBatch` to `<compiler module>/internal/batch.Begin`. Without the tag, `BeginBatch` supplies callable no-ops. Native hosts receive `TTSC_BATCH=1` for one-shot commands. `driver.LoadProgram` and `@ttsc/lint check` request a callback from `BeginBatchOnceForProgram` before creating a Program. When that callback exists, they bind the Program and run the callback before checking. Resident hosts keep the ordinary binding schedule.
+
+### Updating a Go plugin from ttsc 0.41.2
+
+Keep your existing calls to `Program.InputsAreCurrent`. If you know which absolute paths changed, pass them to `InputsAreCurrentAfter` to check those inputs first. A successful check still covers all recorded inputs.
+
+Pass files to `Program.DiagnosticsForFiles` to check each name against the current compiler sources. A projected tree selects its original source. Nil entries and missing files select nothing. A nil slice requests the whole project, including linked checks. An empty slice returns only recorded driver failures.
+
+You can request a selection before or after the full report. Each file follows its own diagnostic stages, so a syntax error in one file cannot hide another file's type errors.
+
+`Program.EmitFile` emits the current source with the target's name. Pass `nil` to emit the whole project. A name missing from the project returns an error.
+
+With `noEmitOnError`, a file that needs a missing global type can fail to emit while another file still emits successfully. You can repeat a whole emit or request `Program.Diagnostics` afterward and see both the missing type and any assignment errors in other files.
+
+The `shim/compiler` functions `EmitFreshWithBuildInfo` and `EmitFromBuildInfo` keep their original signatures. If your host filters semantic diagnostics, use `EmitFreshWithBuildInfoFiltered` or `EmitFromBuildInfoFiltered` to apply that policy to `noEmitOnError`.
+
+The scanner and options parser keep their function variables. You can now name their parameter and result types through `shim/core`, including `LanguageVariant`, `UTF16Offset`, `ProjectReference` and `ScriptTarget`.
 
 ### Migrating a plugin from TypeScript 7.0
 
@@ -434,7 +454,7 @@ Reference: [`tests/projects/go-source-plugin-properties/go-plugin/main.go`](http
 
 The Checker answers semantic questions.
 
-**The shim's `Checker` is a Go type alias for tsgo's internal `*Checker`** (see `packages/ttsc/shim/checker/shim.go`, which declares `type Checker = innerchecker.Checker`). Every exported method on the inner checker is callable directly on `ctx.Checker` or `prog.Checker`: `GetTypeAtLocation(node)`, `GetPropertyOfType(t, name)`, `GetSignaturesOfType(t, kind)`, `GetReturnTypeOfSignature(sig)`, `GetAwaitedType(t)`, and so on. The `Checker_*` wrappers below exist to reach *un*exported tsgo helpers via `go:linkname`; reach for them only when the direct method form is missing. The repo's most type-aware rule, [`packages/lint/linthost/rules_promise.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/rules_promise.go), uses zero `Checker_*` wrappers and is the canonical model.
+The public `checker.Checker` aliases the compiler's `Checker` type. Call its exported methods directly on `ctx.Checker` or `prog.Checker`. Use a `Checker_*` wrapper only for a helper that lacks an exported method. See [the promise rules](https://github.com/samchon/ttsc/blob/master/packages/lint/linthost/rules_promise.go) for direct calls.
 
 The AST-to-Checker flow usually looks like this:
 
@@ -442,6 +462,16 @@ The AST-to-Checker flow usually looks like this:
 2. Get a symbol from the node or resolve a name through the Checker.
 3. Get a `*checker.Type` from the symbol or node.
 4. Query properties, type arguments, flags, or index info.
+
+### Keeping symbol bindings when building names
+
+Use `shimast.GetClassExtendsHeritageElement` to find a class's base. It returns `nil` when the class has no base. Use `shimast.GetImplementsHeritageClauseElements` for the implemented types.
+
+Pass each element to `shimast.GetHeritageClauseElementName`. It extracts the expression from a class's `extends` clause or the type name from an `implements` clause. Pass that node to `checker.GetSymbolAtLocation` to resolve its symbol.
+
+To look up the symbol behind a synthesized identifier, pass a writable `map[*shimast.IdentifierNode]*shimast.Symbol` to `shimchecker.NewNodeBuilderEx`. After calling `SymbolToEntityName`, use the identifier node as the key. For a qualified name, look up its individual identifiers. Two builders can produce different nodes with the same text. Use `shimchecker.NewNodeBuilder` when you do not need access to the map.
+
+Keep the checker locked and the emit context alive while using the builder. The [builder unit](https://github.com/samchon/ttsc/blob/master/packages/lint/linthost/new_node_builder_keeps_its_emit_context_test.go) shows how to keep bindings separate.
 
 ### Common Checker patterns
 
@@ -579,11 +609,17 @@ Mixed union classifications, unconstrained type parameters, `any`, and `unknown`
 
 Promise aggregators reuse this classifier with different union quantifiers, while async iteration and disposal resolve callable well-known-symbol properties through the same Checker.
 
+### Resolving decorator metadata
+
+Use `shimprinter.EmitResolver.GetTypeReferenceSerializationKind` to classify a type reference for decorator metadata. Pass the reference name and its serialization scope. Compare the result with the `shimprinter.TypeReferenceSerializationKind` constants. Treat `TypeReferenceSerializationKindUnknown` as unresolved and use a runtime fallback.
+
 ## Mutating the AST
 
 Structural mutations, filtering `Statements.Nodes`, swapping children, round-trip cleanly through `shimprinter.EmitSourceFile` because the printer iterates statement lists directly without reading source spans. **Leaf-text mutations** (identifier, string-literal, or numeric-literal `.Text`) need the synthesize-flag + reset-Loc invariant; see [Recipes → Mutating leaf-text nodes](/docs/development/authoring/recipes#mutating-leaf-text-nodes).
 
 ## Building Diagnostics
+
+When a diagnostic has a source, its `File()` method returns a `FileLike` from `shim/diagnosticwriter`. Check for `nil` before reading the name, text or line map. A project-wide diagnostic can have no source.
 
 For lint-style diagnostics through the driver, the path is three lines:
 

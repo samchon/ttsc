@@ -22,14 +22,15 @@ import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
  * 1. Claim A, and claim B, which watches A's lock stay silent past the takeover
  *    bound and takes it over. Publish B, then A, and release A. Assert B's
  *    publication and B's lock remain.
- * 2. Let two claims race to reclaim a silent lock: one holds the lock, the other
- *    waits for it, and takes it only once it is released.
+ * 2. Refuse a move once or repeatedly. Then let two claims reach retirement
+ *    together and delay the second move until the winner holds a fresh token.
+ *    The other waiter must restore that token and wait for release.
  * 3. Claim over locks another process left, and count the looks before each is
  *    taken: of a gone, a live and a foreign owner and of none, silent and not.
  * 4. Leave the lock and the partial write of a killed holder to two waiters: one
  *    finishes the compile and the other adopts it.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls claimSharedCompile directly over real lock directories and a supplied steady clock; publishes successor then former-holder payloads, and asserts only the successor publication/token survive, with one winner among two reclaimers and final removal.
+ * @evidence contracts/testing.md#behavioral-verification Calls claimSharedCompile over real lock directories with a supplied steady clock. Per-claim rename operations inject busy failures and order two native moves. The unit checks the wait bound, successor publication, restored token, exclusive takeover and final removal.
  * @evidence contracts/testing.md#independent-expectations Exclusive ownership requires a displaced token to authorize neither publication nor release. Literal successor scratch path and unequal owner tokens establish fencing independently of takeover computation.
  * @evidence contracts/testing.md#distinguishing-cases Owns stale takeover, late publication/release, two simultaneous reclaimers and subsequent acquisition after release. A gone owner is told from a live one at the first look; an old date, a renewed one and a sleeping waiter are told from watched silence, for named and unnamed locks. After a killed holder one waiter compiles and one adopts, and a dead writer's partial file goes while a live writer's stays. Every acquired holder is released even if an assertion fails, including pending reclaimers. Heartbeat modification times are not measured. No native host or cross-process contention is exercised.
  * @evidence contracts/testing.md#execution-ownership Unit test: calls the real claimSharedCompile against a temporary store directory in one process, moving the waiter's clock by hand and awaiting the claims; publications are handwritten payloads. No compile, native host or second process runs.
@@ -72,16 +73,21 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
   type Claim = Awaited<ReturnType<typeof claimSharedCompile>>;
   const holders = new Set<Extract<NonNullable<Claim>, { kind: "compile" }>>();
   const pending: Promise<Claim>[] = [];
+  const both = Promise.withResolvers<void>();
+  const taken = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
   let closing = false;
   const acquire = (
     adopt = false,
     clock = watching(() => 0),
+    io = fs.promises,
   ): Promise<Claim> => {
+    const options = { ...clock, io };
     const promise = claimSharedCompile(
       store,
       identity,
       state,
-      adopt ? { adopt, environment: {}, ...clock } : { adopt, ...clock },
+      adopt ? { adopt, environment: {}, ...options } : { adopt, ...options },
     ).then((claim) => {
       if (claim?.kind === "compile") {
         holders.add(claim);
@@ -118,28 +124,103 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
     );
     successor.release();
 
+    const owner = path.join(lock, "owner");
+    const dead = `${0x7fffffff}:gone`;
+    for (const code of ["EBUSY", "EPERM"]) {
+      for (const result of ["free", "busy", "replaced"]) {
+        fs.mkdirSync(lock);
+        fs.writeFileSync(owner, dead);
+        const replaced = result === "replaced";
+        let moves = 0;
+        let waits = 0;
+        const claim = await acquire(
+          false,
+          watching(
+            () => 0,
+            (count) => {
+              waits = count;
+              if (replaced && count === 1)
+                fs.writeFileSync(owner, `${process.pid}:successor`);
+              else if (replaced && count === 2)
+                fs.rmSync(lock, { recursive: true });
+              else if (count > 1) throw new Error("repeated busy wait");
+            },
+          ),
+          {
+            ...fs.promises,
+            rename: async (from, to) => {
+              if (from === lock && (++moves === 1 || result === "busy"))
+                throw Object.assign(new Error("busy"), { code });
+              await fs.promises.rename(from, to);
+            },
+          },
+        );
+        assert.equal(
+          waits,
+          replaced ? 2 : 1,
+          "a busy move needs one fresh look",
+        );
+        assert.equal(moves, replaced ? 1 : 2, code);
+        if (result === "busy") {
+          assert.equal(claim, undefined);
+          assert.equal(fs.readFileSync(owner, "utf8"), dead);
+          fs.rmSync(lock, { recursive: true });
+        } else {
+          assert.equal(claim?.kind, "compile", code);
+          if (claim?.kind === "compile") claim.release();
+        }
+      }
+    }
+
     const stale = await acquire();
     assert.equal(stale?.kind, "compile");
     const settled: string[] = [];
+    // Both waiters judged the same owner stale. Make the second move
+    // collide with the first waiter's new lock on every filesystem.
+    let moves = 0;
+    const io: typeof fs.promises = {
+      ...fs.promises,
+      rename: async (from, to) => {
+        if (from === lock) {
+          if (++moves === 1) await both.promise;
+          else {
+            both.resolve();
+            await taken.promise;
+          }
+        }
+        await fs.promises.rename(from, to);
+      },
+    };
     // The clock stops with the first takeover, so the winner stays unsuspected.
     let after = 0;
-    const racing = watching(
-      () => (settled.length === 0 ? 1_000 : 0),
-      () => void (settled.length !== 0 && (after += 1)),
-    );
-    const first = acquire(false, racing).then(
+    const clock = watching(() => 1_000);
+    const racing = {
+      now: clock.now,
+      pause: async () => {
+        if (settled.length === 0) await clock.pause();
+        else if (++after === 3) await released.promise;
+      },
+    };
+    const first = acquire(false, racing, io).then(
       (claim) => (settled.push("first"), claim),
     );
-    const second = acquire(false, racing).then(
+    const second = acquire(false, racing, io).then(
       (claim) => (settled.push("second"), claim),
     );
     await waitFor(() => settled.length !== 0, "one reclaimer takes the lock");
-    await waitFor(() => after >= 3, "the other reclaimer looks again");
-    assert.equal(settled.length, 1, "the other reclaimer waits for the holder");
     const winner = await (settled[0] === "first" ? first : second);
     assert.equal(winner?.kind, "compile");
-    const winnerToken = fs.readFileSync(path.join(lock, "owner"), "utf8");
+    const winnerToken = fs.readFileSync(owner, "utf8");
+    taken.resolve();
+    await waitFor(
+      () => after >= 3 || settled.length === 2,
+      "the other reclaimer looks again",
+    );
+    assert.equal(settled.length, 1, "the other reclaimer waits for the holder");
+    assert.equal(moves, 2);
+    assert.equal(fs.readFileSync(owner, "utf8"), winnerToken);
     if (winner?.kind === "compile") winner.release();
+    released.resolve();
     const loser = await (settled[0] === "first" ? second : first);
     assert.equal(loser?.kind, "compile", "it takes the lock once released");
     assert.notEqual(
@@ -229,6 +310,9 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
     assert.equal(fs.existsSync(writing), true, "a live writer's part stays");
   } finally {
     closing = true;
+    both.resolve();
+    taken.resolve();
+    released.resolve();
     for (const holder of holders) holder.release();
     await Promise.allSettled(pending);
     for (const holder of holders) holder.release();

@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import { resolveCompilerArgumentPath } from "../resolveCompilerArgumentPath";
+
 /**
  * Select the layout root for JavaScript written only to a runtime-owned emit
  * directory. Explicit roots and composite-project containment remain compiler
@@ -27,7 +29,7 @@ export function privateRuntimeRootDir(
   if (typeof rootDir === "string") {
     return path.isAbsolute(rootDir)
       ? rootDir
-      : path.resolve(projectRoot, rootDir);
+      : resolveCompilerArgumentPath(projectRoot, rootDir);
   }
   return composite === true ? projectRoot : path.parse(projectRoot).root;
 }

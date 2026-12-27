@@ -67,6 +67,7 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
   const errors: string[] = [];
   const questions: string[][] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  const view = crowdDirectory();
   const topology = new WatchTopology(
     {
       cwd: root,
@@ -88,7 +89,7 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     fs.readdirSync,
     () => members,
     undefined,
-    undefined,
+    view.snapshots,
     () => {
       ++listings;
       return list();
@@ -140,7 +141,6 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     kind: "compiler",
     path: location,
   });
-  let release: () => void = () => {};
   try {
     topology.refresh(false);
     await build();
@@ -167,7 +167,7 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     deliver(write(path.join(made, "deep", "c.ts")));
     await expect({ questions: [["c.ts"]] }, "a source below it later");
     const large = at("large");
-    release = crowdDirectory(write(path.join(large, "note.txt"), ""), 1_024);
+    view.add(write(path.join(large, "note.txt"), ""), 1_024);
     respond = async () => "moved";
     deliver(large);
     await expect({ listings: 1 }, "too many entries to name");
@@ -282,6 +282,5 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     await expect({ questions: [["next.ts"]] }, "the question after it");
   } finally {
     topology.close();
-    release();
   }
 }

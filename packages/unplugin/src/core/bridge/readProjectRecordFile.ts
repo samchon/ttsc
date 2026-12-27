@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { normalizeGraphInputObservation } from "../transform/envelope/normalizeGraphInputObservation";
+import { InputStateHash } from "../transform/inputs/InputStateHash";
 import { isEnvironmentInputs } from "../transform/validation/isEnvironmentInputs";
 import type { TtscProjectRecord } from "./TtscProjectRecord";
 
@@ -13,11 +14,11 @@ import type { TtscProjectRecord } from "./TtscProjectRecord";
  * writes it whole.
  *
  * Validate the optional invocation witness, consumed input codecs and
- * membership policy before exposing the parsed record. A JSON object header
- * alone does not establish that observers can safely interpret its nested
- * evidence.
+ * membership policy before exposing the parsed record. Workspace observations
+ * exist only in live deliveries. Only the observer chooses the root membership
+ * codec (#3477).
  *
- * @evidence contracts/common.md#principled-implementation Structural guards validate the record, every consumed input codec and membership policy; predicate proof uses the existing producer-schema normalizer rather than inventing missing observations.
+ * @evidence contracts/common.md#principled-implementation Structural guards validate each consumed codec and membership policy, reject live workspace evidence and reserve the root codec for the observer. Predicate proof uses the producer-schema normalizer.
  * @evidence contracts/common.md#clear-and-simple-design This disk boundary owns untrusted JSON parsing and small schema predicates; filesystem replay and state-change decisions remain with the existing record consumers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Null states, arrays masquerading as dictionaries and malformed policy lists cannot become apparently valid evidence that crashes or misdirects a later observer.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain absent or unreadable records, nested validation and the next-delivery replacement policy; private helper comments state each consumed schema boundary.
@@ -49,8 +50,9 @@ export function readProjectRecordFile(
     typeof candidate.root !== "string" ||
     typeof candidate.signal !== "number" ||
     !Number.isFinite(candidate.signal) ||
-    !isInputEvidenceMap(candidate.inputs) ||
+    !isInputEvidenceMap(candidate.inputs, candidate.directoryProof === true) ||
     !isMembership(candidate.membership) ||
+    (candidate.membership !== null && "codec" in candidate.membership) ||
     (candidate.compilerArguments !== undefined &&
       !isCompilerArguments(candidate.compilerArguments)) ||
     (candidate.dependencies !== undefined &&
@@ -79,7 +81,14 @@ export function readProjectRecordFile(
       : { environmentInputs: candidate.environmentInputs }),
     ...(candidate.globals === undefined ? {} : { globals: candidate.globals }),
     inputs: candidate.inputs,
-    membership: candidate.membership,
+    membership:
+      candidate.membership === null
+        ? null
+        : {
+            digest: candidate.membership.digest,
+            directories: candidate.membership.directories,
+            policy: candidate.membership.policy,
+          },
     ...(candidate.privateStorage === true
       ? { privateStorage: true as const }
       : {}),
@@ -223,6 +232,7 @@ function isInputEvidence(
 ): value is TtscProjectRecord["inputs"][string] {
   return (
     isRecord(value) &&
+    value.workspace === undefined &&
     typeof value.identity === "string" &&
     typeof value.missing === "boolean" &&
     (value.unavailable === undefined ||
@@ -232,11 +242,23 @@ function isInputEvidence(
   );
 }
 
-/** All own input entries must be interpretable before any are handed off. */
+/** Reject older untyped marker rows. Their original kind is unknown (#3343). */
 function isInputEvidenceMap(
   value: unknown,
+  directoryProof: boolean,
 ): value is TtscProjectRecord["inputs"] {
-  return isRecord(value) && Object.values(value).every(isInputEvidence);
+  if (!isRecord(value)) return false;
+  for (const entry of Object.values(value)) {
+    if (!isInputEvidence(entry)) return false;
+    const state = entry.state;
+    if (
+      !directoryProof &&
+      (state?.codec === "host" || state?.codec === "graph") &&
+      state.hash === InputStateHash.directory
+    )
+      return false;
+  }
+  return true;
 }
 
 /** Argument transport identity and the explicit policy needed for replay. */
@@ -247,6 +269,9 @@ function isCompilerArguments(
     isRecord(value) &&
     typeof value.identity === "string" &&
     /^[0-9a-f]{64}$/.test(value.identity) &&
+    (value.wholeEnvironment === undefined ||
+      (typeof value.wholeEnvironment === "string" &&
+        /^[0-9a-f]{64}$/.test(value.wholeEnvironment))) &&
     (value.runExternalCode === undefined ||
       typeof value.runExternalCode === "boolean")
   );

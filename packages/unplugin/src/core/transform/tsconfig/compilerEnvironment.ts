@@ -1,4 +1,7 @@
-import { runtimeBuildEnvironment } from "ttsc/internal/compiler-input";
+import {
+  runtimeBuildEnvironment,
+  windowsEnvironmentNames,
+} from "ttsc/internal/compiler-input";
 
 import { hashText } from "../utils/hashText";
 
@@ -83,9 +86,16 @@ export namespace compilerEnvironment {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the digest leaves the call.
    */
   export function whole(env: NodeJS.ProcessEnv): string {
+    const entries =
+      process.platform === "win32"
+        ? Array.from(
+            windowsEnvironmentNames(env),
+            ([name, key]) => [name, env[key]] as const,
+          )
+        : Object.entries(env);
     return hashText(
       JSON.stringify(
-        Object.entries(env)
+        entries
           .filter(
             ([name, value]) =>
               value !== undefined &&
@@ -93,7 +103,6 @@ export namespace compilerEnvironment {
               !OWN.test(nameOf(name)) &&
               !runtimeBuildEnvironment.unkeyed(name),
           )
-          .map(([name, value]) => [nameOf(name), value!] as const)
           .sort(([left], [right]) =>
             left < right ? -1 : left > right ? 1 : 0,
           ),

@@ -25,10 +25,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Change one module, then corrupt a payload and verify recovery.
  * 3. End the session and verify budgets and adoption of retained results. Then
  *    race a publication against a prune in both orders.
- * 4. Edit one of 2 and one of 40 modules, and require the same store operations.
+ * 4. Edit one of 2 and one of 40 modules. Count ownership and publication writes
+ *    separately and require the same operations at both sizes.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production claimSharedCompile publish and adopt over one real store; compiles are counted where a claim returns the compile kind, and the store is measured on disk.
- * @evidence contracts/testing.md#independent-expectations The authored module sizes exceed the injected byte budget; the counts follow from which states were published; the adopted texts are the authored ones.
+ * @evidence contracts/testing.md#independent-expectations The authored module sizes exceed the byte budget. Each edit claims one owner exclusively and writes one changed text, its map and a manifest. The adopted texts must match the published state.
  * @evidence contracts/testing.md#distinguishing-cases A result over the budget against the old refusal, live against ended sessions, a changed against an unchanged module, an intact against an altered payload, a publication against an adoption of an altered payload, a payload named or removed during the race against an orphan, a small against a large project, and an intact delivered module beside an altered one.
  * @evidence contracts/testing.md#execution-ownership In-process claims over a TestProject store; an id above every system's limit names the ended session. No process runs.
  */
@@ -133,15 +134,17 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     "one edit writes one payload",
   );
   assert.ok(manifests().includes(`${id("f")}-${id("2")}.json`));
-  assert.deepEqual(
-    files(path.join(store, "uses")).filter((name) => name.startsWith(id("f"))),
-    [`${id("f")}-${id("2")}.${ProcessOwner.name()}`],
-    "a process keeps one live state per identity",
-  );
-  assert.equal(
+  const uses = path.join(store, "uses");
+  const markers = files(uses).filter((name) => name.startsWith(id("f")));
+  assert.equal(markers.length, 1, "one live state per module and identity");
+  const [published, owner, ...extra] = markers[0]!.split(".");
+  assert.equal(published, `${id("f")}-${id("2")}`);
+  assert.equal(extra.length, 0);
+  assert.equal(owner?.split("_").at(-1), ProcessOwner.name());
+  assert.equal(fs.readFileSync(path.join(uses, markers[0]!), "utf8"), "");
+  assert.ok(
     manifests().includes(`${id("f")}-${id("1")}.json`),
-    false,
-    "the state it left is pruned within the budgets",
+    "the earlier state fits the history budget despite the large live result",
   );
 
   // An altered payload is compiled again.
@@ -185,7 +188,6 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   // 3. The session ends; the next publication brings the store within budget.
   // No system gives out an id this large, so its process is gone.
   const dead = 0x7fffffff;
-  const uses = path.join(store, "uses");
   for (const marker of files(uses))
     fs.renameSync(
       path.join(uses, marker),
@@ -255,6 +257,11 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   const large40 = await editOneModule(40);
   assert.deepEqual(large40, small);
   assert.deepEqual(small.adopt, ["readFile", "readdir"]);
+  assert.deepEqual(
+    small.publish.filter((name) => name.startsWith("owner:")),
+    ["owner:wx"],
+    "each edit creates one exclusive owner",
+  );
   assert.equal(
     small.publish.filter((name) => name === "writeFile").length,
     3,
@@ -272,8 +279,11 @@ async function editOneModule(
 ): Promise<{ publish: string[]; adopt: string[] }> {
   const store = TestProject.tmpdir("ttsc-unplugin-shared-edit-");
   const calls: string[] = [];
-  const io = intercept((method, _args, call) => {
-    calls.push(method);
+  const io = intercept((method, args, call) => {
+    if (method === "writeFile" && path.basename(String(args[0])) === "owner") {
+      const options = args[2] as { flag?: string } | undefined;
+      calls.push("owner:" + options?.flag);
+    } else calls.push(method);
     return call();
   });
   const claim = (state: string, adopt: boolean) =>

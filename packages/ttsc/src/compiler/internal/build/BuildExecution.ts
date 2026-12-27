@@ -46,7 +46,7 @@ import { NativePluginArguments } from "./NativePluginArguments";
 import { PassthroughFlags } from "./PassthroughFlags";
 import { PluginFailureDiagnostics } from "./PluginFailureDiagnostics";
 import type { RunBuildOptions } from "./RunBuildOptions";
-import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
+import type { RuntimeIncrementalState } from "./RuntimeIncrementalState";
 import { TsgoArguments } from "./TsgoArguments";
 import { WatchIncrementalArgs } from "./WatchIncrementalArgs";
 import { WatchInputPublication } from "./WatchInputPublication";
@@ -58,12 +58,7 @@ import { loadNativeHostPath } from "./loadNativeHostPath";
 import { mergeProjectInputSnapshots } from "./mergeProjectInputSnapshots";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { parseProjectInputSnapshot } from "./parseProjectInputSnapshot";
-import { privateRuntimeRootDir } from "./privateRuntimeRootDir";
 import { publishHostInputs } from "./publishHostInputs";
-import {
-  predictCompiledOutputs,
-  runExternalEmitProvenance,
-} from "./runExternalEmitProvenance";
 
 /**
  * The shared runBuild execution engine: resolve the project and plugins, then
@@ -76,6 +71,10 @@ import {
  * owner; sharing these operations is not a guarantee of identical invocation
  * inputs or outputs across watch and one-shot runs.
  *
+ * An ordinary project needs neither runtime output recovery nor external
+ * ownership probes. Both reach the bundle reader, so load each at its first use
+ * and let the module loader share it across builds (#3308).
+ *
  * @evidence contracts/common.md#principled-implementation Resolution, preparation and ordered execution share selected project/plugin semantics, with independent failed-plugin diagnostic recovery preserving the original failure.
  * @evidence contracts/common.md#clear-and-simple-design The grouping owns build phase policy while native argv, flag classification, diagnostic normalization and watch lifetime remain separate responsibilities.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Capability-gated host behavior and format-only/terminal lanes follow real supported differences; failure recovery supplements diagnostics without hiding a disproven setup or enabling emission.
@@ -87,6 +86,16 @@ import {
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No persistent resource is acquired by this namespace; synchronous commands and resident sessions have separate owners.
  */
 export namespace BuildExecution {
+  function runtimeState(): typeof RuntimeIncrementalState {
+    const loaded: typeof import("./RuntimeIncrementalState") = require("./RuntimeIncrementalState");
+    return loaded.RuntimeIncrementalState;
+  }
+
+  function externalEmit(): typeof import("./runExternalEmitProvenance") {
+    const loaded: typeof import("./runExternalEmitProvenance") = require("./runExternalEmitProvenance");
+    return loaded;
+  }
+
   interface SharedCheck {
     manifest: string;
     linked: string;
@@ -97,35 +106,15 @@ export namespace BuildExecution {
     workspaceProjects: boolean;
     timingLabel: string;
   }
-  /**
-   * Merge extra environment variables over `process.env`, always injecting
-   * `TTSC_NODE_BINARY` selected by the runtime capability owner. Explicit
-   * compatible overrides can select a different Node executable; this is not
-   * necessarily the current process binary. An invocation that loaded plugins
-   * passes its record store, so the runtime is proven from metadata instead of
-   * streamed again before every native spawn (#1723).
-   */
-  function mergeEnv(
-    extra: NodeJS.ProcessEnv | undefined,
-    cwd: string,
-    identities: PluginContentIdentities.Store | undefined,
-    selectNode: typeof resolveNodeBinary = resolveNodeBinary,
-    ...later: readonly (NodeJS.ProcessEnv | undefined)[]
-  ): NodeJS.ProcessEnv {
-    const env = SidecarEnvironment.merge(process.env, extra, ...later);
-    const node = selectNode(env, cwd, identities);
-    SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);
-    return env;
-  }
 
   /**
    * Merge extra environment variables over `process.env` for a spawn of the
    * selected TypeScript-Go compiler itself.
    *
    * WARNING (#1726): the compiler never reads `TTSC_NODE_BINARY`, which only
-   * plugin sidecars consume (`mergeEnv`). Selecting it streamed the 85 MB Node
-   * executable twice and probed it on every launch, plugins or not, about 0.2 s
-   * of a 0.5 s build without plugins.
+   * plugin sidecars consume. Selecting it streamed the 85 MB Node executable
+   * twice and probed it on every launch, plugins or not, about 0.2 s of a 0.5 s
+   * build without plugins.
    */
   function compilerEnv(
     extra: NodeJS.ProcessEnv | undefined,
@@ -135,7 +124,7 @@ export namespace BuildExecution {
 
   /**
    * Build the environment for a native plugin spawn. Injects `TTSC_TSGO_BINARY`
-   * and `TTSC_TTSX_BINARY` alongside the base env from `mergeEnv`, plus
+   * and `TTSC_TTSX_BINARY` alongside inherited variables, plus
    * `TTSC_PLUGIN_CONFIG_DIR` when the caller declared a plugin config anchor
    * (an embedder compiling through a generated wrapper tsconfig) so config-file
    * discovery walks the real project instead of the wrapper's temp-dir
@@ -158,7 +147,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Supported environment channels convey compiler/plugin context without patching strict sidecar parsers; clearing inherited payloads corrects ownership rather than compensating for a stale ancestor selection.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain config anchoring, linked sources, precedence, batch marking and absent-payload effects without mixing prose into tags.
    * @evidence contracts/portability.md#os-neutral-implementation Native environment helpers normalize Windows key aliases while retaining POSIX case distinctions; node:path builds the default launcher path and binary values remain native executable selections.
-   * @evidence contracts/performance.md#efficient-algorithms Environment layering copies inherited/caller fields, and Windows channel reads/writes repeatedly scan native-equivalent key names with key-text normalization costs, including one write-policy removal. Linked selection/projection/JSON adds plugin count and payload work. Ordered runtime-candidate probes are delegated before publication and remain native process costs of this call.
+   * @evidence contracts/performance.md#efficient-algorithms The Windows caller index serves both the environment merge and all channel reads. Writes address the merged destination directly. Linked selection/projection/JSON adds plugin count and payload work. Ordered runtime-candidate probes are delegated before publication and remain native process costs of this call.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Fresh environment composition depends on current invocation and mutable process environment, and coordinates no persistent producer.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The fresh environment and intermediate linked payload have invocation-local ownership and transfer to the spawn caller. Runtime probe acquisition/timeout/cleanup belongs to the capability owner, not a native-release guarantee made here; this function stores no child handle or global payload.
@@ -169,35 +158,35 @@ export namespace BuildExecution {
     plugin?: ITtscLoadedNativePlugin,
     tsgoArgs?: string,
     batch = false,
-    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[1],
   ): NodeJS.ProcessEnv {
-    const env = mergeEnv(
-      {
-        ...(execution.pluginConfigDir === undefined
-          ? {}
-          : { TTSC_PLUGIN_CONFIG_DIR: execution.pluginConfigDir }),
-        TTSC_TTSX_BINARY:
-          process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
-      },
+    const env = SidecarEnvironment.merge(process.env, {
+      ...(execution.pluginConfigDir === undefined
+        ? {}
+        : { TTSC_PLUGIN_CONFIG_DIR: execution.pluginConfigDir }),
+      TTSC_TTSX_BINARY:
+        process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
+    });
+    const channels = SidecarEnvironment.channels(env, extra, "merge");
+    channels.write("TTSC_TSGO_BINARY", execution.tsgo.binary);
+    const node = (execution.edges?.node ?? resolveNodeBinary)(
+      env,
       execution.projectRoot,
       execution.identities,
-      execution.edges?.node,
-      extra,
-      // The invocation's resolved compiler owns the final environment layer.
-      { TTSC_TSGO_BINARY: execution.tsgo.binary },
     );
     // This opt-in belongs to an emitting watch child, never to a nested build
     // or a host reached through an inherited process environment.
-    SidecarEnvironment.write(env, "TTSC_WATCH_WRITE_IF_CHANGED", undefined);
+    channels.write("TTSC_WATCH_WRITE_IF_CHANGED", undefined);
     return composeNativePluginEnv(
       env,
       extra,
       execution,
-      SidecarEnvironment.read(env, "TTSC_NODE_BINARY"),
+      node,
       plugin,
       tsgoArgs,
       batch,
       linkedManifest,
+      channels,
     );
   }
 
@@ -231,24 +220,16 @@ export namespace BuildExecution {
     plugin?: ITtscLoadedNativePlugin,
     tsgoArgs?: string,
     batch = false,
-    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[1],
+    channels = SidecarEnvironment.channels(env, extra),
   ): NodeJS.ProcessEnv {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
-    SidecarEnvironment.write(
-      env,
-      "TTSC_DIAGNOSTICS_COMPLETION_TOKEN",
-      undefined,
-    );
-    SidecarEnvironment.write(env, BATCH_ENV, batch ? "1" : undefined);
-    SidecarEnvironment.write(env, "TTSC_NODE_BINARY", nodeBinary);
-    SidecarEnvironment.write(
-      env,
-      "TTSC_PNPM_WORKSPACE_HELPER",
-      PnpmWorkspace.helperPath,
-    );
-    SidecarEnvironment.write(env, "TTSC_TSGO_BINARY", execution.tsgo.binary);
-    SidecarEnvironment.write(
-      env,
+    channels.write("TTSC_DIAGNOSTICS_COMPLETION_TOKEN", undefined);
+    channels.write(BATCH_ENV, batch ? "1" : undefined);
+    channels.write("TTSC_NODE_BINARY", nodeBinary);
+    channels.write("TTSC_PNPM_WORKSPACE_HELPER", PnpmWorkspace.helperPath);
+    channels.write("TTSC_TSGO_BINARY", execution.tsgo.binary);
+    channels.write(
       "TTSC_NATIVE_PLUGIN_RECORD_ROOT",
       execution.identities?.root,
     );
@@ -256,7 +237,7 @@ export namespace BuildExecution {
     // the config anchor below: publish this run's payload, or drop whatever an
     // ancestor ttsc process left behind when this lane forwards nothing.
     if (tsgoArgs !== undefined) {
-      SidecarEnvironment.write(env, TSGO_ARGS_ENV, tsgoArgs);
+      channels.write(TSGO_ARGS_ENV, tsgoArgs);
       const compilerArgsCwd = execution.compilerSelection.compilerArgsCwd;
       if (
         compilerArgsCwd !== execution.projectRoot &&
@@ -272,35 +253,33 @@ export namespace BuildExecution {
         // whole, so nothing can resolve against the wrong directory. Libraries
         // published before the capability existed cannot declare it, and
         // rejecting them broke them outright.
-        SidecarEnvironment.write(env, TSGO_ARGS_CWD_ENV, compilerArgsCwd);
+        channels.write(TSGO_ARGS_CWD_ENV, compilerArgsCwd);
       } else {
-        SidecarEnvironment.write(env, TSGO_ARGS_CWD_ENV, undefined);
+        channels.write(TSGO_ARGS_CWD_ENV, undefined);
       }
     } else {
-      clearInheritedTsgoArgs(env, extra);
+      clearInheritedTsgoArgs(channels);
     }
-    clearInheritedSemanticConfigPath(env, extra);
+    clearInheritedSemanticConfigPath(channels);
     for (const name of [
       CompilationSnapshot.ENV,
       CompilationSnapshot.PUBLISH_ENV,
     ])
-      SidecarEnvironment.write(env, name, SidecarEnvironment.read(extra, name));
+      channels.write(name, channels.read(name));
     // The anchor is per-invocation state owned by this host: when this run
     // declared none (and the caller's env does not name one), drop any value
     // inherited from an ancestor ttsc process so a nested build never
     // mis-anchors its plugins at the outer project.
-    SidecarEnvironment.write(
-      env,
+    channels.write(
       "TTSC_PLUGIN_CONFIG_DIR",
-      SidecarEnvironment.read(extra, "TTSC_PLUGIN_CONFIG_DIR") ??
-        execution.pluginConfigDir,
+      channels.read("TTSC_PLUGIN_CONFIG_DIR") ?? execution.pluginConfigDir,
     );
     const linked =
       plugin?.stage === "transform"
         ? (linkedManifest ??
-          linkedNativeCheck.plugins(execution.nativePlugins, extra))
+          linkedNativeCheck.plugins(execution.nativePlugins, channels.read))
         : [];
-    publishLinkedTransformPlugins(env, extra, linked);
+    publishLinkedTransformPlugins(channels, linked);
     return env;
   }
 
@@ -330,7 +309,11 @@ export namespace BuildExecution {
     timing: BuildTiming.BuildTiming,
     execution: ReturnType<typeof resolveExecutionContext>,
     setupStartedAt: bigint,
-  ): { buildOptions: RunBuildOptions; result?: TtscBuildResult } {
+  ): {
+    buildOptions: RunBuildOptions;
+    projectInputs?: ITtscProjectInputSnapshot;
+    result?: TtscBuildResult;
+  } {
     return WatchInputPublication.run(
       prepareBuildExecutionSteps(options, timing, execution, setupStartedAt),
     );
@@ -375,6 +358,7 @@ export namespace BuildExecution {
     setupStartedAt: bigint,
   ): WatchInputPublication.Sequence<{
     buildOptions: RunBuildOptions;
+    projectInputs?: ITtscProjectInputSnapshot;
     result?: TtscBuildResult;
   }> {
     if (
@@ -399,9 +383,11 @@ export namespace BuildExecution {
       };
     }
     if (options.onProjectInputs !== undefined) {
-      yield options.onProjectInputs(
-        discoverNativeProjectInputs(options, execution),
+      const projectInputs = yield* discoverNativeProjectInputs(
+        options,
+        execution,
       );
+      return { buildOptions, projectInputs };
     }
     return { buildOptions };
   }
@@ -756,12 +742,12 @@ export namespace BuildExecution {
    * policy. Once a complete check of the Program has passed, the emitting
    * compiler runs with `--noCheck` rather than checking every file again.
    *
-   * @evidence contracts/common.md#principled-implementation Transform hosts share one compatibility-checked process, snapshot emit preserves the native VFS contract, and direct compiler emission honors diagnostic gating and private watch incremental state.
+   * @evidence contracts/common.md#principled-implementation Transform hosts share one compatible process. A snapshot preserves the native VFS contract. An independent emitter retires the watch's compiler state before changing outputs.
    * @evidence contracts/common.md#clear-and-simple-design One shared emit phase serves both `runPreparedSnapshotBuild` and `ResidentCheckWatchSession`, avoiding duplicated emit dispatch.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unacknowledged transform failures still trigger recovery diagnostics; watch incremental flags remain gated by `WatchIncrementalArgs.select`.
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies the shared one-shot and watch callers and the precondition that checks already passed.
    * @evidence contracts/portability.md#os-neutral-implementation Delegates native process spawning and path resolution to `buildWithNativeCompilerPlugins`, `runSnapshotCompilerBuild` and `runTsgoBuild`.
-   * @evidence contracts/performance.md#efficient-algorithms Dispatches directly to the selected emit producer without re-running check plugins; watch cycles can reuse upstream incremental build info on direct `tsgo` emits.
+   * @evidence contracts/performance.md#efficient-algorithms Dispatches to the selected emitter without repeating checks. A resident answer needs no private compiler state. A new command reads its environment once.
    * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics; a passed complete check, acknowledged by a check host, lets the emitting compiler skip its own semantic check, and without one the emitting run is the check.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Result buffers transfer to the caller; no resident handle is acquired here.
    */
@@ -819,6 +805,8 @@ export namespace BuildExecution {
           !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions))) &&
       execution.tsgo.packageJson !== ""
     ) {
+      const retiring = reportedOptions.retireCompilerState?.();
+      if (retiring) yield retiring;
       return appendBuildOutput(
         checked,
         runSnapshotCompilerBuild(execution, reportedOptions),
@@ -838,18 +826,29 @@ export namespace BuildExecution {
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
     const answer: { reply?: ResidentCompileReply } = {};
-    if (residentCompileServes(execution, reportedOptions))
+    let environment = SidecarEnvironment.reader(reportedOptions.env);
+    if (residentCompileServes(execution, reportedOptions, environment)) {
       yield reportedOptions.residentCompile!(
-        compilerCommand(execution, reportedOptions, args),
+        compilerCommand(execution, environment, args),
         execution,
       ).then((reply) => {
         answer.reply = reply;
       });
+      // A declined request can resume after the caller's overrides change.
+      if (answer.reply === undefined)
+        environment = SidecarEnvironment.reader(reportedOptions.env);
+    } else {
+      // A full emitted-file listing bypasses the host altogether. Its next
+      // request could otherwise reuse outputs this command replaced (#3533).
+      const retiring = reportedOptions.retireCompilerState?.();
+      if (retiring) yield retiring;
+    }
     const emitted = runTsgoBuild(
       execution,
       reportedOptions,
       args,
       answer.reply,
+      environment,
     );
     // A source joined that the transform plan did not know. If it belongs to
     // another package, that package's transforms write its output again. After
@@ -972,7 +971,7 @@ export namespace BuildExecution {
    * @evidence contracts/portability.md#os-neutral-implementation Invocation cwd is resolved natively and spawnNative receives executable/argv separately with platform-aware environment merging.
    * @evidence contracts/performance.md#efficient-algorithms Flag selection scans forwarded argument/name text before config IO. An applicable lane includes native cwd/config resolution, binary lookup, argv/env composition without runtime capability work (#1726), complete captured output and diagnostic normalization; one requested command does not bound its native duration or output bytes.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A project probe and effectful terminal invocation establish no retained or shared cross-request result.
+   * @evidence contracts/performance.md#reuse-equivalent-work Compiler selection and the terminal command share one merged environment. The next request takes a fresh snapshot.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources Returned output and diagnostics transfer to the caller without retaining a child handle or config history here. No timeout or output ceiling is supplied; delegated native capture/probe cleanup may be best effort and does not certify descendant release.
    */
@@ -996,17 +995,14 @@ export namespace BuildExecution {
       // beside the point for a flag whose meaning does not presuppose a project.
       // Forward it to tsgo from the invocation directory instead of failing.
     }
-    const tsgo = resolveTsgo({
-      ...options,
-      cwd,
-      env: compilerEnv(options.env),
-    });
+    const env = compilerEnv(options.env);
+    const tsgo = resolveTsgo({ ...options, cwd, env });
     const res = (options.edges?.spawn ?? spawnNative)(
       tsgo.binary,
       [...(options.passthrough ?? [])],
       {
         cwd,
-        env: compilerEnv(options.env),
+        env,
         encoding: "utf8",
       },
     );
@@ -1232,6 +1228,7 @@ export namespace BuildExecution {
         )({
           ...loader,
           onWatchInputs,
+          watchReplacementLinks: true,
           workspaceOwner: true,
           cwd: path.dirname(tsconfig),
           tsconfig,
@@ -1317,7 +1314,7 @@ export namespace BuildExecution {
     // probes for the same tsconfig, and the outputs whose metadata moved across
     // the run are the host's writes. Layouts those probes cannot cover leave
     // ownership unknown, which the caller reports, exactly as for plain tsgo.
-    return runExternalEmitProvenance({
+    return externalEmit().runExternalEmitProvenance({
       args: TsgoArguments.createTsgoBuildArgs(execution, options, {
         listEmittedFiles: false,
       }),
@@ -1487,7 +1484,7 @@ export namespace BuildExecution {
    * @evidence contracts/portability.md#os-neutral-implementation spawnNative uses the selected executable, separate argv and project cwd; environment composition handles native variable aliases and output text decoding is explicit UTF-8.
    * @evidence contracts/performance.md#efficient-algorithms One argv composition includes delegated option-presence classification, threading/isolation text and argument copies. Environment composition only layers variables; the compiler reads no Node selection, so no runtime capability probe precedes the launch (#1726). Complete capture/decoding and diagnostic normalization follow. Work/storage depend on argument/env/path/report bytes and native child work, without an asserted measured cost ranking.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work This executes the requested compiler pass; equivalence with other phases must be established by orchestration rather than caching a result here.
+   * @evidence contracts/performance.md#reuse-equivalent-work A watch check supplies the environment reader it used to report options. Independent commands take their own snapshot.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous compiler call has no timeout or output-byte ceiling supplied here. Output/diagnostic records transfer to the caller; delegated file capture attempts cleanup with suppressed errors, so native release and inherited descendants are not certified by returning.
    */
@@ -1496,6 +1493,7 @@ export namespace BuildExecution {
     extraArgs: readonly string[],
     options: RunBuildOptions,
     programFiles?: "displayed" | "hidden",
+    environment?: () => NodeJS.ProcessEnv,
   ): TtscBuildResult {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
     const res = (options.edges?.spawn ?? spawnNative)(
@@ -1507,7 +1505,7 @@ export namespace BuildExecution {
           execution.projectRoot,
           path.dirname(execution.tsconfig),
         ],
-        env: compilerEnv(options.env),
+        env: environment?.() ?? compilerEnv(options.env),
         encoding: "utf8",
         pipe: execution.tsgo.packageJson !== "",
       },
@@ -1571,14 +1569,16 @@ export namespace BuildExecution {
   /** One compiler run as a process starts it, for a host that answers it. */
   function compilerCommand(
     execution: ReturnType<typeof resolveExecutionContext>,
-    options: RunBuildOptions,
+    environment: () => NodeJS.ProcessEnv,
     args: readonly string[],
   ): Parameters<NonNullable<RunBuildOptions["residentCompile"]>>[0] {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
     return {
       args,
       cwd: execution.compilerSelection.compilerArgsCwd,
-      env: compilerEnv(options.env),
+      get env() {
+        return environment();
+      },
     };
   }
 
@@ -1594,6 +1594,7 @@ export namespace BuildExecution {
   function residentCompileServes(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
+    environment: () => NodeJS.ProcessEnv,
   ): boolean {
     if (
       options.residentCompile === undefined ||
@@ -1605,7 +1606,7 @@ export namespace BuildExecution {
       PassthroughFlags.forwardsTerminalTsgoFlag(options)
     )
       return false;
-    const effective = effectiveOptions(execution, options);
+    const effective = effectiveOptions(execution, options, environment);
     return effective !== null && effective("listEmittedFiles") !== true;
   }
 
@@ -1614,9 +1615,7 @@ export namespace BuildExecution {
     options: RunBuildOptions,
     reply: ResidentCompileReply,
   ): Parameters<typeof normalizeBuildOutput>[0] {
-    const last = reply.programFiles?.at(-1);
-    if (options.lastProgramFile !== undefined && last !== undefined)
-      options.lastProgramFile.file = last;
+    CompilerProgramFiles.remember(options.lastProgramFile, reply.programFiles);
     return {
       ...(reply.programFiles === undefined
         ? {}
@@ -1638,18 +1637,20 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#meaningful-documentation The result states when nothing is answered and who runs instead.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The paths are those of the selected execution and cross unchanged.
    * @evidence contracts/performance.md#efficient-algorithms One request; the host updates its Program for the changed files.
-   * @evidence contracts/performance.md#reuse-equivalent-work The host's Program and file list stand for a new load and a listing.
+   * @evidence contracts/performance.md#reuse-equivalent-work The option query and host launch share one environment. A running host needs no launch environment and reuses its Program and file list.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The session owns the host, and the result transfers to the caller.
    */
   export async function residentWatchTypeCheck(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
   ): Promise<TtscBuildResult | undefined> {
-    if (!residentCompileServes(execution, options)) return undefined;
+    const environment = SidecarEnvironment.reader(options.env);
+    if (!residentCompileServes(execution, options, environment))
+      return undefined;
     const reply = await options.residentCompile!(
       compilerCommand(
         execution,
-        options,
+        environment,
         checkArgs(execution, ["--noEmit"], options),
       ),
       execution,
@@ -1674,8 +1675,8 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#meaningful-documentation The result states what no file means and when the call throws.
    * @evidence contracts/portability.md#os-neutral-implementation An ended compiler is refused alike with and without an exit status.
    * @evidence contracts/performance.md#efficient-algorithms One compiler run and one pass over its lines.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The plan decides when an earlier list still stands.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array transfers to the caller and the process has exited.
+   * @evidence contracts/performance.md#reuse-equivalent-work A listing uses no previous proof. Its answer can certify a subsequent failed build in this watch.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The watch keeps at most its current list. The process has exited before the result returns.
    */
   export function listProgramFiles(
     execution: ReturnType<typeof resolveExecutionContext>,
@@ -1687,7 +1688,10 @@ export namespace BuildExecution {
       { ...options, lastProgramFile: undefined },
       "displayed",
     );
-    if (programFiles !== undefined) return programFiles;
+    if (programFiles !== undefined) {
+      CompilerProgramFiles.remember(options.lastProgramFile, programFiles);
+      return programFiles;
+    }
     if (
       status !== 0 &&
       (diagnostics.length === 0 ||
@@ -1696,6 +1700,7 @@ export namespace BuildExecution {
       throw new Error(
         `ttsc.build: the compiler ended with status ${status} before its list of files was whole`,
       );
+    CompilerProgramFiles.remember(options.lastProgramFile, []);
     return [];
   }
 
@@ -1703,10 +1708,10 @@ export namespace BuildExecution {
    * The files of a run's Program, or undefined when nothing proves them.
    *
    * A watch, which supplies `lastProgramFile`, would list the project after a
-   * refused list. The listing runs here instead, because only its counted end
-   * can prove the lists of the next failing runs. Otherwise a project that
-   * fails from its first build is listed in every cycle. When that listing
-   * fails too, the watch lists and reports the failure.
+   * refused list. The listing runs here so its counted answer can prove the
+   * lists of the next failing runs. Otherwise a project that fails from its
+   * first build is listed in every cycle. When that listing fails too, the
+   * watch lists and reports the failure.
    */
   function wholeProgramFiles(
     execution: ReturnType<typeof resolveExecutionContext>,
@@ -1724,9 +1729,7 @@ export namespace BuildExecution {
     } catch {
       return undefined;
     }
-    if (files.length === 0) return undefined;
-    last.file = files.at(-1);
-    return files;
+    return files.length === 0 ? undefined : files;
   }
 
   /**
@@ -1750,16 +1753,17 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No diagnostic is cached by ttsc: the compiler decides what is affected and replays its own per-file diagnostics, and unreadable options select the plain run.
    * @evidence contracts/common.md#meaningful-documentation Native prose states both flags' purpose, the user-option precedence and where the state lives.
    * @evidence contracts/portability.md#os-neutral-implementation The build-info path is a native absolute path passed as one argv element; listed paths are resolved with path.resolve.
-   * @evidence contracts/performance.md#efficient-algorithms One effective-option read (a compiler query only for response files) and one compiler run; list separation is linear in stdout lines.
-   * @evidence contracts/performance.md#reuse-equivalent-work The upstream build info carries per-file check results across cycles of one session, and the reported list replaces the topology's own listing.
+   * @evidence contracts/performance.md#efficient-algorithms One effective-option read and one check. Only eligible options open the private file. Splitting stdout costs one pass. An unproved partial list needs another compiler command.
+   * @evidence contracts/performance.md#reuse-equivalent-work The option query and check share one environment. Upstream build info carries check results across cycles, and the reported list replaces the topology's own listing.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The build-info file belongs to the session that supplied it; the returned list transfers to the caller.
    */
   export function runWatchTypeCheck(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
-    buildInfoFile: string | undefined,
+    buildInfoFile: Parameters<typeof WatchIncrementalArgs.select>[2],
   ): TtscBuildResult {
-    const effective = effectiveOptions(execution, options);
+    const environment = SidecarEnvironment.reader(options.env);
+    const effective = effectiveOptions(execution, options, environment);
     const incremental = WatchIncrementalArgs.select(
       options,
       effective,
@@ -1768,12 +1772,19 @@ export namespace BuildExecution {
     // The compiler prints `--explainFiles` in place of its file list, so that
     // run reports no membership and the watch lists.
     if (effective?.("explainFiles") === true)
-      return runTsgo(execution, ["--noEmit", ...incremental], options);
+      return runTsgo(
+        execution,
+        ["--noEmit", ...incremental],
+        options,
+        undefined,
+        environment,
+      );
     return runTsgo(
       execution,
       ["--noEmit", "--listFiles", "true", ...incremental],
       options,
       effective?.("listFiles") === true ? "displayed" : "hidden",
+      environment,
     );
   }
 
@@ -1788,6 +1799,7 @@ export namespace BuildExecution {
   function effectiveOptions(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
+    environment: () => NodeJS.ProcessEnv,
   ): ReturnType<typeof readEffectiveCompilerOptions> {
     const { compilerArgsCwd } = execution.compilerSelection;
     const question = JSON.stringify(options.passthrough ?? []);
@@ -1797,7 +1809,7 @@ export namespace BuildExecution {
       execution.project,
       options.passthrough,
       execution.tsgo.binary,
-      compilerEnv(options.env),
+      environment,
       compilerArgsCwd,
       // A runtime build asks again in each run that compiles.
       () =>
@@ -1807,7 +1819,7 @@ export namespace BuildExecution {
             PluginContentIdentities.open({
               projectRoot: execution.projectRoot,
               cacheDir: path.dirname(options.runtimeCacheDir),
-              env: SidecarEnvironment.merge(process.env, options.env),
+              env: environment(),
             })),
     );
     if (answer !== null)
@@ -1837,9 +1849,12 @@ export namespace BuildExecution {
       options.runtimeIncrementalEmit === true &&
       emitDir !== undefined &&
       !PassthroughFlags.forwardsTerminalTsgoFlag(options);
-    const seed = useIncremental
-      ? options.runtimeIncrementalSeedEmit?.()
-      : undefined;
+    const layout =
+      useIncremental && options.runtimeIncrementalSeedEmit !== undefined
+        ? TsgoArguments.snapshotEmitLayout(execution, options, emitDir)
+        : undefined;
+    const seed =
+      layout === undefined ? undefined : options.runtimeIncrementalSeedEmit?.();
     if (useIncremental && seed === undefined)
       options.runtimeIncrementalSeedCheckOnly?.();
     const runOnce = (
@@ -1872,6 +1887,7 @@ export namespace BuildExecution {
           [TSGO_ARGS_CWD_ENV]: execution.compilerSelection.compilerArgsCwd,
         }),
       );
+      CompilerProjectSelection.assertCurrent(execution.compilerSelection);
       const compiled = loadNativeHostPath().compileProjectInMemory({
         cwd: execution.projectRoot,
         projectRoot: execution.projectRoot,
@@ -1882,6 +1898,7 @@ export namespace BuildExecution {
         edges: options.edges,
         incrementalEmit: incremental,
       });
+      CompilerProjectSelection.assertCurrent(execution.compilerSelection);
       const rendered = CompilerDiagnostics.renderSilentFailure(compiled.result);
       const emittedFiles: string[] = [];
       if (
@@ -1890,7 +1907,7 @@ export namespace BuildExecution {
         rendered.status !== 0
       ) {
         if (activeSeed !== undefined && emitDir !== undefined)
-          RuntimeIncrementalState.clearSeededOutputsKeepingBuildInfo(
+          runtimeState().clearSeededOutputsKeepingBuildInfo(
             emitDir,
             activeSeed.seededFiles,
           );
@@ -1899,50 +1916,32 @@ export namespace BuildExecution {
       const buildInfoFile =
         emitDir === undefined
           ? undefined
-          : path.join(emitDir, RuntimeIncrementalState.BUILD_INFO_FILENAME);
-      const writtenOutputs = new Set<string>();
+          : path.join(emitDir, runtimeState().BUILD_INFO_FILENAME);
       for (const [name, text] of Object.entries(compiled.output)) {
         const output = path.resolve(execution.projectRoot, name);
         fs.mkdirSync(path.dirname(output), { recursive: true });
         fs.writeFileSync(output, text);
         if (buildInfoFile !== undefined && output === buildInfoFile) continue;
         emittedFiles.push(output);
-        if (/\.(?:js|jsx|mjs|cjs|json)$/i.test(output))
-          writtenOutputs.add(output);
       }
       let emittedSources = rendered.emittedSources;
-      if (activeSeed !== undefined && emitDir !== undefined) {
+      if (
+        activeSeed !== undefined &&
+        emitDir !== undefined &&
+        layout !== undefined
+      ) {
         const listed = compiled.result.programFiles;
         if (listed === undefined || listed.length === 0) {
           return { result: { ...rendered, emittedFiles }, seedFailed: true };
         }
-        const rootDir =
-          options.privateEmitRootDir ??
-          (typeof execution.project.compilerOptions.rootDir === "string"
-            ? execution.project.compilerOptions.rootDir
-            : options.pinInferredRootDir === true
-              ? privateRuntimeRootDir(
-                  execution.projectRoot,
-                  undefined,
-                  execution.project.compilerOptions.composite,
-                )
-              : undefined);
-        const verified = RuntimeIncrementalState.verifyCarriedOutputs({
+        const verified = runtimeState().verifyCarriedOutputs({
           emitDir,
           seed: activeSeed,
           listed,
-          written: writtenOutputs,
-          predictOutputs: predictCompiledOutputs(
-            {
-              compilerOptions: {
-                ...execution.project.compilerOptions,
-                noEmit: false,
-                emitDeclarationOnly: false,
-                outDir: emitDir,
-                ...(rootDir === undefined ? {} : { rootDir }),
-              },
-            },
-            path.dirname(execution.tsconfig),
+          written: new Set(emittedFiles),
+          predictOutputs: externalEmit().predictCompiledOutputs(
+            { compilerOptions: layout },
+            execution.compilerSelection.compilerArgsCwd,
           ),
           status: rendered.status,
           skipDiagnosticsCheck: options.skipDiagnosticsCheck === true,
@@ -1961,7 +1960,11 @@ export namespace BuildExecution {
     };
     const first = runOnce(useIncremental, seed);
     if (first.seedFailed && seed !== undefined && emitDir !== undefined) {
-      RuntimeIncrementalState.clearSeededFiles(emitDir, seed.seededFiles);
+      runtimeState().clearSeededFiles(
+        emitDir,
+        seed.seededFiles,
+        first.result.emittedFiles,
+      );
       return runOnce(useIncremental, undefined).result;
     }
     return first.result;
@@ -1976,17 +1979,17 @@ export namespace BuildExecution {
    * watch cycle's run also answers `--listFiles`, reported as the result's
    * `programFiles` and hidden unless the user's own options list files (#1865);
    * a provenance run lists its sources anyway, and reports them when the caller
-   * asked for the Program's files. A resident host's `answered` stands for the
-   * run, and no process starts.
+   * asked for the Program's files. A resident reply needs neither a command
+   * environment nor a private incremental file (#3533).
    */
   function runTsgoBuild(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
     args: readonly string[],
     answered?: ResidentCompileReply,
+    environment = SidecarEnvironment.reader(options.env),
   ): TtscBuildResult {
-    const env = compilerEnv(options.env);
-    const userOptions = effectiveOptions(execution, options);
+    const userOptions = effectiveOptions(execution, options, environment);
     const userListedEmitted = userOptions?.("listEmittedFiles") === true;
     const traced = options.onResolutionTrace;
     // A watch cycle's emitting compiler run also answers its Program's
@@ -2017,17 +2020,19 @@ export namespace BuildExecution {
       options.runtimeIncrementalSeedCheckOnly?.();
     const runtimeBuildInfoFile =
       runtimeIncremental && runtimeEmitDir !== undefined
-        ? path.join(runtimeEmitDir, RuntimeIncrementalState.BUILD_INFO_FILENAME)
+        ? path.join(runtimeEmitDir, runtimeState().BUILD_INFO_FILENAME)
         : undefined;
+    let privateBuildInfoFile = runtimeBuildInfoFile;
+    const watchFile = options.watchBuildInfoFile;
     const incrementalArgs =
-      options.watchBuildInfoFile !== undefined &&
+      answered === undefined &&
+      watchFile !== undefined &&
       traced === undefined &&
       options.forceEmitProvenance !== true
-        ? WatchIncrementalArgs.select(
-            options,
-            userOptions,
-            options.watchBuildInfoFile,
-          )
+        ? WatchIncrementalArgs.select(options, userOptions, () => {
+            privateBuildInfoFile = watchFile();
+            return privateBuildInfoFile;
+          })
         : runtimeIncremental
           ? ["--incremental", "true"]
           : [];
@@ -2072,7 +2077,7 @@ export namespace BuildExecution {
             execution.projectRoot,
             path.dirname(execution.tsconfig),
           ],
-          env,
+          env: environment(),
           encoding: "utf8",
           // The installed compiler starts no process of its own; a custom
           // executable may be a wrapper that does.
@@ -2128,47 +2133,13 @@ export namespace BuildExecution {
       stdout: captured.stdout,
       stderr: captured.stderr,
     });
-    let seedVerificationFailed = false;
+    let retryWithoutSeed = false;
     // Only an installed compiler reads options by the grammar ttsc knows; a
     // custom executable answers for its own.
     const project =
       execution.tsgo.packageJson === "" ? undefined : execution.project;
-    let result =
-      options.forceEmitProvenance === true
-        ? runExternalEmitProvenance({
-            args,
-            binary: execution.tsgo.binary,
-            project,
-            listsFiles: userListedFiles,
-            cwd: execution.compilerSelection.compilerArgsCwd,
-            additionalProjectRoots: [
-              execution.projectRoot,
-              path.dirname(execution.tsconfig),
-            ],
-            env,
-            pipe: execution.tsgo.packageJson !== "",
-            reportProgramFiles: options.reportProgramFiles,
-            seededEmit: runtimeSeed,
-            skipDiagnosticsCheck: options.skipDiagnosticsCheck,
-            onSeedVerificationFailed: () => {
-              seedVerificationFailed = true;
-            },
-            run,
-          })
-        : answered !== undefined
-          ? collect(residentCompileResult(options, answered))
-          : run(args).result;
-    if (
-      seedVerificationFailed &&
-      runtimeSeed !== undefined &&
-      runtimeEmitDir !== undefined &&
-      options.forceEmitProvenance === true
-    ) {
-      RuntimeIncrementalState.clearSeededFiles(
-        runtimeEmitDir,
-        runtimeSeed.seededFiles,
-      );
-      result = runExternalEmitProvenance({
+    const prove = (seededEmit?: RuntimeIncrementalState.EmitSeed) =>
+      externalEmit().runExternalEmitProvenance({
         args,
         binary: execution.tsgo.binary,
         project,
@@ -2178,13 +2149,27 @@ export namespace BuildExecution {
           execution.projectRoot,
           path.dirname(execution.tsconfig),
         ],
-        env,
+        env: environment(),
         pipe: execution.tsgo.packageJson !== "",
         reportProgramFiles: options.reportProgramFiles,
+        seededEmit,
         skipDiagnosticsCheck: options.skipDiagnosticsCheck,
+        onSeedFailure: (outcome) => {
+          if (outcome === "report")
+            throw new Error(
+              `ttsx: selected emitting producer cannot provide source ownership for ${JSON.stringify(execution.tsconfig)}`,
+            );
+          retryWithoutSeed = true;
+        },
         run,
       });
-    }
+    let result =
+      options.forceEmitProvenance === true
+        ? prove(runtimeSeed)
+        : answered !== undefined
+          ? collect(residentCompileResult(options, answered))
+          : run(args).result;
+    if (retryWithoutSeed) result = prove();
     if (
       options.forceEmitProvenance === true &&
       result.programFiles !== undefined
@@ -2198,8 +2183,6 @@ export namespace BuildExecution {
         }),
       };
     const displayed = applyEmittedFileListing(result, userListedEmitted);
-    const privateBuildInfoFile =
-      options.watchBuildInfoFile ?? runtimeBuildInfoFile;
     const emittedFiles =
       incrementalArgs.length !== 0
         ? WatchIncrementalArgs.filterEmittedFiles(
@@ -2479,7 +2462,9 @@ export namespace BuildExecution {
    * Launch, nonzero query results and invalid snapshots throw instead of
    * leaving a declared dependency unwatched. The selected project root must
    * agree with every contributing snapshot after filesystem identity
-   * resolution.
+   * resolution. A failed host may separately name the inputs needed to repair
+   * its configuration. Publish those before reporting the error, without
+   * returning a reusable snapshot.
    *
    * @evidence contracts/common.md#principled-implementation Only capable check hosts are queried, their JSON and native paths are validated, and identity-based merging rejects contributions anchored at another project.
    * @evidence contracts/common.md#clear-and-simple-design Discovery owns host selection/execution while parsing and alias-preserving reconciliation remain dedicated operations.
@@ -2490,10 +2475,10 @@ export namespace BuildExecution {
    * @evidence contracts/performance.md#reuse-equivalent-work A single merge identity context reuses repeated path resolution across hosts; each host query remains necessary because its rules may contribute distinct effect-dependent inputs.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Snapshots and identity memoization grow with contributed path/alias bytes during synchronous discovery; the result transfers to the watch/cache caller. No process timeout or report ceiling is supplied here. Native capture/probe cleanup remains delegated and may be best effort; returning a snapshot does not certify descendant release.
    */
-  export function discoverNativeProjectInputs(
+  export function* discoverNativeProjectInputs(
     options: RunBuildOptions,
     execution: ReturnType<typeof resolveExecutionContext>,
-  ): ITtscProjectInputSnapshot {
+  ): WatchInputPublication.Sequence<ITtscProjectInputSnapshot> {
     const snapshots: ITtscProjectInputSnapshot[] = [];
     for (const plugin of execution.nativePlugins.filter(
       (candidate) =>
@@ -2518,14 +2503,49 @@ export namespace BuildExecution {
       const stdout = outputText(res.stdout).trim();
       if (res.status !== 0) {
         const detail = outputText(res.stderr).trim() || stdout;
-        throw new Error(
+        const failure = new Error(
           `ttsc.project-inputs: ${plugin.name ?? plugin.binary} failed${detail ? `: ${detail}` : ""}`,
         );
+        const recovery = recoveryInputs(
+          stdout,
+          plugin,
+          execution.projectRoot,
+          snapshots,
+        );
+        if (recovery !== undefined) {
+          try {
+            yield options.onProjectInputs?.(recovery);
+          } catch (error) {
+            throw new AggregateError([failure, error], failure.message);
+          }
+        }
+        throw failure;
       }
       const snapshot = parseProjectInputSnapshot(stdout, plugin);
       snapshots.push(snapshot);
     }
-    return mergeProjectInputSnapshots(execution.projectRoot, snapshots);
+    const next = mergeProjectInputSnapshots(execution.projectRoot, snapshots);
+    yield options.onProjectInputs?.(next);
+    return next;
+  }
+
+  // Failure output can also be arbitrary diagnostic text. Only an explicit,
+  // well-formed recovery record from this project can replace watch inputs.
+  function recoveryInputs(
+    stdout: string,
+    plugin: ITtscLoadedNativePlugin,
+    root: string,
+    snapshots: readonly ITtscProjectInputSnapshot[],
+  ): ITtscProjectInputSnapshot | undefined {
+    if (!stdout.startsWith("{")) return undefined;
+    try {
+      return mergeProjectInputSnapshots(root, [
+        ...snapshots,
+        parseProjectInputSnapshot(stdout, plugin, "recovery"),
+      ]);
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -2549,7 +2569,7 @@ export namespace BuildExecution {
    * @evidence contracts/portability.md#os-neutral-implementation spawnNative receives executable and argv separately with native project cwd; platform-aware environment helpers publish compiler/context payloads without shell interpolation.
    * @evidence contracts/performance.md#efficient-algorithms The interval includes environment key scans, linked payload serialization and delegated runtime capability probes before plugin launch. Argv/native work, complete capture/decode, timing label formatting and diagnostic normalization follow their actual text/record sizes; one wrapper call does not bound native duration or output bytes.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A requested effectful plugin command cannot be reused merely because argv matches; scheduling and shared-host compatibility belong to orchestration.
+   * @evidence contracts/performance.md#reuse-equivalent-work Commands run independently. A translated report replaces the watch's proof for this Program, so a later failed compiler run can repeat the same list.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources Timing lines stay in the build-owned ledger and returned diagnostic/output records transfer to the caller. No timeout or output ceiling is supplied here; delegated capture cleanup is best effort and does not certify native descendant release. This wrapper stores no child handle or historical result.
    */
@@ -2562,7 +2582,7 @@ export namespace BuildExecution {
     timing: BuildTiming.BuildTiming,
     timingLabel: string,
     tsgoArgs?: string,
-    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[1],
   ): TtscBuildResult {
     const startedAt = process.hrtime.bigint();
     const env = nativePluginEnv(
@@ -2669,6 +2689,7 @@ export namespace BuildExecution {
               ].map((name) => SidecarEnvironment.read(env, name) ?? ""),
             },
           );
+    CompilerProgramFiles.remember(options.lastProgramFile, programFiles);
     return normalizeBuildOutput(
       programFiles === undefined ? result : { ...result, programFiles },
       execution.projectRoot,
@@ -2834,6 +2855,7 @@ export namespace BuildExecution {
           env,
           identities,
           onWatchInputs: options.onWatchInputs,
+          watchReplacementLinks: true,
           pluginConfigDir: options.pluginConfigDir,
           projectRoot,
           tsconfig,
@@ -2864,7 +2886,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing compiler stays an error; no former one is returned.
    * @evidence contracts/common.md#meaningful-documentation The summary states the directory and the failure.
    * @evidence contracts/portability.md#os-neutral-implementation The resolver owns native paths, executable names and environment spelling.
-   * @evidence contracts/performance.md#efficient-algorithms One resolution, or none for a supplied compiler.
+   * @evidence contracts/performance.md#efficient-algorithms One resolution, or none for a supplied compiler. Without an explicit path the resolver reads only the compiler variable from the overrides and process.
    * @evidence contracts/performance.md#reuse-equivalent-work A supplied compiler answers for every build of its run; the watch session decides when a former answer stands.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is kept.
    */
@@ -2875,11 +2897,10 @@ export namespace BuildExecution {
     return (
       options.resolvedCompiler ??
       resolveTsgo({
-        ...options,
+        binary: options.binary,
         cwd: projectRoot,
-        // Public options carry overrides; resolver env is a complete snapshot.
-        // Keep the original overrides for per-invocation channel ownership.
-        env: compilerEnv(options.env),
+        envOverrides: options.env,
+        onCompilerInput: options.onCompilerInput,
       })
     );
   }

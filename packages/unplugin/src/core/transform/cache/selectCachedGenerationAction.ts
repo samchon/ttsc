@@ -1,7 +1,7 @@
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { isVolatileFile } from "../envelope/isVolatileFile";
 import type { TtscGenerationProof } from "../validation/TtscGenerationProof";
-import { environmentInputMismatch } from "../validation/environmentInputMismatch";
+import { generationEnvironmentMatches } from "../validation/generationEnvironmentMatches";
 import { matchesCachedSource } from "../validation/matchesCachedSource";
 import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
 import type { TtscTransformCache } from "./TtscTransformCache";
@@ -25,7 +25,9 @@ import { evictGeneration } from "./evictGeneration";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Decisions inspect the supplied actual generation and validators without fabricating a producer result, capability or success; no injectable compiler callback or test-only branch is introduced.
  * @evidence contracts/common.md#meaningful-documentation Native prose states the caller's awaited-Promise and settled-notification responsibilities and separates the decision from producer and delivery effects.
  * @evidence contracts/performance.md#efficient-algorithms
- *   First non-exception volatility lookup folds the native identity declaration;
+ *   Environment replay checks declared variables and sorts and hashes the
+ *   environment only for undeclared reads. First non-exception volatility
+ *   lookup folds the native identity declaration;
  *   later queries reuse its Set. Source validation may hash delivered/disk text,
  *   build an output index, validate derived inputs or scan the complete recorded
  *   snapshot according to its actual proof branch. Costs follow declaration
@@ -64,10 +66,12 @@ export function selectCachedGenerationAction(props: {
       result.workspaceReplayRequired !== true ||
       (props.cached.deliveryEpoch === props.epoch &&
         (props.epoch !== undefined || props.joinedCapture === true))) &&
-    environmentInputMismatch(
-      result.type === "exception" ? undefined : result.environmentInputs,
-      props.environment,
-    ) === undefined &&
+    (result.type === "exception" ||
+      generationEnvironmentMatches(
+        result,
+        props.cached.compilerArguments?.wholeEnvironment,
+        props.environment,
+      )) &&
     !isVolatileFile(envelopeDerivation(props.cached), {
       file: props.file,
       projectRoot: props.cached.projectRoot,

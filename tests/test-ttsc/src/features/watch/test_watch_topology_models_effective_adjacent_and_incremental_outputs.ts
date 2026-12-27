@@ -325,6 +325,42 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
     }
     if (failures.length !== 0)
       throw new AggregateError(failures, "effective output scenarios failed");
+
+    // A nested response controls the public copy. Private products remain
+    // eligible as external inputs when no JavaScript is requested (#3495).
+    fs.writeFileSync(
+      path.join(root, "tsconfig.json"),
+      JSON.stringify({ files: ["src/view.tsx"] }),
+    );
+    membership.set(root, [tsxSource]);
+    fs.writeFileSync(path.join(root, "outer.rsp"), "@inner.rsp\n");
+    const responses = ["--jsx preserve", "--noEmit", "--emitDeclarationOnly"];
+    for (const flags of responses) {
+      fs.writeFileSync(path.join(root, "inner.rsp"), flags + "\n");
+      const changes: WatchInputChange[] = [];
+      const watch = topology(root, changes, {
+        emit: true,
+        files: ["src/view.tsx"],
+        passthrough: ["@outer.rsp"],
+      });
+      try {
+        watch.refresh(false);
+        const js = path.join(root, "src/view.js");
+        const preserved = path.join(root, "src/view.jsx");
+        watch.setProjectInputs({ root, files: [js, preserved], globs: [] });
+        if (flags === "--jsx preserve") {
+          fs.writeFileSync(preserved, "export const view = <span />;\n");
+          notify(watch, preserved);
+          await watch.whenIdle();
+          assert.equal(changes.length, 0, "positional response watch output");
+        }
+        fs.appendFileSync(js, "// external change\n");
+        notify(watch, js);
+        await waitForProjectChange(watch, changes, 0);
+      } finally {
+        watch.close();
+      }
+    }
   };
 
 function topology(

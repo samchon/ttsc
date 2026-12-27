@@ -20,7 +20,7 @@ import type { ITtscCompilerDiagnostic } from "../../../../../packages/ttsc/src/s
  *
  * 1. Ask with a launcher that answers, one whose host fails and one that has no
  *    host: the first answer arrives unchanged, and the others are `unknown`.
- * 2. Let a barrier wait until the question is answered: both complete.
+ * 2. Deliver a queued change while the idle barrier still awaits both answers.
  * 3. Report builds without, with and again without an unresolved import: each
  *    crosses to the worker, which also looks for the imports no diagnostic
  *    names (#2231, #2449).
@@ -29,7 +29,7 @@ import type { ITtscCompilerDiagnostic } from "../../../../../packages/ttsc/src/s
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client and the actual worker server exchange messages over a real channel; the delivered answer and the barrier's completion are observed.
  * @evidence contracts/testing.md#independent-expectations The test authors each launcher's answer, and a missing or failing one has only `unknown` to say.
- * @evidence contracts/testing.md#distinguishing-cases A given answer, a thrown one and an absent callback differ in one respect, and the barrier is asked for before the answer exists.
+ * @evidence contracts/testing.md#distinguishing-cases Delivery includes a queued notification without waiting for the idle barrier. Membership and lookup answers can succeed, fail or be absent.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its message channel and authored topology; no thread, host or OS subscription starts.
  */
 export async function test_watch_topology_worker_carries_membership_questions(): Promise<void> {
@@ -48,6 +48,19 @@ export async function test_watch_topology_worker_carries_membership_questions():
       question: number;
     }>();
     const followed: string[] = [];
+    const changes: string[] = [];
+    // One decision is already queued when the worker receives the request.
+    type Request = WatchTopologyWorkerProtocol.Request;
+    channel.port1.on("message", (request: Request) => {
+      if (request.method === "flushNotifications")
+        setImmediate(() => {
+          channel.port1.postMessage({
+            event: "input",
+            change: { kind: "compiler", path: "peer.ts" },
+            membershipRevision: 0,
+          } satisfies WatchTopologyWorkerProtocol.Reply);
+        });
+    });
     const topology = {
       close: () => undefined,
       followUnresolvedImports: (imports: string) => {
@@ -74,7 +87,7 @@ export async function test_watch_topology_worker_carries_membership_questions():
         onFailure: (error) => {
           throw error;
         },
-        onInputChange: () => {},
+        onInputChange: (change) => changes.push(change.path!),
         onMembershipCandidates,
         onTopologyChange: () => {},
         onUnresolvedLookups,
@@ -95,6 +108,8 @@ export async function test_watch_topology_worker_carries_membership_questions():
       "every build is told, since the core looks for silent imports too",
     );
     const idle = client.whenIdle();
+    await client.flushNotifications();
+    assert.deepEqual(changes, ["peer.ts"]);
     channel.port1.postMessage({
       event: "candidates",
       paths: ["/project/src/created.ts"],

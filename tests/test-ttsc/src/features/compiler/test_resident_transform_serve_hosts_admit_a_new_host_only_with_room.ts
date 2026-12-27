@@ -18,6 +18,7 @@ import { authorTransformServe } from "../../internal/authorTransformServe";
  *    room, a busy one never, and no start at all when every host is busy.
  * 2. Hold one host by two owners, and retire idle hosts after each release.
  * 3. Move an owner to another invocation, and to one no host can answer.
+ * 4. Count environment scans when a single call leases and runs a host.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production registry's run, lease, release, retireIdle and dispose with hosts that live in this process, and observes which are started and which are ended.
  * @evidence contracts/testing.md#independent-expectations MAX_HOSTS and the authored order of calls fix the hosts that must run after each step.
@@ -115,6 +116,24 @@ export async function test_resident_transform_serve_hosts_admit_a_new_host_only_
     assert.deepEqual(running(), []);
 
     // An owner can hold an invocation before its host starts.
+    let scans = 0;
+    const leasedCall = call("counted");
+    leasedCall.env = new Proxy(leasedCall.env, {
+      ownKeys(target) {
+        ++scans;
+        return Reflect.ownKeys(target);
+      },
+    });
+    const answer = await ResidentTransformServeHosts.run(
+      leasedCall,
+      program.start,
+      undefined,
+      owners[1],
+    );
+    assert.ok(answer);
+    ResidentTransformServeHosts.retireIdle();
+    assert.deepEqual(running(), [Number(answer.generation)]);
+    assert.equal(scans, 1, "the lease and dispatch share one prepared call");
     ResidentTransformServeHosts.lease(call("early"), owners[1]);
     const early = await host("early");
     ResidentTransformServeHosts.retireIdle();

@@ -5,6 +5,7 @@ import (
   "errors"
   "fmt"
   "sync"
+  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -252,7 +253,7 @@ func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, root *shimas
 // imports itself.
 //
 // Linked plugins are honored on every call: registered ProgramPlugins apply
-// to the program before emit (once per Program), and registered
+// to the program before emit (once per generation), and registered
 // EmitTransformPlugins are chained after the caller's transforms in
 // registration order.
 //
@@ -274,14 +275,18 @@ func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, root *shimas
 // ordinary native emit. Declarations, declaration maps and build information
 // delegate to the native dts-only pass when that pass is required.
 //
+// In-place edits also affect declaration output. Compiler lookups keep the
+// original module names. When other programs can see the input trees, a
+// private generation provides the source files and checker during emission.
+//
 // @evidence contracts/common.md#principled-implementation Plugin AST transforms share the builtin emit context; parse-tree identity qualifies checker resolution, while native declaration emit retains compiler-owned declaration semantics.
 // @evidence contracts/common.md#clear-and-simple-design JavaScript transformation and declaration emission are separate phases with one buffered output owner and shared diagnostic classification.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported factories, original-node ownership, and compiler transformers replace hardcoded import aliases or patched checker functions; noEmitOnError withholds writes until both phases succeed.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain ordering, context integration, maps/BOM, and declaration delegation following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Compiler output paths and native containment checks govern writes; no shell or OS-specific output directory is assumed.
-// @evidence contracts/performance.md#efficient-algorithms Without effective transforms, native emission and source-map correction own the work. Preparation indexes original members of non-declaration sources upfront (indexing immutable declaration files only lazily if queried) and builds one chain per project from the shared host prefix and linked hooks. Each original source selects and runs its chain once. AST size, callback work, output bytes, path checks and declaration work govern cost.
-// @evidence contracts/performance.md#reuse-equivalent-work Linked program hooks are latched per generation, and the existing checker/resolver serves all per-file transforms instead of constructing independent compiler programs.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The invocation retains original-member references and, under noEmitOnError, all pending output text without a byte cap. Success flushes once; return ends this local ownership, not caller-held output or Program/checker lifetimes. Write failure can leave an already-written prefix; no rollback is promised.
+// @evidence contracts/performance.md#efficient-algorithms Only active callbacks need a member index and import preparation. Shared programs also reparse project sources from loaded text. Each source selects one chain. Declaration work includes a visibility query for renamed imports required by augmentations.
+// @evidence contracts/performance.md#reuse-equivalent-work One factory call supplies each linked transform. The private generation shares declarations and uses the same project assignments. Unshared programs reuse their checker and retain only changed spellings.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Even on failure the temporary checker is released and the original program restored. Output buffering under noEmitOnError holds the build until flush. A failed writer may have published a prefix.
 func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, writeFile shimcompiler.WriteFile) ([]Diagnostic, error) {
   if p == nil || p.TSProgram == nil {
     return nil, errors.New("driver: nil program")
@@ -293,6 +298,9 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   // join the per-file chain after the host's own transforms. A host that only
   // passes its own transform would otherwise link, register, and silently never
   // run the linked hooks.
+  if err := p.checkBeforeHooks(false); err != nil {
+    return nil, err
+  }
   if err := p.ApplyLinkedPlugins(); err != nil {
     return nil, err
   }
@@ -310,14 +318,29 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
     }
     return p.pluginEmitDiagnostics("analysis-only emit", result.Diagnostics)
   }
-  // noEmit returned above, so this applies exactly noEmitOnError's
-  // whole-program diagnostic gate.
-  if result := handleNoEmit(context.Background(), p.TSProgram); result != nil {
+  if selected.active && !options.EmitDeclarationOnly.IsTrue() && (atomic.LoadUint32(&p.sharedSources) != 0 || p.readOnly || p.sourceInputs != nil) {
+    restore, err := p.enterPrivateGeneration()
+    if err != nil {
+      return nil, err
+    }
+    defer restore()
+    p.pluginsApplied = true
+    if err := p.plugins.selectEmitSources(p, &selected); err != nil {
+      return nil, err
+    }
+  }
+  if result, err := p.handleNoEmit(context.Background()); err != nil {
+    return nil, err
+  } else if result != nil {
     return p.pluginEmitDiagnostics("pre-emit checking", result.Diagnostics)
   }
   if !selected.active {
+    program, err := p.programForEmit(false)
+    if err != nil {
+      return nil, err
+    }
     correctSourceMap := p.NewSourceMapCorrector()
-    result, diagnostics, err := p.EmitAllRaw(func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
+    result, diagnostics, err := p.emitAllRaw(program, func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
       corrected, err := correctSourceMap(string(fileName), text)
       if err != nil {
         return err
@@ -339,6 +362,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   if err := p.requireSingleCheckerForEmit(); err != nil {
     return nil, err
   }
+  defer p.forgetAnswers()
   // Snapshot ownership before any transformer runs, including transforms that
   // mutate their input in place or reuse a member from another source file.
   members := newOriginalMemberIndex(p.TSProgram.SourceFiles())
@@ -352,6 +376,17 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   if selected.files == nil {
     selected.files = shimcompiler.SourceFilesToEmit(host)
   }
+  var finish func()
+  // Re-export preparation starts a one-time visibility pass. Complete its
+  // local half even when a map or writer fails before declarations (#3554).
+  complete := func() {
+    if finish != nil {
+      finish()
+      finish = nil
+      p.keepChangedImports()
+    }
+  }
+  defer complete()
   for _, sf := range selected.files {
     paths := shimcompiler.OutputPathsFor(sf, options, host)
     // The compiler blocks an output that would overwrite an input or that two
@@ -360,9 +395,16 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
       ec := shimprinter.NewEmitContext()
       out := sf
       for _, transform := range selected.chainFor(sf) {
-        if next := transform(ec, out); next != nil {
-          out = next
+        // A callback can edit a different file through its captured program.
+        // Capture the entire generation once, before the first call (#3544).
+        if finish == nil {
+          finish = p.prepareEmitHooks()
         }
+        p.recordQueries(func() {
+          if next := transform(ec, out); next != nil {
+            out = next
+          }
+        })
       }
       shimast.SetParentInChildrenUnset(out.AsNode())
       restoreOriginalDeclarationSymbols(ec, out.AsNode())
@@ -435,14 +477,25 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
       }
     }
   }
+  complete()
   // The declaration pass below doubles as this lane's build-information pass,
   // so it also runs for a JavaScript-only `incremental` / `composite` project
   // that has no declarations to write at all.
   if !options.GetEmitDeclarations() && !p.emitsBuildInfo() {
-    if result := handleNoEmit(context.Background(), p.TSProgram); result != nil {
+    if result, err := p.handleNoEmit(context.Background()); err != nil {
+      return nil, err
+    } else if result != nil {
       return p.pluginEmitDiagnostics("JavaScript emit", result.Diagnostics)
     }
     return nil, output.flush()
+  }
+
+  // Choose the declaration checker only once the trees are final (#3554).
+  // After an in-place edit only the loaded checker resolved the original
+  // imports. With no callback the resident report still needs isolation.
+  program, err := p.programForEmit(false)
+  if err != nil {
+    return nil, err
   }
 
   // What the build information this pass writes does and does not claim.
@@ -457,11 +510,10 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   // come from this native declaration pass; they are not a separate certificate
   // of arbitrary plugin reads or of the hand-assembled JavaScript output.
   //
-  // ttsc itself never reads build information back (see
-  // `shimcompiler.EmitFreshWithBuildInfo`), so this asymmetry costs a ttsc
-  // rebuild nothing.
+  // This plugin path starts each incremental emit with no prior snapshot
+  // (see shimcompiler.EmitFreshWithBuildInfoFiltered).
   var wfMu sync.Mutex
-  result := p.emitProgram(shimcompiler.EmitOptions{
+  result, err := p.emitProgram(program, shimcompiler.EmitOptions{
     EmitOnly: shimcompiler.EmitOnlyDts,
     WriteFile: func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
       wfMu.Lock()
@@ -480,6 +532,9 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
       return output.write(fileName, text, data)
     },
   })
+  if err != nil {
+    return nil, err
+  }
   var diagnostics []Diagnostic
   if result != nil && len(result.Diagnostics) != 0 {
     var err error

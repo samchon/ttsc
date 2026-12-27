@@ -1,5 +1,8 @@
 /** One comparison of the published ttsc with the checkout, as it is reported. */
 export interface ITtscBenchmarkPerformanceRelease {
+  /** Version measured by one matrix job. Absent for a paired comparison. */
+  variant?: ITtscBenchmarkPerformanceRelease.Variant;
+
   /** Lane whose measures the comparison holds. */
   lane: ITtscBenchmarkPerformanceRelease.Lane;
 
@@ -9,7 +12,10 @@ export interface ITtscBenchmarkPerformanceRelease {
   /** Number of logical processors of the machine. */
   processors: number;
 
-  /** Installed ttsc version of the published variant. */
+  /** First reported CPU model per installation, absent in older reports. */
+  cpuModels?: Partial<Record<ITtscBenchmarkPerformanceRelease.Variant, string>>;
+
+  /** Published version for the comparison, verified by the release job. */
   release: string;
 
   /** Commit of the measured checkout. */
@@ -17,10 +23,52 @@ export interface ITtscBenchmarkPerformanceRelease {
 
   /** Measures in the order in which they were first recorded. */
   measures: ITtscBenchmarkPerformanceRelease.IMeasure[];
+
+  /** One process breakdown per observed watch edit turn, absent otherwise. */
+  editPeaks?: ITtscBenchmarkPerformanceRelease.IEditPeak[];
 }
 
 /** Types shared by the modules of the release comparison. */
 export namespace ITtscBenchmarkPerformanceRelease {
+  /** A process table selected at a peak or an idle checkpoint. */
+  export interface IReading {
+    /** Work in progress at the sample, empty outside watch edits. */
+    phase: string;
+
+    /** Resident memory of the process tree in MiB. */
+    total: number;
+
+    /** Resident memory of the root process in MiB, zero after it exits. */
+    launcher: number;
+
+    /** Resident memory of all other tree members in the same sample in MiB. */
+    descendants: number;
+
+    /** One row per descendant, absent without a pre-edit sample. */
+    processes?: IProcessMemory[];
+  }
+
+  /** A descendant present in the selected process table. */
+  export interface IProcessMemory {
+    /** Sanitized command name, "unknown" if unavailable. */
+    command: string;
+
+    /** Resident memory in the selected sample in MiB. */
+    resident: number;
+
+    /** Resident memory in MiB before edits, absent for a new process. */
+    before?: number;
+  }
+
+  /** Peak of one watch edit turn, tagged for the paired report. */
+  export interface IEditPeak extends IReading {
+    /** Watch project measured in this turn. */
+    kind: Kind;
+
+    /** Installation that ran this turn. */
+    variant: Variant;
+  }
+
   /** Independent part of the comparison that one CI job runs. */
   export type Lane =
     | "launch"
@@ -70,6 +118,9 @@ export namespace ITtscBenchmarkPerformanceRelease {
 
     /** Samples of each variant, in the order in which they were taken. */
     samples: Record<Variant, number[]>;
+
+    /** Elapsed ms through the last write, in sample order for burst totals. */
+    writeSpans?: Partial<Record<Variant, number[]>>;
   }
 
   /** Middle half of a sample list. */
@@ -96,6 +147,9 @@ export namespace ITtscBenchmarkPerformanceRelease {
      * when the command says it is idle.
      */
     peak: number | undefined;
+
+    /** Process split at the launch peak in MiB, absent on timing turns. */
+    breakdown?: IReading;
 
     /**
      * Resident memory of those processes that are not Node's, when the command

@@ -19,7 +19,7 @@ interface Edges {
   /** Runs inside the build, after its outputs were written. */
   after: (emitDir: string, edges: Edges) => void;
   change: (result: TtscBuildResult, emitDir: string) => TtscBuildResult;
-  defer: boolean;
+  defer: boolean | ((built: boolean, decisions: readonly string[]) => never);
 }
 
 /**
@@ -34,8 +34,8 @@ interface Edges {
  *    Ask for another request's build, for a build whose input moved, without a
  *    name and without a store: each builds, and only the moved one is
  *    replaced.
- * 2. Rewrite the outputs between two reads of a deferred publication, and let one
- *    fail: both report it, finish and free the request.
+ * 2. Refuse a fresh or adopted publication, rewrite outputs between deferred reads
+ *    or fail a read. Each failure frees the request.
  * 3. Follow the order in which moved inputs are asked first.
  * 4. Restore and adopt a build, compare each path with the new folder, and rewrite
  *    the restored output: the store keeps its own. Park a build whose outputs
@@ -43,7 +43,7 @@ interface Edges {
  *
  * @evidence contracts/testing.md#behavioral-verification The production store publishes, restores and parks real files; the count of builds, the reported reason and the store's folders show each outcome.
  * @evidence contracts/testing.md#independent-expectations The test names every folder, output and moved input, so each expected path and order follows from the scenario.
- * @evidence contracts/testing.md#distinguishing-cases An admitted build is stored and reused; each other row changes one fact and must build again.
+ * @evidence contracts/testing.md#distinguishing-cases Each refused build changes one fact. A parked transfer must reach the recipient without rebuilding. Both transfers hold admission until refusal and release it immediately afterwards.
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary tree and starts no process.
  */
 export async function test_runtimebuildcache_publishes_only_a_proven_and_still_build(): Promise<void> {
@@ -89,7 +89,13 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       admit: () => edges.admitted,
       record: (fresh) => edges.record(fresh),
       recordParked: (parked) => parked,
-      defer: edges.defer ? (value) => (publication = value) : undefined,
+      defer: edges.defer
+        ? (value) => {
+            if (typeof edges.defer === "function")
+              edges.defer(built, decisions);
+            publication = value;
+          }
+        : undefined,
       onDecision: ({ outcome, reason }) =>
         decisions.push(reason === undefined ? outcome : `${outcome} ${reason}`),
       build: () => {
@@ -285,6 +291,40 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       assert.equal(request(directory).built, true);
     });
 
+  // Adoption takes its own admission outside the fresh producer's finally.
+  for (const source of ["transfer", "adoption"]) {
+    ledger.row(`a refused ${source} releases admission`, () => {
+      const directory = store();
+      const parked = source === "adoption";
+      if (parked) request(directory, { defer: true }).publication!.park();
+      let lock: string | undefined;
+      const refused = new Error("transfer refused");
+      assert.throws(
+        () =>
+          request(directory, {
+            defer: (built, decisions) => {
+              assert.equal(built, !parked);
+              assert.equal(decisions.includes("reused parked"), parked);
+              const name = fs
+                .readdirSync(directory)
+                .find((file) => file.endsWith(".lock"));
+              assert.ok(name);
+              lock = path.join(directory, name);
+              const early = RuntimeBuildAdmission.tryEnter(lock);
+              early?.release();
+              assert.equal(early, undefined, "admission ended before transfer");
+              throw refused;
+            },
+          }),
+        (error: unknown) => error === refused,
+      );
+      assert.ok(lock);
+      const held = RuntimeBuildAdmission.tryEnter(lock);
+      assert.ok(held, `refused ${source} kept the request`);
+      held.release();
+    });
+  }
+
   // 3. The inputs that moved last are asked first, by any later request.
   ledger.row("the order of moved inputs", () => {
     const ordered = store();
@@ -383,7 +423,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       RuntimeBuildCache.park({
         outputs: path.join(root, "absent"),
         parked,
-        job: { format: "ttsx-runtime-parked-v1" },
+        job: { format: "ttsx-runtime-parked-v2" },
       }),
       false,
     );

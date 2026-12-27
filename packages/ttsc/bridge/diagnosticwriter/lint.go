@@ -21,7 +21,6 @@ import (
   "github.com/microsoft/TypeScript/tsc/internal/diagnostics"
   inner "github.com/microsoft/TypeScript/tsc/internal/diagnosticwriter"
   "github.com/microsoft/TypeScript/tsc/internal/locale"
-  "github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
 
 // LintCategory selects warning vs error rendering. Warnings render yellow,
@@ -352,15 +351,10 @@ func FormatMixedDiagnostics(
   if len(all) == 0 {
     return 0
   }
-  options := &inner.FormattingOptions{
-    Locale:           locale.Default,
-    CaseSensitivity:  tspath.CaseSensitive,
-    CurrentDirectory: displayDirectory(currentDirectory),
-    NewLine:          "\n",
-  }
+  options := NewFormattingOptions(currentDirectory)
   slices.SortFunc(all, compareMixedDiagnostics)
-  inner.FormatDiagnosticsWithColorAndContext(output, all, options)
-  inner.WriteErrorSummaryText(output, all, options)
+  FormatDiagnosticsWithColorAndContext(output, all, options)
+  WriteErrorSummaryText(output, all, options)
   return errors
 }
 

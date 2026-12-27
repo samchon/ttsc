@@ -18,10 +18,11 @@ import (
 //
 // The generator must calculate its entire output independently of its previous
 // file. Private references and exports from another shim cannot replace the
-// owning package's public constants.
+// owning package's public constants. Test files cannot supply constants or
+// choose the package name of generated code (samchon/ttsc#3080).
 //
 //  1. Type-check a literal enum and scan real authored shim files.
-//  2. Generate missing members despite private and foreign-package references.
+//  2. Generate missing members despite private, foreign and test references.
 //     Repeat generation and require identical bytes and complete public coverage.
 //  3. Remove authored constants and retain the existing public family on repeated runs.
 //  4. Add a sibling, then hand all constants to authored exports without duplicates.
@@ -52,6 +53,10 @@ func privateReference() { _ = innerast.Beta }
   write("checker/shim.go", `package checker
 import innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
 const ForeignBeta = innerast.Beta
+`)
+  write("ast/aaa_test.go", `package ast_test
+import innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
+const TestBeta = innerast.Beta
 `)
   upstream := func(expanded bool) map[string]*packages.Package {
     t.Helper()
@@ -123,6 +128,12 @@ const ( Alpha Mode = iota; Beta; Delta )
     }
   }
   first := generate(false)
+  if !bytes.Contains(first, []byte("\npackage ast\n")) {
+    t.Errorf("test package selected for production output:\n%s", first)
+  }
+  if !bytes.Contains(first, []byte("innerast.Beta")) {
+    t.Errorf("test-only selector concealed Beta:\n%s", first)
+  }
   assertMembers(false, []string{"Alpha", "Beta", "Delta"})
   second := generate(false)
   if !bytes.Equal(first, second) {

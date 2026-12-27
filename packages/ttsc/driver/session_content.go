@@ -4,6 +4,7 @@ import (
   "path/filepath"
   "slices"
 
+  "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/tspath"
 )
 
@@ -31,8 +32,8 @@ import (
 // @evidence contracts/common.md#meaningful-documentation The comment states the certificate and every refusal.
 // @evidence contracts/portability.md#os-neutral-implementation Only absolute paths are accepted, and each is looked up and re-read under the Program's own file name.
 // @evidence contracts/performance.md#efficient-algorithms Linear in the certified files and the Program's update.
-// @evidence contracts/performance.md#reuse-equivalent-work Unchanged files keep their parsed trees, observations and projections.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The overlay replaces the old texts, which are released with the previous update.
+// @evidence contracts/performance.md#reuse-equivalent-work Input observers and the compiler read the same installed batch. Unchanged files keep their parsed trees, observations and projections.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The overlay and any snapshot retain the latest text. An exact comparison with an unchanged parsed input lets those views release the redundant copy.
 func (s *Session) AdvanceContent(paths []string, document string) (moved []string, updates, loads, reads int, ok bool) {
   p := s.prog
   if p == nil || p.TSProgram == nil || p.mapped || !p.astsClean() || !p.projectionsCanAdvance() {
@@ -47,18 +48,21 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   }
   // Two spellings of one member, as a client path and the Program's name for
   // it, advance it once.
-  files := make([]tspath.RootedFilePath, 0, len(paths))
-  seen := make(map[tspath.RootedFilePath]struct{}, len(paths))
-  if slices.ContainsFunc(paths, func(path string) bool { return !filepath.IsAbs(path) }) || !s.Accepts(paths...) {
+  if slices.ContainsFunc(paths, func(path string) bool { return !filepath.IsAbs(path) }) {
     return nil, 0, 0, 0, false
   }
-  for _, path := range paths {
-    member := s.sourceFile(path)
-    if _, ok := seen[member.FileName()]; ok {
-      continue
+  files := make([]tspath.RootedFilePath, 0, len(paths))
+  members := make([]*ast.SourceFile, 0, len(paths))
+  seen := make(map[tspath.RootedFilePath]struct{}, len(paths))
+  if !s.accepts(paths, func(file *ast.SourceFile) {
+    name := file.FileName()
+    if _, ok := seen[name]; !ok {
+      seen[name] = struct{}{}
+      files = append(files, name)
+      members = append(members, file)
     }
-    seen[member.FileName()] = struct{}{}
-    files = append(files, member.FileName())
+  }) {
+    return nil, 0, 0, 0, false
   }
   disk := DefaultFS()
   var texts []string
@@ -80,10 +84,10 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   for index, file := range files {
     moved[index] = string(file)
     edits[index] = SessionEdit{Path: string(file), Content: texts[index]}
-    s.overlay.Set(string(file), texts[index])
   }
-  // The recorded digests follow the text before the compiler reads it, so its
-  // reads repeat them instead of contradicting them.
+  s.advancing = true
+  defer func() { s.advancing = false }()
+  s.install(edits)
   if p.inputObserver != nil {
     p.inputObserver.reread(files)
   }
@@ -92,9 +96,7 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   }
   p.ResetSourceProjection()
   p.replacedInputs = nil
-  s.advancing = true
-  updates, loads = s.ApplyAll(edits)
-  s.advancing = false
+  updates, loads = s.applyInstalled(edits, members)
   if snapshot != nil {
     snapshot.invocation = compilationSnapshotData{}
   }

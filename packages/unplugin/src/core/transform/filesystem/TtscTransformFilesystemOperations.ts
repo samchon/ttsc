@@ -1,20 +1,20 @@
 import type fs from "node:fs";
 import type {
   ITtscCompilerContext,
-  ITtscCompilerTransformReuse,
   ITtscCompilerTransformation,
+  TtscCompilerTransformRequest,
 } from "ttsc";
 import type { FilesystemPathIdentityOperations } from "ttsc/path-identity";
 import type { PluginBuildEnvironmentReadings } from "ttsc/plugin-source";
 
 /**
- * Cache-owned synchronous filesystem reads used by transform validation.
+ * A cache's input reads, compiler, shared store operations and watchers.
  *
- * @evidence contracts/common.md#principled-implementation Capture and validation share one operation table, so evidence from different observed filesystems cannot be mixed implicitly.
- * @evidence contracts/common.md#clear-and-simple-design Read, path-policy, and optional watch capabilities form one structural boundary; proof algorithms remain in their consumers.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Explicit capability injection avoids native monkeypatching and does not introduce a production branch that recognizes test inputs.
- * @evidence contracts/common.md#meaningful-documentation Member comments distinguish ordinary versus bigint metadata, following versus link reads, and backend watch limitations.
- * @evidence contracts/portability.md#os-neutral-implementation OS-neutral operations expose directory case and path-platform policy with native filesystem observations, without promising that one OS name determines every volume's capability.
+ * @evidence contracts/common.md#principled-implementation Capture and validation share one operation table. The cache supplies its asynchronous store operations to its own claims without changing the proofs required for sharing.
+ * @evidence contracts/common.md#clear-and-simple-design The interface groups reads, path policy, compilation and watches. The store takes Node's asynchronous operations as one optional table.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Each cache can supply operations without replacing native methods or changing another cache.
+ * @evidence contracts/common.md#meaningful-documentation Member comments distinguish ordinary and bigint metadata, following and link reads, watch limitations and the native ownership checks that store operations cannot replace.
+ * @evidence contracts/portability.md#os-neutral-implementation The view exposes directory case and path policy. Shared store operations use native paths and leave lock ownership with the native filesystem.
  * @evidenceExclude contracts/performance.md#efficient-algorithms
  *   TtscTransformFilesystemOperations only declares a shape; it has no
  *   computation at runtime.
@@ -227,7 +227,7 @@ export interface TtscTransformFilesystemOperations {
    */
   compile?: (
     context: ITtscCompilerContext,
-    reuse: ITtscCompilerTransformReuse | undefined,
+    reuse: TtscCompilerTransformRequest | undefined,
   ) => Promise<ITtscCompilerTransformation>;
 
   /**
@@ -247,6 +247,13 @@ export interface TtscTransformFilesystemOperations {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the signature is declared here; the cost belongs to its implementation.
    */
   pause?: (milliseconds: number) => Promise<unknown>;
+
+  /**
+   * Optional asynchronous store operations. Defaults to Node's filesystem.
+   *
+   * Lock ownership checks still use the native filesystem.
+   */
+  storeIO?: typeof fs.promises;
 
   /**
    * Open one directory's change notification, or throw when the observed

@@ -16,20 +16,27 @@ import (
 //
 // Creating, deleting or renaming a file moves an answer without any event the
 // host is sure to receive: the target can lie outside the Program. Each cycle
-// therefore lists every directory an answer read once. It resolves again the
-// targets of directories whose entries changed or could not be listed, and those
-// no listing decides alone, such as a link. A target with another answer becomes
-// stale, which makes its importers run their rules again.
+// therefore checks the listings a retained answer needs. It probes again
+// when a directory changed or could not be listed, or when a listing alone
+// cannot decide a target, such as a link. A changed answer makes its importers
+// run their rules again.
 type importTargets struct {
   mu          sync.Mutex
   targets     map[string]*importTarget
   directories map[string]*probedDirectory
   // listings holds what this cycle read of a directory.
   listings map[string]*directoryListing
+  reading  map[string]*importRead[directoryListing]
+  probing  map[string]*importRead[importTarget]
+  // A borrowed check publishes only what its current readers ask for. The
+  // previous answers are candidates until a reader confirms them (#3236).
+  previous map[string]*importTarget
   // version counts the cycles that found a stale target.
   version uint64
-  // retained is the number of targets the last sweep left.
-  retained int
+  // Only a standalone resident host refreshes earlier answers eagerly.
+  // Check new answers and those that lost their last reader at cycle end.
+  standalone bool
+  candidates []*importTarget
   // inputs records the directories and links this cycle's answers rest on. It is
   // nil in a check that records no inputs, and between two cycles of a resident
   // host. A linked check always records them.
@@ -38,6 +45,7 @@ type importTargets struct {
   // kept proofs belong to, since each holds the physical path of its directory.
   paths           *physicalPaths
   pathsGeneration uint64
+  confirmPaths    bool
   work            importTargetWork
 }
 
@@ -54,6 +62,10 @@ type importTarget struct {
   stale bool
   // followed marks an answer no listing decides alone, such as a link's.
   followed bool
+  // indexed means the search reached the index files inside the target.
+  indexed bool
+  // readers counts references from standalone cached file results.
+  readers int
 }
 
 // probedDirectory is a directory some target read.
@@ -88,6 +100,8 @@ type directoryListing struct {
   entries map[string]entryKind
   // folded holds the names without case, which a filesystem may ignore.
   folded map[string]struct{}
+  // same means the entries still answer the previous cycle's questions.
+  same bool
 }
 
 func newImportTargets() *importTargets {
@@ -95,6 +109,8 @@ func newImportTargets() *importTargets {
     targets:     map[string]*importTarget{},
     directories: map[string]*probedDirectory{},
     listings:    map[string]*directoryListing{},
+    reading:     map[string]*importRead[directoryListing]{},
+    probing:     map[string]*importRead[importTarget]{},
   }
 }
 
@@ -190,41 +206,121 @@ func (l *directoryListing) kind(name string) entryKind {
   return entryMissing
 }
 
-// listing returns this cycle's reading of directory.
-func (t *importTargets) listing(directory string) *directoryListing {
+// importRead belongs to one in-flight question. A probe can ask for a listing
+// under the same name, so each kind of question has its own pending map.
+type importRead[T any] struct {
+  done   chan struct{}
+  answer *T
+  fault  any
+}
+
+// readImportOnce shares the read itself, including its input observations.
+// Other names may proceed while the owner is outside the lock (#3236).
+func readImportOnce[T any](t *importTargets, name string, answers map[string]*T, pending map[string]*importRead[T], read func(string) *T) (answer *T) {
   t.mu.Lock()
-  listing := t.listings[directory]
+  if answer := answers[name]; answer != nil {
+    t.mu.Unlock()
+    return answer
+  }
+  if active, busy := pending[name]; busy {
+    if active == nil {
+      active = &importRead[T]{done: make(chan struct{})}
+      pending[name] = active
+    }
+    t.mu.Unlock()
+    <-active.done
+    if active.fault != nil {
+      panic(active.fault)
+    }
+    return active.answer
+  }
+  // Only an overlapping reader needs a channel.
+  pending[name] = nil
   t.mu.Unlock()
-  if listing != nil {
-    return listing
-  }
-  read := t.read(directory)
+  defer func() {
+    fault := recover()
+    t.mu.Lock()
+    if active := pending[name]; active != nil {
+      active.answer, active.fault = answer, fault
+      close(active.done)
+    }
+    delete(pending, name)
+    if fault == nil {
+      answers[name] = answer
+    }
+    t.mu.Unlock()
+    if fault != nil {
+      panic(fault)
+    }
+  }()
+  return read(name)
+}
+
+func (t *importTargets) listing(directory string) *directoryListing {
+  return readImportOnce(t, directory, t.listings, t.reading, t.currentListing)
+}
+
+func (t *importTargets) currentListing(directory string) *directoryListing {
   t.mu.Lock()
-  defer t.mu.Unlock()
-  if listing = t.listings[directory]; listing == nil {
-    t.work.listings++
-    listing = read
-    t.listings[directory] = read
+  t.work.listings++
+  t.mu.Unlock()
+  if t.previous == nil {
+    return t.read(directory)
   }
+  before := t.directories[directory]
+  if before != nil && before.proof != nil && t.proofStillNames(directory, before.proof) {
+    listing := newDirectoryListing(os.ReadDir(directory))
+    if listing.digest == before.digest && !listing.failed && !listing.missing {
+      t.inputs.recordDirectory(directory, before.proof)
+      listing.proof, listing.same = before.proof, true
+      return listing
+    }
+  }
+  listing := t.read(directory)
+  listing.same = before != nil && listing.digest == before.digest && !listing.failed
   return listing
+}
+
+// A replaced parent link can leave the same names in another directory.
+// Selection already confirmed the Program's directories. Check any other
+// physical spelling before listing, without adding it to the source index.
+func (t *importTargets) proofStillNames(directory string, proof *nativeInputPredicate) bool {
+  if !t.confirmPaths {
+    return true
+  }
+  if current := t.paths.directories[directory]; current != nil && current.generation == t.pathsGeneration {
+    return equalObservedString(proof.Realpath, &current.physical)
+  }
+  return equalObservedString(proof.Realpath, t.inputs.physicalPath(directory))
 }
 
 // resolve returns the file the import path target names.
 func (t *importTargets) resolve(target string) *importTarget {
-  t.mu.Lock()
-  known := t.targets[target]
-  t.mu.Unlock()
-  if known != nil {
-    return known
+  return readImportOnce(t, target, t.targets, t.probing, t.currentTarget)
+}
+
+func (t *importTargets) currentTarget(target string) *importTarget {
+  before := t.previous[target]
+  // A new file can shadow a directory. Only a still-equal parent permits
+  // consulting the earlier index directory before resolving the name.
+  if before != nil && !before.followed && t.listing(filepath.Dir(target)).same && (!before.indexed || t.listing(target).same) {
+    return before
   }
   answer, read := t.probe(target)
+  answer.indexed = len(read) == 2
   t.mu.Lock()
   defer t.mu.Unlock()
-  if known = t.targets[target]; known != nil {
-    return known
-  }
   t.work.resolutions++
-  t.targets[target] = answer
+  if t.previous != nil {
+    if before != nil && before.ok == answer.ok && before.path == answer.path {
+      before.followed, before.indexed = answer.followed, answer.indexed
+      return before
+    }
+    return answer
+  }
+  if t.standalone {
+    t.candidates = append(t.candidates, answer)
+  }
   for _, directory := range read {
     probed := t.directories[directory]
     if probed == nil {
@@ -300,39 +396,53 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
   return answer, read
 }
 
-// followPaths drops the kept proofs whose directory has another physical path
-// now. A link that leads to equal names elsewhere leaves every listing as it is.
-//
-// The host's path index answers for the directories. It keeps only those that hold
-// sources, which the cycle asks it for anyway, and resolves any other one again.
-// The caller lists the directories afterwards, so a link that moves in between
-// leaves the old path in a proof, which a later comparison refuses.
-func (t *importTargets) followPaths(paths *physicalPaths, workers int) {
-  if t.paths == paths && t.pathsGeneration == paths.generation {
-    return
-  }
+// beginBorrowed leaves previous answers available without adding their proofs
+// to a new check. Only a rule or a reusable finding can claim one (#3236).
+func (t *importTargets) beginBorrowed(paths *physicalPaths) {
+  t.confirmPaths = t.paths != paths || t.pathsGeneration != paths.generation
   t.paths, t.pathsGeneration = paths, paths.generation
-  var proven []string
-  for directory, probed := range t.directories {
-    if probed.proof != nil {
-      proven = append(proven, directory)
+  if t.previous == nil {
+    t.previous = map[string]*importTarget{}
+  }
+  t.previous, t.targets = t.targets, t.previous
+}
+
+// confirmTargets validates the dependencies of a cached answer before the
+// caller uses it. The standalone host already refreshed its index and can
+// use its version. A borrowed check has to record even an unchanged answer.
+func (t *importTargets) confirmTargets(targets []*importTarget) bool {
+  if t == nil || t.previous == nil || t.inputs == nil {
+    return true
+  }
+  for _, target := range targets {
+    if t.resolve(target.query) != target {
+      return false
     }
   }
-  paths.confirm(proven, workers)
-  for _, directory := range proven {
-    probed := t.directories[directory]
-    if !equalObservedString(probed.proof.Realpath, &paths.directories[directory].physical) {
-      probed.proof = nil
+  return true
+}
+
+// finishBorrowed keeps the digests of the directories this cycle actually
+// listed. Neither an abandoned target nor its retired proof enters the next one.
+func (t *importTargets) finishBorrowed() {
+  clear(t.previous)
+  for directory := range t.directories {
+    if t.listings[directory] == nil {
+      delete(t.directories, directory)
     }
+  }
+  for directory, listing := range t.listings {
+    probed := t.directories[directory]
+    if probed == nil {
+      probed = &probedDirectory{}
+      t.directories[directory] = probed
+    }
+    probed.digest, probed.proof = listing.digest, listing.proof
   }
 }
 
-// refresh starts a cycle: it lists the directories earlier answers read and
-// resolves again what their changes can have moved. No walk may run meanwhile.
-//
-// The kept answers rest on these directories in this cycle too, so inputs gets a
-// record of each. An unchanged directory without links brings its earlier proof,
-// which spares it the questions a new proof asks beside the listing.
+// refresh starts a standalone cycle. It lists the directories earlier answers
+// read and resolves what their changes can have moved before any walk starts.
 func (t *importTargets) refresh(workers int) {
   clear(t.listings)
   directories := make([]string, 0, len(t.directories))
@@ -342,15 +452,6 @@ func (t *importTargets) refresh(workers int) {
   listings := make([]*directoryListing, len(directories))
   runWorkers(workers, len(directories), func(i int) {
     directory := directories[i]
-    if probed := t.directories[directory]; t.inputs != nil && probed.proof != nil {
-      listing := newDirectoryListing(os.ReadDir(directory))
-      if listing.digest == probed.digest && !listing.failed && !listing.missing {
-        t.inputs.recordDirectory(directory, probed.proof)
-        listing.proof = probed.proof
-        listings[i] = listing
-        return
-      }
-    }
     listings[i] = t.read(directory)
   })
   t.work.listings += len(directories)
@@ -389,9 +490,14 @@ func (t *importTargets) refresh(workers int) {
     if before == nil {
       continue
     }
+    // A file can shadow an index, or the directory itself can disappear.
+    // Other imports may still read this directory as their parent (#3273).
+    if before.indexed && !next.indexed && filepath.Dir(target) != target {
+      t.dropDirectoryTarget(target, target)
+    }
     if next.ok == before.ok && next.path == before.path {
       // The importers keep the object they read, with what now decides it.
-      before.followed = next.followed
+      before.followed, before.indexed = next.followed, next.indexed
       t.targets[target] = before
       continue
     }
@@ -402,28 +508,30 @@ func (t *importTargets) refresh(workers int) {
   }
 }
 
-// crowded reports whether a sweep is due. Sweeping only after the targets have
-// doubled keeps its cost proportional to the targets that were added.
-func (t *importTargets) crowded() bool { return len(t.targets) > 2*t.retained+256 }
+// finishStandalone waits for all file replacements and sibling removals.
+// A new reader can take over an answer that an earlier one released (#3298).
+func (t *importTargets) finishStandalone() {
+  for _, answer := range t.candidates {
+    target := answer.query
+    if answer.readers != 0 || t.targets[target] != answer {
+      continue
+    }
+    delete(t.targets, target)
+    parent := filepath.Dir(target)
+    t.dropDirectoryTarget(parent, target)
+    if answer.indexed && parent != target {
+      t.dropDirectoryTarget(target, target)
+    }
+  }
+  t.candidates = nil
+}
 
-// sweep drops the targets no retained result read.
-func (t *importTargets) sweep(live map[*importTarget]struct{}) {
-  for target, answer := range t.targets {
-    if _, ok := live[answer]; !ok {
-      delete(t.targets, target)
-    }
+func (t *importTargets) dropDirectoryTarget(directory, target string) {
+  probed := t.directories[directory]
+  delete(probed.targets, target)
+  if len(probed.targets) == 0 {
+    delete(t.directories, directory)
   }
-  for directory, probed := range t.directories {
-    for target := range probed.targets {
-      if t.targets[target] == nil {
-        delete(probed.targets, target)
-      }
-    }
-    if len(probed.targets) == 0 {
-      delete(t.directories, directory)
-    }
-  }
-  t.retained = len(t.targets)
 }
 
 // externalReads records what one file's rules read outside its source.

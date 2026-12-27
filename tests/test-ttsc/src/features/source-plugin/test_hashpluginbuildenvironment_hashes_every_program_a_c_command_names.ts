@@ -212,7 +212,7 @@ export function test_hashpluginbuildenvironment_hashes_every_program_a_c_command
     [secondToolDir, "bravo"],
   ] as const) {
     fs.mkdirSync(directory);
-    fs.writeFileSync(path.join(directory, toolName), bytes);
+    fs.writeFileSync(path.join(directory, toolName), bytes, { mode: 0o755 });
   }
   const key = (toolDirectory: string): string =>
     computeCacheKey({

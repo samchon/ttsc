@@ -5,7 +5,8 @@ import { AuthoredWatchLoop } from "../../internal/AuthoredWatchLoop";
 
 /**
  * Verifies a watcher the system ended is reported and opened again, and that
- * every later build loads its Program anew.
+ * every later build loads its Program anew. Losing a recursive watch that also
+ * covered tsconfig.json requires reselecting the execution too (#3218).
  *
  * What was written while nothing listened reaches no event. A build that takes
  * its list for complete would keep an old output of it, and one told only of a
@@ -20,14 +21,30 @@ import { AuthoredWatchLoop } from "../../internal/AuthoredWatchLoop";
  *    hears again after that build.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop runs with the real topology over a real project; the builds it starts, their change records and the printed errors are observed.
- * @evidence contracts/testing.md#independent-expectations Each change record is written beside its write, and the absent claim follows from the time nothing listened.
- * @evidence contracts/testing.md#distinguishing-cases An edit after the end, a write during it, an end that repeats at once, and a delegated change alone.
- * @evidence contracts/testing.md#execution-ownership The unit owns its temporary project; events, builds and signals are supplied, so no process, thread or native watcher starts.
+ * @evidence contracts/testing.md#independent-expectations Only the project root covers tsconfig.json. The reported directory and every later batch must agree with the expected coverage.
+ * @evidence contracts/testing.md#distinguishing-cases Both directory layouts see an edit after failure, a silent write, repeated failures and a delegated change alone.
+ * @evidence contracts/testing.md#execution-ownership The unit owns both temporary projects and supplies events, builds and signals. No process, thread or native watcher starts.
  */
 export async function test_watch_loop_opens_a_watcher_the_system_ended_again(): Promise<void> {
-  const [project] = await AuthoredWatchLoop.projects(1);
-  const watch = AuthoredWatchLoop.open(project!);
+  const [separate, shared] = await AuthoredWatchLoop.projects(2);
+  await recover(separate!, "linux");
+  await recover(shared!, "win32");
+}
+
+/** End the source watch alone or the recursive watch of the whole project. */
+async function recover(
+  project: string,
+  platform: "linux" | "win32",
+): Promise<void> {
+  const watch = AuthoredWatchLoop.open(project, [], false, {
+    platform,
+    streams: () => false,
+  });
   const { at, builds } = watch;
+  const shared = platform === "win32";
+  const location = shared ? "." : "src";
+  const sourceChange = (file: string) =>
+    shared ? { reload: true } : { changed: [at(file)], invalidate: true };
   try {
     assert.equal(await watch.settle(), 1);
     builds.length = 0;
@@ -35,28 +52,25 @@ export async function test_watch_loop_opens_a_watcher_the_system_ended_again(): 
     // 1.
     watch.fail(new Error("too many files"));
     assert.equal(await watch.settle(), 1);
-    assert.match(
-      watch.errors.splice(0).join(""),
-      /^\[ttsc\] watch error on \S+: too many files\n/,
-    );
+    assert.deepEqual(watch.errors.splice(0), [
+      `[ttsc] watch error on ${location}: too many files\n`,
+    ]);
     watch.edit("main.ts");
     assert.equal(await watch.settle(), 2);
-    assert.deepEqual(builds.splice(0), [
-      { changed: [at("main.ts")], invalidate: true },
-    ]);
+    assert.deepEqual(
+      builds.splice(0),
+      [sourceChange("main.ts")],
+      shared ? "lost recursive configuration coverage" : "lost source coverage",
+    );
 
     // 2.
     watch.fail(new Error("ended"));
     fs.writeFileSync(at("peer.ts"), "export const silent = 1;\n");
     assert.equal(await watch.settle(), 3);
-    assert.deepEqual(builds.splice(0), [
-      { changed: [at("peer.ts")], invalidate: true },
-    ]);
+    assert.deepEqual(builds.splice(0), [sourceChange("peer.ts")]);
     watch.edit("peer.ts");
     assert.equal(await watch.settle(), 4);
-    assert.deepEqual(builds.splice(0), [
-      { changed: [at("peer.ts")], invalidate: true },
-    ]);
+    assert.deepEqual(builds.splice(0), [sourceChange("peer.ts")]);
 
     // 3.
     for (const _ of [1, 2]) {
@@ -69,10 +83,11 @@ export async function test_watch_loop_opens_a_watcher_the_system_ended_again(): 
     watch.edit("main.ts");
     assert.equal(await watch.settle(), 6);
     assert.deepEqual(builds.splice(0), [
-      { invalidate: true },
-      { changed: [at("main.ts")], invalidate: true },
+      shared ? { reload: true } : { invalidate: true },
+      sourceChange("main.ts"),
     ]);
-    assert.equal(watch.errors.splice(0).length, 3);
+    const ended = `[ttsc] watch error on ${location}: ended\n`;
+    assert.deepEqual(watch.errors.splice(0), [ended, ended, ended]);
   } finally {
     await watch.stop();
   }

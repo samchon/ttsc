@@ -20,9 +20,7 @@ func ComputePositionOfLineAndByteOffset(p0 []tsccore.TextPos, p1 int, p2 int) in
   return tscscanner.ComputePositionOfLineAndByteOffset(p0, p1, p2)
 }
 
-// ComputePositionOfLineAndUTF16Character holds the bridge function: its signature uses a type no bridge
-// exposes (github.com/microsoft/TypeScript/tsc/internal/core.UTF16Offset).
-var ComputePositionOfLineAndUTF16Character = tscscanner.ComputePositionOfLineAndUTF16Character
+var ComputePositionOfLineAndUTF16Character func([]tsccore.TextPos, int, tsccore.UTF16Offset, string, bool) int = tscscanner.ComputePositionOfLineAndUTF16Character
 
 func DeclarationNameToString(p0 *tscast.Node) string {
   return tscscanner.DeclarationNameToString(p0)
@@ -56,9 +54,7 @@ func GetECMALineAndByteOffsetOfPosition(p0 tscast.SourceFileLike, p1 int) (int, 
   return tscscanner.GetECMALineAndByteOffsetOfPosition(p0, p1)
 }
 
-// GetECMALineAndUTF16CharacterOfPosition holds the bridge function: its signature uses a type no bridge
-// exposes (github.com/microsoft/TypeScript/tsc/internal/core.UTF16Offset).
-var GetECMALineAndUTF16CharacterOfPosition = tscscanner.GetECMALineAndUTF16CharacterOfPosition
+var GetECMALineAndUTF16CharacterOfPosition func(tscast.SourceFileLike, int) (int, tsccore.UTF16Offset) = tscscanner.GetECMALineAndUTF16CharacterOfPosition
 
 func GetECMALineOfPosition(p0 tscast.SourceFileLike, p1 int) int {
   return tscscanner.GetECMALineOfPosition(p0, p1)
@@ -72,9 +68,7 @@ func GetECMAPositionOfLineAndByteOffset(p0 tscast.SourceFileLike, p1 int, p2 int
   return tscscanner.GetECMAPositionOfLineAndByteOffset(p0, p1, p2)
 }
 
-// GetECMAPositionOfLineAndUTF16Character holds the bridge function: its signature uses a type no bridge
-// exposes (github.com/microsoft/TypeScript/tsc/internal/core.UTF16Offset).
-var GetECMAPositionOfLineAndUTF16Character = tscscanner.GetECMAPositionOfLineAndUTF16Character
+var GetECMAPositionOfLineAndUTF16Character func(tscast.SourceFileLike, int, tsccore.UTF16Offset) int = tscscanner.GetECMAPositionOfLineAndUTF16Character
 
 func GetErrorRangeForNode(p0 *tscast.SourceFile, p1 *tscast.Node) tsccore.TextRange {
   return tscscanner.GetErrorRangeForNode(p0, p1)
@@ -140,17 +134,13 @@ func IsIdentifierPart(p0 rune) bool {
   return tscscanner.IsIdentifierPart(p0)
 }
 
-// IsIdentifierPartEx holds the bridge function: its signature uses a type no bridge
-// exposes (github.com/microsoft/TypeScript/tsc/internal/core.LanguageVariant).
-var IsIdentifierPartEx = tscscanner.IsIdentifierPartEx
+var IsIdentifierPartEx func(rune, tsccore.LanguageVariant) bool = tscscanner.IsIdentifierPartEx
 
 func IsIdentifierStart(p0 rune) bool {
   return tscscanner.IsIdentifierStart(p0)
 }
 
-// IsIdentifierText holds the bridge function: its signature uses a type no bridge
-// exposes (github.com/microsoft/TypeScript/tsc/internal/core.LanguageVariant).
-var IsIdentifierText = tscscanner.IsIdentifierText
+var IsIdentifierText func(string, tsccore.LanguageVariant) bool = tscscanner.IsIdentifierText
 
 func IsIntrinsicJsxName(p0 string) bool {
   return tscscanner.IsIntrinsicJsxName(p0)

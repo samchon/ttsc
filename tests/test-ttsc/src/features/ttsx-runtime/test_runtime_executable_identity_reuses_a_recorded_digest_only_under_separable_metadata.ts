@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { runtimeExecutableIdentity } from "../../../../../packages/ttsc/src/internal/runtimeExecutableIdentity";
+import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -12,8 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * A plugin load asked for this identity six times per launch and streamed an 85
  * MB runtime each time (#1723). With a record store the bytes are proven from
- * metadata; a replaced or rewritten executable must still be read. A corrupted
- * recorded digest distinguishes a reused record from a fresh read.
+ * metadata. A replaced or rewritten executable must still be read. An authored
+ * digest in a checksummed record distinguishes reuse from a fresh read.
  *
  * 1. Record a fixture file's identity, corrupt the record and reopen the store.
  * 2. Rewrite identical bytes and then different bytes; both must stream again.
@@ -56,11 +57,9 @@ export function test_runtime_executable_identity_reuses_a_recorded_digest_only_u
       .filter((name) => name.endsWith(".json"));
     assert.equal(records.length, 1);
     const recordFile = path.join(directory, records[0]!);
-    const entry = JSON.parse(fs.readFileSync(recordFile, "utf8")) as {
-      digest: string;
-    };
+    const entry = PluginCacheRecord.read(recordFile) as { digest: string };
     entry.digest = "f".repeat(64);
-    fs.writeFileSync(recordFile, JSON.stringify(entry));
+    fs.writeFileSync(recordFile, PluginCacheRecord.encode(recordFile, entry));
     return entry.digest;
   };
   const failures: unknown[] = [];

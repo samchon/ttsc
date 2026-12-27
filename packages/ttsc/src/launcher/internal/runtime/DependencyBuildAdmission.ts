@@ -107,8 +107,9 @@ export namespace DependencyBuildAdmission {
           return built ?? build();
         },
         () =>
-          lockCanChange(lockDir, canChange) &&
-          releaseDependencyBuildLock(lockDir, held),
+          releaseDependencyBuildLock(lockDir, held, () =>
+            lockCanChange(lockDir, canChange),
+          ),
         () => undefined,
       );
     }

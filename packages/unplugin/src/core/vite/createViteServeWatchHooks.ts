@@ -1,4 +1,5 @@
 import type { TtscTransformHooks } from "../transform/watch/TtscTransformHooks";
+import { WATCH_PROJECT_GENERATION } from "../transform/watch/WATCH_PROJECT_GENERATION";
 import type { ViteServeInputWatch } from "./ViteServeInputWatch";
 
 /**
@@ -31,7 +32,7 @@ import type { ViteServeInputWatch } from "./ViteServeInputWatch";
  *   This operation forwards opaque path spelling and an observer sequence;
  *   native root, filesystem identity and watch admission belong to the observer.
  * @evidence contracts/performance.md#efficient-algorithms
- *   Selection creates at most one callback without scanning input batches. Each
+ *   Selection creates at most two callbacks without scanning input batches. Each
  *   invocation delegates the observer's actual replacement and callback costs;
  *   the closure borrows its fixed importer, sequence and observer references.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work
@@ -49,7 +50,10 @@ export function createViteServeWatchHooks(
   file: string,
   startedAt: number | undefined,
 ):
-  | Pick<TtscTransformHooks, "addWatchFiles" | "membership" | "watchGeneration">
+  | Pick<
+      TtscTransformHooks,
+      "addWatchFiles" | "membership" | typeof WATCH_PROJECT_GENERATION
+    >
   | undefined {
   if (command !== "serve") return undefined;
   if (!watching) return {};
@@ -60,7 +64,7 @@ export function createViteServeWatchHooks(
     ...(startedAt === undefined || serveInputs.replaceGeneration === undefined
       ? {}
       : {
-          watchGeneration: (...registration) =>
+          [WATCH_PROJECT_GENERATION]: (...registration) =>
             serveInputs.replaceGeneration!(file, startedAt, ...registration),
         }),
   };

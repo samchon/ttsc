@@ -105,8 +105,7 @@ export function withRuntimeDirectoryLock<T>(
       return runHoldingLock(
         () => work(() => LockHolder.sustain(lockDir, lease.generation)),
         () => {
-          requireSystemLock();
-          if (!releaseDependencyBuildLock(lockDir, lease)) {
+          if (!releaseDependencyBuildLock(lockDir, lease, requireSystemLock)) {
             throw new Error(
               `runtime directory lock was not released: ${lockDir}`,
             );

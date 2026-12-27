@@ -8,11 +8,12 @@ import { graphInputObservationCompatible } from "./graphInputObservationCompatib
  * Normalize one untrusted predicate proof without filling missing predicates.
  *
  * Malformed, empty or contradictory records return undefined. Present directory
- * lists require a string in every slot and are copied. Successful read hashes
- * must be lowercase SHA-256 text, a read's manifest projection must be text
- * (its replay rejects one naming no compiler line), and successful realpaths
- * must be absolute in the producer's platform semantics. Unknown fields are
- * ignored; absent supported predicates remain unknown.
+ * lists require a string in every slot and are copied. Linked directories
+ * remain independently observable when a project walk owns the names.
+ * Successful read hashes must be lowercase SHA-256 text, a read's manifest
+ * projection must be text (its replay rejects one naming no compiler line), and
+ * successful realpaths must be absolute in the producer's platform semantics.
+ * Unknown fields are ignored; absent supported predicates remain unknown.
  *
  * @evidence contracts/common.md#principled-implementation Own-property checks distinguish an omitted predicate from an explicit result, schema checks establish supported value shapes, and compatibility rejects contradictory normalized states without adding new observations.
  * @evidence contracts/common.md#clear-and-simple-design Parsing produces one detached observation and delegates cross-predicate meaning to graphInputObservationCompatible, keeping host filesystem replay outside this boundary.
@@ -112,6 +113,15 @@ export function normalizeGraphInputObservation(
       }
     }
     observation.accessibleEntries = normalized;
+  }
+  if (Object.prototype.hasOwnProperty.call(entry, "directoryLinks")) {
+    if (!Array.isArray(entry.directoryLinks)) return undefined;
+    const links: string[] = [];
+    for (const name of entry.directoryLinks) {
+      if (typeof name !== "string" || name.length === 0) return undefined;
+      links.push(name);
+    }
+    observation.directoryLinks = links;
   }
   if (Object.prototype.hasOwnProperty.call(entry, "fileExists")) {
     if (typeof entry.fileExists !== "boolean") return undefined;

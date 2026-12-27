@@ -42,10 +42,8 @@
 //  go run . -fix    -anchor ../../shim/ast -shim ../../shim   # regenerate enum closure
 //  go run . -check  -anchor ../../shim/ast -shim ../../shim   # CI gate
 //
-// "Reachable" is computed from what the shim source textually references: every
-// `inner<pkg>.Symbol` selector and every //go:linkname target name. That set is
-// exactly the surface a plugin can name, regardless of how it was exposed
-// (alias, wrapper, or linkname).
+// Only public declarations establish which compiler types and operations a
+// plugin can name. Private references do not contribute to the surface.
 package main
 
 import (
@@ -58,9 +56,11 @@ import (
   "go/parser"
   "go/token"
   "go/types"
+  "maps"
   "os"
   "path/filepath"
   "regexp"
+  "slices"
   "sort"
   "strings"
 
@@ -118,8 +118,7 @@ var auditOnlyInternal = []string{
   "execute/incremental",
 }
 
-// reachable holds, per upstream package suffix, the set of upstream symbol names
-// the shim makes nameable (selector references + linkname targets).
+// reachable groups upstream symbol names by package suffix.
 type reachable map[string]map[string]bool
 
 func (r reachable) has(pkg, name string) bool {
@@ -217,23 +216,34 @@ func newLinknameRe(prefix string) *regexp.Regexp {
     `([A-Za-z0-9_/]+)\.(?:\(\*?[A-Za-z0-9_]+\)\.)?([A-Za-z0-9_]+)`)
 }
 
-// scanShimReachable parses every .go file under each shim dir and records the
-// upstream symbols it references.
-func scanShimReachable(shimRoot string) (reachable, error) {
-  r := reachable{}
-  fset := token.NewFileSet()
-  scanDir := func(dir string) error {
-    paths, _ := filepath.Glob(filepath.Join(shimRoot, dir, "*.go"))
+// shimSurface keeps candidate exports until the compiler packages are loaded.
+// The linked functions have a separate signature check in checkLinknameSignatures.
+type shimSurface struct {
+  reachable
+  functions  reachable
+  candidates map[*ast.Ident]flowType
+  files      map[string][]*ast.File
+  fset       *token.FileSet
+  producers  *producerSurface
+}
+
+func (s shimSurface) has(pkg, name string) bool {
+  return s.reachable.has(pkg, name) || s.functions.has(pkg, name)
+}
+
+// scanShimReachable collects export candidates in one parse per file.
+func scanShimReachable(shimRoot string) (shimSurface, error) {
+  r := shimSurface{
+    functions: reachable{}, candidates: map[*ast.Ident]flowType{},
+    files: map[string][]*ast.File{}, fset: token.NewFileSet(),
+  }
+  scanDir := func(dir, owner string) error {
+    paths, err := shimSourceFiles(filepath.Join(shimRoot, dir))
+    if err != nil {
+      return err
+    }
     for _, p := range paths {
-      src, err := os.ReadFile(p)
-      if err != nil {
-        return err
-      }
-      // linkname directives live in comments, so scan raw text too.
-      for _, m := range linknameRe.FindAllStringSubmatch(string(src), -1) {
-        r.add(m[1], m[2])
-      }
-      f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution)
+      f, err := parser.ParseFile(r.fset, p, nil, parser.SkipObjectResolution|parser.ParseComments)
       if err != nil {
         return fmt.Errorf("%s: %w", p, err)
       }
@@ -251,34 +261,250 @@ func scanShimReachable(shimRoot string) (reachable, error) {
         }
         alias[name] = suffix
       }
-      ast.Inspect(f, func(n ast.Node) bool {
-        sel, ok := n.(*ast.SelectorExpr)
-        if !ok {
-          return true
-        }
-        id, ok := sel.X.(*ast.Ident)
-        if !ok {
-          return true
-        }
-        if suffix, ok := alias[id.Name]; ok {
-          r.add(suffix, sel.Sel.Name)
-        }
-        return true
-      })
+      r.collectFunctions(f, owner, alias)
+      r.files[owner] = append(r.files[owner], f)
     }
     return nil
   }
-  for dir := range shimDirs {
-    if err := scanDir(dir); err != nil {
-      return nil, err
+  for dir, owner := range shimDirs {
+    if err := scanDir(dir, owner); err != nil {
+      return shimSurface{}, err
     }
   }
-  for dir := range linknameShimDirs {
-    if err := scanDir(dir); err != nil {
-      return nil, err
+  for dir, owner := range linknameShimDirs {
+    if err := scanDir(dir, owner); err != nil {
+      return shimSurface{}, err
     }
   }
   return r, nil
+}
+
+// collectFunctions records public forwarders, aliases and linked functions.
+// A method or a private helper supplies no package export (samchon/ttsc#3079).
+func (s shimSurface) collectFunctions(file *ast.File, owner string, imports map[string]string) {
+  linked := map[string]bool{}
+  for _, decl := range file.Decls {
+    switch d := decl.(type) {
+    case *ast.FuncDecl:
+      if d.Recv == nil && d.Name.IsExported() {
+        if d.Body == nil {
+          linked[d.Name.Name] = true
+        } else {
+          s.collectForwarder(d, owner, imports)
+        }
+      }
+    case *ast.GenDecl:
+      if d.Tok != token.VAR {
+        continue
+      }
+      for _, spec := range d.Specs {
+        values := spec.(*ast.ValueSpec)
+        for i, name := range values.Names {
+          if !name.IsExported() || i >= len(values.Values) {
+            continue
+          }
+          sel, ok := ast.Unparen(values.Values[i]).(*ast.SelectorExpr)
+          if !ok {
+            continue
+          }
+          if id, ok := ast.Unparen(sel.X).(*ast.Ident); ok && imports[id.Name] != "" {
+            s.candidates[name] = flowType{pkg: imports[id.Name], name: sel.Sel.Name}
+          }
+        }
+      }
+    }
+  }
+  for _, group := range file.Comments {
+    for _, comment := range group.List {
+      if !strings.HasPrefix(comment.Text, "//go:linkname") {
+        continue
+      }
+      if match := linknameRe.FindStringSubmatch(comment.Text); match != nil {
+        fields := strings.Fields(comment.Text)
+        if linked[fields[1]] && !strings.Contains(fields[2], ".(") {
+          s.functions.add(match[1], match[2])
+        }
+      }
+    }
+  }
+}
+
+// collectForwarder ties the public name to its own call. Separate references
+// elsewhere in the package cannot establish that connection (samchon/ttsc#3339).
+func (s shimSurface) collectForwarder(fn *ast.FuncDecl, owner string, imports map[string]string) {
+  if fn.Type.TypeParams != nil || len(fn.Body.List) != 1 {
+    return
+  }
+  var expr ast.Expr
+  switch stmt := fn.Body.List[0].(type) {
+  case *ast.ReturnStmt:
+    if len(stmt.Results) != 1 {
+      return
+    }
+    expr = stmt.Results[0]
+  case *ast.ExprStmt:
+    expr = stmt.X
+  default:
+    return
+  }
+  call, ok := ast.Unparen(expr).(*ast.CallExpr)
+  if !ok {
+    return
+  }
+  sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+  if !ok || sel.Sel.Name != fn.Name.Name {
+    return
+  }
+  pkg, ok := ast.Unparen(sel.X).(*ast.Ident)
+  if !ok || imports[pkg.Name] != owner {
+    return
+  }
+  i := 0
+  variadic := false
+  for _, field := range fn.Type.Params.List {
+    _, variadic = field.Type.(*ast.Ellipsis)
+    if len(field.Names) == 0 || i+len(field.Names) > len(call.Args) {
+      return
+    }
+    for _, name := range field.Names {
+      arg, ok := ast.Unparen(call.Args[i]).(*ast.Ident)
+      if !ok || arg.Name != name.Name || name.Name == pkg.Name {
+        return
+      }
+      i++
+    }
+  }
+  if i != len(call.Args) || variadic != call.Ellipsis.IsValid() {
+    return
+  }
+  // A named result can shadow the import just like a parameter.
+  if fn.Type.Results != nil {
+    for _, field := range fn.Type.Results.List {
+      for _, name := range field.Names {
+        if name.Name == pkg.Name {
+          return
+        }
+      }
+    }
+  }
+  s.candidates[fn.Name] = flowType{pkg: owner, name: fn.Name.Name}
+}
+
+// bridgeImports reuses the exact packages that supplied the compiler
+// signatures. Loading another copy would give named types different identities.
+type bridgeImports map[string]*types.Package
+
+func (imports bridgeImports) include(pkg *types.Package) {
+  if imports[pkg.Path()] != nil {
+    return
+  }
+  imports[pkg.Path()] = pkg
+  for _, imported := range pkg.Imports() {
+    imports.include(imported)
+  }
+}
+
+func (imports bridgeImports) Import(path string) (*types.Package, error) {
+  if pkg := imports[path]; pkg != nil {
+    return pkg, nil
+  }
+  return nil, fmt.Errorf("package %q is outside the compiler graph", path)
+}
+
+// resolveExports checks the declarations of all target files together. Go
+// permits widening a result to any and assigning a function to an interface.
+// Neither preserves the signature a plugin can call (#3474).
+func (s *shimSurface) resolveExports(inner map[string]*packages.Package) {
+  if len(s.files) == 0 {
+    return
+  }
+  imports := bridgeImports{"unsafe": types.Unsafe}
+  for _, pkg := range inner {
+    imports.include(pkg.Types)
+  }
+  // The native module check diagnoses build errors. Here a missing import
+  // or a declaration for another platform must not stop independent exports
+  // from being checked. Only a resolved, identical signature proves coverage.
+  config := types.Config{
+    Importer: imports, IgnoreFuncBodies: true, DisableUnusedImportCheck: true,
+    Error: func(error) {},
+  }
+  s.reachable = reachable{}
+  functions := reachable{}
+  for pkg, names := range s.functions {
+    functions[pkg] = maps.Clone(names)
+  }
+  s.functions = functions
+  for owner, files := range s.files {
+    info := types.Info{Defs: map[*ast.Ident]types.Object{}}
+    bridge, _ := config.Check("bridge/"+owner, s.fset, files, &info)
+    for id, obj := range info.Defs {
+      if obj == nil || !obj.Exported() || obj.Parent() != bridge.Scope() {
+        continue
+      }
+      if name, ok := obj.(*types.TypeName); ok {
+        if alias, ok := name.Type().(*types.Alias); ok {
+          s.collectAlias(alias)
+        }
+        continue
+      }
+      target, ok := s.candidates[id]
+      if !ok || inner[target.pkg] == nil {
+        continue
+      }
+      fn, ok := inner[target.pkg].Types.Scope().Lookup(target.name).(*types.Func)
+      if ok && types.Identical(obj.Type().Underlying(), fn.Signature()) {
+        functions.add(target.pkg, target.name)
+      }
+    }
+  }
+}
+
+// Follow public aliases through private names as gen_facade.newAliasIndex
+// does. A specialization only names one instance of a generic type.
+func (s shimSurface) collectAlias(export *types.Alias) {
+  for t := export.Rhs(); ; {
+    var target *types.TypeParamList
+    var args *types.TypeList
+    switch value := t.(type) {
+    case *types.Alias:
+      target, args = value.TypeParams(), value.TypeArgs()
+    case *types.Named:
+      target, args = value.TypeParams(), value.TypeArgs()
+    default:
+      return
+    }
+    if pkg, name, internal := namedInfo(t); internal && coversType(export, target, args) {
+      s.add(pkg, name)
+    }
+    alias, ok := t.(*types.Alias)
+    if !ok {
+      return
+    }
+    t = alias.Rhs()
+  }
+}
+
+// coversType checks that the bridge forwards its parameters in order and
+// accepts every argument the target allows. Instantiating in reverse also
+// substitutes references between parameters in dependent constraints (#3557).
+func coversType(export *types.Alias, target *types.TypeParamList, args *types.TypeList) bool {
+  params := export.TypeParams()
+  if params.Len() != args.Len() || params.Len() != target.Len() {
+    return false
+  }
+  if params.Len() == 0 {
+    return true
+  }
+  reverse := make([]types.Type, params.Len())
+  for i := range params.Len() {
+    if !types.Identical(params.At(i), args.At(i)) {
+      return false
+    }
+    reverse[i] = target.At(i)
+  }
+  _, err := types.Instantiate(nil, export, reverse, true)
+  return err == nil
 }
 
 // scanShimEnumExports records constants that an owning shim actually publishes.
@@ -289,7 +515,7 @@ func scanShimEnumExports(shimRoot string, includeGenerated bool) (reachable, err
   exports := reachable{}
   fset := token.NewFileSet()
   for dir, suffix := range shimDirs {
-    paths, err := filepath.Glob(filepath.Join(shimRoot, dir, "*.go"))
+    paths, err := shimSourceFiles(filepath.Join(shimRoot, dir))
     if err != nil {
       return nil, err
     }
@@ -350,11 +576,11 @@ func scanShimProducerSurface(shimRoot string, inner map[string]*packages.Package
   localTypes := map[string]map[string]localFlowDefinition{}
   sources := map[string]map[string][]byte{}
   for dir, suffix := range shimDirs {
-    paths, _ := filepath.Glob(filepath.Join(shimRoot, dir, "*.go"))
+    paths, err := shimSourceFiles(filepath.Join(shimRoot, dir))
+    if err != nil {
+      return producerSurface{}, err
+    }
     for _, path := range paths {
-      if strings.HasSuffix(path, "_test.go") {
-        continue
-      }
       src, err := os.ReadFile(path)
       if err != nil {
         return producerSurface{}, err
@@ -597,17 +823,31 @@ func collectTypeFlowSeen(expr ast.Expr, aliases map[string]string, localTypes ma
   }
 }
 
-// hasShimSource reports whether dir holds non-test Go source — i.e. an actual
-// shim re-export package, not a test-only directory like ast/test (whose only
-// *.go are *_test.go and which is not part of the re-export surface).
-func hasShimSource(dir string) bool {
-  goFiles, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-  for _, f := range goFiles {
-    if !strings.HasSuffix(f, "_test.go") {
-      return true
+// isShimSource selects production Go files across all target platforms.
+// Tests and names ignored by Go cannot define the public bridge (#3080).
+func isShimSource(entry os.DirEntry) bool {
+  name := entry.Name()
+  return !entry.IsDir() && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_") &&
+    strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")
+}
+
+// shimSourceFiles returns production files in name order. A partial tree may
+// omit registered directories. A directory that exists must be readable.
+func shimSourceFiles(dir string) ([]string, error) {
+  entries, err := os.ReadDir(dir)
+  if os.IsNotExist(err) {
+    return nil, nil
+  }
+  if err != nil {
+    return nil, err
+  }
+  var paths []string
+  for _, entry := range entries {
+    if isShimSource(entry) {
+      paths = append(paths, filepath.Join(dir, entry.Name()))
     }
   }
-  return false
+  return paths, nil
 }
 
 // checkShimDirCoverage fails if any sub-directory of the shim root (at ANY
@@ -624,6 +864,14 @@ func checkShimDirCoverage(shimRoot string) error {
     if err != nil {
       return err
     }
+    if rel != "" && !isRegisteredShimDir(rel) {
+      for _, entry := range entries {
+        if isShimSource(entry) {
+          unmapped = append(unmapped, rel)
+          break
+        }
+      }
+    }
     for _, e := range entries {
       if !e.IsDir() {
         continue
@@ -631,9 +879,6 @@ func checkShimDirCoverage(shimRoot string) error {
       childRel := e.Name()
       if rel != "" {
         childRel = rel + "/" + e.Name()
-      }
-      if !isRegisteredShimDir(childRel) && hasShimSource(filepath.Join(dir, e.Name())) {
-        unmapped = append(unmapped, childRel)
       }
       if err := walk(filepath.Join(dir, e.Name()), childRel); err != nil {
         return err
@@ -771,6 +1016,17 @@ func namedInfo(t types.Type) (pkgSuffix, name string, ok bool) {
   return strings.TrimPrefix(path, internalPrefix), obj.Name(), true
 }
 
+// An exposed alias can name a handle without exposing its representation.
+// Follow other aliases one step at a time so an intermediate public name
+// survives, including TableRef = Table = *TableData (samchon/ttsc#3378).
+func exposedAlias(alias *types.Alias, r reachable) bool {
+  pkg, name, internal := namedInfo(alias)
+  if internal {
+    return r.has(pkg, name)
+  }
+  return alias.Obj().Pkg() != nil && alias.Obj().Exported()
+}
+
 // isReachable reports whether a plugin holding only shim-exposed types could
 // name/produce a value of type t.
 func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
@@ -781,6 +1037,8 @@ func isReachable(t types.Type, r reachable, seen map[types.Type]bool) bool {
   switch x := t.(type) {
   case *types.Basic:
     return true
+  case *types.Alias:
+    return exposedAlias(x, r) || isReachable(x.Rhs(), r, seen)
   case *types.Pointer:
     return isReachable(x.Elem(), r, seen)
   case *types.Slice:
@@ -962,8 +1220,8 @@ func main() {
     fmt.Fprintln(os.Stderr, "shim_audit:", err)
     os.Exit(1)
   }
+  r.producers = &producerSurface
   findings, pool := analyze(r, inner, enumExports, familyExports)
-  addExposedMethodFlow(r, inner, &producerSurface)
   producerSurface = canonicalizeProducerSurface(producerSurface, typeGraph)
 
   switch {
@@ -1152,28 +1410,77 @@ func canonicalFlowType(typ flowType, inner map[string]*packages.Package) flowTyp
   if !ok {
     return typ
   }
-  if pkgSuffix, name, ok := namedInfo(types.Unalias(named.Type())); ok {
+  if pkgSuffix, name, ok := namedInfo(compilerObject(named.Type())); ok {
     return flowType{pkg: pkgSuffix, name: name}
   }
   return typ
 }
 
-// addExposedMethodFlow covers the method set published automatically by each
-// exposed type alias. Those methods do not appear as declarations in shim
-// source, but their receiver, parameter, callback, and result flows are part of
-// the same public surface as hand-written package wrappers.
-func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surface *producerSurface) {
-  for suffix, pkg := range inner {
-    scope := pkg.Types.Scope()
+// A caller can store a returned handle (Table = *Data) in a variable
+// and pass &handle to a *Table parameter. Both need the Data producer.
+// Stop at a defined type even if its underlying type is a pointer (#3378).
+func compilerObject(t types.Type) types.Type {
+  target := types.Unalias(t)
+  for {
+    pointer, ok := target.(*types.Pointer)
+    if !ok {
+      return target
+    }
+    target = types.Unalias(pointer.Elem())
+  }
+}
+
+// addExposedMethodFlow checks the full method set, including promoted methods,
+// and records producer edges when the caller supplies a surface. Resolve each
+// receiver once across aliases such as Expression and Node. Prefer the exposed
+// definition, then the first exposed alias in package and name order (#3378).
+func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surface *producerSurface) (findings, pool []finding) {
+  seen := map[*types.Named]bool{}
+  for _, suffix := range slices.Sorted(maps.Keys(inner)) {
+    scope := inner[suffix].Types.Scope()
     for _, name := range scope.Names() {
       typeName, ok := scope.Lookup(name).(*types.TypeName)
       if !ok || !r.has(suffix, name) {
         continue
       }
-      exposed := types.Unalias(typeName.Type())
-      named, ok := exposed.(*types.Named)
+      named, ok := compilerObject(typeName.Type()).(*types.Named)
       if !ok {
         continue
+      }
+      // Only internal objects share a canonical receiver in the flow graph.
+      if owner, target, internal := namedInfo(named); internal {
+        if seen[named] || (typeName != named.Obj() && named.TypeArgs().Len() == 0 && inner[owner] != nil && r.has(owner, target)) {
+          continue
+        }
+        seen[named] = true
+      }
+      receiverType := flowType{pkg: suffix, name: name}
+      if record, ok := named.Underlying().(*types.Struct); ok && surface != nil {
+        // Node.FlowNodeData exposes FlowNodeBase.FlowNode, which in turn
+        // exposes FlowNode.Antecedents. A field requires its owner, so
+        // cycles among fields cannot introduce a new root (#3378).
+        var fields producerSurface
+        for i := 0; i < record.NumFields(); i++ {
+          field := record.Field(i)
+          if !field.Exported() {
+            continue
+          }
+          pointer, ok := types.Unalias(field.Type()).(*types.Pointer)
+          if !ok {
+            continue
+          }
+          owner, target, ok := namedInfo(compilerObject(pointer.Elem()))
+          if !ok {
+            continue
+          }
+          if fields.produced == nil {
+            fields.produced = map[flowType]map[string]bool{}
+          }
+          fields.add(flowProduce, flowType{pkg: owner, name: target}, suffix+"."+name+"."+field.Name())
+        }
+        if len(fields.produced) != 0 {
+          surface.operations = append(surface.operations, operationFlow{receiver: &receiverType, produced: fields.produced})
+        }
       }
       receiver := types.Type(named)
       if _, isInterface := named.Underlying().(*types.Interface); !isInterface {
@@ -1182,11 +1489,25 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
       methods := types.NewMethodSet(receiver)
       for i := 0; i < methods.Len(); i++ {
         method, ok := methods.At(i).Obj().(*types.Func)
-        if !ok || !method.Exported() {
+        if !ok {
+          continue
+        }
+        if !method.Exported() {
+          if isUsefulUnexported(method, r) {
+            pool = append(pool, finding{"UNEXPORTED", suffix,
+              name + "." + method.Name(), sigString(method.Signature())})
+          }
           continue
         }
         signature := method.Signature()
         operation := suffix + "." + name + "." + method.Name()
+        for _, esc := range escapingTypes(signature, r) {
+          findings = append(findings, finding{"ESCAPE", esc[0], esc[1],
+            "appears in exposed " + operation + " but is not aliased"})
+        }
+        if surface == nil {
+          continue
+        }
         methodSurface := newProducerSurface()
         collectGoTupleFlow(signature.Params(), flowConsume, operation, methodSurface)
         collectGoTupleFlow(signature.Results(), flowProduce, operation, methodSurface)
@@ -1197,7 +1518,6 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
         // receiver of a promoted method: callers need an outer value to invoke
         // the selected method and never manufacture an embedded implementation
         // receiver directly.
-        receiverType := flowType{pkg: suffix, name: name}
         surface.operations = append(surface.operations, operationFlow{
           receiver: &receiverType,
           consumed: methodSurface.consumed,
@@ -1206,6 +1526,7 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
       }
     }
   }
+  return findings, pool
 }
 
 func collectGoTupleFlow(tuple *types.Tuple, direction flowDirection, operation string, surface producerSurface) {
@@ -1284,7 +1605,10 @@ func collectGoTypeFlowSeen(typ types.Type, direction flowDirection, pointerLike 
 
 // analyze runs the upstream closure checks plus the unexported demand-pool scan and
 // returns the deduped findings and pool.
-func analyze(r reachable, inner map[string]*packages.Package, enumExports, familyExports reachable) (findings, unexportedPool []finding) {
+func analyze(surface shimSurface, inner map[string]*packages.Package, enumExports, familyExports reachable) (findings, unexportedPool []finding) {
+  surface.resolveExports(inner)
+  r := surface.reachable
+  findings, unexportedPool = addExposedMethodFlow(r, inner, surface.producers)
   for suffix, pkg := range inner {
     scope := pkg.Types.Scope()
     for name := range familyExports[suffix] {
@@ -1353,9 +1677,6 @@ func analyze(r reachable, inner map[string]*packages.Package, enumExports, famil
     }
     for key, names := range constsByType {
       tk := typeKey[key]
-      if !r.has(tk[0], tk[1]) {
-        continue // the enum type itself isn't exposed; not a closure gap
-      }
       // Tier by partial exposure: an enum with SOME members already
       // re-exported but not all is the near-certain bug class
       // (e.g. SignatureKindCall present, SignatureKindConstruct absent).
@@ -1377,6 +1698,11 @@ func analyze(r reachable, inner map[string]*packages.Package, enumExports, famil
           previouslyExposed = true
           break
         }
+      }
+      // A bridge can expose members without publishing the type itself.
+      // Generation must still preserve every sibling of that family.
+      if !r.has(tk[0], tk[1]) && exposed == 0 && !previouslyExposed {
+        continue
       }
       if exposed == 0 && !previouslyExposed {
         kind = "ENUM?"
@@ -1402,56 +1728,16 @@ func analyze(r reachable, inner map[string]*packages.Package, enumExports, famil
       if sig.Recv() != nil || sig.TypeParams() != nil {
         continue
       }
-      if r.has(suffix, name) {
-        continue
-      }
-      // ESCAPE: an exported type in this func's signature that isn't aliased —
-      // a plugin could obtain/pass the value but cannot name its type. This must
-      // cover free functions, not just methods: `func GetFoo() *UnexposedType`
-      // is invisible to the FUNC check (its result isn't reachable) yet leaks an
-      // unnameable type.
+      // An inferred function variable can return a value whose type no
+      // bridge names. Check the signature even for covered functions (#3474).
       for _, esc := range escapingTypes(sig, r) {
         findings = append(findings, finding{"ESCAPE", esc[0], esc[1],
           "appears in exported func " + name + " but is not aliased"})
       }
       // FUNC: every param/result already reachable — usable but not exposed.
-      if tupleReachable(sig.Params(), r) && tupleReachable(sig.Results(), r) {
+      if !surface.has(suffix, name) && tupleReachable(sig.Params(), r) && tupleReachable(sig.Results(), r) {
         findings = append(findings, finding{"FUNC", suffix, name,
           "all params/results already reachable — usable but not exposed"})
-      }
-    }
-
-    // CHECK 3 (ESCAPE) + unexported pool, over the FULL method set of each
-    // EXPOSED named type — including methods promoted from embedded types, which
-    // named.Method(i) would miss (e.g. printer.NodeFactory embeds ast.NodeFactory).
-    for _, name := range scope.Names() {
-      tn, ok := scope.Lookup(name).(*types.TypeName)
-      if !ok || !r.has(suffix, name) {
-        continue // only types the shim already exposes
-      }
-      named, ok := tn.Type().(*types.Named)
-      if !ok {
-        continue
-      }
-      mset := types.NewMethodSet(types.NewPointer(named))
-      for i := 0; i < mset.Len(); i++ {
-        m, ok := mset.At(i).Obj().(*types.Func)
-        if !ok {
-          continue
-        }
-        if !m.Exported() {
-          if isUsefulUnexported(m, r) {
-            unexportedPool = append(unexportedPool, finding{"UNEXPORTED", suffix,
-              name + "." + m.Name(), sigString(m.Signature())})
-          }
-          continue
-        }
-        // Exported methods of an exposed type are directly callable;
-        // the gap is any escaping result/param type that isn't exposed.
-        for _, esc := range escapingTypes(m.Signature(), r) {
-          findings = append(findings, finding{"ESCAPE", esc[0], esc[1],
-            "appears in exposed " + name + "." + m.Name() + " but is not aliased"})
-        }
       }
     }
   }
@@ -1468,7 +1754,7 @@ func escapingTypes(sig *types.Signature, r reachable) [][2]string {
       return
     }
     for i := 0; i < t.Len(); i++ {
-      walkNamed(t.At(i).Type(), func(ps, tn string, exported bool) {
+      walkNamed(t.At(i).Type(), r, func(ps, tn string, exported bool) {
         if exported && !r.has(ps, tn) {
           if _, ok := pkgIsShimmed(ps); ok {
             out = append(out, [2]string{ps, tn})
@@ -1489,19 +1775,23 @@ func escapingTypes(sig *types.Signature, r reachable) [][2]string {
 // layer) it does NOT descend into struct fields, interface/func element types,
 // or a generic Named's type arguments; an escaping type reachable only through
 // one of those is left to the baseline.
-func walkNamed(t types.Type, fn func(ps, tn string, exported bool)) {
+func walkNamed(t types.Type, r reachable, fn func(ps, tn string, exported bool)) {
   switch x := t.(type) {
+  case *types.Alias:
+    if !exposedAlias(x, r) {
+      walkNamed(x.Rhs(), r, fn)
+    }
   case *types.Pointer:
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Slice:
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Array:
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Map:
-    walkNamed(x.Key(), fn)
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Key(), r, fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Chan:
-    walkNamed(x.Elem(), fn)
+    walkNamed(x.Elem(), r, fn)
   case *types.Named:
     if ps, tn, ok := namedInfo(x); ok {
       fn(ps, tn, x.Obj().Exported())
@@ -1671,7 +1961,7 @@ type baselineEvaluation struct {
   producerGaps   []finding
   invalidReasons []string
   staleAccepted  int
-  staleProducers int
+  staleProducers []string
 }
 
 func evaluateBaseline(findings []finding, baseline baselineFile, usedProducerRoots map[string]bool) baselineEvaluation {
@@ -1707,23 +1997,33 @@ func evaluateBaseline(findings []finding, baseline baselineFile, usedProducerRoo
       evaluation.invalidReasons = append(evaluation.invalidReasons, key)
     }
     if !usedProducerRoots[key] {
-      evaluation.staleProducers++
+      evaluation.staleProducers = append(evaluation.staleProducers, key)
     }
   }
   sort.Strings(evaluation.invalidReasons)
+  sort.Strings(evaluation.staleProducers)
   return evaluation
 }
 
-// shimPackageName reads the `package` clause from a .go file in dir.
-func shimPackageName(dir string) string {
-  paths, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+// shimPackageName reads the package clause independently of the previous
+// enum output so an incorrect generated package can be repaired.
+func shimPackageName(dir string) (string, error) {
+  paths, err := shimSourceFiles(dir)
+  if err != nil {
+    return "", err
+  }
   fset := token.NewFileSet()
   for _, p := range paths {
-    if f, err := parser.ParseFile(fset, p, nil, parser.PackageClauseOnly); err == nil {
-      return f.Name.Name
+    if filepath.Base(p) == "enums_gen.go" {
+      continue
     }
+    f, err := parser.ParseFile(fset, p, nil, parser.PackageClauseOnly)
+    if err != nil {
+      return "", err
+    }
+    return f.Name.Name, nil
   }
-  return filepath.Base(dir)
+  return filepath.Base(dir), nil
 }
 
 // runFix writes shim/<pkg>/enums_gen.go for every package carrying TIER-1 enum
@@ -1796,7 +2096,10 @@ func runFix(findings []finding, shimRoot string) error {
     names := byPkg[pkg]
     sort.Strings(names)
     dir := filepath.Join(shimRoot, pkg)
-    pkgName := shimPackageName(dir)
+    pkgName, err := shimPackageName(dir)
+    if err != nil {
+      return err
+    }
     alias := "inner" + pkgName
     var b strings.Builder
     b.WriteString("// Code generated by packages/ttsc/tools/shim_audit -fix. DO NOT EDIT.\n//\n")
@@ -1887,8 +2190,8 @@ func runCheck(findings []finding, surface producerSurface, path string) {
   if evaluation.staleAccepted > 0 {
     fmt.Fprintf(os.Stderr, "shim_audit: note: %d baseline entr(y/ies) no longer match a gap; prune with -write-baseline\n", evaluation.staleAccepted)
   }
-  if evaluation.staleProducers > 0 {
-    fmt.Fprintf(os.Stderr, "shim_audit: note: %d producer exemption(s) no longer match a gap; remove them\n", evaluation.staleProducers)
+  if len(evaluation.staleProducers) > 0 {
+    fmt.Fprintf(os.Stderr, "shim_audit: note: unused producer exemptions: %s\n", strings.Join(evaluation.staleProducers, ", "))
   }
 
   if len(evaluation.enumGaps) == 0 && len(evaluation.enumRemovals) == 0 && len(evaluation.newGaps) == 0 &&

@@ -38,7 +38,8 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *    naming it. The next report asks for the case policies again and watches
  *    the link's target. End the watch of a plugin source twice without an event
  *    in between, with a listing after the first end. The next report opens it
- *    again, and so does its next end.
+ *    again, and so does its next end. Withdraw the input and register the same
+ *    path again without a build. Its first failure gets a new retry (#3199).
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology plans its watchers over real links and renamed directories, and authored events reach it only through a watcher it holds at that moment.
  * @evidence contracts/testing.md#independent-expectations The created layout fixes which physical directories need a watcher and which declared path each edit belongs to; a stub listing supplies the authored members.
@@ -155,6 +156,18 @@ async function end(): Promise<void> {
       "a build opens the plugin's watch again",
     );
     assert.equal(await reopens(), true, "a build ends the wait");
+    topology.setExtraInputs([]);
+    await topology.whenIdle();
+    assert.equal(listens(), undefined);
+    topology.setExtraInputs([plugin]);
+    await topology.whenIdle();
+    assert.ok(listens());
+    assert.equal(
+      await reopens(),
+      true,
+      "a retired watch consumed the next registration's retry",
+    );
+    assert.equal(await reopens(), false, "a continuous failure still waits");
   } finally {
     topology.close();
     assert.deepEqual(active(), []);

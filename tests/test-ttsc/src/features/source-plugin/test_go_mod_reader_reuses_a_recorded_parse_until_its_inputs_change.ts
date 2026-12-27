@@ -19,7 +19,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * load's watch-input projection registers first serves every later request of
  * the load, so it has to carry the store as well (#1739).
  *
- * 1. Parse once, then through a new reader and a reopened store: no command runs.
+ * 1. Reopen the store after changing scratch and unrelated names. Neither change
+ *    should cause a second parse.
  * 2. Edit the manifest, change GOFLAGS, change the GOENV file's bytes, replace the
  *    tool, and read without a store: each parses again.
  * 3. A manifest Go rejects throws and records nothing.
@@ -82,6 +83,13 @@ export function test_go_mod_reader_reuses_a_recorded_parse_until_its_inputs_chan
     { Old: { Path: "example.com/dep" }, New: { Path: "../dep" } },
   ]);
   assert.deepEqual(read(), { info: first.info, parsed: false });
+  const discarded: NodeJS.ProcessEnv[] = [{ GOTMPDIR: root }];
+  if (process.platform !== "win32") discarded.push({ goflags: "-mod=mod" });
+  assert.deepEqual(
+    discarded.map((extra) => read({ ...baseEnv, ...extra }).parsed),
+    discarded.map(() => false),
+    "discarded variables triggered another manifest parse",
+  );
 
   fs.writeFileSync(
     manifest,

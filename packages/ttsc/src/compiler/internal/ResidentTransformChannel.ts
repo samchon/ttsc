@@ -78,15 +78,16 @@ export namespace ResidentTransformChannel {
     invalidate?: boolean;
 
     /**
-     * The owner that holds each host this request reaches until it calls
-     * {@link ResidentTransformServeHosts.release}, for a caller that will edit
-     * again.
+     * The owner that can hold the last host this request reaches until a newer
+     * request moves the lease or {@link ResidentTransformServeHosts.release}
+     * ends it.
      */
     lease?: object;
   }
 
   /**
-   * Serve one request's calls on the calling thread.
+   * Serve one request's calls on the calling thread. Bind its lease here so
+   * message delivery cannot change the order of competing requests.
    *
    * @param reuse What the caller holds; it joins the request's calls.
    * @param start Starts a host of this thread.
@@ -113,11 +114,11 @@ export namespace ResidentTransformChannel {
     const { port1, port2 } = new MessageChannel();
     const flag = new Int32Array(new SharedArrayBuffer(4));
     let generation: string | undefined;
+    const { lease, ...certificate } = reuse ?? {};
+    const dispatch = ResidentTransformServeHosts.dispatch(lease);
     port1.on("message", (call: ResidentTransformServeHosts.ICall) => {
       generation = undefined;
-      const { lease, ...certificate } = reuse ?? {};
-      if (lease !== undefined) ResidentTransformServeHosts.lease(call, lease);
-      void ResidentTransformServeHosts.run(
+      void dispatch(
         reuse === undefined
           ? call
           : {

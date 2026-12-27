@@ -114,7 +114,7 @@ func TestCheckServeSharesParsedFilesAcrossProjects(t *testing.T) {
   }
   state := func(directory string) *residentCheckState {
     t.Helper()
-    project, ok := projects.projects[strings.Join(argv(directory), "\x00")]
+    project, ok := projects.projects[checkServeProjectKey(argv(directory))]
     if !ok {
       t.Fatalf("the process holds no project for %s", directory)
     }
@@ -176,7 +176,7 @@ func TestCheckServeSharesParsedFilesAcrossProjects(t *testing.T) {
   if reply := request(serveCheckRequest{Project: argv(alpha), Release: true}); reply.Status != 0 {
     t.Fatalf("release failed: %#v", reply)
   }
-  if _, ok := projects.projects[strings.Join(argv(alpha), "\x00")]; ok {
+  if _, ok := projects.projects[checkServeProjectKey(argv(alpha))]; ok {
     t.Fatal("the released project kept its state")
   }
   runtime.GC()
@@ -188,7 +188,7 @@ func TestCheckServeSharesParsedFilesAcrossProjects(t *testing.T) {
   if rejected := request(serveCheckRequest{Project: rejectedArgv}); rejected.Status != 2 || !strings.Contains(rejected.Stderr, "invalid project") {
     t.Fatalf("a rejected argv should fail its request: %#v", rejected)
   }
-  if _, ok := projects.projects[strings.Join(rejectedArgv, "\x00")]; ok {
+  if _, ok := projects.projects[checkServeProjectKey(rejectedArgv)]; ok {
     t.Fatal("a rejected argv kept a project")
   }
   check("beta after a rejected argv", beta)

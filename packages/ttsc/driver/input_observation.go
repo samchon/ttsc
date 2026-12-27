@@ -11,12 +11,10 @@ import (
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
-var observedDirectoryDigest = func() string {
-  digest := sha256.Sum256([]byte("ttsc:host-input:directory\x00"))
-  return hex.EncodeToString(digest[:])
-}()
+const observedDirectoryDigest = configevaluations.DirectoryDigest
 
 type inputProofFailure string
 
@@ -79,7 +77,7 @@ type TransformInputRealpathObservation struct {
   Path string `json:"path,omitempty"`
 }
 
-// TransformInputEntriesObservation is the exact result of one compiler
+// TransformInputEntriesObservation carries the names from one compiler
 // GetAccessibleEntries predicate. Both lists retain returned lexical child
 // names. The native VFS returns sorted entries and follows recognizable links
 // when target stat succeeds; errors or unclassifiable entries can be omitted.
@@ -89,7 +87,7 @@ type TransformInputRealpathObservation struct {
 // @evidence contracts/common.md#clear-and-simple-design Two returned name lists represent one enumeration without collapsing file and directory membership or inventing an enumeration-success flag.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Directory members come from the observed native predicate rather than a later guessed glob.
 // @evidence contracts/common.md#meaningful-documentation Native prose states ordering, lexical names, and followed-link behavior following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation Lists preserve returned native child names, not joined paths or physical identities. The native VFS distinguishes file/directory targets through stat for recognized links/reparse points; failed enumeration or target classification can omit names. Neither empty lists nor discarded link metadata certify complete native membership or an OS-default case policy.
+// @evidence contracts/portability.md#os-neutral-implementation Lists preserve native child names. The VFS classifies link targets and can omit inaccessible entries. The enclosing observation retains directory link membership separately.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The filesystem observer owns enumeration and copying; this type carries the result.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Membership data does not itself coordinate computation reuse.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller-owned predicate value owns no separate resource lifecycle.
@@ -116,6 +114,11 @@ type TransformInputEntriesObservation struct {
 type TransformInputObservation struct {
   // AccessibleEntries records a requested directory-membership predicate.
   AccessibleEntries *TransformInputEntriesObservation `json:"accessibleEntries,omitempty"`
+
+  // DirectoryLinks names the links in AccessibleEntries.Directories in listing
+  // order. A nil slice means the adapter supplied no link information. A known
+  // empty set lets the compiler skip child realpath queries (#3551).
+  DirectoryLinks []string `json:"directoryLinks,omitzero"`
 
   // DirectoryExists records the requested directory predicate, including false.
   DirectoryExists *bool `json:"directoryExists,omitempty"`
@@ -144,7 +147,7 @@ type TransformInputObservation struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A predicate one side lacks is a difference, never assumed equal.
 // @evidence contracts/common.md#meaningful-documentation The comment states what equality means.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Values are compared as recorded.
-// @evidence contracts/performance.md#efficient-algorithms Constant work per predicate.
+// @evidence contracts/performance.md#efficient-algorithms Compare each recorded name and predicate at most once.
 // @evidence contracts/performance.md#reuse-equivalent-work An equal entry is left out of a difference.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
 func (observation TransformInputObservation) Equal(other TransformInputObservation) bool {
@@ -153,9 +156,7 @@ func (observation TransformInputObservation) Equal(other TransformInputObservati
     samePredicate(observation.Stat, other.Stat, equalValue) &&
     samePredicate(observation.ReadFile, other.ReadFile, equalValue) &&
     samePredicate(observation.Realpath, other.Realpath, equalValue) &&
-    samePredicate(observation.AccessibleEntries, other.AccessibleEntries, func(left, right TransformInputEntriesObservation) bool {
-      return sameEntriesObservation(&left, &right)
-    }) &&
+    observation.sameListing(other) &&
     reflect.DeepEqual(observation.NativePredicates, other.NativePredicates)
 }
 
@@ -202,6 +203,8 @@ type inputObservationFS struct {
   observations         map[string]observedInput
   observationOrder     []string
   observationSpellings map[string]string
+  // Built on the first edit and retired when another realpath joins.
+  aliases map[string][]string
 }
 
 func newInputObservationFS(inner vfs.FS) *inputObservationFS {
@@ -269,8 +272,20 @@ func (fs *inputObservationFS) DirectoryExists(directory shimtspath.RootedDirecto
 
 func (fs *inputObservationFS) GetAccessibleEntries(directory shimtspath.RootedDirectoryPath) vfs.Entries {
   entries := fs.FS.GetAccessibleEntries(directory)
+  var links []string
+  if entries.Symlinks != nil {
+    links = []string{}
+    if len(entries.Symlinks) != 0 {
+      for _, name := range entries.Directories {
+        if _, linked := entries.Symlinks[name]; linked {
+          links = append(links, name)
+        }
+      }
+    }
+  }
   fs.observe(shimtspath.RootedPath(directory), observedInput{
     proof: TransformInputObservation{
+      DirectoryLinks: links,
       AccessibleEntries: &TransformInputEntriesObservation{
         Directories: append([]string{}, entries.Directories...),
         Files:       append([]string{}, entries.Files...),
@@ -353,6 +368,9 @@ func (fs *inputObservationFS) readPaths() []string {
 // every spelling it was recorded for. Their other predicates, and every other
 // path's, still hold.
 func (fs *inputObservationFS) reread(files []shimtspath.RootedFilePath) {
+  if len(files) == 0 {
+    return
+  }
   moved := map[string]struct{}{}
   for _, file := range files {
     moved[fs.observationKey(string(fs.FS.Realpath(shimtspath.RootedPath(file))))] = struct{}{}
@@ -360,27 +378,42 @@ func (fs *inputObservationFS) reread(files []shimtspath.RootedFilePath) {
   }
   var spellings []shimtspath.RootedFilePath
   fs.mu.Lock()
-  for key, observed := range fs.observations {
-    if observed.proof.ReadFile == nil {
-      continue
-    }
-    physical := key
-    if realpath := observed.proof.Realpath; realpath != nil && realpath.OK {
-      physical = fs.observationKey(realpath.Path)
-    }
-    if _, changed := moved[physical]; !changed {
-      if _, changed = moved[key]; !changed {
+  if fs.aliases == nil {
+    fs.aliases = make(map[string][]string)
+    for key, observed := range fs.observations {
+      realpath := observed.proof.Realpath
+      if realpath == nil || !realpath.OK || realpath.Path == key {
         continue
       }
+      if physical := fs.observationKey(realpath.Path); physical != key {
+        fs.aliases[physical] = append(fs.aliases[physical], key)
+      }
+    }
+  }
+  refresh := func(key string) {
+    observed := fs.observations[key]
+    if observed.proof.ReadFile == nil {
+      return
     }
     observed.proof.ReadFile = nil
     fs.observations[key] = observed
     spelling, spelled := fs.observationSpellings[key]
     if !spelled {
+      // A read through a link adds a physical proof without a separate
+      // lexical spelling. Keep its actual case on the next read (#3152).
       spelling = key
+      if target := observed.proof.Realpath; target != nil && target.OK {
+        spelling = target.Path
+      }
     }
     if file, ok := shimtspath.TryRootedFilePathFromAbsolute(shimtspath.NormalizePath(spelling)); ok {
       spellings = append(spellings, file)
+    }
+  }
+  for key := range moved {
+    refresh(key)
+    for _, alias := range fs.aliases[key] {
+      refresh(alias)
     }
   }
   fs.mu.Unlock()
@@ -421,6 +454,7 @@ func (fs *inputObservationFS) renew(kept *inputObservationFS) *inputObservationF
     observationSpellings: fs.observationSpellings,
   }
   fs.observations, fs.observationOrder, fs.observationSpellings = map[string]observedInput{}, nil, map[string]string{}
+  fs.aliases = nil
   if kept != nil {
     for _, key := range kept.observationOrder {
       fs.take(key, kept)
@@ -498,22 +532,30 @@ func (fs *inputObservationFS) observe(rooted shimtspath.RootedPath, next observe
 // mergeObservation merges one observation key while the caller holds fs.mu.
 func (fs *inputObservationFS) mergeObservation(key string, next observedInput) {
   previous, found := fs.observations[key]
+  if previous.proof.Realpath == nil && next.proof.Realpath != nil {
+    fs.aliases = nil
+  }
   if !found {
     fs.observations[key] = next
     return
   }
+  fs.observations[key] = joinObservedInput(previous, next)
+}
+
+// Permanent merges and the read-only projection agree on which failures
+// survive a second observation (#3506).
+func joinObservedInput(previous, next observedInput) observedInput {
   previous.noFile = previous.noFile || next.noFile
   previous.noDirectory = previous.noDirectory || next.noDirectory
   if previous.failure != "" {
-    fs.observations[key] = previous
-    return
+    return previous
   }
   if next.failure != "" {
-    fs.failObservation(key, previous, next.failure)
-    return
+    previous.failure = next.failure
+    return previous
   }
   previous.proof, previous.failure = mergeInputObservation(previous.proof, next.proof)
-  fs.observations[key] = previous
+  return previous
 }
 
 func mergeInputObservation(previous, next TransformInputObservation) (TransformInputObservation, inputProofFailure) {
@@ -532,11 +574,12 @@ func mergeInputObservation(previous, next TransformInputObservation) (TransformI
   if previous.Realpath != nil && next.Realpath != nil && !sameRealpathObservation(previous.Realpath, next.Realpath) {
     return previous, inputProofRealpathChanged
   }
-  if previous.AccessibleEntries != nil && next.AccessibleEntries != nil && !sameEntriesObservation(previous.AccessibleEntries, next.AccessibleEntries) {
+  if previous.AccessibleEntries != nil && next.AccessibleEntries != nil && !previous.sameListing(next) {
     return previous, inputProofAccessibleEntriesChanged
   }
   if previous.AccessibleEntries == nil {
     previous.AccessibleEntries = next.AccessibleEntries
+    previous.DirectoryLinks = next.DirectoryLinks
   }
   if previous.FileExists == nil {
     previous.FileExists = next.FileExists
@@ -603,8 +646,11 @@ func equalNativeInputPaths(left, right *string) bool {
   return *left == *right
 }
 
-func sameEntriesObservation(left, right *TransformInputEntriesObservation) bool {
-  return slices.Equal(left.Directories, right.Directories) && slices.Equal(left.Files, right.Files)
+func (observation TransformInputObservation) sameListing(other TransformInputObservation) bool {
+  left, right := observation.AccessibleEntries, other.AccessibleEntries
+  return (observation.DirectoryLinks == nil) == (other.DirectoryLinks == nil) &&
+    slices.Equal(observation.DirectoryLinks, other.DirectoryLinks) &&
+    (left == right || left != nil && right != nil && slices.Equal(left.Directories, right.Directories) && slices.Equal(left.Files, right.Files))
 }
 
 // observedPaths returns the exact lexical spellings on which this wrapper
@@ -662,11 +708,6 @@ func (fs *inputObservationFS) mergeFrom(replay *inputObservationFS) {
   }
 }
 
-func (fs *inputObservationFS) failObservation(key string, observed observedInput, failure inputProofFailure) {
-  observed.failure = failure
-  fs.observations[key] = observed
-}
-
 func sameReadObservation(left, right *TransformInputReadObservation) bool {
   return left.OK == right.OK && left.Hash == right.Hash
 }
@@ -719,6 +760,48 @@ func transformInputObservationCompatible(observation TransformInputObservation) 
   return true
 }
 
+// A projected Program records source reads separately. Read both ledgers in
+// the same order as missedLookups without waiting for a full check or copying
+// the project to answer a single edit (#3506).
+type compilerInputs struct {
+  *inputObservationFS
+  sources *inputObservationFS
+}
+
+func (p *Program) lockCompilerInputs() compilerInputs {
+  inputs := compilerInputs{inputObservationFS: p.inputObserver}
+  inputs.mu.Lock()
+  if p.sourceInputs != nil && p.sourceInputs != p.inputObserver {
+    inputs.sources = p.sourceInputs
+    inputs.sources.mu.Lock()
+  }
+  return inputs
+}
+
+func (inputs compilerInputs) unlock() {
+  if inputs.sources != nil {
+    inputs.sources.mu.Unlock()
+  }
+  inputs.mu.Unlock()
+}
+
+// Join only the predicates of this key. A disagreement withdraws proof even
+// if the other observer would prove the path on its own.
+func (inputs compilerInputs) lookup(key string) (observedInput, bool) {
+  observed, found := inputs.observations[key]
+  if inputs.sources == nil {
+    return observed, found
+  }
+  source, read := inputs.sources.observations[key]
+  if !read {
+    return observed, found
+  }
+  if !found {
+    return source, true
+  }
+  return joinObservedInput(observed, source), true
+}
+
 // observationSnapshot returns the predicate proof, any sticky failure, and
 // whether AccessibleEntries was recorded (including on a failed entry) in a
 // single mutex acquisition and path canonicalization.
@@ -728,20 +811,24 @@ func (fs *inputObservationFS) observationSnapshot(path string) (TransformInputOb
     return TransformInputObservation{}, inputProofInvalidPath, false
   }
   fs.mu.Lock()
-  observation, found := fs.observations[key]
+  defer fs.mu.Unlock()
+  return compilerInputs{inputObservationFS: fs}.proofAt(key)
+}
+
+func (inputs compilerInputs) proofAt(key string) (TransformInputObservation, inputProofFailure, bool) {
+  observation, found := inputs.lookup(key)
   hasAccessibleEntries := found && observation.proof.AccessibleEntries != nil
   // TypeScript-Go can probe a lexical symlink candidate and then read the
   // selected source by its physical filename. Reuse that exact observed read
   // for the alias instead of issuing an eager duplicate read from FileExists.
   if found && observation.failure == "" && observation.proof.FileExists != nil && *observation.proof.FileExists && observation.proof.ReadFile == nil && observation.proof.Realpath != nil && observation.proof.Realpath.OK {
-    targetKey := fs.observationKey(observation.proof.Realpath.Path)
-    target, targetFound := fs.observations[targetKey]
+    targetKey := inputs.observationKey(observation.proof.Realpath.Path)
+    target, targetFound := inputs.lookup(targetKey)
     if targetFound && target.failure == "" && target.proof.ReadFile != nil && target.proof.ReadFile.OK && target.proof.Realpath != nil && sameRealpathObservation(target.proof.Realpath, observation.proof.Realpath) {
       read := *target.proof.ReadFile
       observation.proof.ReadFile = &read
     }
   }
-  fs.mu.Unlock()
   if !found {
     return TransformInputObservation{}, inputProofUnobserved, false
   }
@@ -808,45 +895,55 @@ func legacyProofFromObservation(observation TransformInputObservation) (hash, re
 // absolute spelling each path was first asked under, and whether that
 // population is a complete proof of the Program's inputs.
 //
-// The compiler reads the disk only through this Program's observed filesystem,
-// so a later process that finds every reported predicate still answering as it
-// did would load the same Program: the same configuration, root files, resolved
-// modules and source text. A host can therefore prove a stored result from the
-// reported paths alone, without asking the compiler again, which a graph
-// projection cannot offer because it keeps only the predicates of the input
-// classes it names. Files embedded in the compiler binary are not filesystem
-// inputs and are not reported.
+// Projected sources contribute their reads even before a full check (#3506).
+// Under the same filesystem case policy, equal answers reproduce the
+// configuration, root files, resolved modules and source text. The graph omits
+// questions outside its input classes. Files embedded in the compiler
+// binary are excluded.
 //
-// complete is false when any path's predicates conflicted or failed, since the
-// Program was then built from more than one filesystem state, and when a
-// content mapper declared dependencies, which are declarations rather than
-// observed reads. An incomplete population authorizes no reuse.
+// A failed read is an answer that must still fail. Conflicting answers,
+// mapper dependency declarations and errors collecting them set complete
+// to false. An incomplete population authorizes no reuse.
 //
-// Call it after the last compiler operation whose reads must be covered. The
-// returned map is the caller's; later compiler reads do not change it.
+// Call it after the last compiler operation whose reads must be covered.
+// The caller owns the map and borrows its nested values read-only.
+// Later compiler reads do not change the returned observations.
 //
-// @evidence contracts/common.md#principled-implementation The observer wraps the only filesystem the compiler host is given, so its population is every question the compiler asked; equal answers to all of them reproduce the Program's inputs. Conflicting answers and declared, unobserved dependencies withdraw completeness instead of being reported as proof.
-// @evidence contracts/common.md#clear-and-simple-design One accessor projects the existing observer through its existing per-path proof; no second recorder or path class is introduced.
+// @evidence contracts/common.md#principled-implementation The configuration and source observers cover the compiler's reads. Both must agree on shared predicates. Conflicts and unobserved mapper dependencies withdraw completeness.
+// @evidence contracts/common.md#clear-and-simple-design A read-only view joins the existing ledgers by key for full and edited queries.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No path is re-read to repair a failed observation and no predicate is inferred for a path the compiler did not ask about.
-// @evidence contracts/common.md#meaningful-documentation Native prose states what the population proves, why a graph projection cannot stand for it, both incompleteness causes and when to call it.
-// @evidence contracts/portability.md#os-neutral-implementation Keys keep the native spelling the compiler asked under, cleaned by filepath; identity predicates carry the adapter's reported physical path, and no case policy is applied here.
-// @evidence contracts/performance.md#efficient-algorithms One pass over the P observed paths in first-observation order, each a keyed lookup under the observer's mutex; no filesystem request is made.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor reports evidence; hosts decide reuse from it.
+// @evidence contracts/common.md#meaningful-documentation The caller knows when to query, which values are borrowed and what a complete population proves.
+// @evidence contracts/portability.md#os-neutral-implementation The observers share the filesystem's case policy. Each key retains its first native spelling alongside the adapter's physical identity.
+// @evidence contracts/performance.md#efficient-algorithms One pass over both recorded path lists with keyed lookups, including any shared directory entries compared for agreement. No filesystem request is made.
+// @evidence contracts/performance.md#reuse-equivalent-work Each lexical key yields one proof from recorded predicates, including reads through a matching physical target.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned map holds one predicate record per observed path and transfers to the caller; the observer keeps its own population for the Program's lifetime and no handle is acquired.
 func (p *Program) CompilerObservations() (observations map[string]TransformInputObservation, complete bool) {
   if p == nil || p.inputObserver == nil {
     return nil, false
   }
-  paths := p.inputObserver.observedPaths()
-  observations = make(map[string]TransformInputObservation, len(paths))
+  inputs := p.lockCompilerInputs()
+  defer inputs.unlock()
+  size := len(inputs.observationOrder)
+  if inputs.sources != nil {
+    size = max(size, len(inputs.sources.observationOrder))
+  }
+  observations = make(map[string]TransformInputObservation, size)
   complete = len(p.mapperDependencies) == 0 && p.mapperDependencyError == nil
-  for _, path := range paths {
-    observation, failure := p.inputObserver.predicateProof(path)
-    if failure != "" {
-      complete = false
+  for _, observer := range []*inputObservationFS{inputs.inputObservationFS, inputs.sources} {
+    if observer == nil {
       continue
     }
-    observations[path] = observation
+    for _, key := range observer.observationOrder {
+      if observer == inputs.sources && inputs.observationSpellings[key] != "" {
+        continue
+      }
+      observation, failure, _ := inputs.proofAt(key)
+      if failure != "" {
+        complete = false
+        continue
+      }
+      observations[observer.observationSpellings[key]] = observation
+    }
   }
   return observations, complete
 }

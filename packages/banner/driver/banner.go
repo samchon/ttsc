@@ -3,12 +3,9 @@ package banner
 import (
   "bytes"
   "context"
-  "crypto/sha256"
   _ "embed"
   "encoding/json"
-  "errors"
   "fmt"
-  "io/fs"
   "os"
   "os/exec"
   "path/filepath"
@@ -311,17 +308,12 @@ func loadBannerConfigFileWithInputs(edge configLoaderEdge, location, resolutionR
   ext := strings.ToLower(filepath.Ext(location))
   switch ext {
   case ".json":
-    body, err := os.ReadFile(location)
+    body, observed, err := configevaluations.ReadConfigFile(location)
     if err != nil {
-      unread := configevaluations.Evaluation{Complete: true, Inputs: []string{location}}
-      if errors.Is(err, fs.ErrNotExist) {
-        unread.Hashes, unread.Realpaths = map[string]*string{location: nil}, map[string]*string{location: nil}
-      }
-      return unread, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
+      return observed, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
     }
-    value, err := parseBannerJSONConfigFile(location, body)
-    digest := fmt.Sprintf("%x", sha256.Sum256(body))
-    return configevaluations.Evaluation{Complete: true, Hashes: map[string]*string{location: &digest}, Inputs: []string{location}, Realpaths: map[string]*string{location: configevaluations.PhysicalPath(location)}, Value: value}, err
+    observed.Value, err = parseBannerJSONConfigFile(location, body)
+    return observed, err
   case ".js", ".cjs", ".mjs":
     return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
       output, err := edge.run(bannerScriptConfigLoaderCommand(location))

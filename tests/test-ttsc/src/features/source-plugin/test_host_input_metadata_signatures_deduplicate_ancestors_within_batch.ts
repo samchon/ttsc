@@ -137,6 +137,7 @@ export function test_host_input_metadata_signatures_deduplicate_ancestors_within
         statSync: (() => ({
           ...metadata,
           ...change,
+          isDirectory: () => false,
         })) as unknown as typeof fs.statSync,
       }).signature(present);
     const metadata = {

@@ -35,9 +35,8 @@ import (
 // This wrapper consumes the actual build preparation before one LoadProgram
 // call. A nonnil acquired Program remains owned until the borrowed
 // diagnostic/emit/artifact response finishes; deferred Close then releases its
-// checker lease. Preparation, native loading and output publication retain
-// separate owners and their original returned statuses.
-func (c command) runBuild(args []string) int {
+// checker lease. Failure to finish the Program changes success to status 3.
+func (c command) runBuild(args []string) (code int) {
   request, code := c.prepareBuildInvocation(args)
   if code != 0 {
     return code
@@ -48,9 +47,21 @@ func (c command) runBuild(args []string) int {
     return 2
   }
   if prog != nil {
-    defer prog.Close()
+    defer c.closeProgram(prog, "ttsc", &code)
   }
   return c.writeBuildProgramResponse(prog, diags, request)
+}
+
+// closeProgram finishes the command after its borrowed response. A requested
+// snapshot write or mapper shutdown can fail after output reaches the caller
+// (#3336). Report that failure separately and preserve any earlier failure.
+func (c command) closeProgram(prog *driver.Program, prefix string, code *int) {
+  if err := prog.Close(); err != nil {
+    fmt.Fprintf(c.stderr, "%s: program finalization failed: %v\n", prefix, err)
+    if *code == 0 {
+      *code = 3
+    }
+  }
 }
 
 // writeBuildProgramResponse borrows the real loaded Program for the original diagnostics, optional disk emit, provenance and manifest result.

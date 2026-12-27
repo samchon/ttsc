@@ -41,8 +41,8 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * without another compile. A replay beyond its pass or its inputs would keep an
  * error the user has repaired.
  *
- * 1. Retain a failure and an unstable generation, and require a replay only for
- *    their own pass and unchanged inputs, with one confirmation per turn.
+ * 1. Retain a failure and an unstable generation. Check the pass and each
+ *    delivery's environment reads while sharing one disk comparison per turn.
  * 2. Refute the replay of a plugin workspace by an edit of its tool, and require
  *    its watch to report an edit of its sources.
  * 3. Make an unreadable input readable, omit a proof or let the producer refuse a
@@ -55,7 +55,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * @evidence contracts/testing.md#independent-expectations Literal true/false replay results, exact retained error identity and equal read counts after the first confirmation express ownership and turn sharing. Actual source bytes change independently; the real walk supplies comparison inputs rather than the expected verdict. Twelve authored missing-proof paths fix eight printable witnesses and four omitted occurrences; graph-free output paths and the candidate's explicit producer reason fix exact native-relative diagnostic lines. Node SHA records actual source bytes, not a generated output oracle. Null has no readable content to replace with a signature; distinct literal readable bytes must disagree with null or the independently hashed original bytes even while native content metadata is fixed.
  *   Literal callback counts one/two/three, failed flags, exact source path without evidence, selected config Node SHA/native realpath and the supplied recovered output distinguish rejection, replay and subsequent ready delivery. Actual EIO and the failed directory path define the failed-walk baseline; two formatter records do not assert two captures.
  * @evidence contracts/testing.md#distinguishing-cases Same pass versus new/undefined pass, failure versus successful missing output, current versus replaced promise, stable versus changed environment and fresh observed recovery are contrasted without inventing a compiler result from the validator. Native graph files with EACCES supplied reads contrast null and independent original SHA; both keep absent signatures. A native dangling file link (directory junction on Windows) separately distinguishes retained lexical metadata from absent target/readable content: null matches while unreadable, but literal bytes exposed only through the supported read capability cannot match null. The target stays absent, metadata stays identical, initial deliveries retain their ready owner and later callers retain one terminal error and rejected owner. A declared native config with its own recorded SHA admits normally; omission of that hash key rejects admission as content-proof-missing, distinct from a known null hash.
- *   The recovery row contrasts inaccessible versus readable enumeration, first rejection versus retained replay, ordinary recovery omission versus current routing proof, and old terminal refusal versus a new supplied ready owner.
+ *   With one disk verdict, a changed or removed variable and an absent variable becoming empty prevent replay. Restoring the values or changing an unrelated variable permits it. The recovery row contrasts inaccessible versus readable enumeration, first rejection versus retained replay, ordinary recovery omission versus current routing proof, and old terminal refusal versus a new supplied ready owner.
  *   A terminal verdict from successful but unstable output observes a new SDK baseline after the compiler's witness moves. A shared source-tree anchor stays quiet on recovery and reports a real source edit, while a later SDK edit also refutes terminal replay.
  * @evidence contracts/testing.md#execution-ownership This named unit calls source functions in process over a native temporary corpus and authored protocol data. setImmediate separates actual comparison turns; no compiler, synthetic Go peer, product host or native notification is run. Cache owners are reset in finally. Missing-proof inputs are validator consumer data, not native producer receipts. EACCES and alternate bytes belong to the supported cache read capability, not a reproduced native permission failure. The formatter is given two actual validator results, not a claim that capture executed twice. A rejected promise is supported cache input; awaitOrEvict and transformTtsc own terminal retention/replay without private table writes. Changed environment is checked only through replay selection, never through a subsequent coordinator call that would start a compiler. Initial acquisition, rejected-attempt union/cleanup ordering, native IPC and per-attempt clock registration are outside this unit.
  *   A scripted filesystem capability supplies real EIO walk failure to the existing terminal consumer path. Native post-compile acquisition and the next capture are outside this row; the repaired generation is explicitly observed and supplied by the caller before coordinator delivery.
@@ -122,6 +122,7 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
       undefined,
     );
     const props = {
+      compilerEnvironment: {},
       currentFile: fixture.file,
       currentSource: fixture.source,
       filesystem,
@@ -130,9 +131,16 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
     assert.equal(replaysTerminalGeneration(verdict, 2, props), false);
     assert.equal(replaysTerminalGeneration(verdict, undefined, props), false);
 
-    const observe = (result = fixture.good.result) => {
+    const observe = (
+      result = fixture.good.result,
+      compilerEnvironment?: NodeJS.ProcessEnv,
+    ) => {
       TRANSFORM_RESULT_FILESYSTEM.set(result, filesystem);
-      const cached = observeValidationUnitGeneration(root, result);
+      const cached = observeValidationUnitGeneration(
+        root,
+        result,
+        compilerEnvironment,
+      );
       cached.deliveryEpoch = 1;
       const identities = envelopeDerivation(cached).identityContext;
       const snapshot = collectProjectInputSnapshot(
@@ -157,6 +165,27 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
         ),
       });
     };
+    const recorded = observe(
+      {
+        ...fixture.good.result,
+        environmentInputs: { MODE: "development", UNSET: null },
+      },
+      { MODE: "development" },
+    );
+    const replay = (compilerEnvironment: NodeJS.ProcessEnv) =>
+      replaysTerminalGeneration(recorded, 1, { ...props, compilerEnvironment });
+    assert.equal(replay({ MODE: "development" }), true);
+    const confirmedReads = reads;
+    assert.equal(
+      replay({ MODE: "production" }),
+      false,
+      "a changed environment refutes the same-turn verdict",
+    );
+    assert.equal(replay({}), false);
+    assert.equal(replay({ MODE: "development", UNSET: "" }), false);
+    assert.equal(replay({ MODE: "development", OTHER: "x" }), true);
+    assert.equal(reads, confirmedReads);
+
     const unstable = observe();
     assert.equal(
       replaysTerminalGeneration(unstable, 2, props),
@@ -1175,6 +1204,7 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
       beginTtscTransformBuild(recoveryCache);
       assert.equal(
         replaysTerminalGeneration(rejection, 2, {
+          compilerEnvironment: {},
           currentFile: moduleFiles[0]!,
           currentSource: fs.readFileSync(moduleFiles[0]!, "utf8"),
           filesystem: recoveryView,

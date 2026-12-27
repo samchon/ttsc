@@ -21,14 +21,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Retire payloads while the manifests cannot be listed, while one is named
  *    again and while a rename is refused, beside partial files of a dead and a
  *    live writer. An old payload that is moved aside counts as just written.
- * 3. Refuse the manifest's rename once and twice. Publish beside damaged
- *    manifests, and require only those to be removed.
+ * 3. Refuse the manifest's rename once and twice. Interrupt the inventory of live
+ *    and damaged manifests. Read a held result after the interruption and
+ *    require the next complete prune to remove damage and excess history.
  * 4. Wait for a held lock, and require growing pauses with an upper bound. Claim
  *    from a store that is a file, and require no claim.
  *
  * @evidence contracts/testing.md#behavioral-verification The real write, retire, publish and claim run over real files. The supplied operations fail where a system would, and the files that remain are compared.
- * @evidence contracts/testing.md#independent-expectations The texts, their SHA-256 names, the refusals and the pauses are authored literals.
- * @evidence contracts/testing.md#distinguishing-cases Matching stored bytes contrast with other and absent ones, a named payload with an unnamed one, a dead writer with a live one, one refusal with two, and a damaged manifest with a valid one.
+ * @evidence contracts/testing.md#independent-expectations The texts, their SHA-256 names, the refusals and the pauses are authored literals. A zero history budget leaves only live states after a complete inspection.
+ * @evidence contracts/testing.md#distinguishing-cases Matching stored bytes contrast with other and absent ones, a named payload with an unnamed one, a dead writer with a live one, one refusal with two, and a damaged manifest with a valid one. Refuse each live marker and manifest probe and a history size probe, then allow them all.
  * @evidence contracts/testing.md#execution-ownership Unit layer: one process over temporary stores. The operations and the pause are parameters, so every system runs every row.
  */
 export async function test_shared_compile_store_survives_refused_operations(): Promise<void> {
@@ -229,6 +230,99 @@ export async function test_shared_compile_store_survives_refused_operations(): P
     [],
   );
   assert.equal(scratchOf(manifest), "/fourth", "a usable one stays");
+
+  // A lazy reader still needs its files when another worker prunes (#3276).
+  for (const [operation, target] of [
+    ["stat", "manifest"],
+    ["readFile", "manifest"],
+    ["readdir", "uses"],
+    ["access", "manifest"],
+    ["stat", "payload"],
+  ] as const) {
+    const directory = temporary();
+    const held = path.join(directory, path.basename(manifest));
+    const uses = path.join(directory, "uses");
+    const payloads = path.join(directory, "payloads");
+    fs.mkdirSync(payloads);
+    fs.copyFileSync(manifest, held);
+    fs.writeFileSync(path.join(payloads, key), text);
+    const reader = await claimSharedCompile(directory, identity, state, {
+      adopt: true,
+      environment: {},
+    });
+    assert.ok(reader?.kind === "adopt");
+    assert.ok(reader.publication.result.type === "success");
+    const markers = fs.readdirSync(uses);
+    assert.equal(markers.length, 1);
+    // Only a publisher depends on the path. The reader keeps its own keys.
+    const publisher = path.join(uses, `${identity}-${state}.${process.pid}`);
+    if (operation === "access") fs.writeFileSync(publisher, "");
+
+    const broken = path.join(directory, `${"d".repeat(32)}-${state}.json`);
+    const history = path.join(directory, `${"e".repeat(32)}-${state}.json`);
+    const previous = sha256("previous");
+    const payload = path.join(payloads, previous);
+    fs.writeFileSync(broken, "{");
+    fs.writeFileSync(payload, "previous");
+    fs.writeFileSync(
+      history,
+      JSON.stringify({
+        ...usable,
+        result: { ...result, typescript: { "main.ts": previous } },
+      }),
+    );
+    const refused = { manifest: held, uses, payload }[target];
+    let attempts = 0;
+    const interrupted = new Proxy(native, {
+      get: (host, property) => {
+        const member = Reflect.get(host, property);
+        if (property !== operation) return member;
+        return async (...args: unknown[]) => {
+          if (args[0] === refused) {
+            attempts++;
+            throw refusal(operation === "access" ? "EACCES" : "EIO");
+          }
+          return Reflect.apply(member, host, args);
+        };
+      },
+    });
+    const prune = async (
+      io: SharedCompilePayloads.IO,
+      publications: number,
+    ): Promise<void> => {
+      const owner = await claimSharedCompile(directory, "f".repeat(32), state, {
+        adopt: false,
+        limits: { publications },
+        io,
+      });
+      assert.ok(owner?.kind === "compile");
+      try {
+        await owner.publish({
+          ...publication("/other"),
+          result: { type: "success", typescript: {} },
+        });
+      } finally {
+        owner.release();
+      }
+    };
+    await prune(interrupted, target === "payload" ? 1 : 0);
+    assert.equal(
+      fs.existsSync(held),
+      true,
+      `a refused ${target} ${operation} must preserve a live publication`,
+    );
+    assert.equal(attempts, 1);
+    assert.ok(fs.existsSync(path.join(uses, markers[0]!)));
+    if (operation === "access") assert.ok(fs.existsSync(publisher));
+    assert.equal(reader.publication.result.typescript["main.ts"], text);
+    assert.ok(fs.existsSync(broken));
+    assert.ok(fs.existsSync(history));
+    await prune(native, 0);
+    assert.equal(fs.existsSync(broken), false);
+    assert.equal(fs.existsSync(history), false);
+    assert.deepEqual(files(directory), [key]);
+    assert.equal(reader.publication.result.typescript["main.ts"], text);
+  }
 
   // 4. Pauses double from 20 ms and stop growing at 250 ms.
   const lock = path.join(store, `${identity}-${state}.lock`);

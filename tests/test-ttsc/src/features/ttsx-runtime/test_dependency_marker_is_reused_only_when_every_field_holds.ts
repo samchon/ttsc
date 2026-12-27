@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { DependencyBuildAdmission } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildAdmission";
 import { readDependencyCache } from "../../../../../packages/ttsc/src/launcher/internal/runtime/readDependencyCache";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -17,11 +18,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Read a complete marker, then the same marker with each field absent,
  *    malformed or of another type.
  * 2. Read text that is no marker, and a marker that is missing.
- * 3. Name another generation, one without JavaScript and one that is absent.
+ * 3. Select another generation with and without a matching inventory (#3496).
+ * 4. Verify a waiter misses the mixed record and a builder repairs it once.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader runs over written markers and generation folders; its hit with every returned field, or its miss, is the observed result.
- * @evidence contracts/testing.md#independent-expectations The marker's written schema decides each row. The generation's files never change between the rows, so a miss can only come from the changed field.
- * @evidence contracts/testing.md#distinguishing-cases Each field is broken alone beside the complete marker, which hits again at the end. A name that leads back to the valid folder separates its syntax from its existence. JavaScript in a nested folder counts, and a folder named like a script does not.
+ * @evidence contracts/testing.md#independent-expectations The case supplies the actual files and writer paths. Each invalid marker changes one fact. The builder publishes the complete marker and a second call must reuse it.
+ * @evidence contracts/testing.md#distinguishing-cases Two generations eventually have a script of the same name. Only one matches the recorded writer. An alias of the right one is valid. The repair and the next hit count builds.
  * @evidence contracts/testing.md#execution-ownership The case writes every file in its own temporary folder and calls the reader directly. No compiler or process runs.
  */
 export function test_dependency_marker_is_reused_only_when_every_field_holds(): void {
@@ -116,11 +118,78 @@ export function test_dependency_marker_is_reused_only_when_every_field_holds(): 
   assert.equal(readDependencyCache(cache, file), null);
 
   // 3. Only the named generation is served, and only with JavaScript in it.
+  const mixed = { ...complete, generation: waiting };
+  assert.equal(read(mixed), null, "marker mixed output generations");
+  const next = path.join(folder(waiting), "index.mjs");
   assert.equal(
-    read({ ...complete, generation: waiting })?.emitDir,
+    read({
+      generation: waiting,
+      moduleOptions: {},
+      outputs: ["index.mjs"],
+      emittedSources: { [next]: [source] },
+      rootDir: root,
+    })?.emitDir,
     folder(waiting),
   );
+  write(path.join(folder(waiting), "lib", "index.js"));
+  assert.equal(read(mixed), null, "same name from another generation");
+  const alias = path.join(root, "alias");
+  fs.symlinkSync(
+    folder(published),
+    alias,
+    process.platform === "win32" ? "junction" : "dir",
+  );
+  const linked = path.join(alias, "lib", "index.js");
+  assert.equal(
+    read({ ...complete, emittedSources: { [linked]: [source] } })?.emitDir,
+    folder(published),
+  );
+  assert.deepEqual(read({ ...complete, emittedSources: {} }), {
+    ...hit,
+    emittedSources: {},
+  });
+  const foreign = path.join(folder(waiting), "package.json");
+  fs.writeFileSync(foreign, "{}");
+  for (const change of [
+    { outputs: [] },
+    { outputs: [output] },
+    { outputs: ["../lib/index.js"] },
+    { outputs: ["lib/./index.js"] },
+    { outputs: ["lib/index.js", "lib/index.js"] },
+    { outputs: ["lib/other.js"] },
+    { outputs: ["lib/absent.js"], emittedSources: {} },
+    { outputs: ["lib/index.js", "lib/absent.js"] },
+    { emittedSources: { [foreign]: [source] } },
+    { emittedSources: { [output + "\0"]: [source] } },
+    { emittedSources: { [output]: [source + "\0"] } },
+    { rootDir: root + "\0" },
+    { rootDir: "" },
+    { rootDir: "src" },
+  ])
+    assert.equal(
+      read({ ...complete, ...change }),
+      null,
+      JSON.stringify(change),
+    );
   for (const generation of [typed, "d".repeat(32)])
     assert.equal(read({ ...complete, generation }), null);
   assert.deepEqual(read(complete), hit);
+
+  // 4. A stale marker must leave admission free to publish a replacement.
+  const lock = path.join(root, "entry.lock");
+  assert.equal(read(mixed), null);
+  assert.equal(
+    DependencyBuildAdmission.wait(cache, file, lock, 1_000).outcome,
+    "released",
+  );
+  let builds = 0;
+  const acquire = () =>
+    DependencyBuildAdmission.run(cache, file, lock, () => {
+      ++builds;
+      fs.writeFileSync(file, JSON.stringify(complete));
+      return hit;
+    });
+  assert.deepEqual(acquire(), hit);
+  assert.deepEqual(acquire(), hit);
+  assert.equal(builds, 1);
 }

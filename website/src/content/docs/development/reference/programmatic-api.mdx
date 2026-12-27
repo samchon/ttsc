@@ -132,6 +132,10 @@ The same transformation, run on a worker thread so it never blocks the event loo
 const t = await compiler.transformAsync();
 ```
 
+For a watch session, pass `{ lease: owner }` on the first call. Pass an `ITtscCompilerTransformReuse` with the required `previous` result and the same lease on later calls. Mark `complete` only when `changed` covers every edit and the file list and configuration stayed fixed. Call `TtscCompiler.release(owner)` when the session ends.
+
+Use `TtscCompilerTransformRequest` to forward either form. For compatibility with 0.41.2, `Parameters<TtscCompiler["transformAsync"]>[0]` still describes an optional reuse record. When that record is present, you can read `previous` directly.
+
 A host that serves other work while it compiles uses this one; `@ttsc/unplugin` does, so a dev server keeps answering requests during a compile. Plugin loading and the native compile both run on the worker, and the worker adopts `process.env` as it is at the call. A host that points `TEMP` at a scratch directory around the call therefore covers the whole transform, and nothing that changes the environment afterward reaches it. Idle workers are kept for the next call, so plugin loading's in-process caches stay warm, and they never keep the process alive.
 
 ### `prepare()`
@@ -198,7 +202,7 @@ The constructor takes the same [`ITtscCompilerContext`](#context-options) and la
 - `updateFile(name, content)` → `Promise<boolean>`. Apply new in-memory content for a file and re-transform. `name` resolves as it does for `transformFile`. Returns whether the rebuild succeeded; `false` means the edit did not compile and the previous transform is still in effect.
 - `dispose()`. Terminate the resident host and reject any in-flight requests. Always call it (use `try`/`finally`) so the host process does not leak.
 
-Pass `{ signal }` as the optional final argument to `transformFile` or `updateFile` to cancel one call. Passing an already-aborted signal rejects only that call before it enters the host's FIFO. Once a request has been written, cancelling it retires the host because a later reply could no longer be safely paired. Any concurrent requests reject with a distinct host-retirement error. `TtscService` then fails closed: later calls reject with that error rather than respawning a host. Construct a new service when the caller wants a fresh resident program.
+Pass `{ signal }` as the optional final argument to `transformFile`, `updateFile` or `updateFiles`. The service keeps the signal supplied for that call. Cancelling before the request enters the host's queue, including during serialization, rejects only that call. Once queued, cancellation retires the host because its replies have no request identifiers. Concurrent requests and later calls reject with the host retirement error. Construct a new service for a fresh resident program.
 
 `undefined` means an absent file, and `false` means an edit that did not compile. A reply the host could never validly send (a malformed line, a non-object, or a well-formed object of the wrong operation shape) is a protocol failure: the call rejects, and a corrupt line can no longer be mispaired with a later request.
 
@@ -222,6 +226,8 @@ The service is resident within one process. It does not share a host across sepa
 | `plugins` | `undefined` = read project plugins. `false` = ignore project plugins for this instance. Array = explicit entries. |
 
 Construction copies `env` overrides; each operation merges them over its current `process.env`. The resulting environment governs executable selection, compiler option and project-reference inspection, Go source builds for plugins and the native compiler host, child processes, and cleanup. An unrelated override preserves inherited `TTSC_TSGO_BINARY` and `TTSC_BINARY`. The explicit `binary` option takes precedence over `TTSC_TSGO_BINARY`.
+
+A response file can require a separate `--showConfig` command. The direct build, watch check or resident compiler request that asks for that report uses the same environment snapshot. A later command gets a fresh environment even when it reuses reported options. If the resident compiler declines a request, the fallback process also reads the current environment.
 
 On Windows, environment names are case-insensitive, so a constructor `ttsc_cache_dir` overrides inherited `TTSC_CACHE_DIR`; within one supplied environment object, the lexicographically first spelling wins. On POSIX, differently cased names remain distinct.
 
@@ -253,6 +259,8 @@ A caller that already holds a normalized physical path gets the same key from `f
 
 For observation routing, `lexicalKey`, `lexicalMatches` and `lexicalIsWithin` retain link and short-name components. Matching admits possible ASCII case aliases under unknown policy and conservatively retains non-ASCII component pairs as candidates. These methods select observations to examine; they do not establish physical equality or authorize cache reuse.
 
+Report a restored link under its original name if its destination was unavailable during the build. When a directory link leads to a source file that is itself a link, the compiler can hold the intermediate name as a project root.
+
 Realpath errors other than a missing entry throw by default. A bundler or editor that deliberately tolerates files moving during a scan can construct the context with `{ throwOnRealpathError: false }`; unreadable locations are then treated as missing for that transaction. The optional `platform`, `realpath`, and `caseSensitive` operations are for controlled host integration and tests. Most callers should use the defaults.
 
 ## Platform binary
@@ -282,15 +290,26 @@ const base = resolveTsconfigExtends("tsconfig.json", "./tsconfig.base");
 - `tsconfigExtendsFileCandidates(tsconfig, specifier)` returns the exact files a file specifier tries, in order, or `undefined` for a module specifier. A host that watches for a missing base config to appear watches these.
 - `isRelativePluginSpecifier(specifier)` tells whether a plugin entry's `transform` is a relative path, which resolves from the config that wrote it, rather than a package, which resolves from the project root.
 
+When a package selects the base config, keep its `package.json` among the config inputs. Editing an imported JSON file that the manifest links to can change the selected base without changing any source import.
+
+Keep missing candidates until the next config parse, even when an import edit rebuilds the source graph. For example, restoring `./preset` ahead of `./preset.json` can change inherited options without changing the text of the imported link target.
+
+Use `MembersWithConfig` to index both sets of misses against the current Program. Call `Recovered` once per batch. When `moved` is true, rebuild the graph. If `config` is also true, parse the config again first.
+
+When a project extends several presets, keep the directory that declared each effective `include`, `exclude` and `files` array. A preset can use `null` to drop an array from its own base. Only an array, including an empty one, replaces an earlier sibling's array. A flat list of config files loses that distinction.
+
 ## Plugin source
 
 Tool hosts that cache a transform's output prove its `pluginSources` through the `ttsc/plugin-source` subpath, with the rule the plugin build itself applies. `@ttsc/unplugin` and `@ttsc/metro` prove each plugin's Go source this way, so a plugin edited in place, or built under another environment, invalidates what it produced.
+
+Pass the consuming project's root as `options.projectRoot` to `pluginSourceState` and `pluginSourceStateHolds`. When the compiler adds its batch tag and `GOFLAGS` is empty or unset, Go reads stored flags from that working directory. Omitting the root selects the plugin directory. Projects sharing one plugin can therefore select different tags through a relative `GOENV`.
 
 ```ts
 import { pluginSourceStateHolds } from "ttsc/plugin-source";
 
 const stale = Object.entries(t.pluginSources ?? {}).some(
-  ([directory, state]) => !pluginSourceStateHolds(directory, state),
+  ([directory, state]) =>
+    !pluginSourceStateHolds(directory, state, { projectRoot }),
 );
 ```
 
@@ -303,7 +322,11 @@ const stale = Object.entries(t.pluginSources ?? {}).some(
   Changed witness metadata triggers a fresh reading at the next call. This requires edits to alter the captured identity or timestamps; reproducing the entire metadata signature falls outside that proof. `options.env` requests a fresh reading under the supplied environment. An unreadable listed file throws, as it would during a build.
 
 - `pluginSourceStateHolds(directory, state, options?)` tells whether a state still holds. It compares under the process's reading of the environment, which follows a changed toolchain as `pluginSourceState` describes, and when the state still does not match it reads the environment again before it refutes the state, so a consumer never keeps refuting output its own compiler just built from a fresh read. Prove a reported state with this rather than by comparing `pluginSourceState`. `options.sourceDigest` hands over the sources' digest from a reading the host can vouch for, which the proof then does not read again.
-- `processPluginBuildEnvironment(directory, refresh?)` returns this process's reading of the environment a build in the directory is keyed on, the one `pluginSourceState` combines with the sources. A host that skips re-proving a plugin source while its watcher stays silent compares this reading too, since a watcher over the sources never sees the toolchain outside them; `@ttsc/unplugin` records it beside each source directory it proved. `refresh` reads it again rather than reusing the kept reading.
+- `processPluginBuildEnvironment(directory, refresh?, projectRoot?)`
+
+  This returns the environment digest used by `pluginSourceState`. Compare the digest even when source watchers report no change. They cannot detect toolchain changes outside the source directory. Set `refresh` to read the environment again. If the stored flags query fails, the next call retries automatically.
+
+  Hosts using `PluginBuildEnvironmentReadings.prepare` pass the same project root as the third argument to `cached` and `cachedAll`. Pass `undefined` as the second argument to use the process environment.
 - `pluginBuildVersions(projectRoot)` returns `build`, the label of the running ttsc, `tsgo`, the version of the `typescript` package the project resolves, and `ttsc`, the plain ttsc version. Every plugin build is keyed on `build` and `tsgo`. `build` equals the ttsc version, followed by a digest of the edited files when the installed JavaScript of ttsc was patched. A host that keeps output beyond the process that produced it names the output by these labels, as `@ttsc/unplugin`'s shared compile store does.
 - `collectPluginSourceFiles(directory)` returns the files the state's sources part reads, as absolute paths in sorted order, and `pluginSourceDigest(directory)` their digest. A host that proves a source on every delivery may keep a digest while the metadata of exactly these files holds still, provided each stamp had provably left its clock tick before the read, and hand it to `pluginSourceStateHolds`. `pluginSourceFilesSignature(directory, evidence)` takes that metadata: it signs exactly these files, each by its relative path and the signature `evidence` gives it, and tells whether every stamp is separable, which only the host can judge, since the host owns the clock reference. A host that can also state a directory's stamps passes `{ directory, known }` as a third argument: `directory` returns a directory's metadata signature, or `undefined` when its stamps cannot vouch for its entries, and the call then returns the walk's `listing`. Handed back as `known`, a listing is replayed while every listed directory keeps its signature, so the population is signed from the listed files' metadata without listing any directory. `@ttsc/unplugin` keeps a digest this way, so a source its watch cannot vouch for costs a metadata pass rather than a read of every file, and so does `resolveCapabilityPlugins`' cache across processes. That cache records each descriptor input with the proof the plugin load took while the descriptors evaluated, not a later reading, and records no answer with an input the load could not prove, so the next call walks again.
 - `prunesPluginSourceDirectory(name)` tells whether the state passes over a directory of that name. A host watching a plugin source as a subtree skips such a directory, rather than watching a nested package tree or a repository's object store.

@@ -36,9 +36,8 @@ const (
 )
 
 // ProgramResolutionTask is one resolution already performed by a resident
-// Program. Exported fields let a host explicitly sort and group tasks; the
-// record itself imposes no order. The
-// unexported fields retain the exact compiler context needed for replay.
+// Program. Exported fields let a host sort and group tasks in any order.
+// Each task borrows the original resolution and its compiler context.
 // Keep tasks with their originating Program options and project-reference
 // metadata unchanged; ReplayProgramResolutions accepts one coherent source's
 // task group, not arbitrary tasks from different programs.
@@ -91,8 +90,8 @@ type ProgramResolutionTask struct {
 // Source-local ambient module sentinels are excluded because the compiler
 // resolves them from source content without a filesystem query. Imports of
 // the same name from other sources and external-module augmentations remain.
-// A nil Program returns nil. Returned tasks retain Program option and redirect
-// pointers; the caller owns their storage and must preserve that context.
+// A nil Program returns nil. Keep the Program's resolutions, diagnostics,
+// options and redirects unchanged while using the returned tasks.
 // Enumeration order follows compiler maps and is not sorted. TargetFile is
 // populated only when the target resolves to a loaded source. Extraction may
 // initialize referenced configs' input/output maps and query a native realpath
@@ -105,9 +104,9 @@ type ProgramResolutionTask struct {
 // @evidence contracts/portability.md#os-neutral-implementation Compiler canonical cache keys are not replayed as lexical filenames: source/config context restores spelling, and redirects use actual filesystem Realpath plus Program case policy rather than OS guesses.
 // @evidence contracts/performance.md#efficient-algorithms Two cache traversals append one task per filesystem resolution and share one reference-context snapshot. Each module entry looks up its containing source and scans that source's ambient names, matching upstream's membership procedure without another retained index. Additional work includes reference-graph traversal, source/output map scans and first-use output-path construction, path hashing/canonicalization and selected native Realpath queries for symlink context. Map/string backing and referenced config/source population matter beyond just the returned task count; extraction does not independently replay imports.
 // @evidence contracts/performance.md#reuse-equivalent-work Cached resident resolutions and one shared project-reference context are reused across tasks from the same Program, preserving their option and redirect identity rather than sharing across changed programs.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The returned task slice retains option, expected-result strings and redirect metadata, plus a shared context's directory set and output-to-reference map when present. These pointers can keep parsed project/config/source graphs reachable beyond the shallow map size. First-use input/output maps remain owned by referenced configs; invocation-local traversal/snapshot containers add no independent historical registry or running task, and callers bound how long they retain the result.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each task borrows a cached resolution with its diagnostics, options and redirect metadata. These can retain parsed source and project data. The tasks share the reference directory set and output map. Referenced configs own their input and output maps. The caller controls task lifetime. No task registry survives the call.
 func ProgramResolutionTasks(program *Program) []ProgramResolutionTask {
-  return programResolutionTasks(program, nil)
+  return programResolutionTasks(program, nil, false)
 }
 
 // SourceResolutionTasks returns the tasks of ProgramResolutionTasks whose
@@ -126,12 +125,12 @@ func SourceResolutionTasks(program *Program, sources map[*ast.SourceFile]struct{
   if len(sources) == 0 {
     return nil
   }
-  return programResolutionTasks(program, sources)
+  return programResolutionTasks(program, sources, false)
 }
 
-// programResolutionTasks builds the tasks of sources, or every task when
-// sources is nil.
-func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct{}) []ProgramResolutionTask {
+// programResolutionTasks visits every source when sources is nil. A watch
+// tracing unresolved imports needs only tasks without a loaded target (#3233).
+func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct{}, unloadedOnly bool) []ProgramResolutionTask {
   if program == nil {
     return nil
   }
@@ -139,18 +138,28 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
     _, selected := sources[source]
     return sources != nil && !selected
   }
-  projectReferences := newProjectReferenceResolutionContext(program)
-  contentMappers := programContentMapperResolution(program)
+  var projectReferences *projectReferenceResolutionContext
+  var contentMappers *module.ContentMapperResolution
   tasks := []ProgramResolutionTask{}
-  appendTask := func(kind ProgramResolutionKind, name string, mode core.ResolutionMode, filePath tspath.PathKey, expected programResolutionResult, target *module.ResolvedModule) {
+  targetFile := func(target *module.ResolvedModule) tspath.RootedFilePath {
+    if target != nil && target.ResolvedFileName != "" {
+      if loaded := program.GetSourceFileForResolvedModule(target); loaded != nil {
+        return loaded.FileName()
+      }
+    }
+    return ""
+  }
+  appendTask := func(kind ProgramResolutionKind, name string, mode core.ResolutionMode, filePath tspath.PathKey, source *ast.SourceFile, expected programResolutionResult, target tspath.RootedFilePath) {
+    if len(tasks) == 0 {
+      projectReferences = newProjectReferenceResolutionContext(program)
+      contentMappers = programContentMapperResolution(program)
+    }
     // A cache key is canonical rooted text (lowercased on case-insensitive
     // filesystems); it stands in for the lexical name only when no loaded
     // source or configuration context recovers that spelling.
-    containingFile, _ := tspath.TryRootedFilePathFromNormalized(filePath.AsString())
-    sourceFile := tspath.RootedFilePath("")
-    targetFile := tspath.RootedFilePath("")
+    var containingFile, sourceFile tspath.RootedFilePath
     var redirectedReference module.ResolvedProjectReference
-    if source := program.GetSourceFileByPath(filePath); source != nil {
+    if source != nil {
       sourceFile = source.FileName()
       redirectedReference, containingFile = programResolutionContext(program, source)
     } else if kind == ProgramResolutionKindTypeReference && filePath.BaseName() == module.InferredTypesContainingFile {
@@ -170,20 +179,17 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
       // such a name in the same directory. Its case matters to a caller that
       // compares the places looked at with the project's directory.
       containingFile = program.BaseDirectory().ResolveFile(name)
-    }
-    if target != nil && target.ResolvedFileName != "" {
-      if loaded := program.GetSourceFileForResolvedModule(target); loaded != nil {
-        targetFile = loaded.FileName()
-      }
+    } else {
+      containingFile, _ = tspath.TryRootedFilePathFromNormalized(filePath.AsString())
     }
     tasks = append(tasks, ProgramResolutionTask{
       ContainingFile:      containingFile,
       Kind:                kind,
       Mode:                mode,
       Name:                name,
-      ResolvedFile:        expected.resolvedFileName,
+      ResolvedFile:        expected.fileName(),
       SourceFile:          sourceFile,
-      TargetFile:          targetFile,
+      TargetFile:          target,
       Universal:           containingFile != "" && containingFile.BaseName() == module.InferredTypesContainingFile,
       compilerOptions:     program.Options(),
       currentDirectory:    program.GetCurrentDirectory(),
@@ -200,13 +206,18 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
     if leavesOut(source) || source != nil && slices.Contains(source.AmbientModuleNames, name) {
       return
     }
-    appendTask(ProgramResolutionKindModule, name, mode, filePath, moduleResolutionResult(resolution), resolution)
+    if target := targetFile(resolution); !unloadedOnly || target == "" {
+      appendTask(ProgramResolutionKindModule, name, mode, filePath, source, moduleResolutionResult(resolution), target)
+    }
   }, nil)
   program.ForEachResolvedTypeReferenceDirective(func(resolution *module.ResolvedTypeReferenceDirective, name string, mode core.ResolutionMode, filePath tspath.PathKey) {
-    if leavesOut(program.GetSourceFileByPath(filePath)) {
+    source := program.GetSourceFileByPath(filePath)
+    if leavesOut(source) {
       return
     }
-    appendTask(ProgramResolutionKindTypeReference, name, mode, filePath, typeReferenceResolutionResult(resolution), directiveTarget(resolution))
+    if target := targetFile(directiveTarget(resolution)); !unloadedOnly || target == "" {
+      appendTask(ProgramResolutionKindTypeReference, name, mode, filePath, source, typeReferenceResolutionResult(resolution), target)
+    }
   }, nil)
   return tasks
 }
@@ -287,16 +298,18 @@ func programContentMapperResolution(program *Program) *module.ContentMapperResol
 // resolver and reports whether every result still matches the resident Program.
 // Tasks must share compiler options, current directory and project-reference
 // context. An empty group, nil filesystem or missing options returns false.
-// Every supported task is submitted even after a mismatch; group-local caches
-// can satisfy equivalent lookups without repeating native reads. Equality is
-// over the projected result fields, not a complete filesystem snapshot proof.
+// Replay submits each supported task even after a mismatch or resolver error.
+// Group-local caches can answer equivalent lookups once. An unresolved
+// import can change its diagnostic when a content mapper excludes a new file.
+// Replay compares those reasons too. Callers check filesystem observations
+// separately.
 //
-// @evidence contracts/common.md#principled-implementation A fresh upstream resolver replays each kind with its original name, mode, lexical containing file and redirect, then compares the complete projected result including unresolved, package and symlink identity; tasks require one coherent originating context.
-// @evidence contracts/common.md#clear-and-simple-design One resolver and project-reference filesystem view belong to a group, while result projection centralizes equality and the loop continues submitting tasks after a mismatch instead of stopping at the first changed result.
+// @evidence contracts/common.md#principled-implementation A fresh upstream resolver replays each kind with its original name, mode, lexical containing file and redirect. Replay compares the pinned compiler's result fields and uses its diagnostic equality for both kinds. The checker also reads the excluded mapper path when an import fails.
+// @evidence contracts/common.md#clear-and-simple-design Each group shares one resolver and project-reference filesystem view. Comparing borrowed results keeps task storage independent of result size. Later lookups still contribute observations after a mismatch.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Virtual declaration existence follows actual project-reference source mappings; unsupported resolver write operations panic rather than silently fabricating effects, and full result equality is not weakened to hide changed identities.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains coherent-group premises, invalid-input refusal and why replay continues after a mismatch, with separate descriptive and acknowledgment sections.
+// @evidence contracts/common.md#meaningful-documentation The contract names the shared task context, invalid inputs, continued observation after a mismatch and why even failed lookups need comparison.
 // @evidence contracts/portability.md#os-neutral-implementation The supplied filesystem determines case sensitivity, existence and realpaths; the virtual declaration view uses canonical compiler paths and tracks native symlinks while preserving lexical resolver inputs.
-// @evidence contracts/performance.md#efficient-algorithms Each supported task makes one resolver call and compares projected string/scalar fields, with group-local caches sharing eligible lookups. Actual resolver work includes ancestor/package probing, manifest bytes and path processing; tracing can bypass result-cache hits. Virtual declaration and known-link fallback scans can multiply directory/link population across existence queries, with native source-existence and realpath work in addition to map membership.
+// @evidence contracts/performance.md#efficient-algorithms Each supported task makes one resolver call. Comparison visits a fixed set of fields and compares strings and diagnostic trees through the first difference. Resolution probes ancestors, manifests and links. Tracing can bypass cache hits. Virtual declarations may scan directory and link sets on each existence query.
 // @evidence contracts/performance.md#reuse-equivalent-work One fresh resolver and cached virtual filesystem share equivalent lookups within a coherent group; a new replay filesystem prevents prior observation results from hiding changed native inputs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Fresh resolver and optional virtual/cached filesystem state retain entries, manifest buffers, projected results and known links for the synchronous group. This adapter keeps no historical registry or spawned task after return, making otherwise-unreferenced local state eligible for collection without promising immediate reclamation. Borrowed task/config graphs and observations retained by the supplied filesystem stay under their owners, with no fixed population or byte cap imposed here.
 func ReplayProgramResolutions(tasks []ProgramResolutionTask, filesystem vfs.FS) bool {
@@ -309,7 +322,11 @@ func ReplayProgramResolutions(tasks []ProgramResolutionTask, filesystem vfs.FS) 
     var actual programResolutionResult
     switch task.Kind {
     case ProgramResolutionKindModule:
-      resolution, _, _ := resolver.ResolveModuleName(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
+      resolution, _, err := resolver.ResolveModuleName(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
+      if err != nil {
+        matches = false
+        continue
+      }
       actual = moduleResolutionResult(resolution)
     case ProgramResolutionKindTypeReference:
       resolution, _ := resolver.ResolveTypeReferenceDirective(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
@@ -318,7 +335,7 @@ func ReplayProgramResolutions(tasks []ProgramResolutionTask, filesystem vfs.FS) 
       matches = false
       continue
     }
-    if actual != task.expected {
+    if !actual.matches(task.expected) {
       matches = false
     }
   }
@@ -628,50 +645,57 @@ func (host resolutionHost) GetCurrentDirectory() tspath.RootedDirectoryPath {
   return host.currentDirectory
 }
 
+// Keep the compiler's immutable result instead of copying package and path
+// fields into every task. A failed resolution can still carry a diagnostic
+// or the name of a file outside the mapper's include patterns (#3404).
 type programResolutionResult struct {
-  alternateResult          tspath.RootedFilePath
-  extension                string
-  isExternalLibraryImport  bool
-  originalPath             tspath.RootedFilePath
-  packageName              string
-  packagePeerDependencies  string
-  packageSubModuleName     string
-  packageVersion           string
-  primary                  bool
-  resolvedFileName         tspath.RootedFilePath
-  resolvedUsingTsExtension bool
+  imported  *module.ResolvedModule
+  directive *module.ResolvedTypeReferenceDirective
 }
 
 func moduleResolutionResult(resolution *module.ResolvedModule) programResolutionResult {
-  if resolution == nil {
-    return programResolutionResult{}
-  }
-  return programResolutionResult{
-    alternateResult:          resolution.AlternateResult,
-    extension:                resolution.Extension,
-    isExternalLibraryImport:  resolution.IsExternalLibraryImport,
-    originalPath:             resolution.OriginalPath,
-    packageName:              resolution.PackageId.Name,
-    packagePeerDependencies:  resolution.PackageId.PeerDependencies,
-    packageSubModuleName:     resolution.PackageId.SubModuleName,
-    packageVersion:           resolution.PackageId.Version,
-    resolvedFileName:         resolution.ResolvedFileName,
-    resolvedUsingTsExtension: resolution.ResolvedUsingTsExtension,
-  }
+  return programResolutionResult{imported: resolution}
 }
 
 func typeReferenceResolutionResult(resolution *module.ResolvedTypeReferenceDirective) programResolutionResult {
-  if resolution == nil {
-    return programResolutionResult{}
+  return programResolutionResult{directive: resolution}
+}
+
+func (r programResolutionResult) fileName() tspath.RootedFilePath {
+  if r.imported != nil {
+    return r.imported.ResolvedFileName
   }
-  return programResolutionResult{
-    isExternalLibraryImport: resolution.IsExternalLibraryImport,
-    originalPath:            resolution.OriginalPath,
-    packageName:             resolution.PackageId.Name,
-    packagePeerDependencies: resolution.PackageId.PeerDependencies,
-    packageSubModuleName:    resolution.PackageId.SubModuleName,
-    packageVersion:          resolution.PackageId.Version,
-    primary:                 resolution.Primary,
-    resolvedFileName:        resolution.ResolvedFileName,
+  if r.directive != nil {
+    return r.directive.ResolvedFileName
   }
+  return ""
+}
+
+func (r programResolutionResult) matches(other programResolutionResult) bool {
+  if a, b := r.imported, other.imported; a != nil || b != nil {
+    return a != nil && b != nil &&
+      a.ResolvedFileName == b.ResolvedFileName &&
+      a.ResolvedPath == b.ResolvedPath &&
+      a.OriginalPath == b.OriginalPath &&
+      a.Extension == b.Extension &&
+      a.ResolvedUsingTsExtension == b.ResolvedUsingTsExtension &&
+      a.ResolvedUsingExtraExtensions == b.ResolvedUsingExtraExtensions &&
+      a.IsExternalLibraryImport == b.IsExternalLibraryImport &&
+      a.IsCustomResolution == b.IsCustomResolution &&
+      a.PackageId == b.PackageId &&
+      a.AlternateResult == b.AlternateResult &&
+      a.UnclaimedContentMapperFile == b.UnclaimedContentMapperFile &&
+      slices.EqualFunc(a.ResolutionDiagnostics, b.ResolutionDiagnostics, ast.EqualDiagnostics)
+  }
+  a, b := r.directive, other.directive
+  if a == nil || b == nil {
+    return a == b
+  }
+  return a.Primary == b.Primary &&
+    a.ResolvedFileName == b.ResolvedFileName &&
+    a.ResolvedPath == b.ResolvedPath &&
+    a.OriginalPath == b.OriginalPath &&
+    a.PackageId == b.PackageId &&
+    a.IsExternalLibraryImport == b.IsExternalLibraryImport &&
+    slices.EqualFunc(a.ResolutionDiagnostics, b.ResolutionDiagnostics, ast.EqualDiagnostics)
 }

@@ -9,6 +9,8 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
 /**
  * Serve ordered topology operations until close joins all outstanding answers.
  *
+ * A flush yields once to deliver queued notifications before a build (#3261).
+ *
  * Mutation runs synchronously when its message arrives. An idle barrier yields
  * so a later close can stop continuous native events; closing then waits for
  * those earlier barriers to answer before closing the callback channel. The
@@ -24,9 +26,9 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The supplied core is the production owner, and serialization retains actual operation failures without fabricating completion.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains ordered mutation, yielding idle barriers and close ordering.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation MessagePort supplies portable FIFO transport; the core owns native work.
- * @evidence contracts/performance.md#efficient-algorithms Dispatch and correlation use constant structural work per message plus cloned reply bytes; delegated topology work retains its original costs. Shutdown visits outstanding promises once.
- * @evidence contracts/performance.md#reuse-equivalent-work A matching membership revision allows the core to reuse a build's reported list, with the time the revision began as a bound on the build's reads; an intervening notification supersedes that report before any listing or reconciliation.
- * @evidence contracts/performance.md#bound-retention-and-release-resources In-flight answers occupy an uncapped set and leave it on completion. One reported list is retained until the next one replaces it. Close releases the port after all accepted answers settle; core close failure still reaches the caller, which owns worker termination.
+ * @evidence contracts/performance.md#efficient-algorithms Message cloning scales with payload size. Each transferred list is frozen once. A reuse marker forwards the saved reference. Shutdown visits outstanding promises once.
+ * @evidence contracts/performance.md#reuse-equivalent-work A matching revision admits a build's report with the revision's start as a bound on its reads. Only the core can tell whether that frozen list still describes its applied membership.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources In-flight answers occupy an uncapped set and leave it on completion. One reported list survives until replacement, withdrawal or disconnect. Close releases the port after all accepted answers settle and the caller owns worker termination on failure.
  */
 export function serveWatchTopologyWorker(
   topology: WatchTopology,
@@ -40,15 +42,32 @@ export function serveWatchTopologyWorker(
 ): void {
   const active = new Set<Promise<void>>();
   let closing = false;
+  let disconnected = false;
   let reported: readonly string[] | undefined;
+  port.once("close", () => {
+    disconnected = true;
+    reported = undefined;
+    if (closing) return;
+    // Terminating a shared endpoint closes only its port. Its siblings
+    // still need the thread, so release this topology here (#3124).
+    closing = true;
+    try {
+      topology.close();
+    } catch (error) {
+      // No client remains to receive a failed close reply.
+      process.emitWarning(error instanceof Error ? error : String(error));
+    }
+  });
   port.on("message", (request: WatchTopologyWorkerProtocol.Request) => {
     // Kept even if a newer notification supersedes the report: the launcher
     // does not send the same list again.
-    if (
-      request.method === "refresh" &&
-      typeof request.programFiles === "object"
-    )
-      reported = request.programFiles;
+    if (request.method === "refresh") {
+      if (request.programFiles === "withdrawn") reported = undefined;
+      else if (typeof request.programFiles === "object")
+        // The port cloned this list. Its identity can now stand for the same
+        // ordered spellings on every reuse, including after a discard (#3529).
+        reported = Object.freeze(request.programFiles);
+    }
     const answering = (
       closing
         ? Promise.reject(new Error("ttsc: watch topology is closing"))
@@ -61,13 +80,17 @@ export function serveWatchTopologyWorker(
             answerLookups,
           )
     ).then(
-      () => port.postMessage({ id: request.id, ok: true }),
-      (error: unknown) =>
+      () => {
+        if (!disconnected) port.postMessage({ id: request.id, ok: true });
+      },
+      (error: unknown) => {
+        if (disconnected) return;
         port.postMessage({
           id: request.id,
           ok: false,
           error: serializeCompilerError(error),
-        }),
+        });
+      },
     );
     active.add(answering);
     if (request.method === "close") closing = true;
@@ -79,7 +102,7 @@ export function serveWatchTopologyWorker(
   });
 }
 
-/** Dispatch one actual core operation; only the idle barrier yields. */
+/** Dispatch one operation. Only the two delivery barriers yield. */
 async function execute(
   topology: WatchTopology,
   request: WatchTopologyWorkerProtocol.Request,
@@ -133,6 +156,11 @@ async function execute(
       break;
     case "answerLookups":
       answerLookups(request.question, request.answer);
+      break;
+    case "flushNotifications":
+      // Run after decisions already queued by deferNotification. Waiting for
+      // idle here could starve the build during continuous edits (#3261).
+      await new Promise<void>((resolve) => setImmediate(resolve));
       break;
     case "whenIdle":
       await topology.whenIdle();

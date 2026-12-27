@@ -1,19 +1,17 @@
 import type { InputCondition } from "./InputCondition";
 import type { WatchScope } from "./WatchScope";
+import type { inputAlias } from "./inputAlias";
 
 /**
  * One compiler-input path an input observer (`createInputObserver`) is
  * responsible for.
  *
- * Holds observed spelling keys (`aliases`), the ancestors whose rename can move
- * it (`renameAliases`), the scopes and links observing it, and the recorded
- * conditions that decide whether an event really changed it. `fallback` marks
- * an entry the bounded poll checks instead of a native scope. These indexes do
- * not enumerate every native event alias; a reporting scope rechecks its
- * covered entries against their recorded conditions.
+ * Holds spelling and ancestor keys (`aliases`), scopes, links and conditions.
+ * Native events can use other names. Each reporting scope therefore rechecks
+ * all its entries. The bounded poll checks entries marked `fallback`.
  *
  * @evidence contracts/common.md#principled-implementation A watched spelling keeps its recorded conditions separate from event aliases, link topology, and scope coverage, so notifications can select an entry before checking what its compile observed.
- * @evidence contracts/common.md#clear-and-simple-design One entry holds shared path observation state while conditions own per-generation evidence and owners; native handles remain with scopes.
+ * @evidence contracts/common.md#clear-and-simple-design Spelling and ancestor keys share one set because a registration checks both against the same event history. Conditions own evidence and owners. Scopes own native handles.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An event or fallback flag is not itself a successful input proof; conditions must still be checked before notifying owners.
  * @evidence contracts/common.md#meaningful-documentation Member comments distinguish lexical spelling, physical roots, event keys, and fallback reasons with their implementation consequences.
  * @evidence contracts/portability.md#os-neutral-implementation
@@ -30,8 +28,8 @@ import type { WatchScope } from "./WatchScope";
  */
 export interface InputEntry {
   /**
-   * Observed event keys: its own spelling, its physical target, and linked
-   * components.
+   * Event history keys for its spelling, physical target, linked components and
+   * the ancestors whose rename could move it.
    */
   aliases: Set<string>;
 
@@ -42,8 +40,14 @@ export interface InputEntry {
    */
   admittedAt: number;
 
+  /** Last component's coverage. An ordinary or absent leaf has no alias. */
+  alias?: ReturnType<typeof inputAlias>;
+
   /** Recorded states by serialized evidence, each with its owners. */
   conditions: Map<string, InputCondition>;
+
+  /** Lexical external scope that can report a change above a new link. */
+  externalRoot?: string;
 
   /**
    * Whether the bounded poll checks this entry: no native scope covers it, the
@@ -57,18 +61,14 @@ export interface InputEntry {
   file: string;
 
   /**
-   * The physical spelling of a project root registered for its membership, when
-   * the root is named through a link: a backend that reports the physical path
-   * of what changed can name the root this way, and the event is placed under
-   * the root's own name before its policy is asked (samchon/ttsc#1461).
+   * The target spelling used by tree policies and the own-write filter. A
+   * missing leaf below a link inherits its deepest resolved parent's target
+   * spelling until the leaf can be resolved itself.
    */
   physical?: string;
 
   /** Linked spellings whose retarget can move this entry without an event on it. */
   links: Set<string>;
-
-  /** Ancestor keys whose rename can move this entry. */
-  renameAliases: Set<string>;
 
   /** Native observers covering the entry. */
   scopes: Set<WatchScope>;
@@ -78,7 +78,7 @@ export interface InputEntry {
    * condition unchanged around a read nothing raced, against a clock reference
    * its stamps had already left (samchon/ttsc#1965). While the current
    * signature equals it, the content conditions hold without a read. A new
-   * condition, a retargeted link or a failed scope clears it.
+   * condition, a retargeted link, a failed scope or reattachment clears it.
    */
   signature?: string;
 

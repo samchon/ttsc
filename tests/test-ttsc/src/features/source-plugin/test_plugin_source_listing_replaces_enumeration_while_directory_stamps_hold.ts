@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { collectPluginSourceFiles } from "../../../../../packages/ttsc/src/plugin/internal/source/collectPluginSourceFiles";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
@@ -17,14 +18,14 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * every directory, seconds per process on Windows (samchon/ttsc#1852). A
  * directory's stamps move when an entry is created, removed or renamed in it,
  * so while they hold the population is the recorded one and only file metadata
- * remains to compare. Corrupting the recorded digest distinguishes reuse from a
- * fresh reading, and counting the walks the proof asked for distinguishes a
- * replay from a walk.
+ * remains to compare. A checksummed record with an authored digest shows
+ * whether the digest was reused. Counting the walks the proof asked for
+ * distinguishes a replay from a walk.
  *
  * 1. Prepare the identity directory, then open a store after the filesystem clock
  *    has had time to advance. The real probe must move both stamps.
  * 2. A hit records the listing its walk read. A held listing returns the record
- *    without listing any directory.
+ *    without listing any directory. A watch still learns the files (#3192).
  * 3. A store that has not admitted the device walks, and still reuses by
  *    signature.
  * 4. A file added in a nested directory moves that directory's stamps; the proof
@@ -91,13 +92,14 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
   const corrupted = "0".repeat(64);
   const corrupt = (): void => {
     const file = recordFile();
-    const entry = JSON.parse(fs.readFileSync(file, "utf8"));
+    const entry = PluginCacheRecord.read(file) as { digest: string };
     entry.digest = corrupted;
-    fs.writeFileSync(file, JSON.stringify(entry));
+    fs.writeFileSync(file, PluginCacheRecord.encode(file, entry));
   };
   /** The proof's digest and how many times it walked the module. */
   const prove = (store: PluginContentIdentities.Store): [string, number] => {
     let walks = 0;
+    const seen = new Set<string>();
     const digest = PluginContentIdentities.sourceDirectory(
       store,
       module,
@@ -106,7 +108,10 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
         walks += 1;
         return collectPluginSourceFiles(root, visit);
       },
+      (file) => seen.add(file),
     );
+    assert.ok(seen.has(path.join(module, "main.go")));
+    assert.ok(seen.has(path.join(module, "internal", "mark", "mark.go")));
     return [digest, walks];
   };
 

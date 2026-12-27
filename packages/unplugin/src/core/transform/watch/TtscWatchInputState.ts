@@ -25,14 +25,14 @@ export type TtscWatchInputState =
       /** A project-walk or dependency-only input read as ordinary host bytes. */
       codec: "host";
 
-      /** Raw host-byte hash, or the shared missing/directory state marker. */
+      /** Raw byte state, including the file tag for the directory digest. */
       hash: string;
     }
   | {
       /** A realized compiler-graph input, including its physical target. */
       codec: "graph";
 
-      /** Compiler-normalized hash, directory-kind sentinel or missing marker. */
+      /** Compiler text state, directory fingerprint or missing marker. */
       hash: string;
 
       /** Observed physical target, or null when realpath could not be read. */

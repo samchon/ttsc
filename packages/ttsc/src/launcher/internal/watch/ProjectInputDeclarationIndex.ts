@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { appendItems } from "../../../internal/appendItems";
 import { WatchPaths } from "./WatchPaths";
 
 /**
@@ -202,7 +203,7 @@ export class ProjectInputDeclarationIndex {
       for (const declaration of node.declarations) selected.add(declaration);
       if (node.children.size === 0) continue;
       this.owners.set(current, this.owner(node));
-      pending.push(...node.children);
+      appendItems(pending, node.children);
     }
   }
 

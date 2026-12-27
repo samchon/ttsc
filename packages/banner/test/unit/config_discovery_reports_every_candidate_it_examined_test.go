@@ -29,12 +29,13 @@ import (
 //     content/physical proofs and withdrawal of ancestor observations; repeat.
 //  4. Remove that consumer config, replace the directory with NEARER BANNER and
 //     assert new text/file proofs and unchanged replacement observations.
+//     Require a file with the directory marker's bytes to keep its path alone.
 //     Place a second candidate beside the replacement and require the error
 //     together with the twelve absent names the search examined.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the actual native resolveBannerText through the shared test bridge. OUTER BANNER survives a nearer directory candidate with its kind/physical proofs. The same initially missing consumer path appearing as a regular JSON config selects NEARER BANNER with exact content/physical proofs and withdraws ancestor observations. After removing that consumer config, replacing the directory also selects NEARER BANNER with file proofs. Unchanged repetitions preserve each state's observations. Two candidates in one directory end in the error that names both, after the absent names were reported.
 // @evidence contracts/testing.md#independent-expectations Authored OUTER BANNER and NEARER BANNER literals define selection. SHA-256 over the documented ttsc:host-input:directory NUL marker and literal replacement bytes defines hashes independently; filepath.EvalSymlinks observes physical identity. No expected observation comes from the prior product result, except the separate unchanged-state equality assertions.
-// @evidence contracts/testing.md#distinguishing-cases The same nearer missing path reports nil proofs before appearing as a selected file; this is distinct from the retained directory-to-file transition. Ancestor observations disappear once the nearer file wins. Repeated unchanged-directory and unchanged-file calls contrast with mutations. Hash/realpath callback keys identify rejected candidates; the selected-input callback only reports the loaded config, so no synthetic hostInputs envelope is asserted.
+// @evidence contracts/testing.md#distinguishing-cases The same nearer missing path reports nil proofs before appearing as a selected file; this is distinct from the retained directory-to-file transition. Ancestor observations disappear once the nearer file wins. Repeated unchanged-directory and unchanged-file calls contrast with mutations. Hash/realpath callback keys identify rejected candidates; the selected-input callback only reports the loaded config, so no synthetic hostInputs envelope is asserted. Invalid JSON containing the directory marker retains the input and its physical target without a hash.
 // @evidence contracts/testing.md#execution-ownership JSON parsing, native discovery and proof callbacks run in the Go test process and need no installation, native producer, Program, watcher, IPC or child. t.TempDir owns fixture cleanup and t.Setenv restores the discovery anchor. Transform-cache generation identity and native envelope assembly retain separate owners.
 func TestConfigDiscoveryReportsEveryCandidateItExamined(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
@@ -154,9 +155,31 @@ func TestConfigDiscoveryReportsEveryCandidateItExamined(t *testing.T) {
     t.Fatalf("unchanged replacement observations differ: %#v != %#v", repeated, replaced)
   }
 
+  // A file containing the directory marker fails parsing but stays watched.
+  shared.WriteFile(t, missing, "ttsc:host-input:directory\x00")
+  var reported string
+  hashes, realpaths := map[string]*string{}, map[string]*string{}
+  _, err = shared.BannerResolveBannerTextWithReporters(
+    shared.ConfigLoaderEdge{},
+    map[string]any{}, consumer, filepath.Join(consumer, "tsconfig.json"),
+    func(file string) { reported = file },
+    func(file string, value *string) { hashes[file] = value },
+    func(file string, value *string) { realpaths[file] = value },
+  )
+  if err == nil || reported != missing {
+    t.Fatalf("invalid JSON input = %q, error = %v", reported, err)
+  }
+  requireProof(realpaths, missing, appearedPhysical)
+  if _, ok := hashes[missing]; ok {
+    t.Fatal("banner published the directory marker for a file")
+  }
+  if err := os.Remove(missing); err != nil {
+    t.Fatal(err)
+  }
+
   // A search that ends ambiguous examined the nearer directory all the same.
   shared.WriteFile(t, filepath.Join(middle, "banner.config.js"), "")
-  hashes, realpaths := map[string]*string{}, map[string]*string{}
+  hashes, realpaths = map[string]*string{}, map[string]*string{}
   _, err = shared.BannerResolveBannerTextWithReporters(
     shared.ConfigLoaderEdge{},
     map[string]any{}, consumer, filepath.Join(consumer, "tsconfig.json"),

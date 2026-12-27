@@ -1,15 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { createProjectTempDirectory } from "../../internal/createProjectTempDirectory";
+import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
 import { EmitOwnershipIndex } from "./EmitOwnershipIndex";
+import { CompilerInputs } from "./build/CompilerInputs";
+import { JoiningSourceScan } from "./build/JoiningSourceScan";
 import { WatchInputPublication } from "./build/WatchInputPublication";
+import { residentCheckRequest } from "./build/residentCheckRequest";
 import { runBuild } from "./build/runBuild";
+import { SourceImports } from "./input/SourceImports";
 import { CompilerProjectSelection } from "./project/CompilerProjectSelection";
 import { readProjectConfig } from "./project/readProjectConfig";
-import { readEffectiveCompilerOptions } from "./readEffectiveCompilerOptions";
-import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
 /**
  * Emit one source file by building its project into a temporary directory.
@@ -32,18 +36,24 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * discovery. Watch-input handlers must complete synchronously; use
  * {@link runSingleFileEmit.async} for promise-returning handlers.
  *
- * @returns The transformed JavaScript source text.
- * @throws When the build exits non-zero, proves no JavaScript for the requested
- *   source or cannot establish unique ownership.
+ * A launcher request that explicitly suppresses JavaScript checks membership in
+ * the compiler's reported Program instead. A spelling miss can require a
+ * physical identity lookup for every member (#3495).
+ *
+ * A watch may reuse a whole list after a certified edit. Even then, project
+ * discovery can select a different config and a compiler can be replaced. Check
+ * both before accepting an uncounted failure (#3540).
+ *
+ * @returns JavaScript text or an empty string for a launcher check.
+ * @throws On build failure, a missing source or ambiguous ownership.
  * @evidence contracts/common.md#principled-implementation The supplied invocation selection or legacy locator establishes one project and compiler argument base; current response observations, effective rootDir precedence and isolated emission preserve that producing invocation; its emitted-source provenance and current physical source identity select the actual written output before optional caller-directed writing.
  * @evidence contracts/common.md#clear-and-simple-design One operation owns project emission, optional public copy and returned text. A supplied existing selection replaces repeated discovery; delegated option interpretation and provenance retain their owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing or ambiguous provenance cannot become ownership through basename, source-map presence or extension precedence; inferred-root pinning addresses the compiler's injected-outDir requirement.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain exact-source selection, missing owned output and temporary lifetime.
- * @evidence contracts/performance.md#efficient-algorithms A supplied project avoids another discovery; otherwise legacy discovery remains. Sequential response freshness checks and effective-option inspection precede one full project build, followed by publication reobservation. Output enumeration visits directory entries and sorts output paths; provenance indexing resolves native output identities and processes source associations. Only selected output content is read here, with optional caller output writing; path/association/output bytes and delegated native/build costs remain part of this call.
+ * @evidence contracts/performance.md#efficient-algorithms A check searches reported files and resolves aliases on a spelling miss. An emit indexes outputs and reads only the selected file. A watch stamps compiler inputs once per selection. Only a matching uncounted failure compares the selection and scans changed sources.
+ * @evidence contracts/performance.md#reuse-equivalent-work The last whole list can avoid an independent listing only for the same compiler and project after edits that cannot add a member. A missing report drops that proof.
  *
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work This invocation observes the project's current compiler/plugin effects and owns no valid-generation cache; equivalent build sharing belongs to higher-level runtime owners.
- *
- * @evidence contracts/performance.md#bound-retention-and-release-resources One accepted private output directory reaches removal in finally after success, build failure, lookup failure or output writing; acquisition has its own failure limitations. The index and selected text live until return/throw and transfer text to the caller, without an output-byte ceiling or timeout supplied here. Cleanup failure propagates after success and aggregates with the original failure and cause after an unsuccessful operation, so neither outcome is hidden.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The watch retains one list and its project, arguments and compiler stamps between builds. The output index expires on return. Each acquired private directory reaches removal in finally. Cleanup failure propagates or joins the earlier failure.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths and filesystem identities use Node APIs, child execution uses argument arrays, and optional output targets resolve from the invocation cwd on each supported host.
  */
 export function runSingleFileEmit(
@@ -61,8 +71,8 @@ export function runSingleFileEmit(
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Pending registration cannot authorize a build, and rejected publication reaches the same temporary cleanup path. Completion mode preserves response checks and provenance instead of reconstructing source ownership from filenames.
  * @evidence contracts/common.md#meaningful-documentation Each entry states completion mode and the shared temporary lifetime; sequence prose requires rejection delivery into its finally path, while the primary entry documents output selection and cleanup failures.
  * @evidence contracts/portability.md#os-neutral-implementation The shared sequence retains existing native source/output identity, cwd bases and private-directory handling across suspension without another native boundary.
- * @evidence contracts/performance.md#efficient-algorithms One project selection and full-project build serve one provenance lookup; each handoff is awaited once with no additional source or output traversal.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each sequence owns fresh compiler effects rather than an output cache or shared generation; higher-level owners decide equivalent build reuse.
+ * @evidence contracts/performance.md#efficient-algorithms Both entries reuse the parsed project for building and comparing selections. Each handoff is awaited once. A refused list can require one independent listing.
+ * @evidence contracts/performance.md#reuse-equivalent-work Each watch holds one whole list with its project and compiler observations. The generator consumes it before selection and replaces it only on a new report.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One accepted private output directory spans nested handoff and build work, and the existing finally path removes it on success or failure and preserves cleanup error aggregation.
  */
 export namespace runSingleFileEmit {
@@ -86,6 +96,15 @@ export namespace runSingleFileEmit {
     options: TtscSingleFileEmitOptions,
     selection?: ReturnType<typeof CompilerProjectSelection.read>,
   ): WatchInputPublication.Sequence<string> {
+    const { lastProgramFile, watchChange } = options;
+    const previous =
+      watchChange === undefined ||
+      (watchChange.complete && !watchChange.invalidate && !watchChange.reload)
+        ? lastProgramFile?.previous
+        : undefined;
+    // Consume the proof before selection. A throw or a failed independent
+    // listing cannot leave it available to a subsequent build (#3540).
+    if (lastProgramFile) lastProgramFile.previous = undefined;
     const cwd = path.resolve(options.cwd ?? process.cwd());
     const sourceFile = path.resolve(cwd, options.file);
     const project =
@@ -98,23 +117,10 @@ export namespace runSingleFileEmit {
       });
     const tsconfig = project.path;
     const compilerArgsCwd = selection?.compilerArgsCwd ?? project.root;
-    if (selection !== undefined)
-      CompilerProjectSelection.assertCurrent(selection);
-    // The root tsgo lays the outputs against: a `--rootDir` forwarded on the
-    // command line, which reaches it after the config; otherwise the declared
-    // one, which `readProjectConfig` already absolutized; otherwise the project's
-    // own directory, which `pinInferredRootDir` hands it below.
-    const effective = readEffectiveCompilerOptions(
-      project,
-      options.passthrough,
-      options.binary,
-      SidecarEnvironment.merge(process.env, options.env),
-      compilerArgsCwd,
-    )?.("rootDir");
-    const rootDir =
-      typeof effective === "string"
-        ? path.resolve(compilerArgsCwd, effective)
-        : project.root;
+    const checkOnly =
+      selection !== undefined &&
+      options.out === undefined &&
+      CompilerProjectSelection.fileEmit(selection) === "check";
     if (selection !== undefined)
       CompilerProjectSelection.assertCurrent(selection);
     const outDir = createProjectTempDirectory(
@@ -125,10 +131,40 @@ export namespace runSingleFileEmit {
     let failed = false;
     let failure: unknown;
     try {
+      const current = lastProgramFile && {
+        compiler: new CompilerInputs(),
+        selection: {
+          binary: options.binary,
+          compilerArgsCwd,
+          observations: selection?.observations,
+          passthrough: selection?.passthrough ?? options.passthrough?.slice(),
+          project,
+        },
+      };
       const result = yield* runBuild.steps({
         ...options,
         cwd,
         compilerArgsCwd,
+        onCompilerInput: current?.compiler.record,
+        lastProgramFile: current && {
+          files: previous?.files,
+          mayJoin: (files) => {
+            if (
+              !previous ||
+              selection?.inspectionError !== undefined ||
+              !isDeepStrictEqual(previous.selection, current.selection) ||
+              !previous.compiler.unchanged()
+            )
+              return true;
+            if (!watchChange) return false;
+            if (!selection) return true;
+            return new JoiningSourceScan().joins(
+              residentCheckRequest(watchChange, project.root),
+              files,
+              SourceImports.redirects(selection),
+            );
+          },
+        },
         emit: true,
         forceEmitProvenance: true,
         isolateOutputsTo: outDir,
@@ -140,11 +176,19 @@ export namespace runSingleFileEmit {
         // declares no output at all, while the producing invocation reports its
         // actual source/output ownership separately.
         pinInferredRootDir: true,
-        reportProgramFiles: options.onProgramFiles !== undefined,
+        reportProgramFiles: checkOnly || options.onProgramFiles !== undefined,
         resolvedProject: project,
         tsconfig,
       });
       // A failed build still loaded its Program, which a watch owner tracks.
+      if (
+        lastProgramFile &&
+        current &&
+        result.programFiles?.length &&
+        project.configInputsComplete &&
+        selection?.inspectionError === undefined
+      )
+        lastProgramFile.previous = { ...current, files: result.programFiles };
       if (result.programFiles !== undefined)
         options.onProgramFiles?.(result.programFiles, result.diagnostics);
       if (result.status !== 0) {
@@ -155,9 +199,21 @@ export namespace runSingleFileEmit {
             (result.stderr || result.stdout),
         );
       }
+      if (checkOnly) {
+        CompilerProjectSelection.assertCurrent(selection);
+        const files = result.programFiles ?? [];
+        if (!files.includes(sourceFile)) {
+          const identities = createFilesystemPathIdentityContext();
+          const source = identities.resolve(sourceFile).key;
+          if (!files.some((file) => identities.resolve(file).key === source))
+            throw new Error(
+              `ttsc single-file check: ${tsconfig} did not report ${sourceFile} in its Program`,
+            );
+        }
+        return "";
+      }
       const emitted = new EmitOwnershipIndex({
         emitDir: outDir,
-        rootDir,
         emittedSources: result.emittedSources,
         emittedSourceProofFailures: result.emittedSourceProofFailures,
         outputs: EmitOwnershipIndex.listOutputs(outDir),

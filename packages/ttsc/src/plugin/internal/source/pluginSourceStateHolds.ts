@@ -25,7 +25,7 @@ import { provenPluginSourceDigest } from "./provenPluginSourceDigest";
  * @param state The state the envelope reported.
  * @param options.sourceDigest The directory's `pluginSourceDigest`, when the
  *   caller holds one it can vouch for.
- * @param options.projectRoot Project whose plugin cache root holds the records.
+ * @param options.projectRoot Project supplying stored flags and plugin records.
  * @param options.readEnvironment Reader of the build environment, which asks
  *   the Go tool. This process's by default.
  * @throws When a listed source file cannot be read, as the build itself would.

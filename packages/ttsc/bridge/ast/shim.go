@@ -9,6 +9,20 @@ import (
   innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
 )
 
+// IsBinaryExpression reports whether a non-nil node is a binary expression.
+//
+// @evidence contracts/common.md#principled-implementation The compiler's predicate decides the node kind.
+// @evidence contracts/common.md#clear-and-simple-design The input passes straight to the upstream operation.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No operator spelling or child inspection stands in for the kind.
+// @evidence contracts/common.md#meaningful-documentation The comment states the non-nil precondition.
+// @evidence contracts/performance.md#efficient-algorithms A kind check needs no traversal.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate has no reusable intermediate result.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The node stays with the caller.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This operation uses only compiler objects in memory.
+func IsBinaryExpression(node *Node) bool {
+  return innerast.IsBinaryExpression(node)
+}
+
 // CallExpression exposes the upstream call-expression payload without copying it.
 //
 // @evidence contracts/common.md#principled-implementation The alias preserves innerast.CallExpression identity and its AST methods.

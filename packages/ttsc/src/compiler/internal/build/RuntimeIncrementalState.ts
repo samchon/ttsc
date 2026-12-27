@@ -6,6 +6,7 @@ import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
+import { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
 
 /**
  * Persisted cross-process incremental state for private `ttsx` runtime builds.
@@ -23,7 +24,7 @@ import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
  *   build that already contains `.ttsc.tsbuildinfo`. Carried-over outputs from
  *   the seed are admitted only after the emitting run writes a fresh valid
  *   `.ttsc.tsbuildinfo` proving every retained source is current and not
- *   pending emit, and stale outputs for removed sources are deleted.
+ *   pending emit. The verifier removes stale outputs and superseded maps.
  *
  * @evidence contracts/common.md#principled-implementation Check-only state stays isolated in per-run temporary directories published atomically, while emit seeding pairs verified outputs with the exact build-info written alongside them and admits carried-over outputs only under fresh upstream build-info proof.
  * @evidence contracts/common.md#clear-and-simple-design One internal namespace owns build-info path relocation, atomic check-state persistence, emit seeding and carried-output verification for both direct compiler and snapshot emit lanes.
@@ -87,7 +88,8 @@ export namespace RuntimeIncrementalState {
     dir: string;
     /**
      * Atomically publish updated state back to the store under `targetKey` (or
-     * initial key).
+     * initial key). Return true only after installing the file, so the store
+     * can register its environment even if the build produced no emit.
      *
      * @evidence contracts/common.md#principled-implementation Publishes checksummed state atomically through a temporary file rename inside the native store directory and never writes a shared file in place.
      * @evidence contracts/common.md#clear-and-simple-design One callback serializes the run-private state and renames it under the chosen target key.
@@ -98,7 +100,7 @@ export namespace RuntimeIncrementalState {
      * @evidence contracts/performance.md#reuse-equivalent-work Stores validated check build-info and lint state under the key later invocations reuse.
      * @evidence contracts/performance.md#bound-retention-and-release-resources The document size is capped, the temporary file is unlinked after rename or failure and no handles are retained.
      */
-    persist: (targetKey?: string) => void;
+    persist: (targetKey?: string) => boolean;
     /**
      * Remove the run-private temporary directory.
      *
@@ -200,7 +202,7 @@ export namespace RuntimeIncrementalState {
       dir,
       persist: (targetKey?: string) => {
         try {
-          if (props.canChange?.(props.directory) === false) return;
+          if (props.canChange?.(props.directory) === false) return false;
           const publishKey = targetKey ?? props.key;
           const storeFile = path.join(
             props.directory,
@@ -208,7 +210,7 @@ export namespace RuntimeIncrementalState {
           );
           const buildInfo = readOptionalText(buildInfoTarget, MAX_CHECK_BYTES);
           const lintState = readOptionalText(lintStateTarget, MAX_CHECK_BYTES);
-          if (buildInfo === undefined && lintState === undefined) return;
+          if (buildInfo === undefined && lintState === undefined) return false;
           const payload = JSON.stringify({
             identity: props.identity,
             ...(buildInfo === undefined ? {} : { buildInfo }),
@@ -218,7 +220,7 @@ export namespace RuntimeIncrementalState {
             format: CHECK_FORMAT,
             hash: digest(payload),
           })}\n${payload}`;
-          if (Buffer.byteLength(text) > MAX_CHECK_BYTES) return;
+          if (Buffer.byteLength(text) > MAX_CHECK_BYTES) return false;
           fs.mkdirSync(props.directory, { recursive: true });
           const temp = path.join(
             props.directory,
@@ -227,6 +229,7 @@ export namespace RuntimeIncrementalState {
           try {
             fs.writeFileSync(temp, text, { encoding: "utf8", flag: "wx" });
             fs.renameSync(temp, storeFile);
+            return true;
           } finally {
             try {
               fs.unlinkSync(temp);
@@ -236,6 +239,7 @@ export namespace RuntimeIncrementalState {
           }
         } catch {
           /* Incremental-state persistence failure never alters a build result. */
+          return false;
         }
       },
       cleanup: () => {
@@ -251,7 +255,8 @@ export namespace RuntimeIncrementalState {
   /**
    * Persist a standalone check `.tsbuildinfo` written by a failed plain-tsgo
    * build into `<directory>/<key>.incremental-tsgo-check.json` so a later run
-   * can reuse upstream check diagnostics without combining any outputs.
+   * can reuse upstream check diagnostics without combining any outputs. Return
+   * true only after installing the file.
    *
    * @evidence contracts/common.md#principled-implementation Reads one standalone check build-info file and persists a checksummed identity-bound envelope for later check reuse without claiming that any outputs travel.
    * @evidence contracts/common.md#clear-and-simple-design One function serializes the source build-info and its directory into one bounded checksummed document.
@@ -269,11 +274,11 @@ export namespace RuntimeIncrementalState {
     sourceBuildInfoFile: string;
     sourceDir: string;
     canChange?: (directory: string) => boolean;
-  }): void {
+  }): boolean {
     try {
-      if (props.canChange?.(props.directory) === false) return;
+      if (props.canChange?.(props.directory) === false) return false;
       const raw = readOptionalText(props.sourceBuildInfoFile, MAX_CHECK_BYTES);
-      if (raw === undefined) return;
+      if (raw === undefined) return false;
       const storeFile = path.join(
         props.directory,
         props.key + TSGO_CHECK_SUFFIX,
@@ -287,7 +292,7 @@ export namespace RuntimeIncrementalState {
         format: CHECK_FORMAT,
         hash: digest(payload),
       })}\n${payload}`;
-      if (Buffer.byteLength(text) > MAX_CHECK_BYTES) return;
+      if (Buffer.byteLength(text) > MAX_CHECK_BYTES) return false;
       fs.mkdirSync(props.directory, { recursive: true });
       const temp = path.join(
         props.directory,
@@ -296,6 +301,7 @@ export namespace RuntimeIncrementalState {
       try {
         fs.writeFileSync(temp, text, { encoding: "utf8", flag: "wx" });
         fs.renameSync(temp, storeFile);
+        return true;
       } finally {
         try {
           fs.unlinkSync(temp);
@@ -305,6 +311,7 @@ export namespace RuntimeIncrementalState {
       }
     } catch {
       /* Persistence failure never alters a build result. */
+      return false;
     }
   }
 
@@ -312,16 +319,17 @@ export namespace RuntimeIncrementalState {
    * Seed a standalone check-only `.tsbuildinfo` (without any JS outputs) into
    * `targetDir/.ttsc.tsbuildinfo` when no verified emitted generation exists
    * yet. State that was written in `targetDir` itself is refused, since only
-   * another directory makes upstream emit every file again.
+   * another directory makes upstream emit every file again. An occupied
+   * build-info path belongs to its existing writer.
    *
    * @evidence contracts/common.md#principled-implementation Validates a checksummed identity-matched standalone build-info envelope and relocates it with outputsTravel false so upstream re-emits while reusing unchanged diagnostics.
    * @evidence contracts/common.md#clear-and-simple-design One function searches candidate keys, validates the envelope and writes one relocated target build-info file.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, foreign, missing, oversized or same-directory state returns false and no output is claimed to travel with the check-only state.
    * @evidence contracts/common.md#meaningful-documentation The doc comment and inline note explain the output-free seeding and why the emit location still changes.
-   * @evidence contracts/portability.md#os-neutral-implementation Validates absolute native directories and relocates dot-relative paths using node:path.
+   * @evidence contracts/portability.md#os-neutral-implementation Validates native directories, relocates dot-relative paths and uses exclusive open to preserve existing names and their aliases.
    * @evidence contracts/performance.md#efficient-algorithms Reads one checksummed candidate envelope per attempt and writes one relocated build-info file.
    * @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream check diagnostics across invocations when no verified emitted generation exists yet.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The envelope size is capped, the store file joins cache tracking and only one target file is written.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The envelope size is capped, the store file joins cache tracking and failed writes withdraw only their own partial file.
    */
   export function seedCheckOnlyBuildInfo(props: {
     directory: string;
@@ -337,6 +345,7 @@ export namespace RuntimeIncrementalState {
         ? props.candidateKeys
         : [props.key];
     for (const candidateKey of keysToTry) {
+      let delivery: RuntimeOutputDelivery | undefined;
       try {
         const storeFile = path.join(
           props.directory,
@@ -385,14 +394,17 @@ export namespace RuntimeIncrementalState {
           props.targetDir,
           { outputsTravel: false },
         );
-        fs.writeFileSync(
+        delivery = new RuntimeOutputDelivery(props.targetDir);
+        delivery.write(
           path.join(props.targetDir, BUILD_INFO_FILENAME),
           relocated,
-          "utf8",
         );
         return true;
-      } catch {
-        /* Try next candidate. */
+      } catch (error) {
+        delivery?.rollback();
+        // All candidates would compete for this same occupied path.
+        if (delivery && (error as NodeJS.ErrnoException).code === "EEXIST")
+          return false;
       }
     }
     return false;
@@ -411,7 +423,7 @@ export namespace RuntimeIncrementalState {
    * @evidence contracts/portability.md#os-neutral-implementation Uses node:path, RuntimeEmitBundle inspection/extraction or native file copies and rejects symbolic-link entries.
    * @evidence contracts/performance.md#efficient-algorithms One inspect/extract or copy pass visits each seeded file once; relocation parses one build-info document.
    * @evidence contracts/performance.md#reuse-equivalent-work Restores one verified previous generation's outputs and build-info so incremental emit can reuse unaffected outputs.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Creates outputs exclusively and tracks owned files for rollback on failure and returns only path metadata owned by the caller.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Delivery tracks its files and created directories through build-info relocation. A failed seed withdraws both, subject to native removal errors.
    */
   export function seedEmitDir(props: {
     targetEmitDir: string;
@@ -420,25 +432,26 @@ export namespace RuntimeIncrementalState {
     fromBundle?: { file: string; annex: string };
     fromDirectory?: string;
   }): EmitSeed | undefined {
-    const written: string[] = [];
+    let delivery: RuntimeOutputDelivery | undefined;
     const relativeNames: string[] = [];
     try {
       if (props.fromBundle !== undefined) {
-        RuntimeEmitBundle.extract(
+        delivery = RuntimeEmitBundle.extract(
           props.fromBundle.file,
           props.targetEmitDir,
-          written,
+          [],
           props.fromBundle.annex,
           { required: BUILD_INFO_FILENAME, relativeNames },
         );
       } else if (props.fromDirectory !== undefined) {
         const bi = path.join(props.fromDirectory, BUILD_INFO_FILENAME);
         if (!fs.existsSync(bi)) return undefined;
+        delivery = new RuntimeOutputDelivery(props.targetEmitDir);
         copyTree(
           props.fromDirectory,
           props.targetEmitDir,
           "",
-          written,
+          delivery,
           relativeNames,
         );
       } else {
@@ -446,7 +459,7 @@ export namespace RuntimeIncrementalState {
       }
       const buildInfoFile = path.join(props.targetEmitDir, BUILD_INFO_FILENAME);
       if (!fs.existsSync(buildInfoFile)) {
-        clearSeededFiles(props.targetEmitDir, relativeNames);
+        delivery.rollback();
         return undefined;
       }
       if (
@@ -468,12 +481,7 @@ export namespace RuntimeIncrementalState {
         buildInfoFile,
       };
     } catch {
-      for (const file of written)
-        try {
-          fs.unlinkSync(file);
-        } catch {
-          /* Best-effort rollback of partial seed. */
-        }
+      delivery?.rollback();
       return undefined;
     }
   }
@@ -568,19 +576,21 @@ export namespace RuntimeIncrementalState {
    * Verify carried-over seeded outputs against the fresh `.ttsc.tsbuildinfo`
    * written by the emitting run and the current Program's listed sources.
    *
-   * - Stale seeded outputs whose owning source left the Program are deleted.
+   * - A rewritten script keeps an external map only if the compiler wrote it.
+   * - Stale seeded outputs whose owning source left the Program are deleted. A
+   *   removal error stops verification before cache admission.
    * - Unwritten seeded outputs whose owning source is still unique, retains its
    *   physical identity and is marked up-to-date (not pending emit and not in
    *   `changeFileSet`) by the fresh build info are admitted with proof.
    * - Any unproven retained output returns `{ ok: false }` so the caller falls
    *   back to a clean unseeded emit rather than combining two generations.
    *
-   * @evidence contracts/common.md#principled-implementation Admits each carried output only when fresh build-info lists its unique physical owner up-to-date; stale outputs for removed sources are deleted.
+   * @evidence contracts/common.md#principled-implementation Fresh build information must prove the unique physical owner of each carried script. Only those scripts carry maps. A still-listed owner whose output moved without a write requires a fresh emit.
    * @evidence contracts/common.md#clear-and-simple-design One pass indexes predicted output owners, reads up-to-date build-info sources and returns carried ownership or a failure reason.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unproven, ambiguous, missing or nonordinary outputs return ok false or are removed; generations are never combined without proof.
    * @evidence contracts/common.md#meaningful-documentation The doc comment states stale deletion, admission proof and clean fallback.
    * @evidence contracts/portability.md#os-neutral-implementation node:path and cached native realpath plus device and inode comparisons exclude blocked aliases without OS-specific case assumptions.
-   * @evidence contracts/performance.md#efficient-algorithms One realpath per parent spelling and one lstat per physical candidate serve both lists. Links and conflicting spellings need an additional native resolution.
+   * @evidence contracts/performance.md#efficient-algorithms One realpath per parent spelling and one lstat per physical candidate serve both lists. Only stale seed entries need an index of retained file IDs, prepared once.
    * @evidence contracts/performance.md#reuse-equivalent-work Enables carried-over output reuse only under fresh upstream build-info proof.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Returns only the carried path map. Resolved parents, source hits and misses live for one verification.
    */
@@ -588,6 +598,7 @@ export namespace RuntimeIncrementalState {
     emitDir: string;
     seed: EmitSeed;
     listed: readonly string[];
+    /** Absolute output paths written in this emit, including source maps. */
     written: ReadonlySet<string>;
     predictOutputs: (source: string) => string[];
     status: number;
@@ -612,12 +623,15 @@ export namespace RuntimeIncrementalState {
 
     // Index current Program sources that predict each output path.
     const predictedOwners = new Map<string, Set<PhysicalSource>>();
+    const unwritten = new Set<string>();
     for (const source of props.listed) {
       const outputs = props.predictOutputs(source);
       if (outputs.length === 0) continue;
       const physical = resolvePhysical(source);
       if (physical === undefined)
         return { ok: false, reason: `unreadable listed source: ${source}` };
+      if (!outputs.some((output) => props.written.has(output)))
+        unwritten.add(physical.id);
       for (const output of outputs) {
         let set = predictedOwners.get(output);
         if (set === undefined) {
@@ -631,22 +645,23 @@ export namespace RuntimeIncrementalState {
     const carriedSources: Record<string, readonly string[]> =
       Object.create(null);
     const keepFiles = new Set<string>([path.resolve(props.seed.buildInfoFile)]);
-    for (const file of props.written) {
-      const resolved = path.resolve(file);
-      keepFiles.add(resolved);
-      keepFiles.add(resolved + ".map");
-    }
-
     for (const [output, seededOwners] of Object.entries(
       props.seed.emittedSources,
     )) {
       const resolvedOutput = path.resolve(output);
       if (props.written.has(resolvedOutput)) continue;
       const currentOwners = predictedOwners.get(resolvedOutput);
-      if (currentOwners === undefined || currentOwners.size === 0) {
-        // Owning source was removed or no longer emits here: delete stale output.
-        unlinkIfPresent(resolvedOutput);
-        unlinkIfPresent(resolvedOutput + ".map");
+      if (currentOwners === undefined) {
+        // A changed layout or spelling does not mean the source left the
+        // Program. Never drop its only script without a replacement (#3543).
+        for (const owner of seededOwners) {
+          const source = resolvePhysical(owner);
+          if (source !== undefined && unwritten.has(source.id))
+            return {
+              ok: false,
+              reason: `carried output moved without a write: ${resolvedOutput}`,
+            };
+        }
         continue;
       }
       if (currentOwners.size !== 1 || seededOwners.length !== 1)
@@ -684,33 +699,69 @@ export namespace RuntimeIncrementalState {
       keepFiles.add(resolvedOutput + ".map");
     }
 
-    // Remove any remaining seeded file (such as stale .map or .d.ts) not kept.
+    // An inline rewrite leaves the old external map in the seed. Only a
+    // carried script keeps its map without a separate write (#3539).
+    let retained: Set<string> | undefined;
+    let remove: ReturnType<typeof privateRemoval> | undefined;
     for (const rel of props.seed.seededFiles) {
       const full = path.resolve(props.emitDir, rel);
-      if (keepFiles.has(full)) continue;
-      unlinkIfPresent(full);
+      if (props.written.has(full) || keepFiles.has(full)) continue;
+      // A case-only rename may have overwritten the old spelling. Recreate
+      // the output under its new name so the bundle indexes that exact name.
+      if (retained === undefined) {
+        retained = new Set();
+        for (const files of [props.written, keepFiles])
+          for (const output of files) {
+            const file = resolvePhysical(output);
+            if (file !== undefined) retained.add(file.id);
+          }
+      }
+      const stale = resolvePhysical(full);
+      if (stale !== undefined && retained.has(stale.id))
+        return { ok: false, reason: `seed aliases a retained file: ${full}` };
+      remove ??= privateRemoval(props.emitDir);
+      remove(full);
     }
     return { ok: true, carriedSources };
   }
 
   /**
-   * Remove every seeded file (including `.ttsc.tsbuildinfo`) from `emitDir`.
+   * Remove the seed and build information. Before a retry also remove the
+   * failed attempt's private writes, including new scripts and maps (#3543). A
+   * retry requires an empty tree of ordinary directories. A partial report may
+   * have omitted a file. Leave it alone and refuse the retry (#3548).
    *
-   * @evidence contracts/common.md#principled-implementation Restores a clean private emit directory by unlinking only the recorded seeded files and build-info path.
+   * @evidence contracts/common.md#principled-implementation The union of seed and private write paths includes files created only by the discarded attempt. No unrelated directory contents are swept.
    * @evidence contracts/common.md#clear-and-simple-design One helper resolves each recorded relative path under emitDir and unlinks it with build-info.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only paths listed by the seed or the fixed build-info name are touched; absent files are ignored.
-   * @evidence contracts/common.md#meaningful-documentation The doc comment states that build-info is included in removal.
-   * @evidence contracts/portability.md#os-neutral-implementation node:path resolves relative names against the native emit directory before unlinking.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in the recorded seeded file count.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing files are harmless. Other failures propagate before a retry.
+   * @evidence contracts/common.md#meaningful-documentation The comment identifies which paths belong to a discarded emit.
+   * @evidence contracts/portability.md#os-neutral-implementation Resolved paths must start with the exact private directory and separator. Native lstat refuses directory links.
+   * @evidence contracts/performance.md#efficient-algorithms One removal per distinct resolved name and one inspection per parent. Only a proposed retry lists the remaining directories once and stops at the first unexpected entry.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Cleanup makes no reuse decision.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Removes recorded files and retains nothing.
    */
   export function clearSeededFiles(
     emitDir: string,
     seededFiles: readonly string[],
+    written?: Iterable<string>,
   ): void {
-    for (const rel of seededFiles) unlinkIfPresent(path.resolve(emitDir, rel));
-    unlinkIfPresent(path.resolve(emitDir, BUILD_INFO_FILENAME));
+    const remove = privateRemoval(emitDir);
+    for (const rel of seededFiles) remove(rel);
+    remove(BUILD_INFO_FILENAME);
+    if (written === undefined) return;
+    for (const output of written) remove(output);
+    const pending = [emitDir];
+    while (pending.length) {
+      const directory = pending.pop()!;
+      if (!fs.lstatSync(directory).isDirectory())
+        throw new Error(`Invalid private output directory: ${directory}`);
+      for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+        const file = path.join(directory, entry.name);
+        if (!entry.isDirectory())
+          throw new Error(`Unexpected private output before retry: ${file}`);
+        pending.push(file);
+      }
+    }
   }
 
   /**
@@ -729,11 +780,33 @@ export namespace RuntimeIncrementalState {
     emitDir: string,
     seededFiles: readonly string[],
   ): void {
-    const keep = path.resolve(emitDir, BUILD_INFO_FILENAME);
-    for (const rel of seededFiles) {
-      const full = path.resolve(emitDir, rel);
-      if (full !== keep) unlinkIfPresent(full);
-    }
+    const remove = privateRemoval(emitDir, true);
+    for (const rel of seededFiles) remove(rel);
+  }
+
+  /** A compiler may also report adjacent outputs outside our private tree. */
+  function privateRemoval(emitDir: string, keepState = false) {
+    const root = path.resolve(emitDir);
+    const prefix = root + path.sep;
+    const visited = new Set<string>();
+    if (keepState) visited.add(path.join(root, BUILD_INFO_FILENAME));
+    const parents = new Set<string>();
+    return (name: string): void => {
+      const file = path.resolve(root, name);
+      if (!file.startsWith(prefix) || visited.has(file)) return;
+      visited.add(file);
+      let parent = path.dirname(file);
+      while (!parents.has(parent)) {
+        const stat = fs.lstatSync(parent, { throwIfNoEntry: false });
+        if (stat === undefined) return;
+        if (!stat.isDirectory())
+          throw new Error(`Invalid private output directory: ${parent}`);
+        parents.add(parent);
+        if (parent === root) break;
+        parent = path.dirname(parent);
+      }
+      fs.rmSync(file, { force: true });
+    };
   }
 
   /**
@@ -924,7 +997,7 @@ export namespace RuntimeIncrementalState {
     sourceDir: string,
     targetDir: string,
     prefix: string,
-    written: string[],
+    delivery: RuntimeOutputDelivery,
     relativeNames: string[],
   ): void {
     for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
@@ -934,11 +1007,11 @@ export namespace RuntimeIncrementalState {
       const rel =
         prefix.length === 0 ? entry.name : path.join(prefix, entry.name);
       if (entry.isDirectory()) {
-        fs.mkdirSync(dst, { recursive: true });
-        copyTree(src, dst, rel, written, relativeNames);
+        delivery.prepare(dst);
+        copyTree(src, dst, rel, delivery, relativeNames);
       } else if (entry.isFile()) {
         fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
-        written.push(dst);
+        delivery.files.push(dst);
         relativeNames.push(rel);
       } else {
         throw new Error("nonordinary seeded output");
@@ -957,14 +1030,6 @@ export namespace RuntimeIncrementalState {
       return fs.readFileSync(file, "utf8");
     } catch {
       return undefined;
-    }
-  }
-
-  function unlinkIfPresent(file: string): void {
-    try {
-      fs.unlinkSync(file);
-    } catch {
-      /* Already absent. */
     }
   }
 

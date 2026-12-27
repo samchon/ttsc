@@ -4,12 +4,13 @@ import path from "node:path";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 
 /**
- * One watch session's private upstream build-info files and transform plans, in
- * a directory it allocates under the OS temporary root on first use.
+ * One watch session's private upstream build-info files and transform plans.
+ * The session allocates their directory on first use.
  *
- * Every watch process owns its own, so several watches over the same sources
- * never share compiler state, and the project and its cache stay untouched
- * (#1866). Allocation failure leaves the check non-incremental.
+ * Several watches over the same sources never share compiler state (#1866). The
+ * allocator can use the project's private installation cache when no system
+ * temporary directory qualifies. Allocation failure disables private
+ * incremental state.
  *
  * A cleaner of the temporary root can remove the directory while a watch waits,
  * so each use looks whether it still stands. The next one then starts without
@@ -25,17 +26,21 @@ import { createProjectTempDirectory } from "../../../internal/createProjectTempD
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed allocation returns no path instead of a path inside the project.
  * @evidence contracts/common.md#meaningful-documentation The prose states who owns the directory, what an allocation failure means and why a reload keeps the files.
  * @evidence contracts/portability.md#os-neutral-implementation Placement belongs to createProjectTempDirectory, and native device and file numbers identify the directory.
- * @evidence contracts/performance.md#efficient-algorithms Every call after the first costs one stat and joins one path.
- * @evidence contracts/performance.md#reuse-equivalent-work The compiler's own incremental state serves every later cycle of the session.
+ * @evidence contracts/performance.md#efficient-algorithms Opening an existing path costs one stat and a join. Discarding unused emit state takes no filesystem call.
+ * @evidence contracts/performance.md#reuse-equivalent-work A reload keeps the compiler's state. A different writer invalidates the previous emit before it can change the outputs.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Release removes the directory; a killed process leaves it to the owned temporary directories' collection.
  */
 export class WatchBuildInfo {
-  private owned: { directory: string; ownership: fs.Stats } | undefined;
+  private owned:
+    | { directory: string; ownership: fs.Stats; emit: boolean }
+    | undefined;
 
   /**
-   * The path of one file, or undefined without a private directory.
+   * The path of one file, or undefined without a private directory. Request the
+   * emit file only for an incremental command. A later writer has to discard it
+   * even when that command failed (#3533).
    *
-   * @param projectRoot The project the directory must lie outside of.
+   * @param projectRoot The project the system temporary directory must avoid.
    * @param additionalProjectRoots Further roots it must lie outside of.
    * @evidence contracts/common.md#principled-implementation The first call allocates outside every given root, and later ones name the same directory until it is gone or replaced.
    * @evidence contracts/common.md#clear-and-simple-design One call answers the path for every file.
@@ -59,7 +64,11 @@ export class WatchBuildInfo {
           projectRoot,
           additionalProjectRoots,
         );
-        this.owned = { directory, ownership: fs.lstatSync(directory) };
+        this.owned = {
+          directory,
+          ownership: fs.lstatSync(directory),
+          emit: false,
+        };
         if (process.env.TTSC_WATCH_DEBUG_INPUTS)
           process.stdout.write(
             `[ttsc:debug] incremental check state ${JSON.stringify(directory)}\n`,
@@ -68,6 +77,7 @@ export class WatchBuildInfo {
         return undefined;
       }
     }
+    if (name === "emit.tsbuildinfo") this.owned!.emit = true;
     return path.join(this.owned!.directory, name);
   }
 
@@ -92,16 +102,23 @@ export class WatchBuildInfo {
    *
    * @evidence contracts/common.md#principled-implementation Only the named file of the session's own directory goes, so the other lane keeps its state.
    * @evidence contracts/common.md#clear-and-simple-design One removal by name.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure other than absence propagates.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost directory identity ends reuse. An error removing a file from the owned directory propagates.
    * @evidence contracts/common.md#meaningful-documentation The summary states why a file is removed.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Node removes one joined path.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms One stat and one removal.
+   * @evidence contracts/performance.md#efficient-algorithms One stat and at most one removal, skipped for an emit path nobody has used since the last discard.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The call ends a reuse.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The class states the release.
    */
   public discard(name: WatchBuildInfo.Name): void {
-    if (this.stands())
-      fs.rmSync(path.join(this.owned!.directory, name), { force: true });
+    const owned = this.owned;
+    if (owned === undefined || (name === "emit.tsbuildinfo" && !owned.emit))
+      return;
+    if (!this.stands()) {
+      this.owned = undefined;
+      return;
+    }
+    fs.rmSync(path.join(owned.directory, name), { force: true });
+    if (name === "emit.tsbuildinfo") owned.emit = false;
   }
 
   /**

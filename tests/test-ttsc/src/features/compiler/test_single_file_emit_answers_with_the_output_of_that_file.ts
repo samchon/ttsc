@@ -132,14 +132,13 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   compiler.taken();
   const known = programs.length;
   fs.writeFileSync(at("src/b/index.ts"), 'export const second: number = "";\n');
-  // The list of a failed build can be cut. It is believed only when it ends
-  // like the last whole one (samchon/ttsc#2461). Otherwise one counted listing
-  // answers, and its end proves the next failed build. Neither asks the
-  // compiler about a config whose build wrote nothing.
+  // A failed build can print only part of its list. A counted listing proves
+  // the first answer. The next failure repeats the whole list for the same
+  // selection (#2461, #3540). Neither run needs a separate config query.
   const memory = {};
   for (const [name, runs] of [
     ["nothing known", 2],
-    ["a known end", 1],
+    ["the same complete list", 1],
   ] as const) {
     assert.throws(
       () =>

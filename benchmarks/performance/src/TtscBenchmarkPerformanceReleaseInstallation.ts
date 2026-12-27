@@ -23,9 +23,8 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
  * instead, whose own packages are its dependencies.
  */
 export class TtscBenchmarkPerformanceReleaseInstallation {
-  /** Both variants, the published one first. */
-  public static readonly VARIANTS: readonly ITtscBenchmarkPerformanceRelease.Variant[] =
-    ["release", "candidate"];
+  /** Versions installed and measured by this process, published first. */
+  public readonly variants: readonly ITtscBenchmarkPerformanceRelease.Variant[];
 
   /** Source file that an edit changes, relative to a project. */
   public static readonly EDITED: string =
@@ -77,8 +76,9 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   private readonly shell: TtscBenchmarkPerformanceProcess =
     new TtscBenchmarkPerformanceProcess({ tsconfigFiles: "", verbose: true });
 
-  /** Creates the empty temporary root. */
-  public constructor() {
+  /** Creates a private root for one matrix entry or the paired comparison. */
+  public constructor(variant?: ITtscBenchmarkPerformanceRelease.Variant) {
+    this.variants = variant ? [variant] : ["release", "candidate"];
     this.root = fs.realpathSync.native(
       fs.mkdtempSync(
         path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), "ttsc-release-"),
@@ -86,13 +86,9 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     );
   }
 
-  /** Packs the built checkout and installs both variants with their projects. */
+  /** Only the candidate needs a built checkout and local tarballs. */
   public install(): void {
     const repository: string = TtscBenchmarkConstant.REPOSITORY_ROOT;
-    const tarballs: string[] = this.pack(
-      path.join(this.root, "packed"),
-      TtscBenchmarkPerformanceReleaseInstallation.PACKAGES,
-    );
     const published: string[] =
       TtscBenchmarkPerformanceReleaseInstallation.PACKAGES.map(
         (name) =>
@@ -107,7 +103,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
           "package.json",
         ),
       )}`;
-    for (const variant of TtscBenchmarkPerformanceReleaseInstallation.VARIANTS) {
+    for (const variant of this.variants) {
       const directory: string = path.join(this.root, variant);
       fs.mkdirSync(directory);
       fs.writeFileSync(
@@ -115,7 +111,12 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         JSON.stringify({ name: variant, private: true, version: "0.0.0" }),
       );
       const specs: string = [
-        ...(variant === "release" ? published : tarballs),
+        ...(variant === "release"
+          ? published
+          : this.pack(
+              path.join(this.root, "packed"),
+              TtscBenchmarkPerformanceReleaseInstallation.PACKAGES,
+            )),
         installed("typescript"),
         installed("@types/node"),
         ...TtscBenchmarkPerformanceReleaseInstallation.DEPENDENCIES,
@@ -163,7 +164,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         { quiet: true },
       )
       .stdout.trim();
-    for (const variant of TtscBenchmarkPerformanceReleaseInstallation.VARIANTS) {
+    for (const variant of this.variants) {
       const directory: string = path.join(this.root, variant);
       fs.mkdirSync(directory);
       for (const command of [
@@ -235,34 +236,129 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     );
   }
 
-  /** Complete environment of every process of a variant. */
+  /** Keep the harness settings but use the installed tools and private caches. */
   public environment(
     variant: ITtscBenchmarkPerformanceRelease.Variant,
   ): NodeJS.ProcessEnv {
-    const temporary: string = path.join(this.state(variant), "tmp");
-    return {
-      ...process.env,
-      GOCACHE: path.join(this.state(variant), "go"),
-      GOTMPDIR: path.join(this.state(variant), "gotmp"),
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    // On Windows an inherited spelling can shadow the key we set below.
+    for (const key of Object.keys(env)) {
+      const name: string = key.toUpperCase();
+      if (
+        (name.startsWith("TTSC_") && !name.startsWith("TTSC_BENCH_")) ||
+        name.startsWith("TTSX_") ||
+        name === "TTSC_BENCH_ADDITION" ||
+        name === "GOCACHE" ||
+        name === "GOCACHEPROG" ||
+        name === "GOTMPDIR" ||
+        // An enclosing ttsx can preload its own installation. An external
+        // compilation cache also survives empty() on both sides (#3347).
+        name === "NODE_OPTIONS" ||
+        name === "NODE_PATH" ||
+        name === "NODE_COMPILE_CACHE" ||
+        name === "TEMP" ||
+        name === "TMP" ||
+        name === "TMPDIR"
+      )
+        delete env[key];
+    }
+    const state: string = this.state(variant);
+    const temporary: string = path.join(state, "tmp");
+    return Object.assign(env, {
+      GOCACHE: path.join(state, "go"),
+      GOTMPDIR: path.join(state, "gotmp"),
       TEMP: temporary,
       TMP: temporary,
       TMPDIR: temporary,
       // The host process cannot import this module.
       TTSC_BENCH_ADDITION: TtscBenchmarkPerformanceReleaseInstallation.ADDITION,
-    };
+    });
   }
 
-  /** Builds the plugin of a project, so that no later measure contains it. */
+  /**
+   * Build the plugin before measuring the project. The two Linux jobs each
+   * observe their one lint preparation with empty plugin and Go caches (#3012).
+   * The trace adds work, so these call bounds stay outside the scored samples.
+   */
   public async prepare(
     kind: ITtscBenchmarkPerformanceRelease.Kind,
+    log: (line: string) => void = (line) => process.stdout.write(line),
   ): Promise<void> {
-    for (const variant of TtscBenchmarkPerformanceReleaseInstallation.VARIANTS)
-      await this.run(variant, kind, [
-        this.file(variant, "ttsc", "lib/launcher/ttsc.js"),
-        "prepare",
-        "-p",
-        "tsconfig.json",
-      ]);
+    for (const variant of this.variants) {
+      let trace: string | undefined;
+      if (kind === "lint" && this.variants.length === 1) {
+        this.empty(variant, true);
+        trace = fs.mkdtempSync(path.join(this.state(variant), "tmp/prepare-"));
+      }
+      const run = await this.run(
+        variant,
+        kind,
+        [
+          this.file(variant, "ttsc", "lib/launcher/ttsc.js"),
+          "prepare",
+          "-p",
+          "tsconfig.json",
+        ],
+        false,
+        trace,
+      );
+      if (trace) {
+        if (!/^ttsc: prepared .+/m.test(run.stdout))
+          throw new Error(`${variant} prepared no lint plugin`);
+        const builds =
+          TtscBenchmarkPerformanceReleaseInstallation.builds(trace);
+        log(
+          `${variant} cold lint preparation ${run.wall.toFixed(1)} ms, ` +
+            `traced go build calls (ms) ${JSON.stringify(builds)}\n`,
+        );
+      } else if (kind === "lint")
+        log(`${variant} lint preparation ${run.wall.toFixed(1)} ms\n`);
+    }
+  }
+
+  /** Read Go build call bounds in ms without logging paths. */
+  private static builds(directory: string): number[] {
+    const builds: number[] = [];
+    for (const file of fs.readdirSync(directory)) {
+      if (!file.endsWith(".jsonl")) continue;
+      const pending = new Map<string, number>();
+      const text = fs.readFileSync(path.join(directory, file), "utf8");
+      for (const line of text.trimEnd().split("\n")) {
+        // The writer starts an integrity failure on a fresh line, even
+        // when the previous record already ended with a newline.
+        const event = line === "" ? null : JSON.parse(line);
+        if (event?.schema !== 1 || event.event === "integrity-failure")
+          throw new Error("Invalid lint preparation trace");
+        const kind = event.event;
+        if (
+          (kind !== "process-attempt" && kind !== "process-result") ||
+          event.argv[1] !== "build" ||
+          !/^go(?:\.exe)?$/i.test(path.basename(event.argv[0]))
+        )
+          continue;
+        const id = event.invocation;
+        if (kind === "process-attempt") {
+          if (pending.has(id)) throw new Error("Duplicate lint build attempt");
+          pending.set(id, Date.parse(event.startLowerBound));
+        } else {
+          const start = pending.get(id);
+          if (start === undefined) throw new Error("Unmatched lint build");
+          pending.delete(id);
+          const ms = Date.parse(event.startUpperBound) - start;
+          if (
+            event.data.started !== true ||
+            event.data.status !== 0 ||
+            !Number.isFinite(ms) ||
+            ms < 0
+          )
+            throw new Error("Invalid lint preparation build result");
+          builds.push(ms);
+        }
+      }
+      if (pending.size) throw new Error("Incomplete lint preparation trace");
+    }
+    if (!builds.length) throw new Error("No cold lint build observed");
+    return builds;
   }
 
   /**
@@ -326,65 +422,121 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
    *
    * @param observed Whether its memory is followed. A time that is reported
    *   comes from a run without it.
+   * @param trace Private directory for the lint setup only, absent by default.
    */
   public async run(
     variant: ITtscBenchmarkPerformanceRelease.Variant,
     kind: ITtscBenchmarkPerformanceRelease.Kind,
     arguments_: readonly string[],
     observed: boolean = false,
+    trace?: string,
   ): Promise<ITtscBenchmarkPerformanceRelease.IRun> {
+    type Idle = Pick<ITtscBenchmarkPerformanceRelease.IRun, "native" | "peak">;
+    const cwd: string = this.project(variant, kind);
+    const env: NodeJS.ProcessEnv = this.environment(variant);
+    if (trace) env.TTSC_E2E_TRACE = trace;
     const memory: TtscBenchmarkPerformanceReleaseMemory | undefined = observed
       ? await TtscBenchmarkPerformanceReleaseMemory.ready()
       : undefined;
-    const started: number = performance.now();
-    const child: ChildProcess = spawn(process.execPath, arguments_, {
-      cwd: this.project(variant, kind),
-      env: this.environment(variant),
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    memory?.follow(child.pid!);
     let stdout: string = "";
     let stderr: string = "";
-    let rest:
-      | Promise<Pick<ITtscBenchmarkPerformanceRelease.IRun, "native" | "peak">>
-      | undefined;
-    child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
-      stdout += chunk;
-      const idle: string | undefined = /^IDLE (.*)\n/m.exec(stdout)?.[1];
-      // What the process measures after that belongs to no peak.
-      if (memory !== undefined && idle !== undefined)
-        rest ??= memory
-          .now(idle.split(" ").map(Number))
-          .then((native) => ({ native, peak: memory.peak }));
-    });
-    child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
-      stderr += chunk;
-    });
-    const limit: NodeJS.Timeout = setTimeout(
-      () => child.kill("SIGKILL"),
-      1_200_000,
-    );
-    const status: number | string | null = await new Promise(
-      (resolve, reject) => {
-        child.once("error", reject);
-        child.once("close", (code, signal) => resolve(code ?? signal));
-      },
-    );
-    const wall: number = performance.now() - started;
-    clearTimeout(limit);
-    const rested = await rest;
-    const peak: number | undefined = await memory?.stop();
-    if (status !== 0)
-      throw new Error(
-        `${variant} ${kind} ${arguments_.join(" ")} ended with ${status}\n` +
-          `${stdout.slice(-3000)}\n${stderr.slice(-5000)}`,
-      );
+    let wall: number;
+    let peak: number | undefined;
+    let rested: Idle | undefined;
+    let completed = false;
+    try {
+      const started: number = performance.now();
+      const child: ChildProcess = spawn(process.execPath, arguments_, {
+        cwd,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      const failed = Promise.withResolvers<never>();
+      const closed = Promise.withResolvers<number | string | null>();
+      let drained = false;
+      child.on("error", failed.reject);
+      child.stdout?.on("error", failed.reject);
+      child.stderr?.on("error", failed.reject);
+      child.once("close", (code, signal) => {
+        drained = true;
+        closed.resolve(code ?? signal);
+      });
+      if (child.pid !== undefined) memory?.follow(child.pid);
+      let rest: Promise<Idle | { error: unknown }> | undefined;
+      child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+        if (!memory || rest) return;
+        const idle: string | undefined = /^IDLE (.*)\n/m.exec(stdout)?.[1];
+        // The host stays alive after IDLE. Capture the peak or failure now.
+        if (idle !== undefined)
+          rest = memory.now(idle.split(" ").map(Number)).then(
+            (native) => ({ native, peak: memory.peak }),
+            (error: unknown) => ({ error }),
+          );
+      });
+      child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+        stderr += chunk;
+      });
+      // A descendant can hold the pipes after the launcher exits. Expiry
+      // rejects the measurement independently of kill or close (#3344).
+      const limit = setTimeout(() => {
+        failed.reject(
+          new Error(`${variant} ${kind} ${arguments_.join(" ")} timed out`),
+        );
+      }, 1_200_000);
+      try {
+        const status = await Promise.race([closed.promise, failed.promise]);
+        wall = performance.now() - started;
+        if (status !== 0)
+          throw new Error(
+            `${variant} ${kind} ${arguments_.join(" ")} ended with ${status}\n` +
+              `${stdout.slice(-3000)}\n${stderr.slice(-5000)}`,
+          );
+        const reading = rest && (await Promise.race([rest, failed.promise]));
+        if (reading && "error" in reading) throw reading.error;
+        rested = reading;
+        completed = true;
+      } finally {
+        clearTimeout(limit);
+        if (!drained) {
+          TtscBenchmarkPerformanceReleaseInstallation.detach(child);
+          if (
+            child.pid !== undefined &&
+            child.exitCode === null &&
+            child.signalCode === null
+          ) {
+            try {
+              child.kill("SIGKILL");
+            } catch {
+              // Preserve the command failure if the system refuses the signal.
+            }
+          }
+        }
+      }
+    } finally {
+      try {
+        peak = await memory?.stop();
+      } catch (error) {
+        // A sampler failure must not replace a more specific command error.
+        if (completed) throw error;
+      }
+    }
     return {
       wall,
       peak,
+      // A host's idle message ends its peak before the sampler stops.
+      breakdown: rested ? undefined : memory?.breakdown,
       stdout,
       ...rested,
     };
+  }
+
+  /** Stop waiting for a failed launcher or its descendants to release pipes. */
+  public static detach(child: ChildProcess): void {
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+    child.channel?.unref();
+    if (child.pid !== undefined) child.unref();
   }
 
   /**

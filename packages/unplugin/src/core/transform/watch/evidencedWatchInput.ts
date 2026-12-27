@@ -5,6 +5,7 @@ import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation"
 import { derivationIdentity } from "../envelope/derivationIdentity";
 import { envelopeGraphIndexes } from "../envelope/envelopeGraphIndexes";
 import { selectPluginSourceInputs } from "../envelope/selectPluginSourceInputs";
+import { InputStateHash } from "../inputs/InputStateHash";
 import { toProjectKey } from "../project/toProjectKey";
 import { MISSING_INPUT_STATE } from "../validation/MISSING_INPUT_STATE";
 import type { TtscWatchInput } from "./TtscWatchInput";
@@ -101,7 +102,7 @@ export function evidencedWatchInput(
         : externalHash !== undefined
           ? { codec: "host", hash: externalHash }
           : projectHash !== undefined
-            ? { codec: "host", hash: projectHash }
+            ? { codec: "host", hash: InputStateHash.file(projectHash) }
             : undefined;
   return {
     file: spell(input),

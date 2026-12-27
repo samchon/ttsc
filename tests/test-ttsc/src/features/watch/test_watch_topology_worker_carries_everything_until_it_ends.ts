@@ -28,7 +28,9 @@ import { passClock } from "../../../../utils/src/internal/passClock";
  *    one that read (samchon/ttsc#2924).
  * 3. End the worker in each way: refuse a message, refuse the close, exit with an
  *    error after the close, and exit under an open request. Answer a question
- *    of a worker that is closing: nothing is sent.
+ *    of a worker that is closing: nothing is sent. End the watch after idle
+ *    replies but before a host answers a rewrite question (#3115). Refuse
+ *    either kind of worker answer while two idle requests wait (#3129).
  * 4. At the far end, move the revision by a config, an invalidation and a moved
  *    topology but by no plain edit, each time with a new time. Close there
  *    under an open barrier: a later request is refused, and the port stays
@@ -41,7 +43,7 @@ import { passClock } from "../../../../utils/src/internal/passClock";
  */
 export async function test_watch_topology_worker_carries_everything_until_it_ends(): Promise<void> {
   // 1. Everything crosses.
-  const options: Required<WatchTopologyWorkerProtocol.Options> = {
+  const options: Required<ConstructorParameters<typeof WatchTopology>[0]> = {
     binary: "/bin/tsc",
     cacheDir: "/cache",
     compilerArgsCwd: "/args",
@@ -77,7 +79,7 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     },
     { ...options, onBuild: () => undefined } as typeof options,
   );
-  assert.deepEqual(watch.worker.options, options);
+  assert.deepEqual(watch.worker.options, { ...options, reportRoots: true });
   const edit = { kind: "compiler", path: "/project/main.ts" } as const;
   for (const event of [
     { change: edit, event: "input", membershipRevision: 2 },
@@ -235,6 +237,71 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
   await assert.rejects(gone.topology.close(), /with code 0/);
   assert.equal(gone.failures.length, 1, "one end is told once");
 
+  for (const end of ["close", "failure", "answer"] as const) {
+    const reply = Promise.withResolvers<WatchMembershipAnswer>();
+    let edits = 0;
+    let questions = 0;
+    const client = open({
+      onInputChange: () => ++edits,
+      onRepeatedRewrite: () => {
+        ++questions;
+        return reply.promise;
+      },
+    });
+    client.topology.beginBuild();
+    for (let i = 0; i < 2; ++i)
+      client.worker.emit("message", {
+        change: { kind: "compiler", path: "again.ts" },
+        changedAt: Number.MAX_SAFE_INTEGER,
+        event: "rewrite",
+      } satisfies WatchTopologyWorkerProtocol.Reply);
+    assert.equal(questions, 1);
+    const outcomes: unknown[] = [];
+    const wait = () => {
+      const idle = client.topology.whenIdle().then(
+        () => outcomes.push("idle"),
+        (error: unknown) => outcomes.push(error),
+      );
+      client.worker.accept();
+      return idle;
+    };
+    const waits = [wait(), wait()];
+    await turn();
+    assert.deepEqual(outcomes, []);
+    const failure = new Error("worker lost during rewrite");
+    if (end === "failure") {
+      client.worker.emit("error", failure);
+      client.worker.emit("exit", 1);
+    } else if (end === "close") {
+      const stopping = client.topology.close();
+      client.worker.accept();
+      client.worker.emit("exit", 0);
+      await stopping;
+    }
+    await turn();
+    const beforeAnswer = outcomes.slice();
+    reply.resolve("moved");
+    await Promise.all(waits);
+    await turn();
+    assert.equal(
+      beforeAnswer.length,
+      end === "answer" ? 0 : 2,
+      "idle still waiting for a retired rewrite",
+    );
+    if (end === "failure") {
+      for (const error of beforeAnswer) assert.equal(error, failure);
+    } else if (end === "close") {
+      for (const error of beforeAnswer) assert.match(String(error), /closing/);
+    } else {
+      assert.deepEqual(outcomes, ["idle", "idle"]);
+      const stopping = client.topology.close();
+      client.worker.accept();
+      client.worker.emit("exit", 0);
+      await stopping;
+    }
+    assert.equal(edits, end === "answer" ? 2 : 1);
+  }
+
   const early = open();
   const waiting = assert.rejects(early.topology.whenIdle(), /with code 0/);
   const cut = assert.rejects(early.topology.close(), /with code 0/);
@@ -260,17 +327,47 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
   asked.worker.emit("exit", 0);
   await left;
 
-  // 4. The far end counts what can move the membership.
+  // 4. Only a subscriber pays to collect the roots. A failed registration
+  // must still reach a client that never requested root reports (#3119).
+  const quiet = new FakePort();
+  let quietCloses = 0;
+  openWatchTopology(
+    asked.worker.options,
+    quiet as unknown as MessagePort,
+    (_selected, callbacks) => {
+      assert.equal(
+        callbacks.onProjectInputWatchRoots,
+        undefined,
+        "worker subscribed to roots without a listener",
+      );
+      callbacks.onProjectInputWatchUnavailable!(["/missing"]);
+      return {
+        close: () => {
+          ++quietCloses;
+        },
+      } as WatchTopology;
+    },
+  );
+  assert.deepEqual(quiet.posted, [
+    { event: "unavailable", roots: ["/missing"] },
+  ]);
+  quiet.emit("message", { id: 1, method: "close" });
+  await turn();
+  assert.equal(quiet.closed, 1);
+  quiet.emit("close");
+  assert.equal(quietCloses, 1);
+
+  // The far end counts what can move the membership.
   const port = new FakePort();
   const applied: (number | undefined)[] = [];
   const barrier = Promise.withResolvers<void>();
   let topologyCloses = 0;
   let tell!: ConstructorParameters<typeof WatchTopology>[1];
   openWatchTopology(
-    options,
+    watch.worker.options,
     port as unknown as MessagePort,
     (selected, callbacks) => {
-      assert.equal(selected, options);
+      assert.equal(selected, watch.worker.options);
       tell = callbacks;
       return {
         close: () => ++topologyCloses,
@@ -283,6 +380,8 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
       > as WatchTopology;
     },
   );
+  tell.onProjectInputWatchRoots!(["/a", "/b"]);
+  assert.deepEqual(port.posted, [{ event: "roots", roots: ["/a", "/b"] }]);
   let id = 0;
   const readSince = async (revision: number): Promise<number> => {
     port.emit("message", {
@@ -298,6 +397,29 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     assert.ok(since !== undefined, `revision ${revision} is the current one`);
     return since;
   };
+  // A peer that cannot send close can still disconnect while an idle
+  // request waits. Its sibling keeps answering (#3124).
+  const lost = new FakePort();
+  const pending = Promise.withResolvers<void>();
+  let retired = 0;
+  openWatchTopology(
+    asked.worker.options,
+    lost as unknown as MessagePort,
+    () =>
+      ({
+        close: () => {
+          ++retired;
+          pending.resolve();
+        },
+        whenIdle: () => pending.promise,
+      }) as WatchTopology,
+  );
+  lost.emit("message", { id: 1, method: "whenIdle" });
+  lost.emit("close");
+  assert.equal(retired, 1, "disconnected topology retained its watches");
+  await turn();
+  assert.deepEqual(lost.posted, []);
+  assert.equal(topologyCloses, 0);
   let last = await readSince(0);
   for (const [revision, move] of [
     [1, () => tell.onInputChange({ kind: "config" })],
@@ -341,6 +463,52 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     [103, false],
   ]);
   assert.equal(port.closed, 1);
+
+  // Without a delivered answer the worker cannot complete either barrier.
+  for (const question of [
+    { event: "candidates", paths: ["new.ts"], question: 7 },
+    { event: "lookups", question: 8 },
+  ] satisfies WatchTopologyWorkerProtocol.Reply[]) {
+    for (const refusal of ["post", "reply"]) {
+      const client = open();
+      const reason = new Error(`${question.event} refused at ${refusal}`);
+      const outcomes: unknown[] = [];
+      const waits = [1, 2].map(() =>
+        client.topology.whenIdle().then(
+          () => outcomes.push("idle"),
+          (error: unknown) => outcomes.push(error),
+        ),
+      );
+      if (refusal === "post") client.worker.refusal = reason;
+      client.worker.emit("message", question);
+      await turn();
+      if (refusal === "reply") {
+        const request = client.worker.posted.at(-1)!;
+        assert.equal(
+          request.method,
+          question.event === "lookups" ? "answerLookups" : "answerCandidates",
+        );
+        client.worker.emit("message", {
+          error: serializeCompilerError(reason),
+          id: request.id,
+          ok: false,
+        } satisfies WatchTopologyWorkerProtocol.Reply);
+        await turn();
+      }
+      assert.equal(outcomes.length, 2, "undelivered answer stranded idle");
+      await Promise.all(waits);
+      const [failure] = client.failures;
+      assert.ok(failure instanceof Error);
+      assert.equal(failure.message, reason.message);
+      for (const error of outcomes) assert.equal(error, failure);
+      client.worker.refusal = undefined;
+      const same = (error: unknown) => error === failure;
+      await assert.rejects(client.topology.refresh(false), same);
+      await assert.rejects(client.topology.close(), same);
+      assert.equal(client.worker.terminated, 1);
+      assert.equal(client.failures.length, 1);
+    }
+  }
 }
 
 /** A client of a recorded worker. */

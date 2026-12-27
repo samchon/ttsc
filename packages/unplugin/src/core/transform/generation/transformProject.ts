@@ -52,7 +52,11 @@ import { selectTransformAttemptDisposition } from "./selectTransformAttemptDispo
  * reports a state already gone, and a host that takes its dependencies when the
  * transform returns, as Turbopack does, records the repair as the baseline and
  * never re-runs the module. It is compiled again, and when the project moves
- * under the retry too, the retry's own failure is returned.
+ * under the retry too, the retry's own failure is returned. A publication
+ * refuted here cannot supply that failure, even on the last attempt (#3476).
+ *
+ * If the session ends while a capture is finishing, dispose its result here and
+ * stop before another attempt can dispatch with the old lease (#3462).
  *
  * A plugin-reported dependency path is certified only against a witness read
  * before the compile (samchon/ttsc#1541), and a compile learns such paths only
@@ -144,6 +148,9 @@ export async function transformProject(props: {
    */
   session?: string;
 
+  /** A reset withdraws pending deliveries and prevents further attempts. */
+  sessionEnd?: AbortSignal;
+
   /** Whether the compile is answered before its publication is written. */
   publishInBackground?: boolean;
 
@@ -183,6 +190,7 @@ export async function transformProject(props: {
   let useCaseSensitiveFileNames = props.useCaseSensitiveFileNames;
   let compilerMembership = props.compilerMembership;
   for (let attempt = 0; ; attempt += 1) {
+    props.sessionEnd?.throwIfAborted();
     const cached = await captureTransformGeneration({
       ...props,
       predecessor:
@@ -194,6 +202,9 @@ export async function transformProject(props: {
       useCaseSensitiveFileNames,
       witnessedDependencies: [...witnessed],
     });
+    // Reset already withdrew this promise and owns disposal of its answer.
+    // Finish the dispatched capture without retrying in a new session (#3462).
+    if (props.sessionEnd?.aborted) return cached;
     const disposition = selectTransformAttemptDisposition({
       resultType: cached.result.type,
       configStateComplete: cached.configStateComplete,

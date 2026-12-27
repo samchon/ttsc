@@ -50,7 +50,7 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
       request: {
         outputs,
         parked: path.join(store, pending, `1-1-${crypto.randomUUID()}`),
-        job: { format: "ttsx-runtime-parked-v1", emitDir: outputs },
+        job: { format: "ttsx-runtime-parked-v2", emitDir: outputs },
       },
       recorded: true,
       store,
@@ -96,7 +96,7 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
     (attempt: Attempt): void => {
       attempt.request.outputs = path.join(attempt.run, ...segments);
       attempt.request.job = {
-        format: "ttsx-runtime-parked-v1",
+        format: "ttsx-runtime-parked-v2",
         emitDir: attempt.request.outputs,
       };
     };
@@ -132,7 +132,7 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
       (attempt) => {
         attempt.request.outputs = `${attempt.run}${path.sep}.${path.sep}deps${path.sep}${key}${path.sep}${generation}`;
         attempt.request.job = {
-          format: "ttsx-runtime-parked-v1",
+          format: "ttsx-runtime-parked-v2",
           emitDir: attempt.request.outputs,
         };
       },
@@ -158,7 +158,7 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
       "a job of another build",
       (attempt) => {
         attempt.request.job = {
-          format: "ttsx-runtime-parked-v1",
+          format: "ttsx-runtime-parked-v2",
           emitDir: attempt.run,
         };
       },

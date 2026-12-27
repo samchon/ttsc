@@ -80,6 +80,9 @@ func (view *projectInputView) ProjectInputReloadMatchesChange(uri string, _ *int
   candidateEntry := probes.realEntryPath(location)
   candidateKey := probes.pathKey(candidate)
   candidateEntryKey := probes.pathKey(candidateEntry)
+  if snapshot.links[candidateEntryKey].reload {
+    return true
+  }
   for _, file := range snapshot.ReloadFiles {
     // The candidate is resolved physically, so the declaration has to be too;
     // a Windows short component or a symlinked ancestor otherwise never matches.
@@ -196,6 +199,11 @@ func (probes *projectInputProbes) directoryDigest(directory string, names []stri
 // additionally retains the candidate path so Windows can apply the semantics
 // of the directory that owns each matched segment.
 func (probes *projectInputProbes) snapshotMatches(snapshot LSPProjectInputSnapshot, candidate string) bool {
+  if len(snapshot.links) != 0 {
+    if snapshot.links[probes.pathKey(probes.realEntryPath(candidate))].data {
+      return true
+    }
+  }
   if len(snapshot.Files) != 0 {
     candidateKey := probes.pathKey(probes.realPath(candidate))
     for _, file := range snapshot.Files {

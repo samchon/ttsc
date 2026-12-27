@@ -215,8 +215,12 @@ func formattableFileNames(selected []shimtspath.RootedFilePath, allowJS bool) []
 // nothing is left to do with it. A text it already knows as settled is not even
 // parsed.
 func (f fileFormatter) formatText(name shimtspath.RootedFilePath, text string) formattedSource {
-  if f.settled != nil && f.settled.holds(f.settledFormatOf(string(name), text)) {
-    return formattedSource{known: true}
+  var key settledFormat
+  if f.settled != nil {
+    key = f.settledFormatOf(string(name), text)
+    if f.settled.holds(key) {
+      return formattedSource{known: true}
+    }
   }
   file, parses := parseToFormat(name, text)
   result := f.format(file)
@@ -225,7 +229,10 @@ func (f fileFormatter) formatText(name shimtspath.RootedFilePath, text string) f
     return result
   }
   if f.settled != nil {
-    f.settled.add(f.settledFormatOf(string(name), result.text))
+    if result.text != text {
+      key = f.settledFormatOf(string(name), result.text)
+    }
+    f.settled.add(key)
   }
   if result.text == text {
     return formattedSource{walks: result.walks, parsed: result.parsed}

@@ -1,6 +1,7 @@
 import type childProcess from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { WatchInputPublication } from "../../../compiler/internal/build/WatchInputPublication";
 import { packagedLauncherPath } from "../../../compiler/internal/packagedLauncherPath";
@@ -27,8 +28,9 @@ import { pluginDescriptorProcessFailure } from "../pluginDescriptorProcessFailur
 import { CompilerLine } from "../source/CompilerLine";
 import { CompilerTarget } from "../source/CompilerTarget";
 import { GoEnvironmentReading } from "../source/GoEnvironmentReading";
-import { GoToolRuns } from "../source/GoToolRuns";
+import type { IPluginModuleReplaceDirectory } from "../source/IPluginModuleReplaceDirectory";
 import { NativeSourcePackages } from "../source/NativeSourcePackages";
+import { PluginBinaryUse } from "../source/PluginBinaryUse";
 import { PluginBuildEnvironmentWitness } from "../source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../source/PluginContentIdentities";
 import { SourceBuildCachePreparation } from "../source/SourceBuildCachePreparation";
@@ -58,6 +60,7 @@ import { declaresHostInputReads } from "./declaresHostInputReads";
 import { descriptorRecordEnvironment } from "./descriptorRecordEnvironment";
 import { hashHostInputPaths } from "./hashHostInputPaths";
 import { pluginLabel } from "./pluginLabel";
+import { pluginSourceDeclarations } from "./pluginSourceDeclarations";
 import { readProjectHostInputSnapshot } from "./readProjectHostInputSnapshot";
 import { realpathHostInputPaths } from "./realpathHostInputPaths";
 import { rejectJsTransformFunctions } from "./rejectJsTransformFunctions";
@@ -116,13 +119,15 @@ import { validatePluginSource } from "./validatePluginSource";
  * @param options.projectRoot - Override the source root, native working
  *   directory, cache anchor and returned relative Go-source base.
  * @param options.tsconfig - Alias for `file`.
- * @evidence contracts/common.md#principled-implementation The loader brackets discovery at the selected config or explicit pluginConfigDir and factories receive that consumer anchor, independently of the source root retained for descriptor/native process cwd, caches and relative Go sources. It validates declarations before publishing conservative source repair interests. Metadata refusal remains terminal; valid records narrow watch interests before final admission/build, while contradictory content or physical observations are omitted from proof rather than retroactively blessed.
+ * @param options.watchReplacementLinks - Keep the selecting links registered
+ *   with the physical build roots across rebuilds.
+ * @evidence contracts/common.md#principled-implementation Discovery and factories use the selected config or explicit pluginConfigDir. The source root owns the working directory, caches and relative Go sources. Validation precedes publication of conservative repair interests. Metadata refusal remains terminal. Valid records narrow watch interests before admission. Conflicts within or across descriptors suppress the disputed hash or physical path while retaining the watched name.
  * @evidence contracts/common.md#clear-and-simple-design The operation owns one ordered load generation; private helpers separate discovery, evaluation, validation, composition and proof merging, while package resolution and source building remain their own modules.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Descriptor module caches are isolated rather than deleting application singletons. ttsx retry occurs only for explicit supported TypeScript loader incompatibility, with plugins disabled to avoid recursive self-hosting; arbitrary descriptor failures are not retried into false success.
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains result provenance, environment and path options; helper comments explain input races, conservative proof omission, fallback authority and cleanup. Member/tag spacing and separated concepts follow the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native path handling and hidden spawn with explicit argv/environment implement OS-neutral selection and process execution. Physical identities are preserved separately from lexical candidates; Bun-specific differences are capability decisions, not OS guesses.
  * @evidence contracts/performance.md#efficient-algorithms Input merging and conflicts use Sets/maps and sorted path populations, with path/key/value byte costs. Discovery selects configs and packages twice over one reading of their files, and hashes them again when the load closes; the lookup of an entry observes only what the resolver reads before the file it selects; descriptor work includes runtime probes, full observation/JSON processing and possibly synchronous evaluation. Watch-only preliminary publication can temporarily digest/watch the full admitted module as well as its package before kind is known; callbacks delegate topology reconciliation. Load-local replacement readings serve preliminary and final publication. Package selection groups equivalent module contexts and batches entries through Go list without dependency compilation; per-load selected-tool manifest readers share overlay readings. Builds delegate source/environment hashing, copying, cold materialized ownership admission and Go execution; per-load digest maps share selected work. Composition can be quadratic in configured plugins/aliases, and native lookup/file/output bytes are not bounded by plugin count alone.
- * @evidence contracts/performance.md#reuse-equivalent-work Descriptor hits require the cache's context/environment/runtime/version identity and matching recorded projections, subject to producer declarations and sequential-observation limits; post-evaluation verification shares one per-entry observation map across parsed, runtime and merged host-input checks, and the recorded answers of a load share one until a descriptor is evaluated. Bracketed project-host discovery, its hashes and the entry resolver take one reading of each config and manifest, one resolution of each direct dependency and one lookup of each plugin specifier. Synchronous multi-directory package-selection and plugin-source loops share a loop-local witness observation map without crossing yields or builds. Per-load source/environment maps share directory-keyed digests between package selection and builds, and one selected transform host serves linked contributors. Across processes, the record store opened here proves unchanged sources, toolchain and runtime from separable metadata and answers equal package selections and runtime probes (#1721, #1722, #1723); a store whose root lies inside a plugin source is withdrawn before any source is proven. These identities do not certify every undeclared read or atomic filesystem stability.
+ * @evidence contracts/performance.md#reuse-equivalent-work Descriptor hits require the cache's context/environment/runtime/version identity and matching recorded projections, subject to producer declarations and sequential-observation limits; post-evaluation verification shares one per-entry observation map across parsed, runtime and merged host-input checks, and the recorded answers of a load share one until a descriptor is evaluated. Bracketed project-host discovery, its hashes and the entry resolver take one reading of each config and manifest, one resolution of each direct dependency and one lookup of each plugin specifier. Each finished key checks its own witness. Contributor reports can reuse the last cache admission's native observations until a Go command, caller callback or handoff. Detached workspaces get a fresh comparison. Per-load source/environment maps share directory-keyed digests between package selection and builds, and one selected transform host serves linked contributors. Across processes, the record store opened here proves unchanged sources, toolchain and runtime from separable metadata and answers equal package selections and runtime probes (#1721, #1722, #1723); a store whose root lies inside a plugin source is withdrawn before any source is proven. These identities do not certify every undeclared read or atomic filesystem stability.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Finally restores injected environment locators, attempts evaluator directory removal and closes direct-evaluator diagnostic descriptors. Close/removal can fail; synchronous completion concerns the selected evaluator and does not certify arbitrary descendants are gone. Generation maps/results scale with observed data, and disk diagnostics/result/observation files have no independent byte ceiling here. Default disk pruning has its own interval/protection/failure policy; explicit roots remain caller-owned.
  */
 export function loadProjectPlugins(options: {
@@ -158,9 +163,13 @@ export function loadProjectPlugins(options: {
 
   /**
    * Observe plugin build roots before building, including failed builds, with
-   * the record store that proves their states (#1728).
+   * the record store that proves their states (#1728). The last successful
+   * report names the physical replacement roots that supplied the build.
    */
   onWatchInputs?: TtscPluginSourceInputsHandler;
+
+  /** A continuing watch also needs the links that selected those roots. */
+  watchReplacementLinks?: boolean;
 
   /** Receives what a descriptor evaluation printed; standard error by default. */
   print?: (output: Buffer) => void;
@@ -515,6 +524,7 @@ export namespace loadProjectPlugins {
       });
     // Every Go command of this load compiles the compiler target of the
     // project's TypeScript line; the target travels in the environment.
+    const compilerWitness: PluginBuildEnvironmentWitness.Record = new Map();
     const effectiveEnv = CompilerTarget.buildEnv(
       callerEnv,
       CompilerTarget.resolve(
@@ -526,6 +536,7 @@ export namespace loadProjectPlugins {
       project.root,
       identities,
       additionalProjectRoots,
+      compilerWitness,
     );
     const cwd = path.resolve(options.cwd ?? process.cwd());
     const context = {
@@ -670,9 +681,32 @@ export namespace loadProjectPlugins {
       tsgoVersion: versions.tsgo,
     };
     const sourceAliases = new Map<string, string>();
-    const keepSourceAlias = (declared: string, physical: string): void => {
+    const replacementLinks = new Set<string>();
+    const direct = new Set<string>();
+    const knownInputs = new Set(projectHostInputs);
+    let sourcesQualified = true;
+    let watch: ReturnType<typeof pluginSourceDeclarations>["watch"] | undefined;
+    const keepSourceAlias = (
+      declared: string,
+      physical: string,
+      replacement = false,
+    ): void => {
       const lexical = path.resolve(context.projectRoot, declared);
-      if (lexical !== physical) sourceAliases.set(lexical, physical);
+      if (!knownInputs.has(lexical)) {
+        knownInputs.add(lexical);
+        if (lexical === physical && !replacement) direct.add(lexical);
+        projectHostInputs.push(lexical);
+        projectHostInputHashes[lexical] =
+          HostInputObservationPhase.DIRECTORY_HASH;
+        projectHostInputRealpaths[lexical] = physical;
+      } else if (projectHostInputRealpaths[lexical] !== physical)
+        sourcesQualified = false;
+      if (lexical === physical) return;
+      if (replacement) replacementLinks.add(lexical);
+      else if (sourceAliases.get(lexical) !== physical) {
+        sourceAliases.set(lexical, physical);
+        watch = undefined;
+      }
     };
     const candidates = plugins
       .map((plugin, index) => {
@@ -698,7 +732,7 @@ export namespace loadProjectPlugins {
       }));
     // One reading of each source directory, shared by package selection and
     // every build below and reported as the state the binaries were keyed on.
-    const sourceDigests = new Map<string, string>();
+    const sourceDigests = cache.sourceDigests;
     // And one reading of the environment each build directory is keyed on, which
     // a plugin module root's state reports as it is.
     const environmentDigests = new Map<string, string>();
@@ -712,51 +746,47 @@ export namespace loadProjectPlugins {
     // same content admits without asking Go again (#2779).
     const selections = new Map<string, NativeSourcePackages.Package>();
     const workspaceWitnesses: PluginBuildEnvironmentWitness.Record[] = [];
+    let reportReadings: Map<string, string> | undefined;
     const onWorkspaceEnvironment: NonNullable<
       Parameters<typeof buildSourcePlugin>[0]["onWorkspaceEnvironment"]
-    > = ({ matchesSource, witness }) => {
+    > = ({ matchesSource, witness }, currentReadings) => {
       if (!matchesSource) workspaceWitnesses.push(witness);
+      // A deferred workspace link runs after the loader returned its report.
+      if (!options.workspaceOwner)
+        reportReadings =
+          workspaceWitnesses.length === 0 ? currentReadings : undefined;
       onWorkspaceFailure?.(witness);
     };
     const compilerDeclaration =
       candidates.length === 0
         ? undefined
         : SourcePluginWorkspace.compilerSourceDeclaration(effectiveEnv);
-    const declarations = [...sourceAliases.keys()];
-    if (compilerDeclaration !== undefined)
-      declarations.push(compilerDeclaration);
-    const unobserved = declarations.filter(
-      (file) => !projectHostInputs.includes(file),
-    );
-    if (unobserved.length !== 0) {
-      projectHostInputs.push(...unobserved);
+    if (
+      compilerDeclaration !== undefined &&
+      !knownInputs.has(compilerDeclaration)
+    ) {
+      knownInputs.add(compilerDeclaration);
+      projectHostInputs.push(compilerDeclaration);
       const phase = HostInputObservationPhase.create();
       Object.assign(
         projectHostInputHashes,
-        hashHostInputPaths(unobserved, phase),
+        hashHostInputPaths([compilerDeclaration], phase),
       );
       Object.assign(
         projectHostInputRealpaths,
-        realpathHostInputPaths(unobserved, phase),
+        realpathHostInputPaths([compilerDeclaration], phase),
       );
     }
-    for (const [lexical, physical] of sourceAliases)
-      projectHostInputRealpaths[lexical] = physical;
     const sourceWatchInputs = (
-      directories: readonly string[],
+      directories: readonly string[] | ReadonlySet<string>,
     ): readonly string[] => {
-      if (declarations.length === 0) return directories;
-      const physical = new Set(
-        declarations.map((file) => projectHostInputRealpaths[file]),
-      );
-      // Read the compiler tree once through the declaration. The address of
-      // the declaration also lets the watch owner see a link replacement.
-      return [
-        ...new Set([
-          ...directories.filter((directory) => !physical.has(directory)),
-          ...declarations,
-        ]),
-      ].sort();
+      watch ??= pluginSourceDeclarations(
+        sourceAliases,
+        compilerDeclaration,
+        knownInputs,
+        projectHostInputRealpaths,
+      ).watch;
+      return watch(directories);
     };
     // The overlay modules every selection and build of this load uses, found
     // once: each lookup walks the compiler line's shim tree. A compiler source
@@ -776,26 +806,15 @@ export namespace loadProjectPlugins {
         );
       throw error;
     }
+    // Handoffs end this load's batch. The witness checks the Go launch count
+    // at each use, including commands inside a selection loop (#3242).
     const readings = {
       sources: sourceDigests,
       environments: environmentDigests,
       witnesses: environmentWitnesses,
       overlays: overlayDirs,
       selections,
-    };
-    // Every selection of this load, and its report of the sources, checks the
-    // same toolchain, thousands of files where the SDK is not a ttsc package.
-    // Steps that nothing separates share one observation of it; a handoff or a
-    // Go command between two of them ends the sharing. A build does not take
-    // part: it observes the toolchain after its key was read.
-    let settled = new Map<string, string>();
-    let settledRuns = GoToolRuns.count();
-    const selectionReadings = () => {
-      if (settledRuns !== GoToolRuns.count()) {
-        settled = new Map();
-        settledRuns = GoToolRuns.count();
-      }
-      return { ...readings, currentWitnessReadings: settled };
+      currentWitnessReadings: new Map<string, string>(),
     };
     // Records describing sources must never land inside one, so the store is
     // admitted for source proofs only once every source of the load is known.
@@ -811,10 +830,49 @@ export namespace loadProjectPlugins {
     // first watch query through metadata and builds. Do not allocate this after
     // watch projection: that silently repeats selected-Go work (#1712).
     const packageReaders = new Map<string, SourcePluginWorkspace.GoModReader>();
-    const watchReplacements =
-      options.onWatchInputs === undefined
-        ? undefined
-        : new Map<string, readonly string[]>();
+    const replacements = new Map<
+      string,
+      readonly IPluginModuleReplaceDirectory[]
+    >();
+    const observeReplacements = (
+      moduleRoot: string,
+      rows: readonly IPluginModuleReplaceDirectory[],
+    ): void => {
+      for (const row of rows)
+        keepSourceAlias(
+          path.resolve(moduleRoot, row.spelled),
+          row.directory,
+          true,
+        );
+      replacements.set(moduleRoot, rows);
+    };
+    const replacementDirectories = (
+      moduleRoot: string,
+      identities?: PluginContentIdentities.Store,
+    ): string[] => {
+      let rows = replacements.get(moduleRoot);
+      if (rows === undefined) {
+        try {
+          rows = pluginModuleReplaceDirectories(
+            { moduleRoot, manifestDirectory: moduleRoot },
+            effectiveEnv,
+            undefined,
+            undefined,
+            packageReaders,
+            identities,
+            project.root,
+          );
+        } catch {
+          // Watch discovery is provisional. Leave failures retryable for
+          // selection and let package or build admission own the diagnostic.
+          return [];
+        }
+        observeReplacements(moduleRoot, rows);
+      }
+      return rows
+        .filter((row) => row.moduleRelative === undefined)
+        .map((row) => row.directory);
+    };
     if (options.onWatchInputs !== undefined) {
       // The prospective context reads the admitted module layout and anchors its
       // tool there before kind exists. Keep both possible final-root baselines:
@@ -837,7 +895,7 @@ export namespace loadProjectPlugins {
       // A worker owns the watch baseline now. Complete this handoff before Go
       // metadata or source proof consumes the roots, preserving #1728 (#1758).
       yield options.onWatchInputs(
-        sourceWatchInputs([...interests].sort()),
+        sourceWatchInputs(interests),
         sourceIdentities,
       );
       const initialSize = interests.size;
@@ -846,19 +904,18 @@ export namespace loadProjectPlugins {
         // activate their irrelevant module graph just to discover watch inputs.
         if (candidate.stage === "transform" && candidate.entry !== ".")
           continue;
-        for (const directory of pluginReplacementWatchDirectories(
+        for (const directory of replacementDirectories(
           candidate.moduleRoot,
-          effectiveEnv,
-          project.root,
-          watchReplacements,
-          packageReaders,
           sourceIdentities,
         ))
           if (reportsPluginSource(directory)) interests.add(directory);
       }
+      // Register both sides before Go reads a linked replacement. The link
+      // selects the module and the physical directory supplies its bytes.
+      for (const link of replacementLinks) interests.add(link);
       if (interests.size !== initialSize)
         yield options.onWatchInputs(
-          sourceWatchInputs([...interests].sort()),
+          sourceWatchInputs(interests),
           sourceIdentities,
         );
     }
@@ -872,7 +929,7 @@ export namespace loadProjectPlugins {
       effectiveEnv,
       packageReaders,
       sourceIdentities,
-      selectionReadings(),
+      readings,
       project.root,
     );
     const linkedName = (index: number) =>
@@ -900,17 +957,12 @@ export namespace loadProjectPlugins {
         }
         const linkedContributorName =
           kind === "linked" ? linkedName(index) : undefined;
+        const loaded = loadedEntries[index]!;
         const hostInputs = validatePluginHostInputs(plugin, index);
-        const pluginHostInputHashes = validatePluginHostInputHashes(
-          plugin,
-          index,
-          hostInputs,
-        );
-        const pluginHostInputRealpaths = validatePluginHostInputRealpaths(
-          plugin,
-          index,
-          hostInputs,
-        );
+        const guarded =
+          hostInputs.size === 0
+            ? undefined
+            : new Set(loaded.hostInputs.map((file) => path.resolve(file)));
         return {
           capabilities: plugin.capabilities,
           contributors,
@@ -923,20 +975,24 @@ export namespace loadProjectPlugins {
           name: plugin.name,
           reportsTypeScriptDiagnostics:
             plugin.reportsTypeScriptDiagnostics === true,
-          request: loadedEntries[index]!.request,
-          hostInputHashes: mergePluginHostInputHashes(
-            loadedEntries[index]!.hostInputHashes,
-            pluginHostInputHashes,
-            loadedEntries[index]!.hostInputs,
+          request: loaded.request,
+          hostInputHashes: pluginHostInputProof(
+            plugin,
+            index,
+            "hostInputHashes",
             hostInputs,
+            loaded.hostInputHashes,
+            guarded,
           ),
-          hostInputRealpaths: mergePluginHostInputHashes(
-            loadedEntries[index]!.hostInputRealpaths,
-            pluginHostInputRealpaths,
-            loadedEntries[index]!.hostInputs,
+          hostInputRealpaths: pluginHostInputProof(
+            plugin,
+            index,
+            "hostInputRealpaths",
             hostInputs,
+            loaded.hostInputRealpaths,
+            guarded,
           ),
-          hostInputs: [...loadedEntries[index]!.hostInputs, ...hostInputs],
+          hostInputs: [...loaded.hostInputs, ...hostInputs],
           moduleRoot,
           packageDir,
           source,
@@ -950,8 +1006,11 @@ export namespace loadProjectPlugins {
         !proposals[candidate.index]!.ownModule,
     );
     const composition = composeNativeHosts(records, {
-      resolveSource: (source) =>
-        resolvePluginSource(source, context.projectRoot),
+      resolveSource: (source) => {
+        const physical = resolvePluginSource(source, context.projectRoot);
+        keepSourceAlias(source, physical);
+        return physical;
+      },
       sourceTransform: options.sourceTransform,
       workspaceOwner: options.workspaceOwner,
     });
@@ -968,7 +1027,7 @@ export namespace loadProjectPlugins {
       adapter === undefined
         ? undefined
         : resolvePluginGoModule(adapter, sharedCheck!.label);
-    const effectiveSourceIdentities =
+    const adapterIdentities =
       adapterModule === undefined
         ? sourceIdentities
         : PluginContentIdentities.outside(sourceIdentities, [
@@ -984,30 +1043,50 @@ export namespace loadProjectPlugins {
         return overlayDirs;
       return [...overlayDirs, adapterModule.moduleRoot];
     };
-    const buildDirectories = pluginBuildDirectories(
+    cache.buildDirectories = pluginBuildDirectories(
       adapterModule === undefined
         ? records
         : [...records, { ...adapterModule, kind: "executable" as const }],
       effectiveEnv,
-      project.root,
-      watchReplacements,
-      packageReaders,
-      effectiveSourceIdentities,
+      (moduleRoot) => replacementDirectories(moduleRoot, adapterIdentities),
     );
+    const effectiveSourceIdentities = PluginContentIdentities.outside(
+      adapterIdentities,
+      cache.buildDirectories,
+    );
+    const buildDirectories = cache.buildDirectories
+      .filter(reportsPluginSource)
+      .sort();
     // Admission can now narrow the provisional interests without restamping the
     // retained package/module baselines. Final host errors still keep these roots.
     const selectedWatchInputs =
       options.onWatchInputs === undefined
         ? undefined
-        : sourceWatchInputs(buildDirectories);
+        : sourceWatchInputs(
+            replacementLinks.size === 0
+              ? buildDirectories
+              : new Set([...buildDirectories, ...replacementLinks]),
+          );
     if (selectedWatchInputs !== undefined) {
       yield options.onWatchInputs?.(
         selectedWatchInputs,
         effectiveSourceIdentities,
       );
-      settled = new Map();
+      readings.currentWitnessReadings.clear();
     }
     const keyedDirectories = new Set(buildDirectories);
+    const onReplacements: NonNullable<
+      Parameters<typeof buildSourcePlugin>[0]["onReplacements"]
+    > = (moduleRoot, rows) => {
+      if (isDeepStrictEqual(replacements.get(moduleRoot) ?? [], rows)) return;
+      // A handoff or Go command changed the lookup. Report the actual
+      // sources, but never publish a proof spanning two selections.
+      sourcesQualified = false;
+      observeReplacements(moduleRoot, rows);
+      for (const { directory, moduleRelative } of rows)
+        if (moduleRelative === undefined && reportsPluginSource(directory))
+          keyedDirectories.add(directory);
+    };
     // Every host compiles the linked sources under its own module/tool context.
     // Equivalent entries in one module share this metadata command and reader;
     // a second executable host can select a genuinely different Go context.
@@ -1029,7 +1108,6 @@ export namespace loadProjectPlugins {
           contexts.set(moduleRoot, { moduleRoot, source, label, records: [] });
       for (const record of transformHosts)
         contexts.get(record.moduleRoot)!.records.push(record);
-      const hostReadings = selectionReadings();
       for (const host of contexts.values()) {
         const moduleHosts = host.records;
         const hostEntries = moduleHosts.map(({ entry }) => ({ entry }));
@@ -1050,7 +1128,7 @@ export namespace loadProjectPlugins {
           readers: packageReaders,
           identities: effectiveSourceIdentities,
           readings: {
-            ...hostReadings,
+            ...readings,
             overlays: includesSharedCheck
               ? hostOverlays(host.moduleRoot)
               : overlayDirs,
@@ -1097,7 +1175,7 @@ export namespace loadProjectPlugins {
       effectiveEnv,
       packageReaders,
       effectiveSourceIdentities,
-      selectionReadings(),
+      readings,
       project.root,
     );
     standaloneCandidates.forEach((candidate, index) => {
@@ -1132,6 +1210,7 @@ export namespace loadProjectPlugins {
         packageOwnership: packageOwnership(utility!.entry, contributors),
         environmentDigests,
         environmentWitnesses,
+        onReplacements,
         onWorkspaceEnvironment,
         onWorkspaceFailure,
         overlayDirs: hostOverlays(utility!.moduleRoot),
@@ -1207,6 +1286,7 @@ export namespace loadProjectPlugins {
             source: record.source,
             environmentDigests,
             environmentWitnesses,
+            onReplacements,
             onWorkspaceEnvironment,
             onWorkspaceFailure,
             overlayDirs:
@@ -1253,6 +1333,7 @@ export namespace loadProjectPlugins {
                     source: record.source,
                     environmentDigests,
                     environmentWitnesses,
+                    onReplacements,
                     onWorkspaceEnvironment,
                     onWorkspaceFailure,
                     overlayDirs,
@@ -1285,12 +1366,12 @@ export namespace loadProjectPlugins {
         };
       });
       const ordered = orderNativePlugins(selected);
-      if (
-        standalone !== undefined &&
-        options.skipStandaloneCheck !== true &&
-        !options.skipStandaloneCheck?.(ordered)
-      )
-        ordered.find((plugin) => plugin.linkedCheck)!.binary = standalone();
+      if (standalone !== undefined && options.skipStandaloneCheck !== true) {
+        // The caller can change SDK inputs before returning its decision.
+        reportReadings = undefined;
+        if (!options.skipStandaloneCheck?.(ordered))
+          ordered.find((plugin) => plugin.linkedCheck)!.binary = standalone();
+      }
       return ordered;
     };
     const paths = cache.select();
@@ -1299,7 +1380,7 @@ export namespace loadProjectPlugins {
     // also ends the selection. The second pass finds the others in the cache.
     if (
       cache.select() !== paths &&
-      !nativePlugins.every(({ binary }) => fs.existsSync(binary))
+      !nativePlugins.every(({ binary }) => PluginBinaryUse.published(binary))
     )
       nativePlugins = build();
     const environment = () =>
@@ -1311,22 +1392,48 @@ export namespace loadProjectPlugins {
           );
     const workspaceInputs = environment();
     if (selectedWatchInputs !== undefined) {
+      reportReadings = undefined;
       yield options.onWatchInputs?.(
-        selectedWatchInputs,
+        !sourcesQualified
+          ? sourceWatchInputs(
+              new Set([...keyedDirectories, ...replacementLinks]),
+            )
+          : replacementLinks.size !== 0 && !options.watchReplacementLinks
+            ? sourceWatchInputs(buildDirectories)
+            : selectedWatchInputs,
         effectiveSourceIdentities,
         workspaceInputs ?? {},
       );
-      settled = new Map();
     }
     const finalPhase = HostInputObservationPhase.create();
-    const currentWorkspaceReadings = new Map<string, string>();
-    const workspacesQualified = workspaceWitnesses.every((witness) =>
-      PluginBuildEnvironmentWitness.holds(
-        witness,
-        "descriptor-workspace-publication",
-        currentWorkspaceReadings,
-      ),
+    const finalRealpaths = revalidateHostInputRealpaths(
+      projectHostInputRealpaths,
+      projectHostInputs,
+      finalPhase,
     );
+    // A physical build root belongs in pluginSources. Keep nested package
+    // selections, aliases and independently declared host inputs separate.
+    // A root that became a link during this load cannot qualify its answer.
+    const hostInputs = projectHostInputs.filter((input) => {
+      if (!direct.has(input) || !keyedDirectories.has(input)) return true;
+      if (finalRealpaths[input] !== input) sourcesQualified = false;
+      return false;
+    });
+    // Contributor reports can share the last cache admission's SDK checks,
+    // never a pre-build selection. Detached workspaces need fresh proof.
+    const currentWorkspaceReadings =
+      reportReadings ?? new Map<string, string>();
+    const workspacesQualified =
+      sourcesQualified &&
+      (compilerWitness.size === 0 ||
+        PluginBuildEnvironmentWitness.reusable(compilerWitness)) &&
+      workspaceWitnesses.every((witness) =>
+        PluginBuildEnvironmentWitness.holds(
+          witness,
+          "descriptor-workspace-publication",
+          currentWorkspaceReadings,
+        ),
+      );
     const descriptorReadsDeclared = loadedEntries.every(
       (entry) =>
         entry.observationsComplete && declaresHostInputReads(entry.plugin),
@@ -1336,17 +1443,13 @@ export namespace loadProjectPlugins {
         project,
         context,
         records,
-        projectHostInputs,
+        hostInputs,
         revalidateHostInputHashes(
           projectHostInputHashes,
-          projectHostInputs,
+          hostInputs,
           finalPhase,
         ),
-        revalidateHostInputRealpaths(
-          projectHostInputRealpaths,
-          projectHostInputs,
-          finalPhase,
-        ),
+        finalRealpaths,
         projectSnapshot.discoveryManifestProjections,
         // A descriptor that did not declare its reads may have read any member.
         descriptorReadsDeclared && workspacesQualified,
@@ -1389,32 +1492,28 @@ export namespace loadProjectPlugins {
       // directories are reported. A directory no build read the environment of
       // is answered from the observations of the same step: like the builds'
       // own readings, its state is the one this load started from.
-      pluginSources: (() => {
-        const { currentWitnessReadings } = selectionReadings();
-        return Object.fromEntries(
-          [...sourceDigests]
-            .filter(([directory]) => keyedDirectories.has(directory))
-            .sort(([left], [right]) =>
-              left < right ? -1 : left > right ? 1 : 0,
-            )
-            .map(([directory, sourceDigest]) => [
-              directory,
-              pluginSourceState(directory, {
-                env: effectiveEnv,
-                sourceDigest,
-                environment:
-                  environmentDigests.get(directory) ??
-                  pluginBuildEnvironment(
-                    directory,
-                    effectiveEnv,
-                    undefined,
-                    effectiveSourceIdentities,
-                    currentWitnessReadings,
-                  ),
-              }),
-            ]),
-        );
-      })(),
+      pluginSources: Object.fromEntries(
+        [...sourceDigests]
+          .filter(([directory]) => keyedDirectories.has(directory))
+          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .map(([directory, sourceDigest]) => [
+            directory,
+            pluginSourceState(directory, {
+              env: effectiveEnv,
+              sourceDigest,
+              environment:
+                environmentDigests.get(directory) ??
+                pluginBuildEnvironment(
+                  directory,
+                  effectiveEnv,
+                  undefined,
+                  effectiveSourceIdentities,
+                  currentWorkspaceReadings,
+                  project.root,
+                ),
+            }),
+          ]),
+      ),
       project,
     };
   }
@@ -2188,112 +2287,100 @@ function loadCommonJsDescriptor(
   }
 }
 
-/** Validate plugin-declared universal host inputs. */
+/** Validate and resolve the names shared by both descriptor proof maps. */
 function validatePluginHostInputs(
   plugin: ITtscPlugin,
   index: number,
-): string[] {
+): Set<string> {
   const label = plugin.name ?? `#${index + 1}`;
-  if (plugin.hostInputs === undefined) return [];
+  const inputs = new Set<string>();
+  if (plugin.hostInputs === undefined) return inputs;
   if (!Array.isArray(plugin.hostInputs)) {
     throw new Error(
       `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputs"; expected an array of absolute paths`,
     );
   }
-  return plugin.hostInputs.map((file) => {
+  for (const file of plugin.hostInputs) {
     if (typeof file !== "string" || !path.isAbsolute(file)) {
       throw new Error(
         `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputs" entry ${JSON.stringify(file)}; expected an absolute path`,
       );
     }
-    return path.resolve(file);
-  });
+    inputs.add(path.resolve(file));
+  }
+  return inputs;
 }
 
-/** Validate descriptor-supplied evaluation fingerprints for host inputs. */
-function validatePluginHostInputHashes(
+/**
+ * Merge one descriptor field with the loader's observations. Each watched input
+ * needs agreement from every reader, including alternate spellings in the same
+ * declaration (#3412). A missing key after a conflict stays missing even when
+ * the last spelling agrees with the first.
+ */
+function pluginHostInputProof(
   plugin: ITtscPlugin,
   index: number,
-  hostInputs: readonly string[],
+  field: "hostInputHashes" | "hostInputRealpaths",
+  inputs: ReadonlySet<string>,
+  loaded: Record<string, string | null>,
+  guarded: ReadonlySet<string> | undefined,
 ): Record<string, string | null> {
+  const claims = plugin[field];
   const label = plugin.name ?? `#${index + 1}`;
-  if (plugin.hostInputHashes === undefined) return {};
   if (
-    !PluginPackageResolution.isRecord(plugin.hostInputHashes) ||
-    Array.isArray(plugin.hostInputHashes)
+    claims !== undefined &&
+    (!PluginPackageResolution.isRecord(claims) || Array.isArray(claims))
   ) {
     throw new Error(
-      `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputHashes"; expected an object keyed by absolute hostInputs paths`,
+      `ttsc: plugin ${JSON.stringify(label)} has invalid "${field}"; expected an object keyed by absolute hostInputs paths`,
     );
   }
-  const allowed = new Set(hostInputs.map((file) => path.resolve(file)));
-  const output: Record<string, string | null> = {};
-  for (const [file, hash] of Object.entries(plugin.hostInputHashes)) {
+  const entries = claims === undefined ? [] : Object.entries(claims);
+  if (entries.length === 0 && inputs.size === 0) return loaded;
+  const output = { ...loaded };
+  const seen = new Set<string>();
+  for (const [file, observation] of entries) {
     if (!path.isAbsolute(file)) {
       throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputHashes" key ${JSON.stringify(file)}; expected an absolute path`,
+        `ttsc: plugin ${JSON.stringify(label)} has invalid "${field}" key ${JSON.stringify(file)}; expected an absolute path`,
       );
     }
     const absolute = path.resolve(file);
-    if (!allowed.has(absolute)) {
+    if (!inputs.has(absolute)) {
+      const action =
+        field === "hostInputHashes" ? "fingerprints" : "identifies";
       throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} fingerprints ${JSON.stringify(file)} without listing it in "hostInputs"`,
+        `ttsc: plugin ${JSON.stringify(label)} ${action} ${JSON.stringify(file)} without listing it in "hostInputs"`,
       );
+    }
+    let value = observation;
+    if (field === "hostInputHashes") {
+      if (
+        value !== null &&
+        (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
+      ) {
+        throw new Error(
+          `ttsc: plugin ${JSON.stringify(label)} has invalid fingerprint for ${JSON.stringify(file)}; expected a lowercase SHA-256 digest or null`,
+        );
+      }
+    } else if (value !== null) {
+      if (typeof value !== "string" || !path.isAbsolute(value)) {
+        throw new Error(
+          `ttsc: plugin ${JSON.stringify(label)} has invalid physical identity for ${JSON.stringify(file)}; expected an absolute realpath or null`,
+        );
+      }
+      value = path.resolve(value);
     }
     if (
-      hash !== null &&
-      (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash))
+      output[absolute] !== undefined ||
+      seen.has(absolute) ||
+      guarded?.has(absolute)
     ) {
-      throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} has invalid fingerprint for ${JSON.stringify(file)}; expected a lowercase SHA-256 digest or null`,
-      );
-    }
-    output[absolute] = hash;
+      if (output[absolute] !== value) delete output[absolute];
+    } else output[absolute] = value;
+    seen.add(absolute);
   }
-  return output;
-}
-
-/** Validate descriptor-supplied physical identities for host inputs. */
-function validatePluginHostInputRealpaths(
-  plugin: ITtscPlugin,
-  index: number,
-  hostInputs: readonly string[],
-): Record<string, string | null> {
-  const label = plugin.name ?? `#${index + 1}`;
-  if (plugin.hostInputRealpaths === undefined) return {};
-  if (
-    !PluginPackageResolution.isRecord(plugin.hostInputRealpaths) ||
-    Array.isArray(plugin.hostInputRealpaths)
-  ) {
-    throw new Error(
-      `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputRealpaths"; expected an object keyed by absolute hostInputs paths`,
-    );
-  }
-  const allowed = new Set(hostInputs.map((file) => path.resolve(file)));
-  const output: Record<string, string | null> = {};
-  for (const [file, realpath] of Object.entries(plugin.hostInputRealpaths)) {
-    if (!path.isAbsolute(file)) {
-      throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputRealpaths" key ${JSON.stringify(file)}; expected an absolute path`,
-      );
-    }
-    const absolute = path.resolve(file);
-    if (!allowed.has(absolute)) {
-      throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} identifies ${JSON.stringify(file)} without listing it in "hostInputs"`,
-      );
-    }
-    if (
-      realpath !== null &&
-      (typeof realpath !== "string" || !path.isAbsolute(realpath))
-    ) {
-      throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} has invalid physical identity for ${JSON.stringify(file)}; expected an absolute realpath or null`,
-      );
-    }
-    output[absolute] =
-      realpath === null ? null : path.resolve(realpath as string);
-  }
+  for (const input of inputs) if (!seen.has(input)) delete output[input];
   return output;
 }
 
@@ -2322,41 +2409,6 @@ function mergeObservedHostInputHashes(
 }
 
 const mergeObservedHostInputRealpaths = mergeObservedHostInputHashes;
-
-/** Prevent a later plugin claim from reviving an unstable loader input. */
-function mergePluginHostInputHashes(
-  first: Readonly<Record<string, string | null>>,
-  second: Readonly<Record<string, string | null>>,
-  loaderInputs: readonly string[],
-  pluginInputs: readonly string[],
-): Record<string, string | null> {
-  const output = { ...first };
-  const guarded = new Set(loaderInputs.map((file) => path.resolve(file)));
-  for (const input of pluginInputs) {
-    const absolute = path.resolve(input);
-    if (!Object.prototype.hasOwnProperty.call(second, absolute)) {
-      delete output[absolute];
-    }
-  }
-  for (const [file, hash] of Object.entries(second)) {
-    const absolute = path.resolve(file);
-    if (
-      guarded.has(absolute) &&
-      !Object.prototype.hasOwnProperty.call(first, absolute)
-    ) {
-      continue;
-    }
-    if (
-      Object.prototype.hasOwnProperty.call(output, absolute) &&
-      output[absolute] !== hash
-    ) {
-      delete output[absolute];
-      continue;
-    }
-    output[absolute] = hash;
-  }
-  return output;
-}
 
 function omitUnstableHostInputHashes(
   hashes: Record<string, string | null>,
@@ -2850,11 +2902,11 @@ function resolvePluginSource(source: string, projectRoot: string): string {
  * watch session observes: the module root of every plugin built as an
  * executable, since the build copies and keys the whole module
  * (`computeCacheKey`), the source of every plugin linked into a host, and every
- * contributor's source, which a host build keys as it is. They are the
- * directories the load then reports as `pluginSources`, resolved before any
- * build runs, and ttsc's own sources are left out of both. An executable
- * plugin's module also names, through its `go.mod`, every directory outside it
- * that it replaces a module with, which the build compiles in place
+ * contributor's source, which a host build keys as it is. Every directory is
+ * protected before the first build. The caller omits ttsc's own sources from
+ * the watch inputs and the `pluginSources` report. An executable plugin's
+ * module also names, through its `go.mod`, every directory outside it that it
+ * replaces a module with, which the build compiles in place
  * (`pluginModuleReplaceDirectories`).
  */
 function pluginBuildDirectories(
@@ -2865,10 +2917,7 @@ function pluginBuildDirectories(
     packageDir: string;
   }[],
   env: NodeJS.ProcessEnv,
-  projectRoot: string,
-  replacements?: Map<string, readonly string[]>,
-  readers?: Map<string, SourcePluginWorkspace.GoModReader>,
-  identities?: PluginContentIdentities.Store,
+  replacementDirectories: (moduleRoot: string) => readonly string[],
 ): string[] {
   const directories = new Set<string>();
   for (const record of records) {
@@ -2878,14 +2927,7 @@ function pluginBuildDirectories(
       ),
     );
     if (record.kind === "executable") {
-      for (const directory of pluginReplacementWatchDirectories(
-        record.moduleRoot,
-        env,
-        projectRoot,
-        replacements,
-        readers,
-        identities,
-      ))
+      for (const directory of replacementDirectories(record.moduleRoot))
         directories.add(directory);
     }
     for (const contributor of record.contributors ?? [])
@@ -2896,7 +2938,7 @@ function pluginBuildDirectories(
   if (records.length !== 0)
     for (const directory of declaredCompilerSource(env))
       directories.add(directory);
-  return [...directories].filter(reportsPluginSource).sort();
+  return [...directories];
 }
 
 /**
@@ -2906,42 +2948,6 @@ function pluginBuildDirectories(
 function declaredCompilerSource(env: NodeJS.ProcessEnv): string[] {
   const source = SourcePluginWorkspace.compilerSource(env);
   return source === undefined ? [] : [source];
-}
-
-/**
- * Discover known external replacement interests after the module is observed.
- * The load shares this best-effort watch projection, not package validity or a
- * cross-load manifest cache. Go metadata/build admission still owns errors.
- */
-function pluginReplacementWatchDirectories(
-  moduleRoot: string,
-  env: NodeJS.ProcessEnv,
-  projectRoot: string,
-  observed?: Map<string, readonly string[]>,
-  readers?: Map<string, SourcePluginWorkspace.GoModReader>,
-  identities?: PluginContentIdentities.Store,
-): readonly string[] {
-  const previous = observed?.get(moduleRoot);
-  if (previous !== undefined) return previous;
-  let directories: readonly string[];
-  try {
-    // The load's store goes with the reader this registers first (#1739).
-    directories = pluginModuleReplaceDirectories(
-      moduleRoot,
-      env,
-      undefined,
-      undefined,
-      readers,
-      identities,
-      projectRoot,
-    ).map((replacement) => replacement.directory);
-  } catch {
-    // An unreadable manifest/tool is not valid metadata. The already observed
-    // module retains its repair path; actual proposal/build refusal propagates.
-    directories = [];
-  }
-  observed?.set(moduleRoot, directories);
-  return directories;
 }
 
 /**

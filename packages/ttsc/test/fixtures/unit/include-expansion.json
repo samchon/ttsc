@@ -13,6 +13,15 @@
   ],
   "projects": [
     {
+      "name": "literal directories use config separators on every host",
+      "config": {
+        "include": ["src\\visible"],
+        "exclude": ["src\\visible\\excluded"]
+      },
+      "selected": ["src/visible/b.ts", "src/visible/deep/c.ts"],
+      "exact": true
+    },
+    {
       "name": "a wildcard alone enters no hidden, package or excluded directory",
       "config": { "include": ["src/**/*"], "exclude": ["src/excluded"] },
       "selected": [

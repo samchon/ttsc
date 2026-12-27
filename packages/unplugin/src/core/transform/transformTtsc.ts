@@ -15,6 +15,7 @@ import type { TtscTransformCache } from "./cache/TtscTransformCache";
 import { TtscTransformPredecessors } from "./cache/TtscTransformPredecessors";
 import { awaitOrEvict } from "./cache/awaitOrEvict";
 import { createTransformCacheKey } from "./cache/createTransformCacheKey";
+import { disposeCachedTransform } from "./cache/disposeCachedTransform";
 import { evictGeneration } from "./cache/evictGeneration";
 import { replaysTerminalGeneration } from "./cache/replaysTerminalGeneration";
 import { selectCachedGenerationAction } from "./cache/selectCachedGenerationAction";
@@ -38,8 +39,10 @@ import { isHostWrapperQuery } from "./utils/isHostWrapperQuery";
 import { pluginsAreDisabled } from "./utils/pluginsAreDisabled";
 import { stripQuery } from "./utils/stripQuery";
 import { TtscGenerationProof } from "./validation/TtscGenerationProof";
+import { generationEnvironmentMatches } from "./validation/generationEnvironmentMatches";
 import type { TtscTransformHooks } from "./watch/TtscTransformHooks";
 import type { TtscWatchSelection } from "./watch/TtscWatchSelection";
+import { WATCH_PROJECT_GENERATION } from "./watch/WATCH_PROJECT_GENERATION";
 import { notifyRejectedGenerationInputs } from "./watch/notifyRejectedGenerationInputs";
 import { prepareProjectRecordDirectories } from "./watch/prepareProjectRecordDirectories";
 import { recordedDependencyWitnesses } from "./watch/recordedDependencyWitnesses";
@@ -62,7 +65,9 @@ const PENDING_CAPTURES = new WeakSet<Promise<TtscCachedProjectTransform>>();
  * watching lifecycles cannot observe the missing input closure safely.
  *
  * Returns `undefined` when no transform is needed (declaration files, virtual
- * modules, disabled plugins, or source unchanged after transform).
+ * modules, disabled plugins, or source unchanged after transform). Resetting
+ * the cache during capture ends pending deliveries with AbortError. A later
+ * request can use the same cache in a new session.
  *
  * Its place in the adapter's invalidation model, and the units beside it, are
  * mapped in the maintainer page
@@ -136,6 +141,7 @@ async function runTransformTtsc(
     return undefined;
   }
 
+  const sessionEnd = cache && TtscTransformPredecessors.sessionEnd(cache);
   // A pass reads what routes its modules once (samchon/ttsc#2428).
   const routing = TtscProjectRouting.open(cache, filesystem, file, !preparing);
   // Acquire host-owned storage before any generation observes directory inputs.
@@ -173,8 +179,10 @@ async function runTransformTtsc(
   };
   const aliasPaths = createAliasPaths(aliases, hooks?.notice);
   if (!preparing && cache !== undefined) {
-    TtscPrecompilation.start(cache, options, aliasPaths, (entry, text) =>
-      runTransformTtsc(
+    sessionEnd?.throwIfAborted();
+    TtscPrecompilation.start(cache, options, aliasPaths, (entry, text) => {
+      sessionEnd?.throwIfAborted();
+      return runTransformTtsc(
         entry,
         text,
         options,
@@ -182,8 +190,8 @@ async function runTransformTtsc(
         cache,
         { ...hooks, exactPath: true, projectSelection: undefined },
         true,
-      ),
-    );
+      );
+    });
   }
   const compilerEnvironment = resolveCompilerEnvironment(
     options.runExternalCode,
@@ -200,6 +208,9 @@ async function runTransformTtsc(
   });
 
   for (;;) {
+    // A withdrawn generation can be replaced within its session. A delivery
+    // of an ended session must never start its successor's work (#3462).
+    sessionEnd?.throwIfAborted();
     // Read once per iteration, before the cache is consulted, so a delivery
     // belongs to the pass that was current when it started examining the
     // generation. A pass opened while this one awaits an in-flight compile is
@@ -226,6 +237,7 @@ async function runTransformTtsc(
         // invitation for every later module to repeat the whole compile.
         if (
           replaysTerminalGeneration(terminal, epoch, {
+            compilerEnvironment,
             currentFile: file,
             currentSource: source,
             filesystem,
@@ -242,11 +254,11 @@ async function runTransformTtsc(
         }
         if (
           terminal instanceof TtscPassVerdictError &&
-          terminal.resultType === "failure"
+          terminal.resultType === "failure" &&
+          terminal.epoch !== epoch
         ) {
-          // The pass ended the replay, not the compile: the failed generation
-          // recorded the snapshot a success records, so admission below proves
-          // it again and recompiles only if an input moved.
+          // A new pass can still prove the failed generation below. Within
+          // its own pass the verdict failed an environment check already.
           TERMINAL_TRANSFORM_GENERATIONS.delete(transformed);
         } else {
           evictGeneration(cache, key, transformed);
@@ -261,6 +273,21 @@ async function runTransformTtsc(
       const joinedCapture = PENDING_CAPTURES.has(transformed);
       const cached = await awaitOrEvict(cache, key, transformed).catch(
         (rejection: unknown) => {
+          sessionEnd?.throwIfAborted();
+          // A joined rejection bypassed terminal replay while still pending.
+          // Its producer may have compiled under different plugin inputs.
+          if (rejection instanceof TtscUnstableGenerationError) {
+            const { result, compilerArguments } = rejection.validation.cached;
+            if (
+              result.type !== "exception" &&
+              !generationEnvironmentMatches(
+                result,
+                compilerArguments?.wholeEnvironment,
+                compilerEnvironment,
+              )
+            )
+              return undefined;
+          }
           if (!preparing)
             notifyRejectedGenerationInputs(
               hooks,
@@ -271,6 +298,11 @@ async function runTransformTtsc(
           throw rejection;
         },
       );
+      if (cached === undefined) {
+        if (preparing && cache?.get(key) !== transformed) return undefined;
+        evictGeneration(cache, key, transformed);
+        continue;
+      }
       TRANSFORM_RESULT_FILESYSTEM.set(cached.result, filesystem);
       // While this caller awaited the old Promise, another caller may have
       // invalidated it and installed a newer authoritative generation.
@@ -289,11 +321,13 @@ async function runTransformTtsc(
         epoch === undefined
           ? await settleProjectMutationEvents(cached)
           : undefined;
-      if (frontier !== undefined && cache?.get(key) !== transformed) {
+      if (epoch === undefined && cache?.get(key) !== transformed) {
         if (preparing) return undefined;
         continue;
       }
-      const grouped = hooks?.watchGeneration !== undefined;
+      const grouped =
+        hooks?.[WATCH_PROJECT_GENERATION] !== undefined ||
+        hooks?.watchGeneration !== undefined;
       let proof =
         grouped && epoch === undefined
           ? TtscGenerationProof.currentWatch(cached, file)
@@ -349,6 +383,15 @@ async function runTransformTtsc(
     }
 
     if (transformed === undefined) {
+      // A pass boundary does not end a watch. Only a host declaring one build
+      // does without a lease from its first compile on (samchon/ttsc#2168).
+      const hold =
+        cache !== undefined &&
+        (epoch === undefined || hooks?.watching !== false);
+      sessionEnd?.throwIfAborted();
+      const lease = hold
+        ? TtscTransformPredecessors.owner(cache, key)
+        : undefined;
       // A pooled worker compiles through its session (samchon/ttsc#1390), and a
       // watching session of one process keeps its compiles for the next one
       // (samchon/ttsc#2666).
@@ -381,6 +424,7 @@ async function runTransformTtsc(
         // Under declared polling, silence from a native watcher proves nothing.
         retainNotifications: transformCacheTrustsNotifications(cache),
         session: pooled ?? (cache === undefined ? undefined : hooks?.store),
+        sessionEnd,
         publishInBackground: pooled === undefined,
         trackProjectMembership: cache !== undefined,
         tsconfig,
@@ -391,14 +435,7 @@ async function runTransformTtsc(
         // The resident host answers the project's next compile with what
         // differs from its last accepted one (samchon/ttsc#2162).
         predecessor: TtscTransformPredecessors.get(cache, key),
-        // A session that will compile again leases the host past its idle time
-        // from its first compile on (samchon/ttsc#2168). A pass boundary does
-        // not end a watch, so only a host that declares one build does without.
-        lease:
-          cache !== undefined &&
-          (epoch === undefined || hooks?.watching !== false)
-            ? TtscTransformPredecessors.owner(cache, key)
-            : undefined,
+        lease,
         // A cache without a list of its own takes the names the project's
         // record carries from an earlier process (samchon/ttsc#1743).
         witnessedDependencies:
@@ -408,8 +445,15 @@ async function runTransformTtsc(
               recordedDependencyWitnesses(hooks?.project, tsconfig)),
       });
       if (cache !== undefined) {
+        // A supplied filesystem can reset the session synchronously during
+        // setup, before withdrawal can see this promise in the cache.
+        if (sessionEnd?.aborted) {
+          void transformed.then(disposeCachedTransform, () => undefined);
+          sessionEnd.throwIfAborted();
+        }
         const pending: Promise<TtscCachedProjectTransform> = transformed.then(
           async (cached) => {
+            if (sessionEnd?.aborted) return cached;
             await TransformOutputSpill.retain(
               cached,
               () => cache.get(key) === pending,
@@ -429,6 +473,7 @@ async function runTransformTtsc(
     const generation = transformed;
     const cached = await awaitOrEvict(cache, key, generation).catch(
       (rejection: unknown) => {
+        sessionEnd?.throwIfAborted();
         if (!preparing)
           notifyRejectedGenerationInputs(
             hooks,

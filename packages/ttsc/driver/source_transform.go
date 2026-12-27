@@ -135,31 +135,59 @@ func (p *Program) projectSources() error {
     }
   }
   files := p.sourceFilesRaw()
+  stable := true
   for index, projection := range p.sourceProjections {
     if !projection.settled || projection.bound != p.TSProgram {
+      stable = false
       if err := projection.bind(p); err != nil {
+        projection.project, projection.bound = nil, nil
         return err
       }
     }
-    results := map[*ast.SourceFile]*ast.SourceFile{}
-    if projection.project != nil {
-      for i, source := range files {
-        result, kept := projection.results[source]
-        if !kept {
-          result = projection.project(source)
+    // A settled prefix of the same generation has the same inputs in the
+    // same order. A resumed stage breaks that guarantee for all later ones.
+    if stable {
+      if projection.project != nil {
+        for i, source := range files {
+          files[i] = projection.results[source]
         }
-        results[source] = result
-        files[i] = result
       }
+      continue
     }
-    projection.settled = p.plugins.declarations.lookup(p.sourceTransforms[index].index).coversEveryFile()
-    projection.results = nil
-    if projection.settled {
-      projection.results = results
-    }
+    declaration := p.plugins.declarations.lookup(p.sourceTransforms[index].index)
+    projection.apply(files, declaration)
   }
   p.projectedSources = files
   return nil
+}
+
+// apply keeps the new index only if the plugin declared its dependencies
+// complete. A callback may finish that declaration on the last file. Until
+// then keep just the input references, without building a speculative map.
+func (projection *sourceProjection) apply(files []*ast.SourceFile, declaration *pluginFileDeclaration) {
+  var inputs []*ast.SourceFile
+  if projection.project != nil {
+    inputs = slices.Clone(files)
+    for i, source := range inputs {
+      result, kept := projection.results[source]
+      if !kept {
+        result = projection.project(source)
+      }
+      files[i] = result
+    }
+  }
+  projection.settled = declaration.coversEveryFile()
+  projection.results = nil
+  if !projection.settled {
+    // Only the explicit state goes to ResumeSourceTransform. Its callback
+    // may still hold the previous state (samchon/ttsc#3149).
+    projection.project, projection.bound = nil, nil
+  } else if len(inputs) != 0 {
+    projection.results = make(map[*ast.SourceFile]*ast.SourceFile, len(inputs))
+    for i, source := range inputs {
+      projection.results[source] = files[i]
+    }
+  }
 }
 
 // The serial serve loop owns the previous generation until the new facade
@@ -214,13 +242,23 @@ func (inputs *inputObservationFS) matchesSnapshot(current *compilationSnapshotFS
     }
     if proof.DirectoryExists != nil || proof.AccessibleEntries != nil {
       directory := tspath.RootedDirectoryPathFromPath(path)
-      if proof.DirectoryExists != nil && current.DirectoryExists(directory) != *proof.DirectoryExists ||
-        proof.AccessibleEntries != nil && !reflect.DeepEqual(current.GetAccessibleEntries(directory), prior.data.Entries[key]) {
+      if proof.DirectoryExists != nil && current.DirectoryExists(directory) != *proof.DirectoryExists {
+        return false
+      }
+      if proof.AccessibleEntries != nil {
+        previous, found := prior.data.Entries[key]
+        if !found || !sameSnapshotEntries(current.GetAccessibleEntries(directory), previous) {
+          return false
+        }
+      }
+    }
+    if proof.Stat != nil {
+      previous, found := prior.data.Stats[key]
+      if !found || !sameSnapshotInfo(current.stat(path), previous) {
         return false
       }
     }
-    if proof.Realpath != nil && string(current.Realpath(path)) != prior.data.Realpaths[key] ||
-      proof.Stat != nil && !reflect.DeepEqual(current.Stat(path), prior.Stat(path)) {
+    if proof.Realpath != nil && string(current.Realpath(path)) != prior.data.Realpaths[key] {
       return false
     }
   }

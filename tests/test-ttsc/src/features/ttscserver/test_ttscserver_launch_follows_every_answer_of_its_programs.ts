@@ -12,6 +12,8 @@ type Answer = Partial<SpawnSyncReturns<string | Buffer>>;
 
 /** What one launch is answered with; an absent member is the healthy answer. */
 type Answers = {
+  /** An edit made while the first compiler is being selected. */
+  beforeCompiler?: () => void;
   binary?: string | null;
   env?: NodeJS.ProcessEnv;
   /** What the native host makes of the arguments; a string is printed as is. */
@@ -47,11 +49,12 @@ type Answers = {
  *    sidecar that fails, stops or answers something else ends the launch.
  * 4. A selection that moves once is confirmed; one that never settles is refused
  *    after three attempts. A project without a config starts without plugins,
- *    unless the caller named it.
+ *    unless the caller named it. Repair an invalid config during startup and
+ *    check that its plugins load.
  *
  * @evidence contracts/testing.md#behavioral-verification The real launcher runs over a real project; its requests, printed text, exit status and manifest file are observed.
  * @evidence contracts/testing.md#independent-expectations Requests, environments and statuses are written out here from the launch contract and the POSIX signal numbers, not read from the launcher.
- * @evidence contracts/testing.md#distinguishing-cases Every class of answer of every program has a row: success, refusal, signal, failed start, malformed text and each wrong member.
+ * @evidence contracts/testing.md#distinguishing-cases Program answers cover success, refusal, signal, failed start and malformed payloads. Missing configs and stable marker bytes permit an empty selection. Repair during compiler selection requires a fresh project.
  * @evidence contracts/testing.md#execution-ownership The unit owns its temporary project; every program is supplied, so no process starts.
  */
 export function test_ttscserver_launch_follows_every_answer_of_its_programs(): void {
@@ -164,6 +167,7 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
       stdout: stream("stdout"),
       tsgo: (request) => {
         compilers.push(request?.cwd);
+        if (compilers.length === 1) answers.beforeCompiler?.();
         return {
           binary: "tsgo",
           packageJson: "",
@@ -502,4 +506,19 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
   });
   assert.deepEqual([named.code, named.starts.length], [1, 1]);
   assert.match(named.stderr, /^ttscserver: (?!ttsc: ).*absent\.json/);
+
+  fs.writeFileSync(config, "ttsc:host-input:directory\0");
+  const broken = launch(["--stdio"]);
+  assert.deepEqual([broken.code, broken.loads], [0, 0]);
+  assert.deepEqual(broken.manifest?.lspPlugins, []);
+  assert.ok(broken.manifest?.selectionInputs.descriptorFiles[project]);
+  const repaired = launch(["--stdio"], {
+    beforeCompiler: () => fs.writeFileSync(config, "{}\n"),
+  });
+  assert.equal(
+    repaired.manifest?.lspPlugins[0]?.name,
+    "lint",
+    "ignored a repaired marker config",
+  );
+  assert.equal(repaired.code, 0);
 }

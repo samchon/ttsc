@@ -17,21 +17,18 @@ interface Entry {
 /**
  * Verifies one broken part is enough to refuse a stored or a parked build.
  *
- * A record, its bundle and a parked job are separate files. Each is replaced on
- * its own and can be torn, so a check that rests on another one's refusal would
- * serve the wrong output. A forged file carries a valid checksum, which leaves
- * the check of the named part alone to refuse it.
+ * A record, its bundle and a parked job can each be torn independently.
+ * Recompute checksums to reach the checks on the contents.
  *
  * 1. Store one build and serve an intact forgery of it without building.
- * 2. Break one part of the record or the bundle, with outputs restored as files
- *    and as one bundle: the request builds and keeps no restored file.
- * 3. Park a build and serve it, then break one part after another of the build
- *    parked last: each request builds, and parks its own in place of the old.
+ * 2. Damage a record or bundle and require a clean rebuild in both modes.
+ * 3. Reject damaged parks for adoption and seeding. Preserve unfinished jobs.
+ * 4. Reject bad verdicts, diagnostics, missing maps and false map listings.
  *
- * @evidence contracts/testing.md#behavioral-verification The production store reads real records, bundles and parked jobs; the count of builds and the text in the run's folder show what was served.
- * @evidence contracts/testing.md#independent-expectations The test writes each forgery with its own SHA-256 and the store's archive writer, and a build creates its files exclusively, so a leftover fails it.
- * @evidence contracts/testing.md#distinguishing-cases An intact forgery and an intact parked build are served; each row breaks one part, and the reported stage tells the document from the outputs.
- * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary tree and starts no process.
+ * @evidence contracts/testing.md#behavioral-verification RuntimeBuildCache.run reads real records, bundles and parked jobs. The first decision, build callback and output bytes distinguish reuse from a rebuild.
+ * @evidence contracts/testing.md#independent-expectations The fixture supplies output names and bytes, creates files exclusively and computes each forged checksum with SHA-256. It shares the archive writer, so it cannot detect matching format errors. A producer awaiting its final rename still owns the original directory and job bytes.
+ * @evidence contracts/testing.md#distinguishing-cases A script has provenance, a map has only a listing and a refusal has no body. Missing files, directories, links, invalid verdicts and bad diagnostics each prevent reuse. Intact and forged listings share the same output population. The unfinished parks unit covers completing the delayed rename.
+ * @evidence contracts/testing.md#execution-ownership The exported test-ttsc unit owns one temporary tree, runs its own cases and starts no process.
  */
 export function test_runtimebuildcache_serves_a_stored_build_only_when_every_part_holds(): void {
   const root = TestProject.tmpdir("ttsx-stored-parts-");
@@ -40,6 +37,15 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
     ["main.js.map", Buffer.from('{"version":3}')],
   ];
   const names = outputs.map(([name]) => name);
+  const checkOutputs = (directory: string): void => {
+    assert.deepEqual(
+      fs.readdirSync(directory).sort(),
+      names,
+      `unexpected outputs in ${directory}`,
+    );
+    for (const [name, bytes] of outputs)
+      assert.deepEqual(fs.readFileSync(path.join(directory, name)), bytes);
+  };
   let sequence = 0;
   /** Whether one request built, and the first decision it reported. */
   const request = (
@@ -55,6 +61,7 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       directory,
       emitDir,
       bundle: mode === "bundle",
+      incremental: mode === "park",
       identity: () => "request",
       replay: () => undefined,
       admit: () => true,
@@ -62,8 +69,12 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       defer: mode === "park" ? (value) => (publication = value) : undefined,
       onDecision: ({ outcome, reason }) =>
         decisions.push(reason === undefined ? outcome : `${outcome} ${reason}`),
-      build: (): TtscBuildResult => {
+      build: (incremental): TtscBuildResult => {
         built = true;
+        if (incremental !== undefined) {
+          assert.equal(incremental.seedEmit!(), undefined);
+          assert.deepEqual(fs.readdirSync(emitDir), []);
+        }
         for (const [name, bytes] of outputs)
           fs.writeFileSync(path.join(emitDir, name), bytes, { flag: "wx" });
         return {
@@ -74,6 +85,14 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
           emittedSources: {
             [path.join(emitDir, "main.js")]: [path.join(root, "main.ts")],
           },
+          ...(mode === "park"
+            ? {
+                emittedFiles: [path.join(emitDir, "main.js.map")],
+                emittedSourceProofFailures: {
+                  [path.join(emitDir, "unwritten.js")]: "no source",
+                },
+              }
+            : {}),
           compilerObservations: {},
         };
       },
@@ -84,11 +103,7 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
     ]);
     if (result.bundledOutputs === true)
       assert.deepEqual(fs.readdirSync(emitDir), [RuntimeEmitBundle.filename]);
-    else {
-      assert.deepEqual(fs.readdirSync(emitDir).sort(), names);
-      for (const [name, bytes] of outputs)
-        assert.deepEqual(fs.readFileSync(path.join(emitDir, name)), bytes);
-    }
+    else checkOutputs(emitDir);
     publication?.park();
     return { built, decision: decisions[0]! };
   };
@@ -232,15 +247,93 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
     (parked: string): void => {
       const file = path.join(parked, "job.json");
       const entry = JSON.parse(fs.readFileSync(file, "utf8")) as Entry;
-      fs.writeFileSync(file, JSON.stringify(change(entry)));
+      delete entry.checksum;
+      const changed = change(entry);
+      const checksum = crypto
+        .createHash("sha256")
+        .update(JSON.stringify(changed))
+        .digest("hex");
+      fs.writeFileSync(file, JSON.stringify({ ...changed, checksum }));
     };
+  const removeMap = (parked: string) =>
+    fs.unlinkSync(path.join(parked, "outputs", "main.js.map"));
+  // Removing a map fails the stamp check before the listing check (#3295).
+  const listAbsentMap = job((entry) =>
+    withResult({
+      emittedFiles: [path.join(entry.emitDir as string, "absent.js.map")],
+    })(entry),
+  );
+  const diagnostic = {
+    file: null,
+    category: "warning",
+    code: "plugin",
+    messageText: "message",
+  };
+  const malformed: [string, object][] = [
+    ["an invalid verdict", { checkFailed: "true" }],
+    ["a false presence flag", { checkFailed: false }],
+    ["an invalid completion", { processCompletedNormally: 1 }],
+    ["a missing diagnostic", { diagnostics: [diagnostic, null] }],
+    ...[
+      { file: 3 },
+      { category: "invalid" },
+      { code: null },
+      { messageText: [] },
+      { start: -1 },
+      { length: 1.5 },
+      { line: 0 },
+      { character: "1" },
+    ].map((part): [string, object] => [
+      `invalid diagnostic ${Object.keys(part)[0]}`,
+      { diagnostics: [{ ...diagnostic, ...part }] },
+    ]),
+  ];
   const parkedRows: [name: string, damage: (parked: string) => void][] = [
     ["an intact job", job((entry) => entry)],
+    [
+      "a missing script with build information",
+      (parked) => {
+        const output = path.join(parked, "outputs");
+        fs.unlinkSync(path.join(output, "main.js"));
+        fs.writeFileSync(path.join(output, ".ttsc.tsbuildinfo"), "{}");
+      },
+    ],
+    ["a missing listed map", removeMap],
+    ["a false map listing with intact outputs", listAbsentMap],
+    [
+      "a directory in place of the script",
+      (parked) => {
+        const file = path.join(parked, "outputs", "main.js");
+        fs.unlinkSync(file);
+        fs.mkdirSync(file);
+      },
+    ],
+    [
+      "a linked parent of an otherwise valid output",
+      (parked) => {
+        const other = path.join(root, "outside");
+        fs.mkdirSync(other);
+        fs.writeFileSync(path.join(other, "main.js"), "outside");
+        fs.symlinkSync(other, path.join(parked, "outputs", "lib"), "junction");
+        job((entry) =>
+          withResult({
+            emittedFiles: [
+              path.join(entry.emitDir as string, "lib", "main.js"),
+            ],
+          })(entry),
+        )(parked);
+      },
+    ],
     ["another format", job((entry) => ({ ...entry, format: "other" }))],
     ["another request", job((entry) => ({ ...entry, identity: "other" }))],
     ["no output folder", job((entry) => ({ ...entry, emitDir: undefined }))],
     ["a relative folder", job(relative)],
     ["a failed build", job(withResult({ status: 1 }))],
+    ["a parked check claimed outputs", job(withResult({ checkFailed: true }))],
+    ...malformed.map(([name, part]): [string, (parked: string) => void] => [
+      name,
+      job(withResult(part)),
+    ]),
     [
       "an output outside its folder",
       job(
@@ -252,27 +345,101 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       "a torn job",
       (parked) => fs.writeFileSync(path.join(parked, "job.json"), "{"),
     ],
-    [
-      "no outputs",
-      (parked) => fs.rmSync(path.join(parked, "outputs"), { recursive: true }),
-    ],
   ];
+  const park = (directory: string): string => {
+    assert.equal(request(directory, "park").built, true);
+    const pending = fs
+      .readdirSync(directory)
+      .filter((entry) => entry.endsWith(".pending"));
+    assert.equal(pending.length, 1);
+    return path.join(directory, pending[0]!);
+  };
+  const onePark = (pending: string, name: string, except?: string): string => {
+    const parked = fs
+      .readdirSync(pending)
+      .map((entry) => path.join(pending, entry))
+      .filter((entry) => entry !== except);
+    assert.equal(parked.length, 1, `one parked build before ${name}`);
+    return parked[0]!;
+  };
   // The request that answers a row parks what the next row breaks.
   const directory = path.join(root, "parked");
-  assert.equal(request(directory, "park").built, true);
-  const pending = path.join(
-    directory,
-    fs.readdirSync(directory).find((entry) => entry.endsWith(".pending"))!,
-  );
+  const pending = park(directory);
   for (const [name, damage] of parkedRows) {
-    const parked = fs.readdirSync(pending);
-    assert.equal(parked.length, 1, `one parked build before ${name}`);
-    damage(path.join(pending, parked[0]!));
+    damage(onePark(pending, name));
     assert.equal(
       request(directory, "park").built,
       name !== "an intact job",
       name,
     );
   }
+  // The producer writes the job before moving its outputs into place (#3520).
+  const unfinished = onePark(pending, "no outputs");
+  fs.rmSync(path.join(unfinished, "outputs"), { recursive: true });
+  const identity = (file: string) => {
+    const { dev, ino } = fs.lstatSync(file, { bigint: true });
+    return { dev, ino };
+  };
+  const unfinishedJob = () => {
+    assert.ok(
+      fs.existsSync(unfinished),
+      "replacement discarded the unfinished job",
+    );
+    assert.deepEqual(fs.readdirSync(unfinished), ["job.json"]);
+    const file = path.join(unfinished, "job.json");
+    return {
+      directory: identity(unfinished),
+      file: identity(file),
+      bytes: fs.readFileSync(file),
+    };
+  };
+  const original = unfinishedJob();
+  assert.deepEqual(
+    request(directory, "park"),
+    { built: true, decision: "miss document-missing" },
+    "no outputs",
+  );
+  assert.deepEqual(unfinishedJob(), original);
+  const replacement = onePark(pending, "publication", unfinished);
+  checkOutputs(path.join(replacement, "outputs"));
+  assert.equal(
+    fs.readFileSync(path.join(root, "outside", "main.js"), "utf8"),
+    "outside",
+  );
+  // 4. A correct checksum cannot make invalid diagnostic data usable.
+  for (const [name, part] of malformed) {
+    reset();
+    forge(withResult(part));
+    assert.deepEqual(
+      request(store, "store"),
+      { built: true, decision: document },
+      name,
+    );
+  }
+  const rebuild = (directory: string): void => {
+    assert.deepEqual(request(directory, "store"), {
+      built: true,
+      decision: "not-recorded cache-publication-io-or-output-failure",
+    });
+    assert.deepEqual(request(directory, "store"), {
+      built: false,
+      decision: "reused",
+    });
+  };
+  removeMap(replacement);
+  rebuild(directory);
+  assert.deepEqual(fs.readdirSync(pending), [path.basename(unfinished)]);
+  assert.deepEqual(unfinishedJob(), original);
+
+  // Publishing omits the producer's listing, so check it before archiving.
+  const valid = path.join(root, "valid-listing");
+  park(valid);
+  assert.deepEqual(request(valid, "store"), {
+    built: false,
+    decision: "recorded",
+  });
+  const listing = path.join(root, "listing");
+  listAbsentMap(onePark(park(listing), "a false map listing"));
+  rebuild(listing);
   RuntimeEmitBundle.release();
 }

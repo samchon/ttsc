@@ -17,9 +17,12 @@ import { compilerEnvironmentIdentity } from "./compilerEnvironmentIdentity";
 export function captureCompilerArguments(
   environment: NodeJS.ProcessEnv,
   runExternalCode?: boolean,
+  wholeEnvironment?: string,
 ): TtscCompilerArgumentsWitness {
   return {
-    identity: hashText(compilerEnvironmentIdentity(environment)),
+    // Older records could omit the digest even for an undeclared plugin.
+    identity: hashText("v2:" + compilerEnvironmentIdentity(environment)),
+    ...(wholeEnvironment === undefined ? {} : { wholeEnvironment }),
     ...(runExternalCode === undefined ? {} : { runExternalCode }),
   };
 }

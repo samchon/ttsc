@@ -105,6 +105,7 @@ export async function test_runtimebuildcache_prefers_published_launcher_adoption
     fs.writeFileSync(bundle, "torn body");
     const recovered = request("recovered");
     assert.ok(recovered.publication);
+    recovered.publication.abandon();
     assert.equal(fs.existsSync(fallback), false);
     assert.equal(builds, 1);
   } finally {
@@ -190,6 +191,7 @@ export function test_runtimebuildcache_archives_proved_project_markers(): void {
         mode === "proved" ? emitted : mode === "modified" ? changed : original,
       );
       const warm = request("warm");
+      warm.publication?.abandon();
       assert.equal(builds, mode === "proved" ? 1 : 2);
       if (mode === "proved") {
         assert.equal(warm.publication, undefined);

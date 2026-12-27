@@ -13,7 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * A field that was let through with a wrong shape would crash a later observer,
  * or prove a module that nobody observed.
  *
- * 1. Read a record with every field, and require the same record.
+ * 1. Round-trip a complete record. Reject live workspace metadata and attempts to
+ *    supply the observer's root codec from disk.
  * 2. Remove each optional field, and require the record without it.
  * 3. Remove each required field and give every field each wrong shape, one at a
  *    time, and require no record.
@@ -21,7 +22,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The real reader runs over one authored file per row, and the complete result is compared.
  * @evidence contracts/testing.md#independent-expectations The complete record, the kind of each field and the wrong values are authored literals of the documented format. No writer or validator produces them.
- * @evidence contracts/testing.md#distinguishing-cases Every field stands once in a valid record and once per wrong shape, so one dropped check fails the row that names its field. Null is refused where a string is due, and accepted where the format allows it.
+ * @evidence contracts/testing.md#distinguishing-cases A replay marker survives while embedded workspace metadata is refused. A nested walk needs its membership codec while the root cannot supply one. Unrecognized root fields are omitted. Each damaged field is isolated, including null where a string is required.
  * @evidence contracts/testing.md#execution-ownership Unit layer: one synchronous reader over a temporary file. No compile, watcher or host runs.
  */
 export function test_project_record_reader_refuses_every_malformed_field(): void {
@@ -116,6 +117,22 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
 
   // 1. The whole record, and the other values the format allows.
   assert.deepEqual(read(complete), complete);
+  for (const key of ["host", "folder"] as const)
+    for (const workspace of [null, {}, { entries: [] }])
+      assert.equal(
+        read(changed(`inputs.${key}`, { ...complete.inputs[key], workspace })),
+        undefined,
+        "live workspace evidence cannot come from disk",
+      );
+  assert.equal(
+    read(changed("membership", { ...complete.membership, codec: "host" })),
+    undefined,
+    "the observer chooses the membership codec",
+  );
+  assert.deepEqual(
+    read(changed("membership", { ...complete.membership, extra: true })),
+    complete,
+  );
   for (const [at, value] of [
     ["membership", null],
     ["recoveryTree.digest", hash],

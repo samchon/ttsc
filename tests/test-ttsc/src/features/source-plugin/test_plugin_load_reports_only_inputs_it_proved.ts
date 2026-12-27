@@ -23,8 +23,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * 1. Refuse each malformed declaration, and a linked package in the check stage.
  *    Declare inputs that agree with the loader's reading, contradict it, lack a
- *    fingerprint or did not hold still, and that two of three plugins agree
- *    on.
+ *    fingerprint or did not hold still. Repeat claims under several spellings
+ *    of one name and across three plugins.
  * 2. Give a plugin a config file, and let discovery read the project manifest.
  * 3. Edit the config during the load. Edit it, add a nearer manifest and move the
  *    folder behind a link between the two observations of the selection, and
@@ -34,7 +34,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 4. Break Go's settings file, and refuse the handoffs of the load.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader runs whole with a real project, record store and binary cache; the case reads only its result, its handoffs and its errors.
- * @evidence contracts/testing.md#independent-expectations Digests are computed here from authored bytes, and which input keeps a proof is a literal per row.
+ * @evidence contracts/testing.md#independent-expectations The test hashes authored bytes. A spelling with a dot segment names the same input. Conflicting claims invalidate only the disputed field.
  * @evidence contracts/testing.md#distinguishing-cases Each malformed member beside its valid form, an agreeing against a contradicting claim, a file that stood still against one that moved during the load, once during the selection and at every observation of it, a map read by Node's conditions against one read by those of ttsc, a named against an unnamed manifest, and a handoff that failed against a build that failed.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project; Go and the descriptor runtime are answered here, so no process starts.
  */
@@ -214,6 +214,45 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
   ]);
   assert.deepEqual(claim(descriptor, other, extra), [undefined, undefined]);
   assert.deepEqual(proofs({}, descriptor), [undefined, undefined]);
+
+  // The descriptor may use several spellings of one input (#3412).
+  const hash = digest(descriptor);
+  for (const input of [extra, descriptor]) {
+    const dir = path.dirname(input) + path.sep;
+    const dot = "." + path.sep;
+    const first = dir + dot + path.basename(input);
+    const middle = dir + dot + dot + path.basename(input);
+    const agreed = { [first]: hash, [middle]: hash, [input]: hash };
+    const targets = { [first]: middle, [middle]: first, [input]: input };
+    const read = (hashes: object, paths: object) =>
+      proofs(
+        {
+          hostInputs: [first, input],
+          hostInputHashes: hashes,
+          hostInputRealpaths: paths,
+        },
+        input,
+      );
+    assert.deepEqual(
+      read({ ...agreed, [middle]: null }, targets),
+      [undefined, input],
+      "conflicting declared aliases retained a proof",
+    );
+    assert.deepEqual(read(agreed, { ...targets, [first]: null }), [
+      hash,
+      undefined,
+    ]);
+    assert.deepEqual(
+      read({ ...agreed, [input]: other }, { ...targets, [input]: settings }),
+      [undefined, undefined],
+    );
+    assert.deepEqual(read(agreed, targets), [hash, input]);
+    assert.throws(
+      () => read({ ...agreed, [first]: null, [input]: "bad" }, targets),
+      /invalid fingerprint/,
+    );
+  }
+
   evaluator.reply = (evaluation) => {
     const observation = evaluation.report!.observation as { lines: string[] };
     observation.lines = observation.lines.map((line) => {

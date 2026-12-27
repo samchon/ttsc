@@ -271,7 +271,38 @@ func NewTextRange(pos, end int) TextRange { return innercore.NewTextRange(pos, e
 // @evidenceExclude contracts/portability.md#os-neutral-implementation UndefinedTextRange computes from its arguments only; it opens no file, builds no path and calls no platform or process API.
 func UndefinedTextRange() TextRange { return innercore.UndefinedTextRange() }
 
-// WorkGroupConcurrency reports how many workers the compiler allows for this threading mode.
+// WorkGroup queues compiler work and joins it with RunAndWait. Queue may
+// start a callback immediately. Do not queue more work after the join returns.
+//
+// @evidence contracts/common.md#principled-implementation The alias preserves the upstream interface and its scheduling contract.
+// @evidence contracts/common.md#clear-and-simple-design Callers use the compiler's own group without an adapter.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No local scheduler substitutes for the compiler's implementation.
+// @evidence contracts/common.md#meaningful-documentation The summary states when work can start and when queuing ends.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The alias performs no scheduling.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The alias computes nothing.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The alias owns no group.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The declaration has no platform operations.
+type WorkGroup = innercore.WorkGroup
+
+// NewWorkGroup creates an independent group. A concurrency of one runs the
+// callbacks on the caller of RunAndWait. Zero allows unlimited concurrency.
+// Larger values limit simultaneous callbacks, though Queue can still start a
+// goroutine for every task (samchon/ttsc#3078).
+//
+// @evidence contracts/common.md#principled-implementation Upstream chooses the group implementation for the supplied concurrency.
+// @evidence contracts/common.md#clear-and-simple-design The constructor forwards its only argument.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The caller receives the compiler's group with the requested limit.
+// @evidence contracts/common.md#meaningful-documentation The summary distinguishes callback concurrency from goroutine count.
+// @evidence contracts/performance.md#efficient-algorithms Construction allocates the upstream group and its semaphore when limited. The bridge adds no queue.
+// @evidence contracts/performance.md#reuse-equivalent-work Each owner needs a separate queue and join.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The caller joins the group with RunAndWait. The bridge retains no reference.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This call handles no paths, files or processes.
+func NewWorkGroup(concurrency int) WorkGroup {
+  return innercore.NewWorkGroup(concurrency)
+}
+
+// WorkGroupConcurrency returns one for single-threaded work and zero for
+// unlimited concurrency.
 //
 // @evidence contracts/common.md#principled-implementation The upstream core package owns the result for these exact inputs.
 // @evidence contracts/common.md#clear-and-simple-design The bridge forwards every argument directly to WorkGroupConcurrency.

@@ -93,13 +93,13 @@ export function test_native_compiler_argument_cwd_preserves_protocol_ownership()
   assert.equal(legacy.TTSC_TSGO_ARGS_CWD, undefined);
   const caller = { TTSC_TSGO_ARGS: "[]", TTSC_TSGO_ARGS_CWD: a };
   const retained = { ...caller };
-  clearInheritedTsgoArgs(retained, caller);
+  clearInheritedTsgoArgs(SidecarEnvironment.channels(retained, caller));
   assert.deepEqual(retained, caller);
   const aliases = SidecarEnvironment.merge({
     TTSC_TSGO_ARGS_CWD: "/outer",
     ttsc_tsgo_args_cwd: "/other",
   });
-  clearInheritedTsgoArgs(aliases, undefined);
+  clearInheritedTsgoArgs(SidecarEnvironment.channels(aliases, undefined));
   assert.equal(
     SidecarEnvironment.read(aliases, "TTSC_TSGO_ARGS_CWD"),
     undefined,

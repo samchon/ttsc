@@ -36,10 +36,10 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *    qualifies its fallback storage (samchon/ttsc#2444). Deliver a module whose
  *    output no cache may hold, and start webpack passes over records that
  *    cannot be proven, and then can.
- * 4. Build one project in two worker processes of a session, and without one.
- *    Start watching and one-shot sessions again on an unchanged project.
+ * 4. Build one project in two workers and outside a pool. Hold a watching host's
+ *    manifest write through delivery and restart after it finishes.
  *
- * @evidence contracts/testing.md#behavioral-verification The hooks of the plugin run whole over a real project and cache; the compile, the bridge and the serve observer are supplied and record each call.
+ * @evidence contracts/testing.md#behavioral-verification Real plugin hooks use a supplied compiler, bridge and serve observer. The store waits at the native manifest move until all module deliveries finish. Restart checks compilation counts after the move.
  * @evidence contracts/testing.md#independent-expectations Every call list and compile count is written from the host's documented lifecycle, not read from the plugin.
  * @evidence contracts/testing.md#distinguishing-cases One-shot and watching builds, a watching and a watcherless server, overlapping containers, declared polling, hosts with and without a cache the plugin answers, and a dependency list that is a set beside one whose every question costs a copy.
  * @evidence contracts/testing.md#execution-ownership One in-process unit. The working directory and the environment are parameters, and no process or native watch opens.
@@ -816,16 +816,27 @@ async function assertRestarts(ledger: TestFailureLedger): Promise<void> {
     const project = createSuppliedCompilerProject();
     const store = TestProject.tmpdir("ttsc-unplugin-restart-");
     const options = { project: path.join(project.root, "tsconfig.json") };
-    let background = 0;
     let opened = 0;
     /** One process: deliver both modules, edit one if asked, and end. */
     const start = async (edit?: string): Promise<number> => {
+      const release = Promise.withResolvers<void>();
+      let moves = 0;
+      const io: typeof fs.promises = {
+        ...fs.promises,
+        rename: async (from, to) => {
+          if (String(to).endsWith(".json")) {
+            moves++;
+            await release.promise;
+          }
+          await fs.promises.rename(from, to);
+        },
+      };
       SHARED_BUILD_TRANSFORM_CACHES.delete(
         JSON.stringify(resolveOptions(options)),
       );
       const raw = createTtscPluginOptions(options, { framework } as never, {
         createCache: () => {
-          const { cache } = project.worker(store);
+          const { cache } = project.worker(store, io);
           shareTtscTransformCache(cache, undefined);
           return cache;
         },
@@ -883,9 +894,6 @@ async function assertRestarts(ledger: TestFailureLedger): Promise<void> {
           project.read(name),
           project.file(name),
         )) as { code: string };
-        // A publication takes many turns of the event loop and holds its lock
-        // meanwhile, so a delivery that waited for it never meets the lock.
-        if (publishing()) background += 1;
         assert.equal(result.code, `/* compiled */ ${project.read(name)}`);
       };
       const pass = async () => {
@@ -894,29 +902,52 @@ async function assertRestarts(ledger: TestFailureLedger): Promise<void> {
           await deliver(name, (source, file) =>
             run(raw.transform, context, source, file),
           );
-        await waitFor(() => !publishing(), "the background publication");
       };
-      if (framework === "vite") {
-        await run(raw.buildStart, context);
-        // The dependency scan asks for the first module of a server.
-        await deliver("b.ts", (source, file) =>
-          optimizeDeps.rolldownOptions!.plugins[0]!.transform(source, file),
-        );
-      }
-      await pass();
-      if (edit !== undefined) {
-        project.write("a.ts", edit);
+      const deliverAll = async () => {
+        if (framework === "vite") {
+          await run(raw.buildStart, context);
+          // The dependency scan asks for the first module of a server.
+          await deliver("b.ts", (source, file) =>
+            optimizeDeps.rolldownOptions!.plugins[0]!.transform(source, file),
+          );
+        }
         await pass();
+        if (edit !== undefined) {
+          project.write("a.ts", edit);
+          await pass();
+        }
+      };
+      // A fast write could finish before the first delivery. Hold the
+      // manifest instead of inferring ordering from a lock sample (#3489).
+      let settled = false;
+      const finish = () => {
+        settled = true;
+      };
+      const delivery = deliverAll();
+      void delivery.then(finish, finish);
+      try {
+        await waitFor(
+          () => settled && (moves !== 0 || !publishing()),
+          "delivery waited for the manifest move",
+        );
+      } finally {
+        release.resolve();
+        try {
+          await delivery;
+        } finally {
+          await waitFor(() => !publishing(), "the background publication");
+          await run(block.buildEnd, context);
+          if (watches && framework === "rollup")
+            await run(block.closeWatcher, context);
+        }
       }
-      await run(block.buildEnd, context);
-      if (watches && framework === "rollup")
-        await run(block.closeWatcher, context);
-      return project.asked().length;
+      const compiles = project.asked().length;
+      assert.equal(moves, watches ? compiles : 0, "missing manifest move");
+      return compiles;
     };
     try {
       const label = `${framework} ${watches ? "with" : "without"} a watcher`;
       assert.equal(await start(), 1, label);
-      assert.equal(background !== 0, watches, `${label}: no delivery waits`);
       assert.equal(await start(), watches ? 0 : 1, `${label}, restarted`);
       if (watches) {
         assert.equal(

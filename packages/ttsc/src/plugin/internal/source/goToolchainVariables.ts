@@ -1,7 +1,6 @@
 import crypto from "node:crypto";
 
-import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
-import { GO_TOOL_SCRATCH_VARIABLES } from "./GO_TOOL_SCRATCH_VARIABLES";
+import { GoSourceInputs } from "./GoSourceInputs";
 
 /**
  * Hash of the variables that select and configure the Go toolchain a command
@@ -32,26 +31,8 @@ import { GO_TOOL_SCRATCH_VARIABLES } from "./GO_TOOL_SCRATCH_VARIABLES";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
  */
 export function goToolchainVariables(env: NodeJS.ProcessEnv): string {
-  const windows = process.platform === "win32";
   const hash = crypto.createHash("sha256");
-  for (const [name, value] of Object.entries(SidecarEnvironment.merge(env))
-    .flatMap(([name, value]): [string, string][] => {
-      if (value === undefined) return [];
-      const key = windows ? name.toUpperCase() : name;
-      return SCRATCH.has(key) ||
-        !(
-          key.startsWith("GO") ||
-          key.startsWith("CGO_") ||
-          key === "PATH" ||
-          (windows && key === "PATHEXT")
-        )
-        ? []
-        : [[key, value]];
-    })
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)))
+  for (const [name, value] of GoSourceInputs.commandVariables(env, "toolchain"))
     hash.update(`\0${name.length}:${name}${value.length}:${value}`);
   return hash.digest("hex");
 }
-
-/** The variables every Go tool receives with ttsc's own scratch directory. */
-const SCRATCH: ReadonlySet<string> = new Set(GO_TOOL_SCRATCH_VARIABLES);

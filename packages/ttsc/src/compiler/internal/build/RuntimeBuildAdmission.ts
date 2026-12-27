@@ -82,7 +82,7 @@ export namespace RuntimeBuildAdmission {
      * @evidence contracts/portability.md#os-neutral-implementation The shared protocol performs the native rename.
      * @evidence contracts/performance.md#efficient-algorithms One retirement and one collection pass, once.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work Release is an ownership effect, not a computation.
-     * @evidence contracts/performance.md#bound-retention-and-release-resources Frees the lock and this process's claim on it; a failure leaves the generation for recovery once this process ends.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources Ends this process's claim and renewal. A failed retirement leaves the generation for recovery.
      */
     release(): void;
   }
@@ -147,6 +147,18 @@ export namespace RuntimeBuildAdmission {
     for (;;) {
       let observed;
       try {
+        // Inspection registers a fence before reporting abandonment.
+        // Never let that write follow a redirected observer path (#3514).
+        if (
+          canChange?.(
+            path.join(
+              lockDir,
+              DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
+              DependencyBuildLockProtocol.DEP_BUILD_LOCK_OBSERVERS_DIR,
+            ),
+          ) === false
+        )
+          return undefined;
         observed = inspectDependencyBuildLock(lockDir, Date.now());
       } catch {
         return undefined;
@@ -213,9 +225,6 @@ export namespace RuntimeBuildAdmission {
 /** The lock directories this process holds, which it must never wait for. */
 const HELD = new Set<string>();
 
-/** Directory inside a held generation where waiting runs record themselves. */
-const WAITERS_DIR = "waiters";
-
 // One record per loaded module and generation; the token keeps a reused pid or
 // another worker's module apart.
 const WAITER_TOKEN = crypto.randomBytes(16).toString("hex");
@@ -230,14 +239,9 @@ function hold(
   return {
     waited: () => {
       try {
+        const waiters = waiterDirectory(lockDir);
         return (
-          fs.readdirSync(
-            path.join(
-              lockDir,
-              DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
-              WAITERS_DIR,
-            ),
-          ).length !== 0
+          canChange?.(waiters) !== false && fs.readdirSync(waiters).length !== 0
         );
       } catch {
         return false;
@@ -248,13 +252,23 @@ function hold(
       released = true;
       HELD.delete(lockDir);
       try {
-        if (changeable(lockDir, canChange))
-          releaseDependencyBuildLock(lockDir, lease);
+        releaseDependencyBuildLock(lockDir, lease, () =>
+          changeable(lockDir, canChange),
+        );
       } catch {
-        // The generation stays for recovery once this process is gone.
+        // The generation stays for recovery.
       }
     },
   };
+}
+
+/** Where this producer can see requests for its build. */
+function waiterDirectory(lockDir: string): string {
+  return path.join(
+    lockDir,
+    DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
+    DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAITERS_DIR,
+  );
 }
 
 /**
@@ -267,11 +281,7 @@ function recordWaiter(
   lockDir: string,
   canChange?: (directory: string) => boolean,
 ): void {
-  const waiters = path.join(
-    lockDir,
-    DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
-    WAITERS_DIR,
-  );
+  const waiters = waiterDirectory(lockDir);
   if (canChange?.(waiters) === false) return;
   try {
     try {
@@ -279,7 +289,7 @@ function recordWaiter(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") return;
     }
-    fs.writeFileSync(path.join(waiters, WAITER_TOKEN), "");
+    fs.writeFileSync(path.join(waiters, WAITER_TOKEN), "", { flag: "wx" });
   } catch {
     // The producer then defers its publication as it would alone.
   }

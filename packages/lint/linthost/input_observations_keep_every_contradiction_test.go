@@ -250,7 +250,7 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
     {call: "Lstat", name: "alias/inner", stat: "file", physical: "directory/inner"},
     {call: "EvalSymlinks", name: "alias", physical: "directory"},
     {call: "Readlink", name: "alias", physical: "directory", entry: "symlink\x00" + at("directory")},
-    {call: "Lstat", name: "missing", stat: "missing"},
+    {call: "Lstat", name: "missing", stat: "missing", entry: "missing\x00"},
     {call: "Lstat", name: "file", stat: "file", physical: "file"},
     {call: "Lstat", name: "directory", stat: "directory", physical: "directory"},
     {call: "Lstat", name: "link", withdrawn: true},
@@ -295,7 +295,8 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
       if predicate.Realpath != nil {
         physical = *predicate.Realpath
       }
-    } else {
+    }
+    if row.entry == "" || row.stat != "" {
       proof, _ := reader.compiler.predicateProof(at(row.name))
       if proof.Stat != nil {
         stat = *proof.Stat
@@ -303,7 +304,7 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
       if proof.Realpath != nil {
         physical = proof.Realpath.Path
       }
-      if len(reader.nativeInputs) != 0 {
+      if row.entry == "" && len(reader.nativeInputs) != 0 {
         t.Errorf("%s recorded a link entry", label)
       }
     }

@@ -8,7 +8,9 @@ import (
   "fmt"
   "io"
   "os"
+  "runtime"
   "runtime/debug"
+  "runtime/metrics"
   "strings"
   "sync"
 
@@ -26,6 +28,8 @@ type request struct {
   Changed    []string `json:"changed,omitempty"`
   External   []string `json:"external,omitempty"`
   Complete   bool     `json:"complete,omitempty"`
+  // ProgramFilesHeld confirms the client can reuse the last list on a reload.
+  ProgramFilesHeld bool `json:"programFilesHeld,omitempty"`
   // Candidates asks, in place of a compile, whether the held Program read these
   // absolute paths otherwise than the disk has them (samchon/ttsc#2881).
   Candidates []string `json:"candidates,omitempty"`
@@ -62,9 +66,10 @@ type response struct {
   AnswersLookups bool `json:"answersLookups,omitempty"`
   // Lookups answers Lookups. A host that holds no Program leaves it out.
   Lookups *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
-  // ProgramFiles names the files of a Program that was loaded. An update keeps
-  // them, so its answer has ProgramFilesUnchanged instead.
-  ProgramFiles          []string `json:"programFiles,omitempty"`
+  // ProgramFiles names a loaded Program. ProgramFilesUnchanged covers
+  // updates in place and reloads matching the acknowledged list in order.
+  // An empty array clears the client's list. Only nil omits it (#3512).
+  ProgramFiles          []string `json:"programFiles,omitzero"`
   ProgramFilesUnchanged bool     `json:"programFilesUnchanged,omitempty"`
 }
 
@@ -79,8 +84,8 @@ type state struct {
   compilation *shimcompiler.ResidentCompilation
   loads       int
   updates     int
-  // named is true when the answer to the last load named files.
-  named bool
+  // listed is the last list sent to this client. No Program is held for it.
+  listed []string
 }
 
 // Run serves the command until in ends. args are the installed compiler's
@@ -103,8 +108,8 @@ type state struct {
 // @evidence contracts/common.md#meaningful-documentation Native prose states the arguments, the protocol, the declined command and the exit statuses.
 // @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
 // @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
-// @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle of a watch.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation. Once it idles, the compilation gives up its checkers and the freed memory returns to the system.
+// @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle. On a reload the compiler compares acknowledged file names in order before constructing or sending another list.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. Reloads and accumulated edits request collection after the answer. One worker handles those requests and releases idle memory. A replacement of every checked source is parsed only after the former generation is collected, and any other reload is checked only after that.
 func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
   if len(args) < 4 {
     fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
@@ -169,9 +174,10 @@ func libraryDirectory(disk shimvfs.FS, executable shimtspath.RootedPath) string 
 func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
   // The end of the loop cancels a release that has not started and joins no
   // running one: exit returns the memory anyway.
+  var spent garbage
   memory := residentmemory.New(func() {
     held.rest()
-    debug.FreeOSMemory()
+    spent.collect(debug.FreeOSMemory)
   }, residentmemory.IdlePeriod)
   defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
@@ -180,11 +186,24 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
     raw, readErr := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
       memory.BeforeRequest()
+      loads, updates := held.loads, held.updates
       if err := encoder.Encode(held.handle(line, stderr)); err != nil {
         fmt.Fprintf(stderr, "ttsc compile-serve: write error: %v\n", err)
         return 2
       }
-      memory.AfterAnswer()
+      // A load leaves the types of its whole check behind, and a heap
+      // goal set while they were made. The edits that follow would fill
+      // it before the host is ever idle, so both go at once. Edits in
+      // place can check as much together (#3445). The next request waits
+      // for the rest but not for the collection (#3442). The first load
+      // leaves both to the first edit or to idleness, since a collection
+      // would slow the launcher's first report (#2895, #3447). So would
+      // the launcher's questions about that load, which check nothing.
+      if loads != 0 && (held.loads != loads || held.updates != updates) {
+        spent.afterEdit(memory, held.loads != loads, held.rest, runtime.GC)
+      } else {
+        memory.AfterAnswer()
+      }
     }
     if readErr == io.EOF {
       return 0
@@ -194,6 +213,46 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
       return 2
     }
   }
+}
+
+// garbage tells when finished checks left enough behind to collect again. The
+// runtime collects by itself at about 1.7 times what the last collection kept,
+// and slows a check it meets. Up to a quarter of garbage leaves room for a
+// check of many files, and a small edit still does not collect each time.
+type garbage struct {
+  // The Releaser orders every read and write of the threshold (#3475).
+  limit uint64
+}
+
+// afterEdit drops the checkers before the next request when a collection
+// can start. A release already does both. While either runs there is no
+// completed sample to compare with this edit.
+func (g *garbage) afterEdit(memory *residentmemory.Releaser, reloaded bool, rest, collect func()) {
+  memory.AfterAnswerWithCollection(func() func() {
+    if !reloaded && heapBytes("/gc/heap/allocs:bytes") <= g.limit {
+      return nil
+    }
+    rest()
+    return func() { g.collect(collect) }
+  })
+}
+
+// collect counts allocations from the start of the collection. An edit
+// during it may have allocated after the collector passed its garbage.
+func (g *garbage) collect(run func()) {
+  since := heapBytes("/gc/heap/allocs:bytes")
+  run()
+  g.limit = since + heapBytes("/gc/heap/live:bytes")/4
+}
+
+// heapBytes reads one size the runtime keeps about its heap.
+func heapBytes(name string) uint64 {
+  sample := []metrics.Sample{{Name: name}}
+  metrics.Read(sample)
+  if sample[0].Value.Kind() != metrics.KindUint64 {
+    return 0
+  }
+  return sample[0].Value.Uint64()
 }
 
 // rest drops what the last compile left and no later one reads. A request that
@@ -216,6 +275,9 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
       fmt.Fprintf(stderr, "ttsc compile-serve: request panicked: %v\n", recovered)
       s.compilation, answer = nil, response{Declined: true}
     }
+    if answer.Declined {
+      s.listed = nil
+    }
     answer.Telemetry.PID = os.Getpid()
     answer.Telemetry.ProgramLoads = s.loads
     answer.Telemetry.ProgramUpdates = s.updates
@@ -236,20 +298,33 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
     return response{AnswersLookups: true, Lookups: s.lookups()}
   }
   if s.compilation == nil {
-    s.compilation = shimcompiler.NewResidentCompilation(s.options)
+    options := s.options
+    // The runtime lets the heap grow to twice what its last collection kept.
+    // Without one here the next generation is allocated beside the garbage
+    // of the former, which a compiler started for each build never holds
+    // (samchon/ttsc#3063, samchon/ttsc#3440). Only what the next generation
+    // has by then is marked. An edit in place loads nothing and pays nothing.
+    options.Retired = runtime.GC
+    s.compilation = shimcompiler.NewResidentCompilation(options)
   }
-  result := s.compilation.Compile(shimcompiler.ResidentChange{
+  change := shimcompiler.ResidentChange{
     Paths:      asked.Changed,
     External:   asked.External,
     Complete:   asked.Complete,
     Invalidate: asked.Invalidate,
-  })
+  }
+  if asked.ProgramFilesHeld {
+    change.ListedFiles = s.listed
+  }
+  result := s.compilation.Compile(change)
   if result.Declined {
     return response{Declined: true}
   }
   if result.Loaded {
     s.loads++
-    s.named = len(result.ProgramFiles) != 0
+    if result.ProgramFiles != nil {
+      s.listed = result.ProgramFiles
+    }
   } else {
     s.updates++
   }
@@ -259,7 +334,7 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
     AnswersCandidates:     true,
     AnswersLookups:        true,
     ProgramFiles:          result.ProgramFiles,
-    ProgramFilesUnchanged: !result.Loaded && s.named,
+    ProgramFilesUnchanged: result.ProgramFiles == nil && len(s.listed) != 0,
     Telemetry: telemetry{
       Reused:       !result.Loaded,
       ParsedFiles:  result.Parsed,
@@ -277,15 +352,14 @@ func (s *state) membership(candidates []string) string {
   if s.compilation == nil {
     return "unknown"
   }
-  answer := "same"
-  for _, path := range candidates {
-    if member, same := s.compilation.Holds(path); !member {
-      answer = "unknown"
-    } else if !same {
-      return "moved"
-    }
+  known, same := s.compilation.Membership(candidates)
+  if !known {
+    return "unknown"
   }
-  return answer
+  if !same {
+    return "moved"
+  }
+  return "same"
 }
 
 // lookups asks the held compilation what its Program left unresolved, or

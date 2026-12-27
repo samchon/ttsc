@@ -61,13 +61,33 @@ func (p *Program) EmitGeneration() (*Program, error) {
   plugins.inputs.environment = maps.Clone(p.plugins.inputs.environment)
   p.plugins.inputs.mu.Unlock()
 
-  host := projectHost(p.hosts, p.plugins.cwd, parsedTexts{FS: p.compilerFS(), program: p.TSProgram})
-  lent, endLending := shimcompiler.LendParsedFiles(p.TSProgram, host)
-  if plugins.changesTrees() {
-    lent = &declarationHost{CompilerHost: host, lent: lent, program: p.TSProgram}
+  generation, err := p.newEmitGeneration(plugins, plugins.changesTrees())
+  if err != nil {
+    return nil, err
   }
-  program, err := createProgramFromConfig(p.ParsedConfig, lent)
-  endLending()
+  generation.resolveBeforePlugins()
+  return generation, nil
+}
+
+// A callback can close over the loaded Program. During a mutating check or
+// emit, its checker and source accessors must all see the private trees.
+func (p *Program) enterPrivateGeneration() (func(), error) {
+  generation, err := p.newEmitGeneration(p.plugins, true)
+  if err != nil {
+    return nil, err
+  }
+  previous := *p
+  *p = *generation
+  return func() {
+    p.checkerRelease()
+    *p = previous
+  }, nil
+}
+
+// A callback supplied at emit time needs the same source isolation as a
+// linked hook. Keep the declaration files shared in either case (#3544).
+func (p *Program) newEmitGeneration(plugins linkedPluginState, private bool) (*Program, error) {
+  program, host, err := p.parseAgain(private)
   if err != nil {
     return nil, err
   }
@@ -84,8 +104,26 @@ func (p *Program) EmitGeneration() (*Program, error) {
     SourcePreamble: p.SourcePreamble,
     plugins:        plugins,
   }
-  generation.resolveBeforePlugins()
+  if !private {
+    generation.sharedSources = 1
+  }
   return generation, nil
+}
+
+// parseAgain builds a Program from the texts p was parsed from. A private one
+// shares only p's declaration files, which no plugin may change.
+func (p *Program) parseAgain(private bool) (*shimcompiler.Program, shimcompiler.CompilerHost, error) {
+  host := projectHost(p.hosts, p.plugins.cwd, parsedTexts{FS: p.compilerFS(), program: p.TSProgram})
+  lent, endLending := shimcompiler.LendParsedFiles(p.TSProgram, host)
+  if private {
+    lent = &declarationHost{CompilerHost: host, lent: lent, program: p.TSProgram}
+  }
+  program, err := createProgramFromConfig(p.ParsedConfig, lent)
+  endLending()
+  if err != nil {
+    return nil, nil, err
+  }
+  return program, host, nil
 }
 
 // resolveBeforePlugins has the checker resolve on the parsed trees what an emit
@@ -111,8 +149,8 @@ func (p *Program) resolveBeforePlugins() {
         p.checkedFiles++
       }
     }
-    p.TSProgram.GetSemanticDiagnostics(ctx, nil)
-    p.markResolved()
+    // The gate of the emit repeats this report after the hooks ran.
+    p.wholeDiagnostics, p.wholeDiagnosticsOf = p.compilerDiagnostics(ctx, p.TSProgram), p.TSProgram
     return
   }
   // A declaration names a type by a module that its file imports, and the
@@ -160,16 +198,13 @@ func (p *Program) resolveReexports() (finish func()) {
     return finish
   }
   options := p.TSProgram.Options()
-  if options.NoEmit.IsTrue() || !options.GetEmitDeclarations() || !p.plugins.hasBuildHook(func(plugin any) bool {
-    _, program := plugin.(ProgramPlugin)
-    return program
-  }) {
+  if options.NoEmit.IsTrue() || !options.GetEmitDeclarations() {
     return finish
   }
   resolver := p.Checker.NewEmitResolver(shimprinter.NewEmitContext())
   factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
   var marked []*shimast.SourceFile
-  for _, file := range p.sourceFilesRaw() {
+  for file := range p.eachSourceFile {
     if !slices.ContainsFunc(file.Imports(), func(specifier *shimast.Node) bool {
       return specifier.Parent != nil && specifier.Parent.Kind == shimast.KindExportDeclaration
     }) {

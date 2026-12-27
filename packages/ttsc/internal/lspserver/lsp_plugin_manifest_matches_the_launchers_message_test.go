@@ -13,8 +13,9 @@ import (
 // The host ignores a member it does not know, so one renamed here would start a
 // session without the project's plugins, or never end one whose selection
 // changed. The TypeScript unit
-// `test_ttscserver_launch_follows_every_answer_of_its_programs` holds the
-// launcher to the same names.
+// `test_ttscserver_launch_follows_every_answer_of_its_programs` checks the
+// launch. `test_ttscserver_selection_keeps_sdk_fallbacks` checks the digest
+// of the same three bytes ("one") recorded here for unit.go (#3382).
 //
 //  1. Read the recorded manifest with every member of each kind of entry.
 //  2. Require every member set, none unknown, and the same message written back.

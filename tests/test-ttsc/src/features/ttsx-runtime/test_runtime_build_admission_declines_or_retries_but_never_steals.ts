@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeBuildAdmission } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission";
+import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
+import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
 import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
 import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
@@ -19,11 +21,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    twice around a successor.
  * 2. Wait for a producer that finishes, is replaced, ended or outlasts the limit,
  *    and read the answer and what lies in the lock afterwards.
- * 3. Refuse each coordinate the lock would change, and put a file in its place.
+ * 3. Refuse each lock coordinate, including after admission. Require renewal to
+ *    end even when the generation must stay. Try a file in the lock's place.
  *
  * @evidence contracts/testing.md#behavioral-verification The production admission works on real lock directories; only the limit and what happens between two looks are supplied.
  * @evidence contracts/testing.md#independent-expectations The documented outcome of each ending is written out, and the generation left in the lock is the test's own.
- * @evidence contracts/testing.md#distinguishing-cases A finished, replaced, ended and lasting producer, both entries, and a refusal of each coordinate are separate.
+ * @evidence contracts/testing.md#distinguishing-cases A finished, replaced, ended and lasting producer, both entries, and refusals before and after acquisition are separate.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary folder. It starts nothing and never sleeps.
  */
 export function test_runtime_build_admission_declines_or_retries_but_never_steals(): void {
@@ -158,6 +161,28 @@ export function test_runtime_build_admission_declines_or_retries_but_never_steal
     undefined,
   );
   assert.equal(fs.existsSync(path.join(closed, "current")), true);
+
+  const guarded = lock();
+  let allowed = true;
+  const guard = RuntimeBuildAdmission.tryEnter(guarded, () => allowed);
+  assert.ok(guard);
+  const generation = holder(guarded);
+  assert.ok(generation);
+  let stops = 0;
+  LockHolder.sustain(guarded, generation, () => () => ++stops);
+  allowed = false;
+  guard.release();
+  guard.release();
+  try {
+    assert.equal(stops, 1, "a refused runtime release must stop renewal");
+    assert.equal(
+      LockRecord.generation(path.join(guarded, "current")),
+      generation,
+    );
+    assert.ok(fs.existsSync(path.join(guarded, `holder-${generation}`)));
+  } finally {
+    assert.equal(releaseDependencyBuildLock(guarded, { generation }), true);
+  }
 
   const file = lock();
   fs.writeFileSync(file, "");

@@ -24,12 +24,13 @@ import (
 //  3. Assert one evaluated input with its content digest and physical path, the
 //     directory candidate with the directory digest and its physical path, and
 //     the nineteen absent candidates with nil hash and nil realpath.
-//  4. Place a second candidate at the root and require the error together with
+//  4. Write the directory marker as file bytes and require no content proof.
+//     Place a second candidate at the root and require the error together with
 //     the nineteen names the search rejected on the way.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the real loader with recording reporters and asserts the single reported input, its hash and realpath, the directory candidate's hash and realpath, the nineteen nil-hash nil-realpath absent candidates and that the incomplete reporter never fires for a JSON config. Two candidates in one directory end in the error that names both, after the rejected names were reported.
 // @evidence contracts/testing.md#independent-expectations The expected digests are SHA-256 values of the literal config bytes and of the literal "ttsc:host-input:directory" marker followed by a NUL byte, computed outside the implementation; physical paths come from filepath.EvalSymlinks and the candidate list from the seven documented filenames across the three searched directories.
-// @evidence contracts/testing.md#distinguishing-cases Separates the evaluated file, a directory occupying a candidate name and absent candidates, and fixes the search extent: the nested directory, its parent and the project root, and nothing above the match.
+// @evidence contracts/testing.md#distinguishing-cases Separates the evaluated file, a directory occupying a candidate name and absent candidates, and fixes the search extent: the nested directory, its parent and the project root, and nothing above the match. Invalid JSON containing the directory marker retains the input and its physical target without a hash.
 // @evidence contracts/testing.md#execution-ownership Unit entry TestConfigReportsEveryObservedInputAndRejectedCandidate is discovered in test/unit by `go test ./packages/strip/...`, the root `test:go` command. It runs the loader, shared discovery and JSON parsing in the Go process; no Node child, compiler or Program is involved.
 func TestConfigReportsEveryObservedInputAndRejectedCandidate(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
@@ -112,6 +113,29 @@ func TestConfigReportsEveryObservedInputAndRejectedCandidate(t *testing.T) {
   }
   if len(hashes) != 21 {
     t.Fatalf("hash reports = %d, want 21 (config, directory candidate, 19 absent)", len(hashes))
+  }
+
+  // A file containing the directory marker fails parsing but stays watched.
+  shared.WriteFile(t, configPath, "ttsc:host-input:directory\x00")
+  inputs = nil
+  hashes, realpaths = map[string]*string{}, map[string]*string{}
+  _, err = stripLoadStripConfigMapWithReporters(
+    configLoaderEdge{},
+    map[string]any{"transform": "@ttsc/strip"},
+    nested,
+    filepath.Join(nested, "tsconfig.json"),
+    func(input string) { inputs = append(inputs, input) },
+    func(input string, hash *string) { hashes[input] = hash },
+    func(input string, realpath *string) { realpaths[input] = realpath },
+  )
+  if err == nil || len(inputs) != 1 || inputs[0] != configPath {
+    t.Fatalf("invalid JSON inputs = %v, error = %v", inputs, err)
+  }
+  if real := realpaths[configPath]; real == nil || *real != wantReal(configPath) {
+    t.Fatal("invalid JSON lost its physical path")
+  }
+  if _, ok := hashes[configPath]; ok {
+    t.Fatal("strip published the directory marker for a file")
   }
 
   // A search that ends ambiguous examined the nearer directories all the same.

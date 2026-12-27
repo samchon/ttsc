@@ -1,58 +1,53 @@
+import type { ITtscCompilerTransformation } from "ttsc";
+
 import { formatUnknownError } from "../diagnostics/formatUnknownError";
+import { generationEnvironmentMatches } from "../validation/generationEnvironmentMatches";
 import { TtscTerminalGenerationError } from "./TtscTerminalGenerationError";
 
 /**
  * A compile this pass already attempted, whose envelope failed outright.
  *
- * Native project diagnostics carry a structured failure envelope; setup and
- * host failures can still arrive as opaque exceptions. Both settle the current
- * attempt, so the adapter uses the delivery boundary it owns rather than
- * guessing retryability from a diagnostic message. Inside a pass the answer is
- * already settled, so every later module replays it instead of repeating a
- * whole-project transform to reach the same verdict, which is what made a
- * single broken save cost one compile per delivered module
- * (samchon/ttsc#1303).
+ * A broken save can cost a whole-project compile per delivered module
+ * (samchon/ttsc#1303). Modules in one pass can replay the same diagnostics
+ * while the plugin inputs still match (samchon/ttsc#3568). This also applies to
+ * hosts that open one pass for their whole session, such as Bun's runtime
+ * plugin and Vite with `server.watch: null` (samchon/ttsc#970).
  *
- * The scope of the replay is exactly the pass. A host whose `buildStart`
- * repeats drops the verdict at its next rebuild, so a transient host failure
- * costs that one rebuild. A host with no pass boundary never retains one at all
- * and keeps retrying on its very next delivery. What ends with the pass is the
- * replay, not always the generation: a compiler `"failure"` recorded the same
- * input snapshot a success does, so the next pass re-proves it through ordinary
- * admission and recompiles only once an input moved, whereas an `"exception"`
- * recorded nothing to re-prove and is attempted again. Between them sits a host
- * that opens exactly one pass for its whole process — Bun's runtime plugin, and
- * a Vite dev server configured with `server.watch: null` — where the verdict
- * lasts the session. That follows from what those hosts already publish about
- * themselves, that their session is one immutable load session and the remedy
- * for changed inputs is to restart, and it is the deliberate trade: without it,
- * one type error costs such a session a whole-project compile per delivered
- * module, which is the workload samchon/ttsc#970 is about.
- *
- * It carries the original error's message, stack and `cause` rather than
- * replacing them, so what a bundler reports is what it reported before the
- * verdict existed.
+ * A new pass ends the verdict. A compiler failure keeps its recorded inputs for
+ * ordinary admission. A host exception has no inputs to check and the adapter
+ * attempts the compile again. A host without passes never retains a verdict and
+ * makes the same distinction on each delivery.
  *
  * @evidence contracts/common.md#principled-implementation The epoch records the pass that authorizes replay and the envelope discriminator records whether a recorded snapshot exists to re-prove, while Error cause and the original stack preserve the actual failure; outside that pass callers must prove the generation again or attempt again.
- * @evidence contracts/common.md#clear-and-simple-design The subclass adds one replay boundary and the envelope kind, and delegates terminal-error identity instead of duplicating cached compile state.
+ * @evidence contracts/common.md#clear-and-simple-design A predicate keeps the recorded plugin reads out of serialized errors and shares environment comparison with successful generations.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Retry scope comes from the host's explicit epoch, not guessed message severity or synthetic output hiding an adapter failure.
- * @evidence contracts/common.md#meaningful-documentation Separate native paragraphs explain pass-boundary, immutable-session and host-without-pass behavior, and the field comment names the complete replay scope.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation
- *   An error class that carries a message and fields only; it touches no
- *   filesystem, path or process.
+ * @evidence contracts/common.md#meaningful-documentation The comments distinguish pass, session and environment boundaries and explain why a compiler failure can survive the verdict.
+ * @evidence contracts/portability.md#os-neutral-implementation The shared comparator applies compiler environment naming rules.
  * @evidence contracts/performance.md#efficient-algorithms
  *   An Error contributes its message and stack directly. Another thrown value
  *   delegates one text conversion and CSI scan to formatUnknownError; that
  *   work follows the produced text length and any user-defined conversion.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   Computes nothing that could be reused.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
- *   Retains only the message, cause and fields given to the constructor,
- *   released with the error.
+ *   Replay checks recorded variables and hashes only for undeclared reads.
+ * @evidence contracts/performance.md#reuse-equivalent-work The same pass can reuse the original failure under matching plugin inputs.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The predicate retains only the declared input map, undeclared flag and digest alongside the original error until the verdict is released.
  */
 export class TtscPassVerdictError extends TtscTerminalGenerationError {
-  /** The delivery pass this verdict belongs to, and its whole replay scope. */
+  /** The delivery pass this verdict belongs to. */
   public readonly epoch: number;
+
+  /**
+   * Check recorded plugin reads against this delivery after matching the pass.
+   *
+   * @evidence contracts/common.md#principled-implementation A compiler failure requires matching recorded variables and a matching digest for undeclared reads. Exceptions have no recorded environment.
+   * @evidence contracts/common.md#clear-and-simple-design The predicate delegates to generationEnvironmentMatches, shared with successful generations.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing digest cannot certify an undeclared read.
+   * @evidence contracts/common.md#meaningful-documentation The caller supplies the delivery environment and owns the epoch check.
+   * @evidence contracts/portability.md#os-neutral-implementation The shared compiler comparison folds variable names on Windows only.
+   * @evidence contracts/performance.md#efficient-algorithms Compare declared reads first. Undeclared reads additionally sort and hash eligible variables. Each comparison indexes Windows names when needed.
+   * @evidence contracts/performance.md#reuse-equivalent-work Reuse the failure's input records and original digest within the pass. The delivery environment can change between calls.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The closure retains the recorded reads and digest for the verdict's lifetime. It releases each delivery environment after comparing it.
+   */
+  public readonly matchesEnvironment: (current: NodeJS.ProcessEnv) => boolean;
 
   /**
    * The failed envelope's discriminator. A `"failure"` generation keeps its
@@ -63,7 +58,10 @@ export class TtscPassVerdictError extends TtscTerminalGenerationError {
   public constructor(
     original: unknown,
     epoch: number,
-    resultType: "failure" | "exception",
+    result:
+      | ITtscCompilerTransformation.IFailure
+      | ITtscCompilerTransformation.IException,
+    wholeEnvironment?: string,
   ) {
     super(
       original instanceof Error
@@ -78,6 +76,14 @@ export class TtscPassVerdictError extends TtscTerminalGenerationError {
       this.name = "TtscPassVerdictError";
     }
     this.epoch = epoch;
-    this.resultType = resultType;
+    this.resultType = result.type;
+    if (result.type === "exception") {
+      this.matchesEnvironment = () => true;
+    } else {
+      const { environmentInputs, environmentReadsUndeclared } = result;
+      const reads = { environmentInputs, environmentReadsUndeclared } as const;
+      this.matchesEnvironment = (current) =>
+        generationEnvironmentMatches(reads, wholeEnvironment, current);
+    }
   }
 }

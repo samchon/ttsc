@@ -11,13 +11,10 @@ import { pluginSourceHolds } from "./pluginSourceHolds";
 const asyncResults = new WeakSet<object>();
 
 /**
- * Qualify actual plugin toolchain authority before synchronous input proofs.
- * Cold Go/environment/SDK work stays off the host thread. A mismatch requests
- * one fresh native environment reading; observation failure remains unavailable
- * and the following admission or replay validator retains its failure policy. A
- * resident generation can reuse its exact proven source state while healthy
- * notifications and the still-qualified environment witness both hold. Native
- * environment authority remains mandatory; source events cannot prove it.
+ * Qualify plugin toolchains before checking source inputs synchronously. Cold
+ * Go queries run off the host thread. Only a readable source at its reported
+ * root can request a refresh. A resident generation can reuse its source proof
+ * while both its notifications and its environment remain valid.
  *
  * WARNING (#1712): yield before observing queued source changes, then qualify
  * all current readings in one synchronous batch. Missing readings require an
@@ -58,7 +55,7 @@ export async function preparePluginBuildEnvironments(
   // in the source witness below. Observe the batch after this yield, never
   // carry a positive environment observation across it (#1712).
   await Promise.resolve();
-  const current = readings.cachedAll(sources.keys());
+  const current = readings.cachedAll(sources.keys(), undefined, projectRoot);
   let awaited = false;
   for (const directory of sources.keys()) {
     if (current.get(directory) !== undefined) continue;
@@ -69,7 +66,9 @@ export async function preparePluginBuildEnvironments(
       // Keep unavailable authority for admission rather than cold fallback.
     }
   }
-  const environments = awaited ? readings.cachedAll(sources.keys()) : current;
+  const environments = awaited
+    ? readings.cachedAll(sources.keys(), undefined, projectRoot)
+    : current;
   const refresh: string[] = [];
   for (const [directory, state] of sources) {
     try {
@@ -83,16 +82,13 @@ export async function preparePluginBuildEnvironments(
         trackerProvesInputUnchanged(cached.hostInputMutationTracker, directory)
       )
         continue;
-      if (
-        !pluginSourceHolds(
-          directory,
-          state,
-          filesystem,
-          { environment },
-          projectRoot,
-        )
-      )
-        refresh.push(directory);
+      pluginSourceHolds(
+        directory,
+        state,
+        filesystem,
+        { environment, refresh },
+        projectRoot,
+      );
     } catch {
       // Admission and terminal recovery interpret unavailable proof in their
       // own domain; this boundary never upgrades it to a successful reading.

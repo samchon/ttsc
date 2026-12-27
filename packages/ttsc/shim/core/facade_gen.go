@@ -7,11 +7,14 @@ package core
 
 import (
   tsccore "github.com/microsoft/TypeScript/tsc/shim/core"
+  tsctspath "github.com/microsoft/TypeScript/tsc/shim/tspath"
 )
 
 func ApplyDebugStackLimit() {
   tsccore.ApplyDebugStackLimit()
 }
+
+type BuildOptions = tsccore.BuildOptions
 
 type CompilerOptions = tsccore.CompilerOptions
 
@@ -20,6 +23,10 @@ func ComputeECMALineStarts(p0 string) tsccore.ECMALineStarts {
 }
 
 type ECMALineStarts = tsccore.ECMALineStarts
+
+func EnsureScriptKindFromFileName(p0 tsctspath.RootedFilePath) tsccore.ScriptKind {
+  return tsccore.EnsureScriptKindFromFileName(p0)
+}
 
 type JsxEmit = tsccore.JsxEmit
 
@@ -34,6 +41,12 @@ const JsxEmitReactJSX = tsccore.JsxEmitReactJSX
 const JsxEmitReactJSXDev = tsccore.JsxEmitReactJSXDev
 
 const JsxEmitReactNative = tsccore.JsxEmitReactNative
+
+type LanguageVariant = tsccore.LanguageVariant
+
+const LanguageVariantJSX = tsccore.LanguageVariantJSX
+
+const LanguageVariantStandard = tsccore.LanguageVariantStandard
 
 type ModuleKind = tsccore.ModuleKind
 
@@ -83,6 +96,12 @@ func NewTextRange(p0 int, p1 int) tsccore.TextRange {
   return tsccore.NewTextRange(p0, p1)
 }
 
+func NewWorkGroup(p0 int) tsccore.WorkGroup {
+  return tsccore.NewWorkGroup(p0)
+}
+
+type ProjectReference = tsccore.ProjectReference
+
 type ResolutionMode = tsccore.ResolutionMode
 
 const ResolutionModeCommonJS = tsccore.ResolutionModeCommonJS
@@ -105,6 +124,48 @@ const ScriptKindTSX = tsccore.ScriptKindTSX
 
 const ScriptKindUnknown = tsccore.ScriptKindUnknown
 
+type ScriptTarget = tsccore.ScriptTarget
+
+const ScriptTargetES2015 = tsccore.ScriptTargetES2015
+
+const ScriptTargetES2016 = tsccore.ScriptTargetES2016
+
+const ScriptTargetES2017 = tsccore.ScriptTargetES2017
+
+const ScriptTargetES2018 = tsccore.ScriptTargetES2018
+
+const ScriptTargetES2019 = tsccore.ScriptTargetES2019
+
+const ScriptTargetES2020 = tsccore.ScriptTargetES2020
+
+const ScriptTargetES2021 = tsccore.ScriptTargetES2021
+
+const ScriptTargetES2022 = tsccore.ScriptTargetES2022
+
+const ScriptTargetES2023 = tsccore.ScriptTargetES2023
+
+const ScriptTargetES2024 = tsccore.ScriptTargetES2024
+
+const ScriptTargetES2025 = tsccore.ScriptTargetES2025
+
+const ScriptTargetES2026 = tsccore.ScriptTargetES2026
+
+const ScriptTargetES5 = tsccore.ScriptTargetES5
+
+const ScriptTargetESNext = tsccore.ScriptTargetESNext
+
+const ScriptTargetJSON = tsccore.ScriptTargetJSON
+
+const ScriptTargetLatest = tsccore.ScriptTargetLatest
+
+const ScriptTargetLatestStandard = tsccore.ScriptTargetLatestStandard
+
+const ScriptTargetNone = tsccore.ScriptTargetNone
+
+func StringifyJson(p0 any, p1 string, p2 string) (string, error) {
+  return tsccore.StringifyJson(p0, p1, p2)
+}
+
 const TSFalse = tsccore.TSFalse
 
 const TSTrue = tsccore.TSTrue
@@ -117,9 +178,13 @@ type TextRange = tsccore.TextRange
 
 type Tristate = tsccore.Tristate
 
+type TypeAcquisition = tsccore.TypeAcquisition
+
 func TypeScriptVersionSatisfiesRange(p0 string) bool {
   return tsccore.TypeScriptVersionSatisfiesRange(p0)
 }
+
+type UTF16Offset = tsccore.UTF16Offset
 
 func UndefinedTextRange() tsccore.TextRange {
   return tsccore.UndefinedTextRange()
@@ -128,6 +193,8 @@ func UndefinedTextRange() tsccore.TextRange {
 func Version() string {
   return tsccore.Version()
 }
+
+type WorkGroup = tsccore.WorkGroup
 
 func WorkGroupConcurrency(p0 bool) int {
   return tsccore.WorkGroupConcurrency(p0)

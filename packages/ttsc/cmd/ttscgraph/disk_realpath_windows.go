@@ -13,7 +13,7 @@ import (
 // can leave a readable file below a directory junction unresolved on Windows,
 // which would erase the physical identity this state exists to retain.
 func diskRealpath(path string) string {
-  pointer, err := windows.UTF16PtrFromString(path)
+  pointer, err := windows.UTF16PtrFromString(extendedPath(path))
   if err != nil {
     return ""
   }

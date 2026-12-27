@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
-import os from "node:os";
 import path from "node:path";
-import { Worker, isMainThread } from "node:worker_threads";
+import { isMainThread } from "node:worker_threads";
 
 import { findDeclaredValue } from "../../../../../packages/unplugin/src/core/tsconfig/findDeclaredValue";
 import { readEffectiveTsconfigPaths } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigPaths";
@@ -11,6 +10,7 @@ import { readEffectiveTsconfigTemplateCompilerOptions } from "../../../../../pac
 import { readEffectiveTsconfigTemplateFileSpecs } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigTemplateFileSpecs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies membership and wrapper views reuse shared config DAG ancestors.
@@ -30,70 +30,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Calls the actual membership reader and all three wrapper-view readers; V8 counts production parse/realpath/extends operations and a supplied generic selector counts actual absent selections. Assertions cover usable lists, output exclusions, flags, source order, paths and raw template list elements.
  * @evidence contracts/testing.md#independent-expectations Authored depth gives 2d+2 nodes and 4d distinct outgoing specifiers for d>=1; singleton and duplicate-base counts follow their literal topology. Explicit base values and lexical/configDir anchors define expected policy/template paths independently of traversal results.
  * @evidence contracts/testing.md#distinguishing-cases Singleton, duplicate direct bases and depths one/six distinguish absent inheritance, immediate sharing and recursively shared paths. Two independent policy reads require fresh full observations. Missing selector keys distinguish memoized absence; template views retain a non-string file entry while membership drops it.
- * @evidence contracts/testing.md#execution-ownership The source runner awaits one fresh Node worker running this same exported entry once. Its independent JS isolate owns real JSON inputs and Inspector coverage; it explicitly registers the existing authored unit loader before importing this entry. The parent retains arbitrary worker errors separately from event presence and original final exit, and requires a post-assertion completion receipt binding actual loader URL, arguments, cwd and native temporary root to the inherited parent route, including on exit zero. Finally stops coverage and disconnects; independent reader errors are collected before AggregateError. No compiler, producer, host, installation, retry, foreign method replacement or wall-clock threshold runs.
+ * @evidence contracts/testing.md#execution-ownership The unit runs once in a fresh worker with real JSON files and its own inspector. runCoverageCase checks worker errors, exit and a completion receipt identifying the case, loader, arguments, cwd and temporary root. The case disconnects before reporting any collected reader failures.
  */
 export async function test_membership_policy_reuses_shared_config_dags(): Promise<void> {
-  // Precise coverage belongs to the isolate, including its previously compiled
-  // functions. Earlier suite entries can leave binary-only coverage records;
-  // keep this measurement's Inspector and source execution in one fresh isolate.
-  if (isMainThread) {
-    const loader = new URL(
-      "../../../../../config/register-unit-loader.mjs",
-      import.meta.url,
-    ).href;
-    await new Promise<void>((resolve, reject) => {
-      const worker = new Worker(
-        `import("node:worker_threads").then(async ({ parentPort }) => {
-          const loader = ${JSON.stringify(loader)};
-          await import(loader);
-          const entry = await import(${JSON.stringify(import.meta.url)});
-          await entry.test_membership_policy_reuses_shared_config_dags();
-          parentPort.postMessage({ completed: true, loader, execArgv: process.execArgv,
-            cwd: process.cwd(), temporaryRoot: (await import("node:os")).tmpdir() });
-        }).catch(error => { console.dir(error, { depth: null }); throw error; });`,
-        { eval: true },
-      );
-      let receipt: unknown;
-      let failed = false;
-      let failure: unknown;
-      worker.on("message", (message: unknown) => {
-        receipt = message;
-      });
-      worker.once("error", (error) => {
-        failed = true;
-        failure = error;
-      });
-      worker.once("exit", (code) => {
-        if (failed || code !== 0)
-          reject(
-            new Error(
-              `DAG measurement worker exited ${code}, error event ${failed}`,
-              { cause: failure },
-            ),
-          );
-        else {
-          try {
-            assert.deepEqual(receipt, {
-              completed: true,
-              loader,
-              execArgv: process.execArgv,
-              cwd: process.cwd(),
-              temporaryRoot: os.tmpdir(),
-            });
-            resolve();
-          } catch (cause) {
-            reject(
-              new Error(
-                `DAG measurement worker exited ${code} without a matching completion receipt`,
-                { cause },
-              ),
-            );
-          }
-        }
-      });
-    });
-    return;
-  }
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-policy-dag-"));
   const session = new Session();
   const failures: Error[] = [];

@@ -208,6 +208,8 @@ class ControlledTopology implements ReturnType<
 
   public async setProjectInputs(): Promise<void> {}
 
+  public async flushNotifications(): Promise<void> {}
+
   public async whenIdle(): Promise<void> {}
 
   public async close(): Promise<void> {

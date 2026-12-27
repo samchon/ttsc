@@ -1,7 +1,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { isMainThread, threadId } from "node:worker_threads";
 
+import { normalizeGraphInputObservation } from "../envelope/normalizeGraphInputObservation";
 import { compilerEnvironment } from "../tsconfig/compilerEnvironment";
 import { ProcessOwner } from "../utils/ProcessOwner";
 import { environmentInputMismatch } from "../validation/environmentInputMismatch";
@@ -35,7 +37,7 @@ const LEFT_LOCK_MS = 24 * 60 * 60 * 1000;
 /** Longest pause between two looks at the store while another worker holds it. */
 const MAX_WAIT_MS = 250;
 
-/** Publications kept per compile identity, most recently used first. */
+/** Slots per identity. Live states take priority and may exceed this count. */
 const KEPT_PUBLICATIONS = 4;
 
 /**
@@ -46,19 +48,15 @@ const KEPT_PUBLICATIONS = 4;
  */
 const KEPT_STORE_PUBLICATIONS = 32;
 
-/**
- * Maximum manifest and payload bytes retained by the shared store after
- * pruning.
- */
+/** Maximum extra manifest and payload bytes retained beyond live states. */
 const KEPT_STORE_BYTES = 256 * 1024 * 1024;
 
 /** Store format: a manifest names each module and map by its content key. */
 const FORMAT = 2;
 
 /**
- * Directory of `<publication>.<owner>` markers (`ProcessOwner`): the state of
- * each identity a live process last published or adopted, which it may still
- * request.
+ * Publishers mark `<publication>.<owner>`. A lazy reader also inserts the
+ * manifest fingerprint before the owner and saves the content keys (#3299).
  */
 const USES = "uses";
 
@@ -98,7 +96,10 @@ const PRUNED = new Set<string>();
  */
 interface StoreMemo {
   /** Named payloads per manifest path, valid for the file `witness` names. */
-  manifests: Map<string, { witness: string; keys: string[] | undefined }>;
+  manifests: Map<
+    string,
+    { witness: string; fingerprint: string; keys: string[] | undefined }
+  >;
 
   /** Byte size per content key, which its content fixes. */
   sizes: Map<string, number>;
@@ -108,36 +109,39 @@ interface StoreMemo {
 const MEMOS = new Map<string, StoreMemo>();
 
 /**
- * Digests of the publications whose payload this process found missing or
- * altered. It adopts none of them again until it published that digest itself,
- * which writes a missing payload again.
+ * Each store has its own payloads even when two manifests are identical.
+ * Remember a failed read until repair or retirement in that store (#3488).
  */
-const REFUSED = new Set<string>();
+const REFUSED = new Map<string, Set<string>>();
 
-/** This process's use marker per store and identity, replaced on each use. */
+/** This module's use marker per store and identity, replaced on each use. */
 const MARKERS = new Map<string, string>();
+
+/** One owner for the lifetime of this copy of MARKERS. */
+let moduleOwner: string | undefined;
 
 /**
  * The marking in flight per store and identity, so a later marking replaces a
  * marker only after the earlier one has written it.
  */
-const MARKING = new Map<string, Promise<void>>();
+const MARKING = new Map<string, Promise<boolean>>();
 
 /**
  * Ask the session store for the compile named `identity` and `state`: another
  * worker's publication, or the lock to compile it here (samchon/ttsc#1390).
  *
  * `identity` encodes reported compile configuration and `state` a supplied
- * project-input projection. Neither key alone certifies a publication. The
- * first worker to need a pair takes its lock by creating a directory, which the
- * filesystem makes atomic. The others wait without blocking the event loop, and
- * adopt the publication the holder leaves behind. When the holder releases the
- * lock without publishing, the next waiter takes the lock instead. A holder
- * whose process has died, or whose heartbeat a waiter missed for 15 seconds of
- * its own watching, can lose the lock to that waiter. No clocks of two hosts
- * are compared, and a waiter that slept has not watched. Waiting has no total
- * deadline or cancellation; progress still depends on native operations and
- * successful reclamation.
+ * project-input projection. Neither key alone certifies a publication. A worker
+ * takes the lock by creating a directory and opening its owner file for
+ * exclusive creation. The others wait without blocking the event loop and adopt
+ * the publication the holder leaves behind. When the holder releases the lock
+ * without publishing, the next waiter takes the lock instead. A holder whose
+ * process has died, or whose heartbeat a waiter missed for 15 seconds of its
+ * own watching, can lose the lock to that waiter. No clocks of two hosts are
+ * compared, and a waiter that slept has not watched. A changing holder has no
+ * deadline. A busy move gets one more look at the holder. If the lock still
+ * cannot be reclaimed or inspection fails, the caller compiles locally without
+ * publishing (#3388). Native operations can block.
  *
  * The store outlives the processes that use it (samchon/ttsc#1483), so it
  * best-effort prunes itself: an adoption marks its publication used, and each
@@ -160,8 +164,8 @@ const MARKING = new Map<string, Promise<void>>();
  *
  * An adopted publication reads each module text and source map from the store
  * when it is used (samchon/ttsc#2313). A payload that is missing or altered by
- * then throws `TtscSharedPayloadError`, and this process does not adopt that
- * publication again.
+ * then throws `TtscSharedPayloadError`. This process refuses that digest in
+ * this store until it republishes it or a prune retires it.
  *
  * Neither key names the environment variables the plugins read: only the
  * compile discovers them. A publication is therefore adoptable only while each
@@ -183,15 +187,17 @@ const MARKING = new Map<string, Promise<void>>();
  *   recorded environment read of an adopted publication must still match.
  * @param options.rejectedPublication Digest of the exact previously refuted
  *   payload; a replacement still requires the caller's full proof.
- * @param options.io Filesystem operations on manifests and payloads; tests
- *   count and order them.
+ * @param options.io Filesystem operations on manifests, payloads, owner writes,
+ *   lock inspection and retirement, and the inventory of use markers.
  * @param options.pause Waits between two looks at a held lock; a timer by
  *   default.
  * @param options.now A steady clock in milliseconds, which measures how long a
  *   held lock stayed silent.
  * @evidence contracts/common.md#principled-implementation
- *   Filesystem directory creation coordinates independent workers, and owned
- *   tokens distinguish a claim from another holder at the same pathname.
+ *   Exclusive owner creation preserves a successor's token even if another
+ *   worker resumes after its unnamed directory was reclaimed.
+ *   Adoption checks graph, membership, diagnostic and host evidence before any
+ *   consumer receives it. Damaged evidence leaves the compile path open.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   One identity/state claim selects adoption or compile ownership. Private
@@ -211,27 +217,43 @@ const MARKING = new Map<string, Promise<void>>();
  *   documentation.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
- *   Node native paths and filesystem operations own store publication. The
- *   implementation has a Windows replacement path because an open destination
- *   may refuse rename; this does not make its ownership checks atomic. The
- *   remaining pathname-check and replacement windows are recorded for
- *   investigation rather than asserted OS-safe.
+ *   Node's exclusive write flag guards owner creation on each platform.
+ *   Native paths and filesystem operations own store publication. The
+ *   manifest leaves a private path inside the lock. Reclamation moves that
+ *   path away. A refused replacement can move its destination only into a
+ *   directory reserved under the same lock. Eviction uses the same move
+ *   after rechecking the file identity. Heartbeat and release still
+ *   check ownership separately from touching or removing the lock.
  *
  * @evidence contracts/performance.md#efficient-algorithms
+ *   A successful acquisition needs one mkdir and one exclusive owner write.
  *   Each waiting iteration may reread and parse all manifest bytes, inspect
- *   envelope fields, probe lock metadata/token/process state and reclaim a
- *   subtree. Backoff intervals are capped, not iteration count or total time.
+ *   envelope lists, path maps and nested predicates, check both lock and
+ *   owner kinds, read the token, probe the process and reclaim a subtree.
+ *   A move requires a second inspection. A busy move costs at most one
+ *   extra wait and claim attempt per unchanged holder.
+ *   Backoff intervals are capped, not iteration count or total time.
  *   Each valid read additionally hashes its serialized UTF-8 manifest in O(bytes)
  *   time for attempt-local refutation identity. This is not an input proof.
+ *   A refused manifest rename adds one directory and at most two moves.
  *   Publishing writes the payloads the store lacks, and adoption confirms the
- *   named ones with one directory listing and reads none.
+ *   named ones with one directory listing and reads none. An adoption writes
+ *   one marker with its module and map keys. Only publishers and legacy
+ *   markers need a manifest existence check. Pruning reads a reader's list when
+ *   the manifest has gone or changed, or the reader arrived during eviction.
  *   Pruning materializes all N store names, launches concurrent stats for J
  *   JSON entries, sorts J last-use observations and scans names again for
- *   abandoned state. It parses only manifests, and measures only payloads, that
- *   this process's last publication did not see. Encoded bytes, native IO and removed
- *   descendants contribute beyond entry counts; transient state includes full
- *   publication text/value and O(N+J) lists/promises. Independent processes
+ *   abandoned state. A changed manifest takes one pass to collect distinct
+ *   keys. Only history needs the sizes of payloads outside the live set.
+ *   Each eviction candidate costs one nonwaiting claim and at most one
+ *   additional stat and move, independent of its module count.
+ *   A prune remembers each size while it keeps that payload. Encoded bytes,
+ *   native IO and removed descendants contribute beyond entry counts.
+ *   Transient state includes the parsed publication, its distinct keys
+ *   and O(N+J) lists and promises. Independent processes
  *   share the inventory, so a process-local index cannot establish its contents.
+ *   Only stores with refused reads hash a write for repair. Pruning those
+ *   digests uses the manifest fingerprints already in the inventory.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The supplied identity/state pair coordinates in-flight ownership and
@@ -243,17 +265,30 @@ const MARKING = new Map<string, Promise<void>>();
  *   stored once per content, so states sharing module text share its bytes.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Each successful publication best-effort prunes to four publications per
- *   identity, then 32 publications and 256 MiB of manifest and payload bytes
- *   among those that are no live process's latest state of their identity.
- *   Those are kept so a running session's next claim adopts instead of
- *   compiling; each process marks one state per identity. Concurrent writes, failed removals or failed pruning
+ *   Each loaded store module marks its last state per identity. A lazy reader
+ *   keeps its own keys across replacement at the same path. The main thread
+ *   retains one owner string per copy. Worker threads also retain one
+ *   descriptor per copy. Normal exit removes their markers and closes it.
+ *   A prune in the same process checks each sibling's descriptor once.
+ *   After forced termination an empty file whose open unlink failed may
+ *   stay until process exit. Disabling Node's unmanaged descriptor tracking
+ *   can also retain the descriptor and markers until then.
+ *   Older pruners can protect only the current manifest. A prune keeps all
+ *   live states, then fills vacant slots up to four states per identity.
+ *   History adds at most 32 publications and 256 MiB across the store.
+ *   Each manifest counts once, as does each distinct payload beyond those
+ *   kept live. An incomplete inventory defers eviction so a lazy reader keeps
+ *   its backing files. Concurrent writes, failed removals or failed pruning
  *   can leave limits exceeded until a later successful prune. Limits do not
  *   bound live locks, partial-write bytes, waiting claims or concurrent IO.
  *   A compile claim transfers its unref'd heartbeat and lock to the caller,
  *   whose release clears the timer and best-effort removes an owned lock;
- *   publishing alone does not release it. Later prunes reclaim abandoned locks
- *   and departed-writer partial files. Owner checks followed by pathname IO
+ *   publishing alone does not release it. Failed owner writes can leave a
+ *   lock with a missing or partial token for the ordinary silence check.
+ *   Later prunes reclaim abandoned locks and departed-writer partial files.
+ *   A complete prune forgets refused digests outside the surviving inventory.
+ *   Until then each distinct failed digest costs one entry.
+ *   Owner checks followed by pathname IO
  *   remain non-atomic, including asynchronous heartbeat touches.
  */
 export async function claimSharedCompile(
@@ -286,7 +321,10 @@ export async function claimSharedCompile(
     publications: options.limits?.publications ?? KEPT_STORE_PUBLICATIONS,
     bytes: options.limits?.bytes ?? KEPT_STORE_BYTES,
   };
-  const silent = watchSilence(options.now ?? (() => performance.now()));
+  const now = options.now ?? (() => performance.now());
+  let silent = watchSilence(now);
+  let released = false;
+  let busyOwner: string | undefined;
   let wait = 20;
   try {
     // A process's first claim brings the store within its budgets, so the
@@ -305,9 +343,9 @@ export async function claimSharedCompile(
         if (
           published !== undefined &&
           published.fingerprint !== options.rejectedPublication &&
-          environmentHolds(published.value, options.environment)
+          environmentHolds(published.value, options.environment) &&
+          (await markUsed(store, publication, published))
         ) {
-          await markUsed(store, publication);
           return {
             kind: "adopt",
             publication: published.value,
@@ -315,7 +353,7 @@ export async function claimSharedCompile(
           };
         }
       }
-      const token = await acquire(lock);
+      const token = await acquire(lock, io);
       if (token !== undefined) {
         const claim = holdLock(store, publication, lock, token, limits, io);
         if (options.adopt) {
@@ -325,10 +363,10 @@ export async function claimSharedCompile(
           if (
             published !== undefined &&
             published.fingerprint !== options.rejectedPublication &&
-            environmentHolds(published.value, options.environment)
+            environmentHolds(published.value, options.environment) &&
+            (await markUsed(store, publication, published))
           ) {
             claim.release();
-            await markUsed(store, publication);
             return {
               kind: "adopt",
               publication: published.value,
@@ -338,13 +376,30 @@ export async function claimSharedCompile(
         }
         return claim;
       }
-      const holder = await readHolder(lock);
-      if (
-        holder !== undefined &&
-        (silent(`${holder.beat}:${holder.token}`) || ended(holder)) &&
-        (await reclaim(lock, holder.token))
-      )
+      const holder = await readHolder(lock, io);
+      if (holder === "invalid") return undefined;
+      if (holder === undefined) {
+        // A release between mkdir and lstat gives the next claim a chance.
+        // A second conflict without any visible holder supplies no heartbeat
+        // to wait for. Never carry silence across a release (#3388).
+        if (released) return undefined;
+        released = true;
+        silent = watchSilence(now);
         continue;
+      }
+      released = false;
+      if (silent(`${holder.beat}:${holder.token}`) || ended(holder)) {
+        const result = await reclaim(lock, holder.token, io);
+        if (result === "retired") continue;
+        if (result === "refused") return undefined;
+        if (result === "busy") {
+          // Another waiter can still have the owner file open (#1515).
+          // Recheck publication, ownership and silence after the normal
+          // pause. A persistent refusal must still end the wait (#3388).
+          if (busyOwner === holder.token) return undefined;
+          busyOwner = holder.token;
+        }
+      }
       await pause(wait);
       wait = Math.min(wait * 2, MAX_WAIT_MS);
     }
@@ -371,24 +426,24 @@ function environmentHolds(
 
 /**
  * Take the lock and return this claim's owner token, or `undefined` when
- * another worker holds it. The token lets a release tell its own lock from one
- * a waiter took over after this holder's heartbeat went stale.
+ * another worker holds it. A waiter can reclaim the directory before the
+ * creator writes its token (#3569). Create the owner exclusively and leave
+ * failed writes to abandonment recovery. Deleting by path on failure could
+ * remove the successor's lock.
  */
-async function acquire(lock: string): Promise<string | undefined> {
+async function acquire(
+  lock: string,
+  io: SharedCompilePayloads.IO,
+): Promise<string | undefined> {
   try {
     await fs.promises.mkdir(lock);
+    const token = `${ProcessOwner.name()}:${crypto.randomUUID()}`;
+    await io.writeFile(path.join(lock, "owner"), token, { flag: "wx" });
+    return token;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return undefined;
     throw error;
   }
-  const token = `${ProcessOwner.name()}:${crypto.randomUUID()}`;
-  try {
-    await fs.promises.writeFile(path.join(lock, "owner"), token);
-  } catch (error) {
-    fs.rmSync(lock, { force: true, recursive: true });
-    throw error;
-  }
-  return token;
 }
 
 /** What a held lock shows: its last heartbeat and its owner's token. */
@@ -400,17 +455,30 @@ interface LockSign {
   token: string;
 }
 
-/** Read the signs of `lock`, or `undefined` once it is released. */
-async function readHolder(lock: string): Promise<LockSign | undefined> {
-  try {
-    const beat = (await fs.promises.stat(lock)).mtimeMs;
-    const token = await fs.promises
-      .readFile(path.join(lock, "owner"), "utf8")
-      .catch(() => "");
-    return { beat, token };
-  } catch {
-    return undefined;
-  }
+/** Only a concurrent removal makes a failed inspection an absence. */
+function missing(error: unknown): undefined {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+}
+
+/**
+ * A released lock disappears. A dangling link still blocks mkdir (#3388). Only
+ * a real directory may be reclaimed. Check the owner before opening it so a
+ * link or pipe cannot supply a token or block a waiter.
+ */
+async function readHolder(
+  lock: string,
+  io: SharedCompilePayloads.IO,
+): Promise<LockSign | "invalid" | undefined> {
+  const directory = await io.lstat(lock).catch(missing);
+  if (directory === undefined) return undefined;
+  if (!directory.isDirectory()) return "invalid";
+  const file = path.join(lock, "owner");
+  const owner = await io.lstat(file).catch(missing);
+  if (owner !== undefined && !owner.isFile()) return "invalid";
+  const beat = directory.mtimeMs;
+  if (owner === undefined) return { beat, token: "" };
+  const token = await io.readFile(file, "utf8").catch(missing);
+  return { beat, token: token ?? "" };
 }
 
 /** Whether the holder's process is certainly gone. */
@@ -440,8 +508,9 @@ function watchSilence(now: () => number): (sign: string) => boolean {
 }
 
 /**
- * Take an abandoned lock away from its holder, and only that holder's. Returns
- * whether the lock's path is free for the caller to try again at once.
+ * Take an abandoned lock away from its holder, and only that holder's. Retry
+ * immediately after retirement. Back off after a competing change. Only a
+ * waiter can retry a busy move. A prune leaves the lock for a later pass.
  *
  * Removing the path would remove whatever lock is there by then, and two
  * reclaimers that saw the same abandoned holder would each remove the other's
@@ -452,32 +521,34 @@ function watchSilence(now: () => number): (sign: string) => boolean {
  * which its own ownership checks then find, so it neither publishes nor removes
  * the lock that replaced it.
  */
-async function reclaim(lock: string, stale: string): Promise<boolean> {
+async function reclaim(
+  lock: string,
+  stale: string,
+  io: SharedCompilePayloads.IO,
+): Promise<"retired" | "changed" | "busy" | "refused"> {
   const aside = `${lock}.${ProcessOwner.name()}.${crypto.randomUUID()}.retired`;
   try {
-    await fs.promises.rename(lock, aside);
-  } catch {
-    // Released, reclaimed by another waiter meanwhile, or refused.
-    return false;
+    await io.rename(lock, aside);
+  } catch (error) {
+    const current = await readHolder(lock, io);
+    if (current === "invalid") return "refused";
+    if (current?.token !== stale) return "changed";
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "EBUSY" || code === "EPERM" ? "busy" : "refused";
   }
-  let owner: string | undefined;
-  try {
-    owner = await fs.promises.readFile(path.join(aside, "owner"), "utf8");
-  } catch {
-    owner = "";
-  }
-  if (owner !== stale) {
+  const moved = await readHolder(aside, io).catch(() => undefined);
+  const known = moved !== undefined && moved !== "invalid";
+  if (!known || moved.token !== stale) {
     try {
-      await fs.promises.rename(aside, lock);
-      return false;
+      await io.rename(aside, lock);
+      return known ? "changed" : "refused";
     } catch {
-      // The path was locked again meanwhile; the moved lock is lost.
+      // A later prune can remove the retired path after this process ends.
+      return "refused";
     }
   }
-  await fs.promises
-    .rm(aside, { force: true, recursive: true })
-    .catch(() => undefined);
-  return true;
+  await io.rm(aside, { force: true, recursive: true }).catch(() => undefined);
+  return "retired";
 }
 
 /** Whether this claim's token still names the holder of `lock`. */
@@ -487,6 +558,39 @@ function owns(lock: string, token: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** Release the directory and any manifests staged or retired inside it. */
+function releaseLock(lock: string, token: string): void {
+  if (!owns(lock, token)) return;
+  try {
+    fs.rmSync(lock, { force: true, recursive: true });
+  } catch {
+    // A failed removal must not prevent release of independent resources.
+  }
+}
+
+/**
+ * A takeover after the ownership check removes the private destination. A
+ * delayed unlink by name could instead remove the successor's manifest.
+ */
+async function retireManifest(
+  file: string,
+  lock: string,
+  token: string,
+  io: SharedCompilePayloads.IO,
+): Promise<boolean> {
+  const retired = path.join(lock, crypto.randomUUID());
+  await io.mkdir(retired);
+  if (!owns(lock, token)) return false;
+  try {
+    await io.rename(file, path.join(retired, "manifest"));
+  } catch (error) {
+    missing(error);
+    // The destination can disappear on takeover, too.
+    return owns(lock, token);
+  }
+  return true;
 }
 
 /** The claim of a worker that holds the lock. */
@@ -511,7 +615,10 @@ function holdLock(
   return {
     kind: "compile",
     publish: async (value) => {
-      const temporary = `${publication}.${ProcessOwner.name()}.${crypto.randomUUID()}.tmp`;
+      if (released || !owns(lock, token)) return;
+      // Reclaiming the directory also takes away this rename's source.
+      // A successor never stages a manifest under the same name (#3487).
+      const temporary = path.join(lock, `${crypto.randomUUID()}.tmp`);
       try {
         // Each module text and map is stored once under its content key, so
         // consecutive states share what did not change and no publication is
@@ -519,26 +626,28 @@ function holdLock(
         const { manifest, confirm } = await writePayloads(store, value, io);
         const serialized = JSON.stringify(manifest);
         await io.writeFile(temporary, serialized, "utf8");
-        // A holder that lost the lock while it compiled no longer speaks for
-        // the store: its successor may already have published a newer answer,
-        // which this one must not replace. Checked after the write, right
-        // before the rename, so the window a takeover can still slip into is
-        // the rename itself; an adopter proves whatever it adopts regardless.
+        // The write itself could have opened in a successor's directory.
         if (!owns(lock, token)) {
           await io.rm(temporary, { force: true });
           return;
         }
         try {
           await io.rename(temporary, publication);
-        } catch {
+        } catch (error) {
           // Windows refuses to replace a file another worker has open.
-          await io.rm(publication, { force: true });
+          if (!owns(lock, token)) throw error;
+          if (!(await retireManifest(publication, lock, token, io)))
+            throw error;
           await io.rename(temporary, publication);
         }
         await confirm();
-        REFUSED.delete(
-          crypto.createHash("sha256").update(serialized).digest("hex"),
-        );
+        const refused = REFUSED.get(store);
+        if (refused !== undefined) {
+          refused.delete(
+            crypto.createHash("sha256").update(serialized).digest("hex"),
+          );
+          if (refused.size === 0) REFUSED.delete(store);
+        }
         await markUsed(store, publication);
         let memo = MEMOS.get(store);
         if (memo === undefined) {
@@ -554,24 +663,117 @@ function holdLock(
       if (released) return;
       released = true;
       clearInterval(heartbeat);
-      if (owns(lock, token)) {
-        try {
-          fs.rmSync(lock, { force: true, recursive: true });
-        } catch {
-          // Cleanup is best effort: a failed removal must not prevent the
-          // caller's independent generation resources from being released.
-        }
-      }
+      releaseLock(lock, token);
     },
   };
 }
 
+/** The publication name and fingerprint, absent on a publisher or old marker. */
+function readerGeneration(marker: string): string | undefined {
+  const end = marker.indexOf("_");
+  return end !== -1 &&
+    SharedCompilePayloads.isKey(marker.slice(marker.indexOf(".") + 1, end))
+    ? marker.slice(0, end)
+    : undefined;
+}
+
 /**
- * Keep the four most recently used publications of each identity, and of those
- * the ones a live process uses and the most recently used others within the
- * store's count and byte budgets. Remove the payloads no kept manifest names,
- * unless another worker is publishing, and the locks, partial writes and use
- * markers of processes that are gone or of publications that are.
+ * A worker can terminate without running its exit listeners (#3332). Node
+ * closes its tracked descriptors even then. While the worker is suspended, the
+ * descriptor still names the same private file, however old its markers.
+ * Include the file identity because another thread can reuse the number.
+ */
+function descriptorIdentity(fd: number): string {
+  const { dev, ino, birthtimeNs } = fs.fstatSync(fd, { bigint: true });
+  return crypto
+    .createHash("sha256")
+    .update(`${dev}:${ino}:${birthtimeNs}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+/**
+ * CommonJS and ESM loads can select different states in one thread (#3363).
+ * Give their independent maps distinct names with the same process suffix. Only
+ * workers can end before their process and need a liveness descriptor.
+ */
+function markerOwner(store: string): string {
+  if (moduleOwner !== undefined) return moduleOwner;
+  const owner = ProcessOwner.name();
+  if (isMainThread) return (moduleOwner = `m${crypto.randomUUID()}_${owner}`);
+  const file = path.join(store, `worker.${owner}.${crypto.randomUUID()}.tmp`);
+  const fd = fs.openSync(file, "wx+");
+  try {
+    let named = true;
+    try {
+      fs.unlinkSync(file);
+      named = false;
+    } catch {
+      // Some filesystems require close before unlink. The ordinary partial
+      // file sweep can also reclaim this empty file after process death.
+    }
+    const identity = descriptorIdentity(fd);
+    process.once("exit", () => {
+      for (const marker of MARKERS.values()) {
+        try {
+          fs.unlinkSync(marker);
+        } catch {
+          // A later prune can still see the closed descriptor.
+        }
+      }
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Cleanup must not turn a successful worker exit into an error.
+      }
+      if (named) {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          // Leave cleanup to the partial file sweep.
+        }
+      }
+    });
+    return (moduleOwner = `w${threadId}-${fd}-${identity}_${owner}`);
+  } catch (error) {
+    fs.closeSync(fd);
+    fs.rmSync(file, { force: true });
+    throw error;
+  }
+}
+
+/** Only this process shares its worker's descriptor table. */
+function markerGone(
+  owner: string,
+  file: string,
+  departed: Map<string, boolean>,
+): boolean {
+  if (owner === moduleOwner || owner === ProcessOwner.name()) return false;
+  const main = /^m[0-9a-f-]{36}_(.+)$/.exec(owner);
+  if (main !== null)
+    return main[1] !== ProcessOwner.name() && ProcessOwner.gone(main[1]!, file);
+  const worker = /^w\d+-(\d+)-([0-9a-f]{32})_(.+)$/.exec(owner);
+  if (worker === null) return ProcessOwner.gone(owner, file);
+  if (worker[3] !== ProcessOwner.name())
+    return ProcessOwner.gone(worker[3]!, file);
+  const known = departed.get(owner);
+  if (known !== undefined) return known;
+  let gone: boolean;
+  try {
+    gone = descriptorIdentity(Number(worker[1])) !== worker[2];
+  } catch (error) {
+    // Only a closed descriptor proves departure. Other errors keep the use.
+    gone = (error as NodeJS.ErrnoException).code === "EBADF";
+  }
+  departed.set(owner, gone);
+  return gone;
+}
+
+/**
+ * Keep live publications first, then recent history within the remaining
+ * identity slots and both history budgets. Unless another worker is publishing,
+ * retire payloads no kept manifest names. Reclaim abandoned locks, partial
+ * writes and use markers.
  *
  * `SharedCompilePayloads.retire` keeps the payloads of a manifest published
  * meanwhile. `memo` spares a repeated prune the manifests and payload sizes the
@@ -584,65 +786,68 @@ async function prunePublications(
   memo: StoreMemo,
   io: SharedCompilePayloads.IO,
 ): Promise<void> {
+  // A concurrent removal leaves nothing to count. Any other inspection
+  // failure must stop eviction before a live reader loses its files (#3276).
+  // A lazy read can fail during this scan. Only retire refusals that
+  // predate the listing, and only after a complete inventory (#3488).
+  const refused = REFUSED.get(store);
+  const obsolete = refused && new Set(refused);
   const entries = await io.readdir(store);
   const live = new Set<string>();
   const uses = path.join(store, USES);
-  for (const marker of await fs.promises.readdir(uses).catch(() => [])) {
-    const dot = marker.lastIndexOf(".");
-    const name = marker.slice(0, dot);
-    if (
-      ProcessOwner.gone(marker.slice(dot + 1), path.join(uses, marker)) ||
-      !(await fs.promises
+  const readers = new Map<string, string>();
+  const departed = new Map<string, boolean>();
+  const markers = await io.readdir(uses).catch(missing);
+  for (const marker of markers ?? []) {
+    const file = path.join(uses, marker);
+    const name = marker.slice(0, marker.indexOf("."));
+    const generation = readerGeneration(marker);
+    const owner = marker.slice((generation ?? name).length + 1);
+    if (!markerGone(owner, file, departed)) {
+      if (generation !== undefined) {
+        readers.set(marker, generation);
+        continue;
+      }
+      const present = await io
         .access(path.join(store, `${name}.json`))
-        .then(() => true)
-        .catch(() => false))
-    )
-      await fs.promises
-        .rm(path.join(uses, marker), { force: true })
-        .catch(() => undefined);
-    else live.add(name);
+        .then(() => true, missing);
+      if (present) {
+        live.add(name);
+        continue;
+      }
+    }
+    await fs.promises.rm(file, { force: true }).catch(() => undefined);
   }
-  const dated = await Promise.all(
+  const generations = new Set(readers.values());
+  // Finish every reader of the shared memo before the claim can release.
+  const inspected = await Promise.allSettled(
     entries
       .filter((entry) => entry.endsWith(".json"))
       .map(async (entry) => {
         const file = path.join(store, entry);
         const name = entry.slice(0, -".json".length);
-        try {
-          const stat = await io.stat(file);
-          return {
-            entry,
-            file,
-            live: live.has(name),
-            size: stat.size,
-            used: stat.mtimeMs,
-            keys: await manifestKeys(file, stat, memo, io),
-          };
-        } catch {
-          return {
-            entry,
-            file,
-            live: false,
-            size: 0,
-            used: -1,
-            keys: undefined,
-          };
-        }
+        const stat = await io.stat(file);
+        const manifest = await manifestKeys(file, stat, memo, io);
+        return {
+          entry,
+          file,
+          witness: manifest.witness,
+          live:
+            generations.delete(`${name}.${manifest.fingerprint}`) ||
+            live.has(name),
+          size: stat.size,
+          used: stat.mtimeMs,
+          keys: manifest.keys,
+        };
       }),
   );
-  // Four states per identity by recency, live or not: a session that moves
-  // through many states of one project keeps only its latest ones.
-  dated.sort((left, right) => right.used - left.used);
-  const removed = new Set<string>();
-  const states = new Map<string, number>();
-  for (const manifest of dated) {
-    const owner = manifest.entry.slice(0, manifest.entry.indexOf("-"));
-    const count = states.get(owner) ?? 0;
-    states.set(owner, count + 1);
-    if (manifest.keys === undefined || count >= KEPT_PUBLICATIONS)
-      removed.add(manifest.file);
+  const dated = [];
+  for (const result of inspected) {
+    if (result.status === "fulfilled") dated.push(result.value);
+    else missing(result.reason);
   }
-  // The rest within the store's budgets, after what live processes use.
+  // A different worker may still use the oldest state. Reserve all live
+  // slots and payloads before charging anything to history (#3240).
   dated.sort(
     (left, right) =>
       Number(right.live) - Number(left.live) || right.used - left.used,
@@ -653,50 +858,96 @@ async function prunePublications(
     const size = await io
       .stat(SharedCompilePayloads.locate(store, key))
       .then((stat) => stat.size)
-      .catch(() => undefined);
+      .catch(missing);
     if (size !== undefined) memo.sizes.set(key, size);
     return size ?? 0;
   };
+  const removed = new Map<string, string>();
+  const states = new Map<string, number>();
   const kept = new Set<string>();
+  // A path can now name another environment's result. Retain only the
+  // saved keys of a displaced reader, before charging any history (#3299).
+  const keepReader = async (
+    marker: string,
+    keys: Set<string>,
+  ): Promise<void> => {
+    const text = await io
+      .readFile(path.join(uses, marker), "utf8")
+      .catch(missing);
+    if (text === undefined) {
+      // The same owner can adopt this generation again before retirement.
+      // Its name alone cannot stand for keys we never read (#3299).
+      readers.delete(marker);
+      return;
+    }
+    for (const key of text.split("\n"))
+      if (SharedCompilePayloads.isKey(key)) keys.add(key);
+  };
+  for (const [marker, generation] of readers)
+    if (generations.has(generation)) await keepReader(marker, kept);
   let keptBytes = 0;
   let keptCount = 0;
   for (const manifest of dated) {
-    if (removed.has(manifest.file)) continue;
-    let added = manifest.size;
-    for (const key of manifest.keys ?? [])
-      if (!kept.has(key)) added += await sizeOf(key);
-    if (
-      !manifest.live &&
-      (keptCount >= limits.publications || added > limits.bytes - keptBytes)
-    ) {
-      removed.add(manifest.file);
+    if (manifest.keys === undefined) {
+      removed.set(manifest.file, manifest.witness);
       continue;
     }
-    for (const key of manifest.keys ?? []) kept.add(key);
-    keptBytes += added;
-    if (!manifest.live) keptCount++;
+    const owner = manifest.entry.slice(0, manifest.entry.indexOf("-"));
+    const count = states.get(owner) ?? 0;
+    if (!manifest.live) {
+      if (count >= KEPT_PUBLICATIONS || keptCount >= limits.publications) {
+        removed.set(manifest.file, manifest.witness);
+        continue;
+      }
+      const available = limits.bytes - keptBytes;
+      let added = manifest.size;
+      for (const key of manifest.keys) {
+        if (added > available) break;
+        if (!kept.has(key)) added += await sizeOf(key);
+      }
+      if (added > available) {
+        removed.set(manifest.file, manifest.witness);
+        continue;
+      }
+      keptBytes += added;
+      keptCount++;
+    }
+    states.set(owner, count + 1);
+    for (const key of manifest.keys) kept.add(key);
   }
-  for (const file of removed) {
-    await io.rm(file, { force: true }).catch(() => undefined);
-  }
+  let publishing = false;
+  for (const [file, witness] of removed)
+    if (!(await evictManifest(file, witness, io).catch(() => false))) {
+      removed.delete(file);
+      // The inventory cannot account for a concurrent publisher's keys.
+      publishing = true;
+    }
   // The memo keeps only what the surviving manifests name.
   const surviving = new Set(
     dated.map((manifest) => manifest.file).filter((file) => !removed.has(file)),
   );
-  for (const file of memo.manifests.keys())
+  for (const file of memo.manifests.keys()) {
     if (!surviving.has(file)) memo.manifests.delete(file);
+    else obsolete?.delete(memo.manifests.get(file)!.fingerprint);
+  }
+  if (!publishing && refused && obsolete && REFUSED.get(store) === refused) {
+    for (const digest of obsolete) refused.delete(digest);
+    if (refused.size === 0) REFUSED.delete(store);
+  }
   for (const key of memo.sizes.keys())
     if (!kept.has(key)) memo.sizes.delete(key);
-  let publishing = false;
   for (const entry of entries) {
     const file = path.join(store, entry);
     if (entry.endsWith(".lock")) {
       if (file === ownLock) continue;
-      const holder = await readHolder(file);
-      if (holder === undefined) continue;
-      if (ended(holder) || Date.now() - holder.beat > LEFT_LOCK_MS)
-        await reclaim(file, holder.token);
-      else publishing = true;
+      const holder = await readHolder(file, io);
+      if (holder === undefined || holder === "invalid") continue;
+      if (
+        (ended(holder) || Date.now() - holder.beat > LEFT_LOCK_MS) &&
+        (await reclaim(file, holder.token, io)) === "retired"
+      )
+        continue;
+      publishing = true;
     } else if (
       entry.endsWith(".tmp") &&
       // A partial write outlives only a writer that died before renaming it,
@@ -720,39 +971,62 @@ async function prunePublications(
   // Another holder may have written payloads its manifest does not name yet.
   if (publishing) return;
   const named = async (): Promise<Set<string>> => {
-    const keys = new Set<string>();
+    // Recovery may find a displaced reader's key already moved aside by
+    // an interrupted prune. Its current manifest no longer names it.
+    const keys = new Set(kept);
     for (const entry of await io.readdir(store)) {
       if (!entry.endsWith(".json")) continue;
       const file = path.join(store, entry);
       try {
         const stat = await io.stat(file);
-        for (const key of (await manifestKeys(file, stat, memo, io)) ?? [])
+        for (const key of (await manifestKeys(file, stat, memo, io)).keys ?? [])
           keys.add(key);
       } catch (error) {
         // Removed since the listing: it names nothing any more.
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        missing(error);
       }
     }
+    // A new reader may have marked an adoption since the first listing.
+    for (const marker of (await io.readdir(uses).catch(missing)) ?? [])
+      if (!readers.has(marker) && readerGeneration(marker) !== undefined)
+        await keepReader(marker, keys);
     return keys;
   };
   await SharedCompilePayloads.retire(store, kept, named, ProcessOwner.gone, io);
 }
 
-/**
- * The content keys the manifest at `file` names, or undefined when it is not
- * one. A publication replaces a manifest by renaming a new file over it, so its
- * file identity, creation time and size name its content. A marked use changes
- * none of them.
- */
+/** Only evict the file inspected before budgeting. Never wait for a compile. */
+async function evictManifest(
+  file: string,
+  witness: string,
+  io: SharedCompilePayloads.IO,
+): Promise<boolean> {
+  const lock = file.slice(0, -".json".length) + ".lock";
+  const token = await acquire(lock, io);
+  if (token === undefined) return false;
+  try {
+    if (manifestWitness(await io.stat(file)) !== witness) return false;
+    return await retireManifest(file, lock, token, io);
+  } finally {
+    releaseLock(lock, token);
+  }
+}
+
+/** Replacement installs a new file. Marking a use changes only its times. */
+function manifestWitness(stat: fs.Stats): string {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}:${stat.size}`;
+}
+
+/** The manifest's fingerprint and keys, with no keys for a malformed file. */
 async function manifestKeys(
   file: string,
   stat: fs.Stats,
   memo: StoreMemo,
   io: SharedCompilePayloads.IO,
-): Promise<string[] | undefined> {
-  const witness = `${stat.dev}:${stat.ino}:${stat.birthtimeMs}:${stat.size}`;
+) {
+  const witness = manifestWitness(stat);
   const known = memo.manifests.get(file);
-  if (known?.witness === witness) return known.keys;
+  if (known?.witness === witness) return known;
   const text = await io.readFile(file, "utf8");
   let manifest: unknown;
   try {
@@ -760,13 +1034,23 @@ async function manifestKeys(
   } catch {
     // A malformed manifest names nothing, and the prune removes it.
   }
-  const keys = payloadKeys(manifest);
-  memo.manifests.set(file, { witness, keys });
-  return keys;
+  // Keep a compact list between prunes. A module and a map may even name
+  // the same bytes, which occupy only one file (#3240).
+  const keys = payloadKeys(manifest, true);
+  const fingerprint = crypto.createHash("sha256").update(text).digest("hex");
+  const record = { witness, keys, fingerprint };
+  memo.manifests.set(file, record);
+  return record;
 }
 
-/** The content keys a manifest names, or undefined when it is not one. */
-function payloadKeys(manifest: unknown): string[] | undefined {
+/**
+ * Content keys, or undefined for a bad manifest. Only pruning needs distinct
+ * keys. Adoption checks membership against the store's own set.
+ */
+function payloadKeys(
+  manifest: unknown,
+  distinct = false,
+): string[] | undefined {
   if (
     !isPublicationRecord(manifest) ||
     manifest.format !== FORMAT ||
@@ -774,12 +1058,15 @@ function payloadKeys(manifest: unknown): string[] | undefined {
   )
     return undefined;
   const keys: string[] = [];
+  const seen = distinct ? new Set<string>() : undefined;
   for (const field of ["typescript", "sourceMaps"] as const) {
     const section = manifest.result[field];
     if (section === undefined) continue;
     if (!isPublicationRecord(section)) return undefined;
     for (const key of Object.values(section)) {
       if (!SharedCompilePayloads.isKey(key)) return undefined;
+      if (seen?.has(key)) continue;
+      seen?.add(key);
       keys.push(key);
     }
   }
@@ -818,46 +1105,100 @@ async function writePayloads(
 
 /**
  * Mark a publication used, so the store keeps the ones its processes still
- * adopt: its time orders the others, and this process's marker keeps it while
- * the process lives and uses no other state of its identity. Best effort: an
- * unmarked publication is only pruned sooner.
+ * adopt. Its time orders the others. The marker keeps it until this module's
+ * thread exits or the module selects another state of its identity. Publish the
+ * marker before confirming the lazy payloads. A concurrent prune then sees the
+ * marker on its second listing or the reader observes the move (#3299).
  */
-async function markUsed(store: string, file: string): Promise<void> {
+async function markUsed(
+  store: string,
+  file: string,
+  reader?: {
+    fingerprint: string;
+    keys: string[];
+    io: SharedCompilePayloads.IO;
+  },
+): Promise<boolean> {
   const now = new Date();
   await fs.promises.utimes(file, now, now).catch(() => undefined);
   const uses = path.join(store, USES);
   const name = path.basename(file, ".json");
-  const marker = path.join(uses, `${name}.${ProcessOwner.name()}`);
-  // Only this process's latest state of an identity stays live.
+  // Released pruners look up everything before the last dot as the
+  // publication name. Keep the fingerprint in the suffix with the owner.
+  const generation = reader ? `${reader.fingerprint}_` : "";
+  let marker: string;
+  try {
+    marker = path.join(uses, `${name}.${generation}${markerOwner(store)}`);
+  } catch {
+    // A worker that cannot mark its own use must compile locally.
+    return false;
+  }
+  // Only this copy's latest state of an identity stays live.
   const owner = `${path.resolve(store)}\0${name.slice(0, name.indexOf("-"))}`;
   // Markings of one identity run in turn: one that removed a marker an earlier
   // one had yet to write would leave that stale marker live.
   const marking = (MARKING.get(owner) ?? Promise.resolve()).then(async () => {
     const previous = MARKERS.get(owner);
+    let temporary: string | undefined;
+    try {
+      const refreshed =
+        previous === marker &&
+        (await fs.promises.utimes(marker, now, now).then(
+          () => true,
+          () => false,
+        ));
+      if (!refreshed) {
+        await fs.promises.mkdir(uses, { recursive: true });
+        if (reader === undefined) await fs.promises.writeFile(marker, "");
+        else {
+          // Only complete lists may be visible during a concurrent prune.
+          temporary = `${file}.${ProcessOwner.name()}.${crypto.randomUUID()}.tmp`;
+          await fs.promises.writeFile(temporary, reader.keys.join("\n"));
+          await fs.promises.rename(temporary, marker);
+          temporary = undefined;
+        }
+      }
+      if (reader && reader.keys.length !== 0) {
+        const stored = await SharedCompilePayloads.list(store, reader.io);
+        if (!reader.keys.every((key) => stored.has(key))) {
+          if (marker !== previous)
+            await fs.promises.rm(marker, { force: true });
+          return false;
+        }
+      }
+    } catch {
+      if (temporary !== undefined)
+        await fs.promises.rm(temporary, { force: true }).catch(() => undefined);
+      return false;
+    }
     MARKERS.set(owner, marker);
     if (previous !== undefined && previous !== marker)
       await fs.promises.rm(previous, { force: true }).catch(() => undefined);
-    await fs.promises
-      .mkdir(uses, { recursive: true })
-      .then(() => fs.promises.writeFile(marker, ""))
-      .catch(() => undefined);
+    return true;
   });
   MARKING.set(owner, marking);
-  await marking;
+  const admitted = await marking;
   if (MARKING.get(owner) === marking) MARKING.delete(owner);
+  return admitted;
 }
 
 /**
- * Read a publication, or `undefined` when it is absent or unusable, names a
- * payload the store does not hold, or was refused by this process. Its texts
- * and maps stay in the store until they are used.
+ * Read a publication, or `undefined` when it is absent or unusable or was
+ * refused by this process. Marking confirms payload availability. Its texts and
+ * maps stay in the store until they are used.
  */
 async function readPublication(
   store: string,
   file: string,
   io: SharedCompilePayloads.IO,
 ): Promise<
-  { value: TtscSharedCompilePublication; fingerprint: string } | undefined
+  | {
+      value: TtscSharedCompilePublication;
+      fingerprint: string;
+      keys: string[];
+      io: SharedCompilePayloads.IO;
+    }
+  | undefined
 > {
   let bytes: Buffer;
   try {
@@ -867,15 +1208,10 @@ async function readPublication(
   }
   try {
     const fingerprint = crypto.createHash("sha256").update(bytes).digest("hex");
-    if (REFUSED.has(fingerprint)) return undefined;
-    const manifest: unknown = JSON.parse(bytes.toString("utf8"));
-    const keys = payloadKeys(manifest);
-    if (keys === undefined) return undefined;
-    if (keys.length !== 0) {
-      const stored = await SharedCompilePayloads.list(store, io);
-      if (!keys.every((key) => stored.has(key))) return undefined;
-    }
-    const { format: _format, ...value } = manifest as Record<string, unknown>;
+    if (REFUSED.get(store)?.has(fingerprint)) return undefined;
+    const value: unknown = JSON.parse(bytes.toString("utf8"));
+    const keys = payloadKeys(value);
+    if (keys === undefined || !isPublicationRecord(value)) return undefined;
     // A compile that ended in diagnostics is published like one that
     // succeeded (samchon/ttsc#1458); an exception never is.
     if (
@@ -884,22 +1220,23 @@ async function readPublication(
         typeof value.programGeneration !== "string") ||
       (value.environment !== undefined &&
         typeof value.environment !== "string") ||
-      !isPublicationRecord(value.externalInputHashes) ||
-      !Object.values(value.externalInputHashes).every(
-        (hash) => typeof hash === "string",
-      ) ||
-      !isPublicationRecord(value.externalInputRealpaths) ||
-      !Object.values(value.externalInputRealpaths).every(
-        (realpath) => realpath === null || typeof realpath === "string",
-      ) ||
+      !isPathMap(value.externalInputHashes, isNonemptyText, true) ||
+      !isPathMap(value.externalInputRealpaths, isPhysicalIdentity, true) ||
       typeof value.scratchDirectory !== "string" ||
       (value.temporaryTsconfig !== undefined &&
         typeof value.temporaryTsconfig !== "string")
     ) {
       return undefined;
     }
-    const result = value.result as Record<string, unknown>;
-    const refuse = () => void REFUSED.add(fingerprint);
+    const result = value.result;
+    const refuse = () => {
+      let refused = REFUSED.get(store);
+      if (refused === undefined) {
+        refused = new Set();
+        REFUSED.set(store, refused);
+      }
+      refused.add(fingerprint);
+    };
     const section = <T>(keys: unknown, decode: (text: string) => T) =>
       SharedCompilePayloads.lazy(
         store,
@@ -909,9 +1246,31 @@ async function readPublication(
       );
     return {
       value: {
-        ...value,
+        ...publicationFields(value, [
+          "environment",
+          "externalInputHashes",
+          "externalInputRealpaths",
+          "programGeneration",
+          "scratchDirectory",
+          "temporaryTsconfig",
+        ]),
         result: {
-          ...result,
+          ...publicationFields(result, [
+            "dependencies",
+            "dependenciesComplete",
+            "diagnostics",
+            "discoveryManifestProjections",
+            "environmentInputs",
+            "environmentReadsUndeclared",
+            "graph",
+            "hostInputs",
+            "hostInputHashes",
+            "hostInputProofFailures",
+            "hostInputRealpaths",
+            "pluginSources",
+            "type",
+            "volatile",
+          ]),
           typescript: section(result.typescript, (text) => text),
           ...(result.sourceMaps === undefined
             ? {}
@@ -919,6 +1278,8 @@ async function readPublication(
         },
       } as unknown as TtscSharedCompilePublication,
       fingerprint,
+      keys,
+      io,
     };
   } catch {
     return undefined;
@@ -937,11 +1298,146 @@ function isPublicationRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Keep supported fields and preserve absence of optional sections. */
+function publicationFields(
+  value: Record<string, unknown>,
+  names: readonly string[],
+): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  for (const name of names)
+    if (Object.hasOwn(value, name)) fields[name] = value[name];
+  return fields;
+}
+
+/** Empty path names and empty opaque witnesses carry no observation. */
+function isNonemptyText(value: unknown): value is string {
+  return typeof value === "string" && value.length !== 0;
+}
+
+/** Null is the producer's explicit absence of a physical identity. */
+function isPhysicalIdentity(value: unknown): boolean {
+  return value === null || (isNonemptyText(value) && path.isAbsolute(value));
+}
+
+/** Content witnesses and discovery projections use lowercase SHA-256 text. */
+function isDigest(value: unknown): boolean {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
+
+/** Both graph and host observations can report unavailable bytes. */
+function isContentWitness(value: unknown): boolean {
+  return value === null || isDigest(value);
+}
+
+/** Lists may be empty, including the adjacencies of graph leaves. */
+function isPathList(value: unknown): boolean {
+  return Array.isArray(value) && value.every(isNonemptyText);
+}
+
+/** Compiler graph keys are logical names. Native witnesses use absolute keys. */
+function isPathMap(
+  value: unknown,
+  accepts: (entry: unknown) => boolean,
+  absolute = false,
+): boolean {
+  if (!isPublicationRecord(value)) return false;
+  for (const file in value)
+    if (
+      Object.hasOwn(value, file) &&
+      (file.length === 0 ||
+        (absolute && !path.isAbsolute(file)) ||
+        !accepts(value[file]))
+    )
+      return false;
+  return true;
+}
+
+/** Require the compiler's full extension and output-directory policy. */
+function isPublicationMembership(value: unknown): boolean {
+  return (
+    isPublicationRecord(value) &&
+    Array.isArray(value.inputExtensions) &&
+    value.inputExtensions.length !== 0 &&
+    value.inputExtensions.every(
+      (extension) =>
+        typeof extension === "string" &&
+        extension.length > 1 &&
+        extension.startsWith(".") &&
+        !extension.includes("/") &&
+        !extension.includes("\\"),
+    ) &&
+    isPhysicalIdentity(value.outDir) &&
+    isPhysicalIdentity(value.declarationDir)
+  );
+}
+
+/** Check listing filters as well as the predicates tested during replay. */
+function isPublicationObservation(value: unknown): boolean {
+  return (
+    isPublicationRecord(value) &&
+    (value.rootExtensions === undefined || isPathList(value.rootExtensions)) &&
+    (value.sourceRoot === undefined || typeof value.sourceRoot === "string") &&
+    normalizeGraphInputObservation(value) !== undefined
+  );
+}
+
+/** Require every member of the graph produced by native decoding. */
+function isPublicationGraph(graph: unknown): boolean {
+  return (
+    isPublicationRecord(graph) &&
+    isPathMap(graph.edges, isPathList) &&
+    isPathList(graph.globals) &&
+    isPathList(graph.configs) &&
+    (graph.compilationSnapshot === undefined ||
+      isNonemptyText(graph.compilationSnapshot)) &&
+    (graph.useCaseSensitiveFileNames === undefined ||
+      typeof graph.useCaseSensitiveFileNames === "boolean") &&
+    (graph.membership === undefined ||
+      isPublicationMembership(graph.membership)) &&
+    (graph.candidates === undefined ||
+      isPathMap(graph.candidates, isPathList)) &&
+    (graph.resolutionInputs === undefined ||
+      isPathList(graph.resolutionInputs)) &&
+    (graph.contentMapperInputs === undefined ||
+      isPathList(graph.contentMapperInputs)) &&
+    (graph.inputHashes === undefined ||
+      isPathMap(graph.inputHashes, isContentWitness)) &&
+    (graph.inputRealpaths === undefined ||
+      isPathMap(graph.inputRealpaths, isPhysicalIdentity)) &&
+    (graph.inputProofFailures === undefined ||
+      isPathMap(
+        graph.inputProofFailures,
+        (reason) =>
+          typeof reason === "string" && /^[a-z0-9-]{1,64}$/.test(reason),
+      )) &&
+    (graph.inputObservations === undefined ||
+      isPathMap(graph.inputObservations, isPublicationObservation))
+  );
+}
+
+/** Global diagnostics have a null file and may omit their coordinates. */
+function isPublicationDiagnostic(value: unknown): boolean {
+  return (
+    isPublicationRecord(value) &&
+    typeof value.messageText === "string" &&
+    (value.file === null || typeof value.file === "string") &&
+    (typeof value.code === "string" || Number.isSafeInteger(value.code)) &&
+    (value.category === "error" ||
+      value.category === "warning" ||
+      value.category === "suggestion" ||
+      value.category === "message") &&
+    (value.start === undefined || Number.isSafeInteger(value.start)) &&
+    (value.length === undefined || Number.isSafeInteger(value.length)) &&
+    (value.line === undefined || Number.isSafeInteger(value.line)) &&
+    (value.character === undefined || Number.isSafeInteger(value.character))
+  );
+}
+
 /**
  * Check consumed envelope fields, including the complete environment witness.
  * `payloadKeys` checked the entries of the text and source map sections.
  */
-function isPublicationResult(value: unknown): boolean {
+function isPublicationResult(value: unknown): value is Record<string, unknown> {
   if (
     !isPublicationRecord(value) ||
     (value.type !== "success" && value.type !== "failure") ||
@@ -963,24 +1459,27 @@ function isPublicationResult(value: unknown): boolean {
         Object.keys(value.hostInputProofFailures).length !== 0))
   )
     return false;
-  if (value.diagnostics !== undefined) {
-    if (
-      !Array.isArray(value.diagnostics) ||
-      !value.diagnostics.every(
-        (diagnostic) =>
-          isPublicationRecord(diagnostic) &&
-          typeof diagnostic.messageText === "string" &&
-          (diagnostic.file === undefined ||
-            typeof diagnostic.file === "string") &&
-          (diagnostic.line === undefined ||
-            typeof diagnostic.line === "number") &&
-          (diagnostic.character === undefined ||
-            typeof diagnostic.character === "number"),
-      )
-    )
-      return false;
-  } else if (value.type === "failure") return false;
-  return value.graph === undefined || isPublicationRecord(value.graph);
+  return (
+    (value.diagnostics === undefined
+      ? value.type === "success"
+      : Array.isArray(value.diagnostics) &&
+        value.diagnostics.every(isPublicationDiagnostic)) &&
+    (value.dependencies === undefined ||
+      isPathMap(value.dependencies, isPathList)) &&
+    (value.dependenciesComplete === undefined ||
+      isPathList(value.dependenciesComplete)) &&
+    (value.volatile === undefined || isPathList(value.volatile)) &&
+    (value.hostInputs === undefined || isPathList(value.hostInputs)) &&
+    (value.hostInputHashes === undefined ||
+      isPathMap(value.hostInputHashes, isContentWitness, true)) &&
+    (value.hostInputRealpaths === undefined ||
+      isPathMap(value.hostInputRealpaths, isPhysicalIdentity, true)) &&
+    (value.discoveryManifestProjections === undefined ||
+      isPathMap(value.discoveryManifestProjections, isDigest, true)) &&
+    (value.pluginSources === undefined ||
+      isPathMap(value.pluginSources, isNonemptyText, true)) &&
+    (value.graph === undefined || isPublicationGraph(value.graph))
+  );
 }
 
 /** Source maps must support the native source/provenance projection safely. */

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 
 import { ConfigJsonText } from "../../internal/ConfigJsonText";
+import { appendItems } from "../../internal/appendItems";
 
 /**
  * The synchronous compiler API (`typescript/sync`) of the consuming project's
@@ -112,17 +113,13 @@ export namespace TypeScriptSyncApi {
   export function reportedDiagnostics(program: Program): Diagnostic[] {
     const reported = [...program.getConfigFileParsingDiagnostics()];
     const configured = reported.length;
-    reported.push(...program.getSyntacticDiagnostics());
+    appendItems(reported, program.getSyntacticDiagnostics());
     if (reported.length !== configured) return reported;
-    reported.push(
-      ...program.getProgramDiagnostics(),
-      ...program.getGlobalDiagnostics(),
-    );
+    appendItems(reported, program.getProgramDiagnostics());
+    appendItems(reported, program.getGlobalDiagnostics());
     if (reported.length !== configured) return reported;
-    reported.push(
-      ...program.getSemanticDiagnostics(),
-      ...program.getGlobalDiagnostics(),
-    );
+    appendItems(reported, program.getSemanticDiagnostics());
+    appendItems(reported, program.getGlobalDiagnostics());
     return reported;
   }
 }

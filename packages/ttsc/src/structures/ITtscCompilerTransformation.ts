@@ -200,6 +200,12 @@ export namespace ITtscCompilerTransformation {
     };
 
     /**
+     * Linked directories in listing order. An empty array certifies the absence
+     * of directory links. Omission means the adapter did not say.
+     */
+    directoryLinks?: string[];
+
+    /**
      * Extensions the recorded file list was filtered to. Absent means the raw
      * listing, which is what an older record and an unreadable config keep.
      */

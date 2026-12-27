@@ -4,7 +4,10 @@ import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { GoToolRuns } from "./GoToolRuns";
 import { PluginContentIdentities } from "./PluginContentIdentities";
+import { readPosixDirectoryEntries } from "./readPosixDirectoryEntries";
+import { windowsGoEnvironment } from "./windowsGoEnvironment";
 
 /**
  * Native path metadata and ambient lookup variables actually observed while
@@ -18,13 +21,16 @@ import { PluginContentIdentities } from "./PluginContentIdentities";
  * is the one its key read. Change time can reveal a write even when size and
  * modification time are restored.
  *
- * Executables without a settled device clock also carry a digest that
- * validation reads again (#2197). Other inputs assume the filesystem
- * distinguishes contributing edits in the captured identity and timestamps; an
- * edit that reproduces the entire metadata signature is outside the proof this
- * record supplies. Native executable lookup variables are recorded at the
- * lookup, because a shared worker can observe a transient parent value between
- * the request and final snapshots.
+ * Executables and mutable SDK files without a settled device clock carry a
+ * digest that validation reads again (#2197, #3337). A mutable SDK directory
+ * needs a proven listing clock and settled stamps to omit its entries (#3371).
+ * Other inputs assume the filesystem distinguishes contributing edits in the
+ * captured identity and timestamps. A rewrite preserving all metadata on those
+ * inputs is outside this proof.
+ *
+ * Native executable lookup variables are recorded at the lookup, because a
+ * shared worker can observe a transient parent value between the request and
+ * final snapshots.
  *
  * @evidence contracts/common.md#principled-implementation Pre-read identity and write metadata witness external dependencies not carried by variables under the documented metadata-distinguishability premise; a refused dependency makes the complete reading unusable.
  * @evidence contracts/common.md#clear-and-simple-design Record construction, refusal and validation share one metadata representation; the caller owns the reading and its lifetime.
@@ -34,28 +40,45 @@ import { PluginContentIdentities } from "./PluginContentIdentities";
  *
  * @evidenceExclude contracts/performance.md#efficient-algorithms This namespace defines the record and operations; add and holds own observation/validation processing.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Consumers own environment reuse; the namespace itself retains no reading.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Witness maps are created and released by callers, not retained by this namespace.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each live observation map has one weakly keyed command count. Its caller owns the entries and the lifetime of the map.
  */
 export namespace PluginBuildEnvironmentWitness {
   /**
-   * Recover the exact native path and kind of a filesystem witness key.
+   * Recover the exact native path and kind of a filesystem witness key. Supply
+   * its recorded value to carry any required content or listing digest across a
+   * native polling boundary (#3382).
    *
    * @evidence contracts/common.md#principled-implementation The namespace's encoding distinguishes followed metadata, links, directory identity, and non-filesystem observations.
    * @evidence contracts/common.md#clear-and-simple-design Consumers use one decoder and retain their own observation policy.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Returns the original path spelling without resolving parent traversal or decoding raw bytes into a lossy string.
    * @evidence contracts/common.md#meaningful-documentation Identifies the returned native path and its observation kind.
    * @evidence contracts/portability.md#os-neutral-implementation Qualified keys preserve native path strings and opaque byte spellings.
-   * @evidence contracts/performance.md#efficient-algorithms Checks fixed prefixes and slices the matched spelling.
+   * @evidence contracts/performance.md#efficient-algorithms Checks fixed prefixes and slices the matched spelling. A listing digest follows the NUL after the metadata.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Decoding retains no result.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Allocates no native resource.
    */
   export function pathOf(
     key: string,
-  ): { file: string; kind: "stat" | "link" | "directory" } | undefined {
+    recorded?: string,
+  ):
+    | { file: string; kind: "stat" | "link" | "directory"; digest?: string }
+    | undefined {
     if (key === TOOLCHAIN_PROBE || key.startsWith(ENVIRONMENT_PREFIX))
       return undefined;
     if (key.startsWith(CONTENT_PREFIX))
-      return { file: key.slice(CONTENT_PREFIX.length), kind: "stat" };
+      return {
+        file: key.slice(CONTENT_PREFIX.length),
+        kind: "stat",
+        ...(recorded !== undefined && { digest: recorded }),
+      };
+    if (key.startsWith(LISTING_PREFIX))
+      return {
+        file: key.slice(LISTING_PREFIX.length),
+        kind: "stat",
+        ...(recorded !== undefined && {
+          digest: recorded.slice(recorded.indexOf("\0") + 1),
+        }),
+      };
     if (key.startsWith(DIRECTORY_PREFIX))
       return { file: key.slice(DIRECTORY_PREFIX.length), kind: "directory" };
     if (key.startsWith(LINK_PREFIX))
@@ -184,6 +207,164 @@ export namespace PluginBuildEnvironmentWitness {
   ): void {
     if (witness === undefined || witness.has(file)) return;
     witness.set(file, signature(file, observed));
+  }
+
+  /**
+   * Read the mutable SDK directory once for the walk and its witness. Without a
+   * settled directory stamp on a device that proved membership changes, compare
+   * the entry names and kinds again at validation (#3371).
+   *
+   * @evidence contracts/common.md#principled-implementation The pre-read stat protects the directory identity. A probe must have moved both directory clocks on this device before older stamps can stand for the listing.
+   * @evidence contracts/common.md#clear-and-simple-design The walk and the validator use one ordered directory reader and one representation of names and kinds.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing reference or unproven device requires the full listing. A failed read propagates to the walk.
+   * @evidence contracts/common.md#meaningful-documentation States the reuse condition and when validation enumerates the directory again.
+   * @evidence contracts/portability.md#os-neutral-implementation The store supplies device evidence. Raw POSIX names remain byte strings when Unicode cannot represent them.
+   * @evidence contracts/performance.md#efficient-algorithms Sorts one directory for deterministic traversal. Only an ambiguous POSIX listing needs a second byte query. Unsettled directories add one digest. String names containing surrogates require a separate byte sort for that digest.
+   * @evidence contracts/performance.md#reuse-equivalent-work The captured proof uses the walk's own listing. Validation shares each current observation within the synchronous batch.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the returned entries. The witness retains a fixed-size digest per unproved listing and no directory handle.
+   */
+  export function sdkEntries(
+    directory: string,
+    witness?: Record,
+    references?: ReadonlyMap<bigint, bigint>,
+    listings?: ReadonlySet<bigint>,
+  ): ReturnType<typeof readEntries> {
+    if (witness === undefined) return readEntries(directory);
+    const stat = directoryStat(directory);
+    const entries = readEntries(directory);
+    if (
+      references !== undefined &&
+      listings?.has(stat.dev) &&
+      PluginContentIdentities.separable(references, stat)
+    )
+      add(witness, directory, stat);
+    else {
+      const key = LISTING_PREFIX + directory;
+      if (!witness.has(key)) {
+        const observed = signature(directory, stat);
+        // A root or link may already have the same ordinary observation.
+        // The listing includes that stamp. Keep any earlier disagreement.
+        if (witness.get(directory) === observed) witness.delete(directory);
+        witness.set(key, listingSignature(observed, entries));
+      }
+    }
+    return entries;
+  }
+
+  function directoryStat(directory: string): fs.BigIntStats {
+    return fs.statSync(RuntimeFilesystem.rawRealpath(directory) ?? directory, {
+      bigint: true,
+    });
+  }
+
+  // A raw parent or an ambiguous name requires the byte listing. Node can
+  // also encounter ENOENT when it tries to classify a lossy string name.
+  function readEntries(
+    dir: string,
+  ): (
+    | fs.Dirent<string>
+    | ReturnType<typeof readPosixDirectoryEntries>[number]
+  )[] {
+    const posix = process.platform !== "win32";
+    const raw = posix ? RuntimeFilesystem.rawRealpath(dir) : undefined;
+    if (raw === undefined) {
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        if (!posix || !entries.some((entry) => entry.name.includes("\ufffd")))
+          return entries.sort((a, b) =>
+            a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+          );
+      } catch (error) {
+        if (!posix || (error as NodeJS.ErrnoException).code !== "ENOENT")
+          throw error;
+      }
+    }
+    return readPosixDirectoryEntries(raw ?? dir).sort((a, b) =>
+      Buffer.compare(a.name, b.name),
+    );
+  }
+
+  function listingSignature(
+    observed: string,
+    entries: ReturnType<typeof readEntries>,
+  ): string {
+    // Go's ReadDir orders by bytes. Keep the SDK walk's existing order and
+    // reorder only for the digest when UTF-16 can disagree (#3382).
+    if (
+      entries.some(
+        ({ name }) => typeof name === "string" && /[\ud800-\udfff]/.test(name),
+      )
+    )
+      entries = entries
+        .map((entry) => ({
+          entry,
+          bytes:
+            typeof entry.name === "string"
+              ? Buffer.from(entry.name)
+              : entry.name,
+        }))
+        .sort((a, b) => Buffer.compare(a.bytes, b.bytes))
+        .map(({ entry }) => entry);
+    const hash = crypto.createHash("sha256");
+    for (const entry of entries) {
+      hash.update(
+        entry.isDirectory()
+          ? "d"
+          : entry.isFile()
+            ? "f"
+            : entry.isSymbolicLink()
+              ? "l"
+              : "o",
+      );
+      // Native filenames cannot contain NUL.
+      hash.update(entry.name);
+      hash.update("\0");
+    }
+    return observed + "\0" + hash.digest("hex");
+  }
+
+  /**
+   * Replace verified fallback listings with their now settled stamps. Call only
+   * after validating the record under this store's clock.
+   *
+   * @evidence contracts/common.md#principled-implementation Validation checked the entries after a stat that matches the recorded stamp. The same stamp must still hold and precede the current device reference.
+   * @evidence contracts/common.md#clear-and-simple-design The record owner can persist an upgrade without running the Go command again. The return value reports whether any row changed.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing device proof, changed directory or conflicting ordinary row keeps the listing.
+   * @evidence contracts/common.md#meaningful-documentation States the validation precondition and upgrade rule.
+   * @evidence contracts/portability.md#os-neutral-implementation Native metadata including raw POSIX paths and the measured device capability decide eligibility.
+   * @evidence contracts/performance.md#efficient-algorithms A key scan adds a stat only for each retained fallback listing.
+   * @evidence contracts/performance.md#reuse-equivalent-work The prior validation already checked the entries. No second enumeration or byte read is required.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Updates the caller's record in place and owns no resource.
+   */
+  export function promoteListings(
+    witness: Record,
+    store: Pick<PluginContentIdentities.Store, "references" | "listings">,
+  ): boolean {
+    let changed = false;
+    for (const key of witness.keys()) {
+      if (!key.startsWith(LISTING_PREFIX)) continue;
+      const directory = key.slice(LISTING_PREFIX.length);
+      try {
+        const stat = directoryStat(directory);
+        if (
+          !store.listings.has(stat.dev) ||
+          !PluginContentIdentities.separable(store.references, stat)
+        )
+          continue;
+        const current = signature(directory, stat);
+        if (
+          !witness.get(key)!.startsWith(current + "\0") ||
+          (witness.has(directory) && witness.get(directory) !== current)
+        )
+          continue;
+        witness.set(directory, current);
+        witness.delete(key);
+        changed = true;
+      } catch {
+        // The ordinary validation will recheck the listing on the next use.
+      }
+    }
+    return changed;
   }
 
   /**
@@ -394,20 +575,20 @@ export namespace PluginBuildEnvironmentWitness {
    * found in `currentReadings`. An optional observation label separates
    * preparation and build epochs in that trace; it does not change validation
    * or authorize publication. A supplied native observation map belongs to one
-   * synchronous batch only; never reuse it after an await, delivery,
-   * environment mutation or publication boundary. `host` carries the ambient
-   * variables and the platform whose naming rule finds them, by default those
-   * of this process.
+   * synchronous batch only. A Go command expires its entries even within a
+   * loop. Callers must clear it after an await, delivery, environment mutation
+   * or publication boundary. `host` carries the ambient variables and the
+   * platform whose naming rule finds them, by default those of this process.
    *
    * @evidence contracts/common.md#principled-implementation Universal comparison requires every dependency to match its pre-read signature and immediately rejects a refused or changed path.
    * @evidence contracts/common.md#clear-and-simple-design Validation uses the same signature helper as capture, keeping identity and timestamp policy in one place.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every recorded dependency is inspected. Mutable SDK inputs are recorded individually; the packaged SDK reader explicitly relies on the installed package's versioned contents.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the universal unchanged-metadata condition and tags remain separated from it.
    * @evidence contracts/portability.md#os-neutral-implementation Validation reads actual Node metadata using the same link-following semantics as capture.
-   * @evidence contracts/performance.md#efficient-algorithms Validation iterates dependencies until mismatch and performs native stat/link queries or ambient-variable serialization. Windows environment matching enumerates names and lowercases text per witnessed variable, so P alone does not bound that work. Native path/link/name/value/numeric bytes contribute cost; unsettled executable keys add a byte read and digest per distinct path per batch. Unavailable native observations share the helper's missing marker. An enabled private trace serializes the first mismatch's already-computed text, or a held check's observation count, through its existing bounded sink; disabled tracing returns before serialization.
+   * @evidence contracts/performance.md#efficient-algorithms Validation stops on mismatch. Windows aliases share one lazy name index per validation. Unsettled SDK directories need a sorted listing. Unsettled executables and SDK files require a byte read and digest per distinct path per batch.
    *
-   * @evidence contracts/performance.md#reuse-equivalent-work A caller-owned synchronous batch may share current native observations, comparing each witness against its own expected state; ordinary calls and all later observation phases establish new validity.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Validation retains no handles or additional historical state.
+   * @evidence contracts/performance.md#reuse-equivalent-work One launch count check per supplied batch map prevents sharing across Go commands. Each witness compares its own expected state with the current observations.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The weak key records one count per live batch. Only the caller retains the map and its observations.
    */
   export function holds(
     witness: Iterable<readonly [string, string]>,
@@ -416,6 +597,15 @@ export namespace PluginBuildEnvironmentWitness {
     references?: ReadonlyMap<bigint, bigint>,
     host: Pick<NodeJS.Process, "env" | "platform"> = process,
   ): boolean {
+    // A single selection loop can run Go between two answers (#3242).
+    if (currentReadings !== undefined) {
+      const runs = GoToolRuns.count();
+      if (batchRuns.get(currentReadings) !== runs) {
+        if (currentReadings.size !== 0) currentReadings.clear();
+        batchRuns.set(currentReadings, runs);
+      }
+    }
+    const read = environmentReader(host);
     let observed = 0;
     for (const [file, recorded] of witness) {
       if (file === TOOLCHAIN_PROBE) continue;
@@ -424,15 +614,12 @@ export namespace PluginBuildEnvironmentWitness {
       if (
         references !== undefined &&
         file.startsWith(CONTENT_PREFIX) &&
-        PluginContentIdentities.fileObservation(
-          references,
-          file.slice(CONTENT_PREFIX.length),
-        )?.separable
+        contentObservation(references, file)?.separable
       )
         return false;
       let current = currentReadings?.get(file);
       if (current === undefined) {
-        current = currentSignature(file, host);
+        current = currentSignature(file, read);
         currentReadings?.set(file, current);
         ++observed;
         ++nativeObservations;
@@ -477,6 +664,7 @@ export namespace PluginBuildEnvironmentWitness {
   }
 
   let nativeObservations = 0;
+  const batchRuns = new WeakMap<Map<string, string>, number>();
 
   /**
    * Carry records over files of which nothing but the change time moved.
@@ -516,11 +704,12 @@ export namespace PluginBuildEnvironmentWitness {
     records: readonly Record[],
     reread: () => Record | undefined,
   ): boolean {
+    const read = environmentReader(process);
     const moved = new Set<string>();
     for (const record of records)
       for (const [key, recorded] of record) {
         if (key === TOOLCHAIN_PROBE || moved.has(key)) continue;
-        const current = currentSignature(key);
+        const current = currentSignature(key, read);
         if (current === recorded) continue;
         if (!differsInChangeTime(recorded, current)) return false;
         moved.add(key);
@@ -568,9 +757,10 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no observations or handles.
    */
   export function hasChanged(witness: Record): boolean {
+    const read = environmentReader(process);
     for (const [key, recorded] of witness) {
       if (key === TOOLCHAIN_PROBE || recorded === UNWITNESSABLE) continue;
-      const current = currentSignature(key);
+      const current = currentSignature(key, read);
       if (current !== recorded && !differsInChangeTime(recorded, current))
         return true;
     }
@@ -594,9 +784,10 @@ export namespace PluginBuildEnvironmentWitness {
     changed?: (key: string) => void,
   ): [string, string][] {
     const baseline: [string, string][] = [];
+    const read = environmentReader(process);
     for (const [key, previous] of entries) {
       if (key === TOOLCHAIN_PROBE) continue;
-      const current = currentSignature(key);
+      const current = currentSignature(key, read);
       baseline.push([key, current]);
       if (previous !== UNWITNESSABLE && previous !== current) changed?.(key);
     }
@@ -628,29 +819,32 @@ export namespace PluginBuildEnvironmentWitness {
   /**
    * Retire temporary byte checks only after matching the captured file and
    * digest under a fresh, settled metadata bracket. A failed probe keeps the
-   * original byte requirement for the caller's normal validation.
+   * original byte requirement for the caller's normal validation. Return
+   * whether the caller also needs a clock for directory listings.
    *
    * @evidence contracts/common.md#principled-implementation Both observations match the original signature and an intervening byte read matches the original digest.
-   * @evidence contracts/common.md#clear-and-simple-design Only the process owner may shorten its private proof. Disk answers are rebuilt separately.
+   * @evidence contracts/common.md#clear-and-simple-design The process owner shortens file proofs here. The same scan flags fallback directories for promotion after the caller has validated their entries.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither an absent clock nor a mismatch removes a byte requirement.
    * @evidence contracts/common.md#meaningful-documentation The comment distinguishes promotion from validation.
    * @evidence contracts/portability.md#os-neutral-implementation Store references and native device identities govern eligibility.
-   * @evidence contracts/performance.md#efficient-algorithms One witness walk, at most one clock acquisition and one content read per eligible executable.
-   * @evidence contracts/performance.md#reuse-equivalent-work A successful promotion removes all later digest reads for this executable from the process witness.
+   * @evidence contracts/performance.md#efficient-algorithms One witness walk, at most one clock acquisition and one content read per eligible executable or SDK file.
+   * @evidence contracts/performance.md#reuse-equivalent-work A successful promotion removes all later digest reads for the file from the process witness.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the map and the references are local to this walk.
    */
   export function promoteExecutables(
     witness: Record,
     mint: () => ReadonlyMap<bigint, bigint>,
-  ): void {
+  ): boolean {
     let references: ReadonlyMap<bigint, bigint> | undefined;
+    let listings = false;
     for (const [key, digest] of witness) {
+      if (key.startsWith(LISTING_PREFIX)) listings = true;
       if (!key.startsWith(CONTENT_PREFIX)) continue;
       const file = key.slice(CONTENT_PREFIX.length);
       const original = witness.get(file);
       if (original === undefined) continue;
       references ??= mint();
-      const before = PluginContentIdentities.fileObservation(references, file);
+      const before = contentObservation(references, key);
       if (
         before?.separable &&
         before.signature === original &&
@@ -659,25 +853,40 @@ export namespace PluginBuildEnvironmentWitness {
       )
         witness.delete(key);
     }
+    return listings;
+  }
+
+  function contentObservation(
+    references: ReadonlyMap<bigint, bigint>,
+    key: string,
+  ) {
+    const file = key.slice(CONTENT_PREFIX.length);
+    return PluginContentIdentities.fileObservation(
+      references,
+      RuntimeFilesystem.rawRealpath(file) ?? file,
+    );
   }
 
   /**
-   * Hash an executable and optionally require byte checks on later validation.
+   * Hash an executable or SDK file and optionally require later byte checks.
+   * Supply the bytes when the SDK walk has already read them.
    *
    * @evidence contracts/common.md#principled-implementation A distinct witness key binds the physical path to the exact bytes used in the environment digest. Conflicting reads refuse reuse.
    * @evidence contracts/common.md#clear-and-simple-design Capture and validation share this reader. Only capture supplies a witness.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Read failures propagate to the caller. Validation treats them as a mismatch.
    * @evidence contracts/common.md#meaningful-documentation The namespace explains why an open clock tick requires bytes.
-   * @evidence contracts/portability.md#os-neutral-implementation Node reads the resolved executable using native file semantics.
-   * @evidence contracts/performance.md#efficient-algorithms One file read and SHA-256 pass cost linear time and transient bytes.
+   * @evidence contracts/portability.md#os-neutral-implementation Node reads the native path, recovering raw POSIX bytes from its witness spelling.
+   * @evidence contracts/performance.md#efficient-algorithms One SHA-256 pass and at most one file read cost linear time and transient bytes.
    * @evidence contracts/performance.md#reuse-equivalent-work The digest supplies the environment key and its witness. Validation batches share current readings.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Only path and digest survive the synchronous read.
    */
-  export function executableDigest(file: string, witness?: Record): string {
-    const digest = crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(file))
-      .digest("hex");
+  export function executableDigest(
+    file: string,
+    witness?: Record,
+    bytes?: Buffer,
+  ): string {
+    bytes ??= fs.readFileSync(RuntimeFilesystem.rawRealpath(file) ?? file);
+    const digest = crypto.createHash("sha256").update(bytes).digest("hex");
     if (witness !== undefined) {
       const key = CONTENT_PREFIX + file;
       const prior = witness.get(key);
@@ -689,8 +898,19 @@ export namespace PluginBuildEnvironmentWitness {
 
   function currentSignature(
     file: string,
-    host: Pick<NodeJS.Process, "env" | "platform"> = process,
+    read?: (name: string) => string | undefined,
   ): string {
+    if (file.startsWith(LISTING_PREFIX)) {
+      const dir = file.slice(LISTING_PREFIX.length);
+      try {
+        return listingSignature(
+          signature(dir, directoryStat(dir)),
+          readEntries(dir),
+        );
+      } catch {
+        return "missing";
+      }
+    }
     if (file.startsWith(CONTENT_PREFIX)) {
       try {
         return executableDigest(file.slice(CONTENT_PREFIX.length));
@@ -698,8 +918,11 @@ export namespace PluginBuildEnvironmentWitness {
         return "missing";
       }
     }
-    if (file.startsWith(ENVIRONMENT_PREFIX))
-      return environmentSignature(file.slice(ENVIRONMENT_PREFIX.length), host);
+    if (file.startsWith(ENVIRONMENT_PREFIX)) {
+      const name = file.slice(ENVIRONMENT_PREFIX.length);
+      const value = (read ?? environmentReader(process))(name);
+      return JSON.stringify([value ?? null]);
+    }
     if (file.startsWith(LINK_PREFIX))
       return linkSignature(file.slice(LINK_PREFIX.length));
     if (file.startsWith(DIRECTORY_PREFIX))
@@ -711,24 +934,18 @@ export namespace PluginBuildEnvironmentWitness {
   const UNWITNESSABLE = "unwitnessable";
   /** NUL cannot occur in a native pathname, so this qualification is disjoint. */
   const CONTENT_PREFIX = "\0executable-content:";
+  const LISTING_PREFIX = "\0sdk-listing:";
   const LINK_PREFIX = "\0link:";
   const DIRECTORY_PREFIX = "\0directory:";
   const ENVIRONMENT_PREFIX = "\0environment:";
   const TOOLCHAIN_PROBE = "\0requires-toolchain-probe";
 
-  function environmentSignature(
-    name: string,
+  function environmentReader(
     host: Pick<NodeJS.Process, "env" | "platform">,
-  ): string {
-    const actualName =
-      host.platform === "win32"
-        ? Object.keys(host.env).find(
-            (key) => key.toLowerCase() === name.toLowerCase(),
-          )
-        : name;
-    return JSON.stringify([
-      actualName === undefined ? null : (host.env[actualName] ?? null),
-    ]);
+  ): (name: string) => string | undefined {
+    return host.platform === "win32"
+      ? windowsGoEnvironment(host.env)
+      : (name) => host.env[name];
   }
 
   /** Observe the link before its target, under the same metadata premise. */

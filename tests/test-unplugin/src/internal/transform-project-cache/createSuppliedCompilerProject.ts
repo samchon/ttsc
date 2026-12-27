@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type {
   ITtscCompilerContext,
-  ITtscCompilerTransformReuse,
   ITtscCompilerTransformation,
+  TtscCompilerTransformRequest,
 } from "ttsc";
 import { compilerInputTextHash } from "ttsc/internal/compiler-input";
 
@@ -34,7 +34,7 @@ export function createSuppliedCompilerProject() {
     /** The text of the tsconfig that the request names. */
     config: string;
     context: ITtscCompilerContext;
-    reuse: ITtscCompilerTransformReuse | undefined;
+    reuse: TtscCompilerTransformRequest | undefined;
     /** Whether the scratch directory exists while the project compiles. */
     scratch: boolean;
   }[] = [];
@@ -93,8 +93,8 @@ export function createSuppliedCompilerProject() {
   };
   const caches: TtscTransformCache[] = [];
   /** One host process: a cache of its own and what it is asked for. */
-  const open = () => {
-    const cache = createTtscTransformCache(operations);
+  const open = (storeIO?: typeof fs.promises) => {
+    const cache = createTtscTransformCache({ ...operations, storeIO });
     caches.push(cache);
     return {
       cache,
@@ -127,8 +127,8 @@ export function createSuppliedCompilerProject() {
     request: main.request,
     root,
     /** A further worker that shares its compiles through `store`. */
-    worker: (store: string) => {
-      const worker = open();
+    worker: (store: string, storeIO?: typeof fs.promises) => {
+      const worker = open(storeIO);
       shareTtscTransformCache(worker.cache, store);
       return worker;
     },

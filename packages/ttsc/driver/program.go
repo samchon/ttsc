@@ -362,9 +362,9 @@ type Program struct {
   pluginsApplied bool
   // Source access from an analysis hook must not start the apply hooks.
   linkedAnalysisActive bool
-  // borrowedForCheck keeps mutation off a Program that borrowed trees for a
-  // check whose declared hooks leave them untouched.
-  borrowedForCheck bool
+  // A check-only load can share its trees in either direction. Once shared,
+  // the mutating form of its checking hooks cannot run.
+  checkLinkedPluginsOnly bool
   // readOnly keeps mutation off this Program for good (LoadProgramOptions).
   readOnly        bool
   pluginsApplyErr error
@@ -388,6 +388,28 @@ type Program struct {
   // generation answers once and repeats that answer.
   wholeDiagnostics   []*ast.Diagnostic
   wholeDiagnosticsOf *shimcompiler.Program
+  // Import resolution and emission can raise globals that neither reports.
+  // Only a subsequent staged query needs to inspect the used checker.
+  usedForEmit weak.Pointer[shimcompiler.Program]
+  // answered names the generation whose own checkers hold the answer of every
+  // file as it was parsed. Printing edited trees can add findings to them.
+  answered weak.Pointer[shimcompiler.Program]
+  // parsed holds the sources of an edited generation as they were loaded. A
+  // hook can insert a declaration the binder never saw or remove a use, so
+  // every later check reads this Program instead (#3554).
+  parsed *shimcompiler.Program
+  // queried holds what the plugins' own questions raised on the loaded checker
+  // of this generation. No report of the authored sources contains it, and the
+  // checker does not raise an equal finding again.
+  queried []*ast.Diagnostic
+  // A host transformer can arrive after a loan or cache publication (#3544).
+  // Give it private trees before any callback can change a shared source.
+  sharedSources uint32 // concurrent borrowers publish with atomic.StoreUint32
+  transformed   bool
+  imports       []importSpelling
+  // A selected report follows its own stage order for each source. The
+  // current generation keeps those answers without keeping a second checker.
+  selectedDiagnostics map[*ast.SourceFile][]*ast.Diagnostic
   // resolved names the generation whose checked files have their imports
   // resolved, so that resolveImports skips them. It keeps no Program alive.
   resolved weak.Pointer[shimcompiler.Program]
@@ -497,8 +519,8 @@ type LoadProgramOptions struct {
   LendFrom *Program
 
   // CheckLinkedPluginsOnly permits a read-only checking hook to borrow from
-  // LendFrom. A Program loaded this way cannot apply the mutating form of a
-  // hook after borrowing. Checks that must mutate still load private trees.
+  // LendFrom and lend to later loads. Once it shares trees in either direction
+  // the Program rejects in-place apply. Checks that mutate use private trees.
   CheckLinkedPluginsOnly bool
 
   // ReadOnly keeps every linked plugin from changing this Program's ASTs, so a
@@ -525,29 +547,18 @@ type LoadProgramOptions struct {
   StartContentMapper func(command []string, directory string, stderr io.Writer) (io.ReadWriteCloser, error)
 }
 
-// lend wraps host so a Program built over it takes the files p parsed that
-// still read the same text. The returned release ends the lending; a nil p,
-// or one whose linked plugins may have changed its ASTs in place, lends
-// nothing: a check plugin that answers by mutation, or any applied
-// ProgramPlugin.
-func (p *Program) lend(host shimcompiler.CompilerHost) (shimcompiler.CompilerHost, func()) {
-  if !p.lends() {
-    return host, func() {}
-  }
-  return shimcompiler.LendParsedFiles(p.TSProgram, host)
-}
-
-// lends reports whether p's parsed files can serve another Program.
+// A lender stays usable after the load. Even a read-only CheckProgram can
+// have a mutating ApplyProgram that the lender has yet to run (#3553).
 func (p *Program) lends() bool {
-  return p != nil && p.TSProgram != nil && p.astsClean()
+  return p != nil && p.TSProgram != nil && !p.transformed &&
+    (p.readOnly || p.sourceInputs != nil || p.plugins.keepsASTs() ||
+      p.checkLinkedPluginsOnly && !p.plugins.hasMutatingCheckPlugins())
 }
 
-// astsClean reports whether every AST p parsed still holds what the compiler
-// parsed. Source projections write to separate trees. Other programs can
-// lend only before a ProgramPlugin runs and without mutating checks, or when
-// they were loaded ReadOnly.
+// Text-based reuse requires unchanged trees. A check that mutates runs on
+// every request, so it cannot benefit from retaining a diagnostic snapshot.
 func (p *Program) astsClean() bool {
-  return p.readOnly || p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
+  return !p.transformed && (p.readOnly || p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins())
 }
 
 // CanLend reports whether a later load given p as LoadProgramOptions.LendFrom
@@ -605,6 +616,8 @@ func (p *Program) ReleaseContentMappers() error {
 func (p *Program) Close() error {
   p.incremental = shimcompiler.ResidentDiagnostics{}
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
+  p.selectedDiagnostics = nil
+  p.imports, p.parsed, p.queried = nil, nil, nil
   p.InvalidateLinkedDiagnostics()
   p.plugins.checkState = nil
   if p.checkerRelease != nil {
@@ -681,6 +694,10 @@ func (p *Program) ResetSourceProjection() {
   if p == nil || p.sourceInputs == nil {
     return
   }
+  p.resetLinkedApply()
+}
+
+func (p *Program) resetLinkedApply() {
   p.pluginsApplied = false
   p.pluginsApplyErr = nil
   p.projectedSources = nil
@@ -1090,7 +1107,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   } else {
     host = projectHost(hosts, cwd, fs)
   }
-  borrowedForCheck := false
+  var sharedSources uint32
   var parses *atomic.Int64
   if options.CountParses {
     parses = new(atomic.Int64)
@@ -1106,14 +1123,18 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
       if options.ReadOnly || sourceInputs != nil || pluginState.keepsASTs() {
         if options.ParsedFiles != nil {
           constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
+          sharedSources = 1
         }
-      } else if options.CheckLinkedPluginsOnly && options.LendFrom.lends() && !pluginState.hasMutatingCheckPlugins() {
-        borrowedForCheck = true
-      } else {
+      } else if !options.CheckLinkedPluginsOnly || pluginState.hasMutatingCheckPlugins() {
         lender = nil
       }
     }
-    constructionHost, endLending := lender.lend(constructionHost)
+    endLending := func() {}
+    if lender.lends() {
+      sharedSources = 1
+      atomic.StoreUint32(&lender.sharedSources, 1)
+      constructionHost, endLending = shimcompiler.LendParsedFiles(lender.TSProgram, constructionHost)
+    }
     var constructionErr error
     tsProgram, constructionErr = createProgramFromConfig(parsed, constructionHost)
     endLending()
@@ -1150,7 +1171,8 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
     sourceTransforms:       sourceTransforms,
     SourcePreamble:         options.SourcePreamble,
     incrementalDiagnostics: options.IncrementalDiagnostics,
-    borrowedForCheck:       borrowedForCheck,
+    checkLinkedPluginsOnly: options.CheckLinkedPluginsOnly,
+    sharedSources:          sharedSources,
     readOnly:               options.ReadOnly,
   }
   prog.plugins = pluginState
@@ -1349,20 +1371,23 @@ func ApplySourcePreamble(text string, preamble string) string {
 // present; consumers that need project-owned files must apply their own root
 // predicate.
 // First use outside a linked analysis callback can dispatch linked program
-// hooks. This accessor returns the resident AST references and ignores any
-// hook error. A nil or unloaded Program yields an empty slice.
+// hooks. The caller owns the list and borrows its resident AST references.
+// A hook error is ignored. A nil or unloaded Program yields an empty slice.
 //
 // @evidence contracts/common.md#principled-implementation Resident dependency sources remain distinct from project-owned files.
 // @evidence contracts/common.md#clear-and-simple-design One hook owner runs before one declaration-file filter.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler files replace guessed directory exclusions or fabricated entries.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains declaration filtering and caller ownership following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This accessor filters resident AST flags without interpreting native paths or platform capabilities; any effects of initial plugin dispatch belong to the hooks rather than to an encoded filesystem policy in this filter.
-// @evidence contracts/performance.md#efficient-algorithms After any initial delegated hook work, one resident-file pass filters declarations into a new reference slice, with storage proportional to returned files. AST nodes are not traversed or cloned, and hook callback work remains part of first-use cost rather than constant enumeration overhead.
-// @evidence contracts/performance.md#reuse-equivalent-work The Program's serial hook latch prevents repeated dispatch; resident filtering and reference-slice allocation repeat on each call rather than sharing a cached list or claiming equivalence across generations.
+// @evidence contracts/performance.md#efficient-algorithms After initial hook work, one pass copies the projected list or filters declarations from the resident files. Only the returned references need storage.
+// @evidence contracts/performance.md#reuse-equivalent-work Serial calls share the hook result and projected trees. Each caller receives independent list storage.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The new slice transfers to its caller and retains borrowed mutable AST references while reachable. It owns no historical result cache or native handle; discarding the Program reference does not release trees still held by the caller, and this accessor supplies no file/AST-byte cap or explicit disposal operation.
 func (p *Program) SourceFiles() []*ast.SourceFile {
   // Discarded on purpose; see SourceFile. `Diagnostics` carries the failure.
   _ = p.ApplyLinkedPlugins()
+  if p != nil && p.projectedSources != nil {
+    return slices.Clone(p.projectedSources)
+  }
   return p.sourceFilesRaw()
 }
 
@@ -1373,28 +1398,44 @@ func (p *Program) sourceFilesRaw() []*ast.SourceFile {
     return p.projectedSources
   }
   out := make([]*ast.SourceFile, 0)
-  if p == nil || p.TSProgram == nil {
-    return out
-  }
-  for _, f := range p.TSProgram.SourceFiles() {
-    if f.IsDeclarationFile {
-      continue
-    }
-    out = append(out, f)
+  for file := range p.eachSourceFile {
+    out = append(out, file)
   }
   return out
 }
 
+// eachSourceFile borrows the current trees without dispatching plugins.
+// Before a hook runs, import and declaration preparation need the same order
+// as SourceFiles but have no use for a private list (#3285).
+func (p *Program) eachSourceFile(yield func(*ast.SourceFile) bool) {
+  if p == nil {
+    return
+  }
+  files := p.projectedSources
+  projected := files != nil
+  if !projected {
+    if p.TSProgram == nil {
+      return
+    }
+    files = p.TSProgram.SourceFiles()
+  }
+  for _, file := range files {
+    if (projected || !file.IsDeclarationFile) && !yield(file) {
+      return
+    }
+  }
+}
+
 // ApplyLinkedPlugins attempts registered linked ProgramPlugin hooks in order,
-// stopping at the first missing registration or hook error. Serial calls do
-// not repeat dispatch: the applied bit is set before hooks run. Reentrant calls
-// return the current stored error, which can still be nil during dispatch;
-// this bit/error pair supplies no concurrent-call synchronization.
+// stopping at the first missing registration or hook error. Serial calls in
+// one generation share a result. The applied bit is set before hooks run.
+// Reentrant calls return the current stored error, which can still be nil
+// during dispatch. The bit and error provide no synchronization.
 // A returned hook failure is latched for later calls: SourceFiles
 // swallows the error by contract, so without the latch a lookup that happened
 // to run first would consume the only report and let a later emit proceed over
 // the half-applied program as if nothing failed.
-// A generation that borrowed trees for read-only checks rejects mutating hooks.
+// A generation that shared trees for read-only checks rejects mutating hooks.
 // Calls from linked analysis hooks return without starting the apply pass.
 // The checker resolves every import of the sources before the first hook runs,
 // so a hook that rewrites a specifier leaves the same types with a check and
@@ -1405,9 +1446,9 @@ func (p *Program) sourceFilesRaw() []*ast.SourceFile {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Failure is neither retried through compensating mutations nor converted to later success.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains latching and lookup/emit consequences following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls perform no entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work. A ProgramPlugin adds resolveImports, which states its cost.
+// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls skip entry traversal. Dispatch scans entries until failure. Before a ProgramPlugin, import and declaration preparation borrow the source list. Import preparation records one spelling per literal and drops unchanged names after dispatch. Declaration preparation remembers files with re-exports. Hook work is unbounded.
 // @evidence contracts/performance.md#reuse-equivalent-work Setting the bit before dispatch prevents reentrant or later repeated mutation.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Applied/error state remains on the caller-owned Program; per-hook input scopes/declarations created by dispatch join that generation's ledger and can grow with reported inputs. Separately retained returned errors or plugin-held context callbacks can outlive the Program reference. This scheduler imposes no report-byte/population cap or automatic caller-lifetime reclamation policy.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The Program keeps the outcome and input ledger without a byte cap. Until Close it also holds the parsed spelling and range of each renamed import or module augmentation. Clients can retain errors or plugin contexts longer.
 func (p *Program) ApplyLinkedPlugins() error {
   if p == nil {
     return nil
@@ -1423,18 +1464,19 @@ func (p *Program) ApplyLinkedPlugins() error {
     return errReadOnlyProgram
   }
   p.pluginsApplied = true
-  if p.borrowedForCheck {
-    p.pluginsApplyErr = errors.New("ttsc driver: cannot apply linked plugins to a Program that borrowed ASTs for read-only checks")
+  if p.checkLinkedPluginsOnly && atomic.LoadUint32(&p.sharedSources) != 0 && p.sourceInputs == nil && p.plugins.hasProgramPlugins() {
+    p.pluginsApplyErr = errors.New("ttsc driver: cannot apply linked plugins to a Program that lent or borrowed ASTs for read-only checks")
     return p.pluginsApplyErr
   }
   if p.sourceInputs != nil {
     p.pluginsApplyErr = p.projectSources()
+  } else if !p.plugins.hasProgramPlugins() {
+    p.pluginsApplyErr = p.plugins.apply(p)
   } else {
-    if p.plugins.hasProgramPlugins() {
-      p.resolveImports()
-    }
-    finish := p.resolveReexports()
-    if p.pluginsApplyErr = p.plugins.apply(p); p.pluginsApplyErr == nil {
+    finish := p.prepareLinkedHooks(true)
+    defer p.keepChangedImports()
+    p.recordQueries(func() { p.pluginsApplyErr = p.plugins.apply(p) })
+    if p.pluginsApplyErr == nil {
       finish()
     }
   }
@@ -1447,18 +1489,18 @@ func (p *Program) ApplyLinkedPlugins() error {
 // untouched; any other ProgramPlugin runs ApplyProgram, over sources whose
 // imports the checker resolved before, as ApplyLinkedPlugins has them. Unlike
 // ApplyLinkedPlugins nothing is latched, so a resident host can call it once
-// per watch cycle. When HasMutatingLinkedCheckPlugins is false the Program
-// stays reusable afterwards. A hook can use the Program's source accessors
-// without also starting the linked apply pass.
+// per watch cycle. A source projection runs mutating checks on private trees
+// to protect the compiler inputs and any unchanged trees it returned. A hook
+// can use source accessors without starting the linked apply pass.
 //
 // @evidence contracts/common.md#principled-implementation Each plugin's declared analysis outcome is used, and a plugin that can only answer by mutation still runs its real hook.
 // @evidence contracts/common.md#clear-and-simple-design One analysis guard serves both analysis-hook interfaces and keeps source access from dispatching the apply pass.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No hook is skipped: every ProgramPlugin answers through CheckProgram or ApplyProgram.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the dispatch, source-access behavior and conditions for later reuse.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms One scan of linked entries; a mutating plugin adds resolveImports, and hooks do their own work.
-// @evidence contracts/performance.md#reuse-equivalent-work Non-mutating answers keep the Program reusable for later cycles.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger as for ApplyLinkedPlugins; nothing else is retained.
+// @evidence contracts/portability.md#os-neutral-implementation Private files use the Program's compiler host and rooted paths.
+// @evidence contracts/performance.md#efficient-algorithms Only mutating checks resolve imports and record each literal's spelling. On a projected Program they also reparse the project's sources from loaded text.
+// @evidence contracts/performance.md#reuse-equivalent-work Read-only checks and source projections preserve the compiler inputs. Private checks share the declaration files.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger. An in-place pass keeps only changed module spellings. A private check releases its checker on return.
 func (p *Program) CheckLinkedPlugins() error {
   if p == nil || p.linkedAnalysisActive {
     return nil
@@ -1467,7 +1509,21 @@ func (p *Program) CheckLinkedPlugins() error {
     if p.readOnly {
       return errReadOnlyProgram
     }
-    p.resolveImports()
+    if p.sourceInputs != nil {
+      // A diagnostic plugin beside a projection can also implement
+      // ApplyProgram without CheckProgram. Its fallback needs private files.
+      restore, err := p.enterPrivateGeneration()
+      if err != nil {
+        return err
+      }
+      defer restore()
+    }
+    p.prepareLinkedHooks(false)
+    defer p.keepChangedImports()
+    defer p.beginLinkedAnalysis()()
+    var err error
+    p.recordQueries(func() { err = p.plugins.check(p) })
+    return err
   }
   defer p.beginLinkedAnalysis()()
   return p.plugins.check(p)
@@ -1480,8 +1536,8 @@ func (p *Program) beginLinkedAnalysis() func() {
   return func() { p.linkedAnalysisActive = false }
 }
 
-// HasMutatingLinkedCheckPlugins reports whether answering CheckLinkedPlugins
-// mutates the Program: some linked ProgramPlugin lacks CheckProgram.
+// HasMutatingLinkedCheckPlugins reports whether a linked ProgramPlugin lacks
+// CheckProgram and therefore needs a mutating hook to answer a check.
 //
 // @evidence contracts/common.md#principled-implementation The plugins' own interfaces decide whether a check can leave the Program clean.
 // @evidence contracts/common.md#clear-and-simple-design A guarded delegation preserves one classification owner.
@@ -1675,11 +1731,11 @@ func (p *Program) InvalidateLinkedDiagnostics() {
 // preamble keeps carrying them. Resident hosts report it in their telemetry.
 //
 // @evidence contracts/common.md#principled-implementation The answer is the exact condition Diagnostics uses to choose the upstream incremental wrapper, so telemetry cannot disagree with the diagnostic path.
-// @evidence contracts/common.md#clear-and-simple-design One predicate serves both the diagnostic path and its reporting, over the same clean-AST rule lending uses.
+// @evidence contracts/common.md#clear-and-simple-design One predicate serves both the diagnostic path and its reporting. Sharing trees with a separate live Program also requires protection against future writes.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An applied ProgramPlugin or AST-mutating check plugin withdraws reuse instead of trusting text versions over mutated ASTs, and spares a Program that never stays resident the wrapper's cost.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the condition, the apply without a ProgramPlugin, the issue and the consumer.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The predicate reads Program fields and performs no native operation.
-// @evidence contracts/performance.md#efficient-algorithms Field reads and at most two scans of linked entries.
+// @evidence contracts/performance.md#efficient-algorithms Field reads and at most one scan of linked entries.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate reports reuse eligibility and shares no work itself.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No state or resource is acquired.
 func (p *Program) IncrementalDiagnostics() bool {
@@ -1729,26 +1785,44 @@ func (p *Program) CheckedFiles() int {
 // reportedChanges accumulates what a host reported since the last linked check.
 type reportedChanges struct {
   paths    []string
+  seen     map[string]struct{}
   reported bool
   partial  bool
 }
 
 // ReportChanges tells the next linked check which paths changed on disk since
 // the previous request. complete certifies that changed names all of them. The
-// reports of several requests add up until a linked check runs.
+// reports of several requests add up until a linked check runs. Preserve
+// first-report order and every distinct spelling. An equal save can keep
+// returning cached diagnostics without consuming this report (#3209).
 //
 // @evidence contracts/common.md#principled-implementation Only the host that watches the filesystem knows the change set, and one partial report makes the sum partial.
-// @evidence contracts/common.md#clear-and-simple-design One append beside the Session's own source updates, which it does not replace.
+// @evidence contracts/common.md#clear-and-simple-design The slice records order. A second distinct name starts the lookup index.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is inferred from the changed source files.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the period, the certification and how reports add up.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Paths are passed on as the caller spelled them.
-// @evidenceExclude contracts/performance.md#efficient-algorithms One append.
-// @evidence contracts/performance.md#reuse-equivalent-work The report lets a linked check keep answers about files outside the Program.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The next whole-Program diagnostic query releases the paths.
+// @evidence contracts/performance.md#efficient-algorithms One pass over reported names uses equality for one pending path and indexed membership for several.
+// @evidence contracts/performance.md#reuse-equivalent-work A linked check needs to inspect each spelling only once even if multiple requests reported it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Storage follows distinct spellings. Running the linked checks releases the list and its index together.
 func (p *Program) ReportChanges(changed []string, complete bool) {
-  p.reportedChanges.paths = append(p.reportedChanges.paths, changed...)
-  p.reportedChanges.reported = true
-  p.reportedChanges.partial = p.reportedChanges.partial || !complete
+  pending := &p.reportedChanges
+  pending.reported = true
+  pending.partial = pending.partial || !complete
+  for _, path := range changed {
+    if len(pending.paths) == 1 {
+      if pending.paths[0] == path {
+        continue
+      }
+      pending.seen = map[string]struct{}{pending.paths[0]: {}}
+    }
+    if pending.seen != nil {
+      if _, duplicate := pending.seen[path]; duplicate {
+        continue
+      }
+      pending.seen[path] = struct{}{}
+    }
+    pending.paths = append(pending.paths, path)
+  }
 }
 
 // ReportedChanges returns the paths reported since the previous linked check,
@@ -1788,7 +1862,9 @@ func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (ma
 }
 
 // Diagnostics returns project diagnostics that must block compilation or
-// runtime execution before any JavaScript is emitted or evaluated. Under
+// runtime execution before any JavaScript is emitted or evaluated. They
+// describe the sources as they were loaded, also after a linked hook or a
+// callback edited the trees. Under
 // IncrementalDiagnostics, files upstream proves unaffected since the previous
 // generation keep that generation's semantic diagnostics (#2011). A generation
 // asked again repeats its first answer: upstream skips the semantic stage when
@@ -1801,10 +1877,30 @@ func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (ma
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
-// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost.
+// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost. The first full answer after a hook edited the trees parses the project sources again.
 // @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics also require unchanged external rule inputs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers expire on generation changes or Close. External input changes also release the linked answer. The incremental wrapper keeps its per-file state until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
 func (p *Program) Diagnostics() []Diagnostic {
+  return p.DiagnosticsForFiles(nil)
+}
+
+// DiagnosticsForFiles checks the current source at each distinct file name.
+// A projected tree selects its compiler source. Nil entries and names absent
+// from this generation select nothing. A query can report project findings
+// and inspect dependencies. A nil slice requests the full report including
+// linked checks. An empty slice returns only recorded driver failures (#3503).
+// An inability to isolate a check is a driver error (#3505, #3517). Edits of a
+// linked hook or a callback change no answer of either scope (#3554).
+//
+// @evidence contracts/common.md#principled-implementation ResidentDiagnostics.Selected isolates each source's staged report from the full report and preserves the driver's semantic filter.
+// @evidence contracts/common.md#clear-and-simple-design The two scopes share failure reporting, diagnostic ordering and source location conversion.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A selection cannot certify whole-program diagnostics or import resolution.
+// @evidence contracts/common.md#meaningful-documentation The caller can distinguish nil, empty, missing and projected entries and a refused check.
+// @evidence contracts/portability.md#os-neutral-implementation The compiler's file index applies its filesystem's case policy.
+// @evidence contracts/performance.md#efficient-algorithms Selected files share a checker until a global error. Each independent program copies the file index and reuses parsed sources. The first check after an edit parses the project sources again unless an earlier report holds the answer. Both scopes sort the findings.
+// @evidence contracts/performance.md#reuse-equivalent-work Each selected answer lasts until the generation changes. A clean full report answers every selection. Only a full query can populate that report or run linked checks.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Replacement and Close release the trees parsed again and this generation's selected reports, at most one per source with no byte cap. The caller can retain returned diagnostics.
+func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
   if p == nil || p.TSProgram == nil {
     return []Diagnostic{{Message: "driver: nil program"}}
   }
@@ -1846,46 +1942,25 @@ func (p *Program) Diagnostics() []Diagnostic {
   }
   ctx := context.Background()
   var raw []*ast.Diagnostic
-  if p.wholeDiagnosticsOf == p.TSProgram {
-    // Asking upstream again would skip the semantic stage once its checking
-    // found a global diagnostic; the generation's answer has not moved.
-    raw = p.wholeDiagnostics
-    p.checkedFiles = 0
-  } else if p.IncrementalDiagnostics() {
-    // An updated generation re-checks only what upstream marks affected and
-    // the files whose stored diagnostics name a replaced file. Text versions
-    // are what upstream compares, so ASTs a linked plugin mutated never reuse.
-    p.incremental.Report = filterDiagnostics
-    raw = p.incremental.Diagnostics(ctx, p.TSProgram)
-    p.checkedFiles = p.incremental.Checked()
+  var err error
+  scope := "project"
+  if files != nil {
+    if len(files) == 0 {
+      return out
+    }
+    scope = "selected"
+    raw, err = p.selectedReport(files)
   } else {
-    semantics := reportedSemantics(p.TSProgram)
-    raw = shimcompiler.GetDiagnosticsOfAnyProgram(
-      ctx,
-      p.TSProgram,
-      nil,
-      false,
-      p.TSProgram.GetBindDiagnostics,
-      func(ctx context.Context, file *ast.SourceFile) []*ast.Diagnostic {
-        // Only a report without an earlier finding gets here.
-        p.markResolved()
-        return semantics(ctx, file)
-      },
-    )
+    if p.wholeDiagnosticsOf == p.TSProgram {
+      p.checkedFiles = 0
+    }
+    raw, err = p.wholeReport(ctx)
   }
-  if p.wholeDiagnosticsOf != p.TSProgram {
-    if p.sourceInputs != nil {
-      p.inputObserver.mergeFrom(p.sourceInputs)
-    }
-    // The sort below copies what it orders, so both may hold one slice.
-    p.wholeDiagnostics, p.wholeDiagnosticsOf = raw, p.TSProgram
-    // A Program that left the incremental path keeps no wrapper alive.
-    if !p.IncrementalDiagnostics() {
-      p.incremental = shimcompiler.ResidentDiagnostics{}
-    }
+  if err != nil {
+    return append(out, Diagnostic{Severity: SeverityError, Message: "driver: " + scope + " diagnostics: " + err.Error()})
   }
   out = append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
-  if !p.linkedAnalysisActive {
+  if files == nil && !p.linkedAnalysisActive {
     if !p.linkedDiagnosticsCurrent {
       p.linkedDiagnostics = p.plugins.diagnostics(p)
       p.reportedChanges = reportedChanges{}
@@ -1894,6 +1969,155 @@ func (p *Program) Diagnostics() []Diagnostic {
     out = append(out, p.linkedDiagnostics...)
   }
   return out
+}
+
+// wholeReport returns the compiler's report of this generation and keeps it.
+// Asking upstream again would skip the semantic stage once its checking found
+// a global diagnostic; the generation's answer has not moved.
+func (p *Program) wholeReport(ctx context.Context) ([]*ast.Diagnostic, error) {
+  if p.wholeDiagnosticsOf == p.TSProgram {
+    return p.wholeDiagnostics, nil
+  }
+  var raw []*ast.Diagnostic
+  if p.IncrementalDiagnostics() {
+    // An updated generation re-checks only what upstream marks affected and
+    // the files whose stored diagnostics name a replaced file. Text versions
+    // are what upstream compares, so ASTs a linked plugin mutated never reuse.
+    p.incremental.Report = filterDiagnostics
+    raw = p.incremental.Diagnostics(ctx, p.TSProgram)
+    p.checkedFiles = p.incremental.Checked()
+  } else {
+    program, err := p.checkingProgram()
+    if err != nil {
+      return nil, err
+    }
+    raw = p.compilerDiagnostics(ctx, program)
+  }
+  if p.sourceInputs != nil {
+    p.inputObserver.mergeFrom(p.sourceInputs)
+  }
+  // Consumers sort a copy, so all of them may hold one slice.
+  p.wholeDiagnostics, p.wholeDiagnosticsOf = raw, p.TSProgram
+  // A Program that left the incremental path keeps no wrapper alive.
+  if !p.IncrementalDiagnostics() {
+    p.incremental = shimcompiler.ResidentDiagnostics{}
+  }
+  return raw, nil
+}
+
+// selectedReport returns the staged report of each file, isolated from the
+// others. A clean whole report leaves nothing for a single file to find.
+func (p *Program) selectedReport(files []*ast.SourceFile) ([]*ast.Diagnostic, error) {
+  if p.wholeDiagnosticsOf == p.TSProgram && len(p.wholeDiagnostics) == 0 {
+    return nil, nil
+  }
+  program, err := p.parsedProgram()
+  if err != nil {
+    return nil, err
+  }
+  if p.selectedDiagnostics == nil {
+    p.selectedDiagnostics = make(map[*ast.SourceFile][]*ast.Diagnostic)
+  }
+  selection := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
+  return selection.Selected(program, files, p.selectedDiagnostics)
+}
+
+func (p *Program) compilerDiagnostics(ctx context.Context, program *shimcompiler.Program) []*ast.Diagnostic {
+  semantics := reportedSemantics(program)
+  return shimcompiler.GetDiagnosticsOfAnyProgram(
+    ctx,
+    program,
+    nil,
+    false,
+    program.GetBindDiagnostics,
+    func(ctx context.Context, file *ast.SourceFile) []*ast.Diagnostic {
+      if program == p.TSProgram {
+        p.markResolved()
+        p.answered = weak.Make(program)
+      }
+      return semantics(ctx, file)
+    },
+  )
+}
+
+// checkingProgram returns the Program whose checkers answer for the sources
+// as they were parsed.
+//
+// Declaration inference can raise a global even when emit reports no errors.
+// Repeating the global stage would hide the file errors (#3517). Only inspect
+// an already used checker, leaving the compiler's first stage order intact.
+func (p *Program) checkingProgram() (*shimcompiler.Program, error) {
+  program := p.TSProgram
+  if p.transformed {
+    if p.answered.Value() == program && len(p.globalDiagnostics()) == 0 {
+      return program, nil
+    }
+    parsed, err := p.parsedProgram()
+    if err != nil {
+      return nil, err
+    }
+    if len(parsed.GetGlobalDiagnostics(context.Background())) != 0 {
+      return p.incremental.IndependentProgram(parsed)
+    }
+    return parsed, nil
+  }
+  if p.usedForEmit.Value() == program || p.resolved.Value() == program || p.wholeDiagnosticsOf == program && p.IncrementalDiagnostics() {
+    if len(p.globalDiagnostics()) != 0 {
+      return p.incremental.IndependentProgram(program)
+    }
+  }
+  return program, nil
+}
+
+// A pinned checker already owns every file. A pooled batch has to consult the
+// compiler's aggregate instead.
+func (p *Program) globalDiagnostics() []*ast.Diagnostic {
+  if !p.pooled && p.Checker != nil {
+    return p.Checker.GetGlobalDiagnostics()
+  }
+  return p.TSProgram.GetGlobalDiagnostics(context.Background())
+}
+
+// parsedProgram returns the sources of this generation as they were loaded.
+// Once a hook or a callback edited the trees, their loaded texts are parsed
+// again, once per generation. No disk change can enter (#3505).
+func (p *Program) parsedProgram() (*shimcompiler.Program, error) {
+  if !p.transformed {
+    return p.TSProgram, nil
+  }
+  if p.parsed == nil {
+    parsed, _, err := p.parseAgain(true)
+    if err != nil {
+      return nil, err
+    }
+    p.parsed = parsed
+  }
+  return p.parsed, nil
+}
+
+// recordQueries runs a hook or a callback and keeps the findings its own
+// checker queries raise. noEmitOnError withholds the output for them.
+func (p *Program) recordQueries(run func()) {
+  options := p.TSProgram.Options()
+  if p.Checker == nil || options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() {
+    run()
+    return
+  }
+  state := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
+  p.queried = append(p.queried, state.Queried(p.TSProgram, p.Checker, run)...)
+}
+
+// checkBeforeHooks takes the report that a guarded or checked emit needs while
+// the trees are still the parsed ones. The loaded checker then also knows the
+// uses a hook removes, and nothing has to be parsed again.
+func (p *Program) checkBeforeHooks(checks bool) error {
+  options := p.TSProgram.Options()
+  if p.pluginsApplied || p.transformed || p.linkedAnalysisActive || p.readOnly || p.sourceInputs != nil || !p.plugins.hasProgramPlugins() ||
+    !checks && (options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue()) {
+    return nil
+  }
+  _, err := p.wholeReport(context.Background())
+  return err
 }
 
 // filterDiagnostics returns in without the findings this driver withholds: the

@@ -18,7 +18,9 @@ import type { TtscTransformCache } from "./TtscTransformCache";
  * delivery proves its recorded snapshot like a success's, while a host
  * exception is evicted so a transient host failure never becomes permanent. The
  * verdict records which of the two it replays, so the pass that follows knows
- * whether a recorded snapshot remains to re-prove.
+ * whether a recorded snapshot remains to re-prove. Even within that pass,
+ * replay checks the compiler failure's declared reads and any digest captured
+ * for undeclared reads.
  *
  * @evidence contracts/common.md#principled-implementation Retention requires a failed envelope, a declared epoch, and the same current promise; success with one missing output cannot become a generation-wide verdict.
  * @evidence contracts/common.md#clear-and-simple-design One WeakMap stores the existing or newly wrapped verdict for that promise, keeping pass identity in the error instead of adding another cache-entry format.
@@ -37,6 +39,7 @@ export function retainPassVerdict(
   epoch: number | undefined,
   result: ITtscCompilerTransformation,
   error: unknown,
+  wholeEnvironment?: string,
 ): TtscTerminalGenerationError | undefined {
   // Only an envelope that failed outright is a statement about the generation.
   // `selectTransformedSource` also throws for a file the compile simply has no
@@ -55,7 +58,12 @@ export function retainPassVerdict(
   if (existing !== undefined) {
     return existing;
   }
-  const verdict = new TtscPassVerdictError(error, epoch, result.type);
+  const verdict = new TtscPassVerdictError(
+    error,
+    epoch,
+    result,
+    wholeEnvironment,
+  );
   TERMINAL_TRANSFORM_GENERATIONS.set(generation, verdict);
   return verdict;
 }

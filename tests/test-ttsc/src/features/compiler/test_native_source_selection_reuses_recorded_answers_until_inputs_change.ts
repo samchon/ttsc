@@ -23,15 +23,13 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * 1. Select once, then again: the second answer needs no Go. Move each input of
  *    the selection, one at a time.
- * 2. Move variables only a bundler or a terminal reads, then the lookup path of
- *    the toolchain. Then share one batch of observations between two
- *    selections.
+ * 2. Count contributor reads, vary paths and share observations until Go runs.
  * 3. Select a directory Go refuses, and select in proposal mode.
  * 4. Move an input between its identity and Go's answer, then move it back. Then
  *    damage the record.
  *
- * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a fresh record store per call, as separate launches have; the case counts the Go commands each call starts.
- * @evidence contracts/testing.md#independent-expectations Whether `go list` runs is a literal per row, from what a selection reads: the module, its contributors and overlays, the declared compiler source, Go's variables and its settings file.
+ * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a fresh record store per call. The case counts Go commands and reads of the supplied contributor entries.
+ * @evidence contracts/testing.md#independent-expectations Each row predicts `go list` from the module, contributors, overlays, declared compiler source, Go variables and settings. A conflicting observation requires one settings query. Editing GOFLAGS in the file selects the tagged source.
  * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs against one edit per input, an unrelated variable against the toolchain lookup path, actual against proposal mode, a valid against an erroneous selection, an input that stood still against one that moved during the answer, and a whole against a damaged record.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` lists the copied files. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the request and every other answer.
  */
@@ -127,6 +125,46 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   assert.equal(again.listed, false);
   assert.equal(again.value.Name, "main");
   assert.deepEqual(again.value.GoFiles, ["main.go"]);
+  const discarded: NodeJS.ProcessEnv[] = [{ GOTMPDIR: root }];
+  if (process.platform !== "win32") discarded.push({ goflags: "-tags=tagged" });
+  assert.deepEqual(
+    discarded.map((extra) => own({ ...base, ...extra }).listed),
+    discarded.map(() => false),
+    "discarded variables triggered another package selection",
+  );
+
+  // A contributor already has a position in the identity of this request.
+  let entryReads = 0;
+  const linked = Array.from({ length: 12 }, (_, index) => ({
+    name: `rule${index}`,
+    source: contributor,
+    get entry() {
+      ++entryReads;
+      return `./contrib/rule${index}`;
+    },
+  }));
+  const selectContributors = () =>
+    listed((identities) =>
+      NativeSourcePackages.inspect({
+        source: module,
+        pluginName: "batch",
+        env: base,
+        identities,
+        packages: [{ entry: "./cmd/tool" }, ...linked],
+        readings: { overlays: [] },
+      }),
+    );
+  const cold = selectContributors();
+  assert.equal(cold.listed, true);
+  assert.deepEqual(
+    cold.value.map((item) => item.Name),
+    ["main", ...linked.map(() => "rule")],
+  );
+  // The identity, the copy target and the list request each need the name.
+  assert.ok(entryReads <= 3 * linked.length, "repeated selection entry scan");
+  entryReads = 0;
+  assert.equal(selectContributors().listed, false);
+  assert.equal(entryReads, linked.length);
 
   // Each input is one row: unchanged it needs no Go, moved it does.
   const ledger = new TestFailureLedger();
@@ -164,7 +202,9 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
     "a variable of Go is an input",
   );
   fs.writeFileSync(settings, "GOFLAGS=-tags=tagged\n");
-  assert.deepEqual(own().value.GoFiles, ["main.go", "tagged.go"]);
+  const edited = own();
+  assert.equal(edited.listed, true, "ignored the settings edit");
+  assert.deepEqual(edited.value.GoFiles, ["main.go", "tagged.go"]);
 
   // 2. The workspace asks what can select another toolchain, and no more.
   const workspaces = () =>
@@ -195,9 +235,25 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   assert.ok(observed.observed > 0);
   assert.equal(observed.observed, shared.size, "no input is asked twice");
   assert.deepEqual(batch(), { listed: false, observed: 0 });
-  assert.ok(shared.has(settings));
+  // A conflict requires a fresh settings query. It also ends the batch
+  // (#3242), so the unchanged file can still prove the package selection.
+  const signature = shared.get(settings);
+  assert.ok(signature);
+  const before = go.commands.length;
   shared.set(settings, "moved");
-  assert.equal(batch().listed, true);
+  assert.equal(
+    batch().listed,
+    false,
+    "relisted unchanged packages after refreshing settings",
+  );
+  const queries = go.commands.slice(before);
+  assert.equal(
+    queries.filter((args) => args.includes("GOFLAGS")).length,
+    1,
+    "expected one settings query",
+  );
+  assert.equal(shared.get(settings), signature);
+  assert.deepEqual(batch(), { listed: false, observed: 0 });
 
   // 3. Neither an error nor the other mode answers for a selection.
   const empty = path.join(module, "cmd", "empty");

@@ -1,7 +1,9 @@
 import { MANAGED_PROJECT_RECORDS } from "../../bridge/MANAGED_PROJECT_RECORDS";
+import type { TtscProjectGenerationWatch } from "./TtscProjectGenerationWatch";
 import type { TtscProjectRegistration } from "./TtscProjectRegistration";
 import type { TtscWatchInput } from "./TtscWatchInput";
 import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
+import { WATCH_PROJECT_GENERATION } from "./WATCH_PROJECT_GENERATION";
 
 /**
  * How a host learns what one delivery depends on. A host takes one of two
@@ -32,28 +34,28 @@ import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
  */
 export interface TtscTransformHooks {
   /**
-   * Join a shared compiler generation with this module's routing and membership
-   * inputs. `owner` names the generation and `project` the project it compiled,
-   * which its later generations share. The callback can use `affected` to
-   * decide if changed paths reach a module of the generation. Returning false
-   * requests ordinary per-module registration.
+   * Register the generation's inputs and this module's local inputs together.
+   * Call `affected` with resolved native paths to check this module against the
+   * current contents of the set. Return false for flat registration.
    *
-   * @evidence contracts/common.md#principled-implementation The callback receives the generation owner, its project and its input set, the module's input set, and the generation's invalidation predicate over its modules.
-   * @evidence contracts/common.md#clear-and-simple-design The callback separates group registration from module dependency selection and reports whether it accepted the handoff.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Refusal keeps the flat dependency handoff. Joining a group still supplies module-local inputs and the affected predicate.
-   * @evidence contracts/common.md#meaningful-documentation The comment explains the two input sets, the predicate and the return value.
-   * @evidence contracts/portability.md#os-neutral-implementation Both input sets carry native watch spellings, and the predicate receives native spellings reported by the observer.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms The declaration supplies a callback shape. Its implementation owns registration costs.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The host decides whether its generation registrations can be shared.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The declaration retains no input set or native watcher.
+   * @evidence contracts/common.md#principled-implementation The four arguments bind the predicate to this delivery as in v0.41.2 (samchon/ttsc#3508).
+   * @evidence contracts/common.md#clear-and-simple-design Hosts need only supply the changed paths for this module.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Refusal retains the per-module handoff.
+   * @evidence contracts/common.md#meaningful-documentation The comment specifies the path set and refusal.
+   * @evidence contracts/portability.md#os-neutral-implementation Changes use the native spellings registered with the host.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The host implements registration.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The host owns grouping.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature retains no data.
    */
   watchGeneration?: (
     owner: string,
-    project: string,
     inputs: readonly TtscWatchInput[],
     local: readonly TtscWatchInput[],
-    affected: (file: string, changed: ReadonlySet<string>) => boolean,
+    affected: (changed: ReadonlySet<string>) => boolean,
   ) => boolean;
+
+  /** Register a project group in place of the public generation hook. */
+  [WATCH_PROJECT_GENERATION]?: TtscProjectGenerationWatch;
 
   /**
    * Native config already selected by the host for this delivered module.
@@ -88,7 +90,8 @@ export interface TtscTransformHooks {
    * successful result, so replacing hosts should retain those spellings until
    * the next successful delivery. The third argument carries the generation's
    * environment reads for hosts that include non-file inputs in their
-   * persistent keys.
+   * persistent keys. The fourth argument is the compiler environment digest
+   * when a plugin did not declare all of its reads.
    */
   addWatchFiles?: TtscAddWatchFiles;
 
@@ -237,7 +240,9 @@ export type TtscAddWatchFile = (
 ) => void;
 
 /**
- * Receive a readonly input batch and its recorded environment reads.
+ * Receive a readonly input batch and its recorded environment reads. When a
+ * plugin leaves reads undeclared, persistent caches must also compare the
+ * fourth argument with the current compiler environment digest.
  *
  * @evidence contracts/common.md#principled-implementation The batch and optional failure flag express replacement versus recovery delivery; optional environment reads retain non-file inputs for persistent keys.
  * @evidence contracts/common.md#clear-and-simple-design A single named function signature preserves the optional flag and original function-property assignability.
@@ -258,6 +263,7 @@ export type TtscAddWatchFiles = (
   inputs: readonly TtscWatchInput[],
   failed?: boolean,
   environmentInputs?: Readonly<Record<string, string | null>>,
+  wholeEnvironment?: string,
 ) => void;
 
 /**

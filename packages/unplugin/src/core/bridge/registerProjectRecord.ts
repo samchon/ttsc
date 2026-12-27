@@ -1,6 +1,7 @@
 import type { TtscProjectRegistration } from "../transform/watch/TtscProjectRegistration";
 import type { HostWatchBridge } from "./HostWatchBridge";
 import { MANAGED_PROJECT_RECORDS } from "./MANAGED_PROJECT_RECORDS";
+import { PROJECT_BATCH_MATCHERS } from "./PROJECT_BATCH_MATCHERS";
 import { projectSignals } from "./projectSignals";
 import { signalProjectRecordFile } from "./signalProjectRecordFile";
 
@@ -32,7 +33,8 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  * @evidence contracts/common.md#principled-implementation
  *   Watching sessions register generation inputs with the bridge before the
  *   host is handed the files; one-shot hosts need only those persisted
- *   dependencies for their next-start proof.
+ *   dependencies for their next-start proof. The bridge owns immutable
+ *   batches, so it can use the grouped predicate for this registration.
  * @evidence contracts/common.md#clear-and-simple-design
  *   One operation coordinates the two ownership boundaries without embedding
  *   filesystem validation or bundler-specific watcher behavior.
@@ -74,7 +76,12 @@ export function registerProjectRecord(props: {
   look?: Parameters<typeof projectSignals.ensure>[4];
 }): string | undefined {
   const { module, registration } = props;
-  const { affected, digest, failed, inputs, record } = registration;
+  const { digest, failed, inputs, record } = registration;
+  const affected =
+    registration.affected === undefined
+      ? undefined
+      : (PROJECT_BATCH_MATCHERS.get(registration.affected) ??
+        registration.affected);
   const privateStorage = registration[MANAGED_PROJECT_RECORDS] === true;
   const files =
     module === undefined

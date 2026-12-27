@@ -26,9 +26,10 @@ import (
 // depends on inputs the answer did not name, so no change set relative to the
 // answer describes it, and the next generation loads one.
 type transformGeneration struct {
-  session *driver.Session
-  args    []string
-  cwd     string
+  session        *driver.Session
+  args           []string
+  cwd            string
+  semanticConfig string
   // graph describes the session's Program.
   graph *driver.TransformGraph
 
@@ -46,6 +47,10 @@ type transformGeneration struct {
 // transformAnswer is what the host remembers of an answer it delivered: enough
 // to tell which entries of the next one differ, without the printed text.
 type transformAnswer struct {
+  // A failed delivery can leave the current Program and arguments different
+  // from those that produced the client's text and maps (#3243).
+  sourceOnly   bool
+  preamble     string
   prints       map[string]printedSource
   dependencies map[string][]string
   complete     []string
@@ -108,16 +113,16 @@ type transformOutput struct {
 }
 
 // printSources returns the outputs the client does not hold yet, in the order
-// of sources. The printer is a function of the tree, so a tree that was printed
-// before, one a source projection kept included, needs no print; any other
-// output is left out when its digest is the held one (samchon/ttsc#2162).
+// of sources. A held tree needs no print only in the same output mode and
+// with the same preamble for map correction. Any new print with the held
+// digest is still omitted (samchon/ttsc#2162).
 //
-// print fills an output's text and source map from its tree. It is called on
-// several workers at once, as the compiler emits its files.
+// The caller gives up sources so the pending and published lists can each
+// reuse its storage. Workers fill the text and map of distinct entries.
 func (run *transformRun) printSources(sources []transformOutput, workers int, print func(*transformOutput)) []transformOutput {
   pending := sources
-  if run != nil && run.base != nil {
-    pending = make([]transformOutput, 0, len(sources))
+  if run != nil && run.base != nil && run.base.sourceOnly == run.next.sourceOnly && run.base.preamble == run.next.preamble {
+    pending = sources[:0]
     for _, source := range sources {
       if held, known := run.base.prints[source.key]; known && held.file == weak.Make(source.file) {
         run.next.prints[source.key] = held
@@ -125,6 +130,9 @@ func (run *transformRun) printSources(sources []transformOutput, workers int, pr
         pending = append(pending, source)
       }
     }
+  }
+  if len(pending) == 0 {
+    return pending
   }
   var taken atomic.Int64
   var group sync.WaitGroup

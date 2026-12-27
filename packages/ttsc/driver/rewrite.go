@@ -21,6 +21,7 @@ import (
   "slices"
   "strings"
   "sync"
+  "weak"
 
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -127,10 +128,9 @@ func (rs *RewriteSet) Len() int {
 const RewriteSentinel = "/* @ttsc-rewritten */"
 
 // EmitAll runs tsgo's emitter, patching every registered plugin-owned call in
-// the output. Returns native emit diagnostics; returned writer/patch callback errors
-// become native write diagnostics. The separate error reports early program
-// admission or linked-hook failure. When
-// `writeFile` is nil, output is written through DefaultWriteFile.
+// the output. Writer and patch errors become native write diagnostics.
+// The separate error reports failure to admit the program, run a linked
+// hook or isolate a new check. A nil writer selects DefaultWriteFile.
 //
 // `writeFile` does not need to be concurrency-safe: emit() funnels every
 // invocation through one mutex, so the callback never runs on two goroutines
@@ -142,13 +142,14 @@ const RewriteSentinel = "/* @ttsc-rewritten */"
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain result errors, default writer, and callback serialization following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Delegated emission uses native lexical output containment and the program's reported case policy; the default writer uses native filesystem APIs, while custom destination effects remain caller-owned.
 // @evidence contracts/performance.md#efficient-algorithms Whole-program native generation and callback source association, upstream parsing and ordered call selection process source, registered-path and output bytes. The callback mutex serializes rewriting and destination work, including arbitrary caller writer costs; diagnostic conversion adds returned findings/text work.
-// @evidence contracts/performance.md#reuse-equivalent-work Delegated emission reuses the current loaded program and generation-latched linked hooks; cursors are shared only within this emit invocation and each affected output is parsed once for call, import and marker identity, not across subsequent emits.
+// @evidence contracts/performance.md#reuse-equivalent-work Loaded sources and linked hooks serve the generation. A gate after a global finding and any emit before a resident incremental report need separate checkers. Each affected output is parsed once per invocation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Emit-local cursors grow with encountered source keys; each callback temporarily owns one parsed output and its executable-call ranges without a configured byte or call cap. Local ownership ends on return, while native program/checker state, supplied descriptors, writer effects and returned results remain with their owners; Close releases a checker lease rather than all those values or disk output.
 func (p *Program) EmitAll(rs *RewriteSet, writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
   return p.emit(rs, nil, writeFile)
 }
 
 // EmitAllRaw runs TypeScript-Go emit without ttsc output-text rewrites.
+// It returns an error if a new gate cannot run with independent checkers.
 //
 // `writeFile` does not need to be concurrency-safe: like EmitAll, EmitAllRaw
 // funnels every invocation through one mutex, so the callback never runs on
@@ -168,15 +169,26 @@ func (p *Program) EmitAll(rs *RewriteSet, writeFile shimcompiler.WriteFile) (*sh
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes raw output and guaranteed callback serialization following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Native containment resolves compiler paths with its case policy, and DefaultWriteFile uses native filesystem APIs.
 // @evidence contracts/performance.md#efficient-algorithms Native generation processes the current program and emitted text; serialized callbacks add lexical path-containment and default filesystem or arbitrary caller-writer costs. Result diagnostics require conversion. Native threading policy remains selected by the loaded program, with no measured claim that callback serialization is inexpensive.
-// @evidence contracts/performance.md#reuse-equivalent-work The loaded program and latched linked-hook outcome are reused by emission instead of loading an independent compiler instance.
+// @evidence contracts/performance.md#reuse-equivalent-work Emission shares the loaded sources and linked-hook outcome. A gated project reports before its hooks, so neither the gate nor a later report parses again. A gate after a global finding and any emit before a resident incremental report need their own pool over those sources.
 // @evidence contracts/performance.md#bound-retention-and-release-resources This call adds no persistent output cache or checker lease. Native program/checker state and returned output/diagnostic data remain reachable through their respective owners; writer handles, retained buffers or disk artifacts follow the selected writer's policy. Program.Close releases its checker lease, not all program state or destination output.
 func (p *Program) EmitAllRaw(writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
   if p == nil || p.TSProgram == nil {
     return nil, nil, errors.New("driver: nil program")
   }
+  if err := p.checkBeforeHooks(false); err != nil {
+    return nil, nil, err
+  }
   if err := p.ApplyLinkedPlugins(); err != nil {
     return nil, nil, err
   }
+  program, err := p.programForEmit(false)
+  if err != nil {
+    return nil, nil, err
+  }
+  return p.emitAllRaw(program, writeFile)
+}
+
+func (p *Program) emitAllRaw(program *shimcompiler.Program, writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
   // Native emission may invoke WriteFile concurrently under its selected
   // threading policy. Serialize the whole callback
   // under wfMu so a plugin's output rewriter sees one writer at a time: a
@@ -201,9 +213,12 @@ func (p *Program) EmitAllRaw(writeFile shimcompiler.WriteFile) (*shimcompiler.Em
     }
     return DefaultWriteFile(string(fileName), text)
   }
-  result := p.emitProgram(shimcompiler.EmitOptions{
+  result, err := p.emitProgram(program, shimcompiler.EmitOptions{
     WriteFile: wf,
   })
+  if err != nil {
+    return nil, nil, err
+  }
   return result, p.convertProgramDiagnostics(result.Diagnostics), nil
 }
 
@@ -216,9 +231,10 @@ func (p *Program) EmitAllRaw(writeFile shimcompiler.WriteFile) (*shimcompiler.Em
 // emit diagnostics) and the exact number of files semantically checked in this
 // call (0 when NoCheck is enabled). A Program whose linked plugins mutated ASTs
 // cannot reuse text-keyed build information and runs with empty buildInfoBytes.
+// Failure to isolate checking returns an error before writing any output.
 //
-// @evidence contracts/common.md#principled-implementation Delegates incremental affected-file calculation, semantic checking, emit and build-info serialization to upstream via shimcompiler.EmitFromBuildInfo while retaining serialized writeFile and outDir containment.
-// @evidence contracts/common.md#clear-and-simple-design One method coordinates incremental check and emit for plugin-free snapshot hosts alongside EmitAllRaw without duplicating emit serialization.
+// @evidence contracts/common.md#principled-implementation The compiler builds references and checks over the sources as loaded. The trees that the plugins left supply the output.
+// @evidence contracts/common.md#clear-and-simple-design Both build information paths share the same incremental wrapper and diagnostic filter.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts AST-mutating plugins discard buildInfoBytes rather than trusting source text over mutated trees, and invalid build info falls back to full compilation.
 // @evidence contracts/common.md#meaningful-documentation Native prose states affected-file scope, fallback cases, checked-file count semantics and the clean-AST guard.
 // @evidence contracts/portability.md#os-neutral-implementation Containment uses the Program's reported case policy and lexical outDir check; buildInfoBytes stays in memory without platform path assumptions.
@@ -229,11 +245,15 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
   if p == nil || p.TSProgram == nil {
     return nil, nil, 0, errors.New("driver: nil program")
   }
+  if err := p.checkBeforeHooks(true); err != nil {
+    return nil, nil, 0, err
+  }
   if err := p.ApplyLinkedPlugins(); err != nil {
     return nil, nil, 0, err
   }
-  if !p.astsClean() {
-    buildInfoBytes = nil
+  program, err := p.programForEmit(true)
+  if err != nil {
+    return nil, nil, 0, err
   }
   var wfMu sync.Mutex
   wf := func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
@@ -250,30 +270,27 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
     }
     return DefaultWriteFile(string(fileName), text)
   }
-  result, rawDiags, checked := shimcompiler.EmitFromBuildInfo(
-    context.Background(),
-    p.TSProgram,
-    p.ParsedConfig,
-    buildInfoBytes,
-    shimcompiler.EmitOptions{WriteFile: wf},
-    filterDiagnostics,
-  )
+  result, rawDiags, checked, err := p.emitWithBuildInfo(program, shimcompiler.EmitOptions{WriteFile: wf}, true, buildInfoBytes)
+  if err != nil {
+    return nil, nil, 0, err
+  }
   return result, p.convertProgramDiagnostics(rawDiags), checked, nil
 }
 
-// EmitFile passes target to native emission through EmitAll's shared rewrite
-// pipeline. A nil target selects whole-program emission. Native emit owns the
-// selected target's output/diagnostic scope and returned writer errors become
-// emit diagnostics, while early admission or linked-hook failure returns error.
+// EmitFile emits the current source named by target. A nil target selects
+// the whole program. The noEmitOnError gate covers only this file and judges
+// its source as loaded, even after a linked hook edited it (#3554). The writer
+// uses the imports resolved before the hooks ran (#2911, #3517). A missing
+// file or a refused check returns an error. Writer errors become diagnostics.
 //
 // @evidence contracts/common.md#principled-implementation Targeted emission uses the same rewrite, failure, and writer policy as whole-program emission.
 // @evidence contracts/common.md#clear-and-simple-design One target parameter delegates to the shared emit owner.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No special single-file path bypasses registered hooks or containment.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies single-source emission and shared policy following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Delegated output containment uses native lexical compiler paths and its reported case policy; the default native writer and caller-supplied writer retain their own destination semantics.
-// @evidence contracts/performance.md#efficient-algorithms Target selection remains native; delegated source generation, output association, upstream parsing/call selection/splice work and diagnostic conversion depend on reached inputs and emitted text. Callback serialization includes actual writer work and lock contention, without a constant-cost or target-only-computation claim.
-// @evidence contracts/performance.md#reuse-equivalent-work The current program and generation-latched hooks are reused, with cursors shared only within this delegated emit and one parsed tree serving each affected output; a later invocation owns fresh cursors and trees.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Delegated invocation-local source cursors and per-output parsed call ranges have no configured source/byte/call cap and lose local ownership on return. Supplied descriptors, native program/checker state, returned data and writer artifacts may outlive the call under their owners; this wrapper does not release them or acquire another checker lease.
+// @evidence contracts/performance.md#efficient-algorithms A gate or pending incremental report costs one file list and index copy. The first gate after a hook parses the project sources again unless a clean report exists. Rewriting processes registered paths and emitted text under the writer lock.
+// @evidence contracts/performance.md#reuse-equivalent-work Independent gates cannot share late globals. Linked writes need the original checker to retain alias targets and value references even after a plugin removes their uses. Rewrites share cursors within one emit.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only the invocation owns the temporary checker pool and rewrite cursors. Returned findings, writer data and original sources can outlive it without a byte cap.
 func (p *Program) EmitFile(rs *RewriteSet, target *ast.SourceFile, writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
   return p.emit(rs, target, writeFile)
 }
@@ -281,6 +298,12 @@ func (p *Program) EmitFile(rs *RewriteSet, target *ast.SourceFile, writeFile shi
 func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
   if p == nil || p.TSProgram == nil {
     return nil, nil, errors.New("driver: nil program")
+  }
+  // One file needs no report of the others.
+  if target == nil {
+    if err := p.checkBeforeHooks(false); err != nil {
+      return nil, nil, err
+    }
   }
   if err := p.ApplyLinkedPlugins(); err != nil {
     return nil, nil, err
@@ -325,11 +348,78 @@ func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcom
     return DefaultWriteFile(string(fileName), patched)
   }
 
-  result := p.emitProgram(shimcompiler.TargetedEmitOptions(target, wf))
+  var result *shimcompiler.EmitResult
+  if target == nil {
+    program, err := p.programForEmit(false)
+    if err != nil {
+      return nil, nil, err
+    }
+    result, err = p.emitProgram(program, shimcompiler.EmitOptions{WriteFile: wf})
+    if err != nil {
+      return nil, nil, err
+    }
+  } else {
+    // The checker pool indexes the original source, even when SourceFiles
+    // supplied a projected tree. A missing target must never emit everything.
+    file := p.TSProgram.GetSourceFile(target.FileName())
+    if file == nil {
+      return nil, nil, fmt.Errorf("driver: unknown emit source %q", target.FileName())
+    }
+    var err error
+    result, err = p.emitFile(shimcompiler.TargetedEmitOptions(file, wf))
+    if err != nil {
+      return nil, nil, fmt.Errorf("driver: file emit: %w", err)
+    }
+  }
   return result, p.convertProgramDiagnostics(result.Diagnostics), nil
 }
 
-// emitProgram runs one whole-program or single-file emit, taking tsgo's
+func (p *Program) emitFile(emit shimcompiler.EmitOptions) (*shimcompiler.EmitResult, error) {
+  options := p.TSProgram.Options()
+  if options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() || p.transformed {
+    program, err := p.programForEmit(false)
+    if err != nil {
+      return nil, err
+    }
+    return p.emitPlain(program, emit)
+  }
+  checking, err := p.incremental.IndependentProgram(p.TSProgram)
+  if err != nil {
+    return nil, err
+  }
+  return p.emitPlain(checking, emit)
+}
+
+// Even an unguarded declaration emit can raise a global. Until the first
+// resident report, keep its checker pool free of globals from an emit. Its
+// snapshot must name the very program the next edit will advance (#3517).
+//
+// Only the loaded checker knows the import targets and uses from before a hook
+// edited the trees, so it writes them. sourceGate and emitWithBuildInfo choose
+// who checks them.
+func (p *Program) programForEmit(checks bool) (*shimcompiler.Program, error) {
+  options := p.TSProgram.Options()
+  if p.transformed || !checks && options.NoEmit.IsTrue() {
+    return p.TSProgram, nil
+  }
+  if p.IncrementalDiagnostics() && p.wholeDiagnosticsOf != p.TSProgram {
+    return p.incremental.IndependentProgram(p.TSProgram)
+  }
+  program := p.TSProgram
+  if checks || options.NoEmitOnError.IsTrue() {
+    var err error
+    program, err = p.checkingProgram()
+    if err != nil {
+      return nil, err
+    }
+  }
+  if program == p.TSProgram {
+    p.usedForEmit = weak.Make(program)
+  }
+  return program, nil
+}
+
+// emitProgram runs one whole-program emit, taking tsgo's
 // incremental lane when the resolved compiler options ask for build
 // information.
 //
@@ -350,22 +440,122 @@ func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcom
 // driver withholds. When only those closed it, both lanes ask for the
 // declaration errors the withheld findings hid, and emit with the option off
 // when there are none (samchon/ttsc#2462).
-func (p *Program) emitProgram(emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
+func (p *Program) emitProgram(program *shimcompiler.Program, emit shimcompiler.EmitOptions) (*shimcompiler.EmitResult, error) {
+  if p.emitsBuildInfo() {
+    result, _, _, err := p.emitWithBuildInfo(program, emit, false, nil)
+    return result, err
+  }
+  return p.emitPlain(program, emit)
+}
+
+// Only parsed trees can reuse a text-keyed snapshot. A fresh snapshot
+// still needs the parsed module names to collect references (#3536).
+func (p *Program) emitWithBuildInfo(program *shimcompiler.Program, emit shimcompiler.EmitOptions, check bool, previous []byte) (*shimcompiler.EmitResult, []*ast.Diagnostic, int, error) {
   ctx := context.Background()
-  if shimcompiler.EmitsWholeProgram(emit) && p.emitsBuildInfo() {
-    return shimcompiler.EmitFreshWithBuildInfo(ctx, p.TSProgram, emit, filterDiagnostics)
+  if len(previous) != 0 && p.astsClean() {
+    result, diagnostics, checked := shimcompiler.EmitFromBuildInfoFiltered(ctx, program, p.ParsedConfig, previous, emit, filterDiagnostics)
+    return result, diagnostics, checked, nil
   }
-  result := p.TSProgram.Emit(ctx, emit)
-  options := p.TSProgram.Options()
+  state := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
+  var parsedNames, prepare func() func()
+  if len(p.imports) != 0 {
+    parsedNames = p.checkImports
+    prepare = func() func() { return p.declarationImports(program, emit) }
+  }
+  checking := program
+  if p.transformed {
+    options := program.Options()
+    if check || !options.NoEmit.IsTrue() && options.NoEmitOnError.IsTrue() {
+      // Build information cannot record a plugin's own error.
+      if len(p.queried) != 0 {
+        if closed, err := p.sourceGate(ctx, nil); err != nil || closed != nil {
+          if err != nil {
+            return nil, nil, 0, err
+          }
+          return closed, closed.Diagnostics, 0, nil
+        }
+      }
+      var err error
+      checking, err = p.checkingProgram()
+      if err != nil {
+        return nil, nil, 0, err
+      }
+    }
+    defer p.forgetAnswers()
+  }
+  result, diagnostics, checked := state.EmitWithDeclarationImports(ctx, checking, program, emit, check, parsedNames, prepare)
+  return result, diagnostics, checked, nil
+}
+
+// forgetAnswers runs after a pass that printed edited trees. A lookup by an
+// edited name or an inserted declaration can leave findings of its own on the
+// loaded checker, which the next check would take for the source's (#3554).
+func (p *Program) forgetAnswers() {
+  p.answered = weak.Pointer[shimcompiler.Program]{}
+}
+
+// Trees that no hook edited go through the compiler's own gate, with one
+// checker pool for every stage.
+func (p *Program) emitPlain(program *shimcompiler.Program, emit shimcompiler.EmitOptions) (*shimcompiler.EmitResult, error) {
+  ctx := context.Background()
+  options := program.Options()
+  if p.transformed {
+    defer p.forgetAnswers()
+    if options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() {
+      return p.emitNative(ctx, program, emit), nil
+    }
+    if closed, err := p.sourceGate(ctx, emit.TargetSourceFiles); err != nil || closed != nil {
+      return closed, err
+    }
+    return p.emitPastGate(ctx, program, emit), nil
+  }
+  result := p.emitNative(ctx, program, emit)
   if !result.EmitSkipped || options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() || !onlyWithheld(result.Diagnostics) {
-    return result
+    return result, nil
   }
-  if closed := closedGate(ctx, p.TSProgram, emit.TargetSourceFiles); closed != nil {
-    return closed
+  if closed := p.closedGate(ctx, program, emit.TargetSourceFiles); closed != nil {
+    return closed, nil
   }
+  return p.emitPastGate(ctx, program, emit), nil
+}
+
+func (p *Program) emitPastGate(ctx context.Context, program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
+  options := program.Options()
   options.NoEmitOnError = shimcore.TSFalse
   defer func() { options.NoEmitOnError = shimcore.TSTrue }()
-  return p.TSProgram.Emit(ctx, emit)
+  return p.emitNative(ctx, program, emit)
+}
+
+// The declaration-only view of an augmentation must not elide the runtime
+// binding. Both passes retain the selected targets and serialized writer.
+func (p *Program) emitNative(ctx context.Context, program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
+  if len(p.imports) == 0 || program.Options().NoEmit.IsTrue() && emit.EmitOnly != shimcompiler.EmitOnlyBuilderSignature {
+    return program.Emit(ctx, emit)
+  }
+  restore := p.declarationImports(program, emit)
+  if restore == nil {
+    return program.Emit(ctx, emit)
+  }
+  declarations := func() *shimcompiler.EmitResult {
+    defer restore()
+    options := emit
+    if options.EmitOnly == shimcompiler.EmitAll {
+      options.EmitOnly = shimcompiler.EmitOnlyDts
+    }
+    return program.Emit(ctx, options)
+  }()
+  if ctx.Err() != nil {
+    return nil
+  }
+  if emit.EmitOnly != shimcompiler.EmitAll || program.Options().EmitDeclarationOnly.IsTrue() {
+    return declarations
+  }
+  emit.EmitOnly = shimcompiler.EmitOnlyJs
+  scripts := program.Emit(ctx, emit)
+  if ctx.Err() != nil {
+    return nil
+  }
+  return shimcompiler.CombineEmitResults([]*shimcompiler.EmitResult{declarations, scripts})
 }
 
 // emitsBuildInfo reports whether this program's resolved options ask tsgo to

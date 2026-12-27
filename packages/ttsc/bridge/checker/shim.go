@@ -18,6 +18,49 @@ import (
   _ "unsafe"
 )
 
+// GetDeclarationModifierFlagsFromSymbol returns the compiler's declaration
+// modifiers for a non-nil symbol, including synthetic symbols.
+//
+// @evidence contracts/common.md#principled-implementation Upstream accounts for synthetic flags and the declaration.
+// @evidence contracts/common.md#clear-and-simple-design The operation returns the compiler's own flags.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No local modifier inference is involved.
+// @evidence contracts/common.md#meaningful-documentation The summary identifies the expected symbol and synthetic case.
+// @evidence contracts/performance.md#efficient-algorithms One call delegates declaration selection and modifier lookup.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The checker owns any previously computed symbol data.
+// @evidence contracts/performance.md#bound-retention-and-release-resources No additional reference to the symbol survives the call.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This operation uses only compiler objects in memory.
+func GetDeclarationModifierFlagsFromSymbol(symbol *innerast.Symbol) innerast.ModifierFlags {
+  return innerchecker.GetDeclarationModifierFlagsFromSymbol(symbol)
+}
+
+// NodeBuilder builds syntax from checked types and symbols. Use it under the
+// same exclusive access as its checker, within the emit context's lifetime.
+//
+// @evidence contracts/common.md#principled-implementation An alias preserves compiler identity and method behavior.
+// @evidence contracts/common.md#clear-and-simple-design The compiler already owns the complete operation set.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The bridge never copies private state.
+// @evidence contracts/common.md#meaningful-documentation The prose covers checker and emit ownership.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The alias performs no conversion.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The alias creates no builder.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type alias retains no checker.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This operation uses only compiler objects in memory.
+type NodeBuilder = innerchecker.NodeBuilder
+
+// NewNodeBuilder creates a builder for a checker and a compatible emit context.
+// Use WithNodeBuilderContext for operations requiring a scoped NodeBuilderImpl.
+//
+// @evidence contracts/common.md#principled-implementation The upstream constructor ties the new builder to its checker and emit context.
+// @evidence contracts/common.md#clear-and-simple-design Both the scoped helper and direct callers use the same constructor.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The caller receives an initialized compiler builder.
+// @evidence contracts/common.md#meaningful-documentation The summary distinguishes the scoped implementation from this public builder.
+// @evidence contracts/performance.md#efficient-algorithms The compiler allocates one context stack and builder state without cloning the checker.
+// @evidence contracts/performance.md#reuse-equivalent-work Each conversion owner needs its own mutable context stack.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the builder and keeps its checker and emit context alive.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This operation uses only compiler objects in memory.
+func NewNodeBuilder(ch *Checker, emitContext *innerprinter.EmitContext) *NodeBuilder {
+  return innerchecker.NewNodeBuilder(ch, emitContext)
+}
+
 // Checker owns the type graph and semantic queries for one compiler program.
 // Access shared instances under the mutex returned by NewChecker.
 //
@@ -166,7 +209,7 @@ type NodeBuilderImpl = innerchecker.NodeBuilderImpl
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This helper coordinates a borrowed context lifetime rather than completed or in-flight conversion sharing. Active callback state is isolated per invocation; semantic reuse belongs to the supplied checker, and no independent context-result cache/invalidation policy is installed.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Works on in-memory compiler nodes only; it accesses no path or filesystem.
 func WithNodeBuilderContext(ch *Checker, emitContext *innerprinter.EmitContext, enclosing *innerast.Node, use func(*NodeBuilderImpl) (*innerast.Node, error)) (*innerast.Node, error) {
-  builder := innerchecker.NewNodeBuilder(ch, emitContext)
+  builder := NewNodeBuilder(ch, emitContext)
   nodeBuilderEnterContext(builder, enclosing, innernodebuilder.FlagsNone, innernodebuilder.InternalFlagsNone, nil)
   exited := false
   defer func() {
@@ -440,7 +483,7 @@ func Checker_isValidClassMemberOverridePair(
     return false
   }
 
-  baseDeclarationFlags := innerchecker.GetDeclarationModifierFlagsFromSymbol(base)
+  baseDeclarationFlags := GetDeclarationModifierFlagsFromSymbol(base)
   basePropertyFlags := base.Flags() & innerast.SymbolFlagsPropertyOrAccessor
   derivedPropertyFlags := derived.Flags() & innerast.SymbolFlagsPropertyOrAccessor
   if basePropertyFlags != 0 && derivedPropertyFlags != 0 {

@@ -15,7 +15,7 @@ import { graphInputObservationCompatible } from "./graphInputObservationCompatib
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Conflicting predicate or listing values return no merged proof; a later predicate cannot silently repair the earlier contradictory observation.
  * @evidence contracts/common.md#meaningful-documentation Native prose specifies normalized inputs, significant listing order and conflict versus absence, without claiming live filesystem agreement.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation Compares normalized recorded predicate values in memory; native path grammar, identity resolution and live observation belong to the producer and validator.
- * @evidence contracts/performance.md#efficient-algorithms Six compiler predicates are compared, followed by a native kind/scope union with pairwise same-kind consistency checks and deterministic sorting. The native union costs quadratic predicate comparisons and linear retained records. Work and temporary strings follow repeated listing and path payload bytes, not just predicate count; no native input is read.
+ * @evidence contracts/performance.md#efficient-algorithms Repeated predicates are compared in work proportional to their serialized size, including the directory link list. The native union costs quadratic predicate comparisons and linear retained records. No native input is read.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Combines this duplicate pair without storing a memo or certifying reuse of native observations across captures.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a shallow merged record borrowing nested predicate values or no result; the envelope index owns retained lists and conflicts, and this operation acquires no resource or historical state.
  */
@@ -23,8 +23,15 @@ export function mergeGraphInputObservations(
   left: ITtscCompilerTransformation.IInputObservation,
   right: ITtscCompilerTransformation.IInputObservation,
 ): ITtscCompilerTransformation.IInputObservation | undefined {
+  if (
+    left.accessibleEntries !== undefined &&
+    right.accessibleEntries !== undefined &&
+    (left.directoryLinks === undefined) !== (right.directoryLinks === undefined)
+  )
+    return undefined;
   for (const property of [
     "accessibleEntries",
+    "directoryLinks",
     "directoryExists",
     "fileExists",
     "readFile",

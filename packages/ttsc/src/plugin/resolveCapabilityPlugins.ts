@@ -181,6 +181,7 @@ function resolveWithinProject(
     authority !== null
       ? readCapabilityResolution({
           cwd,
+          reserveBinaries: true,
           file: authority,
           tsconfig,
           version,
@@ -272,7 +273,10 @@ function resolveWithinProject(
           cwd,
           tsconfig,
           env,
-          identities: identities(),
+          identities: PluginContentIdentities.outside(
+            identities(),
+            Object.keys(answer.pluginSources),
+          ),
         }) === authority) &&
       loaded.descriptorReadsDeclared &&
       loaded.discoveryInputsComplete &&
@@ -481,6 +485,7 @@ function resolved(
             return false;
           const current = readCapabilityResolution({
             cwd,
+            reserveBinaries: true,
             file: authority,
             tsconfig,
             version: ttscBuildLabel(),

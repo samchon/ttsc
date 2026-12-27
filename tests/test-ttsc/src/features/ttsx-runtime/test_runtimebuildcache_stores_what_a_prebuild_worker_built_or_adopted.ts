@@ -17,13 +17,15 @@ import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structure
  * saved request keeps the build for the launcher.
  *
  * 1. Build fresh, publish, and require a record and no park request left.
- * 2. Build fresh without publishing, and require the launcher to park it.
- * 3. Adopt that parked build, publish, and require a record, no receipt and
- *    nothing parked again; a later request restores without building.
+ * 2. Build fresh without publishing. Replay the saved request after the move.
+ * 3. Adopt that build. An occupied address must leave it with the worker. Publish
+ *    it and require a later request to restore without building.
+ * 4. Occupy the next destination with a different job. Only freeing it lets the
+ *    launcher transfer the fresh outputs.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store runs a real producer over an owned tree; build counts, park request files, records and parked directories show which path each request took.
  * @evidence contracts/testing.md#independent-expectations The scenario decides which requests build, publish or park, so the expected files and counts follow from it rather than from the store's code.
- * @evidence contracts/testing.md#distinguishing-cases A published fresh build, an unpublished fresh build, and a published adoption separate withdrawing a request, keeping it for the launcher, and withdrawing an adoption receipt.
+ * @evidence contracts/testing.md#distinguishing-cases Publication withdraws fresh and adopted requests. A repeated move must preserve both the committed output and an unrelated job at an occupied address.
  * @evidence contracts/testing.md#execution-ownership The unit runner calls the portable store over an owned temporary tree; no compiler or product host runs and finally removes the tree.
  */
 export async function test_runtimebuildcache_stores_what_a_prebuild_worker_built_or_adopted(): Promise<void> {
@@ -95,6 +97,10 @@ export async function test_runtimebuildcache_stores_what_a_prebuild_worker_built
       const parks = path.join(runDir, "parks");
       return fs.existsSync(parks) ? fs.readdirSync(parks) : [];
     };
+    const planOf = (runDir: string): RuntimeBuildCache.ParkRequest => {
+      const file = path.join(runDir, "parks", requests(runDir)[0]!);
+      return JSON.parse(fs.readFileSync(file, "utf8"));
+    };
     const store = (suffix: string): string[] =>
       fs.existsSync(directory)
         ? fs
@@ -126,6 +132,8 @@ export async function test_runtimebuildcache_stores_what_a_prebuild_worker_built
     assert.equal(requests(stopped.runDir).length, 1);
     RuntimeBuildCache.parkRequested(stopped.runDir, directory);
     assert.equal(parked().length, 1, "the launcher parked it");
+    RuntimeBuildCache.parkRequested(stopped.runDir, directory);
+    assert.equal(parked().length, 1, "replay removed the committed park");
 
     // A worker that adopts the parked build stores it and takes back its
     // receipt, so the launcher parks nothing again.
@@ -134,6 +142,12 @@ export async function test_runtimebuildcache_stores_what_a_prebuild_worker_built
     assert.equal(adopted.text, "build 2");
     assert.deepEqual(parked(), [], "taken out of the store");
     assert.equal(requests(adopted.runDir).length, 1, "its receipt");
+    const carry = planOf(adopted.runDir);
+    fs.mkdirSync(carry.parked, { recursive: true });
+    RuntimeBuildCache.parkRequested(adopted.runDir, directory);
+    assert.deepEqual(fs.readdirSync(carry.parked), []);
+    assert.equal(fs.existsSync(carry.outputs), true);
+    fs.rmdirSync(carry.parked);
     await publish(adopted.publication);
     assert.deepEqual(requests(adopted.runDir), [], "stored, so taken back");
     RuntimeBuildCache.parkRequested(adopted.runDir, directory);
@@ -143,6 +157,26 @@ export async function test_runtimebuildcache_stores_what_a_prebuild_worker_built
     const restored = request("inline");
     assert.equal(builds, 2, "restored from the record");
     assert.equal(restored.text, "build 2");
+
+    for (const name of store(".json").concat(store(".bundle")))
+      fs.rmSync(path.join(directory, name));
+    const blocked = request("worker");
+    blocked.publication!.park();
+    const plan = planOf(blocked.runDir);
+    fs.mkdirSync(plan.parked, { recursive: true });
+    const job = path.join(plan.parked, "job.json");
+    fs.writeFileSync(job, "occupied");
+    RuntimeBuildCache.parkRequested(blocked.runDir, directory);
+    assert.equal(fs.readFileSync(job, "utf8"), "occupied");
+    assert.equal(
+      fs.readFileSync(path.join(plan.outputs, "index.js"), "utf8"),
+      "build 3",
+    );
+    fs.unlinkSync(job);
+    fs.rmdirSync(plan.parked);
+    RuntimeBuildCache.parkRequested(blocked.runDir, directory);
+    assert.equal(request("inline").text, "build 3");
+    assert.equal(builds, 3);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

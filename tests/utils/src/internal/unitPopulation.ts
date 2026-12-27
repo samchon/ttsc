@@ -30,6 +30,7 @@ export const unitPopulation: {
 
     // Windows names files in UTF-16, so no name or link target holds a byte
     // that is not text. The file system of macOS refuses such a name.
+    "TestArtifactDiskPathEncoding/linked_raw_parent": ["win32", "darwin"],
     TestLSPRawPluginSelectionRestartsWithoutEditorEvents: ["win32"],
     "TestLSPRawPluginSelectionRestartsWithoutEditorEvents/workspace-\uFFFD_metadata":
       ["darwin"],

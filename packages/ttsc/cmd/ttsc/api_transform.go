@@ -74,12 +74,13 @@ type apiTransformResult struct {
 //
 // The actual preparation supplies ForceNoEmit and resolved argv/cwd. This
 // wrapper owns its one LoadProgram call and closes a nonnil acquired Program
-// after the borrowed source-response operation returns. That response owner
+// after the borrowed source-response operation returns. A close error changes
+// success to status 3 without altering the envelope. The response owner
 // constructs the graph before linked source hooks and never emits files. Failed
 // config/argument parsing retains its actual recovery graph without a Program.
 // It asks for no OnFailurePluginInputs: the launcher runs this command only for
 // a project without native plugins, so nothing could report one.
-func (c command) runAPITransform(args []string) int {
+func (c command) runAPITransform(args []string) (code int) {
   request, code := c.prepareAPITransformInvocation(args)
   if code != 0 {
     return code
@@ -93,7 +94,7 @@ func (c command) runAPITransform(args []string) int {
     return 2
   }
   if prog != nil {
-    defer prog.Close()
+    defer c.closeProgram(prog, "ttsc api-transform", &code)
   }
   return c.writeTransformedProgramResponse(prog, diags, cwd, recovery)
 }
@@ -135,6 +136,11 @@ func (c command) writeTransformedProgramResponse(prog *driver.Program, diags []d
     // the original source's resolved references — the transform's inputs —
     // not the mutated output.
     graph = driver.NewTransformGraph(prog, cwd)
+    if prog.HasLinkedProgramPlugins() {
+      // The report describes the authored source as well. Taken now, it needs no
+      // second parse; the one below adds what the hooks failed to do.
+      prog.Diagnostics()
+    }
     for _, file := range prog.SourceFiles() {
       typescript[apiOutputKey(cwd, string(file.FileName()))] = file.Text()
     }

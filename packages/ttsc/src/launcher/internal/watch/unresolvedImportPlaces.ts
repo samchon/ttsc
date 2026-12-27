@@ -212,8 +212,8 @@ export function unresolvedImportPlaces(
 /**
  * How far the clock of a file time can lag: two ticks of the slowest kernel
  * clock, 15.6 ms on Windows. What started a build changed at least the 60 ms
- * before it that a batch waits (`scheduleWatchBuild`). So it never counts as
- * changed during the question that follows the build.
+ * before it that a batch waits (`WatchBatch`). So it never counts as changed
+ * during the question that follows the build.
  */
 const CLOCK_LAG_MS = 32;
 

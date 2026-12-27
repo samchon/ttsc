@@ -9,10 +9,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies the source-map inliner keeps its last 128 rewrites by use, so a file
  * served again is not rewritten and a long run holds no more than that.
  *
- * 1. Rewrite as many files as are kept, and serve the oldest of them again: it is
- *    not rewritten.
- * 2. Rewrite one more: the one used least recently leaves, and is the only one
- *    rewritten again.
+ * 1. Fill the cache. Serve the oldest file again without decoding its map.
+ * 2. Add a file and verify only the least recently used entry was evicted.
  *
  * @evidence contracts/testing.md#behavioral-verification The production inliner serves each file, and V8's own call counts tell which of them it rewrote.
  * @evidence contracts/testing.md#independent-expectations The counts follow from the stated bound of 128 and the order in which the files are served.
@@ -55,15 +53,14 @@ export async function test_ttsx_inline_source_map_keeps_its_latest_rewrites(): P
       await session.post("Profiler.takePreciseCoverage");
       for (const file of files) inlineServedSourceMap(text, file, sourceFile);
       const { result } = await session.post("Profiler.takePreciseCoverage");
-      assert.equal(
+      const calls = (target: string) =>
         result
           .filter(({ url }) => url.endsWith("/inlineServedSourceMap.ts"))
           .flatMap(({ functions }) => functions)
-          .filter(({ functionName }) => functionName === "rewrite")
-          .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
-        expected,
-        name,
-      );
+          .filter(({ functionName }) => functionName === target)
+          .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0);
+      assert.equal(calls("rewrite"), expected, name);
+      assert.equal(calls("decodeDataUri"), expected, "inline decode " + name);
     }
     await session.post("Profiler.stopPreciseCoverage");
   } finally {

@@ -1,3 +1,5 @@
+import { CompilerLine } from "./CompilerLine";
+import { CompilerTarget } from "./CompilerTarget";
 import { GoToolResolution } from "./GoToolResolution";
 import type { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import type { PluginContentIdentities } from "./PluginContentIdentities";
@@ -24,7 +26,8 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * executable digests from records instead of their bytes.
  *
  * @param directory The directory a build runs `go` in.
- * @param env The effective environment, `process.env` by default.
+ * @param env The caller environment, `process.env` by default. Compiler tag
+ *   selection runs before the build reading, just as it does in the loader.
  * @param witness Receives the paths the reading depends on and no variable
  *   carries (`hashPluginBuildEnvironment`).
  * @param identities Record store that lets a new process prove the SDK and
@@ -32,6 +35,8 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * @param currentReadings Optional caller-owned map sharing current native
  *   witness observations across one synchronous batch of recorded-answer
  *   checks.
+ * @param projectRoot Where compiler tag selection reads stored Go flags.
+ * @param batchFlags Selection already witnessed by the request owner.
  * @evidence contracts/common.md#principled-implementation The digest uses the same resolved compiler and environment serializer as the binary key, so reported toolchain state denotes the inputs actually used by the build.
  * @evidence contracts/common.md#clear-and-simple-design Compiler selection, executable resolution and hashing each stay with their owning helper; this function only composes one environment reading.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The result comes from real Go/environment inputs, not a fixed compiler version or a caller-specific substitute.
@@ -49,7 +54,18 @@ export function pluginBuildEnvironment(
   identities?: PluginContentIdentities.Store,
   currentReadings?: Map<string, string>,
   projectRoot?: string,
+  batchFlags?: string | null,
 ): string {
+  // Replay the same tag selection that precedes package and build admission.
+  env = CompilerTarget.buildEnv(
+    env,
+    CompilerLine.NEWEST,
+    projectRoot ?? directory,
+    identities,
+    undefined,
+    witness,
+    batchFlags,
+  );
   const goBinary = GoToolResolution.resolveGoToolForBuild(
     resolveGoCompiler(env).binary,
     env,

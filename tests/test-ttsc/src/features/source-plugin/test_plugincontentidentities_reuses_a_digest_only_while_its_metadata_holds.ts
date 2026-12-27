@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
+import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -16,8 +17,8 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * Every launch is a new process, so the record store is what spares a warm load
  * from reading every plugin source byte (#1722). A record that outlived an edit
  * would key a binary on stale sources, so each way content can change must
- * reread. Corrupting only the recorded digest distinguishes reuse from a fresh
- * reading: a reused record returns the corrupted value, a fresh one does not.
+ * reread. A checksummed record with an authored digest distinguishes reuse from
+ * a fresh reading.
  *
  * 1. Record a module's digest, corrupt it, and reopen the store as a new process
  *    would; unchanged separable metadata must return the record. Rewrite
@@ -93,11 +94,9 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
   assert.notEqual(pluginSourceDigest(module), corrupted);
   const corrupt = (): string => {
     const file = record();
-    const entry = JSON.parse(fs.readFileSync(file, "utf8")) as {
-      digest: string;
-    };
+    const entry = PluginCacheRecord.read(file) as { digest: string };
     entry.digest = corrupted;
-    fs.writeFileSync(file, JSON.stringify(entry));
+    fs.writeFileSync(file, PluginCacheRecord.encode(file, entry));
     return corrupted;
   };
   const failures: unknown[] = [];

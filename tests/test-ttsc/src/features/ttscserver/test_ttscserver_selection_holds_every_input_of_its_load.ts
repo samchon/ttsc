@@ -24,7 +24,8 @@ type SourceHolds = NonNullable<
  *    without entries, and each source is asked for its state with the project.
  *    One source of another state refuses the selection.
  * 2. The names, suffixes and directories a build passes over travel in their own
- *    member. A deferred input neither travels nor refuses.
+ *    member. A deferred input neither travels nor refuses. Replace a directory
+ *    with a file containing the reserved marker and check both proof states.
  * 3. A manifest only discovery read holds by what discovery reads, on Linux and
  *    macOS also when it is a link, and refuses once it is gone.
  * 4. Each kind of external input travels with the metadata of its kind, a missing
@@ -32,7 +33,7 @@ type SourceHolds = NonNullable<
  *
  * @evidence contracts/testing.md#behavioral-verification The real capture runs over real files, links and directories, and the value a session receives is compared whole.
  * @evidence contracts/testing.md#independent-expectations Digests are computed here from the authored text under the written framing, omissions are written out, and metadata comes from the native stat of the authored entry.
- * @evidence contracts/testing.md#distinguishing-cases Each kind of source and entry has a row of its own, with the changed state beside the held one. The rows of a linked manifest run on Linux and macOS only, because a file link needs a privilege on Windows.
+ * @evidence contracts/testing.md#distinguishing-cases Directory, omitted and missing proofs differ on the same file. A retained physical target can still invalidate an unproved file. Linked manifest rows run on Linux and macOS because Windows file links can require privileges.
  * @evidence contracts/testing.md#execution-ownership The unit owns its temporary directory; the answer of the Go tool is supplied, so no process starts.
  */
 export function test_ttscserver_selection_holds_every_input_of_its_load(): void {
@@ -147,6 +148,43 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
         hostInputHashes: { [deferred]: "another state" },
         hostInputs: [kept, deferred],
       }),
+      undefined,
+    ),
+  );
+
+  const candidate = at("candidate");
+  const marker = "ttsc:host-input:directory\0";
+  fs.mkdirSync(candidate);
+  const observed = {
+    hostInputs: [candidate],
+    hostInputRealpaths: { [candidate]: fs.realpathSync.native(candidate) },
+  };
+  const directoryProof = {
+    ...observed,
+    hostInputHashes: {
+      [candidate]: createHash("sha256").update(marker).digest("hex"),
+    },
+  };
+  verify("unchanged directory", () => assert.ok(capture(directoryProof)));
+  fs.rmdirSync(candidate);
+  fs.writeFileSync(candidate, marker);
+  verify("directory proof matched a regular file", () =>
+    assert.equal(capture(directoryProof), undefined),
+  );
+  verify("omitted proof keeps a file watch", () =>
+    assert.deepEqual(plain(capture(observed)?.descriptorFiles), {
+      [root]: { candidate: digest(marker) },
+    }),
+  );
+  verify("missing file proof", () =>
+    assert.equal(
+      capture({ ...observed, hostInputHashes: { [candidate]: null } }),
+      undefined,
+    ),
+  );
+  verify("omitted hash still checks the target", () =>
+    assert.equal(
+      capture({ ...observed, hostInputRealpaths: { [candidate]: kept } }),
       undefined,
     ),
   );

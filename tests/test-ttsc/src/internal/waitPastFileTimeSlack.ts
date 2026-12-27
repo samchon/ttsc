@@ -59,17 +59,26 @@ function install(): void {
   plan.changedBeforeRead = (changedAt, since, fine) =>
     before(changedAt, since) || changedBeforeRead(changedAt, since, fine);
   // The plan compares by its own reference to the rule.
-  plan.planCompilerDirectoryWatchEvent = (input) =>
-    planCompilerDirectoryWatchEvent({
+  plan.planCompilerDirectoryWatchEvent = (input) => {
+    const { contentChangedAt } = input;
+    if (contentChangedAt === undefined)
+      return planCompilerDirectoryWatchEvent(input);
+    // Share the planner's observation without forcing a read on a tracked hit.
+    let start = input.readSince;
+    const readSince = (): number | undefined => {
+      if (typeof start === "function") start = start();
+      return start;
+    };
+    return planCompilerDirectoryWatchEvent({
       ...input,
-      contentChangedAt:
-        input.contentChangedAt &&
-        ((location) => {
-          const changedAt = input.contentChangedAt!(location);
-          return input.readSince !== undefined &&
-            before(changedAt, input.readSince)
-            ? -Infinity
-            : changedAt;
-        }),
+      readSince,
+      contentChangedAt: (location) => {
+        const changedAt = contentChangedAt(location);
+        const since = readSince();
+        return since !== undefined && before(changedAt, since)
+          ? -Infinity
+          : changedAt;
+      },
     });
+  };
 }

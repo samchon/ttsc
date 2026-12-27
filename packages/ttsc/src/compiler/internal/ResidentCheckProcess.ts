@@ -19,8 +19,8 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  *
  * The caller owns disposal. Retirement uses the host's one-second input flush,
  * EOF grace and forced-join policies. Only its actual-close receipt authorizes
- * replacement; worker failure leaves joining unknown and rejected. Strict close
- * additionally requires a graceful zero exit. Neither worker nor client claims
+ * replacement. Worker failure leaves joining unknown and rejected. Strict close
+ * also requires the host to accept the exit. Neither worker nor client claims
  * termination of unrelated descendants. Abrupt process exit can still interrupt
  * cleanup.
  *
@@ -30,13 +30,12 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * no fixed cap. Retirement rejects pending callers immediately and joins its
  * worker after the terminal receipt. The client retains the Worker object.
  *
- * The client keeps the last file list the host sent for each project and tells
- * the host so. A host whose Program still has those files then answers with one
- * field, and the caller gets the kept array itself (samchon/ttsc#2771). The
- * owner answers so for a host that names every file each time
- * (samchon/ttsc#2903). Replies arrive in request order, so the kept list is
- * always the one the host or the owner means. A released project and a retired
- * host leave no list.
+ * The client freezes the last file list it receives for each project and tells
+ * the host it holds that list. A marker from the compiler (#2771) or a worker
+ * comparing plugin lists (#2903) returns that same array. Replies arrive in
+ * request order, so each marker refers to the latest list for its project.
+ * Withdrawal, project release and host retirement end reuse. A release reply
+ * cannot start the next project's list.
  *
  * @evidence contracts/common.md#principled-implementation The independent loop owns every observation needed for retirement, and only its actual child-close receipt permits replacement, keeping parent event-loop blocking outside shutdown timing.
  * @evidence contracts/common.md#clear-and-simple-design The client owns caller serialization and settlement; its worker owns the native transport and shutdown state machine.
@@ -44,8 +43,8 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * @evidence contracts/common.md#meaningful-documentation Native prose documents the blocking hazard, inherited-pipe authority, disposal, failure effects and unbounded request population.
  * @evidence contracts/portability.md#os-neutral-implementation Node loads a sibling worker using the current source or emitted extension and inherited loader arguments; the host uses native executable argv and pipes without shell commands.
  * @evidence contracts/performance.md#efficient-algorithms Serialization and structured cloning visit message bytes; a request-id map gives constant-time settlement without scanning earlier requests. Worker startup and one thread per active child are additional costs; a caller that opens the worker ahead waits only for the child.
- * @evidence contracts/performance.md#reuse-equivalent-work One worker and child serve the startup-selected check process across FIFO requests; each request remains effectful and receives its own result.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The client owns one worker and one resolver pair per pending request. Results or retirement remove resolvers; joining waits for the terminal receipt and worker exit. Unexpected worker failure rejects callers and joining and removes worker liveness. Request count and bytes are uncapped, and the client object retains its Worker reference.
+ * @evidence contracts/performance.md#reuse-equivalent-work One worker and child serve effectful FIFO requests. The client freezes each incoming full list once so consumers can reuse membership by array identity on later markers.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The client holds one list per project until replacement, withdrawal, release or failure, and one resolver pair per pending request until result or retirement. Joining waits for the terminal receipt and worker exit. Unexpected worker failure rejects callers and joining and removes worker liveness. Request count and bytes are uncapped, and the client retains its Worker reference.
  */
 export class ResidentCheckProcess {
   /** The last usable file list the host sent, by the project it was sent for. */
@@ -100,8 +99,7 @@ export class ResidentCheckProcess {
         if (pending === undefined) return;
         this.pending.delete(reply.id);
         if (reply.kind === "result") {
-          if (pending.release) this.programFiles.delete(pending.project);
-          pending.resolve(this.withProgramFiles(reply.result, pending.project));
+          pending.resolve(this.withProgramFiles(reply.result, pending));
         } else {
           pending.reject(reply.error);
           this.fail(reply.error);
@@ -158,9 +156,16 @@ export class ResidentCheckProcess {
    * Serialize one cycle before admission and pair its reply with this caller.
    * Serialization failure rejects only this call when its thrown value can be
    * normalized to an Error; normalization itself can throw synchronously. A
-   * retired transport rejects all admitted calls and every later request.
+   * retired transport rejects all admitted calls and every later request,
+   * including a call whose own conversion retired the transport.
    *
-   * @evidence contracts/common.md#principled-implementation Serialization precedes worker admission; identifiers pair results with their admitted callers while the host preserves FIFO check execution.
+   * One project snapshot identifies the command, file list and release.
+   * Acknowledgements come only from lists held by this client (#3500).
+   *
+   * Recheck the lease after conversion. A released project must stay closed
+   * even when a sibling keeps the host alive (#3501).
+   *
+   * @evidence contracts/common.md#principled-implementation The wire request and worker metadata use one project and release decision. Retirement during serialization prevents admission. Identifiers pair results with callers in FIFO execution.
    * @evidence contracts/common.md#clear-and-simple-design Caller serialization stays in the client, and the host alone validates native replies and retires a failed transport.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed conversion adds no request slot; worker failure rejects rather than fabricating a check result.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes serialization rejection and synchronous normalization failure from terminal transport failure.
@@ -169,24 +174,38 @@ export class ResidentCheckProcess {
    * @evidence contracts/performance.md#reuse-equivalent-work Each effectful cycle owns a request and reply even when its payload matches an earlier cycle.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each admitted call retains resolver callbacks until its result or shared retirement; request population and serialized bytes have no fixed cap.
    */
-  public request(payload: ResidentCheckRequest): Promise<ResidentCheckResult> {
+  public request(
+    payload: ResidentCheckRequest,
+    lease?: { readonly releaseError: Error | undefined },
+  ): Promise<ResidentCheckResult> {
     if (this.failure !== undefined) return Promise.reject(this.failure);
     let line: string;
     let project: string;
+    let release: boolean;
     try {
-      project =
-        payload.project === undefined ? "" : JSON.stringify(payload.project);
-      line = `${JSON.stringify(
-        this.programFiles.has(project)
-          ? { ...payload, programFilesHeld: true }
-          : payload,
-      )}\n`;
+      const args = payload.project;
+      const argv = args === undefined ? undefined : [...args];
+      project = argv?.length ? JSON.stringify(argv) : "";
+      release = payload.release === true;
+      const request: ResidentCheckRequest = {
+        changed: payload.changed,
+        external: payload.external,
+        complete: payload.complete,
+        invalidate: payload.invalidate,
+        candidates: payload.candidates,
+        lookups: payload.lookups,
+        project: argv,
+        release: release || undefined,
+        programFilesHeld: this.programFiles.has(project) || undefined,
+      };
+      line = `${JSON.stringify(request)}\n`;
     } catch (error) {
       return Promise.reject(asError(error));
     }
+    const refused = this.failure ?? lease?.releaseError;
+    if (refused !== undefined) return Promise.reject(refused);
     return new Promise<ResidentCheckResult>((resolve, reject) => {
       const id = ++this.ordinal;
-      const release = payload.release === true;
       this.pending.set(id, { project, release, resolve, reject });
       this.post({ kind: "request", id, line, project, release });
     });
@@ -250,15 +269,24 @@ export class ResidentCheckProcess {
   /** Keep a reply's file list, or put the kept one into a reply that means it. */
   private withProgramFiles(
     reply: ResidentCheckResult & { programFilesHeld?: boolean },
-    project: string,
+    { project, release }: { project: string; release: boolean },
   ): ResidentCheckResult {
     const { programFilesHeld, ...result } = reply;
-    if (result.programFiles !== undefined)
-      this.programFiles.set(project, result.programFiles);
-    else if (programFilesHeld === false) this.programFiles.delete(project);
-    else if (programFilesHeld === true) {
+    if (release) {
+      this.programFiles.delete(project);
+      delete result.programFiles;
+      return result;
+    }
+    if (result.programFiles !== undefined) {
+      // Structured cloning gives the client its own array. Freeze it here
+      // so later markers can reuse membership by identity (#3530).
+      this.programFiles.set(project, Object.freeze(result.programFiles));
+    } else if (programFilesHeld === false) {
+      this.programFiles.delete(project);
+      result.programFilesWithdrawn = true;
+    } else if (programFilesHeld === true) {
       const programFiles = this.programFiles.get(project);
-      if (programFiles !== undefined) return { ...result, programFiles };
+      if (programFiles !== undefined) result.programFiles = programFiles;
     }
     return result;
   }

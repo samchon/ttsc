@@ -1,4 +1,5 @@
 import { captureCompilerArguments } from "../transform/tsconfig/captureCompilerArguments";
+import { compilerEnvironment } from "../transform/tsconfig/compilerEnvironment";
 import { resolveCompilerEnvironment } from "../transform/tsconfig/resolveCompilerEnvironment";
 import { environmentInputMismatch } from "../transform/validation/environmentInputMismatch";
 import type { TtscProjectRecord } from "./TtscProjectRecord";
@@ -18,7 +19,7 @@ import type { TtscProjectRecord } from "./TtscProjectRecord";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed inherited transport declines reuse rather than restoring a result compiled under different permission, and a changed environment read is not excused by matching argument transport.
  * @evidence contracts/common.md#meaningful-documentation Native prose states active versus generic comparison, environment reads and legacy migration.
  * @evidence contracts/portability.md#os-neutral-implementation The shared environment owner applies native Windows name selection and preserves argv/cwd spelling without platform guesses; recorded reads compare under the same native name rule.
- * @evidence contracts/performance.md#efficient-algorithms An active digest requires scalar comparison; generic replay additionally snapshots environment keys and encodes/hashes argument bytes through existing owners. Recorded reads add one environment snapshot and a lookup per name, only when the record carries any.
+ * @evidence contracts/performance.md#efficient-algorithms An active identity with no environment obligations needs only a scalar comparison. All other checks share one snapshot. Only undeclared reads require sorting and hashing the whole environment.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Current inheritance is observed on each generic proof; no prior environment verdict is retained.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only call-local environment/encoding data is allocated; the record owner retains the witness.
  */
@@ -26,22 +27,25 @@ export function projectRecordArgumentsMatch(
   record: TtscProjectRecord,
   currentIdentity?: string,
 ): boolean {
-  if (record.compilerArguments === undefined) return false;
-  try {
+  const witness = record.compilerArguments;
+  if (witness === undefined) return false;
+  if (currentIdentity !== undefined) {
+    if (witness.identity !== currentIdentity) return false;
     if (
-      record.compilerArguments.identity !==
-      (currentIdentity ??
-        captureCompilerArguments(
-          resolveCompilerEnvironment(record.compilerArguments.runExternalCode),
-        ).identity)
+      record.environmentInputs === undefined &&
+      witness.wholeEnvironment === undefined
     )
-      return false;
+      return true;
+  }
+  try {
+    const current = resolveCompilerEnvironment(witness.runExternalCode);
     return (
-      record.environmentInputs === undefined ||
-      environmentInputMismatch(
-        record.environmentInputs,
-        resolveCompilerEnvironment(record.compilerArguments.runExternalCode),
-      ) === undefined
+      (currentIdentity !== undefined ||
+        witness.identity === captureCompilerArguments(current).identity) &&
+      environmentInputMismatch(record.environmentInputs, current) ===
+        undefined &&
+      (witness.wholeEnvironment === undefined ||
+        witness.wholeEnvironment === compilerEnvironment.whole(current))
     );
   } catch {
     return false;

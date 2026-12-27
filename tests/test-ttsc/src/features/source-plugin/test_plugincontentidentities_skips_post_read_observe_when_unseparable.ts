@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { PluginCacheRecord } from "../../../../../packages/ttsc/src/plugin/internal/PluginCacheRecord";
 import type { IPluginSourceListing } from "../../../../../packages/ttsc/src/plugin/internal/source/IPluginSourceListing";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { pluginSourceDirectoryEvidence } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDirectoryEvidence";
@@ -256,7 +257,22 @@ export function test_plugincontentidentities_skips_post_read_observe_when_unsepa
       "listed-kind",
       subject,
     );
-    const whole = JSON.parse(fs.readFileSync(file, "utf8"));
+    const whole = PluginCacheRecord.read(file) as object;
+    for (const other of [
+      { subject: path.join(root, "other") },
+      { kind: "another-kind" },
+      { version: store.version + "-other" },
+    ]) {
+      fs.writeFileSync(
+        file,
+        PluginCacheRecord.encode(file, { ...whole, ...other }),
+      );
+      assert.deepEqual(
+        ask("three"),
+        [undefined, undefined],
+        "another population must not supply a listing",
+      );
+    }
     for (const damaged of [
       7,
       { directories: [["", 1]], files: [] },
@@ -264,7 +280,10 @@ export function test_plugincontentidentities_skips_post_read_observe_when_unsepa
       { directories: [["", "stamp"]], files: [1] },
       { directories: [["", "stamp"]] },
     ]) {
-      fs.writeFileSync(file, JSON.stringify({ ...whole, listing: damaged }));
+      fs.writeFileSync(
+        file,
+        PluginCacheRecord.encode(file, { ...whole, listing: damaged }),
+      );
       assert.deepEqual(
         ask("three"),
         [undefined, undefined],

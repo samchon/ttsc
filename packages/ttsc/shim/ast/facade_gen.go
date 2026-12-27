@@ -7,6 +7,7 @@ package ast
 
 import (
   tscast "github.com/microsoft/TypeScript/tsc/shim/ast"
+  tsccore "github.com/microsoft/TypeScript/tsc/shim/core"
   tsctspath "github.com/microsoft/TypeScript/tsc/shim/tspath"
 )
 
@@ -350,6 +351,10 @@ type FileReference = tscast.FileReference
 
 type FindAncestorResult = tscast.FindAncestorResult
 
+func FindConstructorDeclaration(p0 *tscast.ClassLikeDeclaration) *tscast.Node {
+  return tscast.FindConstructorDeclaration(p0)
+}
+
 type FlowFlags = tscast.FlowFlags
 
 type FlowLabel = tscast.FlowLabel
@@ -363,6 +368,10 @@ type FlowNodeBase = tscast.FlowNodeBase
 type FlowReduceLabelData = tscast.FlowReduceLabelData
 
 type FlowSwitchClauseData = tscast.FlowSwitchClauseData
+
+func ForEachDynamicImportOrRequireCall(p0 *tscast.SourceFile, p1 bool, p2 bool, p3 func(*tscast.Node, *tscast.Expression) bool) bool {
+  return tscast.ForEachDynamicImportOrRequireCall(p0, p1, p2, p3)
+}
 
 type ForInOrOfStatement = tscast.ForInOrOfStatement
 
@@ -402,6 +411,18 @@ type GetAccessorDeclaration = tscast.GetAccessorDeclaration
 
 type GetAccessorDeclarationNode = tscast.GetAccessorDeclarationNode
 
+func GetAllAccessorDeclarations(p0 []*tscast.Node, p1 *tscast.AccessorDeclaration) tscast.AllAccessorDeclarations {
+  return tscast.GetAllAccessorDeclarations(p0, p1)
+}
+
+func GetAllAccessorDeclarationsForDeclaration(p0 *tscast.AccessorDeclaration, p1 []*tscast.Node) tscast.AllAccessorDeclarations {
+  return tscast.GetAllAccessorDeclarationsForDeclaration(p0, p1)
+}
+
+func GetClassExtendsHeritageElement(p0 *tscast.Node) *tscast.ExpressionWithTypeArgumentsNode {
+  return tscast.GetClassExtendsHeritageElement(p0)
+}
+
 func GetCombinedModifierFlags(p0 *tscast.Node) tscast.ModifierFlags {
   return tscast.GetCombinedModifierFlags(p0)
 }
@@ -410,8 +431,56 @@ func GetCombinedNodeFlags(p0 *tscast.Node) tscast.NodeFlags {
   return tscast.GetCombinedNodeFlags(p0)
 }
 
+func GetDeclarationFromName(p0 *tscast.Node) *tscast.Declaration {
+  return tscast.GetDeclarationFromName(p0)
+}
+
+func GetExports(p0 *tscast.Symbol, p1 *tscast.SymbolExtraArena) tscast.SymbolTable {
+  return tscast.GetExports(p0, p1)
+}
+
 func GetExpressionPrecedence(p0 *tscast.Expression) tscast.OperatorPrecedence {
   return tscast.GetExpressionPrecedence(p0)
+}
+
+func GetExtendsHeritageClauseElements(p0 *tscast.Node) []*tscast.Node {
+  return tscast.GetExtendsHeritageClauseElements(p0)
+}
+
+func GetExternalModuleName(p0 *tscast.Node) *tscast.Expression {
+  return tscast.GetExternalModuleName(p0)
+}
+
+func GetHeritageClauseElementName(p0 *tscast.Node) *tscast.Node {
+  return tscast.GetHeritageClauseElementName(p0)
+}
+
+func GetHeritageElements(p0 *tscast.Node, p1 tscast.Kind) []*tscast.Node {
+  return tscast.GetHeritageElements(p0, p1)
+}
+
+func GetImplementsHeritageClauseElements(p0 *tscast.Node) []*tscast.Node {
+  return tscast.GetImplementsHeritageClauseElements(p0)
+}
+
+func GetImpliedNodeFormatForEmitWorker(p0 tsctspath.RootedFilePath, p1 tsccore.ModuleKind, p2 tscast.SourceFileMetaData) tsccore.ResolutionMode {
+  return tscast.GetImpliedNodeFormatForEmitWorker(p0, p1, p2)
+}
+
+func GetInitializerOfBinaryExpression(p0 *tscast.BinaryExpression) *tscast.Expression {
+  return tscast.GetInitializerOfBinaryExpression(p0)
+}
+
+func GetLeftmostExpression(p0 *tscast.Expression, p1 bool) *tscast.Expression {
+  return tscast.GetLeftmostExpression(p0, p1)
+}
+
+func GetLocals(p0 *tscast.Node) tscast.SymbolTable {
+  return tscast.GetLocals(p0)
+}
+
+func GetMembers(p0 *tscast.Symbol, p1 *tscast.SymbolExtraArena) tscast.SymbolTable {
+  return tscast.GetMembers(p0, p1)
 }
 
 func GetNextJSDocCommentLocation(p0 *tscast.Node) *tscast.Node {
@@ -422,8 +491,28 @@ func GetNodeAtPosition(p0 *tscast.SourceFile, p1 int, p2 bool) *tscast.Node {
   return tscast.GetNodeAtPosition(p0, p1, p2)
 }
 
+func GetRestParameterElementType(p0 *tscast.ParameterDeclarationNode) *tscast.Node {
+  return tscast.GetRestParameterElementType(p0)
+}
+
+func GetSemanticJsxChildren(p0 []*tscast.JsxChild) []*tscast.JsxChild {
+  return tscast.GetSemanticJsxChildren(p0)
+}
+
 func GetSourceFileOfNode(p0 *tscast.Node) *tscast.SourceFile {
   return tscast.GetSourceFileOfNode(p0)
+}
+
+func GetSymbolTable(p0 *tscast.SymbolTable) tscast.SymbolTable {
+  return tscast.GetSymbolTable(p0)
+}
+
+func GetTypeAnnotationNode(p0 *tscast.Node) *tscast.TypeNode {
+  return tscast.GetTypeAnnotationNode(p0)
+}
+
+func GetTypeNodePrecedence(p0 *tscast.TypeNode) tscast.TypePrecedence {
+  return tscast.GetTypeNodePrecedence(p0)
 }
 
 type HasFileName = tscast.HasFileName
@@ -510,6 +599,10 @@ func IsAmbientModuleSymbolName(p0 string) bool {
   return tscast.IsAmbientModuleSymbolName(p0)
 }
 
+func IsBinaryExpression(p0 *tscast.Node) bool {
+  return tscast.IsBinaryExpression(p0)
+}
+
 func IsBindingElement(p0 *tscast.Node) bool {
   return tscast.IsBindingElement(p0)
 }
@@ -542,12 +635,20 @@ func IsExpressionNode(p0 *tscast.Node) bool {
   return tscast.IsExpressionNode(p0)
 }
 
+func IsExternalModuleIndicator(p0 *tscast.Statement) bool {
+  return tscast.IsExternalModuleIndicator(p0)
+}
+
 func IsFunctionLike(p0 *tscast.Node) bool {
   return tscast.IsFunctionLike(p0)
 }
 
 func IsImplicitlyExportedJSDocDeclaration(p0 *tscast.Node) bool {
   return tscast.IsImplicitlyExportedJSDocDeclaration(p0)
+}
+
+func IsInitializedProperty(p0 *tscast.ClassElement) bool {
+  return tscast.IsInitializedProperty(p0)
 }
 
 func IsLet(p0 *tscast.Node) bool {
@@ -560,6 +661,18 @@ func IsModuleBlock(p0 *tscast.Node) bool {
 
 func IsNamedEvaluationSource(p0 *tscast.Node) bool {
   return tscast.IsNamedEvaluationSource(p0)
+}
+
+func IsOptionalChainRoot(p0 *tscast.Expression) bool {
+  return tscast.IsOptionalChainRoot(p0)
+}
+
+func IsOuterExpression(p0 *tscast.Expression, p1 tscast.OuterExpressionKinds) bool {
+  return tscast.IsOuterExpression(p0, p1)
+}
+
+func IsOutermostOptionalChain(p0 *tscast.Expression) bool {
+  return tscast.IsOutermostOptionalChain(p0)
 }
 
 func IsPartOfTypeNode(p0 *tscast.Node) bool {
@@ -1826,6 +1939,10 @@ type NewExpression = tscast.NewExpression
 
 type NewExpressionNode = tscast.NewExpressionNode
 
+func NewFlowReduceLabelData(p0 *tscast.FlowLabel, p1 *tscast.FlowList) *tscast.Node {
+  return tscast.NewFlowReduceLabelData(p0, p1)
+}
+
 func NewNodeFactory(p0 tscast.NodeFactoryHooks) *tscast.NodeFactory {
   return tscast.NewNodeFactory(p0)
 }
@@ -1836,6 +1953,14 @@ func NewNodeVisitor(p0 func(*tscast.Node) *tscast.Node, p1 *tscast.NodeFactory, 
 
 func NewSourceFileDataKey[T any]() *tscast.SourceFileDataKey[T] {
   return tscast.NewSourceFileDataKey[T]()
+}
+
+func NewSymbolTable() tscast.SymbolTable {
+  return tscast.NewSymbolTable()
+}
+
+func NewSymbolTableWithCapacity(p0 int) tscast.SymbolTable {
+  return tscast.NewSymbolTableWithCapacity(p0)
 }
 
 type NoSubstitutionTemplateLiteral = tscast.NoSubstitutionTemplateLiteral
@@ -2196,6 +2321,10 @@ type SetAccessorDeclaration = tscast.SetAccessorDeclaration
 
 type SetAccessorDeclarationNode = tscast.SetAccessorDeclarationNode
 
+func SetImportsOfSourceFile(p0 *tscast.SourceFile, p1 []*tscast.LiteralLikeNode) {
+  tscast.SetImportsOfSourceFile(p0, p1)
+}
+
 func SetParentInChildren(p0 *tscast.Node) {
   tscast.SetParentInChildren(p0)
 }
@@ -2213,6 +2342,18 @@ type ShorthandPropertyAssignment = tscast.ShorthandPropertyAssignment
 type ShorthandPropertyAssignmentNode = tscast.ShorthandPropertyAssignmentNode
 
 type SignatureDeclaration = tscast.SignatureDeclaration
+
+func SkipOuterExpressions(p0 *tscast.Expression, p1 tscast.OuterExpressionKinds) *tscast.Expression {
+  return tscast.SkipOuterExpressions(p0, p1)
+}
+
+func SkipParentheses(p0 *tscast.Expression) *tscast.Expression {
+  return tscast.SkipParentheses(p0)
+}
+
+func SkipPartiallyEmittedExpressions(p0 *tscast.Expression) *tscast.Expression {
+  return tscast.SkipPartiallyEmittedExpressions(p0)
+}
 
 type SourceFile = tscast.SourceFile
 
@@ -2444,6 +2585,10 @@ func SymbolParentOf(p0 *tscast.Symbol) *tscast.Symbol {
 
 type SymbolTable = tscast.SymbolTable
 
+func SymbolTableOf(p0 string, p1 *tscast.Symbol) tscast.SymbolTable {
+  return tscast.SymbolTableOf(p0, p1)
+}
+
 func SymbolValueDeclarationOf(p0 *tscast.Symbol) *tscast.Node {
   return tscast.SymbolValueDeclarationOf(p0)
 }
@@ -2459,6 +2604,10 @@ type SyntheticExpressionNode = tscast.SyntheticExpressionNode
 type SyntheticReferenceExpression = tscast.SyntheticReferenceExpression
 
 type SyntheticReferenceExpressionNode = tscast.SyntheticReferenceExpressionNode
+
+func TagNamesAreEquivalent(p0 *tscast.Expression, p1 *tscast.Expression) bool {
+  return tscast.TagNamesAreEquivalent(p0, p1)
+}
 
 type TaggedTemplateExpression = tscast.TaggedTemplateExpression
 
@@ -2584,6 +2733,18 @@ type TriviaSyntaxKind = tscast.TriviaSyntaxKind
 
 type TrueLiteral = tscast.TrueLiteral
 
+func TryGetClassExtendingExpressionWithTypeArguments(p0 *tscast.Node) *tscast.ClassLikeDeclaration {
+  return tscast.TryGetClassExtendingExpressionWithTypeArguments(p0)
+}
+
+func TryGetClassImplementingOrExtendingHeritageClauseElement(p0 *tscast.Node) (*tscast.ClassLikeDeclaration, bool) {
+  return tscast.TryGetClassImplementingOrExtendingHeritageClauseElement(p0)
+}
+
+func TryGetImportFromModuleSpecifier(p0 *tscast.StringLiteralLike) *tscast.Node {
+  return tscast.TryGetImportFromModuleSpecifier(p0)
+}
+
 type TryStatement = tscast.TryStatement
 
 type TryStatementNode = tscast.TryStatementNode
@@ -2689,6 +2850,14 @@ type Visitor = tscast.Visitor
 type VoidExpression = tscast.VoidExpression
 
 type VoidExpressionNode = tscast.VoidExpressionNode
+
+func WalkUpParenthesizedExpressions(p0 *tscast.Expression) *tscast.Node {
+  return tscast.WalkUpParenthesizedExpressions(p0)
+}
+
+func WalkUpParenthesizedTypes(p0 *tscast.TypeNode) *tscast.Node {
+  return tscast.WalkUpParenthesizedTypes(p0)
+}
 
 type WhileStatement = tscast.WhileStatement
 

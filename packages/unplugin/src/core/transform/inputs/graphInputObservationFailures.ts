@@ -48,13 +48,19 @@ export function graphInputObservationFailures(
       failures.push(`native-${predicate.kind}-changed`);
     }
   }
-  if (observation.accessibleEntries !== undefined) {
-    const current = listCompilerEntries(file, filesystem) ?? {
-      directories: [],
-      files: [],
-    };
+  if (
+    observation.accessibleEntries !== undefined ||
+    observation.directoryLinks !== undefined
+  ) {
+    const links = observation.directoryLinks === undefined ? undefined : [];
+    const current = listCompilerEntries(file, filesystem, links);
     if (
-      JSON.stringify(current) !== JSON.stringify(observation.accessibleEntries)
+      (observation.accessibleEntries !== undefined &&
+        JSON.stringify(current ?? { directories: [], files: [] }) !==
+          JSON.stringify(observation.accessibleEntries)) ||
+      (observation.directoryLinks !== undefined &&
+        (current === undefined ||
+          JSON.stringify(links) !== JSON.stringify(observation.directoryLinks)))
     ) {
       failures.push("accessible-entries-changed");
     }

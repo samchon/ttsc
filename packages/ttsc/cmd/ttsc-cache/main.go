@@ -160,10 +160,12 @@ func serve(source io.Reader, destination io.Writer, store *artifactStore) error 
     if err := decoder.Decode(&current); err != nil {
       return fmt.Errorf("decoding Go cache request: %w", err)
     }
+    if len(bytes.Trim(line[decoder.InputOffset():], " \t\r\n")) != 0 {
+      return errors.New("decoding Go cache request: trailing data")
+    }
     answer := response{ID: current.ID}
     switch current.Command {
     case "get":
-      usage.Gets++
       if len(current.ActionID) != 32 {
         answer.Err = "invalid full Go ActionID"
         break
@@ -172,7 +174,10 @@ func serve(source io.Reader, destination io.Writer, store *artifactStore) error 
       value, location, found, err := store.get(actionID)
       if err != nil {
         answer.Err = err.Error()
-      } else if !found {
+        break
+      }
+      usage.Gets++
+      if !found {
         answer.Miss = true
         usage.Misses++
         usage.record(&usage.MissActionIDs, actionID)
@@ -189,7 +194,7 @@ func serve(source io.Reader, destination io.Writer, store *artifactStore) error 
         answer.DiskPath = location
       }
     case "put":
-      if len(current.ActionID) != 32 || len(current.OutputID) != 32 || current.BodySize < 0 || current.BodySize > 512<<20 {
+      if len(current.ActionID) != 32 || len(current.OutputID) != 32 || current.BodySize < 0 || current.BodySize > maxOverlayBodyBytes {
         return errors.New("invalid full Go cache put identity or body size")
       }
       // Go 1.26 and 1.27 write an extra newline after the encoded request.
@@ -198,24 +203,24 @@ func serve(source io.Reader, destination io.Writer, store *artifactStore) error 
         return errors.New("missing Go cache request separator")
       }
       var body io.Reader = bytes.NewReader(nil)
+      var frame *putFrame
       if current.BodySize > 0 {
         quote, err := input.ReadByte()
         if err != nil || quote != '"' {
           return errors.New("missing Go cache body framing")
         }
         encodedLength := ((current.BodySize + 2) / 3) * 4
-        body = base64.NewDecoder(base64.StdEncoding, io.LimitReader(input, encodedLength))
+        frame = &putFrame{
+          input:     input,
+          decoded:   base64.NewDecoder(base64.StdEncoding.Strict(), io.LimitReader(input, encodedLength)),
+          remaining: current.BodySize,
+        }
+        body = frame
       }
-      location, putErr := store.put(hex.EncodeToString(current.ActionID), hex.EncodeToString(current.OutputID), current.BodySize, body)
-      if current.BodySize > 0 {
-        end, err := input.ReadByte()
-        if err != nil || end != '"' {
-          return errors.New("truncated Go cache body framing")
-        }
-        end, err = input.ReadByte()
-        if err != nil || end != '\n' {
-          return errors.New("invalid Go cache body terminator")
-        }
+      actionID := hex.EncodeToString(current.ActionID)
+      location, putErr := store.put(actionID, hex.EncodeToString(current.OutputID), current.BodySize, body)
+      if frame != nil && !frame.complete {
+        return fmt.Errorf("reading Go cache body: %w", putErr)
       }
       if putErr != nil {
         answer.Err = putErr.Error()
@@ -223,7 +228,7 @@ func serve(source io.Reader, destination io.Writer, store *artifactStore) error 
         answer.DiskPath = location
         usage.Puts++
         usage.PutBytes += current.BodySize
-        usage.record(&usage.PutActionIDs, hex.EncodeToString(current.ActionID))
+        usage.record(&usage.PutActionIDs, actionID)
       }
     case "close":
       if store.receiptName != "" {
@@ -247,6 +252,43 @@ func serve(source io.Reader, destination io.Writer, store *artifactStore) error 
       return err
     }
   }
+}
+
+// putFrame ends only after the declared bytes, closing quote and newline.
+// The store must reach that end before it can publish an action. A digest
+// error after a complete frame leaves the next request readable.
+type putFrame struct {
+  input     *bufio.Reader
+  decoded   io.Reader
+  remaining int64
+  complete  bool
+}
+
+func (frame *putFrame) Read(buffer []byte) (int, error) {
+  if frame.complete {
+    return 0, io.EOF
+  }
+  n, err := frame.decoded.Read(buffer)
+  frame.remaining -= int64(n)
+  if frame.remaining < 0 {
+    return n, errors.New("Go cache body exceeds declared size")
+  }
+  if err != io.EOF {
+    return n, err
+  }
+  if frame.remaining != 0 {
+    return n, io.ErrUnexpectedEOF
+  }
+  end, err := frame.input.ReadByte()
+  if err != nil || end != '"' {
+    return n, errors.New("truncated Go cache body framing")
+  }
+  end, err = frame.input.ReadByte()
+  if err != nil || end != '\n' {
+    return n, errors.New("invalid Go cache body terminator")
+  }
+  frame.complete = true
+  return n, io.EOF
 }
 
 func writeResponse(output *bufio.Writer, value response) error {

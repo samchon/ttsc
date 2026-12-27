@@ -42,21 +42,15 @@ export function inheritedSidecarEnv(
   tsgoBinary?: string,
   inherited: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  const env = SidecarEnvironment.merge(
-    inherited,
-    callerEnv,
-    tsgoBinary === undefined ? undefined : { TTSC_TSGO_BINARY: tsgoBinary },
-  );
-  SidecarEnvironment.write(env, "TTSC_DIAGNOSTICS_COMPLETION_TOKEN", undefined);
-  SidecarEnvironment.write(env, BATCH_ENV, undefined);
-  clearInheritedTsgoArgs(env, callerEnv);
-  clearInheritedSemanticConfigPath(env, callerEnv);
+  const env = SidecarEnvironment.merge(inherited);
+  const channels = SidecarEnvironment.channels(env, callerEnv, "merge");
+  if (tsgoBinary !== undefined) channels.write("TTSC_TSGO_BINARY", tsgoBinary);
+  channels.write("TTSC_DIAGNOSTICS_COMPLETION_TOKEN", undefined);
+  channels.write(BATCH_ENV, undefined);
+  clearInheritedTsgoArgs(channels);
+  clearInheritedSemanticConfigPath(channels);
   for (const name of [CompilationSnapshot.ENV, CompilationSnapshot.PUBLISH_ENV])
-    SidecarEnvironment.write(
-      env,
-      name,
-      SidecarEnvironment.read(callerEnv, name),
-    );
-  publishLinkedTransformPlugins(env, callerEnv, []);
+    channels.write(name, channels.read(name));
+  publishLinkedTransformPlugins(channels, []);
   return env;
 }

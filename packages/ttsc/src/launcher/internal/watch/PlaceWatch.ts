@@ -3,8 +3,10 @@ import path from "node:path";
 
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { WatchPaths } from "./WatchPaths";
+import { closeWatchers } from "./closeWatchers";
 import { directoryIdentity } from "./directoryIdentity";
 import { syncWatchers } from "./syncWatchers";
+import { visitWatchGroup } from "./visitWatchGroup";
 import type { watchDirectory } from "./watchDirectory";
 
 /**
@@ -18,11 +20,11 @@ import type { watchDirectory } from "./watchDirectory";
  * directory holds (`entries`): then every event of that directory counts.
  *
  * @evidence contracts/common.md#principled-implementation An event only asks the question; the filesystem's present state answers it, again after a watch opened, since what happened before announced nothing.
- * @evidence contracts/common.md#clear-and-simple-design The caller says what a place is, whether it moved and what follows; this owner holds the places and their watchers.
+ * @evidence contracts/common.md#clear-and-simple-design The caller defines the places and how to respond when they move. The reconciler distinguishes setup refusals from the end of each published watch, including errors during a different registration.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An event's name alone never reports a place.
  * @evidence contracts/common.md#meaningful-documentation The prose states how a place is heard and what an event decides.
  * @evidence contracts/portability.md#os-neutral-implementation Watches open through the topology's own backend on physical paths, and names are compared folded, which can only admit one event more.
- * @evidence contracts/performance.md#efficient-algorithms An event costs one lookup unless it names a step to a place; then each place is asked once and its distinct ancestors once more.
+ * @evidence contracts/performance.md#efficient-algorithms An event costs a bounded number of lookups unless it names a step to a place. Then each place is asked once and its distinct ancestors once more.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers belong to the present places, and close releases them.
  */
@@ -39,9 +41,8 @@ export class PlaceWatch<
   private held: readonly Place[] = [];
   /** The directory each watch was opened on. */
   private readonly identities = new Map<string, string | undefined>();
-  private opening = false;
   private scheduled: NodeJS.Immediate | undefined;
-  /** The next entry due towards each place, folded, and whether it is one. */
+  /** Possible steps by folded name, with true only at exact places (#3480). */
   private readonly steps = new Map<string, boolean>();
   private readonly watchers = new Map<string, DirectoryWatcher>();
   /** The present directories in which every name counts. */
@@ -49,6 +50,22 @@ export class PlaceWatch<
 
   /** Nothing is watched before the first `settle`. */
   public constructor(private readonly owner: Owner<Place>) {}
+
+  /**
+   * A key for possible matches. Equality only asks for another observation.
+   *
+   * @evidence contracts/common.md#principled-implementation A normalized case variant can identify the watched entry even when the backend reports another spelling.
+   * @evidence contracts/common.md#clear-and-simple-design Native and forwarded events use the same candidate comparison.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No operating system determines the case policy.
+   * @evidence contracts/common.md#meaningful-documentation The summary excludes inferring identity from this key.
+   * @evidence contracts/portability.md#os-neutral-implementation The comparison admits case and normalization variants on all platforms.
+   * @evidence contracts/performance.md#efficient-algorithms One normalization and case conversion per supplied name.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The callers index the resulting keys.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the result escapes.
+   */
+  public static candidateKey(name: string): string {
+    return name.normalize("NFC").toLowerCase();
+  }
 
   /** The places waited at now. */
   public get places(): readonly Place[] {
@@ -75,7 +92,7 @@ export class PlaceWatch<
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted.
    * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work One assignment.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The former places are released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The former list is released. The caller must settle even an empty list to retire the directory watches and event indexes.
    */
   public expect(places: readonly Place[]): void {
     this.held = places;
@@ -84,19 +101,21 @@ export class PlaceWatch<
   /**
    * Report the places that moved, and watch the nearest directory of the
    * others. A directory is looked at again once its watch is open, since what
-   * appeared before announced nothing.
+   * appeared before announced nothing. Report a failed retirement to the owner
+   * without interrupting the remaining registrations (#3481).
    *
    * @evidence contracts/common.md#principled-implementation The loop ends only when no watch was opened and no place came since the places were last asked, so nothing falls between the question and the watch.
    * @evidence contracts/common.md#clear-and-simple-design One loop asks, reports, renews and opens.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A watch opened on a directory another one replaced is closed instead of trusted.
    * @evidence contracts/common.md#meaningful-documentation The summary states why a directory is looked at twice.
    * @evidence contracts/portability.md#os-neutral-implementation The directory's own identity tells a replacement on every platform.
-   * @evidence contracts/performance.md#efficient-algorithms One question per place and one per distinct ancestor in each round, and a second round only after a watch opened.
+   * @evidence contracts/performance.md#efficient-algorithms Each round checks each place and distinct ancestor, then reconciles the handles. New places and new watches require another round. An empty list needs only cleanup.
    * @evidence contracts/performance.md#reuse-equivalent-work A watch stays while its directory does.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Watches of directories no place needs are closed.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources With no places left, discard the queued decision and all indexes. A retired handle leaves the live map before its close. A failed close cannot certify native release.
    */
   public settle(): void {
     let opened = true;
+    let retirements: unknown[] | undefined;
     // One the system refused is not asked for again in this pass.
     const refused = new Set<string>();
     while (opened && !this.closed) {
@@ -105,12 +124,22 @@ export class PlaceWatch<
       if (moved.length !== 0) {
         const gone = new Set(moved);
         this.held = this.held.filter((place) => !gone.has(place));
-        const kept = this.owner.onMoved(moved);
-        if (kept.length !== 0) {
-          this.held = [...this.held, ...kept];
-          // They were not asked yet.
-          opened = true;
+        const renewed: Place[] = [];
+        const kept = this.owner.onMoved(moved, (place) => renewed.push(place));
+        if (this.closed) break;
+        if (renewed.length || kept.length)
+          this.held = [...this.held, ...renewed, ...kept];
+        // A fresh reading of an existing place already answers this round.
+        // A new place or a newly opened watch still needs another look.
+        if (kept.length) opened = true;
+      }
+      if (this.held.length === 0) {
+        try {
+          this.release();
+        } catch (error) {
+          (retirements ??= []).push(error);
         }
+        break;
       }
       const directories = this.nearestDirectories();
       for (const directory of this.failed)
@@ -120,22 +149,26 @@ export class PlaceWatch<
         const watcher = this.watchers.get(directory);
         if (watcher !== undefined && directoryIdentity(directory) === identity)
           continue;
-        watcher?.close();
         this.watchers.delete(directory);
         this.identities.delete(directory);
+        try {
+          watcher?.close();
+        } catch (error) {
+          (retirements ??= []).push(error);
+        }
       }
-      this.opening = true;
       try {
         syncWatchers(
           this.watchers,
           directories,
-          (directory) => {
+          (directory, _key, current) => {
             const identity = directoryIdentity(directory);
             const physical = fs.realpathSync.native(directory);
             const watcher = this.owner.openDirectoryWatch(
               physical,
               false,
               (_event, name, gap) => {
+                if (!current()) return;
                 this.failed.delete(directory);
                 if (
                   name === null ||
@@ -149,16 +182,20 @@ export class PlaceWatch<
             opened = true;
             return watcher;
           },
-          (directory, error) => {
-            if (this.opening) refused.add(directory);
-            this.fail(directory, error);
+          (directory, error, _missing, ended) => {
+            if (!ended) refused.add(directory);
+            this.fail(directory, error, !ended);
           },
           () => !this.closed,
         );
-      } finally {
-        this.opening = false;
+      } catch (error) {
+        // syncWatchers finishes retiring obsolete watches before throwing.
+        // Keep setup and limit cleanup failures together inside that owner.
+        (retirements ??= []).push(error);
       }
     }
+    if (retirements !== undefined)
+      visitWatchGroup(retirements, (error) => this.owner.onError(error));
   }
 
   /**
@@ -169,15 +206,15 @@ export class PlaceWatch<
    * and reported when that fails too: a backend that ends every watch it opens
    * would otherwise keep this thread busy without a word (samchon/ttsc#2495).
    */
-  private fail(directory: string, error: unknown): void {
+  private fail(directory: string, error: unknown, opening: boolean): void {
     const stands =
       WatchPaths.isDirectory(directory) &&
-      (this.opening ||
+      (opening ||
         this.identities.get(directory) === directoryIdentity(directory));
     if (!stands) return this.schedule();
     const again = this.failed.has(directory);
     this.failed.add(directory);
-    if (this.opening || again) this.owner.onError(error);
+    if (opening || again) this.owner.onError(error);
     else this.schedule();
   }
 
@@ -188,22 +225,24 @@ export class PlaceWatch<
    * below it, so its name asks too (samchon/ttsc#2516).
    *
    * @param location The entry it names, or none when the names were lost.
-   * @returns Whether the entry is a place.
+   * @returns Whether the entry names a place exactly. A folded match asks again
+   *   without taking the event from its other owners.
    * @evidence contracts/common.md#principled-implementation The event only asks the question `settle` answers from the filesystem.
-   * @evidence contracts/common.md#clear-and-simple-design One lookup, then the decision the own watchers' events take.
+   * @evidence contracts/common.md#clear-and-simple-design The same index records possible steps and exact places.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask every place.
    * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
    * @evidence contracts/portability.md#os-neutral-implementation Paths are compared folded, which can only admit one event more.
-   * @evidence contracts/performance.md#efficient-algorithms One lookup per event.
+   * @evidence contracts/performance.md#efficient-algorithms At most three lookups per event.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   public hear(location?: string): boolean {
     if (this.expected.size === 0) return false;
-    const step = location === undefined ? undefined : fold(location);
+    const step =
+      location === undefined ? undefined : PlaceWatch.candidateKey(location);
     if (step === undefined || this.steps.has(step) || this.above.has(step))
       this.schedule();
-    return step !== undefined && this.steps.get(step) === true;
+    return location !== undefined && this.steps.get(location) === true;
   }
 
   /**
@@ -219,17 +258,23 @@ export class PlaceWatch<
    * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers, places and the scheduled decision are released.
    */
   public close(): void {
+    if (this.closed) return;
     this.closed = true;
+    this.release();
+  }
+
+  /** An empty observation can be followed by another question (#3526). */
+  private release(): void {
     if (this.scheduled !== undefined) clearImmediate(this.scheduled);
     this.scheduled = undefined;
     this.held = [];
+    this.expected.clear();
     this.above.clear();
     this.steps.clear();
     this.whole.clear();
     this.failed.clear();
     this.identities.clear();
-    for (const watcher of this.watchers.values()) watcher.close();
-    this.watchers.clear();
+    closeWatchers([this.watchers]);
   }
 
   /**
@@ -243,7 +288,6 @@ export class PlaceWatch<
     this.above.clear();
     this.steps.clear();
     this.whole.clear();
-    if (this.held.length === 0) return directories;
     const hears = this.owner.hears();
     const exists = new Map<string, boolean>();
     for (const place of this.held) {
@@ -268,7 +312,7 @@ export class PlaceWatch<
         this.expected.set(directory, (names = new Set()));
         if (!hears(directory)) directories.set(directory, directory);
         for (let above = directory; ; above = path.dirname(above)) {
-          const key = fold(above);
+          const key = PlaceWatch.candidateKey(above);
           if (this.above.has(key)) break;
           this.above.add(key);
         }
@@ -277,24 +321,28 @@ export class PlaceWatch<
         this.whole.add(directory);
         continue;
       }
-      names.add(fold(path.basename(step)));
-      const due = fold(step);
-      this.steps.set(
-        due,
-        (step === place.path && place.entries !== true) ||
-          this.steps.get(due) === true,
-      );
+      names.add(PlaceWatch.candidateKey(path.basename(step)));
+      const due = PlaceWatch.candidateKey(step);
+      if (!this.steps.has(due)) this.steps.set(due, false);
+      if (step === place.path && place.entries !== true)
+        this.steps.set(step, true);
     }
     return directories;
   }
 
   /** Whether an event names a step to a place, or the watched directory itself. */
   private expects(directory: string, physical: string, name: string): boolean {
-    const entry = fold(name.split(/[\\/]/)[0]!);
+    // A backslash can be part of one POSIX name. Also accept deeper events
+    // from a backend that separates their components either way (#3480).
+    const names = this.expected.get(directory);
+    const entry = PlaceWatch.candidateKey(name);
+    const first = entry.split(/[\\/]/, 1)[0]!;
+    const own = PlaceWatch.candidateKey(path.basename(physical));
     return (
       this.whole.has(directory) ||
-      this.expected.get(directory)?.has(entry) === true ||
-      entry === fold(path.basename(physical))
+      names?.has(entry) === true ||
+      entry === own ||
+      (first !== entry && (names?.has(first) === true || first === own))
     );
   }
 
@@ -318,14 +366,15 @@ type Owner<Place> = {
   onDue?: () => void;
   /** A watch failed. */
   onError: (error: unknown) => void;
-  /** Places moved; those returned are waited at further. */
-  onMoved: (places: readonly Place[]) => readonly Place[];
+  /**
+   * Renew a moved place at its freshly observed state (#3561). Return any
+   * places whose state must still be checked before waiting.
+   */
+  onMoved: (
+    places: readonly Place[],
+    renew: (place: Place) => void,
+  ) => readonly Place[];
   openDirectoryWatch: typeof watchDirectory;
   /** Whether a directory is known to stand, without asking the filesystem. */
   stands?: (directory: string) => boolean;
 };
-
-/** Fold a name as the loosest filesystem does. */
-function fold(name: string): string {
-  return name.normalize("NFC").toLowerCase();
-}

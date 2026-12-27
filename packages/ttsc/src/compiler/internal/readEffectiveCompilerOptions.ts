@@ -11,6 +11,7 @@ import { CompilerArgumentsInspection } from "./CompilerArgumentsInspection";
 import { outputText } from "./outputText";
 import { configTextPremises } from "./project/configTextPremises";
 import { readProjectConfig } from "./project/readProjectConfig";
+import { resolveCompilerArgumentPath } from "./resolveCompilerArgumentPath";
 import { resolveTsgo } from "./resolveTsgo";
 import { spawnNative } from "./spawnNative";
 
@@ -27,17 +28,18 @@ import { spawnNative } from "./spawnNative";
  *
  * A forwarded `@file` response file is expanded by the compiler itself through
  * `--showConfig`, which owns its quoting, nesting, and ordering; replaying only
- * the visible flags would miss the options inside it. Path values are returned
- * as written: a config path is already absolute, a forwarded one is relative to
- * the build's working directory, and a response-file one to the config's
- * directory. The optional compilerArgsCwd preserves that original base when
- * project selection redirects to another configuration. The supplied project
- * remains the authority for this query, including reference-child queries.
+ * the visible flags would miss the options inside it. A configured rootDir is
+ * absolute. A visible argument is relative to the compiler working directory.
+ * Resolve a rootDir shown by the compiler against its selected config before
+ * returning it, since a private overlay can live elsewhere (#3543). The
+ * optional compilerArgsCwd preserves the original argument base when project
+ * selection redirects to another configuration. The supplied project remains
+ * the authority for this query, including reference-child queries.
  *
  * A separate observed safety tokenizer checks response frames before reporting
  * flags are appended; the native compiler still owns expansion and value
- * validation. Inspection uses the caller-provided child environment when
- * supplied.
+ * validation. The caller may supply the child environment or prepare it on
+ * demand. Only a response file needs it for compiler discovery and reporting.
  *
  * Native shown properties remain authoritative, including paths and enums.
  * Reporting booleans omitted from showConfig retain their observed ordered
@@ -64,18 +66,18 @@ import { spawnNative } from "./spawnNative";
  * @evidence contracts/common.md#clear-and-simple-design One returned reader exposes effective values to rootDir, runtime-profile and display consumers. Shared observed tokenization owns safe inspection admission, while native showConfig remains authoritative for response expansion and option values.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unavailable safety inspection or rejected response arguments yield null instead of fabricated effective values; shared generated occurrence metadata determines option arity and boolean assignment, while the separate conservative response tokenizer does not replace native validation.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain precedence, response-file ownership, path bases and the null outcome before acknowledgment tags following documentation guidance.
- * @evidence contracts/performance.md#efficient-algorithms Visible arguments are projected once; response mode additionally observes/decodes/hashes expanded response bytes and reprojects them before one showConfig child. Complete capture/JSON parsing, delegated binary selection and native launch costs remain part of this operation. Each query performs option-name/alias normalization and lookups; config enum normalization adds value-text costs.
+ * @evidence contracts/performance.md#efficient-algorithms Visible arguments are projected once without requesting a child environment. Response mode also observes, decodes and hashes expanded response bytes and reprojects them before requesting the environment once. Complete capture, JSON parsing, binary selection and native launch costs remain part of this operation. Each query performs option-name and alias normalization and lookups. Config enum normalization adds value-text costs.
  * @evidence contracts/performance.md#reuse-equivalent-work One invocation shares the argument projection or compiler-expanded result across option queries. A new invocation creates a reader because config and response-file state may change; with a store it takes the compiler's earlier answer for equal content.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources The returned closure retains the compiler-options reference, assignment Map and optional shown record until its caller discards it; they are not a deep snapshot of mutable configuration. The invocation owns no historical reader cache. Response inspection and spawnNative own synchronous observation/capture cleanup attempts; child duration and expanded/captured bytes have no ceiling supplied here.
  *
- * @evidence contracts/portability.md#os-neutral-implementation Executable and argument arrays are passed through the supported native runner; path values preserve compiler-selected bases instead of shell interpolation or an OS-specific rewrite.
+ * @evidence contracts/portability.md#os-neutral-implementation The native runner receives an argv array. A shown rootDir uses the selected config's directory. Visible path operands retain the compiler argument base.
  */
 export function readEffectiveCompilerOptions(
   project: ITtscParsedProjectConfig,
   passthrough: readonly string[] = [],
   binary?: string,
-  env?: NodeJS.ProcessEnv,
+  environment?: NodeJS.ProcessEnv | (() => NodeJS.ProcessEnv),
   compilerArgsCwd: string = project.root,
   records?: () => PluginContentIdentities.Store | undefined,
 ): ((name: string, aliases?: readonly string[]) => unknown) | null {
@@ -97,6 +99,7 @@ export function readEffectiveCompilerOptions(
     } catch {
       return null;
     }
+    const env = typeof environment === "function" ? environment() : environment;
     const tsgo = resolveTsgo({ cwd: project.root, binary, env });
     // A custom executable can read what nothing here names.
     const store = tsgo.packageJson === "" ? undefined : records?.();
@@ -168,8 +171,12 @@ export function readEffectiveCompilerOptions(
         .find((candidate) => candidate !== undefined);
     const canonical = spec?.name ?? name;
     if (shown !== undefined) {
-      if (Object.prototype.hasOwnProperty.call(shown, canonical))
-        return shown[canonical];
+      if (Object.prototype.hasOwnProperty.call(shown, canonical)) {
+        const value = shown[canonical];
+        return canonical === "rootDir" && typeof value === "string" && value
+          ? resolveCompilerArgumentPath(path.dirname(project.path), value)
+          : value;
+      }
       // showConfig omits reporting booleans even when explicitly enabled.
       // Paths and enums stay native-owned; omission must not revive a reset.
       if (spec?.kind !== "boolean") return undefined;
@@ -177,7 +184,16 @@ export function readEffectiveCompilerOptions(
       const configured = compilerOptions[canonical];
       return typeof configured === "boolean" ? configured : undefined;
     }
-    if (assignments.has(canonical)) return assignments.get(canonical);
+    if (assignments.has(canonical)) {
+      const value = assignments.get(canonical);
+      // An absolute option still has compiler separators. Once it reaches the
+      // runtime it shares the same channel as native absolute config paths.
+      return canonical === "rootDir" &&
+        typeof value === "string" &&
+        path.isAbsolute(value)
+        ? resolveCompilerArgumentPath(compilerArgsCwd, value)
+        : value;
+    }
     const configured = compilerOptions[canonical];
     return spec?.kind === "enum" && typeof configured === "string"
       ? normalizeCompilerEnumValue(configured, "json")

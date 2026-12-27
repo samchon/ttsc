@@ -36,6 +36,8 @@ type LoadedProgramCheck struct {
 
 // LoadedProgramCheckObservations carries the rule reads that a borrowed
 // compiler Program did not itself observe. A consumer combines both proofs.
+// HostInputRealpaths names every raw input, including missing files with a
+// nil target. A missing HostInputHashes entry leaves that path unproved.
 //
 // @evidence contracts/common.md#principled-implementation Raw rule bytes, native rule and config predicates, physical paths and rule environment reads remain attached to the check that consumed them.
 // @evidence contracts/common.md#clear-and-simple-design The owner of the Program receives rule observations separately from its own compiler graph.
@@ -82,7 +84,7 @@ type LoadedProgramHistory struct {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This state holds references and counts without touching the filesystem.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The operations using this state own validation and traversal.
 // @evidence contracts/performance.md#reuse-equivalent-work The engine is reused only for the validated resolver generation, threading choice and directory. Pure AST file findings require the same source and engine; type-scoped findings additionally require the file to sit outside the generation's reverse-dependency affected closure. Both, and the ignore answers of project rules, require the physical paths of the source and of the directories its config patterns are relative to. Per-sibling state follows the same rules. Import targets and their proofs stand while the listings and physical paths of their directories do, and a physical path while no part of it leads elsewhere.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the sibling states and graph. The path index holds the directories of the current Program's sources, and import targets no result reads are swept once their number has doubled. No compiler or checker lease is owned here.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the consumer's file and project results, sibling states and graph. The path index holds the directories of the current Program's sources. Borrowed checks retain only this cycle's import answers and directory proofs. Standalone checks retire targets after their last file reader leaves, including when a sibling disables or delegates lint. No compiler or checker lease is owned here.
 type LoadedProgramCheckState struct {
   discovery        *pnpmDiscovery
   ownership        workspaceOwnership
@@ -114,6 +116,20 @@ func (s *LoadedProgramCheckState) followChanges(complete bool, changed []string)
 }
 
 func (s *LoadedProgramCheckState) clearResidentLintState() {
+  // Once the compiler options are gone, a later load cannot check whether
+  // they still justify these findings, even for identical files (#3278).
+  if s.importTargets != nil {
+    // All readers retire together. There is no next refresh to prepare.
+    s.importTargets.standalone = false
+    s.importTargets = nil
+  }
+  s.fileCache.clear()
+  s.projectResults.clear()
+  // A validated Engine can survive the failed load. Its last selection
+  // also holds the previous Program's files, including ignored sources.
+  if s.engine != nil {
+    s.engine.projectSelection = projectSourceSelection{}
+  }
   for key, sibling := range s.siblings {
     sibling.clear()
     delete(s.siblings, key)
@@ -177,11 +193,11 @@ func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine
   first := s.importTargets == nil
   if first {
     s.importTargets = newImportTargets()
+    s.importTargets.standalone = prog.inputReader == nil
   }
   if s.importTargets.inputs = prog.inputReader; prog.inputReader != nil {
-    s.importTargets.followPaths(prog.physicalPaths, physicalPathWorkers())
-  }
-  if !first {
+    s.importTargets.beginBorrowed(prog.physicalPaths)
+  } else if !first {
     s.importTargets.refresh(physicalPathWorkers())
   }
   prog.importTargets = s.importTargets
@@ -253,16 +269,13 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
   prog.importTargets = nil
   prog.projectResults = nil
   if s.importTargets != nil {
-    clear(s.importTargets.listings)
-    s.importTargets.inputs = nil
-    if s.importTargets.crowded() {
-      live := map[*importTarget]struct{}{}
-      s.fileCache.collectTargets(live)
-      for _, sibling := range s.siblings {
-        sibling.fileCache.collectTargets(live)
-      }
-      s.importTargets.sweep(live)
+    if s.importTargets.inputs != nil {
+      s.importTargets.finishBorrowed()
+      s.importTargets.inputs = nil
+    } else {
+      s.importTargets.finishStandalone()
     }
+    clear(s.importTargets.listings)
   }
   prog.siblingStates = nil
   prog.reachedSiblings = nil
@@ -285,7 +298,7 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
 // @evidence contracts/common.md#meaningful-documentation Native prose states the required lease, compatible inputs and effect boundary.
 // @evidence contracts/portability.md#os-neutral-implementation The existing argument parser, project identity and runtime filesystem choose paths and workspace boundaries.
 // @evidence contracts/performance.md#efficient-algorithms One rule cycle runs over the selected sources. Its observed config and rule inputs are projected once, without another Program load, checker allocation or compiler-input scan.
-// @evidence contracts/performance.md#reuse-equivalent-work The caller supplies an equivalent Program generation and checker. The registration reuses its validated consumer and sibling engines, pure AST and unaffected type-scoped file results, whole-sibling results and workspace membership without extending the lease.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal rule policies reuse engines and valid findings. The current resolver supplies config observations even when the engine predates those reads. Program and checker leases end with the call.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each call has its own input reader. Unreached sibling states and dropped SourceFiles are pruned on return. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
 func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, checker *shimchecker.Checker, fs vfs.FS, args []string, history LoadedProgramHistory) (LoadedProgramCheck, error) {
   opts, err := parseSubcommandFlagsWithIO("check-serve", args, io.Discard, io.Discard)
@@ -302,7 +315,7 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
   s.followChanges(complete, changed)
   physicalPaths := s.followPhysicalPaths(complete, changed)
   registerContributorsOnce()
-  engine, err := s.acquireEngine(opts)
+  engine, rules, err := s.acquireEngine(opts)
   if err != nil {
     return LoadedProgramCheck{}, err
   }
@@ -319,10 +332,15 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
     inputReader:     newProjectInputReader(newInputObservationFS(fs)),
     physicalPaths:   physicalPaths,
   }
-  prog.recordRuleConfigInputs(engine.config)
+  prog.recordRuleConfigInputs(rules)
   s.prepareLintCycle(prog, engine, history.Declarations)
   defer s.finishLintCycle(prog)
   findings, err := collectScopedLint(prog, engine, opts.workspaceProjects, prog.inputReader)
+  if err != nil {
+    // Repair watches survive a failed sibling load, but partial reads
+    // cannot certify a completed lint cycle.
+    prog.inputReader.Unavailable()
+  }
   return LoadedProgramCheck{
     Diagnostics:      findingsToLintDiagnostics(findings),
     UnknownRules:     prog.unknownRules(engine),

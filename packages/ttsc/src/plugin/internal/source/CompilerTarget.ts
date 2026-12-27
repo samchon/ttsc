@@ -10,6 +10,7 @@ import { CompilerLine } from "./CompilerLine";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
+import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import type { PluginContentIdentities } from "./PluginContentIdentities";
 import { PluginLoadAnswers } from "./PluginLoadAnswers";
 import { SourcePluginWorkspace } from "./SourcePluginWorkspace";
@@ -105,8 +106,32 @@ export namespace CompilerTarget {
   }
 
   /**
+   * Select the flags to extend with the batch tag. A compiler without the hook
+   * returns null. An empty string tells Go to read the project's flags. Only
+   * that case makes the project part of a shared reading (#3565).
+   *
+   * @evidence contracts/common.md#principled-implementation The compiler directory and the effective variable decide whether Go must answer from the project's working directory.
+   * @evidence contracts/common.md#clear-and-simple-design The queue and the build use one selection and its witness.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty variable still requires the stored settings query.
+   * @evidence contracts/common.md#meaningful-documentation The return values distinguish the three ways a build obtains its flags.
+   * @evidence contracts/portability.md#os-neutral-implementation The compiler declaration and flags use native environment names and the hook uses a native directory check.
+   * @evidence contracts/performance.md#efficient-algorithms A declared compiler needs one stat before the caller can queue equivalent work.
+   * @evidence contracts/performance.md#reuse-equivalent-work A caller that selects before queuing passes the decision into the build and retains the directory observation.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the witness and the selection.
+   */
+  export function batchFlags(
+    env: NodeJS.ProcessEnv,
+    witness: PluginBuildEnvironmentWitness.Record | undefined,
+  ): string | null {
+    return hasCompilerBatchPackage(env, witness)
+      ? (SidecarEnvironment.read(env, "GOFLAGS") ?? "")
+      : null;
+  }
+
+  /**
    * Add the batch tag only when the declared compiler supplies internal/batch.
-   * Merge with the last tags setting from GOFLAGS or the Go environment file.
+   * Merge with the last tags setting from GOFLAGS or the Go environment file. A
+   * caller passing `selected` owns the witness from {@link batchFlags}.
    *
    * @evidence contracts/common.md#principled-implementation GOFLAGS reaches every go command a build runs, so go list, the package-artifact probe and go build select the same tagged files; an existing -tags list gains the needed tags instead of being replaced, and flags stored by go env -w survive because Go reports them before the variable is set.
    * @evidence contracts/common.md#clear-and-simple-design One environment transform owns the batch build tag instead of threading tags through each Go command.
@@ -123,54 +148,28 @@ export namespace CompilerTarget {
     cwd: string,
     identities?: PluginContentIdentities.Store,
     additionalProjectRoots?: readonly string[],
+    witness?: PluginBuildEnvironmentWitness.Record,
+    selected = batchFlags(env, witness),
   ): NodeJS.ProcessEnv {
-    const additions: string[] = [];
-    if (hasCompilerBatchPackage(env)) additions.push(COMPILER_BATCH_TAG);
-    if (additions.length === 0) return env;
+    if (selected === null) return env;
     const current =
-      SidecarEnvironment.read(env, "GOFLAGS") ||
-      storedGoFlags(env, cwd, identities, additionalProjectRoots);
+      selected ||
+      storedGoFlags(env, cwd, identities, additionalProjectRoots, witness);
     const flags = parseFlags(current);
     if (flags === undefined) return env;
     const setting = flags.tags.at(-1);
     const next = flags.fields.map((field) => field.raw);
-    if (setting === undefined) next.push(`-tags=${additions.join(",")}`);
-    else {
-      const missing = additions.filter((tag) => !setting.tags.includes(tag));
-      next[setting.index] = renderTags(setting, [...setting.tags, ...missing]);
-    }
+    if (setting === undefined) next.push(`-tags=${COMPILER_BATCH_TAG}`);
+    else
+      next[setting.index] = renderTags(
+        setting,
+        setting.tags.includes(COMPILER_BATCH_TAG)
+          ? setting.tags
+          : [...setting.tags, COMPILER_BATCH_TAG],
+      );
     const result = SidecarEnvironment.merge(env);
     SidecarEnvironment.write(result, "GOFLAGS", next.join(" "));
     return result;
-  }
-
-  /**
-   * GOFLAGS without the injected `ttsc_compiler_batch` tag. Retain a final
-   * empty setting when it clears earlier caller tags. Other flags keep their
-   * original spellings and order.
-   *
-   * @evidence contracts/common.md#principled-implementation The batch tag is ttsc's own selection, not the caller's Go environment; the environment digest of a source state omits them so a reader with the caller's environment reproduces the state, while the build key still separates targets and compiler-batch builds through their overlay modules.
-   * @evidence contracts/common.md#clear-and-simple-design The inverse of buildEnv's merge lives beside it, so the two cannot disagree on the tags or the -tags syntax.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the exact ttsc tags are removed; every other tag and flag is kept.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states what is removed and what is kept.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation GOFLAGS is a Go-defined space-separated value; the transform touches no native resource.
-   * @evidence contracts/performance.md#efficient-algorithms One pass over the GOFLAGS fields.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The pure transform coordinates no shared work.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The transform retains nothing.
-   */
-  export function withoutTag(flags: string): string {
-    if (flags.length === 0) return flags;
-    const parsed = parseFlags(flags);
-    if (parsed === undefined) return flags;
-    const fields = parsed.fields.map((field) => field.raw);
-    let previousTags = false;
-    for (const setting of parsed.tags) {
-      const tags = setting.tags.filter((tag) => tag !== COMPILER_BATCH_TAG);
-      fields[setting.index] =
-        tags.length !== 0 || previousTags ? renderTags(setting, tags) : "";
-      previousTags = tags.length !== 0;
-    }
-    return fields.filter((field) => field !== "").join(" ");
   }
 
   interface GoField {
@@ -250,12 +249,20 @@ export namespace CompilerTarget {
    * `internal/batch` directory providing the compiler's batch-compilation
    * hook.
    */
-  function hasCompilerBatchPackage(env: NodeJS.ProcessEnv): boolean {
-    const source = SourcePluginWorkspace.compilerSource(env);
+  function hasCompilerBatchPackage(
+    env: NodeJS.ProcessEnv,
+    witness: PluginBuildEnvironmentWitness.Record | undefined,
+  ): boolean {
+    const source = SourcePluginWorkspace.compilerSourceDeclaration(env);
     if (source === undefined) return false;
+    // Empty directories have no source bytes, but still select a build tag.
+    const file = path.join(source, "internal", "batch");
     try {
-      return fs.statSync(path.join(source, "internal", "batch")).isDirectory();
+      const stats = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+      PluginBuildEnvironmentWitness.add(witness, file, stats ?? null);
+      return stats?.isDirectory() === true;
     } catch {
+      PluginBuildEnvironmentWitness.refuse(witness, file);
       return false;
     }
   }
@@ -270,23 +277,28 @@ export namespace CompilerTarget {
     cwd: string,
     identities: PluginContentIdentities.Store | undefined,
     additionalProjectRoots: readonly string[] | undefined,
+    witness: PluginBuildEnvironmentWitness.Record | undefined,
   ): string {
     const goBinary = GoToolResolution.resolveGoToolForBuild(
       resolveGoCompiler(env).binary,
       env,
       cwd,
+      witness,
     );
     const values = GoEnvironmentReading.recorded(
       goBinary,
       cwd,
       GoSourceInputs.goBuildEnv(goBinary, undefined, env),
       ["GOFLAGS"],
-      undefined,
+      witness,
       identities,
       undefined,
       additionalProjectRoots,
     );
-    return typeof values?.GOFLAGS === "string" ? values.GOFLAGS : "";
+    if (typeof values?.GOFLAGS === "string") return values.GOFLAGS;
+    // The fallback serves this build only. A later load must ask Go again.
+    PluginBuildEnvironmentWitness.requireToolchainProbe(witness);
+    return "";
   }
 
   /** Answer family of custom compiler versions (`PluginLoadAnswers`). */

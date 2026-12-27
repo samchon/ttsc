@@ -30,6 +30,8 @@ import { unpluginVersion } from "./unpluginVersion";
  * not: each directory's state is proven when the envelope is adopted
  * (`pluginSourceStateHolds`, samchon/ttsc#1487, samchon/ttsc#1493). Unknown
  * metadata fallback values do not independently distinguish missing versions.
+ * The host proof revision prevents a worker with the earlier, ambiguous
+ * directory encoding from lending a compile under the same package version.
  *
  * The digest follows a prefix that names the project alone
  * (`unpluginState.compilePrefix`), by which `ttsc clean` finds every stored
@@ -68,6 +70,7 @@ export function sharedCompileIdentity(props: {
         props.plugins ?? null,
         pluginBuildVersions(props.projectRoot),
         unpluginVersion(),
+        "host-input-kind-v1",
         `${process.platform}-${process.arch}`,
       ]),
     )

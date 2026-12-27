@@ -21,6 +21,7 @@ import { hashPluginSourceFile } from "./hashPluginSourceFile";
 import { isPathWithin } from "./isPathWithin";
 import { projectWorkspaceGoEnvironmentFile } from "./projectWorkspaceGoEnvironmentFile";
 import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
+import { readPluginSourceFile } from "./readPluginSourceFile";
 import { shippedGoModSyntax } from "./shippedGoModSyntax";
 import { spawnGoTool } from "./spawnGoTool";
 import { takesTtscModuleEntry } from "./takesTtscModuleEntry";
@@ -49,6 +50,8 @@ import { takesTtscModuleEntry } from "./takesTtscModuleEntry";
  * @evidence contracts/performance.md#bound-retention-and-release-resources Readers retain module records only for their enclosing load or materialized build; command capture cleanup belongs to spawnGoTool and scratch lifetime belongs to the caller. Native commands can mutate Go-owned state and their selected-child completion does not prove arbitrary descendants retired.
  */
 export namespace SourcePluginWorkspace {
+  const ttscRoot = path.resolve(__dirname, "..", "..", "..", "..");
+
   /**
    * Materialize one admitted source root under the native build copy policy.
    *
@@ -70,6 +73,9 @@ export namespace SourcePluginWorkspace {
    * their way into the copy. Do not digest the copy afterwards; every build
    * read about 400 files a second time to do so.
    *
+   * @param nested External source destinations and the digests of nested roots
+   *   this traversal actually reached. A filtered ttsc module always needs its
+   *   own traversal (#3252).
    * @returns The digest of the copied files, by the rule of
    *   `pluginSourceDigest`.
    * @evidence contracts/common.md#principled-implementation The kind and name rules of the key's own walk select the copy, and one read of each file supplies both the written bytes and the digest that proves them; callers own root admission and compare the digest with their key.
@@ -77,11 +83,18 @@ export namespace SourcePluginWorkspace {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No constraint interpretation or filename exception narrows the admitted copy, and a file that vanished or changed its kind changes the digest instead of being guessed.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the population, the permissions, the linked root and what the digest covers.
    * @evidence contracts/portability.md#os-neutral-implementation The root link can retain a usable lexical path when its POSIX target has no UTF-8 spelling. POSIX names are validated as bytes before copying uses string paths. The copy verifies the byte-level root target before and after traversal. Observed links and junctions below the root are never followed.
-   * @evidence contracts/performance.md#efficient-algorithms One listing for each admitted directory; one metadata query, read and write for each file, and a sort of the relative paths. One file's bytes are held at a time.
-   * @evidence contracts/performance.md#reuse-equivalent-work The caller proves the copy with the returned digest instead of reading it; no historical copy cache is retained.
+   * @evidence contracts/performance.md#efficient-algorithms One listing per admitted directory and one read and write per file. After sorting, a tree with nested roots visits each file's ancestors and hashes its bytes once per covering root.
+   * @evidence contracts/performance.md#reuse-equivalent-work The caller proves each reached copy from the written bytes. A common path prefix preserves sorted order within each nested digest.
    * @evidence contracts/performance.md#bound-retention-and-release-resources No handle outlives a call; partial scratch cleanup remains with the enclosing metadata/build owner.
    */
-  export function materialize(source: string, scratch: string): string {
+  export function materialize(
+    source: string,
+    scratch: string,
+    nested?: {
+      copies: ReadonlyMap<string, string>;
+      digests: Map<string, string>;
+    },
+  ): string {
     OwnedSynchronousProcess.checkpoint();
     const target = fs.lstatSync(source).isSymbolicLink()
       ? RuntimeFilesystem.realpathWitness(source)
@@ -95,22 +108,53 @@ export namespace SourcePluginWorkspace {
     if (isPathWithin(scratch, root))
       throw new Error(`ttsc: cannot copy plugin source into itself: ${source}`);
     fs.mkdirSync(scratch, { recursive: true });
+    // An ancestor of either spelling can be a link. Check the actual
+    // destination before walking the source, even for an empty copy (#3194).
+    const physical = target ?? RuntimeFilesystem.realpathWitness(source);
+    const destination = RuntimeFilesystem.realpathWitness(scratch);
+    if (copyInsideSource(destination, physical))
+      throw new Error(`ttsc: cannot copy plugin source into itself: ${source}`);
     const files: string[] = [];
-    copyDirectories(source, root, "", scratch, files);
+    const children =
+      nested === undefined || source === ttscRoot
+        ? undefined
+        : new Map<string, crypto.Hash>();
+    copyDirectories(source, root, "", scratch, files, (relative) => {
+      if (children === undefined || nested === undefined) return;
+      const directory = path.join(source, relative);
+      if (
+        directory !== ttscRoot &&
+        nested.copies.get(directory) === path.join(scratch, relative)
+      )
+        children.set(relative, crypto.createHash("sha256"));
+    });
     // The order of `collectPluginSourceFiles`, which the digest keeps.
     files.sort();
     const hash = crypto.createHash("sha256");
     for (const relative of files) {
       OwnedSynchronousProcess.checkpoint();
       const input = path.join(root, relative);
-      // An entry replaced since its listing is left out, which the digest shows.
-      const current = fs.lstatSync(input, { throwIfNoEntry: false });
-      if (!current?.isFile()) continue;
-      const contents = fs.readFileSync(input);
-      fs.writeFileSync(path.join(scratch, relative), contents, {
+      // Skip a departed entry. A regular replacement supplies its own mode.
+      const current = readPluginSourceFile(input);
+      if (current === undefined) continue;
+      fs.writeFileSync(path.join(scratch, relative), current.bytes, {
         mode: (current.mode & 0o777) | 0o200,
       });
-      hashPluginSourceFile(hash, relative, contents);
+      hashPluginSourceFile(hash, relative, current.bytes);
+      if (children !== undefined && children.size !== 0)
+        for (
+          let parent = path.dirname(relative);
+          parent !== ".";
+          parent = path.dirname(parent)
+        ) {
+          const child = children.get(parent);
+          if (child !== undefined)
+            hashPluginSourceFile(
+              child,
+              relative.slice(parent.length + 1),
+              current.bytes,
+            );
+        }
     }
     if (
       target !== undefined &&
@@ -119,7 +163,22 @@ export namespace SourcePluginWorkspace {
       throw new Error(
         `ttsc: plugin source target changed while copying: ${source}`,
       );
+    if (children !== undefined)
+      for (const [relative, child] of children)
+        nested!.digests.set(path.join(source, relative), child.digest("hex"));
     return hash.digest("hex");
+  }
+
+  /** Keep POSIX bytes distinct when a physical path has no UTF-8 spelling. */
+  function copyInsideSource(destination: string, source: string): boolean {
+    const child = RuntimeFilesystem.rawRealpath(destination);
+    const parent = RuntimeFilesystem.rawRealpath(source);
+    if (child === undefined && parent === undefined)
+      return isPathWithin(destination, source);
+    return isPathWithin(
+      (child ?? Buffer.from(destination)).toString("latin1"),
+      (parent ?? Buffer.from(source)).toString("latin1"),
+    );
   }
 
   /** Make the admitted directories of a copy and collect its files. */
@@ -129,6 +188,7 @@ export namespace SourcePluginWorkspace {
     directory: string,
     scratch: string,
     files: string[],
+    visit: (relative: string) => void,
   ): void {
     for (const { entry, name } of readPluginSourceDirectory(
       path.join(root, directory),
@@ -139,7 +199,8 @@ export namespace SourcePluginWorkspace {
       if (entry.isDirectory()) {
         if (GoSourceInputs.shouldPruneDirectory(name)) continue;
         fs.mkdirSync(path.join(scratch, relative), { recursive: true });
-        copyDirectories(source, root, relative, scratch, files);
+        visit(relative);
+        copyDirectories(source, root, relative, scratch, files, visit);
       } else if (entry.isFile() && !GoSourceInputs.shouldOmitSourceFile(name))
         files.push(relative);
     }
@@ -163,7 +224,7 @@ export namespace SourcePluginWorkspace {
    * @evidence contracts/common.md#meaningful-documentation Native prose states this operation's authority and delegated boundaries; fields retain separate native comments.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths use formatGoWorkPath for Go syntax, and subprocess wrappers preserve native execution.
    * @evidence contracts/performance.md#efficient-algorithms Traverses admitted overlay/replacement records and emits complete workspace text; delegated Go commands process manifests.
-   * @evidence contracts/performance.md#reuse-equivalent-work A supplied reader shares manifest observations with the same prepared-context caller; otherwise a private reader is allocated.
+   * @evidence contracts/performance.md#reuse-equivalent-work Admission and rendering read a directory once per write. Only the reader can reuse a parse across writes, after reading current bytes.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Workspace files belong to the caller's scratch; captures are released by spawnGoTool and module records by the reader's enclosing load.
    */
   export function writeGoWork(
@@ -187,8 +248,33 @@ export namespace SourcePluginWorkspace {
         undefined,
         projectRoot,
       );
-    validateSourceReplacements(scratchDir, useDirs, goModReader, pluginName);
     const sourceInfo = goModReader.read(scratchDir);
+    // Reuse the module names only while planning this file (#3051). The
+    // reader opens the manifest even when it already knows its syntax.
+    const modules = new Map([[scratchDir, sourceInfo.modulePath]]);
+    const moduleOf = (dir: string): string | null => {
+      const known = modules.get(dir);
+      if (known !== undefined) return known;
+      const name = goModReader.read(dir).modulePath;
+      modules.set(dir, name);
+      return name;
+    };
+    if (
+      sourceInfo.modulePath !== TTSC_GO_MODULE_PATH &&
+      sourceInfo.replacements.length !== 0
+    ) {
+      const overlays = new Set<string>();
+      for (const dir of useDirs) {
+        OwnedSynchronousProcess.checkpoint();
+        const name = moduleOf(dir);
+        if (name !== null) overlays.add(name);
+      }
+      SourcePluginAdmission.requireSourceReplacements(
+        sourceInfo.replacements,
+        overlays,
+        pluginName,
+      );
+    }
     // A project's own compiler source (`TTSC_TSGO_SOURCE`) is the module the
     // bridges, shims and the ttsc module require at ttsc's pinned version. It
     // becomes a workspace replacement as well, which overrides that version in
@@ -199,42 +285,41 @@ export namespace SourcePluginWorkspace {
     if (compilerSource !== undefined)
       SourcePluginAdmission.requireCompilerSource(
         SourcePluginWorkspace.compilerSource(env) ?? compilerSource,
-        goModReader.read(compilerSource).modulePath,
+        moduleOf(compilerSource),
         compilerModule,
         CompilerLine.NEWEST,
       );
-    const shimReplaceLines: string[] = [];
-    const effectiveUseDirs = useDirs.filter((dir) => {
+    const useLines = ["\t."];
+    const replaceLines: string[] = [];
+    let ttscRoot: string | undefined;
+    for (const dir of useDirs) {
       OwnedSynchronousProcess.checkpoint();
-      const modulePath = goModReader.read(dir).modulePath;
+      const modulePath = moduleOf(dir);
       if (
         modulePath === compilerModule ||
         (modulePath !== null &&
           SourcePluginAdmission.isManagedShimModule(modulePath))
       ) {
-        shimReplaceLines.push(
-          `replace ${modulePath} => ${formatGoWorkPath(dir)}`,
-        );
-        return false;
-      }
-      return (
+        replaceLines.push(`replace ${modulePath} => ${formatGoWorkPath(dir)}`);
+      } else if (
         sourceInfo.modulePath !== TTSC_GO_MODULE_PATH ||
         (modulePath !== null &&
           !SourcePluginAdmission.isManagedModule(modulePath))
-      );
-    });
-    const useLines = ["\t."];
-    for (const dir of effectiveUseDirs) {
-      OwnedSynchronousProcess.checkpoint();
-      useLines.push(`\t${formatGoWorkPath(dir)}`);
+      ) {
+        const location = formatGoWorkPath(dir);
+        useLines.push(`\t${location}`);
+        if (modulePath === TTSC_GO_MODULE_PATH) ttscRoot ??= location;
+      }
     }
-    const replaceLines = [
-      ...sourceBuildWorkspaceReplacements(effectiveUseDirs, goModReader),
-      ...shimReplaceLines.sort(),
-    ];
+    replaceLines.sort();
+    if (ttscRoot !== undefined)
+      replaceLines.unshift(
+        `replace ${TTSC_GO_MODULE_PATH} v0.0.0 => ${ttscRoot}`,
+      );
     const replaceBlock =
       replaceLines.length === 0 ? "" : `\n\n${replaceLines.join("\n")}\n`;
     const goWork = `use (\n${useLines.join("\n")}\n)${replaceBlock}`;
+    OwnedSynchronousProcess.checkpoint();
     fs.writeFileSync(path.join(scratchDir, "go.work"), goWork, "utf8");
     // The Go tool sets the workspace's `go` directive: `go work use` raises it to
     // what every listed module declares. A fixed directive rejects a module that
@@ -276,43 +361,6 @@ export namespace SourcePluginWorkspace {
         `ttsc: setting the Go workspace version for plugin "${pluginName}" failed:\n${goCommandFailure(settled)}`,
       );
     }
-  }
-
-  function validateSourceReplacements(
-    scratchDir: string,
-    useDirs: readonly string[],
-    goModReader: GoModReader,
-    pluginName: string,
-  ): void {
-    const sourceInfo = goModReader.read(scratchDir);
-    if (sourceInfo.modulePath === TTSC_GO_MODULE_PATH) {
-      return;
-    }
-    const sourceReplacements = sourceInfo.replacements;
-    if (sourceReplacements.length === 0) {
-      return;
-    }
-    const overlayModules = collectOverlayModulePaths(useDirs, goModReader);
-    SourcePluginAdmission.requireSourceReplacements(
-      sourceReplacements,
-      overlayModules,
-      pluginName,
-    );
-  }
-
-  function sourceBuildWorkspaceReplacements(
-    useDirs: readonly string[],
-    goModReader: GoModReader,
-  ): string[] {
-    const ttscRoot = useDirs.find(
-      (dir) => goModReader.read(dir).modulePath === TTSC_GO_MODULE_PATH,
-    );
-    if (!ttscRoot) {
-      return [];
-    }
-    return [
-      `replace ${TTSC_GO_MODULE_PATH} v0.0.0 => ${formatGoWorkPath(ttscRoot)}`,
-    ];
   }
 
   interface GoModReplacement {
@@ -396,9 +444,9 @@ export namespace SourcePluginWorkspace {
    * `go.mod`. A recorded parse is keyed by the manifest bytes, the content
    * identities of the launcher and of the `GOROOT/bin/go` the live `go env
    * -json GOROOT` reports, the `GOENV` file's bytes, and every `GO*`/`CGO_*`
-   * variable the command receives. It is consulted and written only under the
-   * same qualified tool witness that admits in-load sharing, so the live
-   * witness query still runs on every load.
+   * variable the command receives. Reuse and publication both require proof of
+   * toolchain selection. Without it, Go must parse the current bytes and the
+   * reader still checks for changes during that command.
    *
    * A manifest this package ships, recognized by its bytes, needs no Go at all
    * ({@link shippedGoModSyntax}, #2301).
@@ -536,7 +584,9 @@ export namespace SourcePluginWorkspace {
               ? witness
               : undefined;
           toolIdentity =
-            toolWitness === undefined || identities === undefined
+            toolWitness === undefined ||
+            identities === undefined ||
+            !PluginBuildEnvironmentWitness.hasToolchainProof(toolWitness)
               ? undefined
               : goModToolIdentity(
                   goBinary,
@@ -556,11 +606,12 @@ export namespace SourcePluginWorkspace {
         // WARNING (#1729): a new process asks the record store before running
         // Go on bytes this exact command already parsed. Never key this on a
         // path or on the reader's metadata witness alone.
+        // Version 2 admitted parses without proof of toolchain selection (#3277).
         const answer =
           toolIdentity === undefined
             ? undefined
             : [
-                2,
+                3,
                 toolIdentity,
                 crypto.createHash("sha256").update(bytes).digest("hex"),
               ];
@@ -609,7 +660,7 @@ export namespace SourcePluginWorkspace {
         // Neither can one of which a hard link moved the change time.
         if (
           toolWitness !== undefined &&
-          PluginBuildEnvironmentWitness.holds(toolWitness)
+          PluginBuildEnvironmentWitness.reusable(toolWitness)
         ) {
           cache.set(byteKey, info);
           if (answer !== undefined)
@@ -737,13 +788,16 @@ export namespace SourcePluginWorkspace {
     // Only an executable the store can prove from metadata may key the record:
     // streaming both executables on a device without a reference would cost
     // more than the parse it replaces.
+    const samePath = goBinary === dispatchedPath;
     if (
       !provableFromMetadata(goBinary, identities) ||
-      !provableFromMetadata(dispatchedPath, identities)
+      (!samePath && !provableFromMetadata(dispatchedPath, identities))
     )
       return undefined;
     const launcher = runtimeExecutableIdentity(goBinary, identities);
-    const dispatched = runtimeExecutableIdentity(dispatchedPath, identities);
+    const dispatched = samePath
+      ? launcher
+      : runtimeExecutableIdentity(dispatchedPath, identities);
     if (launcher === undefined || dispatched === undefined) return undefined;
     let goEnvFile: string | null;
     if (goEnv === "off") goEnvFile = "off";
@@ -765,12 +819,10 @@ export namespace SourcePluginWorkspace {
       dispatched,
       goEnv,
       goEnvFile,
-      Object.entries(GoSourceInputs.goBuildEnv(goBinary, undefined, env))
-        .filter(
-          (entry): entry is [string, string] =>
-            entry[1] !== undefined && /^(GO|CGO_)/i.test(entry[0]),
-        )
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+      GoSourceInputs.commandVariables(
+        GoSourceInputs.goBuildEnv(goBinary, undefined, env),
+        "command",
+      ),
     ];
   }
 
@@ -840,21 +892,6 @@ export namespace SourcePluginWorkspace {
     return {
       modulePath,
     };
-  }
-
-  function collectOverlayModulePaths(
-    dirs: readonly string[],
-    goModReader: GoModReader,
-  ): Set<string> {
-    const out = new Set<string>();
-    for (const dir of dirs) {
-      OwnedSynchronousProcess.checkpoint();
-      const modulePath = goModReader.read(dir).modulePath;
-      if (modulePath !== null) {
-        out.add(modulePath);
-      }
-    }
-    return out;
   }
 
   /**
@@ -995,7 +1032,6 @@ export namespace SourcePluginWorkspace {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Directory arrays/path strings live only for this call/result; synchronous fs calls retain no open handle.
    */
   export function findTtscOverlayDirs(): readonly string[] {
-    const ttscRoot = path.resolve(__dirname, "..", "..", "..", "..");
     const dirs: string[] = [];
     if (fs.existsSync(path.join(ttscRoot, "go.mod"))) {
       dirs.push(ttscRoot);

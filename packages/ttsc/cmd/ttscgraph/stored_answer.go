@@ -2,11 +2,13 @@ package main
 
 import (
   "bytes"
+  "crypto/rand"
   "crypto/sha256"
   "encoding/binary"
   "encoding/gob"
   "encoding/hex"
   "encoding/json"
+  "io/fs"
   "maps"
   "os"
   "path/filepath"
@@ -212,8 +214,11 @@ func (a *storedAnswers) restore(named *string) *graphSession {
     // No reader would get to a step behind it.
     a.replace(answer.whole(a.host.executable))
   }
-  now := time.Now()
-  _ = os.Chtimes(a.path, now, now)
+  if directory := a.openDirectory(false); directory != nil {
+    now := time.Now()
+    _ = directory.Chtimes(filepath.Base(a.path), now, now)
+    directory.Close()
+  }
   return session
 }
 
@@ -330,16 +335,52 @@ func (a *storedAnswer) whole(executable string) storedStep {
   return step
 }
 
+// openDirectory pins the graph directory for one operation. InstallationTemp
+// supplied its physical parent, but a later request can find a link anywhere
+// in its place (#3453). Only replacement can create a directory or a file.
+// A hard link would also send an append or a timestamp to another owner's file.
+func (a *storedAnswers) openDirectory(create bool) *os.Root {
+  parent := filepath.Dir(filepath.Dir(a.path))
+  installation, err := os.OpenRoot(parent)
+  if err != nil {
+    return nil
+  }
+  defer installation.Close()
+  if diskRealpath(parent) != parent {
+    return nil
+  }
+  if create {
+    if err := installation.Mkdir(storedAnswersDirectory, 0o755); err != nil && !os.IsExist(err) {
+      return nil
+    }
+  }
+  entry, err := installation.Lstat(storedAnswersDirectory)
+  if err != nil || !entry.IsDir() {
+    return nil
+  }
+  directory, err := installation.OpenRoot(storedAnswersDirectory)
+  if err != nil {
+    return nil
+  }
+  file, err := directory.Lstat(filepath.Base(a.path))
+  if create && os.IsNotExist(err) || err == nil && file.Mode().IsRegular() && readLinkMetadata(a.path).links == 1 {
+    return directory
+  }
+  directory.Close()
+  return nil
+}
+
 // replace writes a file of one whole answer, and ends the files no server uses
 // any more. A reader sees the old file or the new one.
 func (a *storedAnswers) replace(step storedStep) {
   a.generation = ""
-  directory := filepath.Dir(a.path)
-  _ = os.Mkdir(directory, 0o755)
-  if entry, err := os.Lstat(directory); err != nil || !entry.IsDir() {
+  directory := a.openDirectory(true)
+  if directory == nil {
     return
   }
-  staging, err := os.CreateTemp(directory, storedAnswersStaging)
+  defer directory.Close()
+  name := storedAnswersStaging + rand.Text()
+  staging, err := directory.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
   if err != nil {
     return
   }
@@ -348,10 +389,10 @@ func (a *storedAnswers) replace(step storedStep) {
     err = closeErr
   }
   if err == nil {
-    err = os.Rename(staging.Name(), a.path)
+    err = directory.Rename(name, filepath.Base(a.path))
   }
   if err != nil {
-    _ = os.Remove(staging.Name())
+    _ = directory.Remove(name)
     return
   }
   a.generation, a.settings, a.first, a.size = step.Generation, step.Settings, size, size
@@ -362,7 +403,12 @@ func (a *storedAnswers) replace(step storedStep) {
 // until a first answer, because no reader would get past the damaged step.
 func (a *storedAnswers) append(step storedStep) {
   a.generation = ""
-  file, err := os.OpenFile(a.path, os.O_WRONLY|os.O_APPEND, 0)
+  directory := a.openDirectory(false)
+  if directory == nil {
+    return
+  }
+  defer directory.Close()
+  file, err := directory.OpenFile(filepath.Base(a.path), os.O_WRONLY|os.O_APPEND, 0)
   if err != nil {
     return
   }
@@ -376,8 +422,8 @@ func (a *storedAnswers) append(step storedStep) {
 
 // prune removes the files in directory that no server used for a month and what
 // killed writers left. Removing one still in use costs its next server a build.
-func (a *storedAnswers) prune(directory string, now time.Time) {
-  entries, err := os.ReadDir(directory)
+func (a *storedAnswers) prune(directory *os.Root, now time.Time) {
+  entries, err := fs.ReadDir(directory.FS(), ".")
   if err != nil {
     return
   }
@@ -387,7 +433,7 @@ func (a *storedAnswers) prune(directory string, now time.Time) {
       limit = storedAnswersStagingAge
     }
     if info, err := entry.Info(); err == nil && info.Mode().IsRegular() && now.Sub(info.ModTime()) >= limit {
-      _ = os.Remove(filepath.Join(directory, entry.Name()))
+      _ = directory.Remove(entry.Name())
     }
   }
 }
@@ -438,9 +484,16 @@ func readStoredStep(content []byte) (step storedStep, rest []byte, complete bool
   if err := gob.NewDecoder(bytes.NewReader(header)).Decode(&step); err != nil {
     return step, nil, false
   }
+  // Even an empty collection has a map in the writer. A missing one could
+  // omit an input check or leave an edit without a destination for its rows.
+  proof := &step.Proof
+  if step.Generation == "" || proof.Sources == nil || proof.Ignored == nil ||
+    step.Whole && (proof.Configs == nil || proof.Inputs == nil || proof.Folders == nil) {
+    return step, nil, false
+  }
   for index := range step.Shards {
     shard := &step.Shards[index]
-    if shard.Size > len(rest) {
+    if shard.Size <= 0 || shard.Size > len(rest) {
       return step, nil, false
     }
     shard.encoded, rest = rest[:shard.Size:shard.Size], rest[shard.Size:]
@@ -451,7 +504,12 @@ func readStoredStep(content []byte) (step storedStep, rest []byte, complete bool
 // load reads the last answer of the file, or nil when it holds none of this
 // build or a damaged one.
 func (a *storedAnswers) load() *storedAnswer {
-  content, err := os.ReadFile(a.path)
+  directory := a.openDirectory(false)
+  if directory == nil {
+    return nil
+  }
+  content, err := directory.ReadFile(filepath.Base(a.path))
+  directory.Close()
   if err != nil {
     return nil
   }
@@ -465,7 +523,9 @@ func (a *storedAnswers) load() *storedAnswer {
     }
     rest = next
     if answer == nil {
-      if step.Executable != a.host.executable {
+      // A reload can carry a whole proof but only the shards that changed.
+      // Only a step with no base supplies the complete graph (#3452).
+      if step.Executable != a.host.executable || !step.Whole || step.Base != "" {
         return nil
       }
       a.first = len(content) - len(next)

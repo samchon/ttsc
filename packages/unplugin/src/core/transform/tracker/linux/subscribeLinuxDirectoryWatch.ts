@@ -16,10 +16,13 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * The watch lives in the Linux watch helper, not in `fs.watch`, whose inotify
  * reader discards the kernel's notice that events were dropped
  * (samchon/ttsc#1426). The helper reports that notice to every watch as an
- * event without a name. It answers asynchronously, so the watch hears nothing
- * until `ready` resolves `true`; a caller that must not miss an event waits for
- * it. `ready` resolves `false`, and `onError` runs, when the directory cannot
- * be watched, for instance once the per-user inotify limit is reached.
+ * event without a name. The loss can hide watch removal or directory creation
+ * (#3351). Retire the directory before notifying live listeners so they can
+ * reopen it. Report failure through `onError` to every attached observer, even
+ * one still joining.
+ *
+ * Opening is asynchronous. A caller that needs coverage waits for `ready` to
+ * resolve `true`. A failed opening resolves `false` and calls `onError`.
  *
  * Each subscriber admits protocol lines after its opening frontier
  * (samchon/ttsc#1486); this is not atomic timestamp classification of writes.
@@ -31,10 +34,10 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * that edit as a change during its compile, and compiled the project again. So
  * a joining subscriber hears nothing until the helper answers a sync sent when
  * it joined, which the helper writes only after every event queued before the
- * request, and hears every line after it. Subscribers that join in one turn of
- * this process share that sync. Its `ready` resolves at that answer, and a sync
- * the helper does not answer leaves it not live, reported through `onError`,
- * since it cannot know what it missed.
+ * request, and hears every line after it. Subscribers joining in the same turn
+ * before that answer share the sync. Its `ready` resolves at that answer. A
+ * sync the helper does not answer leaves it not live, reported through
+ * `onError`, since it cannot know what it missed.
  *
  * Throws when there is no helper to serve the watch, which the caller treats as
  * a failed tracker, falling back to snapshot validation. Readiness is not a
@@ -45,7 +48,8 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * @evidence contracts/common.md#principled-implementation
  *   A first subscriber waits for native opening; a joining subscriber waits for
  *   the ordered sync of its turn before accepting later lines, preserving
- *   temporal scope.
+ *   temporal scope. Overflow ends both kinds of subscription because the
+ *   helper can no longer establish which directories it covers.
  * @evidence contracts/common.md#clear-and-simple-design
  *   One shared directory entry owns the native subscription; each observer owns
  *   wrappers and a closer. Last detach or native failure retires the shared
@@ -62,16 +66,15 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * @evidence contracts/performance.md#efficient-algorithms
  *   Key resolution/hash work follows directory text. A cold helper lookup can
  *   resolve native binary/package state and spawn; opening serializes that path
- *   and acquires a native watch, while the joins of one turn send one ordered
- *   sync request. Dispatch/error fanout copies s callback references and invokes
+ *   and acquires a native watch. Joins share a pending sync in the same turn.
+ *   Dispatch/error fanout copies s callback references and invokes
  *   their work; it does not scan all graph files, but native/IPC cost is not
  *   constant.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Within the loaded directory registry, resolved spellings share one helper
- *   watch, and the joins of one synchronous turn share one protocol frontier; a
- *   join of a later turn takes its own. Native aliases can still occupy separate
- *   keys; readiness is not reusable proof of later liveness or filesystem
- *   equivalence.
+ *   watch. A join after a reply, loss or turn boundary takes a fresh sync.
+ *   Native aliases can still occupy separate keys. Readiness cannot prove
+ *   later liveness or filesystem equivalence.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Each closer removes its callback wrappers; last detach attempts native
  *   removal and retires the entry/id. Failure removes native ownership before
@@ -123,12 +126,15 @@ export function subscribeLinuxDirectoryWatch(
       listeners,
       ready,
     };
-    // The directory was removed, could not be watched, or lost its helper;
-    // every subscriber hears it once and the shared watch is gone.
-    const end = (): void => {
+    // Retire before notifying. A callback can open the same path again.
+    const end = (loss?: string): void => {
       if (ended) return;
       ended = true;
+      const live = answered;
       opened.close();
+      if (live && loss !== undefined)
+        for (const notify of [...listeners]) notify(loss, null);
+      // Failure reaches even a subscriber waiting for its joining sync.
       for (const fail of [...errors]) fail();
       listeners.clear();
       errors.clear();
@@ -136,7 +142,11 @@ export function subscribeLinuxDirectoryWatch(
     helper.subscriptions.set(id, {
       end,
       event: (eventType, filename) => {
-        for (const notify of [...listeners]) notify(eventType, filename);
+        // Only overflow has no name in this protocol. A readiness recheck
+        // originates above this transport and keeps the watch (#3351).
+        if (filename === null) return end(eventType);
+        if (answered)
+          for (const notify of [...listeners]) notify(eventType, filename);
       },
       ready: (live) => {
         if (answered) return;
@@ -160,15 +170,17 @@ export function subscribeLinuxDirectoryWatch(
   // from the answer to its sync on, switched synchronously with the answer's
   // line so the very next line reaches it.
   let hearing = opening;
+  let released = false;
   const heard = (eventType: string, filename: string | null): void => {
-    if (hearing) listener(eventType, filename);
+    if (hearing && !released) listener(eventType, filename);
   };
   // This subscription's own entry in the watch's error set, whatever function
   // the caller passed.
-  const ended = (): void => onError();
+  const ended = (): void => {
+    if (!released) onError();
+  };
   subscribed.listeners.add(heard);
   subscribed.errors.add(ended);
-  let released = false;
   const close = (): void => {
     if (released) return;
     released = true;
@@ -181,7 +193,7 @@ export function subscribeLinuxDirectoryWatch(
     : joinAtNextAnswer(subscribed.helper, () => {
         hearing = true;
       }).then((answered) => {
-        if (answered) return subscribed.ready;
+        if (answered) return subscribed.errors.has(ended) && subscribed.ready;
         // Still subscribed, so the watch itself did not end: this subscriber
         // alone cannot vouch for what it covers.
         if (subscribed.errors.has(ended)) {
@@ -217,10 +229,15 @@ function joinAtNextAnswer(
     return open.answered;
   }
   const hearers = [hear];
+  const forget = (): void => {
+    if (JOINS.get(helper)?.hear === hearers) JOINS.delete(helper);
+  };
   const answered = syncLinuxWatchHelper(helper, (held) => {
+    // A subscriber added by a later line in this same turn needs a new sync.
+    forget();
     if (held) for (const start of hearers) start();
   });
   JOINS.set(helper, { answered, hear: hearers });
-  queueMicrotask(() => JOINS.delete(helper));
+  queueMicrotask(forget);
   return answered;
 }

@@ -15,12 +15,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * `include-expansion.json`, and the Go unit
  * `TestIncludePatternsSelectTheRecordedFiles` holds the compiler to them.
  *
- * 1. Lay out sources in plain, nested, hidden, package and excluded directories.
+ * 1. Check inherited paths and overlapping includes in both orders.
  * 2. For each recorded project, walk every directory the rule descends into and
  *    require each selected file, and nothing else after a wildcard alone.
  *
- * @evidence contracts/testing.md#behavioral-verification The exported reader's include bases and descent decide a real walk over the laid-out files.
- * @evidence contracts/testing.md#independent-expectations Each selection is a recorded literal that the compiler itself is held to, never a restated rule.
+ * @evidence contracts/testing.md#behavioral-verification Count the bases supplied to every walk and check recursion and literal exceptions. The same reader drives a real walk of the shared fixture.
+ * @evidence contracts/testing.md#independent-expectations Recorded selections also bind the compiler library. Literal inherited paths distinguish the preset from the consuming project.
  * @evidence contracts/testing.md#distinguishing-cases Hidden, package, excluded and same-named nested directories sit beside plain ones; a wildcard alone and literals naming a hidden directory and `node_modules` separate refused descent from required descent; a preset's include and exclude, overridden by null, separate member ownership from the first array in the chain.
  * @evidence contracts/testing.md#execution-ownership One source unit in one temporary fixture; it runs no compiler.
  */
@@ -51,6 +51,58 @@ export function test_compiler_include_directories_enter_what_the_compiler_expand
   const config = path.join(root, "tsconfig.json");
   const base = path.join(root, "presets", "base.json");
   fs.mkdirSync(path.dirname(base));
+  const inherited = compilerIncludeDirectories([base, config], [], (file) =>
+    file === base
+      ? {
+          files: ["..\\src\\a.ts"],
+          include: ["${configDir}\\src\\visible"],
+          compilerOptions: {
+            types: ["*"],
+            typeRoots: ["types\\local", "${configDir}\\types"],
+          },
+        }
+      : {},
+  );
+  assert.deepEqual(
+    inherited?.includes,
+    [{ base: path.join(root, "src", "visible"), recursive: true }],
+    "config separators changed the include base",
+  );
+  assert.deepEqual(inherited?.files, [path.join(root, "src", "a.ts")]);
+  assert.deepEqual(inherited?.typeRoots, [
+    path.join(root, "presets", "types", "local"),
+    path.join(root, "types"),
+  ]);
+  for (const pair of [
+    ["lib.v1", "lib.v1/**/*.ts"],
+    ["lib.v1/**/*.ts", "lib.v1"],
+  ]) {
+    const include = [
+      "src/**/*.ts",
+      ...pair,
+      "./src/**/*.tsx",
+      "src/**/.hidden/*",
+      "src/**/node_modules/**/*",
+      "src/visible/**/*",
+      "Src/*.ts",
+      "single.ts",
+    ];
+    const plan = compilerIncludeDirectories([config], [], () => ({ include }));
+    assert.ok(plan);
+    assert.deepEqual(
+      plan.includes,
+      [
+        { base: path.join(root, "src"), recursive: true },
+        { base: path.join(root, "lib.v1"), recursive: true },
+        { base: path.join(root, "src", "visible"), recursive: true },
+        { base: path.join(root, "Src"), recursive: true },
+        { base: path.join(root, "single.ts"), recursive: false },
+      ],
+      "repeated include base or lost recursion",
+    );
+    assert.ok(plan.descends(path.join(root, "src"), ".hidden"));
+    assert.ok(plan.descends(path.join(root, "src"), "node_modules"));
+  }
   for (const project of projects) {
     fs.writeFileSync(base, JSON.stringify(project.preset ?? {}));
     fs.writeFileSync(config, JSON.stringify(project.config));

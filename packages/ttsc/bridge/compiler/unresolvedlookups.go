@@ -48,16 +48,13 @@ type UnresolvedLookups struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No lookup rule is written here; a consumer reads the same lines the command prints.
 // @evidence contracts/common.md#meaningful-documentation The prose states which imports count and which state of the disk answers.
 // @evidence contracts/portability.md#os-neutral-implementation The supplied filesystem decides existence, case and links.
-// @evidence contracts/performance.md#efficient-algorithms One visit per recorded resolution, and one traced resolution per unresolved one. Nothing is parsed and no Program is made.
-// @evidence contracts/performance.md#reuse-equivalent-work The held Program tells what is unresolved, which another compile would have to load it for.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The resolver and its caches end with the call.
+// @evidence contracts/performance.md#efficient-algorithms Visit each resolution once. Only unloaded targets require task storage, resolver setup and traces. File reference diagnostics require a pass over the sources.
+// @evidence contracts/performance.md#reuse-equivalent-work The Program supplies loaded targets. The first retained task prepares reference and mapper metadata shared by all traces.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Tasks, shared metadata and resolver caches last for this query. The caller owns the returned trace and paths.
 func UnresolvedLookupsOf(program *Program, disk innervfs.FS) UnresolvedLookups {
   found := UnresolvedLookups{Lines: []string{}, Files: []string{}}
   var resolver *module.DefaultResolver
-  for _, task := range ProgramResolutionTasks(program) {
-    if task.TargetFile != "" {
-      continue
-    }
+  for _, task := range programResolutionTasks(program, nil, true) {
     if resolver == nil {
       // Every task of one Program shares its options and its references.
       options := task.compilerOptions.Clone()

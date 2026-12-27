@@ -6,6 +6,7 @@ import { CachePrunePolicy } from "../../../../../packages/ttsc/src/plugin/intern
 import type { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
+import { SourcePluginWorkspace } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace";
 import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/internal/source/buildSourcePlugin";
 import { goReplacementCommands } from "../../../../../packages/ttsc/src/plugin/internal/source/goReplacementCommands";
 import { pluginModuleReplaceDirectories } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginModuleReplaceDirectories";
@@ -24,13 +25,14 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * 1. Build a module with an overlay, a contributor and a replacement by its bare
  *    parent directory; compare every command and what Go finds on disk.
- * 2. End the build in every way Go can end it, and build again.
- * 3. Edit a source and exchange the toolchain while the build runs.
+ * 2. Check build failures, selection lookups and contributor scans.
+ * 3. Edit a source and exchange the toolchain while the build runs. Check
+ *    replacements that name the original directory even after a copy.
  * 4. Refuse the layouts a contributor merge would overwrite. Refuse a cache inside
  *    a source, end a load's epoch, and compare what a compile, an adoption and
  *    a compile after a counted one remove from the cache.
  *
- * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole: key, scratch copies, lock, publication and reuse on real files. The authored build reads the scratch workspace as Go would and writes what it found there as the binary, so the published bytes show which sources reached Go.
+ * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin keys, copies, locks, publishes and reuses real files. The authored build writes the workspace contents as the binary. Supplied contributors and selections count name reads and lookups.
  * @evidence contracts/testing.md#independent-expectations The commands, flags, variables and messages are literals. The parent module's text is written once in its source and expected in the binary.
  * @evidence contracts/testing.md#distinguishing-cases A bare dot stays inside the module while a bare parent leaves it; seven ends of `go build` and two of `go mod edit` against success; an edit before its copy against one after it; one exchange of the toolchain against a toolchain that never rests; a hard link to the tool against a tool of other bytes with its size and modification time kept and one with a written modification time, each before Go starts, while it builds and between two builds; one link against a link at every Go command.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers through the launch owner of the product. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the queries before a build.
@@ -303,9 +305,11 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   // no other module, contributor or environment (samchon/ttsc#2779).
   const wanted: string[] = [];
   class Asked extends Map<string, NativeSourcePackages.Package> {
-    public override get(key: string): undefined {
+    public override get(key: string): NativeSourcePackages.Package | undefined {
       wanted.push(key);
-      return undefined;
+      return wanted.length === 1
+        ? { GoFiles: ["main.go"], Name: "main" }
+        : undefined;
     }
   }
   const lists = (name: string, options: Parameters<typeof build>[1]) => {
@@ -321,6 +325,47 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
     ]),
   );
   assert.equal(lists("same", { selections }), 0);
+  // After the first miss the fallback lists every package together.
+  let misses = 0;
+  class Missing extends Map<string, NativeSourcePackages.Package> {
+    public override get(): undefined {
+      ++misses;
+      return undefined;
+    }
+  }
+  assert.equal(lists("missing", { selections: new Missing() }), 1);
+  assert.equal(misses, 1, "selection lookup continued after a miss");
+
+  // Count names only while consulting the selection, after copying and sorting.
+  const names = ["rule", "second", "third", "fourth"];
+  let lookups = 0;
+  let rescans = 0;
+  class Complete extends Map<string, NativeSourcePackages.Package> {
+    public override get(): NativeSourcePackages.Package {
+      ++lookups;
+      return { GoFiles: ["any.go"], Name: lookups === 1 ? "main" : "rule" };
+    }
+  }
+  const many = lists("many", {
+    contributors: names.map((name) => ({
+      source: rule,
+      get name() {
+        if (lookups > 0 && lookups <= names.length) ++rescans;
+        return name;
+      },
+    })),
+    packageOwnership: [
+      { entry: ".", kind: "executable" },
+      ...names.map((name) => ({
+        entry: `./contrib/${name}`,
+        kind: "linked" as const,
+      })),
+    ],
+    selections: new Complete(),
+  });
+  assert.equal(many, 0);
+  assert.equal(lookups, names.length + 1);
+  assert.equal(rescans, 0, "contributors scanned between lookups");
   for (const changed of [
     path.join(source, "main.go"),
     path.join(rule, "rule.go"),
@@ -351,6 +396,100 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
       change();
     };
   };
+  // Every spelling must lead to the same frozen bytes, including the two
+  // spellings that cannot follow the module to a new directory (#3093).
+  const nested = path.join(source, "nested");
+  const message = path.join(nested, "message.go");
+  const mod = path.join(source, "go.mod");
+  TestProject.writeFiles(source, {
+    "nested/go.mod": "module example.com/parent\n",
+    "nested/message.go": "package frozen\n",
+  });
+  for (const [index, target] of [
+    nested,
+    "../child/nested",
+    "./nested",
+  ].entries()) {
+    const cache = `nested-${index}`;
+    fs.writeFileSync(mod, manifest.replace("=> ..", `=> ${target}`));
+    once("build", () => append(message));
+    const frozen = build(cache);
+    assert.equal(
+      JSON.parse(fs.readFileSync(frozen.binary, "utf8")).parent,
+      "package frozen\n",
+      `replacement escaped the copied module via ${target}`,
+    );
+    assert.equal(frozen.digests.has(nested), false);
+    assert.equal(
+      commands.filter((command) => step(command) === "-replace").length,
+      index === 2 ? 0 : 1,
+    );
+    fs.writeFileSync(message, "package frozen\n");
+    assert.equal(build(cache).binary, frozen.binary);
+    assert.deepEqual(commands, []);
+  }
+  fs.rmSync(nested, { recursive: true });
+  // The ordinary module walk omits node_modules. A named local module
+  // there therefore needs its own digest, watch root and copy.
+  const modules = path.join(source, "node_modules");
+  const local = path.join(modules, "local");
+  TestProject.writeFiles(local, {
+    "go.mod": "module example.com/parent\n",
+    "message.go": "package installed\n",
+  });
+  fs.writeFileSync(mod, manifest.replace("=> ..", "=> ./node_modules/local"));
+  assert.deepEqual(
+    replacements().map((row) => row.directory),
+    [local],
+  );
+  const installed = build("installed");
+  assert.ok(installed.digests.has(local));
+  assert.equal(
+    JSON.parse(fs.readFileSync(installed.binary, "utf8")).parent,
+    "package installed\n",
+  );
+  append(path.join(local, "message.go"));
+  assert.notEqual(build("installed").binary, installed.binary);
+  fs.rmSync(modules, { recursive: true });
+  fs.writeFileSync(mod, manifest);
+
+  // The key reads the original once. The next selection must come from
+  // the proven copy even when a load already knows another source digest.
+  const reader = SourcePluginWorkspace.createGoModReader(
+    go.binary,
+    "asks",
+    env,
+  );
+  let originals = 0;
+  const counted: SourcePluginWorkspace.GoModReader = {
+    read(dir, plugin, check) {
+      if (dir === source) ++originals;
+      return reader.read(dir, plugin, check);
+    },
+  };
+  build("manifest", { goModReaders: new Map([[go.binary, counted]]) });
+  assert.equal(originals, 1, "read the original manifest after copying");
+  const moving: SourcePluginWorkspace.GoModReader = {
+    read(dir, plugin, check) {
+      const info = reader.read(dir, plugin, check);
+      if (dir !== source || info.directives.length === 0) return info;
+      return {
+        ...info,
+        directives: [
+          { Old: { Path: "example.com/parent" }, New: { Path: overlay } },
+        ],
+      };
+    },
+  };
+  assert.throws(
+    () =>
+      build("moved", {
+        goModReaders: new Map([[go.binary, moving]]),
+        sourceDigests: first.digests,
+      }),
+    /replacements changed/,
+  );
+  assert.deepEqual([builds().length, published("moved")], [0, []]);
   once("-replace", () => append(path.join(rule, "rule.go")));
   assert.throws(
     () => build("edits"),

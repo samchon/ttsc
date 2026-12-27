@@ -74,6 +74,7 @@ export namespace AuthoredWatchLoop {
     root: string,
     argv: string[] = [],
     checkOnly: boolean = false,
+    backend?: ConstructorParameters<typeof WatchTopology>[10],
   ) {
     const source = path.join(root, "src");
     const at = (file: string) => path.join(source, file);
@@ -152,7 +153,7 @@ export namespace AuthoredWatchLoop {
                 handler,
                 () =>
                   recorded.active &&
-                  (location === source || (recursive && location === root)),
+                  (recursive ? location === root : location === source),
               ),
           };
         },
@@ -172,6 +173,7 @@ export namespace AuthoredWatchLoop {
           ++located;
           return { files: members(), places: [] };
         },
+        backend,
       );
     const thread = Object.assign(new EventEmitter(), {
       postMessage: (opening: WatchTopologyWorkerProtocol.Opening): void => {
@@ -211,11 +213,13 @@ export namespace AuthoredWatchLoop {
     };
     let delegate!: ConstructorParameters<typeof WorkspaceProjectWatch>[1];
     let topology!: AsyncWatchTopology;
+    let clock = 0;
     const edges: Edges = {
-      // No time passes. A batch ends once the topology has told every change
-      // it was given before, so a slow machine cannot split one.
-      delay: (start) =>
+      // Only the requested timer advances the clock. Drain the notifications
+      // before its callback so a slow machine cannot split a batch.
+      delay: (start, milliseconds) =>
         setTimeout(() => {
+          clock += milliseconds;
           void topology.whenIdle().then(start, () => {
             // The watch closed, or its thread was lost.
           });
@@ -225,6 +229,7 @@ export namespace AuthoredWatchLoop {
         return () => void signals.delete(signal);
       },
       host: host as unknown as Edges["host"],
+      now: () => clock,
       pool: () =>
         new ResidentCheckProcessPool(
           undefined,

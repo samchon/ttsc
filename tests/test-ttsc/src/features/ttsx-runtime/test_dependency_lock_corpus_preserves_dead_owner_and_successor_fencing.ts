@@ -16,9 +16,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * act decides the outcome, not the process they run in. This case performs the
  * adverse order itself.
  *
- * 1. Leave the lock with an owner that ended, and let contenders A and B observe
- *    it before either acts. Let A recover and take the lock: B's recovery and
- *    acquisition both fail.
+ * 1. Show a dead owner of another generation, then the same owner of the held
+ *    generation. Only the second allows recovery. Let A recover and take the
+ *    lock before B acts. B's recovery and acquisition both fail.
  * 2. Retire A's generation, let B take the lock, and let A release late, with its
  *    tombstone and after that was given up: B still holds it, and B's own
  *    release succeeds.
@@ -29,7 +29,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production acquire, inspect, reclaim and release over one real lock directory and reads their answers and the tombstones.
  * @evidence contracts/testing.md#independent-expectations The authored order fixes the only holder at each moment, and ESRCH establishes that the first owner ended.
- * @evidence contracts/testing.md#distinguishing-cases A stale recovery, a stale acquisition, a late release and a late recovery each meet a live successor or a free lock; the same steps by the rightful holder succeed.
+ * @evidence contracts/testing.md#distinguishing-cases A mismatched or absent generation cannot authorize recovery by pid. A stale recovery, a stale acquisition, a late release and a late recovery each meet a live successor or a free lock.
  * @evidence contracts/testing.md#execution-ownership The test owns one temporary lock directory and starts no process.
  */
 export function test_dependency_lock_corpus_preserves_dead_owner_and_successor_fencing(): void {
@@ -51,6 +51,19 @@ export function test_dependency_lock_corpus_preserves_dead_owner_and_successor_f
   assert.throws(() => process.kill(absent, 0), { code: "ESRCH" });
   const file = path.join(lock, "current", "owner.json");
   const owner = JSON.parse(fs.readFileSync(file, "utf8"));
+  const other = seed.generation === "0".repeat(32) ? "1" : "0";
+  for (const generation of [other.repeat(32), undefined]) {
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ ...owner, generation, pid: absent }),
+    );
+    assert.equal(
+      holder(),
+      seed.generation,
+      "a predecessor cannot authorize recovery",
+    );
+    assert.equal(fs.existsSync(path.join(lock, "current", "observers")), false);
+  }
   fs.writeFileSync(file, JSON.stringify({ ...owner, pid: absent }));
   const [a, b] = [1, 2].map(() => {
     const observed = inspectDependencyBuildLock(lock, Date.now());

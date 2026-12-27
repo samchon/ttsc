@@ -7,6 +7,7 @@ import path from "node:path";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
 import { ProcessTree } from "./ProcessTree";
+import { readDependencyHints } from "./readDependencyHints";
 import { workspaceReferenceDependencies } from "./workspaceReferenceDependencies";
 import { writeRuntimeManifest } from "./writeRuntimeManifest";
 
@@ -79,7 +80,7 @@ export namespace RuntimeDependencyPrebuild {
    * @evidence contracts/common.md#clear-and-simple-design One append.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed append only loses a hint.
    * @evidence contracts/common.md#meaningful-documentation The prose states who calls it.
-   * @evidence contracts/portability.md#os-neutral-implementation Native append of a native path and a line feed.
+   * @evidence contracts/portability.md#os-neutral-implementation One native path per line. Paths containing line breaks use JSON string escaping.
    * @evidence contracts/performance.md#efficient-algorithms One small append.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Noting is an effect.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The file lives in the run directory and goes with it.
@@ -105,7 +106,7 @@ export namespace RuntimeDependencyPrebuild {
    * @evidence contracts/common.md#clear-and-simple-design One append, as for a note.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed append only loses the parallel start; the program still builds each project itself.
    * @evidence contracts/common.md#meaningful-documentation The prose states who asks, who answers and what happens meanwhile.
-   * @evidence contracts/portability.md#os-neutral-implementation Native append of a native path and a line feed.
+   * @evidence contracts/portability.md#os-neutral-implementation Requests and notes use the same escaping for line breaks in native paths.
    * @evidence contracts/performance.md#efficient-algorithms One small append per compile of a dependency project.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Asking is an effect.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The file lives in the run directory and goes with it.
@@ -121,10 +122,13 @@ export namespace RuntimeDependencyPrebuild {
   /** Append one line to a hint file of a run; a failure only loses the hint. */
   function appendHint(
     file: string,
-    line: string,
+    project: string,
     canChange?: (directory: string) => boolean,
   ): void {
     try {
+      // Absolute native paths never start with a quote. Keep ordinary names
+      // readable and encode any embedded line break inside one frame (#3245).
+      const line = /[\r\n]/.test(project) ? JSON.stringify(project) : project;
       if (canChange === undefined) fs.appendFileSync(file, line + "\n");
       else if (canChange(path.dirname(file))) {
         const descriptor = openHint(file, true);
@@ -184,7 +188,7 @@ export namespace RuntimeDependencyPrebuild {
    *
    * @param props.runDirs The run directories whose processes noted projects.
    * @param props.completed Whether the program ended by itself. An interrupted
-   *   one may not have reached its dependencies, so its empty list is dropped.
+   *   program may have reached only a subset of its dependencies.
    * @param props.store The runtime build store.
    * @param props.entry The entry, in the physical spelling the runtime loads.
    * @param props.tsconfig The entry project's config.
@@ -192,12 +196,12 @@ export namespace RuntimeDependencyPrebuild {
    * @param props.canChange Current directory qualification for system storage.
    * @evidence contracts/common.md#principled-implementation The record holds the sorted distinct projects of this run, replacing the same entry's previous run's; an empty one states that a completed program served none.
    * @evidence contracts/common.md#clear-and-simple-design One read per run directory and at most one atomic write.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An interrupted run that served no dependency leaves the record as it was, and an unreadable note writes nothing instead of an empty list.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An interruption, unreadable note or incomplete frame preserves the previous record.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it.
    * @evidence contracts/portability.md#os-neutral-implementation Native read, write and rename within the store.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in the noted lines.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over the notes, then sorting only the distinct names. An interrupted run reads nothing.
    * @evidence contracts/performance.md#reuse-equivalent-work A record that already holds this list is kept.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One record per entry and policy, collected with the store's other files.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One record per entry and policy. Failed publication attempts remove their own staging file while the directory remains qualified. Native cleanup errors can leave it for collection.
    */
   export function remember(props: {
     runDirs: readonly string[];
@@ -208,6 +212,7 @@ export namespace RuntimeDependencyPrebuild {
     plugins: false | undefined;
     canChange?: (directory: string) => boolean;
   }): void {
+    if (!props.completed) return;
     try {
       const served = new Set<string>();
       for (const runDir of props.runDirs) {
@@ -216,14 +221,10 @@ export namespace RuntimeDependencyPrebuild {
           path.join(runDir, USED_FILENAME),
           props.canChange !== undefined,
         ))
-          if (path.isAbsolute(line)) served.add(line);
+          served.add(line);
       }
       const projects = [...served].sort();
-      if (
-        (projects.length === 0 && !props.completed) ||
-        props.canChange?.(props.store) === false
-      )
-        return;
+      if (props.canChange?.(props.store) === false) return;
       const record = recordFile(props);
       const recorded = readRecord(record, props.canChange !== undefined);
       if (
@@ -235,27 +236,40 @@ export namespace RuntimeDependencyPrebuild {
       }
       const temporary = `${record}.${process.pid}.${crypto.randomUUID()}.tmp`;
       fs.mkdirSync(props.store, { recursive: true });
-      fs.writeFileSync(temporary, JSON.stringify(projects), { flag: "wx" });
-      fs.renameSync(temporary, record);
+      const descriptor = fs.openSync(temporary, "wx");
+      try {
+        try {
+          fs.writeFileSync(descriptor, JSON.stringify(projects));
+        } finally {
+          fs.closeSync(descriptor);
+        }
+        if (props.canChange?.(props.store) === false) return;
+        fs.renameSync(temporary, record);
+      } catch (error) {
+        if (props.canChange?.(props.store) !== false) fs.unlinkSync(temporary);
+        throw error;
+      }
     } catch {
       /* Without a record the next run builds dependencies as they load. */
     }
   }
 
-  /** The lines of one hint file of a run, or none when nothing wrote it. */
-  function readHints(hint: string, guarded: boolean): string[] {
+  /** A missing hint file means no process reported a project. */
+  function readHints(
+    hint: string,
+    guarded: boolean,
+    cursor?: Parameters<typeof readDependencyHints>[1],
+  ): string[] {
     if (fs.lstatSync(hint, { throwIfNoEntry: false }) === undefined) return [];
-    let text: string;
-    if (!guarded) text = fs.readFileSync(hint, "utf8");
-    else {
-      const descriptor = openHint(hint, false);
-      try {
-        text = fs.readFileSync(descriptor, "utf8");
-      } finally {
-        fs.closeSync(descriptor);
-      }
+    const flags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
+    const descriptor = guarded
+      ? openHint(hint, false)
+      : fs.openSync(hint, flags);
+    try {
+      return readDependencyHints(descriptor, cursor);
+    } finally {
+      fs.closeSync(descriptor);
     }
-    return text.split(/\r?\n/);
   }
 
   /** Open an ordinary, singly linked hint with append semantics for writers. */
@@ -404,8 +418,8 @@ export namespace RuntimeDependencyPrebuild {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The launcher answers a filesystem event rather than polling, and a refused watch leaves every build to the program.
    * @evidence contracts/common.md#meaningful-documentation The prose states what each report means and why the launcher starts the workers.
    * @evidence contracts/portability.md#os-neutral-implementation Node's directory watch on the run's own directory, whose event names its file or nothing; the watch closes before the directory goes, and ends where Windows tells that something else removed it.
-   * @evidence contracts/performance.md#efficient-algorithms One record read per run, one watch while the list names a project, and one read of the reports per event of their file.
-   * @evidence contracts/performance.md#reuse-equivalent-work Workers skip what the run already served, and the list is read once.
+   * @evidence contracts/performance.md#efficient-algorithms One record read and at most one active watch per run. Each event reads only the suffix after the last complete request, including any unfinished frame.
+   * @evidence contracts/performance.md#reuse-equivalent-work The first dependency lookup indexes the listed projects. Every later request uses the same set until workers start or the run stops.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The unreferenced watch ends at the first start or at the stop, and a stopped run starts no worker any more.
    */
   export function defer(
@@ -413,6 +427,7 @@ export namespace RuntimeDependencyPrebuild {
   ): Deferred {
     const guarded = props.canChange !== undefined;
     let listed: string[] | undefined;
+    let members: Set<string> | undefined;
     let workers: StopHandle | undefined;
     let watch: fs.FSWatcher | undefined;
     const list = (): string[] => (listed ??= selectProjects(props));
@@ -422,7 +437,10 @@ export namespace RuntimeDependencyPrebuild {
     };
     const compile = (dependency?: string): void => {
       if (workers !== undefined) return;
-      if (dependency !== undefined && !list().includes(dependency)) return;
+      if (dependency !== undefined) {
+        members ??= new Set(list());
+        if (!members.has(dependency)) return;
+      }
       unwatch();
       const served = new Set<string>();
       if (dependency !== undefined) {
@@ -441,17 +459,21 @@ export namespace RuntimeDependencyPrebuild {
         ...props,
         projects: list().filter((project) => !served.has(project)),
       });
+      members = listed = undefined;
     };
     const stopped = (): StopHandle => {
       unwatch();
+      members = listed = undefined;
       return (workers ??= idle());
     };
     return Object.assign(() => stopped()(), {
       sync: () => stopped().sync(),
       compile,
       listen: () => {
-        if (workers !== undefined || list().length === 0) return;
+        if (workers !== undefined || watch !== undefined || list().length === 0)
+          return;
         const requested = path.join(props.runDir, REQUESTED_FILENAME);
+        const cursor = { offset: 0 };
         try {
           watch = fs.watch(
             props.runDir,
@@ -463,7 +485,10 @@ export namespace RuntimeDependencyPrebuild {
                 return unwatch();
               if (name !== null && name !== REQUESTED_FILENAME) return;
               try {
-                readHints(requested, guarded).forEach(compile);
+                for (const project of readHints(requested, guarded, cursor)) {
+                  compile(project);
+                  if (workers !== undefined) break;
+                }
               } catch {
                 /* The program builds its dependencies itself. */
               }
@@ -471,6 +496,7 @@ export namespace RuntimeDependencyPrebuild {
           );
           watch.on("error", unwatch);
         } catch {
+          unwatch();
           /* The program builds its dependencies itself. */
         }
       },

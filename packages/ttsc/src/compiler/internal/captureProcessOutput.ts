@@ -27,20 +27,19 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * A null project root identifies a command that reads no project. Marked
  * project directories are still excluded from system temp selection.
  *
- * This is not held-directory protection against namespace mutation. Descriptor
- * acquisition failures attempt rollback; cleanup failures are suppressed, and
- * the temp creator can leave an unclaimed postflight allocation. The caller
- * owns the returned capture and must dispose it after reading; read failures
- * propagate, while disposal is idempotent and cleanup is best effort. A killed
- * process disposes nothing; a later one collects its directory, except one the
- * caller supplied (`OwnedTempDirectory`).
+ * Read each stream from its original descriptor after the child exits. A
+ * replacement lock can give the same names to another builder (#3365). Disposal
+ * attempts to close both descriptors. It skips removal if the directory
+ * identity has changed. A moved directory can remain. This assumes cooperative
+ * access during setup and between the identity check and removal. The caller
+ * must dispose the capture even if a read fails.
  *
- * @evidence contracts/common.md#principled-implementation Precreated files receive exact child stream bytes through inherited descriptors. An explicit directory is exclusively created within the calling build's held cache lock and has no fallback. A refusal at the descriptor's automatic identities directory can fall back to qualified system temp. Decoding happens on read, and I/O errors cannot masquerade as empty successful output.
+ * @evidence contracts/common.md#principled-implementation An explicit directory has no fallback. An automatic record directory can fall back to system temp. Positional reads start at zero on the original handles even when child writes advanced their offsets. A short stream fails the read.
  * @evidence contracts/common.md#clear-and-simple-design One capture owns two descriptors and their private directory. The shared record-parent selector checks the descriptor's existing cache before allocation; acquisition rollback and disposal share cleanup helpers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Supported Node filesystem and descriptor APIs capture diagnostics without foreign mutation, expected-output substitution or an arbitrary output ceiling; an absent or invalid private root does not invent a cache.
  * @evidence contracts/common.md#meaningful-documentation Separate purpose, placement, limits and ownership paragraphs explain the descriptor-only placement and actual failure effects rather than claiming unlimited output.
- * @evidence contracts/portability.md#os-neutral-implementation The shared selector confirms an ordinary physical identities child through native realpath and link-preserving stat; canonical temporary-directory ownership and path.join represent native paths. Removal remains best effort because inherited Windows handles may keep files live.
- * @evidence contracts/performance.md#efficient-algorithms Record and system parent qualification inspect the supplied roots and candidate ancestors. A permission refusal can try another qualified location before opening the two capture files. Parent/path text and native lookups contribute cost. Reading B bytes and optional decoding allocate complete raw/output text in O(B) storage, with no output-byte quota.
+ * @evidence contracts/portability.md#os-neutral-implementation The selector checks native paths. Cleanup assumes stable device and inode pairs across renames and skips links. Inherited handles can delay removal on Windows.
+ * @evidence contracts/performance.md#efficient-algorithms Parent qualification inspects candidate ancestors. Two directory observations guard cleanup. Each stream needs a size query and O(B) time and space for B bytes and optional decoding, without reopening the file.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each child requires independent effectful output destinations; sharing prior captures would mix bytes and ownership rather than reuse equivalent work.
  *
@@ -89,24 +88,27 @@ export function captureProcessOutput(
 
 /** Open the output files and take responsibility for the acquired directory. */
 function openCapture(directory: string): CapturedProcessOutput {
+  const owner = fs.lstatSync(directory, { bigint: true });
+  if (!owner.isDirectory())
+    throw new Error(`ttsc: invalid capture directory: ${directory}`);
   const stdoutPath = path.join(directory, "stdout");
   const stderrPath = path.join(directory, "stderr");
   let stdoutFd: number;
   try {
-    stdoutFd = fs.openSync(stdoutPath, "w+");
+    stdoutFd = fs.openSync(stdoutPath, "wx+");
   } catch (error) {
-    removeQuietly(directory);
+    removeQuietly(directory, owner);
     throw error;
   }
   let stderrFd: number;
   try {
-    stderrFd = fs.openSync(stderrPath, "w+");
+    stderrFd = fs.openSync(stderrPath, "wx+");
   } catch (error) {
     // The first descriptor and the directory are already live. Nothing else
     // will receive a disposer, so cleanup is attempted here rather than left for a
     // caller that never received a handle to dispose.
     closeQuietly(stdoutFd);
-    removeQuietly(directory);
+    removeQuietly(directory, owner);
     throw error;
   }
   let disposed = false;
@@ -116,11 +118,17 @@ function openCapture(directory: string): CapturedProcessOutput {
       disposed = true;
       closeQuietly(stdoutFd);
       closeQuietly(stderrFd);
-      removeQuietly(directory);
+      removeQuietly(directory, owner);
     },
     read(stream, encoding): string | Buffer {
-      const location = stream === "stdout" ? stdoutPath : stderrPath;
-      const raw = fs.readFileSync(location);
+      if (disposed) throw new Error("ttsc: capture already disposed");
+      const fd = stream === "stdout" ? stdoutFd : stderrFd;
+      const raw = Buffer.allocUnsafe(fs.fstatSync(fd).size);
+      for (let offset = 0; offset < raw.length; ) {
+        const count = fs.readSync(fd, raw, offset, raw.length - offset, offset);
+        if (count === 0) throw new Error(`ttsc: incomplete ${stream} capture`);
+        offset += count;
+      }
       return encoding === "buffer" ? raw : raw.toString(encoding ?? "utf8");
     },
     stderrFd,
@@ -142,13 +150,14 @@ function closeQuietly(fd: number): void {
 /**
  * Remove the capture directory without letting cleanup replace a result.
  *
- * `dispose` runs from a `finally`, so a throw here would surface instead of the
- * spawn's own outcome — and on Windows a grandchild that inherited the handle
- * can hold the file long enough to make removal fail. Leaving bytes in the
- * system temp directory is the lesser outcome by far.
+ * Check the directory after closing the files. A grandchild can still hold an
+ * inherited handle and prevent removal on Windows.
  */
-function removeQuietly(directory: string): void {
+function removeQuietly(directory: string, owner: fs.BigIntStats): void {
   try {
+    const live = fs.lstatSync(directory, { bigint: true });
+    if (!live.isDirectory() || live.dev !== owner.dev || live.ino !== owner.ino)
+      return;
     fs.rmSync(directory, { force: true, recursive: true });
   } catch {
     // Best effort.

@@ -89,9 +89,9 @@ type apiCompileDiagnostic struct {
 // acquired checker lease on every response return.
 //
 // The response owner emits actual compiler output to memory and serializes its
-// original diagnostics/provenance envelope; the wrapper returns that
-// operation's status.
-func (c command) runAPICompile(args []string) int {
+// original diagnostics/provenance envelope. A close error changes success to
+// status 3 without altering the envelope.
+func (c command) runAPICompile(args []string) (code int) {
   request, code := c.prepareAPICompileInvocation(args)
   if code != 0 {
     return code
@@ -103,7 +103,7 @@ func (c command) runAPICompile(args []string) int {
     return 2
   }
   if prog != nil {
-    defer prog.Close()
+    defer c.closeProgram(prog, "ttsc api-compile", &code)
   }
   return c.writeCompiledProgramResponseWithMode(prog, diags, cwd, request.incrementalEmit)
 }

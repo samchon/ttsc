@@ -2,8 +2,10 @@ import { PluginBuildEnvironmentWitness } from "ttsc/plugin-source";
 
 import { refreshProcessClockReference } from "../clock/refreshProcessClockReference";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
+import { selectPluginSourceInputs } from "../envelope/selectPluginSourceInputs";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
+import { InputStateHash } from "../inputs/InputStateHash";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
 import { pluginBuildEnvironments } from "../inputs/pluginBuildEnvironments";
@@ -23,8 +25,9 @@ import { failedGenerationInputState } from "./failedGenerationInputState";
 import { projectWalkFailureFingerprint } from "./projectWalkFailureFingerprint";
 
 /**
- * Whether current observations refute a terminal proof failure's recorded
- * environment.
+ * Whether current filesystem observations refute a terminal proof failure. The
+ * caller checks recorded environment variables on each delivery before
+ * consulting this turn's shared disk verdict (#3478).
  *
  * This is deliberately a confirmation test. Escaping probe exceptions retain
  * the old verdict; represented unavailable fingerprints can differ from prior
@@ -32,7 +35,7 @@ import { projectWalkFailureFingerprint } from "./projectWalkFailureFingerprint";
  * Cache lifecycle reset remains the unconditional recovery boundary.
  *
  * The delivered module's own text is checked on every delivery. The rest of the
- * environment, the project walk and every recorded input outside it, is
+ * disk state, the project walk and every recorded input outside it, is
  * confirmed once per event-loop turn and shared by that turn's deliveries, and
  * it is proven by metadata first, as live validation does: a file or input
  * whose separable signature still matches carries its recorded state and is not
@@ -87,7 +90,7 @@ export function failedGenerationEnvironmentChanged(
       expectedSourceHash !== undefined &&
       expectedSourceHash !== currentSourceHash &&
       hostInputStateHash(props.currentFile, props.filesystem) !==
-        expectedSourceHash
+        InputStateHash.file(expectedSourceHash)
     ) {
       return true;
     }
@@ -153,33 +156,31 @@ function environmentChanged(
   ) {
     return true;
   }
+  const { result, projectRoot } = validation.cached;
+  const environments = usesPreparedPluginBuildEnvironments(result)
+    ? pluginBuildEnvironments(filesystem).cachedAll(
+        selectPluginSourceInputs(result).keys(),
+        undefined,
+        projectRoot,
+      )
+    : undefined;
   for (const [input, recorded] of validation.inputStates) {
     if (recorded.tree) {
       // A plugin source that could not be read then moved once it can be.
       // The async delivery owner prepares native authority before confirmation.
-      const prepared = usesPreparedPluginBuildEnvironments(
-        validation.cached.result,
-      )
-        ? {
-            environment: pluginBuildEnvironments(filesystem)
-              .cachedAll([input])
-              .get(input),
-          }
-        : undefined;
+      const prepared =
+        environments === undefined
+          ? undefined
+          : { environment: environments.get(input) };
       if (
         recorded.state === MISSING_INPUT_STATE
-          ? pluginSourceState(
-              input,
-              prepared,
-              validation.cached.projectRoot,
-              filesystem,
-            ) !== null
+          ? pluginSourceState(input, prepared, projectRoot, filesystem) !== null
           : !pluginSourceHolds(
               input,
               recorded.state,
               filesystem,
               prepared,
-              validation.cached.projectRoot,
+              projectRoot,
             )
       )
         return true;

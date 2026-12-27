@@ -112,7 +112,9 @@ export interface TtscBuildResult {
    * the producer that loaded that Program reported it in the same run: the
    * upstream compiler's `--listFiles` answer or a resident host's own Program.
    * A watch cycle hands it to its topology instead of asking the compiler a
-   * second time (#1865). Absent means no producer of this result reported it.
+   * second time (#1865). An empty array from a watch session withdraws the
+   * prior list (#3522). Absence leaves that list available for later reuse.
+   * Neither supplies membership for this cycle.
    */
   programFiles?: readonly string[];
 

@@ -2,6 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { FilesystemWatch } from "./FilesystemWatch";
+import { abortWatch } from "./abortWatch";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Serve `FseventsStreams` through Node's recursive `fs.watch`, for a macOS
@@ -60,7 +62,7 @@ export class RecursiveFsWatchBinding {
    * @evidence contracts/portability.md#os-neutral-implementation Names are joined with the native separator below the caller's physical root.
    * @evidence contracts/performance.md#efficient-algorithms One join per event, and one lookup for one that carries the root's name.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The registry shares one tree among its watches.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the native watch and releases it through the result.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Setup owns the handle until subscription succeeds. Release detaches callbacks before closing and schedules surviving trees even on failure.
    */
   public watch(
     root: string,
@@ -68,29 +70,48 @@ export class RecursiveFsWatchBinding {
     onFailure: (error: Error) => void,
   ): () => void {
     const own = path.basename(root);
+    let closed = false;
+    let opening = true;
     const watcher = this.native(
       root,
       { persistent: true, recursive: true },
       (event, name) => {
+        if (closed) return;
         if (name === null) return handler(root, MUST_SCAN);
         const flags = event === "change" ? MODIFIED : RENAMED | DIRECTORY;
         const target = path.join(root, name);
         if (name === own) {
           handler(root, flags);
-          if (!this.exists(target)) return;
+          if (closed || !this.exists(target)) return;
         }
         handler(target, flags);
       },
     );
     const notice = (): void => handler(root, MUST_SCAN);
-    watcher.on("error", onFailure);
-    this.notices.add(notice);
-    this.announceLater();
-    return () => {
-      if (!this.notices.delete(notice)) return;
-      watcher.close();
-      this.announceLater();
+    const stop = (): void => {
+      if (closed) return;
+      closed = true;
+      this.notices.delete(notice);
+      try {
+        watcher.close();
+      } finally {
+        this.announceLater();
+      }
     };
+    try {
+      watcher.on("error", (error) => {
+        if (closed) return;
+        // No stream owns the registration until watch returns (#3201).
+        if (opening) throw error;
+        onFailure(error);
+      });
+      this.notices.add(notice);
+      this.announceLater();
+      opening = false;
+      return stop;
+    } catch (error) {
+      abortWatch(error, stop);
+    }
   }
 
   /** Tell every open tree about the rebuilt stream once that stream runs. */
@@ -100,7 +121,9 @@ export class RecursiveFsWatchBinding {
     if (this.notices.size === 0) return;
     this.notice = setTimeout(() => {
       this.notice = undefined;
-      for (const notice of [...this.notices]) notice();
+      visitWatchGroup([...this.notices], (notice) => {
+        if (this.notices.has(notice)) notice();
+      });
     }, REBUILD_MS);
     this.notice.unref();
   }

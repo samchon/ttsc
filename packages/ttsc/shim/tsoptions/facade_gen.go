@@ -177,9 +177,7 @@ func NewParseConfigHost(p0 tscvfs.FS, p1 tsctspath.RootedDirectoryPath) tsctsopt
   return tsctsoptions.NewParseConfigHost(p0, p1)
 }
 
-// NewParsedCommandLine holds the bridge function: its signature uses a type no bridge
-// exposes (github.com/microsoft/TypeScript/tsc/internal/core.ProjectReference).
-var NewParsedCommandLine = tsctsoptions.NewParsedCommandLine
+var NewParsedCommandLine func(*tsccore.CompilerOptions, []tsctspath.RootedFilePath, []*tsccore.ProjectReference, tsctspath.RootedDirectoryPath, tsctspath.CaseSensitivity) *tsctsoptions.ParsedCommandLine = tsctsoptions.NewParsedCommandLine
 
 func NewTsconfigSourceFileFromFilePath(p0 tsctspath.RootedFilePath, p1 tsctspath.PathKey, p2 string) *tsctsoptions.TsConfigSourceFile {
   return tsctsoptions.NewTsconfigSourceFileFromFilePath(p0, p1, p2)
@@ -193,9 +191,7 @@ func ParseBuildCommandLine(p0 []string, p1 tscvfs.FS, p2 tsctspath.RootedDirecto
   return tsctsoptions.ParseBuildCommandLine(p0, p1, p2)
 }
 
-// ParseBuildOptions holds the bridge function: its signature uses a type no bridge
-// exposes (github.com/microsoft/TypeScript/tsc/internal/core.BuildOptions).
-var ParseBuildOptions = tsctsoptions.ParseBuildOptions
+var ParseBuildOptions func(string, any, *tsccore.BuildOptions) = tsctsoptions.ParseBuildOptions
 
 func ParseCommandLine(p0 []string, p1 tscvfs.FS, p2 tsctspath.RootedDirectoryPath) *tsctsoptions.ParsedCommandLine {
   return tsctsoptions.ParseCommandLine(p0, p1, p2)
@@ -245,9 +241,7 @@ func ParseTristate(p0 any) tsccore.Tristate {
   return tsctsoptions.ParseTristate(p0)
 }
 
-// ParseTypeAcquisition holds the bridge function: its signature uses a type no bridge
-// exposes (github.com/microsoft/TypeScript/tsc/internal/core.TypeAcquisition).
-var ParseTypeAcquisition = tsctsoptions.ParseTypeAcquisition
+var ParseTypeAcquisition func(string, any, *tsccore.TypeAcquisition) = tsctsoptions.ParseTypeAcquisition
 
 type ParsedBuildCommandLine = tsctsoptions.ParsedBuildCommandLine
 
@@ -269,9 +263,7 @@ type SourceOutputAndProjectReference = tsctsoptions.SourceOutputAndProjectRefere
 
 type TSConfig = tsctsoptions.TSConfig
 
-// TargetToLibMap holds the bridge function: its signature uses a type no bridge
-// exposes (github.com/microsoft/TypeScript/tsc/internal/core.ScriptTarget).
-var TargetToLibMap = tsctsoptions.TargetToLibMap
+var TargetToLibMap func() map[tsccore.ScriptTarget]string = tsctsoptions.TargetToLibMap
 
 type TsConfigSourceFile = tsctsoptions.TsConfigSourceFile
 

@@ -30,13 +30,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Select another project and its reference through the response file: assert
  *    each keeps its own outputs, and after reselecting the root that the former
  *    products report as data while the root's product stays quiet.
- * 4. Watch a positional file through a response-selected project, then reselect
- *    the root: assert only the selected project's copy destination is passed
- *    over each time.
+ * 4. Change the positional JSX suffix, suppress emit and switch projects.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual source WatchTopology reads real configs and response files, then admits data callbacks and suppresses independently named products through its public project-input boundary. Edits, deletion and repair exercise response reload ownership.
  * @evidence contracts/testing.md#independent-expectations Literal path/report pairs follow final ordered compiler assignments and the configured controls; neither topology output inference nor private state generates an expected result.
- * @evidence contracts/testing.md#distinguishing-cases Moving outDir, noEmit true/false/null, declarations/maps, incremental/build-info paths, JSX defaults and resets, inline-map suppression, literal @ scalar operands, nested/repeated frames, UTF encodings and final direct overrides distinguish expanded options from top-level token projection. A compiler-source overlap remains a genuine input. Response-selected project and reference configs keep their own products, then a same-session selector edit admits the former product as data. Positional launchers use the response-selected project for their one copied JavaScript path, then reclassify former copied paths after response reload; their explicit destination and emit authority remain separate from private native products.
+ * @evidence contracts/testing.md#distinguishing-cases Moving outDir, noEmit true/false/null, declarations/maps, incremental/build-info paths, JSX defaults and resets, inline-map suppression, literal @ scalar operands, nested/repeated frames, UTF encodings and final direct overrides distinguish expanded options from top-level token projection. A compiler-source overlap remains a genuine input. Response-selected project and reference configs keep their own products, then a same-session selector edit admits the former product as data. The positional launcher keeps the configured destination when a response changes JSX and supplies a private output directory. Only the copied suffix stays quiet. A check or declaration-only request leaves both suffixes observable. Reselecting the project restores the former copy as data.
  * @evidence contracts/testing.md#execution-ownership One tracked temporary project owns real bytes and recorded source-adapter subscriptions. The explicit membership callback asserts the original unexpanded request. finally closes every supplied handle; TestProject removes the allocation at process exit. Actual native emit, watcher transport and compiler processes remain E2E responsibilities.
  */
 export async function test_watch_topology_preserves_response_file_output_options(): Promise<void> {
@@ -261,13 +259,35 @@ export async function test_watch_topology_preserves_response_file_output_options
       ],
     },
     {
-      name: "positional copy retains launcher destination",
+      name: "positional copy uses the response suffix",
+      text: "--outDir selected --jsx react",
+      positional: ["view.tsx"],
+      expected: [
+        ["configured/view.js", false],
+        ["configured/view.jsx", true],
+        ["selected/view.js", true],
+        ["configured/data.md", true],
+      ],
+    },
+    {
+      name: "positional noEmit leaves every copy path observable",
       text: "--outDir selected --jsx react --noEmit",
       positional: ["view.tsx"],
       expected: [
-        ["configured/view.jsx", false],
+        ["configured/view.jsx", true],
+        ["configured/view.js", true],
         ["selected/view.js", true],
         ["configured/data.md", true],
+      ],
+    },
+    {
+      name: "positional declarations stay private",
+      text: "--declaration --emitDeclarationOnly",
+      positional: ["view.tsx"],
+      expected: [
+        ["configured/view.jsx", true],
+        ["configured/view.js", true],
+        ["configured/view.d.ts", true],
       ],
     },
     {

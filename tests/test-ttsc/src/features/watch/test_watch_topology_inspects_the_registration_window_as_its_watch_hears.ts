@@ -59,6 +59,7 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
       ),
       main: write("src/main.ts", main),
       root,
+      view: crowdDirectory(),
       write,
     };
   };
@@ -96,7 +97,7 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
         return [fixture.main];
       },
       undefined,
-      undefined,
+      fixture.view.snapshots,
       undefined,
       undefined,
       { platform, streams: () => true },
@@ -114,31 +115,26 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
   const installedBefore = project("ttsc-watch-window-installed-before-", {
     text: { compilerOptions: { noEmit: true } },
   });
-  const releases = Array.from({ length: 10 }, (_, index) => {
+  for (let index = 0; index < 10; ++index) {
     const file = installedBefore.write(
       `node_modules/pkg${index}/index.d.ts`,
       "export {};\n",
     );
     fs.utimesSync(file, old, old);
-    return crowdDirectory(file, 109);
-  });
-  try {
-    // Writing moved each change time, which no call sets back: let the read
-    // start past the slack it keeps for the file time's granularity.
-    await waitPastFileTimeSlack(installedBefore.root);
-    for (const [platform, listed] of [
-      ["win32", 2],
-      ["linux", 1],
-      ["darwin", 1],
-    ] as const)
-      assert.equal(
-        await listings(installedBefore, undefined, platform),
-        listed,
-        `an unchanged package tree costs a listing only where the backend hears below it: ${platform}`,
-      );
-  } finally {
-    for (const release of releases) release();
+    installedBefore.view.add(file, 109);
   }
+  // Start the read past the slack for file time granularity.
+  await waitPastFileTimeSlack(installedBefore.root);
+  for (const [platform, listed] of [
+    ["win32", 2],
+    ["linux", 1],
+    ["darwin", 1],
+  ] as const)
+    assert.equal(
+      await listings(installedBefore, undefined, platform),
+      listed,
+      `an unchanged package tree costs a listing only where the backend hears below it: ${platform}`,
+    );
 
   // Names the compiler never reads, written in the window and before it.
   const quiet = project("ttsc-watch-window-quiet-", {
@@ -146,20 +142,16 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
   });
   const note = quiet.write("docs/old/note.md", "notes\n");
   fs.utimesSync(note, old, old);
-  const release = crowdDirectory(note, 1_099);
-  try {
-    assert.equal(
-      await listings(quiet, () => {
-        quiet.write("docs/a/b/notes.md", "notes\n");
-        quiet.write("logs/run.log", "log\n");
-        quiet.write(".cache/blob.bin", "bin\n");
-      }),
-      1,
-      "nothing the compiler could read appeared",
-    );
-  } finally {
-    release();
-  }
+  quiet.view.add(note, 1_099);
+  assert.equal(
+    await listings(quiet, () => {
+      quiet.write("docs/a/b/notes.md", "notes\n");
+      quiet.write("logs/run.log", "log\n");
+      quiet.write(".cache/blob.bin", "bin\n");
+    }),
+    1,
+    "nothing the compiler could read appeared",
+  );
 
   // 2. Entries a member's import reaches outside the include expansion.
   const json = project(

@@ -213,6 +213,7 @@ export async function transform(
   let absoluteFilename = params.filename;
   let capturedInputs: TtscWatchInput[] | undefined;
   let capturedEnvironment: Record<string, string | null> | undefined;
+  let wholeEnvironment: string | undefined;
   let capturedVolatile = false;
   {
     const projectRoot =
@@ -260,7 +261,12 @@ export async function transform(
         // The run's key cannot follow a root file that joins or leaves later,
         // so each result proves the root files it was compiled with.
         membership: "apart",
-        addWatchFiles: (inputs, failed, environmentInputs) => {
+        addWatchFiles: (inputs, failed, environmentInputs, digest) => {
+          if (digest !== undefined) {
+            if (wholeEnvironment !== undefined && wholeEnvironment !== digest)
+              capturedVolatile = true;
+            wholeEnvironment = digest;
+          }
           if (failed === true) capturedVolatile = true;
           const batch = [...project.discoveryInputs, ...inputs];
           capturedInputs =
@@ -296,6 +302,7 @@ export async function transform(
         capturedInputs,
         capturedEnvironment,
         capturedVolatile,
+        wholeEnvironment,
       ),
     );
     // A file the program does not contain comes back as `undefined` from the

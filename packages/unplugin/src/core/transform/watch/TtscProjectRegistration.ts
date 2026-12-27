@@ -31,15 +31,16 @@ export interface TtscProjectRegistration {
   /**
    * Whether one of the `changed` inputs, in the spelling of {@link inputs}, can
    * change what `file` compiles to. A successful generation supplies it, so a
-   * bridge can run the modules a change reaches instead of all of them.
+   * bridge can run the modules a change reaches instead of all of them. A host
+   * can change the contents of its set between calls (#3519).
    *
    * @evidence contracts/common.md#principled-implementation The generation that produced the outputs answers from its own import graph and declared dependencies.
-   * @evidence contracts/common.md#clear-and-simple-design One predicate, the one a dev server's importers are matched by, serves both kinds of host.
+   * @evidence contracts/common.md#clear-and-simple-design The public predicate accepts any host's current set. The bridge owns sharing across modules in one batch.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A generation that cannot answer supplies none, and its host runs every module.
    * @evidence contracts/common.md#meaningful-documentation The comment states the question, the spelling and who supplies the answer.
    * @evidence contracts/portability.md#os-neutral-implementation Inputs keep their registered native spelling, and files compare by the generation's filesystem identity.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms The declaration selects no algorithm; `selectAffectedFiles` owns it.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The declaration computes nothing; the matcher owns its memo per change.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The declaration delegates routing and dependency selection to the generation.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The host owns its change set. Only the bridge and restoration supply immutable batches.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The declaration retains nothing; the bridge owns how long it keeps one.
    */
   affected?: (file: string, changed: ReadonlySet<string>) => boolean;
