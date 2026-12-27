@@ -10,49 +10,52 @@ import (
   "github.com/microsoft/typescript-go/shim/tsoptions"
 )
 
-// Verifies that 0.41.2 function variables stay addressable (#3504).
+// Verifies that plugins can use the v0.41.2 function variables (#3504).
 //
-//  1. Take the addresses published by the release and check initialization.
-//  2. Call through the scanner variable with the newly public language mode.
+//  1. Read each public value and require an initialized function.
+//  2. Check the exact scanner type and call it in standard language mode.
 //
-// @evidence contracts/testing.md#behavioral-verification Reads each variable through the plugin import path and calls the scanner through a typed pointer.
-// @evidence contracts/testing.md#independent-expectations The address list comes from the v0.41.2 facades. A digit can follow a letter but cannot start an identifier.
-// @evidence contracts/testing.md#distinguishing-cases A function declaration still permits a call but rejects an address. The scanner must accept and reject the two spellings respectively.
-// @evidence contracts/testing.md#execution-ownership This Go unit starts no process and never assigns to a package member.
+// @evidence contracts/testing.md#behavioral-verification Reads the values through the plugin import paths and calls scanner.IsIdentifierText.
+// @evidence contracts/testing.md#independent-expectations The v0.41.2 facades supply the names and scanner signature. A digit can follow a letter but cannot start an identifier.
+// @evidence contracts/testing.md#distinguishing-cases Rejects nil and non-function values and a different scanner type even if callable. TestCommittedFacadesExportWhatTheirBridgesDo checks addressability by declaration kind.
+// @evidence contracts/testing.md#execution-ownership This driver Go unit uses local copies of public values and starts no process.
 func TestReleasedFunctionVariables(t *testing.T) {
-  for i, pointer := range []any{
-    &compiler.GetOutputPathsFor,
-    &compiler.NewCachedFSCompilerHost,
-    &compiler.NewCompilerHost,
-    &compiler.OutputPathsFor,
-    &compiler.ResolveModuleName,
-    &compiler.SourceFileForResolvedModule,
-    &scanner.ComputePositionOfLineAndUTF16Character,
-    &scanner.GetECMALineAndUTF16CharacterOfPosition,
-    &scanner.GetECMAPositionOfLineAndUTF16Character,
-    &scanner.IsIdentifierPartEx,
-    &scanner.IsIdentifierText,
-    &tsoptions.CommandLineRawOptions,
-    &tsoptions.CreateDiagnosticAtReferenceSyntax,
-    &tsoptions.CreateDiagnosticForNodeInSourceFile,
-    &tsoptions.CreateDiagnosticForNodeInSourceFileOrCompilerDiagnostic,
-    &tsoptions.GetContentMapperDiagnosticLocation,
-    &tsoptions.GetContentMapperOptionDiagnosticLocation,
-    &tsoptions.GetParsedCommandLineOfConfigFile,
-    &tsoptions.GetParsedCommandLineOfConfigFilePath,
-    &tsoptions.NewParsedCommandLine,
-    &tsoptions.ParseBuildOptions,
-    &tsoptions.ParseJsonSourceFileConfigFileContent,
-    &tsoptions.ParseTypeAcquisition,
-    &tsoptions.TargetToLibMap,
-    &tsoptions.UnmarshalRawCompilerOptions,
+  for i, value := range []any{
+    compiler.GetOutputPathsFor,
+    compiler.NewCachedFSCompilerHost,
+    compiler.NewCompilerHost,
+    compiler.OutputPathsFor,
+    compiler.ResolveModuleName,
+    compiler.SourceFileForResolvedModule,
+    scanner.ComputePositionOfLineAndUTF16Character,
+    scanner.GetECMALineAndUTF16CharacterOfPosition,
+    scanner.GetECMAPositionOfLineAndUTF16Character,
+    scanner.IsIdentifierPartEx,
+    scanner.IsIdentifierText,
+    tsoptions.CommandLineRawOptions,
+    tsoptions.CreateDiagnosticAtReferenceSyntax,
+    tsoptions.CreateDiagnosticForNodeInSourceFile,
+    tsoptions.CreateDiagnosticForNodeInSourceFileOrCompilerDiagnostic,
+    tsoptions.GetContentMapperDiagnosticLocation,
+    tsoptions.GetContentMapperOptionDiagnosticLocation,
+    tsoptions.GetParsedCommandLineOfConfigFile,
+    tsoptions.GetParsedCommandLineOfConfigFilePath,
+    tsoptions.NewParsedCommandLine,
+    tsoptions.ParseBuildOptions,
+    tsoptions.ParseJsonSourceFileConfigFileContent,
+    tsoptions.ParseTypeAcquisition,
+    tsoptions.TargetToLibMap,
+    tsoptions.UnmarshalRawCompilerOptions,
   } {
-    if reflect.ValueOf(pointer).Elem().IsNil() {
-      t.Errorf("released function variable %d is nil", i)
+    if v := reflect.ValueOf(value); v.Kind() != reflect.Func || v.IsNil() {
+      t.Fatalf("released variable %d has type %T, want a non-nil function", i, value)
     }
   }
-  var identifier *func(string, core.LanguageVariant) bool = &scanner.IsIdentifierText
-  if !(*identifier)("a1", core.LanguageVariantStandard) || (*identifier)("1a", core.LanguageVariantStandard) {
+  identifier := scanner.IsIdentifierText
+  if got, want := reflect.TypeOf(identifier), reflect.TypeFor[func(string, core.LanguageVariant) bool](); got != want {
+    t.Fatalf("scanner.IsIdentifierText has type %v, want %v", got, want)
+  }
+  if !identifier("a1", core.LanguageVariantStandard) || identifier("1a", core.LanguageVariantStandard) {
     t.Error("scanner lost the identifier start rule")
   }
 }

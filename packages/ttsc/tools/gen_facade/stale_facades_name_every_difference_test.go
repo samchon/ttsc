@@ -15,38 +15,75 @@ import (
   "testing"
 )
 
-// TestCommittedFacadesExportWhatTheirBridgesDo verifies every committed facade
-// exports exactly the names its bridge exports, each of the same kind, and
-// requires exactly the bridges it imports.
+// Verifies that each facade exports its bridge's names, preserves released
+// function variables and requires exactly the bridges it imports.
 //
-// A name the bridge gained is missing from the plugin surface without any
-// compile error. A removed one, or a forwarded signature that changed, stops the
-// facade from compiling in every other Go unit, so names and kinds are what is
-// left to compare, and those need no type check of the compiler.
+// Calls still compile if a function replaces a variable. Plugins taking its
+// address or assigning to it then fail to compile (#3504).
 //
-//  1. Parse each bridge package for this system, and its committed facade.
-//  2. Compare the exported names by kind in both directions.
-//  3. Build the manifest from the facade's imports and compare it with the
-//     committed one.
-//  4. Require as many facades as bridges.
+//  1. Parse each bridge and its committed facade for this system.
+//  2. Check released variables and compare exports in both directions.
+//  3. Compare each manifest with the requirements from the facade's imports.
+//  4. Check for missing release packages and orphaned facades.
 //
-// @evidence contracts/testing.md#behavioral-verification Reads the committed bridge and facade trees and calls the production bridge discovery and manifest writer over them.
-// @evidence contracts/testing.md#independent-expectations The bridge sources state the names; no generated output is recorded.
-// @evidence contracts/testing.md#distinguishing-cases A missing name, a left-over name, a changed kind, a changed import and a facade without a bridge each fail with their own message.
-// @evidence contracts/testing.md#execution-ownership In-process tools/gen_facade unit that parses source files; it loads no package and starts no process.
+// @evidence contracts/testing.md#behavioral-verification Calls production bridge discovery and manifest generation and checks the declarations in the committed facade sources.
+// @evidence contracts/testing.md#independent-expectations The bridges supply current names. The v0.41.2 shim/*/facade_gen.go declarations marked "holds the bridge function" supply the required variables independently of the generator.
+// @evidence contracts/testing.md#distinguishing-cases Detects missing, extra and changed exports, changed imports and orphaned facades. Removing a variable from both trees or dropping its whole package also fails. TestReleasedFunctionVariables checks the values.
+// @evidence contracts/testing.md#execution-ownership This tools/gen_facade Go unit parses the files for the current platform without loading a compiler package or starting a process.
 func TestCommittedFacadesExportWhatTheirBridgesDo(t *testing.T) {
   bridgeRoot, facadeRoot := filepath.Join("..", "..", "bridge"), filepath.Join("..", "..", "shim")
   rels, err := discoverBridges(bridgeRoot)
   if err != nil {
     t.Fatal(err)
   }
+  released := map[string][]string{
+    "compiler": {
+      "GetOutputPathsFor",
+      "NewCachedFSCompilerHost",
+      "NewCompilerHost",
+      "OutputPathsFor",
+      "ResolveModuleName",
+      "SourceFileForResolvedModule",
+    },
+    "scanner": {
+      "ComputePositionOfLineAndUTF16Character",
+      "GetECMALineAndUTF16CharacterOfPosition",
+      "GetECMAPositionOfLineAndUTF16Character",
+      "IsIdentifierPartEx",
+      "IsIdentifierText",
+    },
+    "tsoptions": {
+      "CommandLineRawOptions",
+      "CreateDiagnosticAtReferenceSyntax",
+      "CreateDiagnosticForNodeInSourceFile",
+      "CreateDiagnosticForNodeInSourceFileOrCompilerDiagnostic",
+      "GetContentMapperDiagnosticLocation",
+      "GetContentMapperOptionDiagnosticLocation",
+      "GetParsedCommandLineOfConfigFile",
+      "GetParsedCommandLineOfConfigFilePath",
+      "NewParsedCommandLine",
+      "ParseBuildOptions",
+      "ParseJsonSourceFileConfigFileContent",
+      "ParseTypeAcquisition",
+      "TargetToLibMap",
+      "UnmarshalRawCompilerOptions",
+    },
+  }
   committed := map[string]bool{}
   for _, rel := range rels {
     bridge, _ := exportedKinds(t, filepath.Join(bridgeRoot, filepath.FromSlash(rel)))
     directory := filepath.Join(facadeRoot, filepath.FromSlash(rel))
     facade, imports := exportedKinds(t, directory)
+    for _, name := range released[rel] {
+      if kind, ok := facade[name]; !ok {
+        t.Errorf("facade is missing the v0.41.2 variable %s.%s", rel, name)
+      } else if kind != token.VAR {
+        t.Errorf("%s.%s must remain a variable from v0.41.2, got %s", rel, name, kind)
+      }
+    }
+    delete(released, rel)
     for _, name := range slices.Sorted(maps.Keys(bridge)) {
-      // A function whose signature no facade can spell is held by a variable.
+      // Released variables and functions with private types use var.
       if kind := facade[name]; kind != bridge[name] && !(kind == token.VAR && bridge[name] == token.FUNC) {
         t.Errorf("%s: the bridge exports %s %s, the facade has kind %q; run gen_facade", rel, bridge[name], name, kind)
       }
@@ -69,6 +106,9 @@ func TestCommittedFacadesExportWhatTheirBridgesDo(t *testing.T) {
     if normalized := bytes.ReplaceAll(current, []byte("\r\n"), []byte("\n")); !bytes.Equal(normalized, want) {
       t.Errorf("%s: go.mod does not match the facade's imports; run gen_facade", rel)
     }
+  }
+  for _, rel := range slices.Sorted(maps.Keys(released)) {
+    t.Errorf("missing bridge for the v0.41.2 function variables in %s", rel)
   }
   orphans, err := staleFacades(facadeRoot, nil)
   if err != nil {
