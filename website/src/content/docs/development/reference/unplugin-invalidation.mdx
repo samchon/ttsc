@@ -262,6 +262,8 @@ After a publication miss, a worker compiles locally without publishing if the st
 
 If moving an abandoned lock fails with `EBUSY` or `EPERM`, another waiter may still be reading the owner file. The worker pauses once and checks again for a publication, a new owner or a heartbeat. A second such failure for the same owner sends the worker to local compilation. A waiter that moved a successor's lock tries to put it back (samchon/ttsc#1515).
 
+The publisher stages the manifest under a unique name inside its lock. A takeover moves the pending file away with the lock. If replacement fails, the publisher can move the previous manifest into a private directory in that same lock and retry once. A delayed move loses its source or destination directory when another holder takes over (samchon/ttsc#3487).
+
 `session/claimSharedCompile.ts`: identity (project, options, plugins) plus state (`session/sharedCompileState.ts`: the walk's directories and hashes and the tsconfig signature) name a publication. The first worker takes the lock; the others adopt what it publishes, then prove the adopted envelope against their own disk (`adoptedExternalInputMismatch`). An adopted envelope that fails its proof fails for one of two reasons, recorded per result (`session/TtscAdoptionVerdict.ts`, `session/TRANSFORM_ADOPTED_RESULTS.ts`).
 
 When the publication itself does not hold on this disk (an external input moved since its publisher read it, or a graph proof or universal input fails here), the retry refuses that state's publication, which it would find unchanged, and compiles it under the lock instead; a retry whose project moved to another state adopts that state's publication like any other claim (`generation/transformProject.ts`). Refusing every publication after one failed adoption compiled, on a Turbopack pool, a state another worker had just published, and that compile was still running when the next edit landed.
@@ -299,7 +301,9 @@ Pruning fills the remaining slots up to four states per identity with recent his
 
 Pruning skips files that disappeared during inspection and removes malformed manifests. If an I/O error prevents checking use markers, manifests or payload sizes, eviction waits for the next complete inspection (samchon/ttsc#3276). A worker may still need those files to deliver an adopted module.
 
-`session/SharedCompilePayloads.ts` owns the payloads, and its filesystem work follows the modules that changed (samchon/ttsc#2313). A publish lists the stored payloads once and writes only the missing ones. An adopter confirms the named payloads with one listing and reads a payload when it delivers that module. A payload that is missing or altered by then never reaches the bundler: the delivery evicts the generation, refuses that publication and obtains another one. The adopter also removes an altered payload, so the next publish writes it again.
+`session/SharedCompilePayloads.ts` owns the payloads, and its filesystem work follows the modules that changed (samchon/ttsc#2313). A publisher lists the payloads before writing missing files and again after publishing the manifest. An adopter confirms the named payloads with one listing and reads a payload when it delivers that module.
+
+If a payload is missing or altered, delivery evicts the generation and requests another compile. The adopter also removes an altered payload so the next publisher can restore it. Only the affected store refuses that manifest digest. The refusal ends when this process republishes the digest there or a complete prune finds no surviving manifest with that digest (samchon/ttsc#3488).
 
 A publish and a prune can run at the same time in different processes. The publish renames its manifest into place and lists the payloads afterwards. The prune renames unnamed payloads aside and lists the manifests afterwards. The publisher writes a missing payload again, or the prune restores it.
 

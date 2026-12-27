@@ -109,11 +109,10 @@ interface StoreMemo {
 const MEMOS = new Map<string, StoreMemo>();
 
 /**
- * Digests of the publications whose payload this process found missing or
- * altered. It adopts none of them again until it published that digest itself,
- * which writes a missing payload again.
+ * Each store has its own payloads even when two manifests are identical.
+ * Remember a failed read until repair or retirement in that store (#3488).
  */
-const REFUSED = new Set<string>();
+const REFUSED = new Map<string, Set<string>>();
 
 /** This module's use marker per store and identity, replaced on each use. */
 const MARKERS = new Map<string, string>();
@@ -165,8 +164,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *
  * An adopted publication reads each module text and source map from the store
  * when it is used (samchon/ttsc#2313). A payload that is missing or altered by
- * then throws `TtscSharedPayloadError`, and this process does not adopt that
- * publication again.
+ * then throws `TtscSharedPayloadError`. This process refuses that digest in
+ * this store until it republishes it or a prune retires it.
  *
  * Neither key names the environment variables the plugins read: only the
  * compile discovers them. A publication is therefore adoptable only while each
@@ -219,10 +218,10 @@ const MARKING = new Map<string, Promise<boolean>>();
  *
  * @evidence contracts/portability.md#os-neutral-implementation
  *   Node native paths and filesystem operations own store publication. The
- *   implementation has a Windows replacement path because an open destination
- *   may refuse rename; this does not make its ownership checks atomic. The
- *   remaining pathname-check and replacement windows are recorded for
- *   investigation rather than asserted OS-safe.
+ *   manifest leaves a private path inside the lock. Reclamation moves that
+ *   path away. A refused replacement can move its destination only into a
+ *   directory reserved under the same lock. Heartbeat and release still
+ *   check ownership separately from touching or removing the lock.
  *
  * @evidence contracts/performance.md#efficient-algorithms
  *   Each waiting iteration may reread and parse all manifest bytes, inspect
@@ -233,6 +232,7 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   Backoff intervals are capped, not iteration count or total time.
  *   Each valid read additionally hashes its serialized UTF-8 manifest in O(bytes)
  *   time for attempt-local refutation identity. This is not an input proof.
+ *   A refused manifest rename adds one directory and at most two moves.
  *   Publishing writes the payloads the store lacks, and adoption confirms the
  *   named ones with one directory listing and reads none. An adoption writes
  *   one marker with its module and map keys. Only publishers and legacy
@@ -247,6 +247,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   Transient state includes the parsed publication, its distinct keys
  *   and O(N+J) lists and promises. Independent processes
  *   share the inventory, so a process-local index cannot establish its contents.
+ *   Only stores with refused reads hash a write for repair. Pruning those
+ *   digests uses the manifest fingerprints already in the inventory.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The supplied identity/state pair coordinates in-flight ownership and
@@ -277,7 +279,9 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   A compile claim transfers its unref'd heartbeat and lock to the caller,
  *   whose release clears the timer and best-effort removes an owned lock;
  *   publishing alone does not release it. Later prunes reclaim abandoned locks
- *   and departed-writer partial files. Owner checks followed by pathname IO
+ *   and departed-writer partial files. A complete prune forgets refused
+ *   digests outside the surviving inventory. Until then each distinct
+ *   failed digest costs one entry. Owner checks followed by pathname IO
  *   remain non-atomic, including asynchronous heartbeat touches.
  */
 export async function claimSharedCompile(
@@ -571,7 +575,10 @@ function holdLock(
   return {
     kind: "compile",
     publish: async (value) => {
-      const temporary = `${publication}.${ProcessOwner.name()}.${crypto.randomUUID()}.tmp`;
+      if (released || !owns(lock, token)) return;
+      // Reclaiming the directory also takes away this rename's source.
+      // A successor never stages a manifest under the same name (#3487).
+      const temporary = path.join(lock, `${crypto.randomUUID()}.tmp`);
       try {
         // Each module text and map is stored once under its content key, so
         // consecutive states share what did not change and no publication is
@@ -579,26 +586,33 @@ function holdLock(
         const { manifest, confirm } = await writePayloads(store, value, io);
         const serialized = JSON.stringify(manifest);
         await io.writeFile(temporary, serialized, "utf8");
-        // A holder that lost the lock while it compiled no longer speaks for
-        // the store: its successor may already have published a newer answer,
-        // which this one must not replace. Checked after the write, right
-        // before the rename, so the window a takeover can still slip into is
-        // the rename itself; an adopter proves whatever it adopts regardless.
+        // The write itself could have opened in a successor's directory.
         if (!owns(lock, token)) {
           await io.rm(temporary, { force: true });
           return;
         }
         try {
           await io.rename(temporary, publication);
-        } catch {
+        } catch (error) {
           // Windows refuses to replace a file another worker has open.
-          await io.rm(publication, { force: true });
+          // Move it into a private directory that a takeover removes with
+          // the staged file. An unlink by name could remove the successor.
+          if (!owns(lock, token)) throw error;
+          const retired = `${temporary}.old`;
+          await io.mkdir(retired);
+          if (!owns(lock, token)) throw error;
+          const previous = path.join(retired, "manifest");
+          await io.rename(publication, previous).catch(missing);
           await io.rename(temporary, publication);
         }
         await confirm();
-        REFUSED.delete(
-          crypto.createHash("sha256").update(serialized).digest("hex"),
-        );
+        const refused = REFUSED.get(store);
+        if (refused !== undefined) {
+          refused.delete(
+            crypto.createHash("sha256").update(serialized).digest("hex"),
+          );
+          if (refused.size === 0) REFUSED.delete(store);
+        }
         await markUsed(store, publication);
         let memo = MEMOS.get(store);
         if (memo === undefined) {
@@ -746,6 +760,10 @@ async function prunePublications(
 ): Promise<void> {
   // A concurrent removal leaves nothing to count. Any other inspection
   // failure must stop eviction before a live reader loses its files (#3276).
+  // A lazy read can fail during this scan. Only retire refusals that
+  // predate the listing, and only after a complete inventory (#3488).
+  const refused = REFUSED.get(store);
+  const obsolete = refused && new Set(refused);
   const entries = await io.readdir(store);
   const live = new Set<string>();
   const uses = path.join(store, USES);
@@ -868,15 +886,20 @@ async function prunePublications(
     states.set(owner, count + 1);
     for (const key of manifest.keys) kept.add(key);
   }
-  for (const file of removed) {
-    await io.rm(file, { force: true }).catch(() => undefined);
-  }
+  for (const file of removed)
+    await io.rm(file, { force: true }).catch(() => removed.delete(file));
   // The memo keeps only what the surviving manifests name.
   const surviving = new Set(
     dated.map((manifest) => manifest.file).filter((file) => !removed.has(file)),
   );
-  for (const file of memo.manifests.keys())
+  for (const file of memo.manifests.keys()) {
     if (!surviving.has(file)) memo.manifests.delete(file);
+    else obsolete?.delete(memo.manifests.get(file)!.fingerprint);
+  }
+  if (refused && obsolete && REFUSED.get(store) === refused) {
+    for (const digest of obsolete) refused.delete(digest);
+    if (refused.size === 0) REFUSED.delete(store);
+  }
   for (const key of memo.sizes.keys())
     if (!kept.has(key)) memo.sizes.delete(key);
   let publishing = false;
@@ -1135,7 +1158,7 @@ async function readPublication(
   }
   try {
     const fingerprint = crypto.createHash("sha256").update(bytes).digest("hex");
-    if (REFUSED.has(fingerprint)) return undefined;
+    if (REFUSED.get(store)?.has(fingerprint)) return undefined;
     const value: unknown = JSON.parse(bytes.toString("utf8"));
     const keys = payloadKeys(value);
     if (keys === undefined || !isPublicationRecord(value)) return undefined;
@@ -1156,7 +1179,14 @@ async function readPublication(
       return undefined;
     }
     const result = value.result;
-    const refuse = () => void REFUSED.add(fingerprint);
+    const refuse = () => {
+      let refused = REFUSED.get(store);
+      if (refused === undefined) {
+        refused = new Set();
+        REFUSED.set(store, refused);
+      }
+      refused.add(fingerprint);
+    };
     const section = <T>(keys: unknown, decode: (text: string) => T) =>
       SharedCompilePayloads.lazy(
         store,
