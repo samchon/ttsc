@@ -714,7 +714,13 @@ export function createExtension<C extends EditorClient>(props: {
   ): Promise<void> {
     await registry?.open({
       id: spec.id,
-      launcher: `${spec.launcher}\0${spec.version}`,
+      // The config is an argument of the server. Its directory is the root, so
+      // the name tells one from another under every spelling of the path.
+      launcher: [
+        spec.launcher,
+        spec.version,
+        path.basename(spec.candidate.tsconfig ?? ""),
+      ].join("\0"),
       root: spec.cwd,
       retry,
       create: () => {
