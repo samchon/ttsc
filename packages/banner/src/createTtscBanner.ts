@@ -110,6 +110,8 @@ const FRAMEWORK_KEYS = new Set<string>([
  *   this factory supplies observations rather than treating existence as a
  *   valid banner. A file that hashes to the directory marker remains an input
  *   without a hash, so its later replacement by a directory cannot pass replay.
+ *   A special file also stops discovery without a digest. The factory
+ *   follows links and reads only a matching regular file descriptor.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   Registration validation, discovery observations and descriptor construction
@@ -257,9 +259,9 @@ function observeConfigCandidate(file: string): {
   hash?: string | null;
   realpath: string | null;
 } {
-  let stat: fs.Stats;
+  let stat: fs.BigIntStats;
   try {
-    stat = fs.statSync(file);
+    stat = fs.statSync(file, { bigint: true });
   } catch {
     return { existsAsFile: false, hash: null, realpath: null };
   }
@@ -267,14 +269,31 @@ function observeConfigCandidate(file: string): {
   if (stat.isDirectory()) {
     return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
   }
+  if (!stat.isFile()) return { existsAsFile: true, realpath };
   try {
-    const hash = crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(file))
-      .digest("hex");
-    // Only a directory may publish the host's directory marker (#3343).
-    if (hash === DIRECTORY_INPUT_HASH) return { existsAsFile: true, realpath };
-    return { existsAsFile: true, hash, realpath };
+    // A pipe may replace the file after stat. Never wait for a writer (#3572).
+    const descriptor = fs.openSync(
+      file,
+      fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0),
+    );
+    try {
+      const opened = fs.fstatSync(descriptor, { bigint: true });
+      if (
+        !opened.isFile() ||
+        opened.dev !== stat.dev ||
+        opened.ino !== stat.ino
+      )
+        return { existsAsFile: true, realpath };
+      const hash = crypto
+        .createHash("sha256")
+        .update(fs.readFileSync(descriptor))
+        .digest("hex");
+      // Only a directory may publish the host's directory marker (#3343).
+      if (hash === DIRECTORY_INPUT_HASH) return { existsAsFile: true, realpath };
+      return { existsAsFile: true, hash, realpath };
+    } finally {
+      fs.closeSync(descriptor);
+    }
   } catch {
     return { existsAsFile: true, hash: null, realpath };
   }

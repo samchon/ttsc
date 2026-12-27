@@ -5,9 +5,7 @@ import (
   "context"
   _ "embed"
   "encoding/json"
-  "errors"
   "fmt"
-  "io/fs"
   "os"
   "os/exec"
   "path/filepath"
@@ -194,22 +192,12 @@ func loadStripConfigFileWithInputs(edge configLoaderEdge, location, resolutionRo
   ext := strings.ToLower(filepath.Ext(location))
   switch ext {
   case ".json":
-    body, err := os.ReadFile(location)
+    body, observed, err := configevaluations.ReadConfigFile(location)
     if err != nil {
-      unread := configevaluations.Evaluation{Complete: true, Inputs: []string{location}}
-      if errors.Is(err, fs.ErrNotExist) {
-        unread.Hashes, unread.Realpaths = map[string]*string{location: nil}, map[string]*string{location: nil}
-      }
-      return unread, fmt.Errorf("@ttsc/strip: read config file %s: %w", location, err)
+      return observed, fmt.Errorf("@ttsc/strip: read config file %s: %w", location, err)
     }
-    value, err := parseStripJSONConfigFile(location, body)
-    return configevaluations.Evaluation{
-      Complete:  true,
-      Hashes:    configevaluations.FileHashes(location, body),
-      Inputs:    []string{location},
-      Realpaths: map[string]*string{location: configevaluations.PhysicalPath(location)},
-      Value:     value,
-    }, err
+    observed.Value, err = parseStripJSONConfigFile(location, body)
+    return observed, err
   case ".js", ".cjs", ".mjs":
     return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
       output, err := edge.run(stripScriptConfigLoaderCommand(location))

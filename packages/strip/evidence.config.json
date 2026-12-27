@@ -26,6 +26,7 @@
       "type": "go",
       "files": [
         "driver/**/*.go",
+        "!driver/**/*_test.go",
         "plugin/**/*.go"
       ],
       "symbol": [
