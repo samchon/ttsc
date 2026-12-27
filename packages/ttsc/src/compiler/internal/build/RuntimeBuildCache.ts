@@ -52,7 +52,7 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
  * @evidence contracts/portability.md#os-neutral-implementation Native paths, lstat, relative/join and rename own storage and containment, including Windows drive-relative rejection. Source coordinates remain unchanged; transported symlinks are refused rather than followed.
  * @evidence contracts/performance.md#efficient-algorithms Lookup probes one document per registered variable set. Runtime restoration copies the bundle and verifies its bodies once. Ordinary SDK restoration writes each verified output. Fresh deferred handoff and adoption stat each output once and sort the rows to remove enumeration order. Moving the tree reads no output bodies. Deferred publication checks stamps in its size pass and after its last yield. It reads up to eight outputs at a time.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal identities reuse completed emits only after producer admission and a replay that holds; a hit proves its inputs once, a publication brackets its build with a second proof, and an adopted parked build, proven by its adoption, is stored without a third. A restored run owns its copied bytes and rebased output ledger; an adopting run owns the moved outputs; one run at a time produces a request (RuntimeBuildAdmission) and the others wait once for its build to be stored or parked and reuse it, or build at once when it was not, publishers cannot expose partial documents, and only one adopter can take a parked build.
- * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB. Collecting either half or its environment registration can cost a hit. Failed checks preserve parked emits until reuse, replacement or collection. A managed replacement retires only observed candidates of the same variant. Documents held for the seed search end when the build returns. Staging cleanup runs in finally and run owners release output. Cleanup failures can retain files.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB. Collecting either half or its environment registration can cost a hit. Failed checks preserve parked emits until reuse, replacement or collection. Replacement retires only completed parks of the same variant. Managed stores also require the earlier directory identity. Documents held for the seed search end when the build returns. Staging cleanup runs in finally and run owners release output. Cleanup failures can retain files.
  */
 export namespace RuntimeBuildCache {
   const FORMAT = "ttsx-runtime-build-v3";
@@ -204,7 +204,7 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links. Relocation uses native separators and requires a normalized absolute path before resolving an alternate spelling. Distinct keys cannot relocate to one output.
    * @evidence contracts/performance.md#efficient-algorithms Only a record that passes admission and replay needs a delivery index. A hit checks membership while relocating each provenance key once. After a miss the new holder compares record metadata, park names and set registrations without rereading unchanged inputs. A compiler can seed a rebuild from a refused record. Parked adoption and seeding verify the job checksum and sort one stamp per file during the move check. Fresh deferred delivery takes that stamp before exposing files. Publication verifies the population on both sides of its reads.
    * @evidence contracts/performance.md#reuse-equivalent-work A format-and-identity digest names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second replay could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Compiler emit seeds retain parsed candidates up to the per-document limit across lookup. Their count depends on the store. A retry, a refused receipt, adoption, seeding or build completion clears them. Publication checks each record and bundle against its byte ceiling. Partial restores roll back and staging removal is attempted in finally. Collector failures can retain files.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Compiler emit seeds retain parsed candidates up to the per-document limit across lookup. Their count depends on the store. A retry, a refused receipt, adoption, seeding or build completion clears them. Publication checks each record and bundle against its byte ceiling. Caller-owned stores prune only the replaced variant after the earlier outputs have arrived. Partial restores roll back and staging removal is attempted in finally. Collector failures can retain files.
    */
   export function run(props: RunRequest): TtscBuildResult {
     return serve(props, false);
@@ -1221,10 +1221,9 @@ export namespace RuntimeBuildCache {
         admission?.release();
       }
     };
-    /** Remove one parked build by a rename into the store's trash. */
+    /** Remove one completed park by a rename into the store's trash. */
     const discard = (parked: string): void => {
       if (
-        fs.existsSync(parked) &&
         canMoveTree(parked, props.canChange) &&
         !RuntimeTrash.retire(parked, directory, props.canChange)
       )
@@ -1262,7 +1261,9 @@ export namespace RuntimeBuildCache {
     let hasPublishedFallback = false;
     let inspectedParks: Set<string> | undefined;
     // A fresh park writes its job before moving the outputs. A reader that
-    // gets there first must neither discard it nor count it as tried (#3470).
+    // gets there first must neither discard it nor count it as tried. Even
+    // after a successful build or adoption, the other producer can still
+    // own its last rename (#3470, #3520).
     const arrived = (parked: string): boolean => {
       try {
         return (
@@ -1284,7 +1285,8 @@ export namespace RuntimeBuildCache {
         let published = false;
         for (const parked of parkedBuilds(key)) {
           if (adopted !== undefined || published) {
-            if (props.canChange === undefined) discard(parked);
+            if (props.canChange !== undefined) break;
+            if (arrived(parked)) discard(parked);
             continue;
           }
           let publishedFallback = false;
@@ -1751,20 +1753,12 @@ export namespace RuntimeBuildCache {
         report("not-recorded", "producer-failed", key);
         return result;
       }
-      // Caller-owned stores retain their eager supersedence. A system store
-      // keeps a durable fallback until a complete same-variant replacement is
-      // parked. The independently published bundle and record are insufficient.
-      const discardSuperseded = (): void => {
-        for (const candidate of new Set([
-          ...candidates.map((entry) => entry.key),
-          keyOf(readNames(result)),
-        ]))
-          for (const parked of parkedBuilds(candidate)) discard(parked);
-      };
-      // A stored rejection answers only the failed check. It has no emit
-      // to replace a successful one when the edit is undone (#3516).
+      // Lookup tries every registered environment read set. A fresh emit
+      // replaces only its own set and values (#3520). Failed checks replace
+      // no emit (#3516). System stores wait for the replacement to park.
       if (props.canChange === undefined && !result.checkFailed)
-        discardSuperseded();
+        for (const parked of parkedBuilds(keyOf(readNames(result))))
+          if (arrived(parked)) discard(parked);
       const record =
         props.recordSteps ??
         ((fresh: TtscBuildResult) => lift(props.record?.(fresh) ?? fresh));
