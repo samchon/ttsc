@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { compilerInputTextBytes } from "../../../compiler/internal/input/compilerInputTextHash";
+import { literalName } from "../../../compiler/internal/input/literalName";
 import { detachText } from "../../../internal/detachText";
 
 /**
@@ -16,13 +18,13 @@ import { detachText } from "../../../internal/detachText";
  * Two kinds of packages are looked for without a word: the runtime of JSX, and
  * the `@typescript/lib-*` ones that replace a library file.
  *
- * @evidence contracts/common.md#principled-implementation Every quoted text counts, so each form of import, type reference and augmentation is covered without telling them apart.
+ * @evidence contracts/common.md#principled-implementation Quoted names count across imports, references and augmentations. Declarations and manifests use the compiler's byte order and literal escapes.
  * @evidence contracts/common.md#clear-and-simple-design One question about names; the topology decides what follows.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A text that cannot be read names every package instead of none.
  * @evidence contracts/common.md#meaningful-documentation The prose states what names a package and which are looked for without a name.
  * @evidence contracts/portability.md#os-neutral-implementation Names are compared in lower case, which can only keep one package more.
- * @evidence contracts/performance.md#efficient-algorithms One pass over each text, then one lookup per member and asked name.
- * @evidence contracts/performance.md#reuse-equivalent-work A member is read again only when its fingerprint moved.
+ * @evidence contracts/performance.md#efficient-algorithms One scan of each decoded text parses only escaped literals. Each member checks only the names still in question.
+ * @evidence contracts/performance.md#reuse-equivalent-work A successful member reading lasts for its fingerprint. A manifest can change independently and is checked again for mapped imports.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Each distinct cached name is copied out of its declaration and leaves with its member or on forget.
  */
 export class InstalledNames {
@@ -114,21 +116,29 @@ type Text = {
 
 const NONE: ReadonlySet<string> = new Set();
 
-/** The package at the start of a quoted text, or `#` for an import of `#name`. */
-const QUOTED =
-  /(["'`])(#|(?:@[\w.~-]+\/)?[\w.~-]+(?![\w.~-]))[^"'`\r\n]*(?=\1)/g;
+// Leave the closing quote available as an opener. The first one might have
+// been punctuation in prose. Only a backslash can continue onto another line.
+const QUOTED = /(["'`])((?:[^"'`\\\r\n]|\\(?:\r\n|[\s\S]))+)(?=\1)/g;
+
+/** The package at the start of a decoded text, or `#` for a mapped import. */
+const PACKAGE = /^(#|(?:@[\w.~-]+\/)?[\w.~-]+)/;
 
 function namesIn(file: string, keep: boolean): ReadonlySet<string> | undefined {
   let text: string;
   try {
-    text = fs.readFileSync(file, "utf8");
+    text = compilerInputTextBytes(fs.readFileSync(file)).toString("utf8");
   } catch {
     return undefined;
   }
   const names = new Set<string>();
   // Lowercasing an already lowercase match can keep its source (#3069).
   for (const match of text.matchAll(QUOTED)) {
-    const name = match[2]!.toLowerCase();
+    const raw = match[2]!;
+    const value = raw.includes("\\")
+      ? literalName(match[0] + match[1]!, raw)
+      : raw;
+    const name = PACKAGE.exec(value)?.[1]?.toLowerCase();
+    if (name === undefined) continue;
     if (!names.has(name)) names.add(keep ? detachText(name) : name);
   }
   return names;

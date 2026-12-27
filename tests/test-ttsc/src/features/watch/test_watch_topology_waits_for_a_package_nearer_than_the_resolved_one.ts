@@ -27,9 +27,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    asked about, since an installed declaration may have looked for it. A
  *    build that began after it stood ends the watch inside it, one that began
  *    before does not, and its removal and return are asked about again. One
- *    that an installed declaration names stays watched (samchon/ttsc#2595), and
- *    a further build over the same members asks the disk nothing about it
- *    (samchon/ttsc#2702).
+ *    that an installed declaration names stays watched (samchon/ttsc#2595),
+ *    even when the name is escaped (#3479). A further build over the same
+ *    members asks the disk nothing about it (samchon/ttsc#2702).
  * 2. Create a nearer `node_modules` with a cache and an unrelated package: nothing
  *    starts. Create the first package empty, put another empty directory in its
  *    place, then write its manifest, a directory and its declarations: only the
@@ -95,7 +95,9 @@ async function wait(owner: "app" | "sibling"): Promise<void> {
   const source = create(importer, "src", "source.ts");
   fs.writeFileSync(
     create(base, "node_modules", "dep", "index.d.ts"),
-    'export * from "wanted/sub";\n',
+    owner === "app"
+      ? 'export * from "wanted/sub";\n'
+      : 'export * from "wa\\u006eted/sub";\n',
     "utf8",
   );
   create(base, "node_modules", "@scope", "scoped", "index.d.ts");
