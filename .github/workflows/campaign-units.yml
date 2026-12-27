@@ -28,13 +28,14 @@ jobs:
       - name: Reproduce each regression with its tests on the affected revision
         run: |
           failed=0
+          controls=da7abe1eefbcdf77a9d44d0f61f8d3c21d60018e
           baseline() {
             local before=$1
             shift
             echo "Verifying failures on $before"
             git merge-base --is-ancestor "$before" HEAD
             git restore --source="$before" --staged --worktree -- packages tests benchmarks
-            git restore --source=HEAD --staged --worktree -- "$@"
+            git restore --source="$controls" --staged --worktree -- "$@"
             git diff --stat "$before" -- packages tests benchmarks
             git diff --exit-code
           }
@@ -154,6 +155,182 @@ jobs:
           require "runtime layout lost the carried script owner" "retry inherited the rejected attempt's writes"
           require "managed recovery repeated input recording" "seed reread malformed bytes"
           require "failed restoration replayed the same record at admission"
+
+          before=da7abe1eefbcdf77a9d44d0f61f8d3c21d60018e
+          through=46eaf4539db13ef32096c5983d2504b1de6f55fe
+          git merge-base --is-ancestor "$through" HEAD
+          controls=$through
+          added=$(git diff --name-only --diff-filter=A "$before" "$through" -- 'packages/*_test.go' 'tests/test-*/src/features/*')
+          mapfile -t files <<< "$added"
+          baseline "$before" "${files[@]}" \
+            tests/test-ttsc/src/internal/CapabilityProject.ts \
+            tests/test-ttsc/src/features/build/test_snapshot_emit_uses_the_runtime_layout.ts \
+            tests/test-ttsc/src/features/compiler/test_compiled_outputs_are_named_as_typescript_names_them.ts \
+            tests/test-ttsc/src/features/ttsx-runtime/test_external_emit_provenance_reads_a_pinned_layout_in_process.ts \
+            tests/test-ttsc/src/features/ttsx-runtime/test_workspace_references_seed_only_packages_that_load_as_typescript.ts \
+            tests/test-ttsc/src/features/watch/test_workspace_transform_reuses_a_plain_program_until_withdrawal.ts \
+            tests/test-ttsc/src/features/compiler/test_compiler_program_files_split_the_listed_program_from_diagnostics.ts \
+            tests/test-ttsc/src/features/compiler/test_source_imports_follow_jsx_pragmas.ts \
+            tests/test-ttsc/src/features/watch/test_silent_import_scan_names_only_what_no_report_does.ts \
+            tests/test-ttsc/src/features/watch/test_watch_topology_follows_implicit_imports.ts \
+            tests/test-ttsc/src/features/utility/test_benchmark_launch_verifies_the_measured_output.ts \
+            tests/test-ttsc/src/features/utility/test_benchmark_watch_requires_a_stop_receipt.ts
+          # Expose the existing owner write through the supplied store on both sides.
+          git restore --source=8ecc92957a780aa642e999b94d12144693dd427d --staged --worktree -- \
+            packages/unplugin/src/core/transform/session/claimSharedCompile.ts
+          git diff --stat "$before" -- packages tests
+          git diff --exit-code
+
+          cases='BannerConfigRejectsSpecialFiles|CallbackDeclarationsKeepDefaultImportTypes'
+          cases+='|CallbackRetryPreservesExportVisibility|EditorPrioritizesOverlayOwners'
+          cases+='|EditorRealignsHeldOverlays|FacadeChecksAliasConstraints'
+          cases+='|FunctionCoverageChecksAliasConstraints|InputReplayTracksDirectoryLinks'
+          cases+='|LSPDeletedDiagnosticAliases|LSPProjectInputsFollowIntermediateLinks'
+          cases+='|LinkedApplyRespectsSourceLoans|PrepareConcurrentPackBudget'
+          cases+='|PrepareFailedPackReleasesCapacity|ProjectInputReaderDistinguishesAbsentEntries'
+          cases+='|ProjectInputsPreserveNativeTraversal|ProjectResultsRespectSourceOrder'
+          cases+='|ResidentHostsReportMapperShutdownFailure|ResidentStreamsRefuseInvocationSnapshots'
+          cases+='|SessionEditsRestartLinkedHooks|StripConfigRejectsSpecialFiles'
+          reproduce go test -count=1 -v -run "^Test($cases)$" \
+            ./packages/banner/driver \
+            ./packages/lint/linthost \
+            ./packages/strip/driver \
+            ./packages/ttsc/cmd/ttsc-cache \
+            ./packages/ttsc/driver \
+            ./packages/ttsc/internal/lspserver \
+            ./packages/ttsc/tools/gen_facade \
+            ./packages/ttsc/tools/shim_audit \
+            ./packages/ttsc/utility
+          for name in ${cases//|/ }; do require "--- FAIL: Test$name "; done
+          require "directory replay accepted a new sibling link with unchanged names"
+          require "source loan ignored pending linked apply"
+          require "mutating check changed projected inputs"
+          require "session edit carried a rewritten import"
+          require "retry lost export visibility"
+          require "callback lost default import return type"
+          require "facade selected a narrowed alias for a list of slices"
+          require "audit missed the restricted list alias"
+          require "second pack spent the same capacity in entries"
+          require "second pack spent the same capacity in bytes"
+          require "second pack entered during transfer"
+          require "expected one watcher for route, got 0"
+          require "an alias request survived the watched deletion"
+          require "resident stream accepted an invocation snapshot"
+          require "serve accepted failed mapper shutdown"
+          require "transform-serve replaced its lender on failed mapper shutdown"
+          require "watch ignored failed mapper retirement"
+          require "mutating check ignored failed mapper shutdown"
+          require "resident graph missed held buffer for dep.ts at step 0"
+          require "wrong overlay owner: got \"export const dep = 2;\", want \"export const dep = 1;\""
+          require "missing Lstat did not prove entry absence: []"
+          require "native traversal escaped replay through link.ts"
+          require "native traversal escaped replay through absent.ts"
+          require "project result ignored source order: got a.ts, want b.ts"
+          require "banner read a device as JSON"
+          require "strip read a device as JSON"
+
+          cases='ResidentCompilationRecoversSharedTargets|ResidentDiagnosticsFinishesSplitEmit'
+          cases+='|ResidentDiagnosticsValidatesRepopulationFallbacks'
+          reproduce env GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run "^Test($cases)$" .
+          for name in ${cases//|/ }; do require "--- FAIL: Test$name "; done
+          require "split emit lost final write order"
+          require "diagnostic fallback top accepted=true, want false"
+          require "lost config recovery through linked root for /project/link/renamed.ts"
+          require "lost graph recovery through linked root for /project/node_modules/addon"
+
+          build_ttsc
+          units=test_benchmark_launch_verifies_the_measured_output.ts
+          units+=,test_benchmark_watch_requires_a_stop_receipt.ts
+          units+=,test_capabilityresolutioncache_refuses_displaced_binaries.ts
+          units+=,test_compiled_outputs_are_named_as_typescript_names_them.ts
+          units+=,test_compiler_argument_paths_preserve_the_invocation_directory.ts
+          units+=,test_compiler_program_files_split_the_listed_program_from_diagnostics.ts
+          units+=,test_compilertraceobservations_follow_sibling_targets.ts
+          units+=,test_coverage_case_rejects_a_skip.ts
+          units+=,test_dependency_prebuild_releases_abandoned_bundles.ts
+          units+=,test_external_emit_provenance_reads_a_pinned_layout_in_process.ts
+          units+=,test_installed_names_follow_implicit_imports.ts
+          units+=,test_installed_names_pair_each_quote_independently.ts
+          units+=,test_member_link_watch_stops_at_package_depth.ts
+          units+=,test_plugin_build_environment_loader_retries_project_flags.ts
+          units+=,test_plugin_build_environment_queues_project_flags.ts
+          units+=,test_plugin_build_environment_retries_project_flags.ts
+          units+=,test_plugin_build_environment_separates_project_flags.ts
+          units+=,test_plugin_descriptor_refuses_displaced_factory_contexts.ts
+          units+=,test_plugincontentidentities_refuses_incomplete_records.ts
+          units+=,test_prepared_runs_follow_their_name_their_store_and_their_owners.ts
+          units+=,test_runtime_input_directory_aliases_bound_descent.ts
+          units+=,test_runtimebuildcache_scans_only_adoptable_parks.ts
+          units+=,test_silent_import_scan_names_only_what_no_report_does.ts
+          units+=,test_snapshot_emit_uses_the_runtime_layout.ts
+          units+=,test_source_imports_follow_jsx_pragmas.ts
+          units+=,test_source_imports_preserve_directive_kinds.ts
+          units+=,test_source_imports_require_eligible_entries.ts
+          units+=,test_ttsx_starts_only_a_proven_program_and_ends_as_it_ended.ts
+          units+=,test_unresolved_import_watch_indexes_empty_trees_once.ts
+          units+=,test_unresolved_import_watch_keeps_raced_manifests.ts
+          units+=,test_watch_topology_follows_implicit_imports.ts
+          units+=,test_watch_topology_tracks_unreported_paths.ts
+          units+=,test_workspace_references_seed_only_packages_that_load_as_typescript.ts
+          units+=,test_workspace_transform_reuses_a_plain_program_until_withdrawal.ts
+          reproduce pnpm --filter @ttsc/test-ttsc start --include="$units"
+          for name in ${units//,/ }; do require "${name%.ts}: FAILED"; done
+          require "an incomplete producer report was retried"
+          require "compiler output prediction disagrees with declaration basenames"
+          require "unexpected workspace membership for sheet.d.css.ts"
+          require "Widget.D.ts"
+          require "declaration basenames"
+          require "nested compiler response paths"
+          require "visible compiler path operands"
+          require "snapshot backslash"
+          require "external backslash"
+          require "listed membership changed"
+          require "directory replay missed a retargeted sibling"
+          require "sibling aliases multiplied the compiler directory walk"
+          require "failed dependency publication retained its bundle index"
+          require "managed park scans must follow variant and input checks"
+          require "a module candidate hid a reference directive"
+          require "skipLibCheck lost the outside reference"
+          require "an ineligible entry suppressed a compiler lookup"
+          require "a subpath quote hid a package"
+          require "lost implicit JavaScript packages"
+          require "listed a package as another scope"
+          require "registration revisited all places per tree"
+          require "lost the raced manifest watch"
+          require "shared another project's stored flags"
+          require "joined a different project's pending flag query"
+          require "reused an unproved flag fallback"
+          require "loader certified an unproved flag fallback"
+          require "displaced capability records must not reserve binaries"
+          require "descriptor record belongs to another factory context"
+          require "modified digest and incomplete directory listing must force fresh reads"
+          require "accepted a degraded watch session"
+          require "accepted output under --noEmit"
+          require "isolated worker accepted a skipped case"
+          units=test_graph_input_observation_tracks_directory_links.ts
+          units+=,test_plugin_build_environment_uses_generation_project.ts
+          units+=,test_shared_compile_fences_delayed_owner_writes.ts
+          units+=,test_transform_rechecks_undeclared_environment_reads.ts
+          reproduce pnpm --filter @ttsc/test-unplugin start --include="$units"
+          for name in ${units//,/ }; do require "${name%.ts}: FAILED"; done
+          require "graph normalization discarded a known empty directory link set"
+          require "capture lost the prepared project's flags"
+          require "in-memory replay ignored the captured plugin environment"
+          require "a delayed owner write displaced the successor"
+          units=test_evidence_cache_clear_reaches_module_copies.ts
+          units+=,test_fact_pack_borrowed_responses.ts
+          reproduce pnpm --filter @ttsc/test-metro start --include="$units"
+          for name in ${units//,/ }; do require "${name%.ts}: FAILED"; done
+          require "Metro clears across module copies"
+          require "the second Metro pack overwrote the first synchronous answer"
+          units=test_banner_factory_observes_config_file_kinds.ts
+          reproduce pnpm --filter @ttsc/test-banner start --include="$units"
+          for name in ${units//,/ }; do require "${name%.ts}: FAILED"; done
+          require "banner hashed a device as a regular file"
+          units=test_strip_factory_observes_config_file_kinds.ts
+          reproduce pnpm --filter @ttsc/test-strip start --include="$units"
+          for name in ${units//,/ }; do require "${name%.ts}: FAILED"; done
+          require "strip hashed a device as a regular file"
           exit "$failed"
       - name: Restore the pushed revision
         id: candidate
@@ -173,9 +350,14 @@ jobs:
           cases+='|IncrementalEmit|EmitIncremental|TransformGraph'
           cases+='|SessionDiagnostics|DiagnosticsPreserveNativeOrderAndPhase|EmitConfinesOutputsToTheConfiguredDirectories'
           cases+='|DriverProgramSourcesAndRawEmit|EmitCallbacks|DeclarationEmit|Lend'
+          cases+='|LinkedApply|SessionEdits|Callback|FacadeChecks|FunctionCoverageChecks'
+          cases+='|Editor|ProjectInput|ProjectResults|LSPDeleted|LSPProjectInputs|ResidentHosts|ResidentStreams'
+          cases+='|Prepare|BannerConfig|StripConfig|ParsedFilesAreShared'
           go test -count=1 -v -run "^Test($cases)" \
             ./packages/ttsc/driver ./packages/ttsc/test/driver ./packages/ttsc/internal/compileserve \
-            ./packages/ttsc/utility ./packages/lint/linthost ./packages/ttsc/tools/gen_facade
+            ./packages/ttsc/utility ./packages/lint/linthost ./packages/ttsc/tools/gen_facade \
+            ./packages/ttsc/tools/shim_audit ./packages/ttsc/cmd/ttsc-cache ./packages/ttsc/internal/lspserver \
+            ./packages/banner/driver ./packages/strip/driver
       - name: Verify retirement, diagnostic reuse and emission
         if: always() && steps.candidate.outcome == 'success'
         run: |
@@ -183,7 +365,8 @@ jobs:
           cases+='|ReusesStableImportDiagnostics|RestartsSemanticDiagnostics|Releases|WritesARefusedOutputAgain'
           cases+='|KeepsARestedProgram|SkipsIsolatedSignatures|SkipsUnreadMixedReloads|SkipsUnreadSignatures'
           cases+='|SkipsSpentComparisons|DecidesRestartBeforeSignatures|BoundsSignatureWork'
-          GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run "^TestResidentCompilation($cases)" .
+          cases+='|RecoversSharedTargets'
+          GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run "^TestResident(Compilation($cases)|Diagnostics)" .
       - name: Verify the transform types and runtime owners
         if: always() && steps.candidate.outcome == 'success'
         run: |
@@ -192,7 +375,13 @@ jobs:
           pnpm --filter ttsc exec node build/pack.cjs
           failed=0
           pnpm --filter @ttsc/test-ttsc --filter @ttsc/test-unplugin -r --no-bail exec tsc --noEmit -p tsconfig.json || failed=1
-          pnpm --filter @ttsc/test-unplugin start --include=watch_inputs_,project_record_,vite_compiler_watch_groups_ || failed=1
+          pnpm --dir benchmarks/performance run check || failed=1
+          pnpm --filter @ttsc/test-banner start --include=banner_factory_ || failed=1
+          pnpm --filter @ttsc/test-strip start --include=strip_factory_ || failed=1
+          pnpm --filter @ttsc/test-metro start --include=evidence_cache_clear_,fact_pack_ || failed=1
+          adapters=watch_inputs_,project_record_,vite_compiler_watch_groups_,shared_compile_,transform_rechecks_
+          adapters+=,plugin_build_environment_,graph_input_observation_,watch_input_baseline_
+          pnpm --filter @ttsc/test-unplugin start --include="$adapters" || failed=1
           include=transform_reuse_,ttsccompiler_hands_,compiler_program_files_,native_plugin_command_reports_the_hosts_program_files
           include+=,runtimebuildcache_,runtime_build_admission_,prepared_runs_,managed_runtime_,dependency_prebuild_,resident_check_process_
           include+=,watch_session_,watch_emit_,watch_asks_a_resident_,compiler_environment_,watch_build_info_,watch_incremental_args_,watch_type_check_,single_file_emit_
@@ -200,6 +389,11 @@ jobs:
           include+=,place_watch_,sync_watchers_,benchmark_memory_,readprojectconfig_
           include+=,runtime_incremental_,watch_loop_,silent_import_scan_,watch_import_names_,watch_listing_,imports_lost_
           include+=,external_emit_provenance_,external_response_refusal_,snapshot_emit_,single_root_,runtimeemitbundle_
+          include+=,ttsx_starts_only_,compiler_argument_paths_,compiled_outputs_,workspace_references_,compilertraceobservations_
+          include+=,runtime_input_,coverage_case_,compiler_project_selection_,benchmark_watch_,benchmark_launch_
+          include+=,installed_names_,member_link_watch_,plugin_build_environment_,pluginbuildenvironment_,compiler_target_
+          include+=,capabilityresolutioncache_,plugin_descriptor_,plugincontentidentities_,plugin_source_listing_
+          include+=,provenpluginsourcedigest_,descriptor_evaluation_cache_,runtime_executable_identity_
           pnpm --filter @ttsc/test-ttsc start --include="$include" || failed=1
           exit "$failed"
       - name: Check generated Go exports
