@@ -23,7 +23,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     code: number | null;
     signal: NodeJS.Signals | null;
   }>;
-  /** First launcher or IPC failure, absent on a healthy turn. */
+  /** First launcher, watch or IPC failure, absent on a healthy turn. */
   private failure?: Error;
   /** Stdout reports, initially empty. */
   private readonly reports = new TtscBenchmarkWatchReports();
@@ -80,8 +80,20 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     this.child.stdout?.setEncoding("utf8").on("data", (chunk: string) => {
       this.reports.receive(chunk, performance.now());
     });
+    // A failed refresh can still yield a clean build and stop receipt
+    // (#3573). Check new lines and split prefixes before trimming stderr.
+    const marker = "\n[ttsc] watch error on ";
+    const limit = 3000;
+    let prefix = "\n";
     this.child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
-      this.stderr = (this.stderr + chunk).slice(-3000);
+      const text = prefix + chunk;
+      const at = text.indexOf(marker);
+      if (at >= 0 && !this.failure) {
+        const message = text.slice(at + 1, at + 1 + limit);
+        fail(new Error(message.split("\n", 1)[0]));
+      }
+      prefix = text.slice(1 - marker.length);
+      this.stderr = (this.stderr + chunk).slice(-limit);
     });
     this.child.on(
       "message",

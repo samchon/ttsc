@@ -8,15 +8,16 @@ import { TtscBenchmarkPerformanceReleaseWatch as Watch } from "../../../../../be
 import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 
 /**
- * Verifies that the benchmark counts only acknowledged watch shutdowns (#3317).
+ * Verifies watch health through the acknowledged shutdown (#3317, #3573).
  *
  * 1. Exit cleanly without a receipt, then deliver one between exit and close.
  * 2. Vary its identity, the reported build outcome, exit code and signal.
  * 3. Fail IPC during settlement and stop, then force the shutdown deadline.
+ * 4. Split a watch error across writes before stop or while draining stderr.
  *
  * @evidence contracts/testing.md#behavioral-verification The session observes stdout, sends its own IPC requests and joins the launcher through its public methods.
  * @evidence contracts/testing.md#independent-expectations Literal markers, request IDs, statuses and exit events describe each launch. AutoMovie alone may end on a failed build.
- * @evidence contracts/testing.md#distinguishing-cases The same exit code can accompany a missing receipt, a valid shutdown or a contradictory build. A send returning false can complete successfully under backpressure. A send returning true can still fail through its callback.
+ * @evidence contracts/testing.md#distinguishing-cases A clean build and receipt can hide a watch error outside the stderr tail. A diagnostic quoting the marker is harmless. A send returning false can complete successfully under backpressure. A send returning true can still fail through its callback.
  * @evidence contracts/testing.md#execution-ownership The injected launcher owns local streams and events. The case advances the session's own poll and shutdown timers.
  */
 export async function test_benchmark_watch_requires_a_stop_receipt(): Promise<void> {
@@ -33,6 +34,7 @@ export async function test_benchmark_watch_requires_a_stop_receipt(): Promise<vo
 
   {
     const { session, child, requests, ack } = launch();
+    child.stderr.write("warning: [ttsc] watch error on src is an example\n");
     const settled = session.settle(0);
     child.emit("message", {
       id: "settle-1",
@@ -51,6 +53,26 @@ export async function test_benchmark_watch_requires_a_stop_receipt(): Promise<vo
     ack(0);
     child.emit("close", 0, null);
     await pending;
+  }
+
+  for (const late of [false, true]) {
+    const { session, child, ack } = launch();
+    const report = () => {
+      if (late) child.stderr.write("warning\r\n");
+      child.stderr.write("[ttsc] watch er");
+      child.stderr.write("ror on src: EIO\n" + "x".repeat(3500));
+    };
+    if (!late) report();
+    const pending = session.close();
+    ack(0);
+    child.emit("exit", 0, null);
+    if (late) report();
+    child.emit("close", 0, null);
+    await assert.rejects(
+      pending,
+      /watch error on src: EIO/,
+      "accepted a degraded watch session",
+    );
   }
 
   {

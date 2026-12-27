@@ -259,7 +259,7 @@ export class TtscBenchmarkPerformanceRelease {
     );
   }
 
-  /** Run each command cold, unchanged and with one edit in one installation. */
+  /** Verify each cold, unchanged and edited result before recording it. */
   public static async launchTurn(
     installation: Pick<
       TtscBenchmarkPerformanceReleaseInstallation,
@@ -274,9 +274,9 @@ export class TtscBenchmarkPerformanceRelease {
     const ttsx = installation.file(variant, "ttsc", "lib/launcher/ttsx.js");
     const project = installation.project(variant, kind);
     const source = TtscBenchmarkPerformanceReleaseInstallation.EDITED;
+    const outDir = path.join(project, "lib");
     const output = path.join(
-      project,
-      "lib",
+      outDir,
       path.posix.relative("src", source).replace(/\.ts$/, ".js"),
     );
     const edit = "one file edited";
@@ -293,9 +293,19 @@ export class TtscBenchmarkPerformanceRelease {
           arguments_,
           observed,
         );
-        // The timer and sampler have stopped. Reject a cached earlier emit
-        // before its time or memory can enter the comparison (#3244).
-        if (name === "ttsc") {
+        // The timer and sampler have stopped. Check for stray files before
+        // the next cleanup and stale emits before recording (#3573, #3244).
+        if (name === "ttsc --noEmit") {
+          const stat = fs.lstatSync(outDir, { throwIfNoEntry: false });
+          if (
+            stat &&
+            (!stat.isDirectory() ||
+              fs
+                .readdirSync(outDir, { recursive: true, withFileTypes: true })
+                .some((entry) => !entry.isDirectory()))
+          )
+            throw new Error(`Unexpected output for ${variant} ${label}`);
+        } else if (name === "ttsc") {
           const text = fs.readFileSync(output, "utf8");
           const edited = state === edit;
           if (
