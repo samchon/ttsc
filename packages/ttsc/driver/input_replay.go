@@ -30,6 +30,7 @@ func (p *Program) InputsAreCurrent(fs vfs.FS) bool {
 // answers as it did: each filesystem predicate the compiler asked, each input a
 // plugin reported with its digest, and each environment variable a plugin read.
 // The compiler predicates are asked of fs, the filesystem a new load would use.
+// A change in its case policy requires a new load (#3518).
 //
 // An input without a recorded answer, a conflicting one and a Program a content
 // mapper parsed cannot be proven, so the answer is false. A caller may keep the
@@ -39,12 +40,12 @@ func (p *Program) InputsAreCurrent(fs vfs.FS) bool {
 // so an ordinary edit is refused by its own file and not after a part of the
 // project was read again (samchon/ttsc#2773). They never change the answer.
 //
-// @evidence contracts/common.md#principled-implementation Every recorded compiler predicate is asked again of the filesystem a new load would use, and plugin and environment inputs are compared with their records.
+// @evidence contracts/common.md#principled-implementation Reuse requires the same case policy and matching compiler predicates, plugin inputs and environment values.
 // @evidence contracts/common.md#clear-and-simple-design One replay per kind of input.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An unrecorded, conflicting or mapped input answers false, which loads.
 // @evidence contracts/common.md#meaningful-documentation The comment states the inputs and the caller's choice.
-// @evidence contracts/portability.md#os-neutral-implementation Edit hints use the recording filesystem's case policy and select the original native spelling. Plugin inputs use raw bytes and the platform realpath.
-// @evidence contracts/performance.md#efficient-algorithms A moved edited path costs its own predicates. Full replay is linear in the edit names, recorded predicates, plugin inputs and their bytes.
+// @evidence contracts/portability.md#os-neutral-implementation Both observers take their case policy from their filesystem. Edit hints select the recorded native spelling. Plugin inputs use raw bytes and the platform realpath.
+// @evidence contracts/performance.md#efficient-algorithms A policy change needs no path queries. A moved edited path costs its own predicates. Full replay is linear in the edit names, recorded predicates, plugin inputs and their bytes.
 // @evidence contracts/performance.md#reuse-equivalent-work Hints sharing one recorded spelling replay it once. Physical aliases keep their own lexical proofs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The fresh observer and the set of proven edit spellings live only for this replay.
 func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
@@ -53,6 +54,11 @@ func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
   }
   // A fresh observer answers in the recorded form, so equality is the proof.
   current := newInputObservationFS(fs)
+  // The observer keeps one spelling per key. A change can split a recorded
+  // key into several files or make distinct compiler paths aliases.
+  if current.caseSensitivity != p.inputObserver.caseSensitivity {
+    return false
+  }
   replayed := map[string]struct{}{}
   for _, name := range edited {
     spelling, recorded := p.editedObservation(name, replayed)

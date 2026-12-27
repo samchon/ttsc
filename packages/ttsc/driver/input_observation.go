@@ -877,8 +877,8 @@ func legacyProofFromObservation(observation TransformInputObservation) (hash, re
 // population is a complete proof of the Program's inputs.
 //
 // Projected sources contribute their reads even before a full check (#3506).
-// Equal answers to every recorded question reproduce the configuration,
-// root files, resolved modules and source text. The graph alone omits
+// Under the same filesystem case policy, equal answers reproduce the
+// configuration, root files, resolved modules and source text. The graph omits
 // questions outside its input classes. Files embedded in the compiler
 // binary are excluded.
 //
