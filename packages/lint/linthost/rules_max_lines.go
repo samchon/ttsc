@@ -1,8 +1,8 @@
 // maxLines: very long files are almost always doing more than one
 // thing — the reader cannot hold the whole responsibility in their
 // head, and follow-up changes tend to make the file longer rather than
-// split it. ESLint's default ceiling is 300 lines, which @ttsc/lint
-// mirrors as the only built-in threshold (option-decoding is deferred).
+// split it. ESLint's default ceiling is 300 lines. The limit is
+// fixed there: the rule takes no options.
 // https://eslint.org/docs/latest/rules/max-lines
 //
 // The rule counts every line in the file's source text — code,

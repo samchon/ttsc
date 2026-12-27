@@ -1,10 +1,10 @@
 // complexity: a function whose cyclomatic complexity exceeds the
 // configured limit is almost always doing more than one job — every
-// branching point doubles the number of paths a reader (and a test
-// suite) has to keep in mind. ESLint's default is `{ max: 20 }`, which
-// @ttsc/lint mirrors as the only built-in threshold (option-decoding is
-// deferred). The metric starts at 1 for the function entry path and
-// then adds 1 for each branching construct of its parameters and body:
+// branching point doubles the number of paths a reader (and a test suite)
+// has to keep in mind. ESLint's default is `{ max: 20 }`. The limit is
+// fixed there: the rule takes no options. The metric starts at 1 for the
+// function entry path and then adds 1 for each branching construct of its
+// parameters and body:
 //   - `if` (each `else if` parses as a nested IfStatement, so it is
 //     counted by the same arm),
 //   - `case` clauses inside `switch`,

@@ -1,7 +1,7 @@
 // no-empty-named-blocks: empty `{}` clauses on import or export
 // declarations bind nothing and almost always indicate a mid-edit
-// mistake or a leftover marker. ESLint suggestions / extra-rules:
-// https://eslint.org/docs/latest/rules/no-empty-named-blocks
+// mistake or a leftover marker.
+// https://github.com/import-js/eslint-plugin-import/blob/main/docs/rules/no-empty-named-blocks.md
 //
 // Three shapes fire the rule:
 //

@@ -88,26 +88,6 @@ func (formatPrintWidth) Visits() []shimast.Kind {
   }
 }
 
-// Known residual divergence from Prettier 3 (investigated against the
-// nestjs / typeorm / vscode benchmark fixtures, not closed in this
-// pass):
-//
-//   - Multi-line `reduce(...)` (or other single-arg method) calls where
-//     Prettier 3 keeps the inline form because it fits print-width
-//     minus the trailing-suffix budget. The current shrunk-budget
-//     re-render still over-breaks some of these; the next slice should
-//     measure fitsFirstLine against `pw - col - trailingNonComment`
-//     before committing to the broken layout.
-//
-// (A single-specifier `import/export { X } from "long-path"` that overflows
-// only because of the `from "..."` tail is now kept inline by the
-// isSingleSpecifierNamedClause abstain, matching Prettier, which never
-// breaks a one-name clause. Multi-specifier clauses still break correctly:
-// the trailing-width charge measures the `from "..."` tail against the line
-// budget, so a brace that fits but whose declaration overflows is broken.)
-//
-// These cases are tracked benchmark divergences. They are listed here so a
-// future slice can pick them up without rediscovering the divergence.
 func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
@@ -255,8 +235,8 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // `, ` separator and have no path for trivia between siblings, so
   // reflowing such a node would silently delete the comment.
   // Conservative, false positives mean a missed reflow opportunity,
-  // not a regression. Coverage of inline comments inside lists is
-  // the next slice of work.
+  // not a regression. A list with a comment between its members therefore
+  // keeps its layout, as the format guide states.
   if hasNonChildComments(node, src, start, end) {
     return
   }
@@ -638,8 +618,8 @@ func isReflowKind(k shimast.Kind) bool {
 // it actively preserves inter-specifier comments by walking the
 // original byte ranges between elements. `format/print-width`
 // abstains because the printer's separator (`,` + Line) is freshly
-// minted and has no carrier slot for trivia. Extending preservation
-// is a future slice; abstaining is byte-safe.
+// minted and has no carrier slot for trivia. Abstaining keeps the comment
+// and the bytes.
 func hasNonChildComments(node *shimast.Node, src string, start, end int) bool {
   if node == nil {
     return false
@@ -685,6 +665,7 @@ func (g *commentGaps) commentAround(node *shimast.Node) bool {
 // brace clause (or an import declaration whose binding is one) carrying exactly
 // one specifier. Prettier never breaks such a clause; the print-width rule
 // abstains so a one-name `{ X }` survives a `from "long-path"` overflow inline.
+// A clause of several specifiers breaks then.
 func isSingleSpecifierNamedClause(node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindNamedImports:

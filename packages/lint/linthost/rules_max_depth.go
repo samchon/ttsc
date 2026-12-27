@@ -1,9 +1,9 @@
 // maxDepth: deeply nested block statements are a readability tax — the
 // reader must hold every enclosing condition or loop in mind to reason
-// about the innermost statement. ESLint's default is `{ max: 4 }`, which
-// @ttsc/lint mirrors as the only built-in threshold (option-decoding is
-// deferred). The top level of a file counts as well. Each function and
-// class static block re-starts the depth counter.
+// about the innermost statement. ESLint's default is `{ max: 4 }`. The
+// limit is fixed there: the rule takes no options. The top level of a file
+// counts as well. Each function and class static block re-starts the depth
+// counter.
 // https://eslint.org/docs/latest/rules/max-depth
 package linthost
 

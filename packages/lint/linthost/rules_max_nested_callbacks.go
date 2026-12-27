@@ -1,8 +1,8 @@
 // maxNestedCallbacks: deeply nested anonymous functions are the
 // classic "callback hell" shape — every new layer pushes the actual
 // work further to the right and makes control-flow harder to follow.
-// ESLint's default ceiling is ten levels of nesting, which @ttsc/lint
-// mirrors as the only built-in threshold (option-decoding is deferred).
+// ESLint's default ceiling is ten levels of nesting. The limit is
+// fixed there: the rule takes no options.
 // https://eslint.org/docs/latest/rules/max-nested-callbacks
 //
 // A "callback" here is a function-expression or arrow-function node

@@ -1,10 +1,10 @@
 // maxLinesPerFunction: a function that spans many lines is hard to scan
 // and almost always benefits from extraction. ESLint's default is
-// `{ max: 50 }`, which @ttsc/lint mirrors as the only built-in threshold
-// (option-decoding is deferred). The line-span is measured from the first
-// line of the function to its last, parameters included, so the count
-// reflects the real footprint a reader sees in the source — including
-// blank lines and comments. A function called where it stands is left out.
+// `{ max: 50 }`. The limit is fixed there: the rule takes no options. The
+// line-span is measured from the first line of the function to its last,
+// parameters included, so the count reflects the real footprint a reader
+// sees in the source — including blank lines and comments. A function
+// called where it stands is left out.
 // https://eslint.org/docs/latest/rules/max-lines-per-function
 package linthost
 
