@@ -349,6 +349,17 @@ jobs:
           reproduce pnpm --filter @ttsc/test-ttsc start --include=test_watch_topology_settles_overlapping_includes.ts
           require "test_watch_topology_settles_overlapping_includes: FAILED"
           require "registration lost an include from the second project"
+
+          baseline a3bb2995cf4cfca76afd663e6f20351fc7f0ec89 \
+            packages/ttsc/driver/inserted_declarations_survive_every_check_test.go
+          reproduce go test -count=1 -v -run '^TestInsertedDeclarationsSurviveEveryCheck$' ./packages/ttsc/driver
+          require "invalid memory address or nil pointer dereference" "checker.(*Checker).checkExportSpecifier"
+          reproduce go test -count=1 -v -run '^TestDriverEmitJudgesExportsAsThePluginsLeftThem$' ./packages/ttsc/test/driver
+          require "invalid memory address or nil pointer dereference" "checker.(*Checker).checkExportSpecifier"
+          build_ttsc
+          reproduce pnpm --filter @ttsc/test-ttsc start --include=test_ttsx_programs_run_only_what_their_projects_compiled.ts
+          require "test_ttsx_programs_run_only_what_their_projects_compiled: FAILED"
+          require "ttsx: selected emitting producer cannot provide source ownership"
           exit "$failed"
       - name: Restore the pushed revision
         id: candidate
@@ -371,10 +382,11 @@ jobs:
           cases+='|LinkedApply|SessionEdits|Callback|FacadeChecks|FunctionCoverageChecks'
           cases+='|Editor|ProjectInput|ProjectResults|LSPDeleted|LSPProjectInputs|ResidentHosts|ResidentStreams'
           cases+='|Prepare|BannerConfig|StripConfig|ParsedFilesAreShared'
+          cases+='|InsertedDeclarations|EditedPrograms|CheckObservation|APIResults|TransformMessages'
           go test -count=1 -v -run "^Test($cases)" \
             ./packages/ttsc/driver ./packages/ttsc/test/driver ./packages/ttsc/internal/compileserve \
             ./packages/ttsc/utility ./packages/lint/linthost ./packages/ttsc/tools/gen_facade \
-            ./packages/ttsc/tools/shim_audit ./packages/ttsc/cmd/ttsc-cache ./packages/ttsc/internal/lspserver \
+            ./packages/ttsc/tools/shim_audit ./packages/ttsc/cmd/ttsc ./packages/ttsc/cmd/ttsc-cache ./packages/ttsc/internal/lspserver \
             ./packages/banner/driver ./packages/strip/driver
       - name: Verify retirement, diagnostic reuse and emission
         if: always() && steps.candidate.outcome == 'success'
@@ -412,6 +424,7 @@ jobs:
           include+=,installed_names_,member_link_watch_,plugin_build_environment_,pluginbuildenvironment_,compiler_target_
           include+=,capabilityresolutioncache_,plugin_descriptor_,plugincontentidentities_,plugin_source_listing_
           include+=,provenpluginsourcedigest_,descriptor_evaluation_cache_,runtime_executable_identity_
+          include+=,build_environment_,ttsx_programs_,host_messages_
           pnpm --filter @ttsc/test-ttsc start --include="$include" || failed=1
           exit "$failed"
       - name: Check generated Go exports
