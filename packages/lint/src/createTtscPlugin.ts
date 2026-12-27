@@ -154,14 +154,14 @@ export default function createTtscPlugin(
 }
 
 /**
- * The factory with its config evaluator as an argument.
+ * The factory with its config reader and evaluator supplied together.
  *
  * Which inputs a descriptor names, what it stores and when it asks for another
  * evaluation follow from the evaluator's results. A unit test passes them, so
  * those decisions need no `ttsx` process.
  *
  * @evidence contracts/common.md#principled-implementation Entry validation, config discovery and the merge of evaluated bases decide the descriptor from the evaluator's answers, whichever process produced them.
- * @evidence contracts/common.md#clear-and-simple-design The evaluator is the one argument beside the factory's own context, and the default export passes the isolated ttsx run.
+ * @evidence contracts/common.md#clear-and-simple-design The evaluator supplies the config reads and execution. The default export uses the filesystem and an isolated ttsx run.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A supplied answer passes the same validation, cache and freshness checks as a ttsx result; no branch recognizes a test.
  * @evidence contracts/common.md#meaningful-documentation The comment states what depends on the evaluator and why it is supplied.
  */
@@ -262,6 +262,9 @@ type LintConfigEvaluator = {
    */
   cached: boolean;
 
+  /** Read the entry config for contributor discovery. Defaults to Node's filesystem. */
+  readConfig?: (file: string) => Buffer;
+
   /** Evaluates a config whose `extends` chain so far is `chain`, itself last. */
   evaluate: (
     configPath: string,
@@ -317,9 +320,12 @@ function resolveConfigFileContributors(
       : path.resolve(pluginConfigBaseDir(context), configFile);
   const discovery: ReturnType<typeof discoverLintConfigFile> =
     explicitConfigPath === undefined
-      ? discoverLintConfigFile(context)
+      ? discoverLintConfigFile(context, evaluator.readConfig)
       : (() => {
-          const observed = observeConfigCandidate(explicitConfigPath);
+          const observed = observeConfigCandidate(
+            explicitConfigPath,
+            evaluator.readConfig,
+          );
           return {
             configPath: explicitConfigPath,
             hostInputHashes:
@@ -468,7 +474,10 @@ function hostInputRealpath(file: string): string | null {
  * single stat for absent paths. Go's os.Stat follows symlinks and junctions, so
  * a directory or dangling link never stops discovery before a valid ancestor.
  */
-function observeConfigCandidate(file: string): {
+function observeConfigCandidate(
+  file: string,
+  read: (file: string) => Buffer = fs.readFileSync,
+): {
   existsAsFile: boolean;
   hash?: string | null;
   realpath: string | null;
@@ -486,9 +495,7 @@ function observeConfigCandidate(file: string): {
     return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
   }
   try {
-    const hash = createHash("sha256")
-      .update(fs.readFileSync(file))
-      .digest("hex");
+    const hash = createHash("sha256").update(read(file)).digest("hex");
     // Only a directory may publish the host's directory marker (#3343).
     if (hash === DIRECTORY_INPUT_HASH) return { existsAsFile: true, realpath };
     return { existsAsFile: true, hash, realpath };
@@ -500,6 +507,7 @@ function observeConfigCandidate(file: string): {
 /** Mirror native discovery and fingerprint every candidate before selecting. */
 function discoverLintConfigFile(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
+  read: LintConfigEvaluator["readConfig"],
 ): {
   configPath?: string;
   hostInputHashes: Record<string, string | null>;
@@ -521,7 +529,7 @@ function discoverLintConfigFile(
         if (Object.hasOwn(hostInputRealpaths, absolute)) {
           continue;
         }
-        const observed = observeConfigCandidate(absolute);
+        const observed = observeConfigCandidate(absolute, read);
         hostInputs.push(absolute);
         if (observed.hash !== undefined) {
           hostInputHashes[absolute] = observed.hash;
@@ -640,7 +648,7 @@ function readConfigPluginEntries(
   // is a real subprocess, and a host that only wanted to know whether there
   // were contributors would otherwise depend on a launcher being resolvable and
   // on a compiler accepting one more invocation.
-  if (jsonConfigDeclaresNoContributor(configPath)) {
+  if (jsonConfigDeclaresNoContributor(configPath, evaluator.readConfig)) {
     return { dependencies: [], entries: [] };
   }
   // Every other config uses the same isolated evaluator. Executable config can
@@ -650,10 +658,13 @@ function readConfigPluginEntries(
   return readEvaluatedConfigPlugins(configPath, context, evaluator);
 }
 
-function jsonConfigDeclaresNoContributor(configPath: string): boolean {
+function jsonConfigDeclaresNoContributor(
+  configPath: string,
+  read: (file: string) => Buffer = fs.readFileSync,
+): boolean {
   if (path.extname(configPath).toLowerCase() !== ".json") return false;
   try {
-    const value = ConfigJsonText.parse(fs.readFileSync(configPath, "utf8"));
+    const value = ConfigJsonText.parse(read(configPath).toString("utf8"));
     return !configMayDeclareContributor(value);
   } catch {
     // A malformed config is the evaluator's diagnostic to report, not this
@@ -708,7 +719,7 @@ function readEvaluatedConfigPlugins(
 ): ConfigPluginEvaluation {
   const resolutionRoot = path.resolve(pluginConfigBaseDir(context));
   const cacheKey = evaluator.cached
-    ? configCacheKey("plugins", configPath)
+    ? configCacheKey("plugins", configPath, evaluator.readConfig)
     : "";
   if (cacheKey) {
     const cached = readConfigPluginCache(cacheKey, configPath, resolutionRoot);
@@ -1182,10 +1193,14 @@ function configCacheDir(
  * path, and its exact bytes. Returns "" — a "do not cache" signal — when the
  * file cannot be read.
  */
-function configCacheKey(kind: string, configPath: string): string {
+function configCacheKey(
+  kind: string,
+  configPath: string,
+  read: (file: string) => Buffer = fs.readFileSync,
+): string {
   let content: Buffer;
   try {
-    content = fs.readFileSync(configPath);
+    content = read(configPath);
   } catch {
     return "";
   }
