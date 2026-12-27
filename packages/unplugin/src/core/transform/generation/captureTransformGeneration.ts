@@ -430,6 +430,7 @@ export async function captureTransformGeneration(props: {
             {
               adopt: true,
               environment: compilerEnvironment,
+              io: props.filesystem.storeIO,
               pause: props.filesystem.pause,
               rejectedPublication: props.rejected,
             },

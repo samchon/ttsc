@@ -8,7 +8,7 @@ import type { FilesystemPathIdentityOperations } from "ttsc/path-identity";
 import type { PluginBuildEnvironmentReadings } from "ttsc/plugin-source";
 
 /**
- * Cache-owned synchronous filesystem reads used by transform validation.
+ * A cache's input reads, compiler, shared store operations and watchers.
  *
  * @evidence contracts/common.md#principled-implementation Capture and validation share one operation table, so evidence from different observed filesystems cannot be mixed implicitly.
  * @evidence contracts/common.md#clear-and-simple-design Read, path-policy, and optional watch capabilities form one structural boundary; proof algorithms remain in their consumers.
@@ -247,6 +247,22 @@ export interface TtscTransformFilesystemOperations {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the signature is declared here; the cost belongs to its implementation.
    */
   pause?: (milliseconds: number) => Promise<unknown>;
+
+  /**
+   * Optional asynchronous store operations. Defaults to Node's filesystem.
+   *
+   * Lock ownership checks still use the native filesystem.
+   *
+   * @evidence contracts/common.md#principled-implementation A claim receives the operations of the cache that requested it. They do not change input proofs or enable sharing.
+   * @evidence contracts/common.md#clear-and-simple-design The claim already accepts Node's asynchronous operations as one table.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A cache supplies its own operations without changing native methods or other caches.
+   * @evidence contracts/common.md#meaningful-documentation The comment names the default and limits of the supplied operations.
+   * @evidence contracts/portability.md#os-neutral-implementation The store uses native paths on every platform.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The claim owns the operations and their costs.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work This member declares a capability.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The cache owns the supplied table.
+   */
+  storeIO?: typeof fs.promises;
 
   /**
    * Open one directory's change notification, or throw when the observed
