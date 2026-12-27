@@ -57,6 +57,9 @@ export namespace DependencyBuildLockProtocol {
    */
   export const DEP_BUILD_LOCK_OBSERVERS_DIR = "observers";
 
+  /** Requests waiting for the runtime producer of this generation. */
+  export const DEP_BUILD_LOCK_WAITERS_DIR = "waiters";
+
   /**
    * Elapsed-time policy threshold checked between runtime acquisition attempts;
    * not a native IO or retirement deadline.

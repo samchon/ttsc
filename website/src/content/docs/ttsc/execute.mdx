@@ -99,11 +99,13 @@ The system cache keeps the older parked build if the replacement fails these che
 
 `ttsx` declines to cache a compile when it cannot verify a missing referenced configuration or directory against the compile's clock. It derives package metadata and the file hash from the same bytes.
 
-A failed dependency check can supply a verified verdict without outputs. It cannot supply a parked script. If a cached diagnostic is malformed, `ttsx` skips that result.
+A failed dependency check can supply a verified verdict without outputs. The previous parked script stays available if you undo the edit. If a cached diagnostic is malformed, `ttsx` skips that result.
 
 Incremental check state uses the environment variables the producer read, even when the build failed before publishing an emit.
 
-When a script falls outside its project, the runtime releases the unused project bundle index before checking the script separately. A failed preparation also releases its index. A long-lived `ttsc/register` host keeps the builds it serves until exit.
+When a script falls outside its project, the runtime releases the unused project bundle index before checking the script separately. A failed preparation also releases its index. A long-lived `ttsc/register` host keeps the builds it serves until exit. In a system cache, the host can return both the unused project and the script to the store. Each saved request must identify the original output directory and build variant.
+
+Concurrent runs that miss the same build can share a producer in the system cache. A run that acquires the producer lock checks for a build published since its first lookup. An unavailable lock leaves the run free to compile.
 
 A parked build runs from its own output files. A build stored while its program ran can instead use one checksummed bundle in the run's private directory. The launcher validates the whole bundle on restore. The runtime keeps the index and verifies each JavaScript file or source map it reads. External or noncanonical source map references and names that collide with the bundle filename require ordinary files. Restoring those files still skips the completed check and transform. Cache collection cannot remove the run's copies.
 
@@ -284,7 +286,7 @@ Without a recorded dependency list, the launcher can prebuild referenced workspa
 
 If a system cache's dependency directory or lock directory becomes linked or overlaps a project, the runtime builds the dependency in a private directory for the current process. The private build is removed when that process exits.
 
-Before starting a program from a system cache, the launcher checks the run directory again and creates its manifest exclusively. If that directory or manifest is unavailable, the launcher stops before executing the program. A refused dependency prebuild leaves the program to build its dependencies when it imports them.
+Before starting a program from a system cache, the launcher checks the run directory again and creates its manifest exclusively. If that directory or manifest is unavailable, the launcher stops before executing the program. A refused dependency prebuild leaves the program to build its dependencies when it imports them. The worker releases the failed build's lock before trying another project, so the program can retry immediately.
 
 Raw TypeScript that no `tsconfig.json` owns is lowered and cached across runs under `<cache-root>/ttsx-orphan`. A prepared `ttsx` or `ttsc/register` run names that root in its runtime manifest: the default workspace-local cache, the `TTSC_CACHE_DIR` override, or the invocation's explicit `--cache-dir`. A runtime without that manifest uses its process-owned dependency build directory when available. The evaluation or process removes those lowerings. If the private cache is unavailable, the runtime lowers the source in a temporary directory and removes the output after reading it.
 

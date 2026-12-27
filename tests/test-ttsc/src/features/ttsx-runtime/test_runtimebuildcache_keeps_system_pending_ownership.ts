@@ -64,7 +64,10 @@ export function test_runtimebuildcache_keeps_system_pending_ownership(): void {
       canChange,
       runDir: run,
       parkIn: options?.mode === undefined ? run : undefined,
-      defer: options?.mode === "defer" ? () => undefined : undefined,
+      defer:
+        options?.mode === "defer"
+          ? (publication) => publication.abandon()
+          : undefined,
       emitDir,
       admit: () => true,
       identity: () => "owned-build",

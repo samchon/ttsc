@@ -42,8 +42,8 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
  * request of the same build proves the parked build and, if it holds, moves its
  * outputs into its own run by another rename, without compiling or reading
  * them; a caller that cannot run a program publishes it in place instead. A
- * parked build is always newer than the stored record of the same request, so
- * it is tried first.
+ * parked emit takes priority over a stored check failure when its inputs
+ * return. An adoption already published serves as a fallback for a torn pair.
  *
  * @evidence contracts/common.md#principled-implementation Hashed identities select a checksummed JSON record. RuntimeEmitBundle binds its index and exact bytes to the record. A parked job instead covers the producer's proof, output names, identities, sizes and timestamps. Damage preserving all those facts is undetectable until a separate byte witness exists. Native normalization rejects absolute, dot, parent and Windows drive-relative output coordinates. Relocation changes producer output coordinates and private-root stream text while retaining source paths.
  * @evidence contracts/common.md#clear-and-simple-design One operation coordinates lookup, proof, restore, adoption and publication, and one Publication hands the deferred part to its caller; RuntimeEmitBundle owns lazy byte representation, while the identity, the replay and producer validation remain separate callbacks.
@@ -52,7 +52,7 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
  * @evidence contracts/portability.md#os-neutral-implementation Native paths, lstat, relative/join and rename own storage and containment, including Windows drive-relative rejection. Source coordinates remain unchanged; transported symlinks are refused rather than followed.
  * @evidence contracts/performance.md#efficient-algorithms Lookup probes one document per registered variable set. Runtime restoration copies the bundle and verifies its bodies once. Ordinary SDK restoration writes each verified output. Fresh deferred handoff and adoption stat each output once and sort the rows to remove enumeration order. Moving the tree reads no output bodies. Deferred publication checks stamps in its size pass and after its last yield. It reads up to eight outputs at a time.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal identities reuse completed emits only after producer admission and a replay that holds; a hit proves its inputs once, a publication brackets its build with a second proof, and an adopted parked build, proven by its adoption, is stored without a third. A restored run owns its copied bytes and rebased output ledger; an adopting run owns the moved outputs; one run at a time produces a request (RuntimeBuildAdmission) and the others wait once for its build to be stored or parked and reuse it, or build at once when it was not, publishers cannot expose partial documents, and only one adopter can take a parked build.
- * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB, and both join the existing collected single-file cache population; a collected half makes the pair a miss. Each variable set an identity registered is one immutable file of variable names in the same population, touched by every hit it selects; collecting a set leaves its builds unreachable until a build of those values registers it again. Parked builds are discarded by the next request that cannot adopt them and otherwise age out with the collection policy. Identities, documents held for the seed search and output buffers are invocation-owned, the documents only until the build returns; staging removal is attempted in finally and run owners release output. Cleanup or collector failures can retain files; helpers retain no handles or history.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A record and its bundle are each capped at 128 MiB. Collecting either half or its environment registration can cost a hit. Failed checks preserve parked emits until reuse, replacement or collection. A managed replacement retires only observed candidates of the same variant. Documents held for the seed search end when the build returns. Staging cleanup runs in finally and run owners release output. Cleanup failures can retain files.
  */
 export namespace RuntimeBuildCache {
   const FORMAT = "ttsx-runtime-build-v3";
@@ -1389,7 +1389,9 @@ export namespace RuntimeBuildCache {
             };
             let launcherAdoption: ParkRequest["launcherAdoption"];
             let receipt: string | undefined;
-            if (launcherAdopts) {
+            // Registration also adopts entry outputs under fs. Its saved
+            // receipt must prove both native directories on replay (#3513).
+            if (requiresParkReceipt && isEntry(parkReceiptRun, props.emitDir)) {
               if (!isParkedAddress(directory, parked)) continue;
               const carriedIdentity = parkedIdentity(parked);
               const outputIdentity = parkedIdentity(outputs);
@@ -1759,7 +1761,10 @@ export namespace RuntimeBuildCache {
         ]))
           for (const parked of parkedBuilds(candidate)) discard(parked);
       };
-      if (props.canChange === undefined) discardSuperseded();
+      // A stored rejection answers only the failed check. It has no emit
+      // to replace a successful one when the edit is undone (#3516).
+      if (props.canChange === undefined && !result.checkFailed)
+        discardSuperseded();
       const record =
         props.recordSteps ??
         ((fresh: TtscBuildResult) => lift(props.record?.(fresh) ?? fresh));
@@ -2040,7 +2045,7 @@ export namespace RuntimeBuildCache {
    * @param runDir The run's directory.
    * @param store The run's qualified persistent build store.
    * @param canChange Current project and path ownership for a system cache.
-   * @evidence contracts/common.md#principled-implementation A system request may move this run's dependency generation or recover a launcher fs carry whose native identities and environment variant match the saved adoption.
+   * @evidence contracts/common.md#principled-implementation A system request may move this run's dependency generation or an entry output with matching directory identity and variant. Fresh entries need the producer job naming that output. Adoption also checks the carried directory and its original job.
    * @evidence contracts/common.md#clear-and-simple-design One listing and one park per request.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A malformed request is skipped; its outputs go with the run.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to call it.
@@ -2128,9 +2133,9 @@ export namespace RuntimeBuildCache {
         replacement !== undefined &&
         runDir !== undefined &&
         canChange(runDir) &&
-        ownsParkOutput(runDir, request.outputs, recorded) &&
         isFreshParkJob(request) &&
-        parkedReplacementCommitted(request, store, canChange)
+        parkedReplacementCommitted(request, store, canChange) &&
+        ownsParkOutput(runDir, request, recorded)
       ) {
         retirePreviousParked(store, replacement.prior, canChange, request);
         return true;
@@ -2562,14 +2567,9 @@ export namespace RuntimeBuildCache {
       return false;
     const launcherAdoption = recorded ? request.launcherAdoption : undefined;
     if (
-      !ownsParkOutput(
-        runDir,
-        request.outputs,
-        recorded && launcherAdoption === undefined,
-      ) ||
+      !ownsParkOutput(runDir, request, recorded) ||
       (launcherAdoption !== undefined &&
-        (request.carried === undefined ||
-          !path.relative(runDir, request.outputs).startsWith("fs" + path.sep)))
+        (request.carried === undefined || !isEntry(runDir, request.outputs)))
     )
       return false;
     if (
@@ -2622,7 +2622,17 @@ export namespace RuntimeBuildCache {
       )
         return false;
       if (outputsInCarry) return true;
-    } else if (!isFreshParkJob(request)) return false;
+    } else {
+      if (!isFreshParkJob(request)) return false;
+      if (
+        recorded &&
+        isEntry(runDir, request.outputs) &&
+        (!canChange(request.outputs) ||
+          parkedIdentity(request.outputs) !==
+            request.replacement?.outputIdentity)
+      )
+        return false;
+    }
     return canMoveTree(request.outputs, canChange);
   }
 
@@ -2638,21 +2648,42 @@ export namespace RuntimeBuildCache {
     );
   }
 
+  /** Project and entry-only outputs share the private fs subtree. */
+  function isEntry(runDir: string, output: string): boolean {
+    return output.startsWith(path.join(runDir, "fs") + path.sep);
+  }
+
   /** Validate the original run-relative source spelling for parking or replay. */
   function ownsParkOutput(
     runDir: string,
-    output: string,
+    request: ParkRequest,
     recorded: boolean,
   ): boolean {
+    const output = request.outputs;
     const relative = path.relative(runDir, output);
     if (path.join(runDir, relative) !== output) return false;
     const [area, key, generation, ...extra] = relative.split(path.sep);
+    if (area === "fs" && key !== undefined) {
+      if (!recorded) return true;
+      if (request.carried !== undefined)
+        return request.launcherAdoption !== undefined;
+      // A path alone cannot authorize a saved entry move (#3513). Bind
+      // the producer job to its variant here and the native identity to
+      // the output at its current location, before or after the rename.
+      const job = unsealJob(request.job);
+      const variant = parkedJobKey(job);
+      return (
+        typeof request.replacement?.outputIdentity === "string" &&
+        job?.emitDir === output &&
+        variant !== undefined &&
+        path.basename(path.dirname(request.parked)) === variant + ".pending"
+      );
+    }
     return (
-      (!recorded && area === "fs") ||
-      (area === "deps" &&
-        /^[0-9a-f]{16}$/.test(key ?? "") &&
-        /^gen-[0-9a-f]{32}$/.test(generation ?? "") &&
-        extra.length === 0)
+      area === "deps" &&
+      /^[0-9a-f]{16}$/.test(key ?? "") &&
+      /^gen-[0-9a-f]{32}$/.test(generation ?? "") &&
+      extra.length === 0
     );
   }
 
