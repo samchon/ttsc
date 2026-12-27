@@ -76,7 +76,7 @@ const MAX_HOST_INPUT_WATCH_SCOPES = 16;
  *   Sets and directory maps index inputs, scopes and ancestors; shared ancestry
  *   walks avoid rescanning common components. Event classification follows its
  *   ancestor chain plus relevant scoped roots instead of reopening the graph.
- *   Name uncertainty scans event text and uses indexed location flags; withdrawn
+ *   Name uncertainty scans event text and looks up the watched names; withdrawn
  *   authority incurs the owning validators' current native metadata work.
  *   Each named event has a call-local identity transaction for its path and
  *   directory; native resolution and directory-case observation are repeated
@@ -231,9 +231,6 @@ export async function createHostInputMutationTracker(
       names?: Set<string>;
       recursive?: boolean;
 
-      /** A requested Unicode spelling may have an ASCII native event alias. */
-      uncertainNames?: true;
-
       /** Some input reaches this directory through another spelling. */
       aliased?: true;
     }
@@ -276,7 +273,6 @@ export async function createHostInputMutationTracker(
     directory: string,
     name: string | undefined,
     recursive: boolean,
-    uncertainNames: boolean = false,
   ): void => {
     const directoryIdentity = identities.resolve(directory);
     let location = locationsByDirectory.get(directoryIdentity.key);
@@ -291,13 +287,6 @@ export async function createHostInputMutationTracker(
     if (recursive) location.recursive = true;
     if (paths.resolve(directory) !== directoryIdentity.path)
       location.aliased = true;
-    if (
-      uncertainNames ||
-      /[^\x00-\x7f]/.test(directory) ||
-      (name !== undefined && /[^\x00-\x7f]/.test(name))
-    ) {
-      location.uncertainNames = true;
-    }
     if (name === undefined) {
       // Some input needs every entry of this directory reported.
       delete location.names;
@@ -327,12 +316,7 @@ export async function createHostInputMutationTracker(
       internalRoot !== undefined &&
       relativeToProject(absolute, internal, filesystem.platform) !== undefined
     ) {
-      watchDirectory(
-        internalRoot,
-        undefined,
-        true,
-        /[^\x00-\x7f]/.test(probed),
-      );
+      watchDirectory(internalRoot, undefined, true);
       admitInternal(probed, scope);
       continue;
     }
@@ -365,10 +349,7 @@ export async function createHostInputMutationTracker(
     // directory reached through a link keeps its own watch, whose location is
     // verified: the root's watch does not hear the link move.
     const packages = new Map<string, boolean>();
-    const folded = new Map<
-      string,
-      { key: string; directory: string; uncertainNames?: true }[]
-    >();
+    const folded = new Map<string, { key: string; directory: string }[]>();
     for (const [key, location] of locationsByDirectory) {
       if (
         location.aliased === true ||
@@ -383,7 +364,7 @@ export async function createHostInputMutationTracker(
       );
       if (covering === undefined) continue;
       const members = folded.get(covering) ?? [];
-      members.push({ key, ...location });
+      members.push({ key, directory: location.directory });
       folded.set(covering, members);
     }
     for (const [covering, members] of folded) {
@@ -401,9 +382,6 @@ export async function createHostInputMutationTracker(
       locationsByDirectory.set(pathIdentityKey(covering, identities), {
         directory: covering,
         recursive: true,
-        ...(members.some((member) => member.uncertainNames === true)
-          ? { uncertainNames: true }
-          : {}),
       });
     }
   }
@@ -507,7 +485,7 @@ export async function createHostInputMutationTracker(
       pathIdentityKey(directory, identities),
     );
     if (
-      (/[^\x00-\x7f]/.test(filename) || location?.uncertainNames === true) &&
+      /[^\x00-\x7f]/.test(filename) &&
       location?.names?.has(
         normalizeHostInputName(
           filename,
@@ -515,8 +493,9 @@ export async function createHostInputMutationTracker(
         ),
       ) !== true
     ) {
-      // A different Unicode spelling, or an ASCII alias of a Unicode input,
-      // needs native metadata. It does not establish a membership mutation.
+      // A different Unicode spelling needs native metadata. It does not
+      // establish a membership mutation. An ASCII alias of a Unicode input is
+      // told below, where an existing object resolves to its own identity.
       tracker.unverified = true;
       return undefined;
     }
