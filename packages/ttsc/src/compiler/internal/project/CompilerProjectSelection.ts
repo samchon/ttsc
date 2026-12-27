@@ -4,6 +4,7 @@ import { readCompilerOptionValues } from "../../../flags/readCompilerOptionValue
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { TtscCommonOptions } from "../../../structures/internal/TtscCommonOptions";
 import { CompilerArgumentsInspection } from "../CompilerArgumentsInspection";
+import { resolveCompilerArgumentPath } from "../resolveCompilerArgumentPath";
 import { readProjectConfig } from "./readProjectConfig";
 import { resolveProjectIdentity } from "./resolveProjectIdentity";
 
@@ -93,7 +94,10 @@ export namespace CompilerProjectSelection {
       for (let index = 0; index <= passthrough.length; index++) {
         while (selections[cursor]?.passthroughIndex === index) {
           const value = selections[cursor]!.value;
-          args.push("--project", value === "" ? "" : path.resolve(cwd, value));
+          args.push(
+            "--project",
+            value === "" ? "" : resolveCompilerArgumentPath(cwd, value),
+          );
           cursor++;
         }
         if (index !== passthrough.length) args.push(passthrough[index]!);
@@ -126,7 +130,10 @@ export namespace CompilerProjectSelection {
           ? {
               cwd: compilerArgsCwd,
               projectRoot: options.projectRoot,
-              tsconfig: typeof selected === "string" ? selected : undefined,
+              tsconfig:
+                typeof selected === "string" && selected
+                  ? resolveCompilerArgumentPath(compilerArgsCwd, selected)
+                  : undefined,
             }
           : locator,
       );

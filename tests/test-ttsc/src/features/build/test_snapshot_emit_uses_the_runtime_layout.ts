@@ -19,7 +19,7 @@ import { answerCommands } from "../../internal/answerCommands";
  * preserved JSX project emits JavaScript under the runtime options (#3543).
  *
  * 1. Seed two scripts and their maps, then emit only the edited source.
- * 2. Override the root directly and through a nested response file.
+ * 2. Override the root with both separators and through a nested response file.
  * 3. Change the spelling of a source directory and then of an output.
  * 4. Refuse an incomplete emit and check the scope of retry cleanup.
  *
@@ -66,6 +66,7 @@ export function test_snapshot_emit_uses_the_runtime_layout(): void {
     for (const mode of [
       "jsx",
       "root",
+      "backslash",
       "response",
       "link",
       "moved",
@@ -110,10 +111,18 @@ export function test_snapshot_emit_uses_the_runtime_layout(): void {
         });
         const aliases = rename && fs.existsSync(path.join(previous, "View.js"));
         const retry = refused || aliases;
+        const override =
+          mode === "backslash"
+            ? "..\\src"
+            : linked
+              ? "../linked"
+              : wide
+                ? ".."
+                : undefined;
         const argv = response
           ? ["@outer.rsp"]
-          : wide || linked
-            ? ["--rootDir", linked ? "../linked" : ".."]
+          : override
+            ? ["--rootDir", override]
             : [];
         let checks = 0;
         let attempts = 0;
@@ -210,11 +219,10 @@ export function test_snapshot_emit_uses_the_runtime_layout(): void {
                   assert.equal(flags.get("--jsx"), "react-jsx");
                   assert.equal(flags.get("--outDir"), emitDir);
                   if (response) assert.ok(forwarded.includes("@outer.rsp"));
-                  else
-                    assert.equal(
-                      flags.get("--rootDir"),
-                      wide ? ".." : linked ? "../linked" : at(folder),
-                    );
+                  else {
+                    const root = flags.get("--rootDir");
+                    assert.equal(root, override ?? at(folder));
+                  }
                   const first = attempts === 1;
                   if (first) assert.ok(fs.existsSync(output(prior)));
                   else

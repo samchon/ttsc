@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isDeclarationFile } from "../../../compiler/internal/isDeclarationFile";
 import { LexicalResolverThread } from "../../../compiler/internal/project/LexicalResolverThread";
 import { projectReferenceConfig } from "../../../compiler/internal/project/projectReferenceConfig";
 import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile";
@@ -230,12 +231,7 @@ function exportsReachTypeScript(
   );
 }
 
-/**
- * Whether `target` names a TypeScript source file (excluding `.d.*`
- * declarations).
- */
+/** Whether a TypeScript target can supply executable code. */
 function isExecutableTypeScript(target: string): boolean {
-  const lower = target.toLowerCase();
-  if (/\.d\.[cm]?ts$/.test(lower)) return false;
-  return /\.(?:[cm]?ts|tsx)$/.test(lower);
+  return /\.(?:[cm]?ts|tsx)$/i.test(target) && !isDeclarationFile(target);
 }

@@ -16,6 +16,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Add a package and lose the report. List again and repeat the edits.
  * 3. Import the package, withdraw the report and replace its source in place.
  *    Require the package config only while the source belongs to the Program.
+ * 4. Check which new basenames require a plan and a config load (#3549).
  *
  * @evidence contracts/testing.md#behavioral-verification The plan, joining scan and compiler confirmation run over temporary sources. A proxy counts reads of reported paths.
  * @evidence contracts/testing.md#independent-expectations A fixed list needs at most one traversal for all edits. The workspace manifest and the authored import determine which config must load.
@@ -135,4 +136,20 @@ export function test_workspace_transform_reuses_a_plain_program_until_withdrawal
   listed[1] = source;
   assert.equal(WorkspaceTransformPlan.confirm(execution, listed), true);
   assert.deepEqual(emit(entry), [config]);
+
+  for (const [name, executable] of [
+    ["sheet.d.css.ts", false],
+    ["Widget.D.ts", true],
+    ["sheet.d.css.mts", true],
+  ] as const) {
+    const file = path.join(dep, name);
+    fs.writeFileSync(file, "export {};");
+    listed = [entry, file];
+    assert.equal(
+      WorkspaceTransformPlan.confirm(execution, listed),
+      executable,
+      `unexpected workspace membership for ${name}`,
+    );
+    assert.deepEqual(emit(entry), executable ? [config] : [], name);
+  }
 }

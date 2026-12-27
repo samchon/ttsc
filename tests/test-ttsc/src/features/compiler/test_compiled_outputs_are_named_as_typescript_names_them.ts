@@ -10,7 +10,7 @@ import { predictCompiledOutputs } from "../../../../../packages/ttsc/src/compile
  * predicted wrongly either refuses a sound build or gives an output to another
  * source, and then ttsx runs the wrong file.
  *
- * 1. Predict sources of every extension under a relocated layout.
+ * 1. Predict the outputs of ordinary and arbitrary extensions (#3549).
  * 2. Predict sources beside, above and in another case than the root, and under a
  *    root whose name takes more bytes than characters.
  * 3. Predict under options that write elsewhere or write no JavaScript.
@@ -44,6 +44,12 @@ export function test_compiled_outputs_are_named_as_typescript_names_them(): void
     [layout, "src/a.d.ts", []],
     [layout, "src/a.d.mts", []],
     [layout, "src/a.d.cts", []],
+    [layout, "src/Widget.D.ts", ["dist/Widget.D.js"]],
+    [layout, "src/sheet.d.css.ts", []],
+    [layout, "src/sheet.d.css.tsx", ["dist/sheet.d.css.js"]],
+    [layout, "src/sheet.d.css.mts", ["dist/sheet.d.css.mjs"]],
+    [layout, "src/assets.d.css/view.ts", ["dist/assets.d.css/view.js"]],
+    [layout, "src/assets.d.css\\view.ts", ["dist/assets.d.css\\view.js"]],
     [layout, "src/a.vue", []],
     [layout, "src/settings.json", []],
     [layout, "src/package.json", ["dist/package.json"]],
@@ -77,5 +83,6 @@ export function test_compiled_outputs_are_named_as_typescript_names_them(): void
       )(path.join(base, source)),
     ),
     rows.map(([, , outputs]) => outputs.map((file) => path.join(base, file))),
+    "compiler output prediction disagrees with declaration basenames",
   );
 }

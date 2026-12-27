@@ -3,6 +3,7 @@ import path from "node:path";
 import { normalizeCompilerEnumValue } from "../../../flags/normalizeCompilerEnumValue";
 import type { TtscCommonOptions } from "../../../structures/internal/TtscCommonOptions";
 import { CompilerProjectSelection } from "../project/CompilerProjectSelection";
+import { resolveCompilerArgumentPath } from "../resolveCompilerArgumentPath";
 import type { BuildExecution } from "./BuildExecution";
 import { PassthroughFlags } from "./PassthroughFlags";
 import type { RunBuildOptions } from "./RunBuildOptions";
@@ -158,7 +159,8 @@ export namespace TsgoArguments {
   ) {
     const { assignments, compilerArgsCwd } = execution.compilerSelection;
     const configured = execution.project.compilerOptions;
-    const root = assignments.has("rootDir")
+    const explicit = assignments.has("rootDir");
+    const root = explicit
       ? assignments.get("rootDir")
       : (pinnedRootDirArgs(execution, options)[1] ?? configured.rootDir);
     if (typeof root !== "string" || root.length === 0) return undefined;
@@ -167,7 +169,10 @@ export namespace TsgoArguments {
       : typeof configured.jsx === "string"
         ? normalizeCompilerEnumValue(configured.jsx, "json")
         : undefined;
-    return { outDir, rootDir: path.resolve(compilerArgsCwd, root), jsx };
+    const rootDir = explicit
+      ? resolveCompilerArgumentPath(compilerArgsCwd, root)
+      : path.resolve(compilerArgsCwd, root);
+    return { outDir, rootDir, jsx };
   }
 
   /**

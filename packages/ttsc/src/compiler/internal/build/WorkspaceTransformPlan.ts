@@ -11,6 +11,7 @@ import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touc
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { SourceImports } from "../input/SourceImports";
+import { isDeclarationFile } from "../isDeclarationFile";
 import { isOutsideRelativePath } from "../isOutsideRelativePath";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import { isLinkedTransform } from "../sharedHost/isLinkedTransform";
@@ -179,7 +180,7 @@ export namespace WorkspaceTransformPlan {
   ): boolean {
     if (known === members) return false;
     const named = new Set(known);
-    return members.some((file) => !isDeclaration(file) && !named.has(file));
+    return members.some((file) => !named.has(file) && !isDeclarationFile(file));
   }
 
   /**
@@ -347,7 +348,7 @@ export namespace WorkspaceTransformPlan {
       const owners = new Map<string, string[]>();
       const unowned: string[] = [];
       for (const file of sources) {
-        if (isDeclaration(file)) continue;
+        if (isDeclarationFile(file)) continue;
         const real = physical(file);
         if (real !== file) observe?.([file], "realpath:" + real);
         const owner = workspace()?.owner(real) ?? null;
@@ -567,10 +568,6 @@ export namespace WorkspaceTransformPlan {
       (left.length === right.length &&
         left.every((file, index) => file === right[index]))
     );
-  }
-
-  function isDeclaration(file: string): boolean {
-    return /\.d\.[cm]?ts$/i.test(file);
   }
 
   /**

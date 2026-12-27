@@ -20,6 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Refuse a reset root and an explained Program in both, before the emit.
  * 3. Fail the emit over a valid and over an invalid config. Only that failure asks
  *    the compiler, and only the valid config keeps its proof.
+ * 4. List a declaration next to the sole writer of its matching script (#3549).
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production adapter with the actual config reader over written configs and with a supplied `--showConfig` answer; emitted ownership, displayed output and the number of queries are the observed results.
  * @evidence contracts/testing.md#independent-expectations Each row's owners follow from its authored sources and TypeScript's naming rule: `preserve` keeps `.jsx`, every other mode writes `.js`. Each supplied answer states what TypeScript shows for the row's config and arguments.
@@ -82,6 +83,14 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
     queries: 0 | 1;
   }
   const rows: Row[] = [
+    {
+      name: "declaration basenames",
+      shown: { jsx: "react" },
+      args: ["--jsx", "react"],
+      view: "view.js",
+      proved: true,
+      queries: 0,
+    },
     {
       name: "inherited",
       shown: { jsx: "preserve" },
@@ -162,6 +171,17 @@ export function test_external_emit_provenance_reads_a_pinned_layout_in_process()
       const outputs = ["main.js", row.view].map((name) =>
         path.join(root, "out", row.name, name),
       );
+      if (row.name === "declaration basenames") {
+        const names = ["Widget.D.ts", "sheet.d.css.tsx", "sheet.d.css.ts"];
+        for (const name of names) {
+          write(`${row.name}/src/${name}`, "export {};\n");
+          sources.push(path.join(root, row.name, "src", name));
+        }
+        outputs.push(
+          path.join(root, "out", row.name, "Widget.D.js"),
+          path.join(root, "out", row.name, "sheet.d.css.js"),
+        );
+      }
       const prove = (project?: ITtscParsedProjectConfig) => {
         let queries = 0;
         const { emittedSources, emittedSourceProofFailures, stdout } =

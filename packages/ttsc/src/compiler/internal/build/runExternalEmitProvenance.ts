@@ -8,7 +8,9 @@ import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITts
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { CompilerArgumentsInspection } from "../CompilerArgumentsInspection";
 import { ensureExecutable } from "../ensureExecutable";
+import { isDeclarationFile } from "../isDeclarationFile";
 import { readEffectiveCompilerOptions } from "../readEffectiveCompilerOptions";
+import { resolveCompilerArgumentPath } from "../resolveCompilerArgumentPath";
 import { spawnNative } from "../spawnNative";
 import { CompilerDiagnostics } from "./CompilerDiagnostics";
 import { PassthroughFlags } from "./PassthroughFlags";
@@ -677,7 +679,7 @@ function resolvePinnedConfig(
     if (value === undefined || value === null || value === "") continue;
     compilerOptions[name] =
       typeof value === "string" && (name === "outDir" || name === "rootDir")
-        ? path.resolve(options.cwd, value)
+        ? resolveCompilerArgumentPath(options.cwd, value)
         : value;
   }
   return {
@@ -737,7 +739,7 @@ function projectBase(args: readonly string[], cwd: string): string | undefined {
     index += occurrence.width;
   }
   if (selected === undefined) return undefined;
-  const project = path.resolve(cwd, selected);
+  const project = resolveCompilerArgumentPath(cwd, selected);
   return fs.statSync(project).isDirectory() ? project : path.dirname(project);
 }
 
@@ -833,7 +835,7 @@ function createOutputPrediction(
     if (
       options.noEmit === true ||
       options.emitDeclarationOnly === true ||
-      /\.d\.(?:ts|mts|cts)$/i.test(source)
+      isDeclarationFile(source)
     )
       return [];
     const extension = path.extname(source);

@@ -26,7 +26,7 @@ import { assertTtsxNoWatch } from "./assertTtsxNoWatch";
  * @evidence contracts/common.md#clear-and-simple-design One pure launcher option boundary owns value projection, repeatable preloads and build/watch rejection, delegating schema mechanics rather than rescanning entry extensions.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Accepted spellings follow the actual flag schema/compiler option kinds, not source extensions or consumer-specific rewrites; unsupported modes throw their supported diagnostics.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain compiler/program separation, terminal precedence and early rejection; private helper comments state why the failed-parse prefix scan exists.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation This function classifies argument tokens without resolving filesystem paths or starting processes; native representations remain with its launcher caller.
+ * @evidence contracts/portability.md#os-neutral-implementation The compiler accepts either project separator. The launcher still receives the original spelling of the entry, preloads and program arguments.
  * @evidence contracts/performance.md#efficient-algorithms Shared parsing and fixed-count terminal/watch scans advance through at most the supplied argv frame and its parsed projections. Delegated token normalization and native operand lookahead also cost time and transient space proportional to the text they inspect; repeated preloads and tail/compiler snapshots add at most O(A) argument references. The failure-only prefix scan advances by each owning option's width without reparsing program-tail tokens.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each pure option parse belongs to one invocation; it coordinates no completed or in-flight shared work and has no historical result cache.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Local arrays and the returned option record transfer to the caller; this parser owns no retained state, directory, handle or task.
@@ -124,7 +124,7 @@ export function parseTtsxCLI(argv: readonly string[]) {
     noPlugins: getBoolean(result, "--no-plugins") === true,
     passthrough: postEntryArgs,
     preload,
-    project: getString(result, "--tsconfig"),
+    project: getString(result, "--tsconfig")?.replaceAll("\\", "/"),
     singleThreaded: getBoolean(result, "--singleThreaded") === true,
     tsgoFlags: [...result.passthrough],
   };

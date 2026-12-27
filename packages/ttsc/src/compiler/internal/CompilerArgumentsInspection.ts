@@ -1,9 +1,9 @@
 import fs from "node:fs";
-import path from "node:path";
 import { TextDecoder } from "node:util";
 
 import { readCompilerOptionOccurrence } from "../../flags/readCompilerOptionOccurrence";
 import { digestFile } from "../../internal/digestFile";
+import { resolveCompilerArgumentPath } from "./resolveCompilerArgumentPath";
 
 /**
  * Inspect compiler argument frames without replacing the emitting producer.
@@ -58,7 +58,7 @@ export namespace CompilerArgumentsInspection {
       const token = frame.args[index]!;
       if (token.startsWith("@")) {
         frame.index++;
-        const file = path.resolve(cwd, token.slice(1));
+        const file = resolveCompilerArgumentPath(cwd, token.slice(1));
         const before = observeInputFile(file);
         const physical = (JSON.parse(before) as [string])[0];
         if (active.has(physical))

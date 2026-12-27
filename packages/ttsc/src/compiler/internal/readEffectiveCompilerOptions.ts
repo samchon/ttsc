@@ -11,6 +11,7 @@ import { CompilerArgumentsInspection } from "./CompilerArgumentsInspection";
 import { outputText } from "./outputText";
 import { configTextPremises } from "./project/configTextPremises";
 import { readProjectConfig } from "./project/readProjectConfig";
+import { resolveCompilerArgumentPath } from "./resolveCompilerArgumentPath";
 import { resolveTsgo } from "./resolveTsgo";
 import { spawnNative } from "./spawnNative";
 
@@ -173,7 +174,7 @@ export function readEffectiveCompilerOptions(
       if (Object.prototype.hasOwnProperty.call(shown, canonical)) {
         const value = shown[canonical];
         return canonical === "rootDir" && typeof value === "string" && value
-          ? path.resolve(path.dirname(project.path), value)
+          ? resolveCompilerArgumentPath(path.dirname(project.path), value)
           : value;
       }
       // showConfig omits reporting booleans even when explicitly enabled.
@@ -183,7 +184,16 @@ export function readEffectiveCompilerOptions(
       const configured = compilerOptions[canonical];
       return typeof configured === "boolean" ? configured : undefined;
     }
-    if (assignments.has(canonical)) return assignments.get(canonical);
+    if (assignments.has(canonical)) {
+      const value = assignments.get(canonical);
+      // An absolute option still has compiler separators. Once it reaches the
+      // runtime it shares the same channel as native absolute config paths.
+      return canonical === "rootDir" &&
+        typeof value === "string" &&
+        path.isAbsolute(value)
+        ? resolveCompilerArgumentPath(compilerArgsCwd, value)
+        : value;
+    }
     const configured = compilerOptions[canonical];
     return spec?.kind === "enum" && typeof configured === "string"
       ? normalizeCompilerEnumValue(configured, "json")
