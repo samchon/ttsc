@@ -227,8 +227,8 @@ func (p *Program) emitAllRaw(program *shimcompiler.Program, writeFile shimcompil
 // cannot reuse text-keyed build information and runs with empty buildInfoBytes.
 // Failure to isolate checking returns an error before writing any output.
 //
-// @evidence contracts/common.md#principled-implementation Delegates incremental affected-file calculation, semantic checking, emit and build-info serialization via shimcompiler.EmitFromBuildInfoFiltered while retaining the driver's diagnostic policy, serialized writeFile and outDir containment.
-// @evidence contracts/common.md#clear-and-simple-design One method coordinates incremental check and emit for plugin-free snapshot hosts alongside EmitAllRaw without duplicating emit serialization.
+// @evidence contracts/common.md#principled-implementation The compiler builds references and checks the names it resolved. The driver restores plugin edits before the serialized writer receives output.
+// @evidence contracts/common.md#clear-and-simple-design Both build information paths share the same incremental wrapper and diagnostic filter.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts AST-mutating plugins discard buildInfoBytes rather than trusting source text over mutated trees, and invalid build info falls back to full compilation.
 // @evidence contracts/common.md#meaningful-documentation Native prose states affected-file scope, fallback cases, checked-file count semantics and the clean-AST guard.
 // @evidence contracts/portability.md#os-neutral-implementation Containment uses the Program's reported case policy and lexical outDir check; buildInfoBytes stays in memory without platform path assumptions.
@@ -241,9 +241,6 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
   }
   if err := p.ApplyLinkedPlugins(); err != nil {
     return nil, nil, 0, err
-  }
-  if !p.astsClean() {
-    buildInfoBytes = nil
   }
   program, err := p.programForEmit(true)
   if err != nil {
@@ -264,14 +261,7 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
     }
     return DefaultWriteFile(string(fileName), text)
   }
-  result, rawDiags, checked := shimcompiler.EmitFromBuildInfoFiltered(
-    context.Background(),
-    program,
-    p.ParsedConfig,
-    buildInfoBytes,
-    shimcompiler.EmitOptions{WriteFile: wf},
-    filterDiagnostics,
-  )
+  result, rawDiags, checked := p.emitWithBuildInfo(program, shimcompiler.EmitOptions{WriteFile: wf}, true, buildInfoBytes)
   return result, p.convertProgramDiagnostics(rawDiags), checked, nil
 }
 
@@ -427,9 +417,25 @@ func (p *Program) programForEmit(checks bool) (*shimcompiler.Program, error) {
 // when there are none (samchon/ttsc#2462).
 func (p *Program) emitProgram(program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
   if p.emitsBuildInfo() {
-    return shimcompiler.EmitFreshWithBuildInfoFiltered(context.Background(), program, emit, filterDiagnostics)
+    result, _, _ := p.emitWithBuildInfo(program, emit, false, nil)
+    return result
   }
   return p.emitPlain(program, emit)
+}
+
+// Only parsed trees can reuse a text-keyed snapshot. A fresh snapshot
+// still needs the parsed module names to collect references (#3536).
+func (p *Program) emitWithBuildInfo(program *shimcompiler.Program, emit shimcompiler.EmitOptions, check bool, previous []byte) (*shimcompiler.EmitResult, []*ast.Diagnostic, int) {
+  ctx := context.Background()
+  if len(previous) != 0 && p.astsClean() {
+    return shimcompiler.EmitFromBuildInfoFiltered(ctx, program, p.ParsedConfig, previous, emit, filterDiagnostics)
+  }
+  state := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
+  var parsedNames func() func()
+  if len(p.imports) != 0 {
+    parsedNames = p.checkImports
+  }
+  return state.EmitWithBuildInfo(ctx, program, emit, check, parsedNames)
 }
 
 // Use one checker pool for every stage of the gate. After a linked mutation,

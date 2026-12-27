@@ -1436,7 +1436,7 @@ func (p *Program) eachSourceFile(yield func(*ast.SourceFile) bool) {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
 // @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls skip entry traversal. Dispatch scans entries until failure. Before a ProgramPlugin, import and declaration preparation borrow the source list. Import preparation records one spelling per literal and drops unchanged names after dispatch. Declaration preparation remembers files with re-exports. Hook work is unbounded.
 // @evidence contracts/performance.md#reuse-equivalent-work Setting the bit before dispatch prevents reentrant or later repeated mutation.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The Program keeps the outcome and input ledger without a byte cap. Until Close it also holds the original spelling and range of each renamed import. Clients can retain errors or plugin contexts longer.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The Program keeps the outcome and input ledger without a byte cap. Until Close it also holds the parsed spelling and range of each renamed import or module augmentation. Clients can retain errors or plugin contexts longer.
 func (p *Program) ApplyLinkedPlugins() error {
   if p == nil {
     return nil
@@ -1459,11 +1459,8 @@ func (p *Program) ApplyLinkedPlugins() error {
   if p.sourceInputs != nil {
     p.pluginsApplyErr = p.projectSources()
   } else {
-    if p.plugins.hasProgramPlugins() {
-      p.resolveImports()
-      defer p.keepChangedImports()
-    }
-    finish := p.resolveReexports()
+    finish := p.prepareLinkedHooks(true)
+    defer p.keepChangedImports()
     if p.pluginsApplyErr = p.plugins.apply(p); p.pluginsApplyErr == nil {
       finish()
     }
@@ -1488,7 +1485,7 @@ func (p *Program) ApplyLinkedPlugins() error {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
 // @evidence contracts/performance.md#efficient-algorithms Only mutating checks resolve imports and record each literal's spelling. Read-only checks scan the entries and run the hooks.
 // @evidence contracts/performance.md#reuse-equivalent-work Non-mutating answers keep the Program reusable for later cycles.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger. After a mutating pass only renamed imports keep their original spellings until the next pass or Close.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger. After a mutating pass only renamed imports and module augmentations keep their parsed spellings until the next pass or Close.
 func (p *Program) CheckLinkedPlugins() error {
   if p == nil || p.linkedAnalysisActive {
     return nil
@@ -1497,7 +1494,7 @@ func (p *Program) CheckLinkedPlugins() error {
     if p.readOnly {
       return errReadOnlyProgram
     }
-    p.resolveImports()
+    p.prepareLinkedHooks(false)
     defer p.keepChangedImports()
   }
   defer p.beginLinkedAnalysis()()

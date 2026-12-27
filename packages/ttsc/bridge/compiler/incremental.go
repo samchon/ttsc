@@ -95,41 +95,91 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
 // @evidence contracts/performance.md#reuse-equivalent-work The supplied checked Program is reused, while no previous incremental wrapper is admitted. Skipping effectful emission requires identity and invalidation covering all plugin/runtime/configuration/contributor dependencies and effects; quiet source text alone cannot authorize it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The invocation acquires an incremental snapshot with file/reference/pending/diagnostic state plus temporary emission and build-info serialization storage. It retains the supplied Program while upstream work runs; returned results and WriteFile callback data may retain output or semantic references afterward. This adapter keeps no historical snapshot registry or independent running-task owner, and caller/host/upstream own result, callback and Program lifetimes on success, error or cancellation.
 func EmitFreshWithBuildInfoFiltered(ctx context.Context, program *Program, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) *EmitResult {
-  incrementalProgram := incremental.NewProgram(
-    program,
-    nil,
-    incremental.CreateHost(program.Host()),
-    time.Now,
-    false,
-  )
-  return emitPastWithheld(ctx, incrementalProgram, options, report)
+  state := ResidentDiagnostics{Report: report}
+  result, _, _ := state.EmitWithBuildInfo(ctx, program, options, false, nil)
+  return result
 }
 
-// emitPastWithheld emits as inc.Emit does, but when noEmitOnError would stop it
-// only for semantic findings that report leaves out, it emits with the option
-// off. Such a finding also keeps the compiler's own gate from asking for
-// declaration diagnostics, so those are added to the result of a stopped emit.
+// EmitWithBuildInfo runs one incremental emit. Report selects the semantic
+// findings that can block output. Set check to run Diagnostics first and
+// return the combined findings and check count. A check consumes the state
+// even on failure. Otherwise the emit starts fresh and returns only its result.
+//
+// A non-nil parsedNames restores the names resolved at load time and returns
+// the function that reinstates the edits. This forces a fresh snapshot.
+// Keep the trees exclusive to the compiler until writing starts (#3536).
+//
+// @evidence contracts/common.md#principled-implementation Snapshot construction, checking and the declaration gate share the parsed names. Their workers finish before the edits return for native emission.
+// @evidence contracts/common.md#clear-and-simple-design Both emit entries use one boundary between the compiler's lookups and its writes.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler resolves actual source names and writes the edited trees. Only the caller's diagnostic filter can withhold findings.
+// @evidence contracts/common.md#meaningful-documentation The caller knows when state is consumed, what check returns and how long edits are suspended.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The host and compiler own native output paths.
+// @evidence contracts/performance.md#efficient-algorithms One snapshot traverses loaded files and references. The driver swaps each renamed literal twice. Bypassing a repeated gate costs another build information encoding.
+// @evidence contracts/performance.md#reuse-equivalent-work Diagnostics and the gate share one incremental wrapper. An unchecked emit starts fresh because source hashes cannot describe plugin effects.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Deferred calls restore edits and release checked state even on failure. Writers and results can retain their outputs.
+func (state *ResidentDiagnostics) EmitWithBuildInfo(ctx context.Context, program *Program, options EmitOptions, check bool, parsedNames func() func()) (*EmitResult, []*innerast.Diagnostic, int) {
+  if check {
+    // A refused write leaves the snapshot unusable (#2867).
+    defer state.restore(nil)
+    if parsedNames != nil {
+      state.restore(nil)
+    }
+  }
+  var inc *incremental.Program
+  var diagnostics, gate []*innerast.Diagnostic
+  var bypass bool
+  func() {
+    if parsedNames != nil {
+      defer parsedNames()()
+    }
+    if check {
+      diagnostics = state.Diagnostics(ctx, program)
+      // A syntax error and noCheck end the report before changes are compared.
+      state.settleChanges(ctx)
+      // A cold start resets signatures. Complete them after settling changes.
+      inc = state.wrapper
+      completeSerializedDeclarationSignatures(ctx, program, inc)
+    } else {
+      inc = incremental.NewProgram(program, nil, incremental.CreateHost(program.Host()), time.Now, false)
+    }
+    settings := inc.Options()
+    if settings.NoEmit.IsTrue() || !settings.NoEmitOnError.IsTrue() || state.Report == nil && parsedNames == nil {
+      return
+    }
+    // A repeated gate would see rewritten names or count withheld findings.
+    bypass = parsedNames != nil
+    gate = GetDiagnosticsOfAnyProgram(ctx, inc, options.TargetSourceFiles, true, inc.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+      found := inc.GetSemanticDiagnostics(ctx, file)
+      if state.Report == nil {
+        return found
+      }
+      kept := state.Report(found)
+      bypass = bypass || len(kept) != len(found)
+      return kept
+    })
+  }()
+  if check && options.WriteFile != nil {
+    options.WriteFile = withFileProofs(program, options.WriteFile)
+  }
+  result := emitAfterCheck(ctx, inc, options, gate, bypass)
+  if !check {
+    return result, nil, 0
+  }
+  if result != nil {
+    diagnostics = append(diagnostics, result.Diagnostics...)
+  }
+  return result, SortAndDeduplicateDiagnostics(diagnostics), state.Checked()
+}
+
+// A withheld finding can hide declaration diagnostics. A late global can
+// hide file errors (#3517). Keep the first gate's findings in either case.
 //
 // The option belongs to the emit state a build info records. It is off only
 // after inc compared its options with the recorded ones, and the build info
 // written meanwhile states it as on. Otherwise every second build would find
 // the option changed and emit every file again.
-func emitPastWithheld(ctx context.Context, inc *incremental.Program, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) *EmitResult {
-  settings := inc.Options()
-  if report == nil || settings.NoEmit.IsTrue() || !settings.NoEmitOnError.IsTrue() {
-    result, _ := emitPastRefusals(ctx, inc, options)
-    return result
-  }
-  // inc caches the findings. A global raised during checking can stop its
-  // next gate before it reads the cached file errors (#3517).
-  withheld := false
-  gate := GetDiagnosticsOfAnyProgram(ctx, inc, options.TargetSourceFiles, true, inc.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
-    found := inc.GetSemanticDiagnostics(ctx, file)
-    kept := report(found)
-    withheld = withheld || len(kept) != len(found)
-    return kept
-  })
-  if !withheld || len(gate) != 0 || ctx.Err() != nil {
+func emitAfterCheck(ctx context.Context, inc *incremental.Program, options EmitOptions, gate []*innerast.Diagnostic, bypass bool) *EmitResult {
+  if !bypass || len(gate) != 0 || ctx.Err() != nil {
     result, _ := emitPastRefusals(ctx, inc, options)
     if result != nil && len(gate) != 0 && !slices.Equal(gate, result.Diagnostics) {
       result.Diagnostics = SortAndDeduplicateDiagnostics(append(slices.Clone(result.Diagnostics), gate...))
@@ -155,6 +205,7 @@ func emitPastWithheld(ctx context.Context, inc *incremental.Program, options Emi
     }
     return write(name, text, data)
   }
+  settings := inc.Options()
   settings.NoEmitOnError = core.TSFalse
   defer func() { settings.NoEmitOnError = core.TSTrue }()
   result, _ := emitPastRefusals(ctx, inc, options)
@@ -338,29 +389,20 @@ func EmitFromBuildInfoFiltered(ctx context.Context, program *Program, parsed *in
     // An emit can record stripped declarations even with binding evidence.
     state.plain = true
   }
-  diagnostics := state.Diagnostics(ctx, program)
-  // A syntax error and noCheck end the report before the changes are compared.
-  state.settleChanges(ctx)
-  // The next process has no old text to compute a signature from. A cold start
-  // resets them all, so this waits until the changes are settled.
-  completeSerializedDeclarationSignatures(ctx, program, state.wrapper)
-  if write := options.WriteFile; write != nil {
-    options.WriteFile = func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
-      // The runtime relocates this JSON object. Add the private payload to
-      // upstream's compact object without encoding the entire record again.
-      if data != nil && data.BuildInfo != nil && strings.HasSuffix(text, "}") {
-        if packed := packedFileProofs(program); len(packed) != 0 {
-          text = text[:len(text)-1] + `,"ttscFileProofs":"` + base64.StdEncoding.EncodeToString(packed) + `"}`
-        }
+  return state.EmitWithBuildInfo(ctx, program, options, true, nil)
+}
+
+// The runtime relocates this JSON object. Add the private payload to
+// upstream's compact object without encoding the entire record again.
+func withFileProofs(program *Program, write innercompiler.WriteFile) innercompiler.WriteFile {
+  return func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+    if data != nil && data.BuildInfo != nil && strings.HasSuffix(text, "}") {
+      if packed := packedFileProofs(program); len(packed) != 0 {
+        text = text[:len(text)-1] + `,"ttscFileProofs":"` + base64.StdEncoding.EncodeToString(packed) + `"}`
       }
-      return write(name, text, data)
     }
+    return write(name, text, data)
   }
-  emitResult := emitPastWithheld(ctx, state.wrapper, options, report)
-  if emitResult != nil && len(emitResult.Diagnostics) > 0 {
-    diagnostics = append(diagnostics, emitResult.Diagnostics...)
-  }
-  return emitResult, SortAndDeduplicateDiagnostics(diagnostics), state.Checked()
 }
 
 //go:linkname incrementalGetReferencedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.getReferencedFiles

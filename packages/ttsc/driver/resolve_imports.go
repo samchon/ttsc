@@ -11,6 +11,19 @@ import (
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
 )
 
+// A mutating check can precede declaration preparation (#3536). Resolve
+// re-exports in the same scope as imports, before restoring earlier edits.
+func (p *Program) prepareLinkedHooks(apply bool) func() {
+  defer p.checkImports()()
+  if !apply || p.plugins.hasProgramPlugins() {
+    p.resolveImports()
+  }
+  if apply {
+    return p.resolveReexports()
+  }
+  return nil
+}
+
 // resolveImports has the checker resolve what the project's sources import
 // while the trees still hold the specifiers the Program resolved. It runs
 // before a linked plugin changes trees in place.
@@ -35,7 +48,6 @@ func (p *Program) resolveImports() {
   if p.TSProgram == nil || p.Checker == nil {
     return
   }
-  defer p.checkImports()()
   p.imports = nil
   p.usedForEmit = weak.Make(p.TSProgram)
   // A pooled Program spread its check over several checkers. Plugins and the
@@ -45,18 +57,8 @@ func (p *Program) resolveImports() {
   elides := !options.NoEmit.IsTrue() && !options.VerbatimModuleSyntax.IsTrue()
   resolver := p.Checker.NewEmitResolver(shimprinter.NewEmitContext())
   for file := range p.eachSourceFile {
-    for _, node := range file.Imports() {
-      var text *string
-      switch node.Kind {
-      case shimast.KindStringLiteral:
-        text = &node.AsStringLiteral().Text
-      case shimast.KindNoSubstitutionTemplateLiteral:
-        text = &node.AsNoSubstitutionTemplateLiteral().Text
-      default:
-        continue
-      }
-      p.imports = append(p.imports, importSpelling{node, text, *text, node.Loc})
-    }
+    p.rememberModuleNames(file.Imports())
+    p.rememberModuleNames(file.ModuleAugmentations)
     if checked && !p.TSProgram.SkipTypeChecking(file, false) {
       continue
     }
@@ -70,6 +72,23 @@ func (p *Program) resolveImports() {
     if elides && file.Flags&shimast.NodeFlagsJavaScriptFile == 0 {
       resolver.MarkLinkedReferencesRecursively(file)
     }
+  }
+}
+
+// TypeScript-Go resolves string augmentations alongside imports. An
+// identifier such as the name in declare global has no module lookup.
+func (p *Program) rememberModuleNames(nodes []*shimast.Node) {
+  for _, node := range nodes {
+    var text *string
+    switch node.Kind {
+    case shimast.KindStringLiteral:
+      text = &node.AsStringLiteral().Text
+    case shimast.KindNoSubstitutionTemplateLiteral:
+      text = &node.AsNoSubstitutionTemplateLiteral().Text
+    default:
+      continue
+    }
+    p.imports = append(p.imports, importSpelling{node, text, *text, node.Loc})
   }
 }
 
