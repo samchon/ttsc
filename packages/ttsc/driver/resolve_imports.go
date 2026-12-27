@@ -2,10 +2,12 @@ package driver
 
 import (
   "context"
+  "slices"
   "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
+  shimcore "github.com/microsoft/typescript-go/shim/core"
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
 )
 
@@ -20,8 +22,12 @@ import (
 // (samchon/ttsc#2911). The same holds for each file a check leaves out, such as
 // one under `// @ts-nocheck`.
 //
-// Files of a check that called markResolved cost one test each. Any other file
-// has its imports resolved. Where the emit drops unused imports, the file is
+// A prior mutating check can have rewritten some imports. Resolve with their
+// parsed names and remember every name the next hook can change. After the
+// hook, keepChangedImports retains only those that differ.
+//
+// Files of a check that called markResolved need no further resolution.
+// Where the emit drops unused imports, an unchecked file is
 // walked too, which can infer the type of a name whose property it reads. A file
 // with an `import()` call is checked instead, since the type of that call lives
 // in the declarations that use it. No finding of this pass is reported.
@@ -29,6 +35,9 @@ func (p *Program) resolveImports() {
   if p.TSProgram == nil || p.Checker == nil {
     return
   }
+  defer p.checkImports()()
+  p.imports = nil
+  p.usedForEmit = weak.Make(p.TSProgram)
   // A pooled Program spread its check over several checkers. Plugins and the
   // transforms after them ask this one.
   checked := !p.pooled && p.resolved == weak.Make(p.TSProgram)
@@ -36,6 +45,18 @@ func (p *Program) resolveImports() {
   elides := !options.NoEmit.IsTrue() && !options.VerbatimModuleSyntax.IsTrue()
   resolver := p.Checker.NewEmitResolver(shimprinter.NewEmitContext())
   for file := range p.eachSourceFile {
+    for _, node := range file.Imports() {
+      var text *string
+      switch node.Kind {
+      case shimast.KindStringLiteral:
+        text = &node.AsStringLiteral().Text
+      case shimast.KindNoSubstitutionTemplateLiteral:
+        text = &node.AsNoSubstitutionTemplateLiteral().Text
+      default:
+        continue
+      }
+      p.imports = append(p.imports, importSpelling{node, text, *text, node.Loc})
+    }
     if checked && !p.TSProgram.SkipTypeChecking(file, false) {
       continue
     }
@@ -50,6 +71,43 @@ func (p *Program) resolveImports() {
       resolver.MarkLinkedReferencesRecursively(file)
     }
   }
+}
+
+// An in-place rewrite changes the text a new checker looks up, and can also
+// remove the source range it needs to report an error (#2911, #3517).
+type importSpelling struct {
+  node  *shimast.Node
+  text  *string
+  value string
+  loc   shimcore.TextRange
+}
+
+func (p *Program) keepChangedImports() {
+  changed := slices.DeleteFunc(p.imports, func(name importSpelling) bool { return *name.text == name.value })
+  if len(changed) == 0 {
+    p.imports = nil
+  } else if len(changed) != len(p.imports) {
+    p.imports = slices.Clone(changed)
+  }
+}
+
+// A diagnostic pass runs serially with linked hooks and writers. Only the
+// compiler reads the parsed spellings. Restore the plugin output before any
+// callback or write, even if the query fails.
+func (p *Program) checkImports() func() {
+  names := p.imports
+  if len(names) == 0 {
+    return func() {}
+  }
+  swap := func() {
+    for i := range names {
+      name := &names[i]
+      *name.text, name.value = name.value, *name.text
+      name.node.Loc, name.loc = name.loc, name.node.Loc
+    }
+  }
+  swap()
+  return swap
 }
 
 // markResolved records that this generation's checker resolved the imports of

@@ -21,6 +21,7 @@ import (
   "slices"
   "strings"
   "sync"
+  "weak"
 
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -141,7 +142,7 @@ const RewriteSentinel = "/* @ttsc-rewritten */"
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain result errors, default writer, and callback serialization following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Delegated emission uses native lexical output containment and the program's reported case policy; the default writer uses native filesystem APIs, while custom destination effects remain caller-owned.
 // @evidence contracts/performance.md#efficient-algorithms Whole-program native generation and callback source association, upstream parsing and ordered call selection process source, registered-path and output bytes. The callback mutex serializes rewriting and destination work, including arbitrary caller writer costs; diagnostic conversion adds returned findings/text work.
-// @evidence contracts/performance.md#reuse-equivalent-work Loaded sources and linked hooks serve the generation. A gate after a global finding or before a resident incremental report needs separate checkers. Each affected output is parsed once per invocation.
+// @evidence contracts/performance.md#reuse-equivalent-work Loaded sources and linked hooks serve the generation. A gate after a global finding and any emit before a resident incremental report need separate checkers. Each affected output is parsed once per invocation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Emit-local cursors grow with encountered source keys; each callback temporarily owns one parsed output and its executable-call ranges without a configured byte or call cap. Local ownership ends on return, while native program/checker state, supplied descriptors, writer effects and returned results remain with their owners; Close releases a checker lease rather than all those values or disk output.
 func (p *Program) EmitAll(rs *RewriteSet, writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
   return p.emit(rs, nil, writeFile)
@@ -168,7 +169,7 @@ func (p *Program) EmitAll(rs *RewriteSet, writeFile shimcompiler.WriteFile) (*sh
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes raw output and guaranteed callback serialization following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Native containment resolves compiler paths with its case policy, and DefaultWriteFile uses native filesystem APIs.
 // @evidence contracts/performance.md#efficient-algorithms Native generation processes the current program and emitted text; serialized callbacks add lexical path-containment and default filesystem or arbitrary caller-writer costs. Result diagnostics require conversion. Native threading policy remains selected by the loaded program, with no measured claim that callback serialization is inexpensive.
-// @evidence contracts/performance.md#reuse-equivalent-work Emission shares the loaded sources and linked-hook outcome. A new gate after a global finding or before a resident incremental report needs its own pool over those sources.
+// @evidence contracts/performance.md#reuse-equivalent-work Emission shares the loaded sources and linked-hook outcome. A gate after a global finding and any emit before a resident incremental report need their own pool over those sources.
 // @evidence contracts/performance.md#bound-retention-and-release-resources This call adds no persistent output cache or checker lease. Native program/checker state and returned output/diagnostic data remain reachable through their respective owners; writer handles, retained buffers or disk artifacts follow the selected writer's policy. Program.Close releases its checker lease, not all program state or destination output.
 func (p *Program) EmitAllRaw(writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
   if p == nil || p.TSProgram == nil {
@@ -271,22 +272,22 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
     shimcompiler.EmitOptions{WriteFile: wf},
     filterDiagnostics,
   )
-  p.noteGlobal(program, rawDiags)
   return result, p.convertProgramDiagnostics(rawDiags), checked, nil
 }
 
 // EmitFile emits the current source named by target. A nil target selects
-// the whole program. A file emit uses independent checkers, so its errors
-// cannot change a later diagnostic query (#3517). A missing file or refusal
-// to share the program returns an error. Writer errors become diagnostics.
+// the whole program. An independent checker runs the file's noEmitOnError
+// gate. The writer uses the imports resolved before linked hooks ran
+// (#2911, #3517). A missing file or refusal to share the program returns
+// an error. Writer errors become diagnostics.
 //
 // @evidence contracts/common.md#principled-implementation Targeted emission uses the same rewrite, failure, and writer policy as whole-program emission.
 // @evidence contracts/common.md#clear-and-simple-design One target parameter delegates to the shared emit owner.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No special single-file path bypasses registered hooks or containment.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies single-source emission and shared policy following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Delegated output containment uses native lexical compiler paths and its reported case policy; the default native writer and caller-supplied writer retain their own destination semantics.
-// @evidence contracts/performance.md#efficient-algorithms File emission copies the compiler file list and path index once. Native checking can reach dependencies. Rewriting processes registered paths and emitted text, including writer work and lock contention.
-// @evidence contracts/performance.md#reuse-equivalent-work The loaded sources, resolutions and linked hooks serve both scopes. A single-file gate needs its own checker state. Rewrites share cursors within one emit.
+// @evidence contracts/performance.md#efficient-algorithms A gate or pending incremental report costs one file list and index copy. A linked gate restores changed import names for checking, which can reach dependencies. Rewriting processes registered paths and emitted text under the writer lock.
+// @evidence contracts/performance.md#reuse-equivalent-work Independent gates cannot share late globals. Linked writes need the original checker to retain alias targets and value references even after a plugin removes their uses. Rewrites share cursors within one emit.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Only the invocation owns the temporary checker pool and rewrite cursors. Returned findings, writer data and original sources can outlive it without a byte cap.
 func (p *Program) EmitFile(rs *RewriteSet, target *ast.SourceFile, writeFile shimcompiler.WriteFile) (*shimcompiler.EmitResult, []Diagnostic, error) {
   return p.emit(rs, target, writeFile)
@@ -353,31 +354,54 @@ func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcom
     if file == nil {
       return nil, nil, fmt.Errorf("driver: unknown emit source %q", target.FileName())
     }
-    program := p.TSProgram
-    if !program.Options().NoEmit.IsTrue() {
-      var err error
-      program, err = p.incremental.IndependentProgram(program)
-      if err != nil {
-        return nil, nil, fmt.Errorf("driver: file emit: %w", err)
-      }
+    var err error
+    result, err = p.emitFile(shimcompiler.TargetedEmitOptions(file, wf))
+    if err != nil {
+      return nil, nil, fmt.Errorf("driver: file emit: %w", err)
     }
-    result = emitPlain(program, shimcompiler.TargetedEmitOptions(file, wf))
   }
   return result, p.convertProgramDiagnostics(result.Diagnostics), nil
 }
 
-// Incremental emission checks even without noEmitOnError. Until the first
+func (p *Program) emitFile(emit shimcompiler.EmitOptions) (*shimcompiler.EmitResult, error) {
+  options := p.TSProgram.Options()
+  if options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() {
+    program, err := p.programForEmit(false)
+    if err != nil {
+      return nil, err
+    }
+    return p.emitPlain(program, emit), nil
+  }
+  checking, err := p.incremental.IndependentProgram(p.TSProgram)
+  if err != nil {
+    return nil, err
+  }
+  return p.emitPlain(checking, emit), nil
+}
+
+// Even an unguarded declaration emit can raise a global. Until the first
 // resident report, keep its checker pool free of globals from an emit. Its
 // snapshot must name the very program the next edit will advance (#3517).
 func (p *Program) programForEmit(checks bool) (*shimcompiler.Program, error) {
   options := p.TSProgram.Options()
-  if !checks && (options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue()) {
+  if !checks && options.NoEmit.IsTrue() {
     return p.TSProgram, nil
   }
   if p.IncrementalDiagnostics() && p.wholeDiagnosticsOf != p.TSProgram {
     return p.incremental.IndependentProgram(p.TSProgram)
   }
-  return p.checkingProgram()
+  program := p.TSProgram
+  if checks || options.NoEmitOnError.IsTrue() {
+    var err error
+    program, err = p.checkingProgram()
+    if err != nil {
+      return nil, err
+    }
+  }
+  if program == p.TSProgram {
+    p.usedForEmit = weak.Make(program)
+  }
+  return program, nil
 }
 
 // emitProgram runs one whole-program emit, taking tsgo's
@@ -402,30 +426,36 @@ func (p *Program) programForEmit(checks bool) (*shimcompiler.Program, error) {
 // declaration errors the withheld findings hid, and emit with the option off
 // when there are none (samchon/ttsc#2462).
 func (p *Program) emitProgram(program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
-  var result *shimcompiler.EmitResult
   if p.emitsBuildInfo() {
-    result = shimcompiler.EmitFreshWithBuildInfoFiltered(context.Background(), program, emit, filterDiagnostics)
-  } else {
-    result = emitPlain(program, emit)
+    return shimcompiler.EmitFreshWithBuildInfoFiltered(context.Background(), program, emit, filterDiagnostics)
   }
-  if result != nil {
-    p.noteGlobal(program, result.Diagnostics)
-  }
-  return result
+  return p.emitPlain(program, emit)
 }
 
-// Keep the initial gate, filtered declaration check and retry on the same
-// compiler program. A global error in a different pool can stop the gate.
-func emitPlain(program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
+// Use one checker pool for every stage of the gate. After a linked mutation,
+// the loaded checker alone has the import targets and uses from before the
+// hooks. Give it the write only after the gate has accepted the request.
+func (p *Program) emitPlain(program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
   ctx := context.Background()
-  result := program.Emit(ctx, emit)
   options := program.Options()
+  if !options.NoEmit.IsTrue() && options.NoEmitOnError.IsTrue() && !p.astsClean() {
+    if closed := p.closedGate(ctx, program, emit.TargetSourceFiles); closed != nil {
+      return closed
+    }
+    return emitPastGate(ctx, p.TSProgram, emit)
+  }
+  result := program.Emit(ctx, emit)
   if !result.EmitSkipped || options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() || !onlyWithheld(result.Diagnostics) {
     return result
   }
-  if closed := closedGate(ctx, program, emit.TargetSourceFiles); closed != nil {
+  if closed := p.closedGate(ctx, program, emit.TargetSourceFiles); closed != nil {
     return closed
   }
+  return emitPastGate(ctx, program, emit)
+}
+
+func emitPastGate(ctx context.Context, program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
+  options := program.Options()
   options.NoEmitOnError = shimcore.TSFalse
   defer func() { options.NoEmitOnError = shimcore.TSTrue }()
   return program.Emit(ctx, emit)

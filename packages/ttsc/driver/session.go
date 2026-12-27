@@ -461,6 +461,7 @@ func (s *Session) update(name string, rebuild bool) (built, reused bool) {
   // reachable.
   s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
   s.prog.selectedDiagnostics = nil
+  s.prog.imports = nil
   s.prog.ResetSourceProjection()
   for _, projection := range s.prog.sourceProjections {
     projection.project, projection.bound = nil, nil

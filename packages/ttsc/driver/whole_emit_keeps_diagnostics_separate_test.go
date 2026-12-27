@@ -31,9 +31,10 @@ func TestWholeEmitKeepsDiagnosticsSeparate(t *testing.T) {
       outputs = append(outputs, filepath.Base(string(name)))
       return nil
     })
-    if err != nil || !slices.Equal(outputs, []string{"state.tsbuildinfo"}) || !containsCode(got, 2318) || !containsCode(got, 2322) {
-      t.Errorf("build information gate lost file errors: wrote %v and reported %v, %v", outputs, got, err)
+    if err != nil || !slices.Equal(outputs, []string{"state.tsbuildinfo"}) {
+      t.Errorf("build information gate wrote %v and reported %v, %v", outputs, got, err)
     }
+    expectEmitErrors(t, "build information gate", got)
   })
   for _, incremental := range []bool{false, true} {
     for _, reportFirst := range []bool{false, true} {
@@ -49,9 +50,10 @@ func TestWholeEmitKeepsDiagnosticsSeparate(t *testing.T) {
         }
         both := func(label string, got []Diagnostic, err error) {
           t.Helper()
-          if (err != nil) != (label == "plugin") || len(outputs) != 0 || !containsCode(got, 2318) || !containsCode(got, 2322) {
-            t.Errorf("whole operation lost a diagnostic at %s: wrote %v and reported %v, %v", label, outputs, got, err)
+          if (err != nil) != (label == "plugin") || len(outputs) != 0 {
+            t.Errorf("whole operation at %s wrote %v and reported %v, %v", label, outputs, got, err)
           }
+          expectEmitErrors(t, label, got)
         }
         if reportFirst {
           both("initial report", program.Diagnostics(), nil)

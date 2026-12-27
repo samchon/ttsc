@@ -280,7 +280,7 @@ func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, root *shimas
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain ordering, context integration, maps/BOM, and declaration delegation following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Compiler output paths and native containment checks govern writes; no shell or OS-specific output directory is assumed.
 // @evidence contracts/performance.md#efficient-algorithms Without effective transforms, native emission and source-map correction own the work. Preparation indexes original members of non-declaration sources upfront (indexing immutable declaration files only lazily if queried) and builds one chain per project from the shared host prefix and linked hooks. Each original source selects and runs its chain once. AST size, callback work, output bytes, path checks and declaration work govern cost.
-// @evidence contracts/performance.md#reuse-equivalent-work Linked hooks run once per generation. The existing checker serves per-file transforms. Whole gates and declaration emit share one pool, isolated after a global finding or before a resident incremental report.
+// @evidence contracts/performance.md#reuse-equivalent-work Linked hooks run once per generation. A prior global finding or a pending resident report can require an independent gate. Linked transforms and plain declaration writes use the checker prepared before the hooks.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The invocation retains original-member references and, under noEmitOnError, all pending output text without a byte cap. Success flushes once; return ends this local ownership, not caller-held output or Program/checker lifetimes. Write failure can leave an already-written prefix; no rollback is promised.
 func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, writeFile shimcompiler.WriteFile) ([]Diagnostic, error) {
   if p == nil || p.TSProgram == nil {
@@ -316,8 +316,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   }
   // noEmit returned above, so this applies exactly noEmitOnError's
   // whole-program diagnostic gate.
-  if result := handleNoEmit(context.Background(), program); result != nil {
-    p.noteGlobal(program, result.Diagnostics)
+  if result := p.handleNoEmit(context.Background(), program); result != nil {
     return p.pluginEmitDiagnostics("pre-emit checking", result.Diagnostics)
   }
   if !selected.active {
@@ -444,8 +443,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   // so it also runs for a JavaScript-only `incremental` / `composite` project
   // that has no declarations to write at all.
   if !options.GetEmitDeclarations() && !p.emitsBuildInfo() {
-    if result := handleNoEmit(context.Background(), program); result != nil {
-      p.noteGlobal(program, result.Diagnostics)
+    if result := p.handleNoEmit(context.Background(), program); result != nil {
       return p.pluginEmitDiagnostics("JavaScript emit", result.Diagnostics)
     }
     return nil, output.flush()

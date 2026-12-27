@@ -388,9 +388,11 @@ type Program struct {
   // generation answers once and repeats that answer.
   wholeDiagnostics   []*ast.Diagnostic
   wholeDiagnosticsOf *shimcompiler.Program
-  // A locationless finding can first appear during semantic checking.
-  // Repeating the global stage on that pool could hide the file errors.
-  reportedGlobal weak.Pointer[shimcompiler.Program]
+  // Import resolution and emission can raise globals that neither reports.
+  // Only a subsequent staged query needs to inspect the used checker.
+  usedForEmit weak.Pointer[shimcompiler.Program]
+  // Only an in-place plugin can change a loaded module's lookup name.
+  imports []importSpelling
   // A selected report follows its own stage order for each source. The
   // current generation keeps those answers without keeping a second checker.
   selectedDiagnostics map[*ast.SourceFile][]*ast.Diagnostic
@@ -612,6 +614,7 @@ func (p *Program) Close() error {
   p.incremental = shimcompiler.ResidentDiagnostics{}
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
   p.selectedDiagnostics = nil
+  p.imports = nil
   p.InvalidateLinkedDiagnostics()
   p.plugins.checkState = nil
   if p.checkerRelease != nil {
@@ -1431,9 +1434,9 @@ func (p *Program) eachSourceFile(yield func(*ast.SourceFile) bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Failure is neither retried through compensating mutations nor converted to later success.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains latching and lookup/emit consequences following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls skip entry traversal. Dispatch scans entries until failure and creates per-hook contexts. Before a ProgramPlugin, resolveImports and declaration preparation borrow the source list. The latter scans import specifiers and retains only files with re-exports for the second pass. Hook work is unbounded.
+// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls skip entry traversal. Dispatch scans entries until failure. Before a ProgramPlugin, import and declaration preparation borrow the source list. Import preparation records one spelling per literal and drops unchanged names after dispatch. Declaration preparation remembers files with re-exports. Hook work is unbounded.
 // @evidence contracts/performance.md#reuse-equivalent-work Setting the bit before dispatch prevents reentrant or later repeated mutation.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Applied/error state remains on the caller-owned Program; per-hook input scopes/declarations created by dispatch join that generation's ledger and can grow with reported inputs. Separately retained returned errors or plugin-held context callbacks can outlive the Program reference. This scheduler imposes no report-byte/population cap or automatic caller-lifetime reclamation policy.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The Program keeps the outcome and input ledger without a byte cap. Until Close it also holds the original spelling and range of each renamed import. Clients can retain errors or plugin contexts longer.
 func (p *Program) ApplyLinkedPlugins() error {
   if p == nil {
     return nil
@@ -1458,6 +1461,7 @@ func (p *Program) ApplyLinkedPlugins() error {
   } else {
     if p.plugins.hasProgramPlugins() {
       p.resolveImports()
+      defer p.keepChangedImports()
     }
     finish := p.resolveReexports()
     if p.pluginsApplyErr = p.plugins.apply(p); p.pluginsApplyErr == nil {
@@ -1482,9 +1486,9 @@ func (p *Program) ApplyLinkedPlugins() error {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No hook is skipped: every ProgramPlugin answers through CheckProgram or ApplyProgram.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the dispatch, source-access behavior and conditions for later reuse.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms One scan of linked entries; a mutating plugin adds resolveImports, and hooks do their own work.
+// @evidence contracts/performance.md#efficient-algorithms Only mutating checks resolve imports and record each literal's spelling. Read-only checks scan the entries and run the hooks.
 // @evidence contracts/performance.md#reuse-equivalent-work Non-mutating answers keep the Program reusable for later cycles.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger as for ApplyLinkedPlugins; nothing else is retained.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger. After a mutating pass only renamed imports keep their original spellings until the next pass or Close.
 func (p *Program) CheckLinkedPlugins() error {
   if p == nil || p.linkedAnalysisActive {
     return nil
@@ -1494,6 +1498,7 @@ func (p *Program) CheckLinkedPlugins() error {
       return errReadOnlyProgram
     }
     p.resolveImports()
+    defer p.keepChangedImports()
   }
   defer p.beginLinkedAnalysis()()
   return p.plugins.check(p)
@@ -1864,7 +1869,7 @@ func (p *Program) Diagnostics() []Diagnostic {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A selection cannot certify whole-program diagnostics or import resolution.
 // @evidence contracts/common.md#meaningful-documentation The caller can distinguish nil, empty, missing and projected entries and a refused check.
 // @evidence contracts/portability.md#os-neutral-implementation The compiler's file index applies its filesystem's case policy.
-// @evidence contracts/performance.md#efficient-algorithms Each new selection shares a checker across files until checking finds a global error. Each new checker copies the program index and may inspect dependencies. Both scopes sort their combined findings.
+// @evidence contracts/performance.md#efficient-algorithms Each new selection shares a checker across files until checking finds a global error. Each new checker copies the program index and may inspect dependencies. Both scopes temporarily restore renamed imports for checking and sort combined findings.
 // @evidence contracts/performance.md#reuse-equivalent-work Clean trees keep each selected answer until the generation changes. Only a full query can populate the whole report or run linked checks.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Replacement and Close release this generation's selected reports, at most one per source with no byte cap. The caller can retain returned diagnostics.
 func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
@@ -1920,7 +1925,10 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
     }
     selection := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
     var err error
-    raw, err = selection.Selected(p.TSProgram, files, p.selectedDiagnostics)
+    func() {
+      defer p.checkImports()()
+      raw, err = selection.Selected(p.TSProgram, files, p.selectedDiagnostics)
+    }()
     if err != nil {
       return append(out, Diagnostic{Severity: SeverityError, Message: "driver: selected diagnostics: " + err.Error()})
     }
@@ -1941,21 +1949,7 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
     if err != nil {
       return append(out, Diagnostic{Severity: SeverityError, Message: "driver: project diagnostics: " + err.Error()})
     }
-    semantics := reportedSemantics(program)
-    raw = shimcompiler.GetDiagnosticsOfAnyProgram(
-      ctx,
-      program,
-      nil,
-      false,
-      program.GetBindDiagnostics,
-      func(ctx context.Context, file *ast.SourceFile) []*ast.Diagnostic {
-        // Only a report without an earlier finding gets here.
-        if program == p.TSProgram {
-          p.markResolved()
-        }
-        return semantics(ctx, file)
-      },
-    )
+    raw = p.compilerDiagnostics(ctx, program)
   }
   if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
     if p.sourceInputs != nil {
@@ -1963,7 +1957,6 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
     }
     // The sort below copies what it orders, so both may hold one slice.
     p.wholeDiagnostics, p.wholeDiagnosticsOf = raw, p.TSProgram
-    p.noteGlobal(p.TSProgram, raw)
     // A Program that left the incremental path keeps no wrapper alive.
     if !p.IncrementalDiagnostics() {
       p.incremental = shimcompiler.ResidentDiagnostics{}
@@ -1981,23 +1974,40 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
   return out
 }
 
-// A late global and an earlier global both lack a source. Either warrants
-// a fresh pool for a new staged request. Asking for globals up front would
-// run that stage even for a syntax error (#3517).
-func (p *Program) noteGlobal(program *shimcompiler.Program, diagnostics []*ast.Diagnostic) {
-  if program == p.TSProgram {
-    for _, d := range diagnostics {
-      if d != nil && d.File() == nil {
-        p.reportedGlobal = weak.Make(program)
-        return
+func (p *Program) compilerDiagnostics(ctx context.Context, program *shimcompiler.Program) []*ast.Diagnostic {
+  defer p.checkImports()()
+  semantics := reportedSemantics(program)
+  return shimcompiler.GetDiagnosticsOfAnyProgram(
+    ctx,
+    program,
+    nil,
+    false,
+    program.GetBindDiagnostics,
+    func(ctx context.Context, file *ast.SourceFile) []*ast.Diagnostic {
+      if program == p.TSProgram {
+        p.markResolved()
       }
-    }
-  }
+      return semantics(ctx, file)
+    },
+  )
 }
 
+// Declaration inference can raise a global even when emit reports no errors.
+// Repeating the global stage would hide the file errors (#3517). Only inspect
+// an already used checker, leaving the compiler's first stage order intact.
 func (p *Program) checkingProgram() (*shimcompiler.Program, error) {
-  if p.reportedGlobal.Value() == p.TSProgram {
-    return p.incremental.IndependentProgram(p.TSProgram)
+  if p.usedForEmit.Value() == p.TSProgram || p.resolved.Value() == p.TSProgram || p.wholeDiagnosticsOf == p.TSProgram && p.IncrementalDiagnostics() {
+    // A pinned checker already owns every file. A pooled batch has to
+    // consult the compiler's aggregate instead.
+    var globals []*ast.Diagnostic
+    if !p.pooled && p.Checker != nil {
+      globals = p.Checker.GetGlobalDiagnostics()
+    } else {
+      globals = p.TSProgram.GetGlobalDiagnostics(context.Background())
+    }
+    if len(globals) != 0 {
+      return p.incremental.IndependentProgram(p.TSProgram)
+    }
   }
   return p.TSProgram, nil
 }

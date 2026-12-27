@@ -18,11 +18,20 @@ func fileEmitProject(t *testing.T, buildInfo bool) (root, alpha, beta, gamma str
   if buildInfo {
     state = `"incremental":true,"tsBuildInfoFile":"dist/state.tsbuildinfo",`
   }
-  write("tsconfig.json", `{"compilerOptions":{`+state+`"strict":true,"noEmitOnError":true,"types":[],"lib":["es2022"],"skipDefaultLibCheck":true,"target":"es2022","outDir":"dist"},"include":["src"]}`)
-  alpha = write("src/alpha.ts", "declare const resource: { [Symbol.dispose](): void };\nexport function run(): void { using held = resource; }\n")
+  write("tsconfig.json", `{"compilerOptions":{`+state+`"strict":true,"noEmitOnError":true,"types":[],"lib":["es2022"],"skipDefaultLibCheck":true,"target":"es2022","rootDir":"src","outDir":"dist"},"include":["src"]}`)
+  alpha = write("src/alpha.ts", "export function run(): void { using held = null; }\n")
   beta = write("src/beta.ts", "export const beta: number = 'beta';\n")
   gamma = write("src/gamma.ts", "export const gamma = 42;\n")
   return root, alpha, beta, gamma
+}
+
+func expectEmitErrors(t *testing.T, label string, got []Diagnostic) {
+  t.Helper()
+  if len(got) == 1 && got[0].Code == 2318 {
+    t.Errorf("%s lost TS2322 despite TS2318: %v", label, got)
+  } else if len(got) != 2 || !containsCode(got, 2318) || !containsCode(got, 2322) {
+    t.Errorf("%s expected TS2318 and TS2322, got %v", label, got)
+  }
 }
 
 // Verifies that a file emit and a project check keep their own diagnostics (#3517).
@@ -68,15 +77,17 @@ func TestFileEmitKeepsDiagnosticsSeparate(t *testing.T) {
             }
             switch path {
             case alpha:
-              if !result.EmitSkipped || len(outputs) != 0 || !containsCode(got, 2318) || containsCode(got, 2322) {
-                t.Errorf("alpha wrote %v and reported %v", outputs, got)
+              if !result.EmitSkipped || len(outputs) != 0 || len(got) != 1 || got[0].Code != 2318 {
+                t.Errorf("alpha expected only TS2318, wrote %v and reported %v", outputs, got)
               }
             case beta:
               if !result.EmitSkipped || len(outputs) != 0 || len(got) != 1 || got[0].Code != 2322 {
                 t.Errorf("beta lost its own type error: wrote %v and reported %v", outputs, got)
               }
             case gamma:
-              if result.EmitSkipped || len(got) != 0 || !slices.Equal(outputs, []string{"gamma.js"}) {
+              if result.EmitSkipped && len(outputs) == 0 && len(got) == 1 && got[0].Code == 2318 {
+                t.Errorf("valid file inherited TS2318: %v", got)
+              } else if result.EmitSkipped || len(got) != 0 || !slices.Equal(outputs, []string{"gamma.js"}) {
                 t.Errorf("project errors blocked a valid file: wrote %v and reported %v", outputs, got)
               }
             }
@@ -100,14 +111,17 @@ func TestFileEmitKeepsDiagnosticsSeparate(t *testing.T) {
         case "incremental":
           _, got, _, err = program.EmitIncremental(nil, writer)
         }
-        if (err != nil) != (entry == "plugin") || len(outputs) != 0 || !containsCode(got, 2318) || !containsCode(got, 2322) {
-          t.Errorf("incomplete project report (project first %v): wrote %v and reported %v, %v", projectFirst, outputs, got, err)
+        if (err != nil) != (entry == "plugin") || len(outputs) != 0 {
+          t.Errorf("project gate (project first %v): wrote %v and reported %v, %v", projectFirst, outputs, got, err)
+        }
+        if projectFirst {
+          expectEmitErrors(t, "project before file emits", got)
+        } else {
+          expectEmitErrors(t, "project after file emits", got)
         }
         files()
         if entry == "diagnostics" || entry == "resident" {
-          if again := program.Diagnostics(); !containsCode(again, 2318) || !containsCode(again, 2322) {
-            t.Errorf("repeated report lost an error: %v", again)
-          }
+          expectEmitErrors(t, "repeated project report", program.Diagnostics())
         }
         var codes []int32
         for _, d := range got {
@@ -125,7 +139,7 @@ func TestFileEmitKeepsDiagnosticsSeparate(t *testing.T) {
   t.Run("declarations", func(t *testing.T) {
     root := newMemoryProject(t)
     write := residentFixtureWriter(t, root)
-    write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"types":[],"strict":true,"module":"commonjs","target":"es2020","outDir":"dist","declaration":true,"noUnusedParameters":true,"noEmitOnError":true},"include":["src"]}`)
+    write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"types":[],"strict":true,"module":"commonjs","target":"es2020","rootDir":"src","outDir":"dist","declaration":true,"noUnusedParameters":true,"noEmitOnError":true},"include":["src"]}`)
     const overload = "export function one<T>(input: unknown): string;\nexport function one(input: unknown): string { return String(input); }\n"
     good := write("src/good.ts", overload)
     bad := write("src/bad.ts", overload+"export const hidden = class { private field = 1; };\n")

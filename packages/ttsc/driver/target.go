@@ -52,16 +52,17 @@ func (h *pluginEmitHost) NewEmitResolver(emitContext *shimprinter.EmitContext) s
 // handleNoEmit applies noEmitOnError's whole-program diagnostic gate. A nil
 // result means emit may proceed. A finding this driver withholds from reports
 // closes no gate. The caller has handled noEmit.
-func handleNoEmit(ctx context.Context, program *shimcompiler.Program) *shimcompiler.EmitResult {
+func (p *Program) handleNoEmit(ctx context.Context, program *shimcompiler.Program) *shimcompiler.EmitResult {
   if !program.Options().NoEmitOnError.IsTrue() {
     return nil
   }
-  return closedGate(ctx, program, nil)
+  return p.closedGate(ctx, program, nil)
 }
 
 // closedGate returns the skipped emit that noEmitOnError asks for when files,
 // or every file when files is nil, have a finding this driver reports.
-func closedGate(ctx context.Context, program *shimcompiler.Program, files []*ast.SourceFile) *shimcompiler.EmitResult {
+func (p *Program) closedGate(ctx context.Context, program *shimcompiler.Program, files []*ast.SourceFile) *shimcompiler.EmitResult {
+  defer p.checkImports()()
   found := shimcompiler.GetDiagnosticsOfAnyProgram(ctx, program, files, true, program.GetBindDiagnostics, reportedSemantics(program))
   if len(found) == 0 {
     return nil
