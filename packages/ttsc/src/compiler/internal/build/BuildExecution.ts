@@ -1356,7 +1356,7 @@ export namespace BuildExecution {
       projectRoot,
       additionalProjectRoots,
     );
-    const ownership = fs.lstatSync(directory);
+    const ownership = fs.lstatSync(directory, { bigint: true });
     const provenancePath = path.join(directory, "emitted-sources.json");
     let completed: TtscBuildResult | undefined;
     let failed = false;
@@ -1426,9 +1426,9 @@ export namespace BuildExecution {
   /** Refuse artifact IO or deletion through a replaced private directory. */
   function assertEmitProvenanceDirectory(
     directory: string,
-    captured: fs.Stats,
+    captured: fs.BigIntStats,
   ): void {
-    const current = fs.lstatSync(directory);
+    const current = fs.lstatSync(directory, { bigint: true });
     if (
       !current.isDirectory() ||
       current.isSymbolicLink() ||
