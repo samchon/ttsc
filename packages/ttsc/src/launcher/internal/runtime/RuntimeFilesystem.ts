@@ -1,5 +1,7 @@
 import fs from "node:fs";
 
+import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
+
 /**
  * Native filesystem observations shared by descriptor checks, runtime hooks and
  * dependency locks.
@@ -171,5 +173,47 @@ export namespace RuntimeFilesystem {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Read the source bytes for one cache selection. Before publishing the
+   * result, check that both the metadata and bytes still agree (#3497).
+   *
+   * A replacement can restore the original contents. Native file identity
+   * and timestamps catch observable replacements. This cannot detect changes
+   * that restore every observation or prevent writes after the last check.
+   *
+   * @evidence contracts/common.md#principled-implementation A regular-file observation and a guarded read supply the keyed bytes. Revalidation compares native identity and content and permanently refuses an observed mismatch for this selection.
+   * @evidence contracts/common.md#clear-and-simple-design Single-root and isolated builds share the same observation and stability check.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable input supplies no bytes. Empty files remain valid.
+   * @evidence contracts/common.md#meaningful-documentation The prose identifies the two observations and the limits of sequential reads.
+   * @evidence contracts/portability.md#os-neutral-implementation The native stat follows the selected source. The shared reader checks the opened descriptor on POSIX and uses the classified path on Windows.
+   * @evidence contracts/performance.md#efficient-algorithms The initial read and an equal-metadata recheck each cost the source byte length. A changed identity stops before a second read.
+   * @evidence contracts/performance.md#reuse-equivalent-work The digest and the final comparison use the same initial bytes. A different request must observe a possible rewrite again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller holds one uncapped source buffer through admission. The check can temporarily read a second. Descriptor cleanup belongs to readObservedRegularFile. No file history is retained.
+   */
+  export function captureSource(file: string) {
+    const stat = fs.statSync(file, { bigint: true });
+    const bytes = stat.isFile() ? readObservedRegularFile(file) : undefined;
+    if (bytes === undefined)
+      throw new Error(`ttsx: expected a regular source file: ${file}`);
+    const signature = HostInputMetadataSignatures.identity(stat);
+    let valid = true;
+    return {
+      bytes,
+      held(): boolean {
+        if (!valid) return false;
+        try {
+          const current = fs.statSync(file, { bigint: true });
+          valid =
+            current.isFile() &&
+            HostInputMetadataSignatures.identity(current) === signature &&
+            readObservedRegularFile(file)?.equals(bytes) === true;
+        } catch {
+          valid = false;
+        }
+        return valid;
+      },
+    };
   }
 }

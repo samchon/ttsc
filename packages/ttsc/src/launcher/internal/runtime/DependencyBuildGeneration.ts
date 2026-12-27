@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { RuntimeEmitBundle } from "../../../compiler/internal/build/RuntimeEmitBundle";
 import type { OwningModuleOptions } from "./OwningModuleOptions";
+import { RuntimeFilesystem } from "./RuntimeFilesystem";
 import type { RuntimeProjectMarker } from "./RuntimeProjectMarker";
 
 /**
@@ -189,59 +190,57 @@ export namespace DependencyBuildGeneration {
   }
 
   /**
-   * Read the content identity for a single root, using the empty digest when
-   * the source cannot be read.
+   * Capture the physical source and its current bytes for a single-root
+   * build. An unreadable file cannot select a cached result (#3497).
    *
-   * @evidence contracts/common.md#principled-implementation The source path and its digest select the shared single-root marker.
-   * @evidence contracts/common.md#clear-and-simple-design A single operation prepares the root component for dependencyCacheKey.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The existing empty digest fallback conflates a failed read with a valid file (#3497).
-   * @evidence contracts/common.md#meaningful-documentation The comment names the unreadable-file fallback.
-   * @evidence contracts/portability.md#os-neutral-implementation The loader supplies the physical source spelling.
-   * @evidence contracts/performance.md#efficient-algorithms One read and one digest cost the file length.
-   * @evidence contracts/performance.md#reuse-equivalent-work Each import can follow a rewrite so its bytes are observed again.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Only the identity leaves this synchronous read.
+   * @evidence contracts/common.md#principled-implementation The source and digest address the build. The stability check binds a later publication or failure to that input.
+   * @evidence contracts/common.md#clear-and-simple-design One capture supplies both the cache key component and the predicate for admitting results.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Native read errors propagate before lookup. A missing file cannot reuse a successful empty-file build.
+   * @evidence contracts/common.md#meaningful-documentation The comment identifies the input scope and failure policy.
+   * @evidence contracts/portability.md#os-neutral-implementation The caller supplies the physical filename. RuntimeFilesystem owns native regular-file observations.
+   * @evidence contracts/performance.md#efficient-algorithms One guarded source read and one digest cost the source byte length.
+   * @evidence contracts/performance.md#reuse-equivalent-work A later import can follow a rewrite. A single request shares its initial bytes with the publication check.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The check retains one uncapped source buffer through admission. Neither the marker nor the build memo receives the buffer.
    */
   export function captureRoot(source: string) {
-    return { source, identity: `${source}\0${contentDigest(source)}` };
-  }
-
-  /** SHA-256 of a file's bytes, or of nothing when it cannot be read. */
-  function contentDigest(file: string): string {
-    const hash = crypto.createHash("sha256");
-    try {
-      hash.update(fs.readFileSync(file));
-    } catch {
-      // The build reports the unreadable file itself; the key only has to exist.
-    }
-    return hash.digest("hex");
+    const input = RuntimeFilesystem.captureSource(source);
+    const digest = crypto
+      .createHash("sha256")
+      .update(input.bytes)
+      .digest("hex");
+    return { source, identity: `${source}\0${digest}`, held: input.held };
   }
 
   /**
-   * Publish the completion marker atomically: write it to a private temp name in
-   * the same directory, then rename onto `metaPath`. Successful native rename
-   * replaces the whole marker rather than writing it in place; refusal propagates
-   * with an attempted temporary-file cleanup. The producer calls this after emit
-   * presence and provenance checks. Stable layout and retained immutable emit
-   * remain cooperative premises, and no fsync establishes crash durability.
+   * Publish the completion marker by renaming a temporary file in the same
+   * directory onto `metaPath`. The producer checks the emit and provenance
+   * first. A failed rename triggers cleanup. Readers rely on a stable layout
+   * and immutable generations. No fsync establishes crash durability.
    *
-   * @evidence contracts/common.md#principled-implementation Same-directory rename selects a complete marker for one immutable generation under the cooperative layout premise.
+   * A single-root publication checks the source again before rename. A
+   * mismatch discards the staged marker and leaves the previous one intact.
+   *
+   * @evidence contracts/common.md#principled-implementation Single-root publication must still match the selected input before native rename. Mismatch leaves the old marker in place.
    * @evidence contracts/common.md#clear-and-simple-design One operation stages and publishes both project and single-root markers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a complete serialized record can replace the marker. A failed write cannot authorize reuse.
    * @evidence contracts/common.md#meaningful-documentation Native prose specifies publication order, cleanup and durability limits.
    * @evidence contracts/portability.md#os-neutral-implementation The staging path shares the destination directory. Native errors propagate.
-   * @evidence contracts/performance.md#efficient-algorithms Serialize one marker and write its bytes once. Native rename latency is external.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller admits builds. Each publication writes a fresh generation identity.
+   * @evidence contracts/performance.md#efficient-algorithms Serialize one marker and write its bytes once. A selected root requires a final metadata and content check. Native rename latency is external.
+   * @evidence contracts/performance.md#reuse-equivalent-work Project publications have no root observation. A single-root result checks the same capture that supplied the cache key.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Marker text is call-local. The writer attempts to remove failed staging files and reports cleanup failures.
    */
   export function publish(
     metaPath: string,
     meta: DependencyCacheMeta,
+    root?: ReturnType<typeof captureRoot>,
   ): void {
     const tmp = `${metaPath}.${process.pid}.${Date.now()}.${crypto
       .randomBytes(6)
       .toString("hex")}.tmp`;
     try {
       fs.writeFileSync(tmp, JSON.stringify(meta), "utf8");
+      if (root !== undefined && !root.held())
+        throw new Error(`ttsx: source changed during build: ${root.source}`);
       fs.renameSync(tmp, metaPath);
     } catch (error) {
       throwAfterFailedArtifactCleanup(error, tmp, false);
@@ -250,8 +249,7 @@ export namespace DependencyBuildGeneration {
 
   /**
    * Remove only the artifact owned by the failed publication. Preserve its
-   * original failure; a refused removal adds a second causal outcome rather than
-   * replacing the compiler or marker error with a filesystem error.
+   * original failure and report a cleanup error alongside it.
    *
    * @evidence contracts/common.md#principled-implementation A cleanup failure reports both causes and retains the build error as the cause.
    * @evidence contracts/common.md#clear-and-simple-design Marker and generation cleanup share one error path.

@@ -818,9 +818,11 @@ let processEntry: { spelling: string; physical: string } | undefined;
  */
 function readPluginDescriptorProjectConfig(
   tsconfig: string,
+  templateOptions?: Record<string, unknown>,
 ): ReturnType<typeof readProjectConfig> {
   const { readProjectConfig: readConfig } = runtimeBuildPath();
-  const read = () => readConfig({ cwd: path.dirname(tsconfig), tsconfig });
+  const read = () =>
+    readConfig({ cwd: path.dirname(tsconfig), tsconfig }, templateOptions);
   if (process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE !== "1") return read();
 
   const observed = new Set<string>([path.resolve(tsconfig)]);
@@ -841,6 +843,10 @@ function readPluginDescriptorProjectConfig(
     const beforeSignatures = HostInputMetadataSignatures.observeAll(inputs);
     let candidate: ReturnType<typeof readProjectConfig>;
     try {
+      // A retry can drop an inherited option. Keep only this read's paths.
+      if (templateOptions !== undefined)
+        for (const key of Object.keys(templateOptions))
+          delete templateOptions[key];
       candidate = read();
     } catch (error) {
       recordPluginDescriptorProjectInputs(observed, true);
@@ -1168,7 +1174,7 @@ function emitOrphanSource(
     // keyed one, is what the key names; otherwise the lowering serves this run
     // and is not recorded.
     if (lowered !== null && cache !== null) {
-      const sourceHeld = orphanSourceHeld(filename, cache);
+      const sourceHeld = cache.held();
       const currentCompiler = sourceHeld ? compilerIdentity(tsgo) : undefined;
       if (sourceHeld && currentCompiler === cache.compiler)
         writeOrphanCache(cache.file, lowered);
@@ -1463,8 +1469,8 @@ let ownPackageVersionCache: string | undefined;
  * of the path alone kept serving the old compiler's output.
  *
  * The source is read here, and the emit reads it again. The answer carries the
- * bytes and the file's metadata before they were read, so `orphanSourceHeld`
- * can prove the emit read the same source.
+ * initial bytes and metadata so publication can check that the source held
+ * still during the emit.
  */
 function orphanCacheFile(
   filename: string,
@@ -1473,14 +1479,11 @@ function orphanCacheFile(
 ): {
   compiler: string;
   file: string;
-  signature: string;
-  source: Buffer;
+  held: () => boolean;
 } | null {
-  const signature = orphanSourceSignature(filename);
-  if (signature === undefined) return null;
-  let source: Buffer;
+  let input: ReturnType<typeof RuntimeFilesystem.captureSource>;
   try {
-    source = fs.readFileSync(filename);
+    input = RuntimeFilesystem.captureSource(filename);
   } catch {
     return null;
   }
@@ -1504,45 +1507,14 @@ function orphanCacheFile(
     .update(filename)
     .update("\0" + format)
     .update("\0")
-    .update(source)
+    .update(input.bytes)
     .digest("hex")
     .slice(0, 32);
   return {
     compiler,
     file: path.join(cacheRoot, `${key}.js`),
-    signature,
-    source,
+    held: input.held,
   };
-}
-
-/**
- * Whether an orphan source held still from the read that keyed its cache entry
- * through the emit that lowered it: the same bytes, and the same metadata,
- * whose change time moves with every write even when the bytes return to what
- * they were.
- */
-function orphanSourceHeld(
-  filename: string,
-  cache: { signature: string; source: Buffer },
-): boolean {
-  if (orphanSourceSignature(filename) !== cache.signature) return false;
-  try {
-    return fs.readFileSync(filename).equals(cache.source);
-  } catch {
-    return false;
-  }
-}
-
-/** The metadata identity of an orphan source, or `undefined` when unreadable. */
-function orphanSourceSignature(filename: string): string | undefined {
-  try {
-    const stat = fs.statSync(filename, { bigint: true });
-    return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(
-      ":",
-    );
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -1920,14 +1892,13 @@ function ensureRootBuilt(
       cacheDir,
       metaPath,
       lockDir,
-      () => buildRoot(tsconfig, source, paths),
+      () => buildRoot(tsconfig, rootInput, paths),
       undefined,
       canChange,
     );
   } catch (error) {
-    // The same content fails the same way, so a second reach of this root in
-    // the process (a name scan, then the load) reports without building again.
-    rootBuilds.setError(memo, error);
+    // Never replay the error of an intervening rewrite under the old key.
+    rootBuilds.setError(memo, error, rootInput.held);
     throw error;
   }
   if (canChange !== undefined) dependencyEmitGuards.set(built, canChange);
@@ -1946,9 +1917,10 @@ const rootBuilds =
  */
 function buildRoot(
   tsconfig: string,
-  source: string,
+  input: ReturnType<typeof DependencyBuildGeneration.captureRoot>,
   paths: DependencyCachePaths,
 ): DependencyBuildGeneration.BuiltProject {
+  const { source } = input;
   const { cacheDir, metaPath, compilerProof, plugins, canChange } = paths;
   const {
     DependencyBuildGeneration,
@@ -1960,7 +1932,10 @@ function buildRoot(
   } = runtimeBuildPath();
   // Read through the descriptor-input recorder, so a plugin descriptor that
   // reaches this root reports the config chain it was compiled under.
-  const project = readPluginDescriptorProjectConfig(tsconfig);
+  const templateOptions = paths.templateOptions ?? {};
+  const project =
+    paths.project ??
+    readPluginDescriptorProjectConfig(tsconfig, templateOptions);
   const generation = DependencyBuildGeneration.newDependencyGeneration();
   const emitDir = DependencyBuildGeneration.dependencyGenerationDir(
     cacheDir,
@@ -1983,6 +1958,7 @@ function buildRoot(
     );
     const built = buildSingleRootProject({
       checked: rootIsChecked(source),
+      original: { project, templateOptions },
       emitDir,
       key: `${process.pid}-${generation}`,
       options: {
@@ -2031,16 +2007,20 @@ function buildRoot(
       );
     }
     assertCompilerStillCurrent(tsconfig, compilerProof);
-    DependencyBuildGeneration.publish(metaPath, {
-      generation,
-      bundledOutputs: built.bundledOutputs,
-      moduleOptions,
-      outputs,
-      rootDir,
-      emittedSources,
-      emittedProjectMarkers,
-      emittedSourceProofFailures,
-    });
+    DependencyBuildGeneration.publish(
+      metaPath,
+      {
+        generation,
+        bundledOutputs: built.bundledOutputs,
+        moduleOptions,
+        outputs,
+        rootDir,
+        emittedSources,
+        emittedProjectMarkers,
+        emittedSourceProofFailures,
+      },
+      input,
+    );
     return {
       emitDir,
       bundledOutputs: built.bundledOutputs,
@@ -2289,6 +2269,9 @@ interface DependencyCachePaths {
 
   /** The selected config already read for managed ownership. */
   project?: ReturnType<typeof readPluginDescriptorProjectConfig>;
+
+  /** Restated paths from that selection, only for a single root (#3498). */
+  templateOptions?: Record<string, unknown>;
 }
 
 function dependencyCachePaths(
@@ -2329,10 +2312,12 @@ function dependencyCachePaths(
   let canChange: DependencyCachePaths["canChange"];
   let privateFallback: DependencyCachePaths["privateFallback"];
   let project: DependencyCachePaths["project"];
+  let templateOptions: Record<string, unknown> | undefined;
   if (owner !== undefined) {
     const run = path.dirname(root);
     const cache = path.dirname(path.dirname(run));
-    project = readPluginDescriptorProjectConfig(tsconfig);
+    if (rootSource !== undefined) templateOptions = {};
+    project = readPluginDescriptorProjectConfig(tsconfig, templateOptions);
     const projectRoots = [
       ...owner.systemProjectRoots!,
       cwd,
@@ -2366,6 +2351,7 @@ function dependencyCachePaths(
     system,
     privateFallback,
     project,
+    templateOptions,
   };
 }
 

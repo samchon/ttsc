@@ -4317,7 +4317,49 @@ jobs:
             git restore --source=HEAD --worktree -- @markerSources
             if ($LASTEXITCODE) { throw 'Cannot restore dependency admission' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers)
+          $rootInputs = @(
+            [pscustomobject]@{
+              issue = '3497'
+              unit = 'test-ttsc'
+              name = 'runtime_root_source_requires_readable_bytes'
+              reason = 'missing root selected a cache address'
+            }
+            [pscustomobject]@{
+              issue = '3497'
+              unit = 'test-ttsc'
+              name = 'runtime_root_source_refuses_stale_failures'
+              reason = 'replayed the error of a different root'
+            }
+            [pscustomobject]@{
+              issue = '3497'
+              unit = 'test-ttsc'
+              name = 'runtime_root_source_checks_bytes_before_publication'
+              reason = 'changed root replaced the previous marker'
+            }
+            [pscustomobject]@{
+              issue = '3498'
+              unit = 'test-ttsc'
+              name = 'single_root_keeps_the_selected_project_and_its_paths'
+              reason = 'selected the original config again'
+            }
+          )
+          $rootSources = @(
+            'packages/ttsc/src/launcher/internal/runtime/installRuntimeHooks.ts'
+            'packages/ttsc/src/launcher/internal/runtime/DependencyBuildGeneration.ts'
+            'packages/ttsc/src/launcher/internal/runtime/RuntimeFilesystem.ts'
+            'packages/ttsc/src/launcher/internal/runtime/MemoizedProjectBuild.ts'
+            'packages/ttsc/src/launcher/internal/buildSingleRootProject.ts'
+            'packages/ttsc/src/launcher/internal/buildSingleRootInMemory.ts'
+          )
+          try {
+            git restore --source=462de807ff5a5d543bee7cf888799953b59e1e55 --worktree -- @rootSources
+            if ($LASTEXITCODE) { throw 'Cannot restore the earlier single-root builder' }
+            Invoke-AuditedUnits '462de807f' $rootInputs
+          } finally {
+            git restore --source=HEAD --worktree -- @rootSources
+            if ($LASTEXITCODE) { throw 'Cannot restore single-root admission' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers + $rootInputs)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

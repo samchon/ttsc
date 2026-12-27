@@ -43,9 +43,11 @@ import { singleRootProjectConfig } from "./singleRootProjectConfig";
  * launcher's entry when the project build did not emit it, and a TypeScript
  * file the running program reaches that no build compiled.
  *
- * TypeScript 7.1 can hold the overlay beside the real config in memory.
- * `buildSingleRootInMemory` takes that route first. The command-line fallback
- * needs a config file to combine an exact file list with project options. For a
+ * When the runtime store can keep the overlay, the build uses that config
+ * across runs. Otherwise TypeScript 7.1 can hold the overlay beside the real
+ * config in memory. Both routes and the command-line fallback share the
+ * selection of the owning project within this request. The fallback needs a
+ * config file to combine an exact file list with project options. For a
  * checked root it uses a cache below the owning config directory whose
  * intervening directories add no dependency installations. When that layout is
  * unavailable, the project compiler can read the wrapper through a VFS view
@@ -81,13 +83,13 @@ import { singleRootProjectConfig } from "./singleRootProjectConfig";
  *   synthesized from maps.
  * @throws When the build fails. A checked build fails on any diagnostic; an
  *   emit-only build fails only when it produced no JavaScript at all.
- * @evidence contracts/common.md#principled-implementation The in-memory API route is tried first and owns its own admission. The transient extends overlay keeps configDir-sensitive anchors and starts its type search below the owning directory, through the plugin-free native VFS, or through a private mirror of the original ancestor dependencies. Effective rootDir is returned for output ownership rather than inferred from emitted filenames.
- * @evidence contracts/common.md#clear-and-simple-design This boundary selects the in-memory route when it is available and otherwise owns single-root overlay construction and cleanup, delegates project parsing/building, and isolates writable-directory diagnostics in a private helper.
+ * @evidence contracts/common.md#principled-implementation A kept overlay takes precedence when a runtime store is available. Otherwise the in-memory API route owns its own admission. The transient extends overlay keeps configDir-sensitive anchors and starts its type search below the owning directory, through the plugin-free native VFS, or through a private mirror of the original ancestor dependencies. Effective rootDir is returned for output ownership rather than inferred from emitted filenames.
+ * @evidence contracts/common.md#clear-and-simple-design This boundary selects a kept, in-memory or temporary overlay and delegates project parsing and compilation. A private helper owns writable-directory diagnostics.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Private emit layout, disabled declaration/composite products and checked versus installed-package diagnostics are runtime contract distinctions, not source patches or tests-only compiler modes.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the in-memory route and when it is unavailable, overlay placement, wide rootDir, diagnostics and cleanup, while separately documented input members preserve their ownership facts.
  * @evidence contracts/portability.md#os-neutral-implementation Shared filesystem identity selects the source volume from resolved native identity when available and retained spelling otherwise. Normal overlay placement compares a physical cache path against the physically resolved config directory. A dependency mirror retains the original alias when its target has non-UTF-8 bytes. Overlay JSON converts only native separators, preserving literal POSIX backslashes. Exclusive creation refuses occupied names, and explicit compiler paths avoid shell interpolation.
- * @evidence contracts/performance.md#efficient-algorithms An admitted in-memory build uses one API session. The command-line route parses the original chain and restates the path options before parsing its overlay. The mirror checks original and candidate ancestry for dependency directories, then allocates one directory and at most one dependency link per original ancestor. Identity, serialization, effective-options preparation and compilation contribute path/input/output byte costs.
- * @evidence contracts/performance.md#reuse-equivalent-work One effective-options reader for this overlay and exact forwarded tokens is shared by runtime lowering, emit classification and rootDir selection, avoiding duplicate response-file compiler queries. Callers own sharing of completed build generations.
+ * @evidence contracts/performance.md#efficient-algorithms An admitted in-memory build uses one API session. One original selection supplies both routes. The command-line route restates its path options before parsing the distinct overlay. The mirror checks original and candidate ancestry for dependency directories, then allocates one directory and at most one dependency link per original ancestor. Identity, serialization, effective-options preparation and compilation contribute path/input/output byte costs.
+ * @evidence contracts/performance.md#reuse-equivalent-work Managed roots reuse the selection that qualified the run. A declined API build shares the owning project with the command-line route. One effective-options reader for this overlay and exact forwarded tokens is shared by runtime lowering, emit classification and rootDir selection, avoiding duplicate response-file compiler queries. Callers own sharing of completed build generations.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Exclusive open establishes ownership of one transient tsconfig and descriptor. The descriptor is closed before parsing. Failure and final cleanup attempt to retire the acquired overlay or its owning private mirror and links, including on partial mirror creation. Cleanup errors can leave those artifacts; the caller owns emit storage and delegated build lifetimes.
  */
 export function buildSingleRootProject(props: {
@@ -99,6 +101,12 @@ export function buildSingleRootProject(props: {
 
   /** Directory the build runs in. */
   projectRoot: string;
+
+  /** The owning project and path options from one selection in this request. */
+  original?: {
+    project: ReturnType<typeof readProjectConfig>;
+    templateOptions: Record<string, unknown>;
+  };
 
   /** Directory-safe token, unique per concurrent build of one tsconfig. */
   key: string;
@@ -170,8 +178,10 @@ export function buildSingleRootProject(props: {
 } {
   const options = props.options ?? {};
   const volumeRoot = sourceVolumeRoot(props.source);
-  const templateOptions: Record<string, unknown> = {};
-  let original: ReturnType<typeof readProjectConfig> | undefined;
+  // A managed root already selected its project to qualify the run (#3498).
+  const selected = props.original;
+  const templateOptions = selected?.templateOptions ?? {};
+  let original = selected?.project;
   const readOriginal = () =>
     (original ??= readProjectConfig(
       {
@@ -197,7 +207,12 @@ export function buildSingleRootProject(props: {
       false,
       props.runtime,
     );
-  const inMemory = buildSingleRootInMemory({ ...props, options, volumeRoot });
+  const inMemory = buildSingleRootInMemory({
+    ...props,
+    options,
+    volumeRoot,
+    readOriginal,
+  });
   if (inMemory !== undefined) return inMemory;
   const configDir = path.dirname(readOriginal().path);
   const privateDirectory = path.dirname(props.emitDir);

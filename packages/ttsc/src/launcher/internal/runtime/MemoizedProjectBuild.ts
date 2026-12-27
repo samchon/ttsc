@@ -1,7 +1,7 @@
 /**
  * Per-process memoization of runtime project and root build outcomes, retaining
- * both completed builds and thrown failures by key so every file owned by a
- * failing or empty project builds at most once per process.
+ * completed builds and admitted failures by key. A root that changes during
+ * a failed build must remain eligible for a fresh attempt.
  *
  * A cached success can carry an optional validity predicate (for managed
  * runtime emit guards); when that predicate returns `false`, the key is built
@@ -15,8 +15,8 @@
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Only real producer outcomes are recorded; failures are never converted to null or empty builds and no global state is shared across instances.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains success revalidation, failure identity retention and single-build-per-process semantics.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure in-memory Map keyed by caller-supplied strings with no filesystem, path or process operation.
- * @evidence contracts/performance.md#efficient-algorithms O(1) hash-map lookup and insertion per key, avoiding repeated compilations across files owned by the same project or root.
- * @evidence contracts/performance.md#reuse-equivalent-work Retains the first completed build or thrown error per key for the lifetime of the memo instance; caller guards control whether a cached success still holds.
+ * @evidence contracts/performance.md#efficient-algorithms A lookup or insertion uses a constant number of map operations plus the caller's optional validation, which may require native reads.
+ * @evidence contracts/performance.md#reuse-equivalent-work Each key retains an admitted outcome for the memo lifetime. Caller predicates control success reuse and whether a failure may be stored.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Retains one outcome record per distinct key requested in this instance without an eviction cap, matching the process-lifetime build policy.
  */
 export class MemoizedProjectBuild<T> {
@@ -70,18 +70,24 @@ export class MemoizedProjectBuild<T> {
   }
 
   /**
-   * Record a thrown build error for `key`.
+   * Record a thrown build error for `key` while its inputs still hold. The
+   * optional predicate must return false on an observation failure (#3497).
    *
    * @evidence contracts/common.md#principled-implementation Preserves the exact thrown value under an explicit failure discriminant.
-   * @evidence contracts/common.md#clear-and-simple-design Single Map write.
+   * @evidence contracts/common.md#clear-and-simple-design A supplied predicate decides whether this failure may enter the memo.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Preserves arbitrary thrown values without coercing them to Error.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the stored failure.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Pure Map mutation.
-   * @evidence contracts/performance.md#efficient-algorithms O(1) Map insertion.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Recording establishes future failure replay; `get` and `run` perform reuse.
+   * @evidence contracts/portability.md#os-neutral-implementation The caller supplies any native revalidation. The memo treats its key as opaque.
+   * @evidence contracts/performance.md#efficient-algorithms One optional check, which can read a single root, precedes at most one Map insertion.
+   * @evidence contracts/performance.md#reuse-equivalent-work Only a failure admitted by the caller's input check can be replayed. The predicate itself is discarded.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Replaces any prior entry for `key` within this instance's Map.
    */
-  public setError(key: string, error: unknown): void {
+  public setError(
+    key: string,
+    error: unknown,
+    isCurrent?: () => boolean,
+  ): void {
+    if (isCurrent?.() === false) return;
     this.entries.set(key, { ok: false, error });
   }
 

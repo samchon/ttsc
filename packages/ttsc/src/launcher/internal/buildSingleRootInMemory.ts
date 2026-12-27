@@ -66,8 +66,8 @@ import { singleRootProjectConfig } from "./singleRootProjectConfig";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Every unsupported build class returns undefined to the existing command-line route instead of an approximation; no consumer or fixture is special-cased and the compiler is used through its published API.
  * @evidence contracts/common.md#meaningful-documentation The prose explains the in-memory placement, option equivalence, output isolation, provenance, every refusal class and the meaning of the returned project.
  * @evidence contracts/portability.md#os-neutral-implementation Output names from the API are resolved with node:path before writing, and sources are recorded by their native real path, the spelling the command-line provenance records.
- * @evidence contracts/performance.md#efficient-algorithms The compiler package is resolved and its API loaded first, so a 7.0 project costs one package resolution and a failed export lookup before the command-line build. An admitted build then makes one project parse, one execution resolution without plugin loading, one API session with one snapshot, one diagnostic pass when checked and one emit; an emit-only build gathers diagnostics only to explain a failure.
- * @evidence contracts/performance.md#reuse-equivalent-work The project parse serves plugin admission, the runtime options and the execution context; the session's parse of the arguments precedes the single snapshot.
+ * @evidence contracts/performance.md#efficient-algorithms The compiler package is resolved and its API loaded first, so a 7.0 project costs one package resolution and a failed export lookup before the command-line build. An admitted build then needs one project selection, one execution resolution without plugin loading, one API session with one snapshot, one diagnostic pass when checked and one emit; an emit-only build gathers diagnostics only to explain a failure.
+ * @evidence contracts/performance.md#reuse-equivalent-work The caller can share one lazy project selection with its fallback. The project serves plugin admission, runtime options and the execution context. The session parses the arguments before its single snapshot.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The API session is closed in finally on success and failure: close destroys its pipes and signals the child to terminate without waiting for its exit, and the API kills a child still alive when the process exits. Emitted text is held until written; the caller owns emitDir.
  */
 export function buildSingleRootInMemory(props: {
@@ -79,6 +79,9 @@ export function buildSingleRootInMemory(props: {
 
   /** Directory the build runs in. */
   projectRoot: string;
+
+  /** The caller's lazy selection, also used by its command-line fallback. */
+  readOriginal?: () => ReturnType<typeof readProjectConfig>;
 
   /** Directory-safe token naming the in-memory tsconfig. */
   key: string;
@@ -126,11 +129,13 @@ export function buildSingleRootInMemory(props: {
   if (compiler.packageJson === "") return undefined;
   const api = TypeScriptSyncApi.load(compiler.packageJson);
   if (api === undefined) return undefined;
-  const project = readProjectConfig({
-    cwd: props.projectRoot,
-    projectRoot: options.projectRoot,
-    tsconfig: props.tsconfig,
-  });
+  const project =
+    props.readOriginal?.() ??
+    readProjectConfig({
+      cwd: props.projectRoot,
+      projectRoot: options.projectRoot,
+      tsconfig: props.tsconfig,
+    });
   if (
     hasProjectPluginEntries(project, options.plugins, options.pluginConfigDir)
   )
