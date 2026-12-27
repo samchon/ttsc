@@ -123,6 +123,12 @@ export namespace BuildExecution {
     return SidecarEnvironment.merge(process.env, extra);
   }
 
+  /** One snapshot for option reporting and execution of this request (#3491). */
+  function compilerEnvReader(extra: NodeJS.ProcessEnv | undefined) {
+    let snapshot: NodeJS.ProcessEnv | undefined;
+    return () => (snapshot ??= compilerEnv(extra));
+  }
+
   /**
    * Build the environment for a native plugin spawn. Injects `TTSC_TSGO_BINARY`
    * and `TTSC_TTSX_BINARY` alongside inherited variables, plus
@@ -959,7 +965,7 @@ export namespace BuildExecution {
    * @evidence contracts/portability.md#os-neutral-implementation Invocation cwd is resolved natively and spawnNative receives executable/argv separately with platform-aware environment merging.
    * @evidence contracts/performance.md#efficient-algorithms Flag selection scans forwarded argument/name text before config IO. An applicable lane includes native cwd/config resolution, binary lookup, argv/env composition without runtime capability work (#1726), complete captured output and diagnostic normalization; one requested command does not bound its native duration or output bytes.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A project probe and effectful terminal invocation establish no retained or shared cross-request result.
+   * @evidence contracts/performance.md#reuse-equivalent-work Compiler selection and the terminal command share one merged environment. The next request takes a fresh snapshot.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources Returned output and diagnostics transfer to the caller without retaining a child handle or config history here. No timeout or output ceiling is supplied; delegated native capture/probe cleanup may be best effort and does not certify descendant release.
    */
@@ -983,17 +989,14 @@ export namespace BuildExecution {
       // beside the point for a flag whose meaning does not presuppose a project.
       // Forward it to tsgo from the invocation directory instead of failing.
     }
-    const tsgo = resolveTsgo({
-      ...options,
-      cwd,
-      env: compilerEnv(options.env),
-    });
+    const env = compilerEnv(options.env);
+    const tsgo = resolveTsgo({ ...options, cwd, env });
     const res = (options.edges?.spawn ?? spawnNative)(
       tsgo.binary,
       [...(options.passthrough ?? [])],
       {
         cwd,
-        env: compilerEnv(options.env),
+        env,
         encoding: "utf8",
       },
     );
@@ -1776,6 +1779,7 @@ export namespace BuildExecution {
   function effectiveOptions(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
+    environment = compilerEnvReader(options.env),
   ): ReturnType<typeof readEffectiveCompilerOptions> {
     const { compilerArgsCwd } = execution.compilerSelection;
     const question = JSON.stringify(options.passthrough ?? []);
@@ -1785,7 +1789,7 @@ export namespace BuildExecution {
       execution.project,
       options.passthrough,
       execution.tsgo.binary,
-      compilerEnv(options.env),
+      environment,
       compilerArgsCwd,
       // A runtime build asks again in each run that compiles.
       () =>
@@ -1795,7 +1799,7 @@ export namespace BuildExecution {
             PluginContentIdentities.open({
               projectRoot: execution.projectRoot,
               cacheDir: path.dirname(options.runtimeCacheDir),
-              env: SidecarEnvironment.merge(process.env, options.env),
+              env: environment(),
             })),
     );
     if (answer !== null)
@@ -1965,7 +1969,8 @@ export namespace BuildExecution {
    * `programFiles` and hidden unless the user's own options list files (#1865);
    * a provenance run lists its sources anyway, and reports them when the caller
    * asked for the Program's files. A resident host's `answered` stands for the
-   * run, and no process starts.
+   * run. Its command already received an environment, so consuming the reply
+   * needs no second copy.
    */
   function runTsgoBuild(
     execution: ReturnType<typeof resolveExecutionContext>,
@@ -1973,8 +1978,8 @@ export namespace BuildExecution {
     args: readonly string[],
     answered?: ResidentCompileReply,
   ): TtscBuildResult {
-    const env = compilerEnv(options.env);
-    const userOptions = effectiveOptions(execution, options);
+    const environment = compilerEnvReader(options.env);
+    const userOptions = effectiveOptions(execution, options, environment);
     const userListedEmitted = userOptions?.("listEmittedFiles") === true;
     const traced = options.onResolutionTrace;
     // A watch cycle's emitting compiler run also answers its Program's
@@ -2060,7 +2065,7 @@ export namespace BuildExecution {
             execution.projectRoot,
             path.dirname(execution.tsconfig),
           ],
-          env,
+          env: environment(),
           encoding: "utf8",
           // The installed compiler starts no process of its own; a custom
           // executable may be a wrapper that does.
@@ -2133,7 +2138,7 @@ export namespace BuildExecution {
               execution.projectRoot,
               path.dirname(execution.tsconfig),
             ],
-            env,
+            env: environment(),
             pipe: execution.tsgo.packageJson !== "",
             reportProgramFiles: options.reportProgramFiles,
             seededEmit: runtimeSeed,
@@ -2163,7 +2168,7 @@ export namespace BuildExecution {
           execution.projectRoot,
           path.dirname(execution.tsconfig),
         ],
-        env,
+        env: environment(),
         pipe: execution.tsgo.packageJson !== "",
         reportProgramFiles: options.reportProgramFiles,
         skipDiagnosticsCheck: options.skipDiagnosticsCheck,
@@ -2887,7 +2892,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing compiler stays an error; no former one is returned.
    * @evidence contracts/common.md#meaningful-documentation The summary states the directory and the failure.
    * @evidence contracts/portability.md#os-neutral-implementation The resolver owns native paths, executable names and environment spelling.
-   * @evidence contracts/performance.md#efficient-algorithms One resolution, or none for a supplied compiler.
+   * @evidence contracts/performance.md#efficient-algorithms One resolution, or none for a supplied compiler. Only environment overrides without an explicit binary need a merged environment for selection.
    * @evidence contracts/performance.md#reuse-equivalent-work A supplied compiler answers for every build of its run; the watch session decides when a former answer stands.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is kept.
    */
@@ -2900,9 +2905,12 @@ export namespace BuildExecution {
       resolveTsgo({
         ...options,
         cwd: projectRoot,
-        // Public options carry overrides; resolver env is a complete snapshot.
-        // Keep the original overrides for per-invocation channel ownership.
-        env: compilerEnv(options.env),
+        // An explicit binary bypasses environment lookup. Without overrides
+        // the resolver already reads the process environment.
+        env:
+          options.binary === undefined && options.env !== undefined
+            ? compilerEnv(options.env)
+            : undefined,
       })
     );
   }

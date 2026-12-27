@@ -3640,6 +3640,7 @@ jobs:
             'test-metro' = 'evidence_cache_stores_fail_closed,evidence_cache_clear_stops_pending_publications,evidence_cache_rewrap_uses_the_new_context,fact_pack_'
             'test-unplugin' = 'linux_watch_,linux_directory_observer_,input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags,vite_compiler_watch_preserves_race_and_fallback_lifetimes'
             'test-ttsc' = @(
+              'watch_type_check_reports,shown_options,ordinary_builds'
               'watch_paths_select_outermost_directories_by_prefix,watch_topology_follows_links_and_replaced_directories'
               'watch_topology_hears_a_package_it_watches_leave,watch_topology_hears_edits_before_the_streams_deliver_them'
               'watch_topology_reports_one_reload_per_config_write_across_lanes,watch_topology_attributes_reconciled_project_changes_to_actual_inputs'
@@ -4128,7 +4129,25 @@ jobs:
             git restore --source=HEAD --worktree -- $claim
             if ($LASTEXITCODE) { throw 'Cannot restore eviction under lock' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction)
+          $compilerEnvironment = [pscustomobject]@{
+            issue = '3491'
+            unit = 'test-ttsc'
+            name = 'compiler_environment_is_prepared_only_for_a_command'
+            reason = 'unused compiler environments'
+          }
+          $environmentOwners = @(
+            'packages/ttsc/src/compiler/internal/build/BuildExecution.ts'
+            'packages/ttsc/src/compiler/internal/readEffectiveCompilerOptions.ts'
+          )
+          try {
+            git restore --source=d4c8496264ec7b3e19bdf82f8656e97ffb4c9597 --worktree -- @environmentOwners
+            if ($LASTEXITCODE) { throw 'Cannot restore the former environment preparation' }
+            Invoke-AuditedUnits 'd4c849626' @($compilerEnvironment)
+          } finally {
+            git restore --source=HEAD --worktree -- @environmentOwners
+            if ($LASTEXITCODE) { throw 'Cannot restore compiler environment sharing' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
