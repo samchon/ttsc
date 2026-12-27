@@ -6,6 +6,7 @@ import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { addPassedLinks } from "./addPassedLinks";
 import type { locateUnresolvedImports } from "./locateUnresolvedImports";
+import { visitWatchGroup } from "./visitWatchGroup";
 import type { watchDirectory } from "./watchDirectory";
 
 /**
@@ -40,10 +41,10 @@ import type { watchDirectory } from "./watchDirectory";
  * @evidence contracts/common.md#clear-and-simple-design This owner holds the unresolved imports and the question to the compiler; `PlaceWatch` hears their places, and the topology only reports builds.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a diagnostic's text nor an event's name decides a build.
  * @evidence contracts/common.md#meaningful-documentation The prose states when the compiler is asked, what requests a build and what the late answer can miss.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation `PlaceWatch` and the listing own every native path.
- * @evidence contracts/performance.md#efficient-algorithms One question to the compiler per set of unresolved imports, and one lookup per file it lists.
- * @evidence contracts/performance.md#reuse-equivalent-work Builds that leave the same imports unresolved share one question to the compiler.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Places and watchers belong to the present unresolved imports, and close releases them.
+ * @evidence contracts/portability.md#os-neutral-implementation Node resolves native paths and reads link targets. Folded keys admit candidates on every filesystem. Only exact paths outside the Program take exclusive ownership.
+ * @evidence contracts/performance.md#efficient-algorithms One question runs at a time. Each answer checks its places and scans files until it finds a change.
+ * @evidence contracts/performance.md#reuse-equivalent-work Equal reports share an answer until a place moves. A failed lookup permits a retry on the next report.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Replacing places drops their name index. The next answer reconciles directory handles, and a failed lookup retires those with no remaining places. Close attempts every remaining handle.
  */
 export class UnresolvedImportWatch {
   private readonly announced = new Set<string>();
@@ -64,6 +65,7 @@ export class UnresolvedImportWatch {
       moved: (place) => this.moved(place),
       onError: topology.onError,
       onMoved: (moved) => {
+        this.named = undefined;
         const told: Place[] = [];
         const known = this.directories();
         const kept: Place[] = [];
@@ -94,21 +96,26 @@ export class UnresolvedImportWatch {
   /**
    * Take what the last build left unresolved.
    *
+   * A different question drops the old names immediately. Its answer can
+   * reuse directory watches. If the lookup fails, only places still under
+   * observation for the same question can keep their watches (#3526).
+   *
    * @param imports Equal texts stand for equal imports; empty for none.
-   * @evidence contracts/common.md#principled-implementation Different imports, or a place that moved since the last answer, ask the compiler again; equal ones only have their nearest directories compared.
+   * @evidence contracts/common.md#principled-implementation A new question, a reported move or a lookup failure calls for a fresh answer. Other reports recheck the current places and watch coverage.
    * @evidence contracts/common.md#clear-and-simple-design One call per completed build carries every transition.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Places of other imports are never kept as an answer for these.
-   * @evidence contracts/common.md#meaningful-documentation The parameter states equality and emptiness.
+   * @evidence contracts/common.md#meaningful-documentation The parameter defines equality and emptiness. The summary explains watch ownership across lookup failures.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The text is compared as given.
    * @evidence contracts/performance.md#efficient-algorithms One comparison, then the work the class states.
-   * @evidence contracts/performance.md#reuse-equivalent-work Equal imports keep their places.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources No unresolved import leaves no place and no watcher.
+   * @evidence contracts/performance.md#reuse-equivalent-work Equal imports keep their places until a new answer replaces them or a move removes them.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources An empty report retires all subscriptions synchronously. A replacement lookup can reuse the previous handles until it succeeds or fails.
    */
   public follow(imports: string): void {
     if (this.closed) return;
     if (imports !== this.imports) {
       this.imports = imports;
       this.announced.clear();
+      this.named = undefined;
       this.places.expect([]);
       this.stale = imports !== "";
     }
@@ -128,15 +135,12 @@ export class UnresolvedImportWatch {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over; that search names the files that appeared.
    * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
    * @evidence contracts/portability.md#os-neutral-implementation A folded spelling prompts a check. The topology's own member lookup and exact spelling decide exclusive delivery.
-   * @evidence contracts/performance.md#efficient-algorithms An event costs a bounded number of lookups however many places wait. Indexing visits each place and its new ancestors once.
+   * @evidence contracts/performance.md#efficient-algorithms Indexing visits each place and its new ancestors once. A named event then needs bounded lookups. A lost name can require checking every place.
    * @evidence contracts/performance.md#reuse-equivalent-work Every event shares one index until the places are replaced.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One index belongs to the present places, and close drops it.
    */
   public hear(location?: string): boolean {
-    if (this.places.places.length === 0) {
-      this.named = undefined;
-      return false;
-    }
+    if (this.places.places.length === 0) return false;
     if (location === undefined) {
       if (
         this.places.places.some(
@@ -237,6 +241,8 @@ export class UnresolvedImportWatch {
    */
   public close(): void {
     this.closed = true;
+    this.imports = "";
+    this.announced.clear();
     this.named = undefined;
     this.places.close();
   }
@@ -259,7 +265,15 @@ export class UnresolvedImportWatch {
           // A failed lookup or registration must not keep a rejected
           // question in place of the next report (#3481).
           this.stale = true;
-          this.topology.onError(error);
+          // Without an answer to reconcile them, retire unused watches even
+          // if reporting one failure throws. A recheck can still have places.
+          visitWatchGroup(
+            [error],
+            (failure) => this.topology.onError(failure),
+            () => {
+              if (this.places.places.length === 0) this.places.settle();
+            },
+          );
         }
         break;
       }
@@ -282,6 +296,7 @@ export class UnresolvedImportWatch {
       ),
       ...passedLinks(places),
     ]);
+    this.named = undefined;
     this.answered = true;
     try {
       this.places.settle();

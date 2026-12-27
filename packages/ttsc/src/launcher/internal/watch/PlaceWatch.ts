@@ -92,7 +92,7 @@ export class PlaceWatch<
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted.
    * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work One assignment.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The former places are released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The former list is released. The caller must settle even an empty list to retire the directory watches and event indexes.
    */
   public expect(places: readonly Place[]): void {
     this.held = places;
@@ -109,9 +109,9 @@ export class PlaceWatch<
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A watch opened on a directory another one replaced is closed instead of trusted.
    * @evidence contracts/common.md#meaningful-documentation The summary states why a directory is looked at twice.
    * @evidence contracts/portability.md#os-neutral-implementation The directory's own identity tells a replacement on every platform.
-   * @evidence contracts/performance.md#efficient-algorithms One question per place and one per distinct ancestor in each round, and a second round only after a watch opened.
+   * @evidence contracts/performance.md#efficient-algorithms Each round checks each place and distinct ancestor, then reconciles the handles. New places and new watches require another round. An empty list needs only cleanup.
    * @evidence contracts/performance.md#reuse-equivalent-work A watch stays while its directory does.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources A retired handle leaves the live map before its close. A failed close cannot certify native release.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources With no places left, discard the queued decision and all indexes. A retired handle leaves the live map before its close. A failed close cannot certify native release.
    */
   public settle(): void {
     let opened = true;
@@ -130,6 +130,14 @@ export class PlaceWatch<
           // They were not asked yet.
           opened = true;
         }
+      }
+      if (this.held.length === 0) {
+        try {
+          this.release();
+        } catch (error) {
+          (retirements ??= []).push(error);
+        }
+        break;
       }
       const directories = this.nearestDirectories();
       for (const directory of this.failed)
@@ -250,6 +258,11 @@ export class PlaceWatch<
   public close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.release();
+  }
+
+  /** An empty observation can be followed by another question (#3526). */
+  private release(): void {
     if (this.scheduled !== undefined) clearImmediate(this.scheduled);
     this.scheduled = undefined;
     this.held = [];
@@ -273,7 +286,6 @@ export class PlaceWatch<
     this.above.clear();
     this.steps.clear();
     this.whole.clear();
-    if (this.held.length === 0) return directories;
     const hears = this.owner.hears();
     const exists = new Map<string, boolean>();
     for (const place of this.held) {
