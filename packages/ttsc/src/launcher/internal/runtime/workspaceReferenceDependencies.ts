@@ -19,7 +19,9 @@ import { resolvePackageTarget } from "../../../internal/resolvePackageTarget";
  * `NODE_OPTIONS`, plus Node's built-in conditions) lets prebuild workers start
  * compiling those packages immediately in parallel beside the entry build,
  * without wasting work on packages that only export compiled JavaScript under
- * the current conditions (samchon/ttsc#2122).
+ * the current conditions (samchon/ttsc#2122). An unreadable hint skips that
+ * branch. A link back to an ancestor stops the branch, while sibling aliases
+ * can select different packages through their own paths (#3472).
  *
  * @param tsconfig Entry project configuration path.
  * @param execArgv Node `process.execArgv` tokens for the current runtime.
@@ -30,8 +32,8 @@ import { resolvePackageTarget } from "../../../internal/resolvePackageTarget";
  * @evidence contracts/common.md#clear-and-simple-design The lexical resolver supplies startup switches. Plugin loading and workspace discovery share the package target algorithm.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package name or condition name such as `development` is hardcoded: active conditions come from Node argv/environment and target extensions come from each package's actual `exports` or `main`.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains why cold-start prebuilding seeds from `references`, how active conditions prevent wasted builds, and the return contract.
- * @evidence contracts/portability.md#os-neutral-implementation Project references use compiler separators. Package targets resolve relative to a file URL before inspecting their native filename.
- * @evidence contracts/performance.md#efficient-algorithms The stack visits each distinct referenced config path once. Each config checks at most three manifest locations. A selected manifest is parsed once per config and its branches inspected under at most two sets of active conditions.
+ * @evidence contracts/portability.md#os-neutral-implementation Project references use compiler separators. Native realpath follows directory links and junctions. Package targets resolve relative to a file URL before inspecting their native filename.
+ * @evidence contracts/performance.md#efficient-algorithms Each distinct path needs at most one physical resolution and three manifest probes. Stack exit marks keep ancestor checks constant time. A selected manifest is parsed once per config and its branches inspected under at most two sets of active conditions.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Discovery runs once when no prior dependency record exists; the hint store owns cross-run persistence.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Only the returned array of config paths survives the call; visited sets and parsed manifests are call-local.
  */
@@ -46,12 +48,25 @@ export function workspaceReferenceDependencies(
     new Set([...conditions, "import"]),
     new Set([...conditions, "require"]),
   ];
-  const visited = new Set<string>([entry]);
-  const queue = [entry];
+  // null marks a consumed or invalid spelling. A cycle is local to the
+  // active branch, so keep its target available to another branch.
+  const visited = new Map<string, string | null>([[entry, null]]);
+  const active = new Set<string>();
+  const stack: ({ current: string; physical: string } | { end: string })[] = [];
+  try {
+    stack.push({ current: entry, physical: fs.realpathSync.native(entry) });
+  } catch {
+    return [];
+  }
   const discovered: string[] = [];
 
-  while (queue.length !== 0) {
-    const current = queue.pop()!;
+  while (stack.length !== 0) {
+    const next = stack.pop()!;
+    if ("end" in next) {
+      active.delete(next.end);
+      continue;
+    }
+    const { current, physical } = next;
     let declared: { references?: unknown };
     try {
       const parsed = readJsoncFile(current);
@@ -63,14 +78,21 @@ export function workspaceReferenceDependencies(
       continue;
     }
     if (!Array.isArray(declared.references)) continue;
+    active.add(physical);
+    stack.push({ end: physical });
     const baseDir = path.dirname(current);
     for (const ref of declared.references) {
       const resolved = projectReferenceConfig(baseDir, ref);
-      if (resolved === undefined || visited.has(resolved)) continue;
-      visited.add(resolved);
-      if (containsNodeModulesSegment(resolved)) continue;
-      if (!fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) continue;
-      queue.push(resolved);
+      if (resolved === undefined) continue;
+      const known = visited.get(resolved);
+      if (known === null) continue;
+      const target = known ?? physicalReference(resolved);
+      if (target === null || active.has(target)) {
+        if (known === undefined) visited.set(resolved, target);
+        continue;
+      }
+      visited.set(resolved, null);
+      stack.push({ current: resolved, physical: target });
       if (packageExportsTypeScriptSource(path.dirname(resolved), conditionSets))
         discovered.push(resolved);
     }
@@ -79,11 +101,17 @@ export function workspaceReferenceDependencies(
   return discovered;
 }
 
-/** Whether `filePath` traverses a `node_modules` path segment. */
-function containsNodeModulesSegment(filePath: string): boolean {
-  return filePath
-    .split(/[\\/]/)
-    .some((segment) => segment.toLowerCase() === "node_modules");
+/** An invalid path or failed lookup cannot veto another workspace hint. */
+function physicalReference(file: string): string | null {
+  if (file.split(/[\\/]/).some((part) => part.toLowerCase() === "node_modules"))
+    return null;
+  try {
+    return fs.statSync(file, { throwIfNoEntry: false })?.isFile()
+      ? fs.realpathSync.native(file)
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -122,10 +150,11 @@ function packageExportsTypeScriptSource(
   configDir: string,
   conditionSets: readonly ReadonlySet<string>[],
 ): boolean {
-  const file = findNearestPackageJson(configDir);
-  if (file === undefined) return false;
+  let file: string | undefined;
   let manifest: { exports?: unknown; main?: unknown };
   try {
+    file = findNearestPackageJson(configDir);
+    if (file === undefined) return false;
     const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
     if (typeof parsed !== "object" || parsed === null) return false;
     manifest = parsed as { exports?: unknown; main?: unknown };

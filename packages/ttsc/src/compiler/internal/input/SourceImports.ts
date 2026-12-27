@@ -8,6 +8,7 @@ import { detachText } from "../../../internal/detachText";
 import { skipComments } from "../../../launcher/internal/skipComments";
 import { readJsonFile } from "../project/readJsonFile";
 import { compilerInputTextBytes } from "./compilerInputTextHash";
+import { literalName } from "./literalName";
 
 /**
  * Read which modules a source names, and whether the members of a Program
@@ -15,16 +16,17 @@ import { compilerInputTextBytes } from "./compilerInputTextHash";
  *
  * A watch asks this only to decide whether the compiler has to be asked. An
  * import counts as unanswered unless a member stands at its own path or at the
- * entry of a package on the importing file's ancestor chain. Text that merely
- * looks like an import costs one question to the compiler.
+ * entry of a package on the importing file's ancestor chain. An earlier
+ * candidate outside the Program leaves the import unanswered (#3483). Text
+ * that merely looks like an import costs one question to the compiler.
  *
  * @evidence contracts/common.md#principled-implementation An import counts as answered only by a member at its own path or at the entry its package's manifest names; everything else is left to the compiler's resolution.
  * @evidence contracts/common.md#clear-and-simple-design Reading a text, indexing the members and comparing the two are one function each, for every watch question about imports.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
  * @evidence contracts/common.md#meaningful-documentation The prose states what the answers decide and what a false match costs.
  * @evidence contracts/portability.md#os-neutral-implementation Relative specifiers are resolved by the native path functions; another spelling of a member only asks once more.
- * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members, and at most one map lookup per ancestor for a known package.
- * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps the member index across edits. Package entries in one scan share successful manifest readings.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members and bounded candidate checks per ancestor for a known package.
+ * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps the member index across edits. A scan shares manifest readings and candidate presence checks.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is kept here.
  */
 export namespace SourceImports {
@@ -282,23 +284,28 @@ export namespace SourceImports {
    *
    * @param specifier A module's name, or the absolute path `read` gave.
    * @param file The importing file, which determines package visibility.
-   * @evidence contracts/common.md#principled-implementation The requested extension limits possible members. Every alternative export target must be accounted for because neither scan knows the active conditions (#3409).
+   * @evidence contracts/common.md#principled-implementation A member answers only after ruling out earlier files and installations. Every alternative export target must be accounted for because neither scan knows the active conditions (#3409).
    * @evidence contracts/common.md#clear-and-simple-design One predicate decides for paths, packages and builtin modules.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What the manifest does not plainly name stays unanswered.
    * @evidence contracts/common.md#meaningful-documentation The parameter states both forms.
    * @evidence contracts/portability.md#os-neutral-implementation Entries are resolved against native folders.
-   * @evidence contracts/performance.md#efficient-algorithms Each target needs a bounded set of member lookups. The first unanswered export ends the check.
-   * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per installation scope and scan. Subpaths share the same parsed manifest.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller drops the readings or the entire index after each scan.
+   * @evidence contracts/performance.md#efficient-algorithms Check only candidates ahead of the first matching member. Missing node_modules folders cost one probe per ancestor across all packages. A competing package needs at most its first directory entry.
+   * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per installation scope and scan. Subpaths share the same parsed manifest. Only the current scan shares filesystem probes.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller drops the readings or the entire index after each scan. Each opened directory closes in finally.
    */
   export function answered(
     answers: Answers,
     specifier: string,
     file: string,
   ): boolean {
-    if (path.isAbsolute(specifier))
-      return stands(answers, path.normalize(specifier));
-    return isBuiltin(specifier) || entryStands(answers, specifier, file);
+    try {
+      if (path.isAbsolute(specifier))
+        return matchingMember(answers, path.normalize(specifier)) !== undefined;
+      return isBuiltin(specifier) || entryStands(answers, specifier, file);
+    } catch {
+      // Failure to inspect an earlier candidate leaves resolution open.
+      return false;
+    }
   }
 }
 
@@ -322,9 +329,11 @@ type Imports = {
 
 /** What the members of one membership answer. */
 type Answers = {
-  /** Only these answers depend on manifests and the imports of one scan. */
+  /** Only these answers depend on disk observations of one scan. */
   readings?: {
     entries: Map<ReadonlySet<string>, Map<string, boolean>>;
+    present: Map<string, boolean>;
+    competing: Map<string, boolean>;
     texts: ParsedTexts;
   };
   /** The members' native paths. */
@@ -353,23 +362,6 @@ const SUPPRESSION_START = Buffer.from("@ts-");
 
 const IMPORT_WORD = Buffer.from("import");
 
-/** Decode escapes and normalize template line endings. Prose may be invalid. */
-function literalName(literal: string, raw: string): string {
-  if (!raw.includes("\\"))
-    return literal[0] === "`" ? raw.replace(/\r\n?/g, "\n") : raw;
-  const { parseExpressionAt }: typeof import("acorn") = require("acorn");
-  try {
-    const node = parseExpressionAt(literal, 0, { ecmaVersion: "latest" });
-    if (node.type === "Literal" && typeof node.value === "string")
-      return node.value;
-    if (node.type === "TemplateLiteral" && node.expressions.length === 0)
-      return node.quasis[0]!.value.cooked ?? raw;
-  } catch {
-    // Keep the original spelling for a conservative compiler question.
-  }
-  return raw;
-}
-
 /** Single-byte white space matched by the import word search. */
 function isBlank(byte: number): boolean {
   return byte === 0x20 || (byte >= 0x09 && byte <= 0x0d);
@@ -390,7 +382,58 @@ function mayBeginName(byte: number): boolean {
   );
 }
 
-/** A sibling installation cannot answer this file's import (#3073). */
+/** The membership can outlive all these observations (#3071). */
+function readings(answers: Answers): NonNullable<Answers["readings"]> {
+  return (answers.readings ??= {
+    entries: new Map(),
+    present: new Map(),
+    competing: new Map(),
+    texts: new ParsedTexts(),
+  });
+}
+
+function present(answers: Answers, file: string): boolean {
+  const seen = readings(answers).present;
+  const known = seen.get(file);
+  if (known !== undefined) return known;
+  const exists = fs.statSync(file, { throwIfNoEntry: false }) !== undefined;
+  seen.set(file, exists);
+  return exists;
+}
+
+/**
+ * A package outside the index can supply any of its entries. An empty
+ * directory left by an uninstall cannot, nor can an absent package (#3483).
+ */
+function competing(answers: Answers, folder: string): boolean {
+  const seen = readings(answers).competing;
+  const known = seen.get(folder);
+  if (known !== undefined) return known;
+  let possible = SCRIPT_ENDINGS.some((suffix) =>
+    present(answers, folder + suffix),
+  );
+  if (!possible && present(answers, folder)) {
+    const directory = fs.opendirSync(folder, { bufferSize: 1 });
+    try {
+      possible = directory.readSync() !== null;
+    } finally {
+      directory.closeSync();
+    }
+  }
+  seen.set(folder, possible);
+  return possible;
+}
+
+/**
+ * A sibling installation cannot answer this file's import (#3073).
+ *
+ * Only look on disk when an ancestor has a member. Per scan, a missing
+ * node_modules costs one stat shared by all names. At a nearer installation
+ * node_modules and @types cost one each, then at most six per package and
+ * six for its declarations (five file endings and one directory). At the
+ * indexed package a plain index.d.ts needs at most seven additional stats
+ * (five beside the package, two before the declaration).
+ */
 function entryStands(
   answers: Answers,
   specifier: string,
@@ -399,8 +442,8 @@ function entryStands(
   const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/s.exec(specifier)!;
   const scopes = answers.packages.get(name!);
   if (!scopes) return false;
-  // A nearer installation with another entry leaves the question open.
-  let directory = path.dirname(path.normalize(file));
+  const start = path.dirname(path.normalize(file));
+  let directory = start;
   let folders = scopes.get(directory);
   while (!folders) {
     const parent = path.dirname(directory);
@@ -408,19 +451,34 @@ function entryStands(
     directory = parent;
     folders = scopes.get(directory);
   }
-  const { entries, texts } = (answers.readings ??= {
-    entries: new Map<ReadonlySet<string>, Map<string, boolean>>(),
-    texts: new ParsedTexts(),
-  });
+
+  // TypeScript-Go's loadModuleFromImmediateNodeModulesDirectory checks the
+  // package before @types at each level, including unindexed installations.
+  const typed = name!.replace(/^@([^/]+)\//, "$1__");
+  for (let base = start; base !== directory; base = path.dirname(base)) {
+    const modules = path.join(base, "node_modules");
+    if (!present(answers, modules)) continue;
+    if (
+      competing(answers, path.join(modules, name!)) ||
+      (present(answers, path.join(modules, "@types")) &&
+        competing(answers, path.join(modules, "@types", typed)))
+    )
+      return false;
+  }
+  const { entries, texts } = readings(answers);
   let known = entries.get(folders);
   if (!known) entries.set(folders, (known = new Map()));
-  let answer = known.get(specifier);
-  if (answer === undefined) {
-    answer = [...folders].some((folder) =>
-      entryAnswered(answers, folder, `.${subpath ?? ""}`, texts),
-    );
-    known.set(specifier, answer);
-  }
+  const cached = known.get(specifier);
+  if (cached !== undefined) return cached;
+  const modules = path.join(directory, "node_modules");
+  const direct = path.join(modules, name!);
+  const installed = folders.has(direct);
+  const folder = installed ? direct : path.join(modules, "@types", typed);
+  const answer =
+    (installed || !competing(answers, direct)) &&
+    folders.has(folder) &&
+    entryAnswered(answers, folder, `.${subpath ?? ""}`, texts);
+  known.set(specifier, answer);
   return answer;
 }
 
@@ -448,16 +506,25 @@ function entryAnswered(
     string,
     unknown
   >;
+  // loadModuleFromNearestNodeModulesDirectory tries TypeScript and
+  // declarations at every ancestor before returning for JavaScript. A JS
+  // member alone cannot rule out an unindexed declaration further up.
+  const supplied = (target: string): boolean => {
+    const member = matchingMember(answers, path.resolve(folder, target));
+    return member !== undefined && /\.(?:[cm]?ts|tsx)$/.test(member);
+  };
   if (exports === undefined || exports === null) {
     if (typesVersions !== undefined) return false;
+    if (
+      entry === "." &&
+      SCRIPT_ENDINGS.some((suffix) => present(answers, folder + suffix))
+    )
+      return false;
     // TypeScript-Go's getPackageFile prefers declarations to main.
     // An unrelated index cannot vouch for a declared target.
     const target =
       entry === "." ? (typings ?? types ?? main ?? "index") : entry;
-    return (
-      typeof target === "string" &&
-      stands(answers, path.resolve(folder, target))
-    );
+    return typeof target === "string" && supplied(target);
   }
   // As in the compiler's loadModuleFromExports, only conditions, arrays and
   // strings can supply a root without an explicit dot entry (#3070).
@@ -477,7 +544,7 @@ function entryAnswered(
       if (
         !target.startsWith("./") ||
         target.includes("*") ||
-        !stands(answers, path.resolve(folder, target))
+        !supplied(target)
       )
         return false;
     } else {
@@ -495,25 +562,50 @@ function entryAnswered(
  * families. Only an implicit ending can also name a directory index here. A
  * more involved substitution stays a compiler question (#3409).
  */
-function stands({ members }: Answers, location: string): boolean {
-  if (members.has(location)) return true;
+function matchingMember(
+  answers: Answers,
+  location: string,
+): string | undefined {
   const extension = path.extname(location);
-  if (extension === ".mjs" || extension === ".cjs") {
-    const stem = location.slice(0, -4);
-    const suffix = extension === ".mjs" ? "mts" : "cts";
-    return (
-      members.has(`${stem}.${suffix}`) || members.has(`${stem}.d.${suffix}`)
-    );
-  }
-  if (extension === ".js" || extension === ".jsx") {
-    const stem = location.slice(0, -extension.length);
-    return SCRIPT_ENDINGS.some((ending) => members.has(stem + ending));
-  }
-  if (/^\.(?:[cm]?ts|tsx|json)$/.test(extension)) return false;
-  const index = path.join(location, "index");
-  return SCRIPT_ENDINGS.some(
-    (ending) => members.has(location + ending) || members.has(index + ending),
-  );
+  const endings = FAMILIES.get(extension);
+  if (endings)
+    return firstMember(answers, location.slice(0, -extension.length), endings);
+  if (answers.members.has(location)) return location;
+  if (extension !== "") return undefined;
+  return firstMember(answers, location, SCRIPT_ENDINGS, true);
 }
 
-const SCRIPT_ENDINGS = [".ts", ".d.ts", ".tsx", ".js", ".jsx"];
+/** No filesystem work until a member could spare a compiler question. */
+function firstMember(
+  answers: Answers,
+  stem: string,
+  endings: readonly string[],
+  allowIndex = false,
+): string | undefined {
+  for (let i = 0; i < endings.length; i++) {
+    const file = stem + endings[i]!;
+    if (!answers.members.has(file)) continue;
+    for (let j = 0; j < i; j++)
+      if (present(answers, stem + endings[j]!)) return undefined;
+    return file;
+  }
+  // A file or a manifest can redirect away from the index altogether.
+  if (!allowIndex) return undefined;
+  const index = firstMember(answers, path.join(stem, "index"), endings);
+  if (
+    index === undefined ||
+    endings.some((ending) => present(answers, stem + ending)) ||
+    present(answers, path.join(stem, "package.json"))
+  )
+    return undefined;
+  return index;
+}
+
+const SCRIPT_ENDINGS = [".ts", ".tsx", ".d.ts", ".js", ".jsx"];
+const FAMILIES = new Map([
+  [".js", SCRIPT_ENDINGS],
+  [".jsx", [".tsx", ".ts", ".d.ts", ".jsx", ".js"]],
+  [".mjs", [".mts", ".d.mts", ".mjs"]],
+  [".cjs", [".cts", ".d.cts", ".cjs"]],
+  [".json", [".d.json.ts", ".json"]],
+]);

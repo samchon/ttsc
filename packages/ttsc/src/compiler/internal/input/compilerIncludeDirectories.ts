@@ -20,7 +20,8 @@ import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath"
  * literal `exclude` names. A default `exclude` is not applied: it consists of
  * the output directories, which the runtime build moves out of the project.
  * Type roots are listed only when `types` holds `"*"`, the only value that
- * makes the compiler list them.
+ * makes the compiler list them. A wildcard in the last component alone never
+ * requires walking an entire volume below its root (#3471).
  *
  * @param configPaths The project's config chain, base configs first.
  * @param compilerArgs The compiler arguments the project is compiled with.
@@ -34,7 +35,7 @@ import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath"
  * @evidence contracts/common.md#clear-and-simple-design One reader of the declarations behind the compiler's directory listing, shared by the build's recorded observations and the watch's registration inspection.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Restated type options and wildcard excludes are never guessed: the former returns undefined, and the latter refuse no descent.
  * @evidence contracts/common.md#meaningful-documentation The prose states which config owns each declaration, what the descent skips and when type roots are listed.
- * @evidence contracts/portability.md#os-neutral-implementation Both separators split wildcard segments and resolve literal config paths through resolveCompilerOptionPath. Package names compare case-insensitively.
+ * @evidence contracts/portability.md#os-neutral-implementation Both separators split wildcard segments. The prefix retains its last separator so native resolution preserves filesystem and drive roots. Package names compare case-insensitively.
  * @evidence contracts/performance.md#efficient-algorithms The project supplies the effective declarations. A manual chain reads each config once. Each include segment is scanned once.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal resolved bases share a walk. Recursive descent wins in either order and every pattern can admit hidden or package directories.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The result holds the include bases, the literal excludes and the type roots, and transfers to the caller.
@@ -48,6 +49,8 @@ export function compilerIncludeDirectories(
   | {
       files: string[];
       includes: { base: string; recursive: boolean }[];
+      /** Volume roots listed for files alone, with no recursive include. */
+      flatRoots?: ReadonlySet<string>;
       /** Recursive bases that also have a literal file pattern (#3287). */
       mixedLiterals?: ReadonlySet<string>;
       descends: (directory: string, name: string) => boolean;
@@ -78,6 +81,7 @@ export function compilerIncludeDirectories(
   // All callers walk the same bases. Merge their depth here, after accounting
   // for the literal segments of every pattern (samchon/ttsc#3058).
   const bases = new Map<string, boolean>();
+  let flatRoots: Set<string> | undefined;
   let mixedLiterals: Set<string> | undefined;
   const includeDir = include?.directory ?? configDir;
   let allowHidden = false;
@@ -92,11 +96,21 @@ export function compilerIncludeDirectories(
       const prior = bases.get(base);
       if (prior === undefined) bases.set(base, recursive);
       else if (prior && !recursive) (mixedLiterals ??= new Set()).add(base);
+      if (recursive) flatRoots?.delete(base);
       continue;
     }
-    const prefix = segments.slice(0, wildcard).join("/") || ".";
+    // The separator distinguishes / from an empty relative prefix, and C:/
+    // from the current directory on drive C (#3471).
+    const prefix =
+      wildcard === 0 ? "." : segments.slice(0, wildcard).join("/") + "/";
     const base = resolve(prefix, includeDir);
-    if (bases.get(base) === false) (mixedLiterals ??= new Set()).add(base);
+    const prior = bases.get(base);
+    if (prior === false) (mixedLiterals ??= new Set()).add(base);
+    // A recursive walk from another base can pass through an ordinary flat
+    // base. A volume root has no such ancestor.
+    if (wildcard + 1 !== segments.length) flatRoots?.delete(base);
+    else if (prior !== true && path.dirname(base) === base)
+      (flatRoots ??= new Set()).add(base);
     bases.set(base, true);
     for (let i = wildcard; i < segments.length; i++) {
       const segment = segments[i]!;
@@ -132,8 +146,10 @@ export function compilerIncludeDirectories(
         ? []
         : strings(files.entries).map((spec) => resolve(spec, files.directory)),
     includes: Array.from(bases, ([base, recursive]) => ({ base, recursive })),
+    flatRoots,
     mixedLiterals,
     descends: (directory, name) =>
+      !flatRoots?.has(directory) &&
       (allowHidden || !name.startsWith(".")) &&
       (allowPackages || !PACKAGE_FOLDERS.has(name.toLowerCase())) &&
       !excluded.has(path.join(directory, name)),
