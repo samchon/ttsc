@@ -9,8 +9,9 @@
 #   tests     test files, from the repository root. Every Test function of a Go
 #             file must fail, and so must the unit that a TypeScript file under
 #             tests/test-*/src/features is named after.
-#   failures  texts that the failing run must print. Copy them from the assertion
-#             that detects the defect, never from a compile or import error.
+#   failures  texts from the assertions that detect the defect, never from a
+#             compile or import error. Every test of the case must print one of
+#             them, and each must come from a test of the case.
 #   with      optional: helpers and fixtures that the tests need and the base
 #             commit does not have
 #   os        optional: Node platform names, ["linux"] by default. Use "win32"

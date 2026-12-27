@@ -61,6 +61,8 @@ function admit(entry) {
 
 // Lay the cases' files over the base tree, or the base's product files over
 // this tree, then run the tests and return the cases that failed as they say.
+// Only the output of a case's own tests counts for it. An import or compile
+// error elsewhere in the run therefore cannot borrow another case's text.
 function attempt(selected) {
   const [{ revert }] = selected;
   restore("HEAD", TREE);
@@ -74,25 +76,27 @@ function attempt(selected) {
     ]);
   }
   const files = [...new Set(selected.flatMap((entry) => entry.tests))];
-  const outputs = [
+  const outputs = new Map([
     ...runGo(files.filter((file) => file.endsWith(".go"))),
     ...runUnits(
       files.filter((file) => file.endsWith(".ts")),
       JSON.stringify(revert ?? selected.map((entry) => entry.with ?? [])),
     ),
-  ].join("\n");
+  ]);
   restore("HEAD", TREE);
   return selected.filter((entry) => {
-    const missing = [
-      ...entry.tests
-        .flatMap(namesOf)
-        .filter(
-          (name) =>
-            !outputs.includes(`--- FAIL: ${name} (`) &&
-            !outputs.includes(`- ${name}: FAILED`),
-        ),
-      ...entry.failures.filter((text) => !outputs.includes(text)),
-    ];
+    const missing = [];
+    const own = [];
+    for (const file of entry.tests)
+      for (const name of namesOf(file)) {
+        const output = outputs.get(`${file} ${name}`);
+        if (output === undefined) missing.push(`a failure of ${name}`);
+        else if (!entry.failures.some((text) => output.includes(text)))
+          missing.push(`a registered text in the output of ${name}`);
+        own.push(output ?? "");
+      }
+    for (const text of entry.failures)
+      if (!own.some((output) => output.includes(text))) missing.push(text);
     for (const text of missing) console.log(`${entry.label} lacks: ${text}`);
     return missing.length === 0;
   });
@@ -111,7 +115,8 @@ function namesOf(file) {
 }
 
 // Modules outside go.work run in their own module graph, as in
-// config/test-go.mjs.
+// config/test-go.mjs. Answers what each failed test printed, its subtests
+// included, by its file and name.
 function runGo(files) {
   const { COMPILE } = platformPackage;
   const modules = new Map();
@@ -125,23 +130,50 @@ function runGo(files) {
     );
     modules.set(module, packages);
   }
-  return [...modules].map(([module, packages]) =>
-    execute(
+  const printed = new Map();
+  for (const [module, packages] of modules) {
+    const output = execute(
       "go",
       [
         "test",
         ...COMPILE.flags,
         "-vet=off",
         "-count=1",
-        "-v",
+        "-json",
         "-run",
         `^(${[...names].join("|")})$`,
         ...packages,
       ],
       module,
       { ...COMPILE.env, ...(module === "" ? {} : { GOWORK: "off" }) },
-    ),
+    );
+    for (const line of output.split("\n")) {
+      if (!line.startsWith("{")) continue;
+      const { Output, Package, Test } = JSON.parse(line);
+      if (Test === undefined || Output === undefined) continue;
+      const key = `${Package} ${Test.split("/")[0]}`;
+      printed.set(key, (printed.get(key) ?? "") + Output);
+    }
+  }
+  return files.flatMap((file) =>
+    namesOf(file).flatMap((name) => {
+      const output = printed.get(`${importPathOf(file)} ${name}`);
+      return output?.includes(`--- FAIL: ${name} (`)
+        ? [[`${file} ${name}`, output]]
+        : [];
+    }),
   );
+}
+
+function importPathOf(file) {
+  const directory = path.posix.dirname(file);
+  for (let at = directory; at !== "."; at = path.posix.dirname(at)) {
+    const manifest = path.join(root, at, "go.mod");
+    if (!fs.existsSync(manifest)) continue;
+    const [, module] = /^module (\S+)/m.exec(fs.readFileSync(manifest, "utf8"));
+    return path.posix.join(module, path.posix.relative(at, directory));
+  }
+  throw new Error(`${file} lies in no module`);
 }
 
 function moduleOf(directory) {
@@ -153,7 +185,8 @@ function moduleOf(directory) {
 }
 
 // The units import the built JavaScript of these packages, so it must come from
-// the tree under test.
+// the tree under test. The runner prints a unit's output as one block that ends
+// with the line of its result, so the text above that line is its own.
 function runUnits(files, tree) {
   if (files.length === 0) return [];
   if (built !== tree) {
@@ -174,23 +207,32 @@ function runUnits(files, tree) {
   const packages = new Map();
   for (const file of files) {
     const [, owner] = /^(tests\/test-[^/]+)\//.exec(file);
-    packages.set(owner, [
-      ...(packages.get(owner) ?? []),
-      path.posix.basename(file),
-    ]);
+    packages.set(owner, [...(packages.get(owner) ?? []), file]);
   }
-  return [...packages].map(([owner, names]) =>
-    execute(
+  return [...packages].flatMap(([owner, units]) => {
+    const output = execute(
       process.execPath,
       [
         "--import",
         "../../config/register-unit-loader.mjs",
         "src/index.ts",
-        `--include=${names.join(",")}`,
+        `--include=${units.map((file) => path.posix.basename(file)).join(",")}`,
       ],
       owner,
-    ),
-  );
+    );
+    const blocks = new Map(
+      [...output.matchAll(/([\s\S]*?)^  - (\w+): (.*)$/gm)].map(
+        ([, text, name, result]) => [name, { result, text }],
+      ),
+    );
+    return units.flatMap((file) => {
+      const name = path.posix.basename(file, ".ts");
+      const block = blocks.get(name);
+      return block?.result.trimEnd() === "FAILED"
+        ? [[`${file} ${name}`, block.text]]
+        : [];
+    });
+  });
 }
 
 function restore(source, files) {
