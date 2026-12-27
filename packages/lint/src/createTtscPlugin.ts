@@ -156,14 +156,14 @@ export default function createTtscPlugin(
 /**
  * The factory with its config reader and evaluator supplied together.
  *
- * Which inputs a descriptor names, what it stores and when it asks for another
- * evaluation follow from the evaluator's results. A unit test passes them, so
- * those decisions need no `ttsx` process.
+ * Discovery reads the selected config once. The same bytes decide the host
+ * digest, the JSON shortcut and the lookup key (#3467). The evaluator records
+ * its own dependencies, which are checked again before caching its answer.
  *
- * @evidence contracts/common.md#principled-implementation Entry validation, config discovery and the merge of evaluated bases decide the descriptor from the evaluator's answers, whichever process produced them.
+ * @evidence contracts/common.md#principled-implementation A single reading keeps the JSON decision consistent with the descriptor's digest. Evaluated configs also require fresh dependency proofs for reuse.
  * @evidence contracts/common.md#clear-and-simple-design The evaluator supplies the config reads and execution. The default export uses the filesystem and an isolated ttsx run.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A supplied answer passes the same validation, cache and freshness checks as a ttsx result; no branch recognizes a test.
- * @evidence contracts/common.md#meaningful-documentation The comment states what depends on the evaluator and why it is supplied.
+ * @evidence contracts/common.md#meaningful-documentation The comment distinguishes the shared discovery read from the later validation of evaluator results.
  */
 export function describeLintPlugin(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
@@ -262,7 +262,7 @@ type LintConfigEvaluator = {
    */
   cached: boolean;
 
-  /** Read the entry config for contributor discovery. Defaults to Node's filesystem. */
+  /** Read the entry config for discovery. Defaults to Node's filesystem. */
   readConfig?: (file: string) => Buffer;
 
   /** Evaluates a config whose `extends` chain so far is `chain`, itself last. */
@@ -313,31 +313,9 @@ function resolveConfigFileContributors(
   hostInputRealpaths: Record<string, string | null>;
   hostInputs: string[];
 } {
-  const configFile = readConfigFileOption(context);
-  const explicitConfigPath =
-    configFile === undefined
-      ? undefined
-      : path.resolve(pluginConfigBaseDir(context), configFile);
-  const discovery: ReturnType<typeof discoverLintConfigFile> =
-    explicitConfigPath === undefined
-      ? discoverLintConfigFile(context, evaluator.readConfig)
-      : (() => {
-          const observed = observeConfigCandidate(
-            explicitConfigPath,
-            evaluator.readConfig,
-          );
-          return {
-            configPath: explicitConfigPath,
-            hostInputHashes:
-              observed.hash === undefined
-                ? {}
-                : { [explicitConfigPath]: observed.hash },
-            hostInputRealpaths: { [explicitConfigPath]: observed.realpath },
-            hostInputs: [explicitConfigPath],
-          };
-        })();
-  const { configPath } = discovery;
-  if (!configPath || !fs.existsSync(configPath)) {
+  const discovery = discoverLintConfigFile(context, evaluator.readConfig);
+  const { selected } = discovery;
+  if (selected === undefined) {
     return {
       contributors: [],
       hostInputHashes: discovery.hostInputHashes,
@@ -346,7 +324,8 @@ function resolveConfigFileContributors(
     };
   }
 
-  const evaluation = readConfigPluginEntries(configPath, context, evaluator);
+  const { file: configPath } = selected;
+  const evaluation = readConfigPluginEntries(selected, context, evaluator);
   const entries = evaluation.entries;
   const out = normalizeContributors(entries, configPath);
   const dependencyInputs: string[] = [];
@@ -402,7 +381,7 @@ function resolveConfigFileContributors(
       hash = dependency.digest;
     } else if (
       observed !== undefined &&
-      (dependency.kind === "entry" || !observed.existsAsFile)
+      (dependency.kind === "entry" || observed.kind !== "file")
     ) {
       // The public host-input contract uses null for a missing path and one
       // fixed digest for a directory, which stays an exact file candidate.
@@ -459,7 +438,28 @@ const DIRECTORY_INPUT_HASH = createHash("sha256")
 /** The digest of an entry or an optional file that is not there. */
 const MISSING_DIGEST = createHash("sha256").update("missing\0").digest("hex");
 
-const ABSENT_CANDIDATE = { existsAsFile: false, hash: null, realpath: null };
+const ABSENT_CANDIDATE = {
+  kind: "absent",
+  hash: null,
+  realpath: null,
+} as const;
+
+/** An unreadable file still needs evaluation but supplies no cache key. */
+type ConfigCandidate =
+  | typeof ABSENT_CANDIDATE
+  | { kind: "directory"; hash: string; realpath: string | null }
+  | {
+      kind: "file";
+      content?: Buffer;
+      hash?: string;
+      realpath: string | null;
+    };
+
+/** Explicit directories reach the evaluator so it can report the error. */
+type SelectedConfig = {
+  file: string;
+  observed: Exclude<ConfigCandidate, typeof ABSENT_CANDIDATE>;
+};
 
 function hostInputRealpath(file: string): string | null {
   try {
@@ -477,11 +477,7 @@ function hostInputRealpath(file: string): string | null {
 function observeConfigCandidate(
   file: string,
   read: (file: string) => Buffer = fs.readFileSync,
-): {
-  existsAsFile: boolean;
-  hash?: string | null;
-  realpath: string | null;
-} {
+): ConfigCandidate {
   let stat: fs.Stats | undefined;
   try {
     // Most candidates do not exist, and an exception costs more than the read.
@@ -492,15 +488,17 @@ function observeConfigCandidate(
   if (stat === undefined) return ABSENT_CANDIDATE;
   const realpath = hostInputRealpath(file);
   if (stat.isDirectory()) {
-    return { existsAsFile: false, hash: DIRECTORY_INPUT_HASH, realpath };
+    return { kind: "directory", hash: DIRECTORY_INPUT_HASH, realpath };
   }
   try {
-    const hash = createHash("sha256").update(read(file)).digest("hex");
+    const content = read(file);
+    const hash = createHash("sha256").update(content).digest("hex");
     // Only a directory may publish the host's directory marker (#3343).
-    if (hash === DIRECTORY_INPUT_HASH) return { existsAsFile: true, realpath };
-    return { existsAsFile: true, hash, realpath };
+    if (hash === DIRECTORY_INPUT_HASH)
+      return { kind: "file", content, realpath };
+    return { kind: "file", content, hash, realpath };
   } catch {
-    return { existsAsFile: true, hash: null, realpath };
+    return { kind: "file", realpath };
   }
 }
 
@@ -509,7 +507,7 @@ function discoverLintConfigFile(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
   read: LintConfigEvaluator["readConfig"],
 ): {
-  configPath?: string;
+  selected?: SelectedConfig;
   hostInputHashes: Record<string, string | null>;
   hostInputRealpaths: Record<string, string | null>;
   hostInputs: string[];
@@ -517,46 +515,48 @@ function discoverLintConfigFile(
   const hostInputHashes: Record<string, string | null> = {};
   const hostInputRealpaths: Record<string, string | null> = {};
   const hostInputs: string[] = [];
+  const inputs = { hostInputHashes, hostInputRealpaths, hostInputs };
+  const observe = (file: string): ConfigCandidate => {
+    const observed = observeConfigCandidate(file, read);
+    hostInputs.push(file);
+    if (observed.hash !== undefined) hostInputHashes[file] = observed.hash;
+    hostInputRealpaths[file] = observed.realpath;
+    return observed;
+  };
+  const configFile = readConfigFileOption(context);
+  if (configFile !== undefined) {
+    const file = path.resolve(pluginConfigBaseDir(context), configFile);
+    const observed = observe(file);
+    return observed.kind === "absent"
+      ? inputs
+      : { ...inputs, selected: { file, observed } };
+  }
   const visitedDirectories = new Set<string>();
   for (const origin of discoveryConfigBaseDirs(context)) {
     for (let directory = origin; ; directory = path.dirname(directory)) {
       if (visitedDirectories.has(directory)) break;
       visitedDirectories.add(directory);
+      let selected: SelectedConfig | undefined;
       const matches: string[] = [];
       for (const name of LINT_CONFIG_FILENAMES) {
-        const candidate = path.join(directory, name);
-        const absolute = path.resolve(candidate);
-        if (Object.hasOwn(hostInputRealpaths, absolute)) {
-          continue;
-        }
-        const observed = observeConfigCandidate(absolute, read);
-        hostInputs.push(absolute);
-        if (observed.hash !== undefined) {
-          hostInputHashes[absolute] = observed.hash;
-        }
-        hostInputRealpaths[absolute] = observed.realpath;
-        if (observed.existsAsFile) matches.push(candidate);
-      }
-      if (matches.length === 1) {
-        return {
-          configPath: matches[0],
-          hostInputHashes,
-          hostInputRealpaths,
-          hostInputs,
-        };
+        const file = path.resolve(directory, name);
+        if (Object.hasOwn(hostInputRealpaths, file)) continue;
+        const observed = observe(file);
+        if (observed.kind !== "file") continue;
+        selected ??= { file, observed };
+        matches.push(name);
       }
       if (matches.length > 1) {
         throw new Error(
-          `@ttsc/lint: multiple lint config files found in ${directory} (${matches
-            .map((file) => path.basename(file))
-            .join(", ")}); set "configFile" explicitly`,
+          `@ttsc/lint: multiple lint config files found in ${directory} (${matches.join(", ")}); set "configFile" explicitly`,
         );
       }
+      if (selected !== undefined) return { ...inputs, selected };
       const parent = path.dirname(directory);
       if (parent === directory) break;
     }
   }
-  return { hostInputHashes, hostInputRealpaths, hostInputs };
+  return inputs;
 }
 
 /**
@@ -637,7 +637,7 @@ function tsconfigBaseDir(
 }
 
 function readConfigPluginEntries(
-  configPath: string,
+  selected: SelectedConfig,
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
   evaluator: LintConfigEvaluator,
 ): ConfigPluginEvaluation {
@@ -648,23 +648,28 @@ function readConfigPluginEntries(
   // is a real subprocess, and a host that only wanted to know whether there
   // were contributors would otherwise depend on a launcher being resolvable and
   // on a compiler accepting one more invocation.
-  if (jsonConfigDeclaresNoContributor(configPath, evaluator.readConfig)) {
+  if (jsonConfigDeclaresNoContributor(selected)) {
     return { dependencies: [], entries: [] };
   }
   // Every other config uses the same isolated evaluator. Executable config can
   // name contributor packages whose top-level code writes to stdout, so loading
   // it in this host process would corrupt CLI JSON or preface the first LSP
   // frame.
-  return readEvaluatedConfigPlugins(configPath, context, evaluator);
+  return readEvaluatedConfigPlugins(selected, context, evaluator);
 }
 
-function jsonConfigDeclaresNoContributor(
-  configPath: string,
-  read: (file: string) => Buffer = fs.readFileSync,
-): boolean {
-  if (path.extname(configPath).toLowerCase() !== ".json") return false;
+function jsonConfigDeclaresNoContributor({
+  file,
+  observed,
+}: SelectedConfig): boolean {
+  if (
+    observed.kind !== "file" ||
+    observed.content === undefined ||
+    path.extname(file).toLowerCase() !== ".json"
+  )
+    return false;
   try {
-    const value = ConfigJsonText.parse(read(configPath).toString("utf8"));
+    const value = ConfigJsonText.parse(observed.content.toString("utf8"));
     return !configMayDeclareContributor(value);
   } catch {
     // A malformed config is the evaluator's diagnostic to report, not this
@@ -713,14 +718,18 @@ function configMayDeclareContributor(value: unknown): boolean {
  * its resolution root only bounds which directories it records.
  */
 function readEvaluatedConfigPlugins(
-  configPath: string,
+  selected: SelectedConfig,
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
   evaluator: LintConfigEvaluator,
 ): ConfigPluginEvaluation {
+  const { file: configPath, observed } = selected;
   const resolutionRoot = path.resolve(pluginConfigBaseDir(context));
-  const cacheKey = evaluator.cached
-    ? configCacheKey("plugins", configPath, evaluator.readConfig)
-    : "";
+  const cacheKey =
+    evaluator.cached &&
+    observed.kind === "file" &&
+    observed.content !== undefined
+      ? configCacheKey("plugins", configPath, observed.content)
+      : undefined;
   if (cacheKey) {
     const cached = readConfigPluginCache(cacheKey, configPath, resolutionRoot);
     // Re-validate cached entries before trusting them: a contributor's
@@ -730,7 +739,7 @@ function readEvaluatedConfigPlugins(
     if (
       cached &&
       cached.entries.every(isValidConfigPluginEntry) &&
-      configDependenciesAreCurrent(cached.dependencies)
+      configDependenciesAreCurrent(cached.dependencies, selected)
     ) {
       return cached;
     }
@@ -743,7 +752,18 @@ function readEvaluatedConfigPlugins(
   for (let attempt = 0; attempt < 3; attempt++) {
     evaluation = evaluateConfigPlugins(configPath, context, evaluator);
     if (configDependenciesAreCurrent(evaluation.dependencies)) {
-      if (cacheKey)
+      // A save can leave a current evaluation for different bytes. It cannot
+      // be published under the key of the earlier discovery (#3467).
+      if (
+        cacheKey &&
+        evaluation.dependencies.some(
+          (input) =>
+            input.kind === "file" &&
+            input.path === configPath &&
+            input.digest === observed.hash &&
+            input.realpath === observed.realpath,
+        )
+      )
         writeConfigCache(cacheKey, evaluation, configPath, resolutionRoot);
       return evaluation;
     }
@@ -1190,20 +1210,13 @@ function configCacheDir(
 /**
  * Content-addressed cache key for a lint config file. Mirrors the Go sidecar's
  * `configCacheKey`: a version tag, a namespace `kind`, the config's absolute
- * path, and its exact bytes. Returns "" — a "do not cache" signal — when the
- * file cannot be read.
+ * path, and its exact bytes.
  */
 function configCacheKey(
   kind: string,
   configPath: string,
-  read: (file: string) => Buffer = fs.readFileSync,
+  content: Buffer,
 ): string {
-  let content: Buffer;
-  try {
-    content = read(configPath);
-  } catch {
-    return "";
-  }
   return createHash("sha256")
     .update(CONFIG_CACHE_VERSION)
     .update("\0")
@@ -1268,11 +1281,17 @@ function writeNativeConfigCache(
   value: Record<string, unknown>,
   dependencies: readonly ConfigDependencyFingerprint[],
 ): void {
-  // The key names the bytes read here, and the check below proves them.
-  const cacheKey = configCacheKey("config-graph", configPath);
-  if (cacheKey === "" || !configDependenciesAreCurrent(dependencies)) return;
+  // A typed base may have been read only by the isolated evaluator. Observe
+  // it now so validation and the native key refer to the same bytes.
+  const observed = observeConfigCandidate(configPath);
+  if (
+    observed.kind !== "file" ||
+    observed.content === undefined ||
+    !configDependenciesAreCurrent(dependencies, { file: configPath, observed })
+  )
+    return;
   writeConfigCache(
-    cacheKey,
+    configCacheKey("config-graph", configPath, observed.content),
     { value, dependencies, dependenciesTracked: true },
     configPath,
     resolutionRoot,
@@ -1417,18 +1436,33 @@ function isValidDependencyEntries(
   );
 }
 
+/**
+ * A cache key already supplies a fresh observation of the entry. Require its
+ * fingerprint in the graph and check every other dependency on disk. After an
+ * evaluation the earlier discovery is stale, so check the entry afresh too.
+ */
 function configDependenciesAreCurrent(
   dependencies: readonly ConfigDependencyFingerprint[],
+  selected?: SelectedConfig,
 ): boolean {
   if (dependencies.length === 0) return false;
-  return dependencies.every((dependency) => {
-    if (
-      !dependency.identityStable ||
-      dependency.realpath !== hostInputRealpath(dependency.path)
-    ) {
-      return false;
-    }
+  let found = selected === undefined;
+  const current = dependencies.every((dependency) => {
+    if (!dependency.identityStable) return false;
     if (!/^[0-9a-f]{64}$/.test(dependency.digest)) return false;
+    if (
+      selected !== undefined &&
+      dependency.kind === "file" &&
+      dependency.path === selected.file
+    ) {
+      found = true;
+      return (
+        dependency.realpath === selected.observed.realpath &&
+        dependency.digest === selected.observed.hash
+      );
+    }
+    if (dependency.realpath !== hostInputRealpath(dependency.path))
+      return false;
     if (dependency.entries !== undefined) {
       return Object.entries(dependency.entries).every(
         ([name, digest]) =>
@@ -1451,6 +1485,7 @@ function configDependenciesAreCurrent(
       return false;
     }
   });
+  return current && found;
 }
 
 function configDirectoryDigest(location: string): string {
