@@ -7,7 +7,8 @@ import { id, kw, param, print, ref } from "../../internal/helpers";
  * Verifies printing of the remaining structural type nodes.
  *
  * Function type, tuple, `keyof`, `readonly T[]`, `unique symbol`, indexed
- * access `T[K]`, `typeof value`, and a parenthesized union.
+ * access `T[K]`, `typeof value`, `typeof ns.f<T, string>`, and a parenthesized
+ * union.
  *
  * 1. Function, tuple, type operators, indexed access, type query and parenthesized
  *    union preserve their specialized type forms.
@@ -16,7 +17,7 @@ import { id, kw, param, print, ref } from "../../internal/helpers";
  *
  * @evidence contracts/testing.md#behavioral-verification Function, tuple, type operators, indexed access, type query and parenthesized union preserve their specialized type forms.
  * @evidence contracts/testing.md#independent-expectations Each literal type expectation independently fixes arrow, brackets, operators and query spelling.
- * @evidence contracts/testing.md#distinguishing-cases Keyof/readonly/unique operators, tuple versus array and explicit grouped union distinguish structurally different types.
+ * @evidence contracts/testing.md#distinguishing-cases Keyof/readonly/unique operators, a query with and without type arguments, tuple versus array and explicit grouped union distinguish structurally different types.
  * @evidence contracts/testing.md#execution-ownership Factory unit TestExecutor discovers test_structural_types. Calls structural type constructors and print; precedence-intensive variants belong to contextual_type_parentheses.
  */
 export const test_structural_types = (): void => {
@@ -75,6 +76,16 @@ export const test_structural_types = (): void => {
     "query",
     print(factory.createTypeQueryNode(id("value"))),
     "typeof value",
+  );
+  TestValidator.equals(
+    "instantiated query",
+    print(
+      factory.createTypeQueryNode(factory.createQualifiedName(id("ns"), "f"), [
+        ref("T"),
+        kw(SyntaxKind.StringKeyword),
+      ]),
+    ),
+    "typeof ns.f<T, string>",
   );
   TestValidator.equals(
     "paren",

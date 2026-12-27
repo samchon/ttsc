@@ -1,4 +1,4 @@
-import type { EntityName, TypeQueryNode } from "../../ast";
+import type { EntityName, TypeNode, TypeQueryNode } from "../../ast";
 import { make } from "../internal/make";
 
 /**
@@ -6,7 +6,8 @@ import { make } from "../internal/make";
  *
  * The `typeof ` keyword prints in front of the queried entity name, which may
  * be a qualified name such as `typeof ns.value`. This yields the type of a
- * value rather than referencing a type directly.
+ * value rather than referencing a type directly. With `typeArguments` it is the
+ * type of the instantiated value, as in `typeof foo<string>`.
  *
  * Given the entity name `foo`, the printer renders:
  *
@@ -16,14 +17,15 @@ import { make } from "../internal/make";
  *
  * @author Jeongho Nam - https://github.com/samchon
  * @param exprName The queried entity name.
+ * @param typeArguments The type arguments that instantiate it, if any.
  * @returns The created {@link TypeQueryNode}.
  * @evidence contracts/common.md#principled-implementation
  *   The EntityName child identifies the value being queried in a type position;
  *   TypeQueryNode preserves this meaning separately from a prefix type operator.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   One entity-name field represents the supported query surface without a
- *   symbol resolver or speculative generic-argument extension.
+ *   The entity name and its optional type arguments are the whole query syntax;
+ *   no symbol resolver takes part.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   No queried name selects a hardcoded type and no compiler lookup result is
@@ -33,5 +35,7 @@ import { make } from "../internal/make";
  *   JSDoc describes the queried value name and typeof type syntax, showing the
  *   bare query rather than adding a statement terminator.
  */
-export const createTypeQueryNode = (exprName: EntityName): TypeQueryNode =>
-  make("TypeQueryNode", { exprName });
+export const createTypeQueryNode = (
+  exprName: EntityName,
+  typeArguments?: readonly TypeNode[],
+): TypeQueryNode => make("TypeQueryNode", { exprName, typeArguments });

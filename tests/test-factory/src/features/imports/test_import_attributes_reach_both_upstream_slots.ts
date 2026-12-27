@@ -4,8 +4,8 @@ import factory from "../../../../../packages/factory/src/index";
 import { id, print, str } from "../../internal/helpers";
 
 /**
- * Verifies the two factories that upstream gives an `attributes` parameter
- * accept and print one.
+ * Verifies the import type and the `@import` tag take `attributes` where
+ * upstream does and print them.
  *
  * `createImportTypeNode` took `isTypeOf` last and had no `attributes` slot at
  * all, and `createJSDocImportTag` had none either — so a caller ported from

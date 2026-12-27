@@ -5,8 +5,11 @@ import type {
   Expression,
   ForInitializer,
   Identifier,
+  ImportAttributes,
   JSDocTypeLiteral,
   ModifierLike,
+  ModuleBody,
+  ModuleDeclaration,
   Node,
   SourceFile,
   Statement,
@@ -510,6 +513,27 @@ export class TsPrinter {
     );
   }
 
+  /**
+   * The name of a module declaration and what follows it. A declaration as the
+   * body of another one continues its name: `namespace A.B { ... }`.
+   */
+  private moduleName(node: ModuleDeclaration): Doc {
+    const body: ModuleBody | undefined = node.body;
+    return concat([
+      this.emit(node.name),
+      body === undefined
+        ? ";"
+        : body.kind === "ModuleDeclaration"
+          ? concat([".", this.withComments(body, this.moduleName(body))])
+          : concat([" ", this.emit(body)]),
+    ]);
+  }
+
+  /** The `with { ... }` behind the module specifier of an import or export. */
+  private attributes(attributes: ImportAttributes | undefined): Doc {
+    return attributes ? concat([" ", this.emit(attributes)]) : "";
+  }
+
   private optType(type: Node | undefined): Doc {
     return type ? concat([": ", this.emit(type)]) : "";
   }
@@ -843,7 +867,11 @@ export class TsPrinter {
           "]",
         ]);
       case "TypeQueryNode":
-        return concat(["typeof ", this.emit(node.exprName)]);
+        return concat([
+          "typeof ",
+          this.emit(node.exprName),
+          this.typeArguments(node.typeArguments),
+        ]);
       case "ExpressionWithTypeArguments":
         // heritage clauses take a LeftHandSideExpression: `class A extends
         // (X || Y) {}` does not parse without the parentheses, and a bare comma
@@ -1097,6 +1125,7 @@ export class TsPrinter {
             ? concat([this.emit(node.importClause), " from "])
             : "",
           this.emit(node.moduleSpecifier),
+          this.attributes(node.attributes),
           ";",
         ]);
       case "ImportClause": {
@@ -1137,6 +1166,7 @@ export class TsPrinter {
           node.moduleSpecifier
             ? concat([" from ", this.emit(node.moduleSpecifier)])
             : "",
+          this.attributes(node.attributes),
           ";",
         ]);
       case "NamedExports":
@@ -1333,8 +1363,7 @@ export class TsPrinter {
             : node.flags === NodeFlags.Namespace
               ? "namespace "
               : "module ",
-          this.emit(node.name),
-          node.body ? concat([" ", this.emit(node.body)]) : ";",
+          this.moduleName(node),
         ]);
       case "ModuleBlock":
         return this.statementBlock(node.statements.map((s) => this.emit(s)));
@@ -1927,10 +1956,7 @@ export class TsPrinter {
             ? concat([this.emit(node.importClause), " from "])
             : "",
           this.emit(node.moduleSpecifier),
-          // `@import { a } from "m" with { type: "json" }` — the same trailing
-          // form an import declaration uses, which is why the attributes node
-          // emits itself here rather than being unwrapped.
-          node.attributes ? concat([" ", this.emit(node.attributes)]) : "",
+          this.attributes(node.attributes),
           this.jsDocComment(node.comment),
         ]);
       case "JSDocTemplateTag":

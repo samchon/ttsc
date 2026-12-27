@@ -9,7 +9,7 @@ const a = () => id("a");
 const b = () => id("b");
 
 /**
- * Verifies Exhaustively print every convenience operator alias.
+ * Verifies every convenience operator alias prints its operator.
  *
  * Each binary / prefix / postfix helper is exercised once, confirming it
  * delegates to the right operator token — full structural coverage of the alias

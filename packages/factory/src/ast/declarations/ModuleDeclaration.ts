@@ -28,7 +28,10 @@ export interface ModuleDeclaration {
   /** Identifier namespace/module name or quoted external module name. */
   name: ModuleName;
 
-  /** Braced or nested declaration body; absent for a bodyless declaration. */
+  /**
+   * Braced body, or a declaration that continues the name as in `namespace
+   * A.B`; absent for a bodyless declaration.
+   */
   body?: ModuleBody;
 
   /**

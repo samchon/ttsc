@@ -121,5 +121,18 @@
       "packages/lint/linthost/storybook_rules_read_the_meta_and_its_stories_test.go"
     ],
     "failures": ["no-redundant-story-name on"]
+  },
+  {
+    "issue": 3658,
+    "tests": [
+      "tests/test-factory/src/features/declarations/test_a_module_body_continues_a_dotted_name.ts",
+      "tests/test-factory/src/features/imports/test_import_and_export_declarations_print_their_attributes.ts",
+      "tests/test-factory/src/features/types/test_structural_types.ts"
+    ],
+    "failures": [
+      "dotted name A.B",
+      "declaration import data",
+      "instantiated query"
+    ]
   }
 ]

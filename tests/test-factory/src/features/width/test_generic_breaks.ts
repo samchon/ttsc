@@ -7,7 +7,7 @@ import factory, {
 import { kw } from "../../internal/helpers";
 
 /**
- * Verifies Generic arguments break when they exceed `printWidth`.
+ * Verifies generic arguments break when they exceed `printWidth`.
  *
  * `Map<string, number>` breaks under `printWidth: 10` exactly like an argument
  * list would.
