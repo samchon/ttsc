@@ -199,11 +199,11 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
       // leaves both to the first edit or to idleness, since a collection
       // would slow the launcher's first report (#2895, #3447). So would
       // the launcher's questions about that load, which check nothing.
-      if loads != 0 && (held.loads != loads || held.updates != updates && spent.due()) {
-        held.rest()
-        go spent.collect(runtime.GC)
+      if loads != 0 && (held.loads != loads || held.updates != updates) {
+        spent.afterEdit(memory, held.loads != loads, held.rest, runtime.GC)
+      } else {
+        memory.AfterAnswer()
       }
-      memory.AfterAnswer()
     }
     if readErr == io.EOF {
       return 0
@@ -223,6 +223,16 @@ type garbage struct {
   // since is what the process had allocated when the last collection began, and
   // kept is what that one left alive. An idle release sets both beside the loop.
   since, kept atomic.Uint64
+}
+
+// afterEdit gives up the checkers before the next request and schedules
+// collection once the host has written the answer.
+func (g *garbage) afterEdit(memory *residentmemory.Releaser, reloaded bool, rest, collect func()) {
+  if reloaded || g.due() {
+    rest()
+    go g.collect(collect)
+  }
+  memory.AfterAnswer()
 }
 
 // due reports whether more than a quarter of what the last collection kept was
