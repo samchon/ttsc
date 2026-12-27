@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { SourceImports } from "../../../compiler/internal/input/SourceImports";
 import { compilerInputTextBytes } from "../../../compiler/internal/input/compilerInputTextHash";
 import { literalName } from "../../../compiler/internal/input/literalName";
+import { isDeclarationFile } from "../../../compiler/internal/isDeclarationFile";
 import { detachText } from "../../../internal/detachText";
 
 /**
@@ -10,20 +12,19 @@ import { detachText } from "../../../internal/detachText";
  * (samchon/ttsc#2595).
  *
  * `skipLibCheck` reports no import of an installed declaration, and its package
- * need not list what it imports. But whatever it imports stands between quotes
- * in its text, or in the manifest an import of `#name` leads through. A package
- * neither names is asked for by no installed member. Imports of the project's
- * own sources have places of their own (`UnresolvedImportWatch`).
+ * need not list what it imports. Explicit imports stand between quotes in the
+ * member or in the manifest an import of `#name` leads through. Imports of the
+ * project's own sources have places of their own (`UnresolvedImportWatch`).
  *
- * Two kinds of packages are looked for without a word: the runtime of JSX, and
- * the `@typescript/lib-*` ones that replace a library file.
+ * The compiler can also request JSX runtimes, emitted helpers from `tslib`
+ * and library replacements under `@typescript` without a quoted import.
  *
  * @evidence contracts/common.md#principled-implementation Quoted names count across imports, references and augmentations. Declarations and manifests use the compiler's byte order and literal escapes.
  * @evidence contracts/common.md#clear-and-simple-design One question about names; the topology decides what follows.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A text that cannot be read names every package instead of none.
  * @evidence contracts/common.md#meaningful-documentation The prose states what names a package and which are looked for without a name.
  * @evidence contracts/portability.md#os-neutral-implementation Names are compared in lower case, which can only keep one package more.
- * @evidence contracts/performance.md#efficient-algorithms One scan of each decoded text parses only escaped literals. Each member checks only the names still in question.
+ * @evidence contracts/performance.md#efficient-algorithms A delimiter scan parses only escaped literals. A spelling index avoids comparing every package with every member. Mapped imports share each manifest reading per question.
  * @evidence contracts/performance.md#reuse-equivalent-work A successful member reading lasts for its fingerprint. A manifest can change independently and is checked again for mapped imports.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Each distinct cached name is copied out of its declaration and leaves with its member or on forget.
  */
@@ -37,7 +38,9 @@ export class InstalledNames {
    * @param names The packages, as an import names them.
    * @param files The members by key. One map stands for one membership.
    * @param fingerprintOf What stands for a member's bytes, as last observed.
-   * @evidence contracts/common.md#principled-implementation A name is dropped only when every installed member's text was read and names it nowhere.
+   * @param rules The current selection's implicit imports, independent of the
+   *   cached member text.
+   * @evidence contracts/common.md#principled-implementation A name is dropped only after accounting for text, mappings, runtime candidates and compiler helpers.
    * @evidence contracts/common.md#clear-and-simple-design One pass over the members removes what each names from the open question.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed read answers for every name.
    * @evidence contracts/common.md#meaningful-documentation The parameters state how names and bytes are given.
@@ -50,20 +53,57 @@ export class InstalledNames {
     names: Iterable<string>,
     files: ReadonlyMap<string, string>,
     fingerprintOf: (key: string) => string | undefined,
+    rules?: ReturnType<typeof SourceImports.redirects>,
   ): Set<string> {
     if (this.members !== files) {
       for (const key of this.texts.keys())
         if (this.members?.get(key) !== files.get(key)) this.texts.delete(key);
       this.members = files;
     }
+    const requested = new Set(names);
     const named = new Set<string>();
-    const open = new Map<string, readonly string[]>();
-    for (const name of names)
-      if (name.toLowerCase().startsWith("@typescript/")) named.add(name);
-      else open.set(name, spellingsOf(name.toLowerCase()));
+    const candidates = new Map<string, string[]>();
+    for (const name of requested) {
+      const lower = name.toLowerCase();
+      if (lower.startsWith("@typescript/")) named.add(name);
+      else
+        for (const spelling of spellingsOf(lower)) {
+          const matching = candidates.get(spelling);
+          if (matching) matching.push(name);
+          else candidates.set(spelling, [name]);
+        }
+    }
+    const include = (spelling: string): void => {
+      const matching = candidates.get(spelling);
+      if (!matching) return;
+      for (const name of matching) named.add(name);
+      candidates.delete(spelling);
+    };
+    const includeAll = (imports: ReadonlySet<string>): void => {
+      // A warm declaration can name many more packages than arrived.
+      if (imports.size <= candidates.size)
+        for (const spelling of imports) include(spelling);
+      else
+        for (const spelling of candidates.keys())
+          if (imports.has(spelling)) include(spelling);
+    };
+    const manifests = new Set<string>();
     for (const [key, file] of files) {
-      if (open.size === 0) return named;
+      if (named.size === requested.size) return requested;
       if (!file.split(path.sep).includes("node_modules")) continue;
+      if (!rules && /\.[jt]sx$/i.test(file)) return requested;
+      // A package scope or module detection can make an apparent TS script
+      // external. Declarations never receive helpers (#3560).
+      if (
+        rules?.helpers &&
+        /\.[cm]?[jt]sx?$/i.test(file) &&
+        !isDeclarationFile(file)
+      )
+        include("tslib");
+      const runtime = SourceImports.runtime(file, rules?.jsx);
+      const implicit = runtime && PACKAGE.exec(runtime)?.[1]?.toLowerCase();
+      if (implicit) include(implicit);
+      if (named.size === requested.size) return requested;
       const fingerprint = fingerprintOf(key);
       const prior = this.texts.get(key);
       const hit = prior !== undefined && prior.fingerprint === fingerprint;
@@ -73,21 +113,15 @@ export class InstalledNames {
           this.texts.set(key, { fingerprint, names: imports });
         else this.texts.delete(key);
       }
-      const mapped = imports?.has("#") === true ? manifestNames(file) : NONE;
-      for (const [name, spellings] of open)
-        if (
-          imports === undefined ||
-          mapped === undefined ||
-          /\.[jt]sx$/i.test(file) ||
-          spellings.some(
-            (spelling) => imports.has(spelling) || mapped.has(spelling),
-          )
-        ) {
-          named.add(name);
-          open.delete(name);
-        }
+      if (imports === undefined) return requested;
+      includeAll(imports);
+      if (implicit !== "#" && !imports.has("#")) continue;
+      const mapped = manifestNames(file, manifests);
+      if (mapped === undefined) return requested;
+      includeAll(mapped);
     }
-    return named;
+    for (const name of requested) if (!named.has(name)) requested.delete(name);
+    return requested;
   }
 
   /**
@@ -116,9 +150,9 @@ type Text = {
 
 const NONE: ReadonlySet<string> = new Set();
 
-// Leave the closing quote available as an opener. The first one might have
-// been punctuation in prose. Only a backslash can continue onto another line.
-const QUOTED = /(["'`])((?:[^"'`\\\r\n]|\\(?:\r\n|[\s\S]))+)(?=\1)/g;
+// Pair each delimiter independently. Prose can supply an apparent opening
+// quote, and a different quote can be part of a real name (#3560).
+const DELIMITER = /\\(?:\r\n|[\s\S])|["'`\r\n]/g;
 
 /** The package at the start of a decoded text, or `#` for a mapped import. */
 const PACKAGE = /^(#|(?:@[\w.~-]+\/)?[\w.~-]+)/;
@@ -131,22 +165,44 @@ function namesIn(file: string, keep: boolean): ReadonlySet<string> | undefined {
     return undefined;
   }
   const names = new Set<string>();
-  // Lowercasing an already lowercase match can keep its source (#3069).
-  for (const match of text.matchAll(QUOTED)) {
-    const raw = match[2]!;
-    const value = raw.includes("\\")
-      ? literalName(match[0] + match[1]!, raw)
-      : raw;
+  const add = (value: string): void => {
     const name = PACKAGE.exec(value)?.[1]?.toLowerCase();
-    if (name === undefined) continue;
+    if (name === undefined) return;
+    // Lowercasing an already lowercase match can keep its source (#3069).
     if (!names.has(name)) names.add(keep ? detachText(name) : name);
+  };
+  const opened = new Map<string, number>();
+  for (const match of text.matchAll(DELIMITER)) {
+    const quote = match[0];
+    if (quote[0] === "\\") continue;
+    if (quote === "\r" || quote === "\n") {
+      opened.delete('"');
+      opened.delete("'");
+      continue;
+    }
+    const start = opened.get(quote);
+    opened.set(quote, match.index);
+    if (start === undefined || start + 1 === match.index) continue;
+    const raw = text.slice(start + 1, match.index);
+    add(
+      raw.includes("\\")
+        ? literalName(text.slice(start, match.index + 1), raw)
+        : raw,
+    );
   }
+  if (/\.(?:[cm]?jsx?|tsx)$/i.test(file))
+    for (const base of SourceImports.pragmas(text)) add(base);
   return names;
 }
 
-/** What the manifest nearest to a file names. */
-function manifestNames(file: string): ReadonlySet<string> | undefined {
+/** Add each nearest manifest's names only once per question. */
+function manifestNames(
+  file: string,
+  visited: Set<string>,
+): ReadonlySet<string> | undefined {
   for (let directory = path.dirname(file); ; ) {
+    if (visited.has(directory)) return NONE;
+    visited.add(directory);
     const manifest = path.join(directory, "package.json");
     if (fs.existsSync(manifest)) return namesIn(manifest, false);
     const parent = path.dirname(directory);

@@ -60,7 +60,7 @@ import type { watchDirectory } from "./watchDirectory";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package manager's layout is assumed; any link that leads to a member counts.
  * @evidence contracts/common.md#meaningful-documentation The prose states why members alone do not tell, which links count and why a missing one is kept.
  * @evidence contracts/portability.md#os-neutral-implementation Node reports junctions and symbolic links alike, and physical paths come from the native realpath.
- * @evidence contracts/performance.md#efficient-algorithms One lookup per directory at or above a member; the links of one `node_modules` directory are read together.
+ * @evidence contracts/performance.md#efficient-algorithms The search for links lists only node_modules and direct scopes per member ancestor. A scope link cannot enqueue further scopes. Registration rechecks directories it starts hearing.
  * @evidence contracts/performance.md#reuse-equivalent-work A membership with the same directories asks nothing, and a directory of links or a manifest is read again only after its change time moved.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Holders and manifests no member needs are dropped with each new set of directories, and close releases the watchers.
  */
@@ -737,13 +737,16 @@ function readHolder(
   const entries = new Set<string>();
   const links = new Map<string, string>();
   const scopes: string[] = [];
+  const packages = path.basename(location) === "node_modules";
   try {
     for (const entry of readDirectory(location, { withFileTypes: true })) {
       const child = path.join(location, entry.name);
       entries.add(child);
       if (entry.isSymbolicLink()) links.set(child, physicalPathOf(child));
       else if (!entry.isDirectory()) continue;
-      if (entry.name.startsWith("@")) scopes.push(child);
+      // Only node_modules holds scopes. A second @ entry is a package,
+      // even when it links straight back to node_modules (#3560).
+      if (packages && entry.name.startsWith("@")) scopes.push(child);
     }
   } catch {
     // One that is no directory, vanished or cannot be read names no package.
