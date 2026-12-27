@@ -47,15 +47,15 @@ import { singleRootProjectConfig } from "./singleRootProjectConfig";
  * across runs. Otherwise TypeScript 7.1 can hold the overlay beside the real
  * config in memory. Both routes and the command-line fallback share the
  * selection of the owning project within this request. The fallback needs a
- * config file to combine an exact file list with project options. For a
- * checked root it uses a cache below the owning config directory whose
- * intervening directories add no dependency installations. When that layout is
- * unavailable, the project compiler can read the wrapper through a VFS view
- * beside the original config on its plugin-free snapshot route. Other compilers
- * use a private mirror of the original dependency search. The emit-only lane
- * uses its private output directory. Inherited `${configDir}` compiler paths
- * retain their owner, and the temporary file is created exclusively and removed
- * after the build.
+ * config file to combine an exact file list with project options. For a checked
+ * root it uses a cache below the owning config directory whose intervening
+ * directories add no dependency installations. When that layout is unavailable,
+ * the project compiler can read the wrapper through a VFS view beside the
+ * original config on its plugin-free snapshot route. Other compilers use a
+ * private mirror of the original dependency search. The emit-only lane uses its
+ * private output directory. Inherited `${configDir}` compiler paths retain
+ * their owner, and the temporary file is created exclusively and removed after
+ * the build.
  *
  * `rootDir` is the root of the source's volume. The layout of this emit is
  * private, so `rootDir` decides nothing here but whether a file of the program

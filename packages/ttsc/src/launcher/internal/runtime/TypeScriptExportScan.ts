@@ -4,11 +4,11 @@ import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostI
 import { parseCommonJsExports } from "../parseCommonJsExports";
 
 /**
- * Keep TypeScript export names for later CommonJS scans and at most one
- * small project output for the module load that follows. A barrel can scan
- * a generated root before the program changes it and loads it (#3499).
- * Check its metadata on both paths. Changes that restore every observed
- * field between checks remain indistinguishable.
+ * Keep TypeScript export names for later CommonJS scans and at most one small
+ * project output for the module load that follows. A barrel can scan a
+ * generated root before the program changes it and loads it (#3499). Check its
+ * metadata on both paths. Changes that restore every observed field between
+ * checks remain indistinguishable.
  *
  * @evidence contracts/common.md#principled-implementation Only the project reader can offer a loadable output. Isolated lowering supplies names alone.
  * @evidence contracts/common.md#clear-and-simple-design One owner holds both results of the same scan.
@@ -27,9 +27,9 @@ export class TypeScriptExportScan<Output extends { source: string }> {
   private pending?: { file: string; output: Output };
 
   /**
-   * Read names for a physical target. The callback can offer the original
-   * owned output even when the scanner needs a separate CommonJS lowering.
-   * An unavailable target or failed scan leaves no answer to replay.
+   * Read names for a physical target. The callback can offer the original owned
+   * output even when the scanner needs a separate CommonJS lowering. An
+   * unavailable target or failed scan leaves no answer to replay.
    *
    * @evidence contracts/common.md#principled-implementation The scanner parses the CommonJS text and hands off the distinct owned output.
    * @evidence contracts/common.md#clear-and-simple-design The reader controls whether it can offer an output.

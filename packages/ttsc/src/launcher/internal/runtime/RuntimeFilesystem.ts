@@ -179,9 +179,9 @@ export namespace RuntimeFilesystem {
    * Read the source bytes for one cache selection. Before publishing the
    * result, check that both the metadata and bytes still agree (#3497).
    *
-   * A replacement can restore the original contents. Native file identity
-   * and timestamps catch observable replacements. This cannot detect changes
-   * that restore every observation or prevent writes after the last check.
+   * A replacement can restore the original contents. Native file identity and
+   * timestamps catch observable replacements. This cannot detect changes that
+   * restore every observation or prevent writes after the last check.
    *
    * @evidence contracts/common.md#principled-implementation A regular-file observation and a guarded read supply the keyed bytes. Revalidation compares native identity and content and permanently refuses an observed mismatch for this selection.
    * @evidence contracts/common.md#clear-and-simple-design Single-root and isolated builds share the same observation and stability check.

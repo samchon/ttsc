@@ -44,7 +44,10 @@ export function test_typescript_export_scan_discards_stale_names(): void {
   fs.unlinkSync(file);
   assert.equal(names(), undefined);
   fs.writeFileSync(file, "exports.back = 3;");
-  assert.equal(scan.read(file, () => null), null);
+  assert.equal(
+    scan.read(file, () => null),
+    null,
+  );
   assert.deepEqual(names(), ["back"]);
   assert.equal(reads, 3);
 }

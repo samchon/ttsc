@@ -190,8 +190,8 @@ export namespace DependencyBuildGeneration {
   }
 
   /**
-   * Capture the physical source and its current bytes for a single-root
-   * build. An unreadable file cannot select a cached result (#3497).
+   * Capture the physical source and its current bytes for a single-root build.
+   * An unreadable file cannot select a cached result (#3497).
    *
    * @evidence contracts/common.md#principled-implementation The source and digest address the build. The stability check binds a later publication or failure to that input.
    * @evidence contracts/common.md#clear-and-simple-design One capture supplies both the cache key component and the predicate for admitting results.
@@ -217,8 +217,8 @@ export namespace DependencyBuildGeneration {
    * first. A failed rename triggers cleanup. Readers rely on a stable layout
    * and immutable generations. No fsync establishes crash durability.
    *
-   * A single-root publication checks the source again before rename. A
-   * mismatch discards the staged marker and leaves the previous one intact.
+   * A single-root publication checks the source again before rename. A mismatch
+   * discards the staged marker and leaves the previous one intact.
    *
    * @evidence contracts/common.md#principled-implementation Single-root publication must still match the selected input before native rename. Mismatch leaves the old marker in place.
    * @evidence contracts/common.md#clear-and-simple-design One operation stages and publishes both project and single-root markers.

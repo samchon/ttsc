@@ -1,7 +1,7 @@
 /**
  * Per-process memoization of runtime project and root build outcomes, retaining
- * completed builds and admitted failures by key. A root that changes during
- * a failed build must remain eligible for a fresh attempt.
+ * completed builds and admitted failures by key. A root that changes during a
+ * failed build must remain eligible for a fresh attempt.
  *
  * A cached success can carry an optional validity predicate (for managed
  * runtime emit guards); when that predicate returns `false`, the key is built
