@@ -303,7 +303,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   ctx := context.Background()
   wasFixed := c.state.fixedCheckOnly
   recorder := RecordMissedLookups(c.options.FS)
-  disk := cachedvfs.From(recorder)
+  disk := &residentSourceFS{FS: cachedvfs.From(recorder)}
   defer disk.DisableAndClearCache()
   process := c.options.Start(&c.options, disk)
   host := &parsingHost{CompilerHost: innercompiler.NewCompilerHost(disk, tspath.RootedDirectoryPathFromAbsolute(c.options.LibraryDirectory), process.ExtendedConfigs(), nil, nil)}
@@ -444,21 +444,19 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     count := c.state.fixedCheckOnly && !program.Options().NoCheck.IsTrue()
     // This pass supplies every eligible source's physical key, including
     // independent aliases of missed files. Later batches need no probes.
-    c.missed.external = false
     for index, file := range files {
       // A source and a resolution input can be separate links to a
       // third name. Join them while the load's realpath cache is live.
       // Only the alias keys survive. An edit needs no new link walk.
-      if _, input := c.inputs[file.PathKey()]; !input {
-        physical := program.CaseSensitivity().PathKey(disk.Realpath(file.FileName().AsPath()))
-        if _, shared := c.inputs[physical]; shared || strings.EqualFold(physical.BaseName(), "package.json") {
-          c.inputs[file.PathKey()] = struct{}{}
-        } else if physical != file.PathKey() && (c.missed.files != nil || c.missed.directories != nil) {
-          if c.missed.aliases == nil {
-            c.missed.aliases = make(map[tspath.PathKey]tspath.PathKey)
-          }
-          c.missed.aliases[file.PathKey()] = physical
+      physical := program.CaseSensitivity().PathKey(disk.Realpath(file.FileName().AsPath()))
+      if _, shared := c.inputs[physical]; shared || strings.EqualFold(physical.BaseName(), "package.json") {
+        c.inputs[file.PathKey()] = struct{}{}
+      }
+      if physical != file.PathKey() {
+        if c.missed.aliases == nil {
+          c.missed.aliases = make(map[tspath.PathKey]tspath.PathKey)
         }
+        c.missed.aliases[file.PathKey()] = physical
       }
       name := file.FileName().AsString()
       if names == nil && change.ListedFiles[index] != name {
@@ -473,6 +471,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
       }
     }
   }
+  disk.aliases = c.missed.aliases
   return ResidentCompilationResult{
     Status:       status,
     Output:       output,
@@ -1131,6 +1130,13 @@ func (p *residentProgram) writeMoved(write innercompiler.WriteFile) innercompile
     }
     return write(name, text, data)
   }
+}
+
+// The Program keeps the source aliases for subsequent lookup indexes
+// after the per-compile disk cache is cleared (#3556).
+type residentSourceFS struct {
+  *cachedvfs.FS
+  aliases map[tspath.PathKey]tspath.PathKey
 }
 
 // parsingHost counts the files its host parses.
