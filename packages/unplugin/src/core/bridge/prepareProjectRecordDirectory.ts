@@ -50,7 +50,7 @@ export function prepareProjectRecordDirectory(
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is created, and a link or file at a component refuses the location instead of being followed.
  * @evidence contracts/common.md#meaningful-documentation The member comment states what qualifies and which caller decides on it.
  * @evidence contracts/portability.md#os-neutral-implementation Native realpath, lstat and access report links, kinds and permissions on every platform.
- * @evidence contracts/performance.md#efficient-algorithms At most two realpath calls, five lstat calls and one access check.
+ * @evidence contracts/performance.md#efficient-algorithms At most two realpath calls, six lstat calls and one access check.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The installation can change between configuration passes.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Probing creates and retains nothing.
  */
