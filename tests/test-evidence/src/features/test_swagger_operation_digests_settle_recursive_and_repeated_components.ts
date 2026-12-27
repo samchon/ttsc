@@ -11,17 +11,20 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * Written out, forty schemas that all refer to each other have more routes than
  * any process can walk, and a chain whose links each use the next one twice
- * doubles its text per link. Both shapes come from generated documents.
+ * doubles its text per link. Both shapes come from generated documents. Small
+ * groups have a finite text, and reviews already hold its digest.
  *
- * 1. Compare the digest over two mutually recursive schemas with hand-written
- *    canonical text, for each spelling of the reference.
- * 2. Load the forty schemas and the chain, and edit the schema farthest from the
+ * 1. Compare the digest over two mutually recursive schemas with their written out
+ *    text, for each spelling of the reference.
+ * 2. Compare the digest over eight schemas that exceed the size with the text of
+ *    their group.
+ * 3. Load the forty schemas and the chain, and edit the schema farthest from the
  *    operation.
- * 3. Require the edited digests to move and an unrelated operation to stay.
+ * 4. Require the edited digests to move and an unrelated operation to stay.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations on real files. A resolver that writes out every route never answers for the forty schemas, and one that stops at the reference misses the edit behind it.
  * @evidence contracts/testing.md#independent-expectations The expected digests are SHA-256 values of canonical text written in this test. The other comparisons follow from which schemas an operation reaches.
- * @evidence contracts/testing.md#distinguishing-cases A percent-encoded reference names the same contract as a plain one. The dense group and the repeated chain grow for different reasons, and the operation without a reference bounds what an edit may move.
+ * @evidence contracts/testing.md#distinguishing-cases The pair stays below the size and the eight schemas exceed it, so each form of the digest has a case. A percent-encoded reference names the same contract as a plain one. The dense group and the repeated chain grow for different reasons, and the operation without a reference bounds what an edit may move.
  * @evidence contracts/testing.md#execution-ownership test-evidence discovers the matching src/features export. It imports the maintained loader, reads files below its own temporary folder and starts no process.
  */
 export async function test_swagger_operation_digests_settle_recursive_and_repeated_components(): Promise<void> {
@@ -90,13 +93,12 @@ export async function test_swagger_operation_digests_settle_recursive_and_repeat
       A: { type: "object", properties: { b: refer("B") } },
       B: { type: "object", properties: { a: refer("A") } },
     };
-    const group = sha256(
-      '{"components":[],"members":{' +
-        '"/components/schemas/A":{"properties":{"b":{"$ref":"#/components/schemas/B"}},"type":"object"},' +
-        '"/components/schemas/B":{"properties":{"a":{"$ref":"#/components/schemas/A"}},"type":"object"}}}',
-    );
-    const expected = sha256(
-      `{"components":["${group}"],"operation":{"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/A"}}}},"responses":{"200":{"description":"OK"}}},"security":[],"securitySchemes":{},"servers":[{"url":"/"}]}`,
+    const envelope = (schema: string, components = ""): string =>
+      sha256(
+        `{${components}"operation":{"requestBody":{"content":{"application/json":{"schema":${schema}}}},"responses":{"200":{"description":"OK"}}},"security":[],"securitySchemes":{},"servers":[{"url":"/"}]}`,
+      );
+    const written = envelope(
+      '{"properties":{"b":{"properties":{"a":{"$ref":"#/components/schemas/A"}},"type":"object"}},"type":"object"}',
     );
     for (const reference of [
       "#/components/schemas/A",
@@ -104,9 +106,46 @@ export async function test_swagger_operation_digests_settle_recursive_and_repeat
     ])
       assert.equal(
         (await load(reference, pair))["/target"],
-        expected,
-        "mutually recursive schemas are digested as one group",
+        written,
+        "a small group keeps the digest of its written out text",
       );
+
+    // Every schema refers to all eight, itself included. Their routes take
+    // several million characters.
+    const eight = Array.from({ length: 8 }, (_, index) => `S${index}`);
+    const properties = eight
+      .map((name) => `"${name}":{"$ref":"#/components/schemas/${name}"}`)
+      .join(",");
+    const members = eight
+      .map(
+        (name) =>
+          `"/components/schemas/${name}":{"properties":{${properties}},"type":"object"}`,
+      )
+      .join(",");
+    const group = sha256(`{"components":[],"members":{${members}}}`);
+    assert.equal(
+      (
+        await load(
+          "#/components/schemas/S0",
+          Object.fromEntries(
+            eight.map((name) => [
+              name,
+              {
+                type: "object",
+                properties: Object.fromEntries(
+                  eight.map((other) => [other, refer(other)]),
+                ),
+              },
+            ]),
+          ),
+        )
+      )["/target"],
+      envelope(
+        '{"$ref":"#/components/schemas/S0"}',
+        `"components":["${group}"],`,
+      ),
+      "schemas beyond the size are digested as one group",
+    );
 
     const names = Array.from({ length: 40 }, (_, index) => `S${index}`);
     const dense = (last: string) =>

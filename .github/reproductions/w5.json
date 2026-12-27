@@ -32,7 +32,7 @@
     "tests": [
       "tests/test-evidence/src/features/test_swagger_operation_digests_settle_recursive_and_repeated_components.ts"
     ],
-    "failures": ["mutually recursive schemas are digested as one group"]
+    "failures": ["schemas beyond the size are digested as one group"]
   },
   {
     "issue": 3587,
