@@ -26,9 +26,9 @@ async function configure() {
   assert.match(coldKey, /^[a-f0-9]{64}$/);
   assert.equal(cache.getCacheKey({ projectRoot: root }), coldKey);
   // This process keeps the options of its first start, so a later start's
-  // static fingerprint is asked for directly.
+  // fingerprint is asked for directly.
   const fingerprint = () =>
-    computeProjectFingerprint({ projectRoot: root, staticKey: true });
+    computeProjectFingerprint({ projectRoot: root });
   const cold = fingerprint();
   assert.match(cold, /^[a-f0-9]{64}$/);
 
@@ -61,9 +61,9 @@ async function configure() {
   const editStart = performance.now();
   withTtsc(config, options);
   assert.deepEqual(
-    readSnapshotState(root)?.files,
+    readSnapshotState(root)?.projects,
     [],
-    "a worker leaves its inputs to the result's own evidence",
+    "a worker records no project the key already walked",
   );
   assert.equal(fingerprint(), cold, "what the workers recorded moves no key");
   fs.writeFileSync(helper, "second\n");
