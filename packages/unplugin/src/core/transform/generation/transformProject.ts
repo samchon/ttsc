@@ -202,10 +202,9 @@ export async function transformProject(props: {
       useCaseSensitiveFileNames,
       witnessedDependencies: [...witnessed],
     });
-    if (props.sessionEnd?.aborted) {
-      disposeCachedTransform(cached);
-      props.sessionEnd.throwIfAborted();
-    }
+    // Reset already withdrew this promise and owns disposal of its answer.
+    // Finish the dispatched capture without retrying in a new session (#3462).
+    if (props.sessionEnd?.aborted) return cached;
     const disposition = selectTransformAttemptDisposition({
       resultType: cached.result.type,
       configStateComplete: cached.configStateComplete,

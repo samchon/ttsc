@@ -600,15 +600,7 @@ func (s *Session) indexedSource(absPath string) (file *ast.SourceFile, redirecte
   if file == nil || file.PathKey() != key {
     return file, file != nil
   }
-  program := s.prog.TSProgram
-  if !shimcompiler.ProgramCaseSensitivity(program).IsCaseInsensitive() {
-    return file, false
-  }
-  if name != file.FileName() {
-    return file, true
-  }
-  physical := shimtspath.RootedFilePathFromPath(s.overlay.disk().Realpath(name.AsPath()))
-  return file, physical != name && shimcompiler.ProgramPathKey(program, physical) == key
+  return file, s.missed.Respelled(s.prog.TSProgram, s.overlay.disk(), file, name)
 }
 
 // Program returns the resident driver facade, reflecting every Apply so far.

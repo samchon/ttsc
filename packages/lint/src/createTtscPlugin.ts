@@ -262,8 +262,8 @@ type LintConfigEvaluator = {
    */
   cached: boolean;
 
-  /** Read the entry config for discovery. Defaults to Node's filesystem. */
-  readConfig?: (file: string) => Buffer;
+  /** Read the entry config without requiring Node types in consumer projects. */
+  readConfig?: (file: string) => Uint8Array;
 
   /** Evaluates a config whose `extends` chain so far is `chain`, itself last. */
   evaluate: (
@@ -450,7 +450,7 @@ type ConfigCandidate =
   | { kind: "directory"; hash: string; realpath: string | null }
   | {
       kind: "file";
-      content?: Buffer;
+      content?: Uint8Array;
       hash?: string;
       realpath: string | null;
     };
@@ -476,7 +476,7 @@ function hostInputRealpath(file: string): string | null {
  */
 function observeConfigCandidate(
   file: string,
-  read: (file: string) => Buffer = fs.readFileSync,
+  read: (file: string) => Uint8Array = fs.readFileSync,
 ): ConfigCandidate {
   let stat: fs.Stats | undefined;
   try {
@@ -669,7 +669,10 @@ function jsonConfigDeclaresNoContributor({
   )
     return false;
   try {
-    const value = ConfigJsonText.parse(observed.content.toString("utf8"));
+    const { buffer, byteOffset, byteLength } = observed.content;
+    const value = ConfigJsonText.parse(
+      Buffer.from(buffer, byteOffset, byteLength).toString("utf8"),
+    );
     return !configMayDeclareContributor(value);
   } catch {
     // A malformed config is the evaluator's diagnostic to report, not this
@@ -1215,7 +1218,7 @@ function configCacheDir(
 function configCacheKey(
   kind: string,
   configPath: string,
-  content: Buffer,
+  content: Uint8Array,
 ): string {
   return createHash("sha256")
     .update(CONFIG_CACHE_VERSION)

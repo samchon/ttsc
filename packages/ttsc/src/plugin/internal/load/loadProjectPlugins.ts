@@ -119,6 +119,8 @@ import { validatePluginSource } from "./validatePluginSource";
  * @param options.projectRoot - Override the source root, native working
  *   directory, cache anchor and returned relative Go-source base.
  * @param options.tsconfig - Alias for `file`.
+ * @param options.watchReplacementLinks - Keep the selecting links registered
+ *   with the physical build roots across rebuilds.
  * @evidence contracts/common.md#principled-implementation Discovery and factories use the selected config or explicit pluginConfigDir. The source root owns the working directory, caches and relative Go sources. Validation precedes publication of conservative repair interests. Metadata refusal remains terminal. Valid records narrow watch interests before admission. Conflicts within or across descriptors suppress the disputed hash or physical path while retaining the watched name.
  * @evidence contracts/common.md#clear-and-simple-design The operation owns one ordered load generation; private helpers separate discovery, evaluation, validation, composition and proof merging, while package resolution and source building remain their own modules.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Descriptor module caches are isolated rather than deleting application singletons. ttsx retry occurs only for explicit supported TypeScript loader incompatibility, with plugins disabled to avoid recursive self-hosting; arbitrary descriptor failures are not retried into false success.
@@ -161,9 +163,13 @@ export function loadProjectPlugins(options: {
 
   /**
    * Observe plugin build roots before building, including failed builds, with
-   * the record store that proves their states (#1728).
+   * the record store that proves their states (#1728). The last successful
+   * report names the physical replacement roots that supplied the build.
    */
   onWatchInputs?: TtscPluginSourceInputsHandler;
+
+  /** A continuing watch also needs the links that selected those roots. */
+  watchReplacementLinks?: boolean;
 
   /** Receives what a descriptor evaluation printed; standard error by default. */
   print?: (output: Buffer) => void;
@@ -675,22 +681,29 @@ export namespace loadProjectPlugins {
       tsgoVersion: versions.tsgo,
     };
     const sourceAliases = new Map<string, string>();
+    const replacementLinks = new Set<string>();
+    const direct = new Set<string>();
     const knownInputs = new Set(projectHostInputs);
     let sourcesQualified = true;
     let watch: ReturnType<typeof pluginSourceDeclarations>["watch"] | undefined;
-    const keepSourceAlias = (declared: string, physical: string): void => {
+    const keepSourceAlias = (
+      declared: string,
+      physical: string,
+      replacement = false,
+    ): void => {
       const lexical = path.resolve(context.projectRoot, declared);
-      // A directory that currently names itself can become a link. Retain
-      // the result of the selecting lookup until final revalidation.
       if (!knownInputs.has(lexical)) {
         knownInputs.add(lexical);
+        if (lexical === physical && !replacement) direct.add(lexical);
         projectHostInputs.push(lexical);
         projectHostInputHashes[lexical] =
           HostInputObservationPhase.DIRECTORY_HASH;
         projectHostInputRealpaths[lexical] = physical;
       } else if (projectHostInputRealpaths[lexical] !== physical)
         sourcesQualified = false;
-      if (lexical !== physical && sourceAliases.get(lexical) !== physical) {
+      if (lexical === physical) return;
+      if (replacement) replacementLinks.add(lexical);
+      else if (sourceAliases.get(lexical) !== physical) {
         sourceAliases.set(lexical, physical);
         watch = undefined;
       }
@@ -826,7 +839,11 @@ export namespace loadProjectPlugins {
       rows: readonly IPluginModuleReplaceDirectory[],
     ): void => {
       for (const row of rows)
-        keepSourceAlias(path.resolve(moduleRoot, row.spelled), row.directory);
+        keepSourceAlias(
+          path.resolve(moduleRoot, row.spelled),
+          row.directory,
+          true,
+        );
       replacements.set(moduleRoot, rows);
     };
     const replacementDirectories = (
@@ -882,7 +899,6 @@ export namespace loadProjectPlugins {
         sourceIdentities,
       );
       const initialSize = interests.size;
-      const initialAliases = sourceAliases.size;
       for (const candidate of candidates) {
         // Nested source-only proposals replace the outer root manifests. Do not
         // activate their irrelevant module graph just to discover watch inputs.
@@ -894,10 +910,10 @@ export namespace loadProjectPlugins {
         ))
           if (reportsPluginSource(directory)) interests.add(directory);
       }
-      if (
-        interests.size !== initialSize ||
-        sourceAliases.size !== initialAliases
-      )
+      // Register both sides before Go reads a linked replacement. The link
+      // selects the module and the physical directory supplies its bytes.
+      for (const link of replacementLinks) interests.add(link);
+      if (interests.size !== initialSize)
         yield options.onWatchInputs(
           sourceWatchInputs(interests),
           sourceIdentities,
@@ -1046,7 +1062,11 @@ export namespace loadProjectPlugins {
     const selectedWatchInputs =
       options.onWatchInputs === undefined
         ? undefined
-        : sourceWatchInputs(buildDirectories);
+        : sourceWatchInputs(
+            replacementLinks.size === 0
+              ? buildDirectories
+              : new Set([...buildDirectories, ...replacementLinks]),
+          );
     if (selectedWatchInputs !== undefined) {
       yield options.onWatchInputs?.(
         selectedWatchInputs,
@@ -1374,14 +1394,31 @@ export namespace loadProjectPlugins {
     if (selectedWatchInputs !== undefined) {
       reportReadings = undefined;
       yield options.onWatchInputs?.(
-        sourcesQualified
-          ? selectedWatchInputs
-          : sourceWatchInputs(keyedDirectories),
+        !sourcesQualified
+          ? sourceWatchInputs(
+              new Set([...keyedDirectories, ...replacementLinks]),
+            )
+          : replacementLinks.size !== 0 && !options.watchReplacementLinks
+            ? sourceWatchInputs(buildDirectories)
+            : selectedWatchInputs,
         effectiveSourceIdentities,
         workspaceInputs ?? {},
       );
     }
     const finalPhase = HostInputObservationPhase.create();
+    const finalRealpaths = revalidateHostInputRealpaths(
+      projectHostInputRealpaths,
+      projectHostInputs,
+      finalPhase,
+    );
+    // A physical build root belongs in pluginSources. Keep nested package
+    // selections, aliases and independently declared host inputs separate.
+    // A root that became a link during this load cannot qualify its answer.
+    const hostInputs = projectHostInputs.filter((input) => {
+      if (!direct.has(input) || !keyedDirectories.has(input)) return true;
+      if (finalRealpaths[input] !== input) sourcesQualified = false;
+      return false;
+    });
     // Contributor reports can share the last cache admission's SDK checks,
     // never a pre-build selection. Detached workspaces need fresh proof.
     const currentWorkspaceReadings =
@@ -1406,17 +1443,13 @@ export namespace loadProjectPlugins {
         project,
         context,
         records,
-        projectHostInputs,
+        hostInputs,
         revalidateHostInputHashes(
           projectHostInputHashes,
-          projectHostInputs,
+          hostInputs,
           finalPhase,
         ),
-        revalidateHostInputRealpaths(
-          projectHostInputRealpaths,
-          projectHostInputs,
-          finalPhase,
-        ),
+        finalRealpaths,
         projectSnapshot.discoveryManifestProjections,
         // A descriptor that did not declare its reads may have read any member.
         descriptorReadsDeclared && workspacesQualified,

@@ -4005,7 +4005,37 @@ jobs:
             git restore --source=HEAD --worktree -- $sourceImports
             if ($LASTEXITCODE) { throw 'Cannot restore package lookups on the push' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced)
+          $integration = @'
+          issue|unit|name|reason
+          3486|ttsc/driver|TestSessionLoadsAgainForAMemberItsImportsMissed|spelling: reconstructed: an edit of the member is accepted: false
+          3486|compiler|TestResidentCompilationKeepsConfiguredSpelling|refused the configured spelling
+          3457|test-ttsc|plugin_replacement_publishes_the_selected_root|registration lost the physical replacement
+          3457|test-ttsc|plugin_build_root_keeps_its_own_proof|duplicated the build root
+          3467|test-lint|lint_config_reads_a_byte_view|failed to decode a standard byte view
+          3462|test-unplugin|reset_retires_a_dispatched_capture|discarded a dispatched result
+          '@ | ConvertFrom-Csv -Delimiter '|'
+          $owners = @(
+            'packages/ttsc/driver/session.go'
+            'packages/ttsc/bridge/compiler/missedlookups.go'
+            'packages/ttsc/bridge/compiler/residentcompilation.go'
+            'packages/ttsc/src/plugin/internal/load/loadProjectPlugins.ts'
+            'packages/ttsc/src/plugin/internal/readCapabilityResolution.ts'
+            'packages/ttsc/src/compiler/internal/build/BuildExecution.ts'
+            'packages/ttsc/src/compiler/internal/build/RuntimeBuildInputs.ts'
+            'packages/lint/src/createTtscPlugin.ts'
+            'packages/unplugin/src/core/transform/generation/captureTransformGeneration.ts'
+            'packages/unplugin/src/core/transform/generation/transformProject.ts'
+            'packages/unplugin/src/core/transform/inputs/pluginSourceHolds.ts'
+          )
+          try {
+            git restore --source=cea898723dcb1c54bfc2bb8346cdbb6d3a7c2dc5 --worktree -- @owners
+            if ($LASTEXITCODE) { throw 'Cannot restore the integrated build' }
+            Invoke-AuditedUnits 'cea898723' $integration
+          } finally {
+            git restore --source=HEAD --worktree -- @owners
+            if ($LASTEXITCODE) { throw 'Cannot restore the integrated fixes' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

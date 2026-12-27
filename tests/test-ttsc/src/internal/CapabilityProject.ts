@@ -101,6 +101,7 @@ export class CapabilityProject {
 
   public load(
     onWatchInputs: (inputs: readonly string[]) => void,
+    watchReplacementLinks = false,
   ): ReturnType<typeof loadProjectPlugins> {
     return this.go.run(() =>
       loadProjectPlugins({
@@ -109,6 +110,7 @@ export class CapabilityProject {
         env: this.env,
         onWatchInputs,
         tsconfig: "tsconfig.json",
+        watchReplacementLinks,
       }),
     );
   }

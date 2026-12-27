@@ -1219,6 +1219,7 @@ export namespace BuildExecution {
         )({
           ...loader,
           onWatchInputs,
+          watchReplacementLinks: true,
           workspaceOwner: true,
           cwd: path.dirname(tsconfig),
           tsconfig,
@@ -2855,6 +2856,7 @@ export namespace BuildExecution {
           env,
           identities,
           onWatchInputs: options.onWatchInputs,
+          watchReplacementLinks: true,
           pluginConfigDir: options.pluginConfigDir,
           projectRoot,
           tsconfig,

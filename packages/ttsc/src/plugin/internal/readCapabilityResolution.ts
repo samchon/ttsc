@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { RuntimeFilesystem } from "../../launcher/internal/runtime/RuntimeFilesystem";
 import { CapabilityResolutionFormat } from "./CapabilityResolutionFormat";
 import type { ITtscCapabilityPluginSource } from "./ITtscCapabilityPluginSource";
 import type { ITtscCapabilityResolutionEntry } from "./ITtscCapabilityResolutionEntry";
@@ -223,6 +224,9 @@ function pluginSourceProven(
   readEnvironment: typeof processPluginBuildEnvironment | undefined,
 ): boolean {
   try {
+    // The physical root itself can become a link to identical bytes (#3457).
+    if (RuntimeFilesystem.realpathWitness(directory) !== directory)
+      return false;
     const now =
       source.signature === undefined || evidence === undefined
         ? undefined

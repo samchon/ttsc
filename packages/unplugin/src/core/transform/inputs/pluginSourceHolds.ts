@@ -46,6 +46,9 @@ export function pluginSourceHolds(
   projectRoot?: string,
 ): boolean {
   try {
+    // A root reported by the build is physical, even if its declaration
+    // used an alias. Equal bytes behind a new link cannot prove that choice.
+    if (filesystem.realpath(directory) !== directory) return false;
     const sourceDigest = pluginSourceFilesDigest(
       directory,
       filesystem,

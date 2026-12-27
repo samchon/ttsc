@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
+import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import { CompilerLine } from "../../../plugin/internal/source/CompilerLine";
 import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
@@ -439,6 +440,7 @@ export namespace RuntimeBuildInputs {
           loaded?.pluginSources ?? {},
         ))
           if (
+            RuntimeFilesystem.realpathWitness(directory) !== directory ||
             !loadNativeHostPath().pluginSourceStateHolds(directory, state, {
               projectRoot: execution.projectRoot,
             })

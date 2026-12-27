@@ -565,7 +565,7 @@ func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
       known = false
       continue
     }
-    if c.respelled(file, name) {
+    if c.missed.Respelled(c.program, c.options.FS, file, name) {
       return true, false
     }
     if text, ok := c.options.FS.ReadFile(file.FileName()); !ok || text != file.OriginalText() {
@@ -687,7 +687,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       }
       return nil, false, nil
     }
-    if !c.canFollow(key, file) || c.respelled(file, name) {
+    if !c.canFollow(key, file) || c.missed.Respelled(c.program, c.options.FS, file, name) {
       return nil, false, nil
     }
     members = append(members, key)
@@ -782,22 +782,6 @@ func replacesHeldTexts(program *Program, readings map[tspath.PathKey]sourceReadi
     checked = true
   }
   return checked
-}
-
-// respelled compares the whole path because a parent rename also changes the
-// compiler's file list. The caller has already matched the reported key. On a
-// disk that folds case either the report or Realpath may still use the old
-// spelling. A link target with a different key is no evidence of a rename.
-func (c *ResidentCompilation) respelled(file *innerast.SourceFile, reported tspath.RootedFilePath) bool {
-  if !c.program.CaseSensitivity().IsCaseInsensitive() {
-    return false
-  }
-  held := file.FileName()
-  if reported != held {
-    return true
-  }
-  physical := tspath.RootedFilePathFromPath(c.options.FS.Realpath(held.AsPath()))
-  return physical != held && c.program.PathKeyForFileName(physical) == file.PathKey()
 }
 
 // canFollow reports whether the source text can answer for key. A package

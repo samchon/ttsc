@@ -248,6 +248,8 @@ func NewNodeBuilderEx(p0 *tscchecker.Checker, p1 *tscprinter.EmitContext, p2 map
 
 type NodeBuilder = tscchecker.NodeBuilder
 
+type NodeBuilderContext = tscchecker.NodeBuilderContext
+
 type NodeBuilderImpl = tscchecker.NodeBuilderImpl
 
 type ObjectFlags = tscchecker.ObjectFlags

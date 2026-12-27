@@ -530,7 +530,6 @@ export async function captureTransformGeneration(props: {
         result = await (props.filesystem.compile === undefined
           ? new TtscCompiler(context).transformAsync(reuse)
           : props.filesystem.compile(context, reuse));
-        props.sessionEnd?.throwIfAborted();
         // Modules joined from the predecessor read from its spill file, which
         // must stay open while this result can be delivered.
         TransformOutputSpill.adopt(result);

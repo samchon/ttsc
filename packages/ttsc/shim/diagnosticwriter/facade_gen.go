@@ -13,6 +13,8 @@ import (
 
 type Diagnostic = tscdiagnosticwriter.Diagnostic
 
+type FileLike = tscdiagnosticwriter.FileLike
+
 func FormatASTDiagnosticsWithColorAndContext(p0 io.Writer, p1 []*tscast.Diagnostic, p2 string) {
   tscdiagnosticwriter.FormatASTDiagnosticsWithColorAndContext(p0, p1, p2)
 }

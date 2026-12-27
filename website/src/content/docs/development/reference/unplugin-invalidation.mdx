@@ -18,7 +18,7 @@ A leased host is not retired by the idle timer. Every session that can compile a
 
 Opening a worker channel binds the lease to that request (samchon/ttsc#3462). A late message can still receive an answer after release or replacement, but it cannot reclaim the host. A foreign pool holds the lease through the connection to the registry that serves the request. Release, replacement or client exit closes that connection.
 
-Resetting a cache ends pending deliveries with `AbortError`. A running compile can finish and release its resources. Its callers cannot start another attempt or populate a new session on the same cache. Withdrawing only the generations leaves the session active, so a pending delivery can retry with the same lease.
+Resetting a cache ends pending deliveries with `AbortError`. If a dispatched compile succeeds, its generation promise still resolves. The cache disposes of the result and releases its trackers. Its callers cannot start another attempt or populate a new session on the same cache. Withdrawing only the generations leaves the session active, so a pending delivery can retry with the same lease.
 
 A coherent compiler verdict describes the source snapshot its Program read. Current delivery and permission to reuse that verdict are separate: a disk edit invalidates reuse without invalidating captured compiler text. Everything below exists to answer one question per module delivery, `transform/transformTtsc.ts`: is the generation the cache holds still that verdict, and if not, which inputs must the host hear about so it asks again.
 
