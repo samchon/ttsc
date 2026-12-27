@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import {
   artifactsAreStaleResident,
@@ -9,6 +10,7 @@ import {
 } from "../../../../packages/graph/src/model/publishedArtifacts";
 import { TestProject } from "../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
+import { runCoverageCase } from "../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies the first freshness check of a publication reads no input the
@@ -30,6 +32,7 @@ import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTi
  * @evidence contracts/testing.md#execution-ownership Unit test: the publisher and its resolver are explicit contracts in this process, the documents lie in a temporary directory, and finally stops profiling and disconnects the inspector.
  */
 export async function test_resident_publication_hands_its_readings_to_the_first_check(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const cwd = fs.realpathSync.native(
     TestProject.tmpdir("graph-publication-readings-"),
   );

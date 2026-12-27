@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { resolveOwningProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/resolveOwningProjectConfig";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { passClock } from "../../../../utils/src/internal/passClock";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import { answerCommands } from "../../internal/answerCommands";
 
 /**
@@ -37,6 +39,7 @@ import { answerCommands } from "../../internal/answerCommands";
  * @evidence contracts/testing.md#execution-ownership A unit in one temporary project; the compiler is an empty file and nothing starts.
  */
 export async function test_owning_project_lookup_asks_the_compiler_only_what_moved(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.physicalPath(
     TestProject.createProject({
       "src/module.ts": "export const value = 1;\n",

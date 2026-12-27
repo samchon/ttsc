@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies manifest projection shares the bytes of a cold or edited input.
@@ -21,6 +23,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership One unit owns the temporary files, authored trace and in-process profiler.
  */
 export async function test_runtimeinputcontents_share_manifest_bytes(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.physicalPath(
     TestProject.createProject({
       "tsconfig.json": '{"files":["main.ts"]}',

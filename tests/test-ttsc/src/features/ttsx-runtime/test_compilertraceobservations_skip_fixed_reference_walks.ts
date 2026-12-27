@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies that a configured TypeScript 7.1 reference needs no source root
@@ -23,6 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership A unit owns its project, authored report and in-process profiler. No compiler is launched.
  */
 export async function test_compilertraceobservations_skip_fixed_reference_walks(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.physicalPath(
     TestProject.createProject({
       "tsconfig.json": JSON.stringify({

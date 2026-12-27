@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { CompilerRootNames } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerRootNames";
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
@@ -9,6 +10,7 @@ import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
 import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/internal/project/readJsoncFile";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies the answers recorded from a compiler's report move with every change
@@ -40,6 +42,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary project and starts no process. The ttsx E2E scenes that reuse a build after a manifest edit own the real compiler's report.
  */
 export async function test_compilertraceobservations_move_with_every_answer_the_compiler_read(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-trace-observations-"),
   );

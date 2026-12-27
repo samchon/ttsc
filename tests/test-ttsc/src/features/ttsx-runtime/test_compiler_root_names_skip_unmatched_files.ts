@@ -3,9 +3,11 @@ import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import os from "node:os";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { CompilerRootNames } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerRootNames";
 import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/internal/project/readJsoncFile";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies a runtime build's directory proof keeps selectable names and the
@@ -29,6 +31,7 @@ import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/interna
  * @evidence contracts/testing.md#execution-ownership The case disconnects the inspector and removes the temporary directory in finally blocks. No compiler starts.
  */
 export async function test_compiler_root_names_skip_unmatched_files(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsx-root-names-"));
   try {
     const config = path.join(root, "tsconfig.json");

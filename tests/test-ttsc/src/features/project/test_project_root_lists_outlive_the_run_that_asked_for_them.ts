@@ -2,12 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
 import { ProjectRootFiles } from "../../../../../packages/ttsc/src/compiler/internal/project/ProjectRootFiles";
 import { prepareExecution } from "../../../../../packages/ttsc/src/launcher/internal/prepareExecution";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 import { answerCommands } from "../../internal/answerCommands";
 
@@ -37,6 +39,7 @@ import { answerCommands } from "../../internal/answerCommands";
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project with its cache. No process starts, and the inspector session ends in finally.
  */
 export async function test_project_root_lists_outlive_the_run_that_asked_for_them(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-root-lists-"));
   const compiler = new AuthoredCompiler(root);
   const at = (name: string): string => path.join(root, ...name.split("/"));

@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 
 /**
  * Verifies overlapping projects share directory reads within one pass.
@@ -21,6 +23,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership The unit owns temporary files, a junction, the in-process profiler and an authored settlement request.
  */
 export async function test_compilertraceobservations_share_directory_listings(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const project = (allowJs: boolean) =>
     JSON.stringify({
       compilerOptions: { composite: true, allowJs },

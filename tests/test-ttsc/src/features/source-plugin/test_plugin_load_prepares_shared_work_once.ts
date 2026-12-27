@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { Session } from "node:inspector/promises";
 import os from "node:os";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
@@ -15,6 +16,7 @@ import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/inter
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
 import type { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
@@ -47,6 +49,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: Go and the descriptor runtime are answered here, and the inspector session belongs to this process.
  */
 export async function test_plugin_load_prepares_shared_work_once(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const plugins = ["one", "two", "three"];
   const root = TestProject.physicalPath(
     TestProject.createProject({

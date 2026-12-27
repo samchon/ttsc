@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { Session } from "node:inspector/promises";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
 
 /**
@@ -18,6 +20,7 @@ import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
  * @evidence contracts/testing.md#execution-ownership The fixture owns its files and Go replies. The profiler belongs to this process and closes in finally.
  */
 export async function test_plugin_build_proves_nested_overlays_once(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const fixture = new SourceBuildFixture();
   const parent = path.join(fixture.root, "overlay");
   const child = path.join(parent, "a");
