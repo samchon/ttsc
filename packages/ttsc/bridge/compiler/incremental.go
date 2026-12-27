@@ -118,6 +118,24 @@ func EmitFreshWithBuildInfoFiltered(ctx context.Context, program *Program, optio
 // @evidence contracts/performance.md#reuse-equivalent-work Diagnostics and the gate share one incremental wrapper. An unchecked emit starts fresh because source hashes cannot describe plugin effects.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Deferred calls restore edits and release checked state even on failure. Writers and results can retain their outputs.
 func (state *ResidentDiagnostics) EmitWithBuildInfo(ctx context.Context, program *Program, options EmitOptions, check bool, parsedNames func() func()) (*EmitResult, []*innerast.Diagnostic, int) {
+  return state.EmitWithDeclarationImports(ctx, program, options, check, parsedNames, nil)
+}
+
+// EmitWithDeclarationImports runs EmitWithBuildInfo with an optional
+// declaration-only edit (#3544). After a successful gate, prepare may remove
+// elided bindings from renamed imports needed for augmentations. Return nil
+// for no change or a function that restores the bindings before script emit.
+// Supply prepare only for a fresh snapshot with parsedNames.
+//
+// @evidence contracts/common.md#principled-implementation The snapshot and gate read parsed names. Only declaration output sees the prepared imports. The same snapshot emits any remaining scripts.
+// @evidence contracts/common.md#clear-and-simple-design The driver owns plugin edits. The incremental wrapper owns pending outputs and publishes only the final state.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Both passes use upstream emit and the same refusal handler without patching resolutions or declaration text.
+// @evidence contracts/common.md#meaningful-documentation The caller knows when to apply and withdraw edits and how to decline a split.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The native writer supplies all paths and distinguishes build information by metadata.
+// @evidence contracts/performance.md#efficient-algorithms Only a mixed emit with declaration-only edits visits pending files twice and serializes an intermediate snapshot. Each artifact is emitted once.
+// @evidence contracts/performance.md#reuse-equivalent-work Both passes consume pending work in one snapshot. The first pass keeps its declaration signatures for the second.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Deferred calls restore names, clauses and state on failure. The intermediate record is discarded before the script pass.
+func (state *ResidentDiagnostics) EmitWithDeclarationImports(ctx context.Context, program *Program, options EmitOptions, check bool, parsedNames, prepare func() func()) (*EmitResult, []*innerast.Diagnostic, int) {
   if check {
     // A refused write leaves the snapshot unusable (#2867).
     defer state.restore(nil)
@@ -161,7 +179,7 @@ func (state *ResidentDiagnostics) EmitWithBuildInfo(ctx context.Context, program
   if check && options.WriteFile != nil {
     options.WriteFile = withFileProofs(program, options.WriteFile)
   }
-  result := emitAfterCheck(ctx, inc, options, gate, bypass)
+  result := emitAfterCheck(ctx, inc, options, gate, bypass, prepare)
   if !check {
     return result, nil, 0
   }
@@ -178,12 +196,16 @@ func (state *ResidentDiagnostics) EmitWithBuildInfo(ctx context.Context, program
 // after inc compared its options with the recorded ones, and the build info
 // written meanwhile states it as on. Otherwise every second build would find
 // the option changed and emit every file again.
-func emitAfterCheck(ctx context.Context, inc *incremental.Program, options EmitOptions, gate []*innerast.Diagnostic, bypass bool) *EmitResult {
-  if !bypass || len(gate) != 0 || ctx.Err() != nil {
+func emitAfterCheck(ctx context.Context, inc *incremental.Program, options EmitOptions, gate []*innerast.Diagnostic, bypass bool, prepare func() func()) *EmitResult {
+  if len(gate) != 0 || ctx.Err() != nil || inc.Options().NoEmit.IsTrue() {
     result, _ := emitPastRefusals(ctx, inc, options)
     if result != nil && len(gate) != 0 && !slices.Equal(gate, result.Diagnostics) {
       result.Diagnostics = SortAndDeduplicateDiagnostics(append(slices.Clone(result.Diagnostics), gate...))
     }
+    return result
+  }
+  if !bypass {
+    result, _ := emitPreparedPastRefusals(ctx, inc, options, prepare)
     return result
   }
   write := options.WriteFile
@@ -208,7 +230,7 @@ func emitAfterCheck(ctx context.Context, inc *incremental.Program, options EmitO
   settings := inc.Options()
   settings.NoEmitOnError = core.TSFalse
   defer func() { settings.NoEmitOnError = core.TSTrue }()
-  result, _ := emitPastRefusals(ctx, inc, options)
+  result, _ := emitPreparedPastRefusals(ctx, inc, options, prepare)
   return result
 }
 
@@ -229,6 +251,10 @@ func emitAfterCheck(ctx context.Context, inc *incremental.Program, options EmitO
 // accept a report without a file, and updateSnapshot (emitfileshandler.go) has
 // to keep a file pending whose output was not written.
 func emitPastRefusals(ctx context.Context, inc *incremental.Program, options EmitOptions) (result *EmitResult, refused bool) {
+  return emitPreparedPastRefusals(ctx, inc, options, nil)
+}
+
+func emitPreparedPastRefusals(ctx context.Context, inc *incremental.Program, options EmitOptions, prepare func() func()) (result *EmitResult, refused bool) {
   write := options.WriteFile
   if write == nil {
     write = func(name tspath.RootedFilePath, text string, _ *innercompiler.WriteFileData) error {
@@ -259,7 +285,7 @@ func emitPastRefusals(ctx context.Context, inc *incremental.Program, options Emi
     reports = append(reports, innerast.NewCompilerDiagnostic(innerdiagnostics.Could_not_write_file_0_Colon_1, output, err.Error()))
     return nil
   }
-  result = inc.Emit(ctx, options)
+  result = emitPending(ctx, inc, options, prepare)
   if len(reports) == 0 {
     return result, false
   }
@@ -271,6 +297,50 @@ func emitPastRefusals(ctx context.Context, inc *incremental.Program, options Emi
     })
   }
   return result, true
+}
+
+// A declaration-only pass leaves the script bits pending in the same
+// incremental wrapper. Keep refusals across both passes and withhold the
+// intermediate record, including its name in the result (#3544).
+func emitPending(ctx context.Context, inc *incremental.Program, options EmitOptions, prepare func() func()) *EmitResult {
+  if prepare == nil || options.EmitOnly == EmitOnlyJs || ctx.Err() != nil {
+    return inc.Emit(ctx, options)
+  }
+  restore := prepare()
+  if restore == nil {
+    return inc.Emit(ctx, options)
+  }
+  if options.EmitOnly != EmitAll || inc.Options().EmitDeclarationOnly.IsTrue() {
+    defer restore()
+    return inc.Emit(ctx, options)
+  }
+  declarations := func() *EmitResult {
+    defer restore()
+    var skipped tspath.RootedFilePath
+    first := options
+    first.EmitOnly = EmitOnlyDts
+    first.WriteFile = func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+      if data != nil && data.BuildInfo != nil {
+        skipped = name
+        return nil
+      }
+      return options.WriteFile(name, text, data)
+    }
+    result := inc.Emit(ctx, first)
+    if result != nil && skipped != "" {
+      result.EmittedFiles = slices.DeleteFunc(result.EmittedFiles, func(name tspath.RootedFilePath) bool { return name == skipped })
+    }
+    return result
+  }()
+  if ctx.Err() != nil {
+    return nil
+  }
+  options.EmitOnly = EmitOnlyJs
+  scripts := inc.Emit(ctx, options)
+  if ctx.Err() != nil {
+    return nil
+  }
+  return innercompiler.CombineEmitResults([]*EmitResult{declarations, scripts})
 }
 
 // A decoded cache document can still contain invalid file numbers or null

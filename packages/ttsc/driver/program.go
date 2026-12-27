@@ -391,8 +391,11 @@ type Program struct {
   // Import resolution and emission can raise globals that neither reports.
   // Only a subsequent staged query needs to inspect the used checker.
   usedForEmit weak.Pointer[shimcompiler.Program]
-  // Only an in-place plugin can change a loaded module's lookup name.
-  imports []importSpelling
+  // A host transformer can arrive after a loan or cache publication (#3544).
+  // Give it private trees before any callback can change a shared source.
+  sharedSources uint32 // concurrent borrowers publish with atomic.StoreUint32
+  transformed   bool
+  imports       []importSpelling
   // A selected report follows its own stage order for each source. The
   // current generation keeps those answers without keeping a second checker.
   selectedDiagnostics map[*ast.SourceFile][]*ast.Diagnostic
@@ -552,10 +555,10 @@ func (p *Program) lends() bool {
 
 // astsClean reports whether every AST p parsed still holds what the compiler
 // parsed. Source projections write to separate trees. Other programs can
-// lend only before a ProgramPlugin runs and without mutating checks, or when
-// they were loaded ReadOnly.
+// lend only before a ProgramPlugin or emit callback runs and without mutating
+// checks, or when they were loaded ReadOnly.
 func (p *Program) astsClean() bool {
-  return p.readOnly || p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
+  return !p.transformed && (p.readOnly || p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins()))
 }
 
 // CanLend reports whether a later load given p as LoadProgramOptions.LendFrom
@@ -1101,6 +1104,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
     host = projectHost(hosts, cwd, fs)
   }
   borrowedForCheck := false
+  var sharedSources uint32
   var parses *atomic.Int64
   if options.CountParses {
     parses = new(atomic.Int64)
@@ -1116,6 +1120,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
       if options.ReadOnly || sourceInputs != nil || pluginState.keepsASTs() {
         if options.ParsedFiles != nil {
           constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
+          sharedSources = 1
         }
       } else if options.CheckLinkedPluginsOnly && options.LendFrom.lends() && !pluginState.hasMutatingCheckPlugins() {
         borrowedForCheck = true
@@ -1123,7 +1128,12 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
         lender = nil
       }
     }
-    constructionHost, endLending := lender.lend(constructionHost)
+    endLending := func() {}
+    if lender.lends() {
+      sharedSources = 1
+      atomic.StoreUint32(&lender.sharedSources, 1)
+      constructionHost, endLending = shimcompiler.LendParsedFiles(lender.TSProgram, constructionHost)
+    }
     var constructionErr error
     tsProgram, constructionErr = createProgramFromConfig(parsed, constructionHost)
     endLending()
@@ -1161,6 +1171,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
     SourcePreamble:         options.SourcePreamble,
     incrementalDiagnostics: options.IncrementalDiagnostics,
     borrowedForCheck:       borrowedForCheck,
+    sharedSources:          sharedSources,
     readOnly:               options.ReadOnly,
   }
   prog.plugins = pluginState
@@ -1458,6 +1469,8 @@ func (p *Program) ApplyLinkedPlugins() error {
   }
   if p.sourceInputs != nil {
     p.pluginsApplyErr = p.projectSources()
+  } else if !p.plugins.hasProgramPlugins() {
+    p.pluginsApplyErr = p.plugins.apply(p)
   } else {
     finish := p.prepareLinkedHooks(true)
     defer p.keepChangedImports()

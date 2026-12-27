@@ -431,11 +431,12 @@ func (p *Program) emitWithBuildInfo(program *shimcompiler.Program, emit shimcomp
     return shimcompiler.EmitFromBuildInfoFiltered(ctx, program, p.ParsedConfig, previous, emit, filterDiagnostics)
   }
   state := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
-  var parsedNames func() func()
+  var parsedNames, prepare func() func()
   if len(p.imports) != 0 {
     parsedNames = p.checkImports
+    prepare = func() func() { return p.declarationImports(program, emit) }
   }
-  return state.EmitWithBuildInfo(ctx, program, emit, check, parsedNames)
+  return state.EmitWithDeclarationImports(ctx, program, emit, check, parsedNames, prepare)
 }
 
 // Use one checker pool for every stage of the gate. After a linked mutation,
@@ -448,23 +449,55 @@ func (p *Program) emitPlain(program *shimcompiler.Program, emit shimcompiler.Emi
     if closed := p.closedGate(ctx, program, emit.TargetSourceFiles); closed != nil {
       return closed
     }
-    return emitPastGate(ctx, p.TSProgram, emit)
+    return p.emitPastGate(ctx, p.TSProgram, emit)
   }
-  result := program.Emit(ctx, emit)
+  result := p.emitNative(ctx, program, emit)
   if !result.EmitSkipped || options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() || !onlyWithheld(result.Diagnostics) {
     return result
   }
   if closed := p.closedGate(ctx, program, emit.TargetSourceFiles); closed != nil {
     return closed
   }
-  return emitPastGate(ctx, program, emit)
+  return p.emitPastGate(ctx, program, emit)
 }
 
-func emitPastGate(ctx context.Context, program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
+func (p *Program) emitPastGate(ctx context.Context, program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
   options := program.Options()
   options.NoEmitOnError = shimcore.TSFalse
   defer func() { options.NoEmitOnError = shimcore.TSTrue }()
-  return program.Emit(ctx, emit)
+  return p.emitNative(ctx, program, emit)
+}
+
+// The declaration-only view of an augmentation must not elide the runtime
+// binding. Both passes retain the selected targets and serialized writer.
+func (p *Program) emitNative(ctx context.Context, program *shimcompiler.Program, emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
+  if len(p.imports) == 0 || program.Options().NoEmit.IsTrue() && emit.EmitOnly != shimcompiler.EmitOnlyBuilderSignature {
+    return program.Emit(ctx, emit)
+  }
+  restore := p.declarationImports(program, emit)
+  if restore == nil {
+    return program.Emit(ctx, emit)
+  }
+  declarations := func() *shimcompiler.EmitResult {
+    defer restore()
+    options := emit
+    if options.EmitOnly == shimcompiler.EmitAll {
+      options.EmitOnly = shimcompiler.EmitOnlyDts
+    }
+    return program.Emit(ctx, options)
+  }()
+  if ctx.Err() != nil {
+    return nil
+  }
+  if emit.EmitOnly != shimcompiler.EmitAll || program.Options().EmitDeclarationOnly.IsTrue() {
+    return declarations
+  }
+  emit.EmitOnly = shimcompiler.EmitOnlyJs
+  scripts := program.Emit(ctx, emit)
+  if ctx.Err() != nil {
+    return nil
+  }
+  return shimcompiler.CombineEmitResults([]*shimcompiler.EmitResult{declarations, scripts})
 }
 
 // emitsBuildInfo reports whether this program's resolved options ask tsgo to

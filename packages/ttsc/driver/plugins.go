@@ -1235,9 +1235,8 @@ func (state linkedPluginState) hasMutatingCheckPlugins() bool {
   return false
 }
 
-// keepsASTs reports that no linked plugin can change a loaded Program's ASTs
-// in place: none is a ProgramPlugin, so neither a check nor an apply mutates.
-// Only such a Program may share its parsed files with another project's.
+// keepsASTs reports that neither a linked check nor an apply mutates.
+// Emit callbacks get a private generation if the sources are shared.
 func (state linkedPluginState) keepsASTs() bool {
   return !state.hasProgramPlugins()
 }
@@ -1266,20 +1265,31 @@ func (state linkedPluginState) projectWide(index int) bool {
   return runs && !owned
 }
 
-// emitTransforms prepares one chain per project. Host hooks form a common prefix.
-// Unrestricted linked hooks participate in every chain at their registered position.
-func (state linkedPluginState) emitTransforms(program *Program, host []PluginTransform) (linkedEmitTransforms, error) {
+// Source identities belong to one generation. Rebind an existing selection
+// after isolating shared files without running a factory twice (#3544).
+func (state linkedPluginState) selectEmitSources(program *Program, out *linkedEmitTransforms) error {
   owners, fallback, err := state.transformScopes.sourceProjects(program)
   if err != nil {
-    return linkedEmitTransforms{}, err
+    return err
   }
   // An incomplete plan must not run a factory twice or publish its inputs.
   var files []*shimast.SourceFile
   if plan := state.transformScopes; plan != nil && plan.Default != nil && !plan.inactive && !program.TSProgram.Options().NoEmit.IsTrue() {
     files = shimcompiler.SourceFilesToEmit(&pluginEmitHost{program: program.TSProgram, checker: program.Checker})
     if err := plan.validateCoverage(program, owners, files); err != nil {
-      return linkedEmitTransforms{}, err
+      return err
     }
+  }
+  out.sources, out.fallback, out.files = owners, fallback, files
+  return nil
+}
+
+// emitTransforms prepares one chain per project. Host hooks form a common prefix.
+// Unrestricted linked hooks participate in every chain at their registered position.
+func (state linkedPluginState) emitTransforms(program *Program, host []PluginTransform) (linkedEmitTransforms, error) {
+  var out linkedEmitTransforms
+  if err := state.selectEmitSources(program, &out); err != nil {
+    return linkedEmitTransforms{}, err
   }
   chainCount := 1
   if state.transformScopes != nil {
@@ -1291,7 +1301,8 @@ func (state linkedPluginState) emitTransforms(program *Program, host []PluginTra
       prefix = append(prefix, transform)
     }
   }
-  out := linkedEmitTransforms{files: files, sources: owners, fallback: fallback, chains: make([][]PluginTransform, chainCount), active: len(prefix) != 0}
+  out.chains = make([][]PluginTransform, chainCount)
+  out.active = len(prefix) != 0
   for index := range out.chains {
     // Appending linked hooks must allocate a chain independent of the shared prefix.
     out.chains[index] = prefix[:len(prefix):len(prefix)]

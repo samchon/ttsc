@@ -5,6 +5,7 @@ import (
   "errors"
   "fmt"
   "sync"
+  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -274,14 +275,18 @@ func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, root *shimas
 // ordinary native emit. Declarations, declaration maps and build information
 // delegate to the native dts-only pass when that pass is required.
 //
+// In-place edits also affect declaration output. Compiler lookups keep the
+// original module names. When other programs can see the input trees, a
+// private generation provides the source files and checker during emission.
+//
 // @evidence contracts/common.md#principled-implementation Plugin AST transforms share the builtin emit context; parse-tree identity qualifies checker resolution, while native declaration emit retains compiler-owned declaration semantics.
 // @evidence contracts/common.md#clear-and-simple-design JavaScript transformation and declaration emission are separate phases with one buffered output owner and shared diagnostic classification.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported factories, original-node ownership, and compiler transformers replace hardcoded import aliases or patched checker functions; noEmitOnError withholds writes until both phases succeed.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain ordering, context integration, maps/BOM, and declaration delegation following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Compiler output paths and native containment checks govern writes; no shell or OS-specific output directory is assumed.
-// @evidence contracts/performance.md#efficient-algorithms Without effective transforms, native emission and source-map correction own the work. Preparation indexes original members of non-declaration sources upfront (indexing immutable declaration files only lazily if queried) and builds one chain per project from the shared host prefix and linked hooks. Each original source selects and runs its chain once. AST size, callback work, output bytes, path checks and declaration work govern cost.
-// @evidence contracts/performance.md#reuse-equivalent-work Linked hooks run once per generation. A prior global finding or a pending resident report can require an independent gate. Linked transforms and plain declaration writes use the checker prepared before the hooks.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The invocation retains original-member references and, under noEmitOnError, all pending output text without a byte cap. Success flushes once; return ends this local ownership, not caller-held output or Program/checker lifetimes. Write failure can leave an already-written prefix; no rollback is promised.
+// @evidence contracts/performance.md#efficient-algorithms Only active callbacks need a member index and import preparation. Shared programs also reparse project sources from loaded text. Each source selects one chain. Declaration work includes a visibility query for renamed imports required by augmentations.
+// @evidence contracts/performance.md#reuse-equivalent-work One factory call supplies each linked transform. The private generation shares declarations and uses the same project assignments. Unshared programs reuse their checker and retain only changed spellings.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Even on failure the temporary checker is released and the original program restored. Output buffering under noEmitOnError holds the build until flush. A failed writer may have published a prefix.
 func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, writeFile shimcompiler.WriteFile) ([]Diagnostic, error) {
   if p == nil || p.TSProgram == nil {
     return nil, errors.New("driver: nil program")
@@ -309,6 +314,24 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
       return diagnostics, err
     }
     return p.pluginEmitDiagnostics("analysis-only emit", result.Diagnostics)
+  }
+  if selected.active && !options.EmitDeclarationOnly.IsTrue() && (atomic.LoadUint32(&p.sharedSources) != 0 || p.readOnly || p.sourceInputs != nil) {
+    // Host callbacks can close over p.Checker. Keep it paired with the
+    // callback's private files, even when a writer refuses an output (#3544).
+    generation, err := p.newEmitGeneration(p.plugins, true)
+    if err != nil {
+      return nil, err
+    }
+    previous := *p
+    *p = *generation
+    p.pluginsApplied = true
+    defer func() {
+      p.checkerRelease()
+      *p = previous
+    }()
+    if err := p.plugins.selectEmitSources(p, &selected); err != nil {
+      return nil, err
+    }
   }
   program, err := p.programForEmit(false)
   if err != nil {
@@ -356,6 +379,12 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   if selected.files == nil {
     selected.files = shimcompiler.SourceFilesToEmit(host)
   }
+  var finish func()
+  defer func() {
+    if finish != nil {
+      p.keepChangedImports()
+    }
+  }()
   for _, sf := range selected.files {
     paths := shimcompiler.OutputPathsFor(sf, options, host)
     // The compiler blocks an output that would overwrite an input or that two
@@ -364,6 +393,12 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
       ec := shimprinter.NewEmitContext()
       out := sf
       for _, transform := range selected.chainFor(sf) {
+        // A callback can edit a different file through its captured program.
+        // Capture the entire generation once, before the first call (#3544).
+        if finish == nil {
+          finish = p.prepareEmitHooks()
+          p.transformed = true
+        }
         if next := transform(ec, out); next != nil {
           out = next
         }
@@ -438,6 +473,11 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
         return nil, fmt.Errorf("driver: native plugin source map emit failed: %w", err)
       }
     }
+  }
+  if finish != nil {
+    finish()
+    finish = nil
+    p.keepChangedImports()
   }
   // The declaration pass below doubles as this lane's build-information pass,
   // so it also runs for a JavaScript-only `incremental` / `composite` project

@@ -7,6 +7,7 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
 )
@@ -15,13 +16,26 @@ import (
 // re-exports in the same scope as imports, before restoring earlier edits.
 func (p *Program) prepareLinkedHooks(apply bool) func() {
   defer p.checkImports()()
-  if !apply || p.plugins.hasProgramPlugins() {
-    p.resolveImports()
-  }
+  p.resolveImports()
   if apply {
     return p.resolveReexports()
   }
   return nil
+}
+
+// An earlier hook already resolved the imports and marked re-exports. Do
+// not repeat a checker walk over trees the binder has never seen (#3544).
+func (p *Program) prepareEmitHooks() func() {
+  if !p.transformed && !p.plugins.hasProgramPlugins() {
+    return p.prepareLinkedHooks(true)
+  }
+  defer p.checkImports()()
+  p.imports = nil
+  for file := range p.eachSourceFile {
+    p.rememberModuleNames(file.Imports())
+    p.rememberModuleNames(file.ModuleAugmentations)
+  }
+  return func() {}
 }
 
 // resolveImports has the checker resolve what the project's sources import
@@ -102,7 +116,9 @@ type importSpelling struct {
 }
 
 func (p *Program) keepChangedImports() {
-  changed := slices.DeleteFunc(p.imports, func(name importSpelling) bool { return *name.text == name.value })
+  changed := slices.DeleteFunc(p.imports, func(name importSpelling) bool {
+    return *name.text == name.value && name.node.Loc == name.loc
+  })
   if len(changed) == 0 {
     p.imports = nil
   } else if len(changed) != len(p.imports) {
@@ -127,6 +143,92 @@ func (p *Program) checkImports() func() {
   }
   swap()
   return swap
+}
+
+// The declaration transformer resolves a named import again after filtering
+// its bindings (#3544). Let the same resolver decide augmentation with the
+// parsed name. A declaration check completes late visibility marks, including
+// aliases exposed by inferred types. Only an import without any visible
+// binding can become a side-effect import. Keep the clause for JavaScript.
+func (p *Program) declarationImports(program *shimcompiler.Program, emit shimcompiler.EmitOptions) func() {
+  if len(p.imports) == 0 || emit.EmitOnly == shimcompiler.EmitOnlyJs ||
+    emit.EmitOnly != shimcompiler.EmitOnlyBuilderSignature && !program.Options().GetEmitDeclarations() {
+    return nil
+  }
+  ctx := context.Background()
+  checker := p.Checker
+  if program != p.TSProgram {
+    var done func()
+    checker, done = program.GetTypeChecker(ctx)
+    defer done()
+  }
+  resolver := checker.NewEmitResolver(shimprinter.NewEmitContext())
+  type edit struct {
+    decl             *shimast.ImportDeclaration
+    clause, original *shimast.Node
+    parsed           *shimast.Node
+  }
+  var required []edit
+  func() {
+    defer p.checkImports()()
+    var checked *shimast.SourceFile
+    for _, name := range p.imports {
+      owner := name.node.Parent
+      if owner == nil || owner.Kind != shimast.KindImportDeclaration && owner.Kind != shimast.KindJSImportDeclaration {
+        continue
+      }
+      decl := owner.AsImportDeclaration()
+      if decl.ModuleSpecifier != name.node || decl.ImportClause == nil {
+        continue
+      }
+      clause := decl.ImportClause.AsImportClause()
+      if clause.NamedBindings == nil || clause.NamedBindings.Kind != shimast.KindNamedImports {
+        continue
+      }
+      file := shimast.GetSourceFileOfNode(owner)
+      if file == nil || emit.TargetSourceFiles != nil && !slices.Contains(emit.TargetSourceFiles, file) ||
+        !resolver.IsImportRequiredByAugmentation(decl) {
+        continue
+      }
+      // The capture visits one file's imports together. The gate may
+      // already have populated this file's declaration diagnostic cache.
+      if file != checked {
+        program.GetDeclarationDiagnostics(ctx, file)
+        checked = file
+      }
+      if clause.Name() != nil && resolver.IsDeclarationVisible(decl.ImportClause) ||
+        slices.ContainsFunc(clause.NamedBindings.Elements(), resolver.IsDeclarationVisible) {
+        continue
+      }
+      change := edit{decl: decl, clause: decl.ImportClause, original: name.node}
+      if program.Options().IsolatedDeclarations.IsTrue() {
+        // Here the compiler must report the unsupported augmentation.
+        // Give that declaration its parsed target to preserve TS9026.
+        factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
+        change.parsed = factory.NewStringLiteral(*name.text, 0)
+        change.parsed.Parent, change.parsed.Loc = owner, name.node.Loc
+      }
+      required = append(required, change)
+    }
+  }()
+  required = slices.DeleteFunc(required, func(change edit) bool {
+    return resolver.IsImportRequiredByAugmentation(change.decl)
+  })
+  if len(required) == 0 {
+    return nil
+  }
+  for _, change := range required {
+    if change.parsed != nil {
+      change.decl.ModuleSpecifier = change.parsed
+    } else {
+      change.decl.ImportClause = nil
+    }
+  }
+  return func() {
+    for _, change := range required {
+      change.decl.ImportClause, change.decl.ModuleSpecifier = change.clause, change.original
+    }
+  }
 }
 
 // markResolved records that this generation's checker resolved the imports of

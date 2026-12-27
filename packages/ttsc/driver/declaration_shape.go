@@ -59,7 +59,7 @@ func (p *Program) DeclarationShapeDigest(file *ast.SourceFile) (string, error) {
     return nil
   })
   shimcompiler.WithInternalDeclarations(p.TSProgram, func() {
-    p.TSProgram.Emit(context.Background(), options)
+    p.emitNative(context.Background(), p.TSProgram, options)
   })
   if !emitted {
     // Mirrors tsgo's incremental fallback to the file version when forced

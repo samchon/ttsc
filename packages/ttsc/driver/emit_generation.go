@@ -61,9 +61,20 @@ func (p *Program) EmitGeneration() (*Program, error) {
   plugins.inputs.environment = maps.Clone(p.plugins.inputs.environment)
   p.plugins.inputs.mu.Unlock()
 
+  generation, err := p.newEmitGeneration(plugins, plugins.changesTrees())
+  if err != nil {
+    return nil, err
+  }
+  generation.resolveBeforePlugins()
+  return generation, nil
+}
+
+// A callback supplied at emit time needs the same source isolation as a
+// linked hook. Keep the declaration files shared in either case (#3544).
+func (p *Program) newEmitGeneration(plugins linkedPluginState, private bool) (*Program, error) {
   host := projectHost(p.hosts, p.plugins.cwd, parsedTexts{FS: p.compilerFS(), program: p.TSProgram})
   lent, endLending := shimcompiler.LendParsedFiles(p.TSProgram, host)
-  if plugins.changesTrees() {
+  if private {
     lent = &declarationHost{CompilerHost: host, lent: lent, program: p.TSProgram}
   }
   program, err := createProgramFromConfig(p.ParsedConfig, lent)
@@ -84,7 +95,9 @@ func (p *Program) EmitGeneration() (*Program, error) {
     SourcePreamble: p.SourcePreamble,
     plugins:        plugins,
   }
-  generation.resolveBeforePlugins()
+  if !private {
+    generation.sharedSources = 1
+  }
   return generation, nil
 }
 
@@ -160,10 +173,7 @@ func (p *Program) resolveReexports() (finish func()) {
     return finish
   }
   options := p.TSProgram.Options()
-  if options.NoEmit.IsTrue() || !options.GetEmitDeclarations() || !p.plugins.hasBuildHook(func(plugin any) bool {
-    _, program := plugin.(ProgramPlugin)
-    return program
-  }) {
+  if options.NoEmit.IsTrue() || !options.GetEmitDeclarations() {
     return finish
   }
   resolver := p.Checker.NewEmitResolver(shimprinter.NewEmitContext())

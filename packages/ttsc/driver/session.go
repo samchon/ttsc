@@ -436,7 +436,7 @@ func (s *Session) update(name string, rebuild bool) (built, reused bool) {
   // rather than parsing the whole Program again.
   updateHost, endLending := s.prog.lend(countSourceLoads(newHost, s.prog.parses))
   var newProg *shimcompiler.Program
-  if !rebuild {
+  if !rebuild && !s.prog.transformed {
     changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
     newProg, reused = shimcompiler.ReuseProgram(s.prog.TSProgram, changed, updateHost)
   }
@@ -462,6 +462,10 @@ func (s *Session) update(name string, rebuild bool) (built, reused bool) {
   s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
   s.prog.selectedDiagnostics = nil
   s.prog.imports = nil
+  if s.prog.transformed {
+    s.prog.transformed = false
+    s.prog.pluginsApplied = false
+  }
   s.prog.ResetSourceProjection()
   for _, projection := range s.prog.sourceProjections {
     projection.project, projection.bound = nil, nil
