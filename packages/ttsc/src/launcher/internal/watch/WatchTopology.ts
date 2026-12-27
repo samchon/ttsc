@@ -6879,9 +6879,9 @@ type CompilerListing = {
 };
 
 /**
- * One compiler request for all references. A response file can change while
- * its token stays the same. An own undefined override masks an inherited
- * variable and would disappear from a serialized object (#3492).
+ * One compiler request for all references. A response file can change while its
+ * token stays the same. An own undefined override masks an inherited variable
+ * and would disappear from a serialized object (#3492).
  */
 function listingQuestion({
   options,

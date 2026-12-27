@@ -53,12 +53,10 @@ export function resolveTsgo(
     /** Directory from which to discover native TypeScript. */
     cwd?: string;
 
-    /**
-     * Base environment for executable selection. Defaults to the process.
-     */
+    /** Base environment for selection. Defaults to the process. */
     env?: NodeJS.ProcessEnv;
 
-    /** Caller overrides when the command does not yet need a full environment. */
+    /** Overrides to consult before preparing a full environment. */
     envOverrides?: NodeJS.ProcessEnv;
 
     /**

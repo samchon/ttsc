@@ -28,9 +28,9 @@ export namespace CompilerProjectSelection {
    * selection; the native producer still receives their original bytes and owns
    * validation. Positional discovery starts at the supplied file until an
    * observed project assignment selects another config. Explicit
-   * resolvedProject callers retain their independent API authority.
-   * A watch uses the selected assignments for every reference. Observations
-   * are sequential and do not pin bytes across a later producer.
+   * resolvedProject callers retain their independent API authority. A watch
+   * uses the selected assignments for every reference. Observations are
+   * sequential and do not pin bytes across a later producer.
    *
    * @evidence contracts/common.md#principled-implementation Existing schema occurrence metadata and observed response inspection establish ordered canonical project assignments; one selected config is returned separately from the retained compiler argument cwd.
    * @evidence contracts/common.md#clear-and-simple-design One invocation record carries project, original transport, inspection projection and response observations to build and watch consumers.

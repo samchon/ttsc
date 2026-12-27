@@ -13,10 +13,10 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * 1. Choose an explicit compiler, emit, check and run a terminal command.
  * 2. Accept a resident reply and then decline one to require a fresh spawn.
- * 3. Show a response file and emit with the same environment. Emit again
- *    after the caller changes its value.
- * 4. Change the value after reporting options for direct and resident checks
- *    and a resident emit. Each command must see its report's value.
+ * 3. Show a response file and emit with the same environment. Emit again after the
+ *    caller changes its value.
+ * 4. Change the value after reporting options for direct and resident checks and a
+ *    resident emit. Each command must see its report's value.
  *
  * @evidence contracts/testing.md#behavioral-verification BuildExecution selects and runs each command. A getter on the supplied overrides counts copies and the launch owners record the values they receive.
  * @evidence contracts/testing.md#independent-expectations Selecting an explicit compiler needs no environment. Each command needs one snapshot. The option report and emit of one request must agree.
