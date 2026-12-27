@@ -268,8 +268,9 @@ func (s *ResidentDiagnostics) Settled() bool {
 
 // LoadBuildInfo initializes this state from a serialized upstream build-info
 // payload anchored at logicalBuildInfoPath so the next Diagnostics call reuses
-// unaffected files across processes. Corrupt, non-incremental, foreign-version
-// or mapper-mismatched payloads leave the state unchanged and return false.
+// unaffected files across processes. Unreadable records, incompatible versions
+// and mapper mismatches leave the state unchanged and return false. The next
+// query checks restored locations against each file and replaces invalid results.
 // Where the filesystem ignores letter case, a payload that does not say how its
 // file names were spelled, or a file spelled otherwise now, makes the next call
 // check every file.
@@ -278,9 +279,9 @@ func (s *ResidentDiagnostics) Settled() bool {
 // of compiler input observations. logicalBuildInfoPath must be an absolute
 // rooted path matching the anchor used by WriteBuildInfo.
 //
-// @evidence contracts/common.md#principled-implementation Delegates decoding, version validation, content-mapper identity comparison and snapshot restoration to upstream incremental.ReadBuildInfoProgram.
+// @evidence contracts/common.md#principled-implementation The reader checks diagnostic ranges before upstream narrows them. The next query checks the byte limits of the files each message names.
 // @evidence contracts/common.md#clear-and-simple-design One scoped option override supplies the logical build-info anchor while an in-memory BuildInfoReader feeds the supplied bytes without touching the host filesystem.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed or incompatible payloads return false so the next check runs a complete program check rather than partial reuse.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An invalid record cannot replace a settled state. A location outside its source invalidates the report that uses it.
 // @evidence contracts/common.md#meaningful-documentation Native prose states cross-process purpose, rejection cases, observation isolation and anchor matching.
 // @evidence contracts/portability.md#os-neutral-implementation logicalBuildInfoPath converts through tspath.TryRootedFilePathFromAbsolute; invalid non-absolute paths return false without OS-specific string rewriting.
 // @evidence contracts/performance.md#efficient-algorithms Decodes the build-info JSON once and constructs one upstream incremental snapshot in linear time over the recorded files and diagnostics.
@@ -580,7 +581,7 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Upstream identifies its mode advice by message key and supplies its current arguments. A mismatch withdraws the stored result so the checker decides the new one.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the cold-load equality, the release order and the stopped query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFiles; no native operation runs here.
-// @evidence contracts/performance.md#efficient-algorithms Resident updates compare recorded resolutions by name. After private restoration, ambiguous names are sorted per source to compare binding digests. Each first-edited implementation needs one declaration emit. The location walk checks mode advice and identifies resolution advice without another traversal of imports.
+// @evidence contracts/performance.md#efficient-algorithms Resident updates compare resolutions by name and mode. Restoration sorts ambiguous bindings per source and checks each diagnostic range during the location walk. Only files with unresolved targets need symbol lookups for ambient modules. Each first-edited implementation needs one declaration emit.
 // @evidence contracts/performance.md#reuse-equivalent-work A graph reload refreshes extension advice and implicit-any diagnostics for non-relative imports. Relative JavaScript imports and side effects alone keep their results. Unchanged mode advice survives a copy or restoration. A lost report without a location can require checking the remaining files too.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable before checking starts. Diagnostic queries exclude source write comparisons even during restoration. The returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
@@ -1592,6 +1593,15 @@ func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *P
     if file == nil {
       return message && allPresent()
     }
+    // The diagnostic writer uses the original text for external reports.
+    // Compiler ranges address virtual text before any span mapping (#3451).
+    text := file.Text()
+    if diagnostic.Source() != "" {
+      text = file.OriginalText()
+    }
+    if diagnostic.Pos() < 0 || diagnostic.End() > len(text) {
+      return false
+    }
     before, existed := old.fileInfos.Load(file.PathKey())
     current, exists := s.fileInfos.Load(file.PathKey())
     return existed && exists && before.Version() == current.Version()
@@ -1610,7 +1620,13 @@ func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *P
   s.emitDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     file := program.GetSourceFileByPath(path)
     if !proven(file, stored) {
-      incrementalAddPendingEmit(s.pointer, path, incremental.GetFileEmitKind(program.Options()))
+      kinds := incremental.GetFileEmitKind(program.Options())
+      // Upstream removes the old result only when declarations are due.
+      // A script-only emit must not serialize a damaged location again.
+      if kinds&incremental.FileEmitKindDtsErrors == 0 {
+        s.emitDiagnostics.Delete(path)
+      }
+      incrementalAddPendingEmit(s.pointer, path, kinds)
     }
     return true
   })
@@ -1658,13 +1674,14 @@ func diagnosticsMatch(diagnostics []*innerast.Diagnostic, message bool, valid fu
   return true
 }
 
-// reachesNoDeclaration reports whether file names a module that is neither a
-// file of program nor an ambient module.
+// reachesNoDeclaration reports whether a lookup reached neither a file of
+// program nor an ambient module. An import and a require of one package can
+// reach different exports, only one of them typed (#3484).
 func reachesNoDeclaration(ctx context.Context, program *Program, file *innerast.SourceFile) bool {
-  missing := map[string]struct{}{}
+  missing := map[module.ModeAwareCacheKey]struct{}{}
   for name, resolved := range program.GetResolvedModules()[file.PathKey()] {
     if resolvedModuleName(resolved) == "" || program.GetSourceFileForResolvedModule(resolved) == nil {
-      missing[name.Name] = struct{}{}
+      missing[name] = struct{}{}
     }
   }
   if len(missing) == 0 {
@@ -1673,11 +1690,15 @@ func reachesNoDeclaration(ctx context.Context, program *Program, file *innerast.
   checker, done := program.GetTypeCheckerForFileExclusive(ctx, file)
   defer done()
   for _, name := range file.Imports() {
-    if _, unresolved := missing[name.Text()]; unresolved && checker.GetSymbolAtLocation(name) != nil {
-      delete(missing, name.Text())
+    key := module.ModeAwareCacheKey{Name: name.Text(), Mode: program.GetModeForUsageLocation(file, name)}
+    if _, unresolved := missing[key]; unresolved && checker.GetSymbolAtLocation(name) != nil {
+      delete(missing, key)
+      if len(missing) == 0 {
+        return false
+      }
     }
   }
-  return len(missing) != 0
+  return true
 }
 
 // dependentsOf returns files with every file that references one directly or

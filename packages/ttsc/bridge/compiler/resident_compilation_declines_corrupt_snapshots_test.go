@@ -12,13 +12,13 @@ import (
 // file number or unreadable diagnostic cannot interrupt the next compile (#3227).
 //
 //  1. Write valid build information and keep an independent checked state.
-//  2. Damage a file index, record or nested message without breaking JSON syntax.
+//  2. Damage a file index, record, range or nested message without breaking JSON syntax.
 //  3. Require a private read to preserve the state and its options. Let a
 //     resident disk reader repair the document and retry the original bytes.
 //
 // @evidence contracts/testing.md#behavioral-verification Both the byte reader and the disk reader import a modified upstream document.
-// @evidence contracts/testing.md#independent-expectations The project has fewer than 1000 files. No compiler diagnostic has a null owner record, a key named unknown or category 99. TS5033 needs both the file and the reason.
-// @evidence contracts/testing.md#distinguishing-cases File indices are read immediately but diagnostic keys may be resolved only on display. A failed private read must keep the old result and a failed disk read must check all sources.
+// @evidence contracts/testing.md#independent-expectations The project has fewer than 1000 files. No diagnostic has a null owner, an unknown key or category 99. TS5033 needs both arguments. A defined core.TextRange has ordered, nonnegative int32 positions.
+// @evidence contracts/testing.md#distinguishing-cases File indices are read immediately but diagnostic keys may be resolved only on display. Invalid ranges include a partial sentinel, reversed ends and a nested offset that would wrap to zero. A failed private read keeps the old result and a failed disk read checks all sources.
 // @evidence contracts/testing.md#execution-ownership The disk, compiler, bytes and retry all belong to this in-process Go unit.
 func TestResidentCompilationDeclinesCorruptSnapshots(t *testing.T) {
   for _, damage := range []struct{ name, field, value string }{
@@ -29,6 +29,9 @@ func TestResidentCompilationDeclinesCorruptSnapshots(t *testing.T) {
     {"chain", "semanticDiagnosticsPerFile", `[[1,[{"messageText":"outer","messageChain":[{"messageKey":"unknown"}]}]]]`},
     {"related", "emitDiagnosticsPerFile", `[[1,[{"messageText":"outer","relatedInformation":[{"messageKey":"unknown"}]}]]]`},
     {"category", "semanticDiagnosticsPerFile", `[[1,[{"messageText":"outer","category":99}]]]`},
+    {"negative", "semanticDiagnosticsPerFile", `[[1,[{"messageText":"bad","pos":-1,"end":1}]]]`},
+    {"reversed", "semanticDiagnosticsPerFile", `[[1,[{"messageText":"bad","pos":2,"end":1}]]]`},
+    {"overflow", "emitDiagnosticsPerFile", `[[1,[{"messageText":"outer","relatedInformation":[{"messageText":"bad","pos":4294967296,"end":4294967296}]}]]]`},
   } {
     t.Run(damage.name, func(t *testing.T) {
       defer func() {

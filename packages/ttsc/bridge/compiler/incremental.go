@@ -17,6 +17,7 @@ import (
   "context"
   "encoding/base64"
   "maps"
+  "math"
   "reflect"
   "slices"
   "strings"
@@ -254,6 +255,13 @@ func readableDiagnostics(stored []*incremental.BuildInfoDiagnostic, emit bool) b
   for _, diagnostic := range stored {
     // Only a write refusal has no location among top-level emit reports.
     if diagnostic == nil || emit && diagnostic.NoFile {
+      return false
+    }
+    // Build information uses int, but core.NewTextRange narrows both ends
+    // to int32. Preserve UndefinedTextRange for messages without a location.
+    // The next Program supplies the actual file bounds (#3451).
+    start, end := diagnostic.Pos, diagnostic.End
+    if (start != -1 || end != -1) && (start < 0 || end < start || end > math.MaxInt32) {
       return false
     }
     diagnostic.Category.Name()
