@@ -25,8 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Change one module, then corrupt a payload and verify recovery.
  * 3. End the session and verify budgets and adoption of retained results. Then
  *    race a publication against a prune in both orders.
- * 4. Edit one of 2 and one of 40 modules. Count ownership and publication
- *    writes separately and require the same operations at both sizes.
+ * 4. Edit one of 2 and one of 40 modules. Count ownership and publication writes
+ *    separately and require the same operations at both sizes.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production claimSharedCompile publish and adopt over one real store; compiles are counted where a claim returns the compile kind, and the store is measured on disk.
  * @evidence contracts/testing.md#independent-expectations The authored module sizes exceed the byte budget. Each edit claims one owner exclusively and writes one changed text, its map and a manifest. The adopted texts must match the published state.
