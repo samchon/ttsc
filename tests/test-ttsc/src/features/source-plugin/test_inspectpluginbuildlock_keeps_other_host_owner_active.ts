@@ -23,10 +23,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    two silent minutes end the owner and free the key, while a sign, a
  *    sleeping or hasty waiter and an unsigned holder's recent or vanished
  *    record keep it.
+ * 3. Add fresh diagnostics to an old unsigned lease, then age the diagnostics.
+ *    Each decision must follow the most recent trace (#3460).
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped inspector, reclaim and release run over real leases; the states and the freed key are observed.
  * @evidence contracts/testing.md#independent-expectations Signal zero proves the pid absent apart from the inspector, and the documented two minutes and one hour give each state by hand.
- * @evidence contracts/testing.md#distinguishing-cases The rows differ in one sign, in the gap between looks and in the record's age around an hour. Owners of other hosts in the oldest protocol belong to test_inspectpluginbuildlock_ends_only_an_owner_proven_dead.
+ * @evidence contracts/testing.md#distinguishing-cases The rows vary signs, polling gaps and ages around an hour. A single unsigned generation changes status in both directions without a new holder sign.
  * @evidence contracts/testing.md#execution-ownership A unit over leases of its own in a private directory; the watching clock is a parameter, so no wait is real, and it starts no process.
  */
 export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
@@ -124,20 +126,48 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
     assert.equal(releasePluginBuildLock(unsigned.lock, unsigned.lease), true);
   }
 
+  const writing = foreign("writing");
+  LockHolder.drop(writing.protocol, writing.lease.generation);
+  fs.writeFileSync(writing.signs, "");
+  const old = new Date(Date.now() - 70 * 60_000);
+  fs.utimesSync(writing.record, old, old);
+  assert.equal(writing.watch(2), "abandoned");
+  const capture = path.join(path.dirname(writing.record), "go-build-output");
+  fs.mkdirSync(capture, { recursive: true });
+  const output = path.join(capture, "stderr");
+  fs.writeFileSync(output, "building");
+  assert.equal(
+    writing.watch(1, 0),
+    "active",
+    "fresh diagnostics must keep the holder",
+  );
+  fs.utimesSync(output, old, old);
+  assert.equal(
+    writing.watch(1, 5_000),
+    "abandoned",
+    "an earlier decision to wait must expire",
+  );
+  assert.equal(releasePluginBuildLock(writing.lock, writing.lease), true);
+
   // A holder whose records vanish during the look left no trace to date.
-  for (let look = 0; look < 2; look++)
-    assert.equal(
-      LockHolder.ended({
-        lockDir: root,
-        generation: "vanished",
-        owner: {
-          hostname: os.hostname(),
-          pid: absentPid,
-          scope: "another container",
-        },
-        traces: [path.join(root, "vanished", "owner.json")],
-        now: look * 1_000,
-      }),
-      undefined,
-    );
+  const missing = path.join(root, "vanished", "owner.json");
+  const vanished = (now: number) =>
+    LockHolder.ended({
+      lockDir: root,
+      generation: "vanished",
+      owner: {
+        hostname: os.hostname(),
+        pid: absentPid,
+        scope: "another container",
+      },
+      traces: [missing],
+      now,
+    });
+  assert.equal(vanished(0), undefined);
+  assert.equal(vanished(1_000), undefined);
+  fs.mkdirSync(path.dirname(missing));
+  fs.writeFileSync(missing, "{}");
+  fs.utimesSync(missing, old, old);
+  assert.ok(vanished(6_000), "a missing trace must be checked again");
+  LockHolder.drop(root, "vanished");
 };

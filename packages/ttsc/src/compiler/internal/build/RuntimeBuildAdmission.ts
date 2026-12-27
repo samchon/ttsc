@@ -82,7 +82,7 @@ export namespace RuntimeBuildAdmission {
      * @evidence contracts/portability.md#os-neutral-implementation The shared protocol performs the native rename.
      * @evidence contracts/performance.md#efficient-algorithms One retirement and one collection pass, once.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work Release is an ownership effect, not a computation.
-     * @evidence contracts/performance.md#bound-retention-and-release-resources Frees the lock and this process's claim on it; a failure leaves the generation for recovery once this process ends.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources Ends this process's claim and renewal. A failed retirement leaves the generation for recovery.
      */
     release(): void;
   }
@@ -248,10 +248,11 @@ function hold(
       released = true;
       HELD.delete(lockDir);
       try {
-        if (changeable(lockDir, canChange))
-          releaseDependencyBuildLock(lockDir, lease);
+        releaseDependencyBuildLock(lockDir, lease, () =>
+          changeable(lockDir, canChange),
+        );
       } catch {
-        // The generation stays for recovery once this process is gone.
+        // The generation stays for recovery.
       }
     },
   };

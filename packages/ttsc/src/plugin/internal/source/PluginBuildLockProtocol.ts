@@ -87,9 +87,6 @@ export namespace PluginBuildLockProtocol {
 
   const PLUGIN_BUILD_LOCK_V3_SUFFIX = ".v3";
 
-  /** The existing observation budget also applies at release (#3387). */
-  const UNREADABLE_LOOKS = 20;
-
   /** Exact content of the protocol marker file. */
   export const PLUGIN_BUILD_LOCK_PROTOCOL = "ttsc-plugin-build-lock-v3\n";
 
@@ -161,20 +158,7 @@ export namespace PluginBuildLockProtocol {
     directory: string,
     look: (directory: string) => string | null = LockRecord.generation,
   ): string | null {
-    for (let attempt = 0; ; ++attempt) {
-      const generation = look(directory);
-      if (generation !== null) return generation;
-      try {
-        fs.statSync(directory);
-      } catch (error) {
-        if (isMissingPathError(error)) return null;
-      }
-      if (attempt === UNREADABLE_LOOKS)
-        throw new Error(
-          `ttsc plugin build lock has no valid ${PLUGIN_BUILD_LOCK_GENERATION_FILE}: ${directory}`,
-        );
-      if (attempt !== 0) sleepSync(5);
-    }
+    return LockRecord.current(directory, "plugin", look);
   }
 
   /**

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
+import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
 import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/ProcessIdentity";
 import { DependencyBuildAdmission } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildAdmission";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
@@ -34,9 +35,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    (samchon/ttsc#2896).
  * 4. Leave the lock of an ended holder: a waiter names its generation, and a
  *    builder takes it over. Refuse and break the lock's place, also while it is
- *    used: the build still runs, and nothing is moved in a refused place.
+ *    used. The build still runs and its renewal ends without moving a refused
+ *    lock.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual DependencyBuildAdmission.wait and run throw for a live held generation; inspection afterward retains its exact generation and no build callback executes. Normal release then produces the distinct released observation.
+ * @evidence contracts/testing.md#behavioral-verification Actual DependencyBuildAdmission.wait and run throw for a live held generation. Inspection retains its generation and no build callback executes. A supplied renewal records the end of a builder whose release was refused.
  * @evidence contracts/testing.md#independent-expectations Ownership is supplied by a successfully acquired lease of this live test process, independently of the contender's elapsed budget. A deadline restricts waiting rather than proving death; the acquired generation must remain unchanged until its owner releases it.
  * @evidence contracts/testing.md#distinguishing-cases Passive wait and full acquisition both expire with a positive short budget; zero-budget acquisition cannot invoke its builder; negative and nonfinite budgets reject. Explicit normal release changes the observation to released. A publication appears at each of the three moments a contender reads the cache, and an ended holder stands beside the live ones. A builder that lost its lock publishes after its successor and before it.
  * @evidence contracts/testing.md#execution-ownership This named source-unit entry directly invokes authored admission and lease operations over an isolated temporary filesystem. It builds no artifact, installs no consumer and starts no product host; its current PID is already alive rather than a fabricated liveness stub.
@@ -363,8 +365,27 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
   );
   assert.ok(fs.existsSync(current), "an ended holder's lock stays");
   const left = open();
-  assert.deepEqual(left.run(left.publish, allowing(left.lock, 1)), left.built);
-  const own = inspectDependencyBuildLock(left.lock, Date.now());
-  assert.ok(own.state === "active", "the builder's own lock stays");
-  assert.equal(releaseDependencyBuildLock(left.lock, own.fence), true);
+  let generation: string | undefined;
+  let stops = 0;
+  assert.deepEqual(
+    left.run(() => {
+      const own = inspectDependencyBuildLock(left.lock, Date.now());
+      assert.ok(own.state === "active");
+      generation = own.fence.generation;
+      LockHolder.sustain(left.lock, generation, () => () => ++stops);
+      return left.publish();
+    }, allowing(left.lock, 1)),
+    left.built,
+  );
+  assert.ok(generation);
+  try {
+    assert.equal(stops, 1, "a refused dependency release must stop renewal");
+    assert.equal(
+      LockRecord.generation(path.join(left.lock, "current")),
+      generation,
+    );
+    assert.ok(fs.existsSync(path.join(left.lock, `holder-${generation}`)));
+  } finally {
+    assert.equal(releaseDependencyBuildLock(left.lock, { generation }), true);
+  }
 }

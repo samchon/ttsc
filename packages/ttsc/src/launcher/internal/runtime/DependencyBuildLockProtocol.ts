@@ -78,19 +78,19 @@ export namespace DependencyBuildLockProtocol {
    * retry after a sibling probe without an independent retirement deadline.
    * When a collector removed the emptied retired directory between its creation
    * and the rename while `current` still holds this generation, the directory
-   * is created again and the rename retried, at most three times. The
-   * generation's signs of life end with an answer, since it is not held any
-   * more then; an error keeps them.
+   * is created again and the rename retried, at most three times. An unreadable
+   * id after the contention window throws. A failed rename leaves the holder's
+   * file in place while the generation can still be current (#3468).
    *
    * @param lockDir The lock directory.
    * @param generation The generation to retire.
    * @param makeDirectory Creates the retired directory.
    * @evidence contracts/common.md#principled-implementation A caller-acquired or observed generation selects its fixed tombstone; an occupied historical destination rejects stale rename under the stable namespace, noncollision and retained-history premises, and the generation current names rejects it once that history was given up.
    * @evidence contracts/common.md#clear-and-simple-design The operation validates the identifier and prepares retired before delegating one native rename boundary; polling behavior is supplied explicitly to the shared owner.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing layout returns false and unexpected errors propagate; no unconditional deletion bypasses the deterministic destination fence.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a confirmed match permits a move. A failed retirement drops no sign without proof that the generation is gone.
    * @evidence contracts/common.md#meaningful-documentation Native prose describes input authority premises, actual false/error branches and sampled Windows retry eligibility instead of certifying current ownership or bounded cleanup.
    * @evidence contracts/portability.md#os-neutral-implementation Node path/fs construct current and destination in the caller's native namespace. The shared helper isolates platform rename errors and sampled Windows retry eligibility; a successful sibling probe does not certify a peer actor or pin the source namespace.
-   * @evidence contracts/performance.md#efficient-algorithms Generation validation and path construction scale with supplied text; mkdir and delegated rename/existence/random sibling probe/removal perform native work. Each eligible retry yields the shared growing pause, from one to 50 milliseconds, with no attempt cap or explicit retired-history scan; recursive probe removal remains delegated work.
+   * @evidence contracts/performance.md#efficient-algorithms LockRecord.current bounds confirmation reads per attempt. Only failure needs a final check. Each eligible Windows retry yields the shared growing pause, from one to 50 milliseconds, with no attempt cap or history scan.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Retirement changes generation ownership and cannot reuse a past boolean as authority for a new effect.
    *
@@ -105,8 +105,10 @@ export namespace DependencyBuildLockProtocol {
     if (!DependencyBuildGeneration.isDependencyGeneration(generation)) {
       return false;
     }
-    const retired = entomb(lockDir, generation, makeDirectory);
-    LockHolder.drop(lockDir, generation);
+    const current = path.join(lockDir, DEP_BUILD_LOCK_CURRENT_DIR);
+    const retired = entomb(lockDir, current, generation, makeDirectory);
+    if (retired || LockRecord.current(current, "dependency") !== generation)
+      LockHolder.drop(lockDir, generation);
     return retired;
   }
 
@@ -343,9 +345,10 @@ const COLLECTED_SUFFIX = ".collected";
 
 const COLLECTED = /^[0-9a-f]{32}\.collected$/;
 
-/** Move the held `generation` onto its tombstone; false when it is not held. */
+/** Move the held generation onto its tombstone. False leaves ownership open. */
 function entomb(
   lockDir: string,
+  currentDir: string,
   generation: string,
   makeDirectory: (directory: string) => void,
 ): boolean {
@@ -353,15 +356,11 @@ function entomb(
     lockDir,
     DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR,
   );
-  const currentDir = path.join(
-    lockDir,
-    DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
-  );
   // A collector removes an emptied retired directory, which can happen
   // between its creation here and the rename; that rename is tried again.
   for (let attempt = 0; ; ++attempt) {
-    const held = LockRecord.generation(currentDir);
-    if (held !== null && held !== generation) return false;
+    if (LockRecord.current(currentDir, "dependency") !== generation)
+      return false;
     try {
       makeDirectory(retiredDir);
     } catch (error) {
@@ -380,12 +379,7 @@ function entomb(
       )
     )
       return true;
-    if (
-      attempt === 2 ||
-      fs.existsSync(retiredDir) ||
-      LockRecord.generation(currentDir) !== generation
-    )
-      return false;
+    if (attempt === 2 || fs.existsSync(retiredDir)) return false;
   }
 }
 

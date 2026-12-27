@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { HeldTerminationSignals } from "./HeldTerminationSignals";
+
 /**
  * The records a lock generation, an observer or a reader keeps in its
  * directory, as a machine crash can leave them.
@@ -68,6 +70,46 @@ export namespace LockRecord {
   }
 
   /**
+   * Confirm the current generation before retiring a lock (#3387, #3468).
+   * A read can straddle a replacement. Retry immediately, then allow the
+   * plugin lock's contention window. Return null only for a missing directory.
+   *
+   * @evidence contracts/common.md#principled-implementation Only a missing path or a usable id settles the question. Persistent uncertainty throws before any rename.
+   * @evidence contracts/common.md#clear-and-simple-design Both lock protocols use the same confirmation and choose their own diagnostic label.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Time alone never authorizes a rename.
+   * @evidence contracts/common.md#meaningful-documentation The summary distinguishes disappearance from a read failure.
+   * @evidence contracts/portability.md#os-neutral-implementation Node reports missing paths and missing ancestors. The shared wait yields held termination signals.
+   * @evidence contracts/performance.md#efficient-algorithms A readable id costs one read. The existing inspection policy permits twenty more reads, the first immediate and the rest five milliseconds apart.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each read concerns a replaceable directory.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each read closes its descriptor. Only contention allocates a wait cell and the call retains nothing.
+   */
+  export function current(
+    directory: string,
+    kind: "plugin" | "dependency",
+    look: (directory: string) => string | null = generation,
+  ): string | null {
+    let cell: Int32Array | undefined;
+    for (let attempt = 0; ; ++attempt) {
+      const id = look(directory);
+      if (id !== null) return id;
+      try {
+        fs.statSync(directory);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") return null;
+      }
+      if (attempt === UNREADABLE_LOOKS)
+        throw new Error(
+          `ttsc ${kind} build lock has no valid generation: ${directory}`,
+        );
+      if (attempt !== 0) {
+        cell ??= new Int32Array(new SharedArrayBuffer(4));
+        HeldTerminationSignals.wait(cell, 0, 0, 5);
+      }
+    }
+  }
+
+  /**
    * Whether `directory` holds a published record whose contents were lost, so
    * that its writer certainly ended.
    *
@@ -108,3 +150,6 @@ export namespace LockRecord {
 }
 
 const EMPTIED = /^\0*$/;
+
+/** The plugin lock's inspection budget also applies at release (#3387). */
+const UNREADABLE_LOOKS = 20;
