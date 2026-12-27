@@ -73,6 +73,9 @@ func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
     fmt.Fprintln(stderr, err)
     return 2
   }
+  // The lint rules of the config take no part here, so an unknown one among them
+  // is left to `ttsc check` and `ttsc fix`.
+  warnUnknownRules(stderr, sortedKeys(misplacedFormatRulesOf(rules)))
   engine.SetSerial(opts.singleThreaded)
 
   format := formatCascade
@@ -369,6 +372,10 @@ func (r formatCommandResolver) ActiveRuleNames() []string {
     active[name] = struct{}{}
   }
   return sortedKeys(active)
+}
+
+func (r formatCommandResolver) misplacedFormatRules() map[string]struct{} {
+  return misplacedFormatRulesOf(r.inner)
 }
 
 // EnabledRuleConfig implements RuleResolver. Merges the inner config with

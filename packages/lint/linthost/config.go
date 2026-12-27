@@ -501,6 +501,10 @@ func (r boundProjectRuleResolver) declaredPluginMetadata() (map[string]struct{},
   return declaredPluginMetadataOf(r.RuleResolver)
 }
 
+func (r boundProjectRuleResolver) misplacedFormatRules() map[string]struct{} {
+  return misplacedFormatRulesOf(r.RuleResolver)
+}
+
 func (r boundProjectRuleResolver) resolveRulesShared(fileName string, memo *cycleMemo) (ResolvedRuleConfig, bool) {
   return resolveRulesSharedOf(r.RuleResolver, fileName, memo)
 }
@@ -808,6 +812,8 @@ type ConfigStore struct {
   resolutionRoot   string
   pluginNamespaces map[string]struct{}
   pluginRules      map[string]struct{}
+  // misplaced holds the format/* keys of the rules maps, which take no effect.
+  misplaced map[string]struct{}
 }
 
 type configFoldKey struct {
@@ -929,6 +935,25 @@ func declaredPluginMetadataOf(resolver RuleResolver) (map[string]struct{}, map[s
     return source.declaredPluginMetadata()
   }
   return nil, nil
+}
+
+func (s *ConfigStore) misplacedFormatRules() map[string]struct{} {
+  if s == nil {
+    return nil
+  }
+  return s.misplaced
+}
+
+// misplacedFormatRulesOf returns the format/* keys that the rules maps behind
+// resolver hold. Only the format block configures these rules, so the engine
+// names the keys instead of using them.
+func misplacedFormatRulesOf(resolver RuleResolver) map[string]struct{} {
+  if source, ok := resolver.(interface {
+    misplacedFormatRules() map[string]struct{}
+  }); ok {
+    return source.misplacedFormatRules()
+  }
+  return nil
 }
 
 // RuleOptions implements the file-agnostic RuleResolver compatibility method.
@@ -1685,7 +1710,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
     // Expand the format block (if any) into a rules-shaped map, then
     // overlay the user's explicit `rules` entries. Formatter settings live
     // exclusively in the `format` block: any `format/*` key in `rules` is
-    // dropped below (never activates, never overrides the format block), so
+    // set aside below (never activates, never overrides the format block), so
     // the overlay only ever layers lint-rule severities on top.
     var formatRulesRaw map[string]any
     if hasFormat {
@@ -1709,18 +1734,21 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
         return fmt.Errorf("%s.rules: %w", path, err)
       }
       // `format/*` rules are configured exclusively through the `format`
-      // block; they are never valid keys in `rules`. Silently drop any that
-      // appear, the same way an unknown rule name is ignored (see
-      // parseExternalRuleMapInto): a config must not carry a formatter
-      // setting in two places, and a stray `format/*` here is simply not the
-      // formatting surface, so it has no effect rather than erroring.
+      // block; they are never valid keys in `rules`. One that appears has no
+      // effect, as an unknown rule name has none, and the host warns of both.
       // Evaluated objects can be shared by concurrent cache readers. Filter
       // into owned storage instead of deleting from the cached source map.
       rulesMap = make(map[string]any, len(typedMap))
       for key, value := range typedMap {
-        if !isFormatRuleName(normalizeBuiltinRuleName(key)) {
+        name := normalizeBuiltinRuleName(key)
+        if !isFormatRuleName(name) {
           rulesMap[key] = value
+          continue
         }
+        if store.misplaced == nil {
+          store.misplaced = make(map[string]struct{})
+        }
+        store.misplaced[name] = struct{}{}
       }
     }
     merged := mergeRuleMaps(formatRulesRaw, rulesMap)
