@@ -797,8 +797,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `Element#classList.toggle(name, condition)` over manual `add` /
-   * `remove` branches. Both have to read the same element and class without a
-   * call.
+   * `remove` branches of an `if` or a conditional expression. Both have to read
+   * the same element and class without a call.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-classlist-toggle.md
    */

@@ -7,7 +7,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestRulesFindEveryFormTheyDocument verifies five rules report each spelling of
+// TestRulesFindEveryFormTheyDocument verifies eight rules report each spelling of
 // the code that their documents name, and not its near forms.
 //
 // Each rule once knew one spelling. A computed key made `no-extra-bind` take the
@@ -61,6 +61,17 @@ func TestRulesFindEveryFormTheyDocument(t *testing.T) {
     {"unicorn/prefer-array-flat", "a.concat(b); [1].concat(a); [].concat(); a.reduce((b, c) => b.concat(c)); a.reduce((b, c) => b.concat(c), [1]); a.reduce((b, c) => c.concat(b), []); a.reduce((b, c) => [...b, c], []); a.reduce((b, c) => [...c, ...b], []); a.reduce((b, c) => b.concat(c, d), []); a.reduce((b, c, d) => b.concat(c), []); a.reduce(async (b, c) => b.concat(c), []);", nil},
     {"unicorn/prefer-array-flat", "a.flatMap((b) => c); a.flatMap(async (b) => b); a.flatMap((b) => b, c); a.flatMap((b, c) => b); Effect.flatMap((b) => b); const e = new Set(); e.flatMap((b) => b); const f = { flatMap() {} }; f.flatMap((b) => b);", nil},
     {"unicorn/prefer-array-flat", "[].concat.apply(a, b); [].concat.call([], a); [].concat.apply([], ...a); a.concat.apply([], b); _.flatten(a, b); _.flatten(...a); b.flatten(a); { const Array = c; Array.prototype.concat.apply([], a); }", nil},
+
+    {"unicorn/prefer-switch", "if (a === 1) {} else if (a === 2) {} else if (a === 3) {} else if (b) {}", []string{"if (a === 1) {} else if (a === 2) {} else if (a === 3) {} else if (b) {}"}},
+    {"unicorn/prefer-switch", "if (b) {} else if (a === 1) {} else if (a === 2) {} else if (a === 3) {}", []string{"if (a === 1) {} else if (a === 2) {} else if (a === 3) {}"}},
+    {"unicorn/prefer-switch", "if (b === 1) {} else if (b === 2) {} else if (a === 1) {} else if (a === 2) {} else if (b === 3) {}", nil},
+
+    {"unicorn/prefer-export-from", "export { b }; import a, { b, c as d } from 'e'; import f, * as g from 'h'; export { d }; export { a, f, g }; export { b as i };", []string{"export { b };"}},
+
+    {"unicorn/prefer-classlist-toggle", "a ? b.classList.add(c) : b.classList.remove(c); const d = a ? (b.classList.remove('e')) : b.classList.add('e');", []string{
+      "a ? b.classList.add(c) : b.classList.remove(c)", "a ? (b.classList.remove('e')) : b.classList.add('e')",
+    }},
+    {"unicorn/prefer-classlist-toggle", "a ? b.classList.add(c) : b.classList.remove(d); a ? b.classList.add(c) : d; a ? b.classList.add(c) : b.classList?.remove(c); b.classList[a ? 'add' : 'remove'](c);", nil},
   } {
     engine, err := newRuleSnapshotEngine(row.rule, nil)
     if err != nil {

@@ -4,10 +4,11 @@
 // avoids accidental drift between the two branches, and matches the
 // spec-blessed shape for conditional class management.
 //
-// AST-only minimum-viable port: visit `IfStatement` and match when both
-// branches contain a single `ExpressionStatement` of
-// `X.classList.add(arg)` and `X.classList.remove(arg)` (in either
-// order), with the same `X.classList` and the same argument. Both have to be
+// AST-only: visit `IfStatement` and `ConditionalExpression`, and match when
+// both branches are a single `X.classList.add(arg)` and
+// `X.classList.remove(arg)` (in either order), with the same `X.classList` and
+// the same argument. `X.classList[a ? "add" : "remove"](arg)` has one call and
+// no branches to join, so it passes. Element and argument have to be
 // references that read the same twice, so the branches `next().classList.add(a)`
 // and `next().classList.remove(a)` pass. So do a spread, which `toggle` has no
 // place for, and an optional `classList?.add`.
@@ -20,15 +21,17 @@ type unicornPreferClasslistToggle struct{}
 
 func (unicornPreferClasslistToggle) Name() string { return "unicorn/prefer-classlist-toggle" }
 func (unicornPreferClasslistToggle) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindIfStatement}
+  return []shimast.Kind{shimast.KindIfStatement, shimast.KindConditionalExpression}
 }
 func (unicornPreferClasslistToggle) Check(ctx *Context, node *shimast.Node) {
-  stmt := node.AsIfStatement()
-  if stmt == nil || stmt.ThenStatement == nil || stmt.ElseStatement == nil {
-    return
+  var thenCall, elseCall *shimast.Node
+  if node.Kind == shimast.KindConditionalExpression {
+    conditional := node.AsConditionalExpression()
+    thenCall, elseCall = classlistToggleCall(conditional.WhenTrue), classlistToggleCall(conditional.WhenFalse)
+  } else {
+    stmt := node.AsIfStatement()
+    thenCall, elseCall = classlistToggleSingleCall(stmt.ThenStatement), classlistToggleSingleCall(stmt.ElseStatement)
   }
-  thenCall := classlistToggleSingleCall(stmt.ThenStatement)
-  elseCall := classlistToggleSingleCall(stmt.ElseStatement)
   if thenCall == nil || elseCall == nil {
     return
   }
@@ -68,15 +71,14 @@ func classlistToggleSingleCall(branch *shimast.Node) *shimast.Node {
   if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
     return nil
   }
-  expr := stmt.AsExpressionStatement()
-  if expr == nil || expr.Expression == nil {
-    return nil
+  return classlistToggleCall(stmt.Expression())
+}
+
+func classlistToggleCall(expression *shimast.Node) *shimast.Node {
+  if call := stripParens(expression); call.Kind == shimast.KindCallExpression {
+    return call
   }
-  call := stripParens(expr.Expression)
-  if call == nil || call.Kind != shimast.KindCallExpression {
-    return nil
-  }
-  return call
+  return nil
 }
 
 // classlistAddRemoveParts pulls (method, receiver, arg) out of a

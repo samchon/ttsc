@@ -1345,7 +1345,7 @@ switch (x) {
 
 ### `unicorn/no-useless-undefined`
 
-Reject explicit `return undefined` and `return void 0` statements in functions without a return type. Default initializers and call arguments are not checked.
+Reject explicit `return undefined` and `return void 0` statements in functions without a return type. Default initializers and call arguments are not checked, because TypeScript may need them: `f(undefined)` fits a required parameter, and `x = undefined` makes a parameter optional.
 
 Example:
 
@@ -1544,7 +1544,7 @@ class C {
 
 ### `unicorn/prefer-classlist-toggle`
 
-Prefer `Element#classList.toggle(name, condition)` over manual `add` / `remove` branches. Both branches have to read the same element and the same class without a call; a spread and an optional `classList?.add` are not reported.
+Prefer `Element#classList.toggle(name, condition)` over manual `add` / `remove` branches of an `if` or a `?:`. Both branches have to read the same element and the same class without a call; a spread, an optional `classList?.add` and `classList[on ? "add" : "remove"](name)` are not reported.
 
 Example:
 
@@ -1678,7 +1678,7 @@ const em = new EventEmitter();
 
 ### `unicorn/prefer-export-from`
 
-Prefer `export ... from` over importing-then-re-exporting in two statements. The rule reports `export { X }` for a name that a named import brings in, both without a rename. Default and namespace imports pass.
+Prefer `export ... from` over importing-then-re-exporting in two statements. The rule reports `export { X }` for a name that a named import brings in, both without a rename. A default import may stand beside it. Default and namespace imports pass.
 
 Example:
 
@@ -2217,7 +2217,7 @@ const clone = JSON.parse(JSON.stringify(original));
 
 ### `unicorn/prefer-switch`
 
-Prefer `switch` over chains of three or more `if` / `else if` branches comparing the same discriminant. Only `===` with a string or number literal on its right counts, and a discriminant with a call, which would run once per branch, is not reported.
+Prefer `switch` over chains of three or more `if` / `else if` branches comparing the same discriminant. Only `===` with a string or number literal on its right counts, and a discriminant with a call, which would run once per branch, is not reported. Branches with other conditions may stand before and after the three.
 
 Example:
 

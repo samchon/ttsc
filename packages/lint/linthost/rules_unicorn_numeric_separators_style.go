@@ -12,9 +12,8 @@
 // contains an underscore but whose integer portion fails the
 // canonical-grouping regex.
 //
-// Conservative MVP: only the integer portion is checked. Floats and
-// scientific notation that contain `_` follow the decimal grouping
-// rule applied to the leading integer digits.
+// Only the integer part is checked. A fraction groups from its point and an
+// exponent is short, so neither follows the groups of the integer digits.
 //
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/numeric-separators-style.md
 package linthost

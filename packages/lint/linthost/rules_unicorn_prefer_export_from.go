@@ -5,14 +5,12 @@
 // form is longer, allocates a binding that never gets used, and reads
 // as if the author meant to consume `X` locally before deciding not to.
 //
-// AST-only minimum-viable port: visit `SourceFile` and walk top-level
-// statements once. Build a map from each unrenamed named-binding of an
-// `import { X } from "Y"` declaration to its module specifier text, then
-// fire on every later `export { X };` statement (no rename, no
-// `from`-clause) whose identifier appears in that map. Default and
-// namespace imports, renamed bindings, and re-exports with their own
-// `from`-clause are out of scope; the MVP only catches the textbook
-// "import then immediately re-export" pair.
+// AST-only: visit `SourceFile` and collect each unrenamed name that a named
+// import brings in, also beside a default import. Fire on every
+// `export { X };` statement (no rename, no `from`-clause) that holds one of
+// them. Default and namespace imports and renamed names pass: their
+// `export … from` spells another name than the import did, so the shorter form
+// is no plain merge of the two statements.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-export-from.md
 package linthost
 
@@ -29,10 +27,7 @@ func (unicornPreferExportFrom) Check(ctx *Context, node *shimast.Node) {
   if len(statements) == 0 {
     return
   }
-  // Map of locally-imported simple binding name → true. Built on a
-  // first pass so a re-export earlier in the file does not accidentally
-  // match an import declared later; the upstream rule is anchored on
-  // "imported above, re-exported below" ordering.
+  // Imports are hoisted, so an export may stand above the import of its name.
   imported := map[string]bool{}
   for _, stmt := range statements {
     if stmt == nil || stmt.Kind != shimast.KindImportDeclaration {
@@ -45,11 +40,6 @@ func (unicornPreferExportFrom) Check(ctx *Context, node *shimast.Node) {
     clause := decl.ImportClause.AsImportClause()
     if clause == nil || clause.NamedBindings == nil ||
       clause.NamedBindings.Kind != shimast.KindNamedImports {
-      continue
-    }
-    // A default-bound or namespace-mixed import is out of scope: the
-    // MVP only rewrites pure `import { X } from "Y"` pairs.
-    if clause.Name() != nil {
       continue
     }
     named := clause.NamedBindings.AsNamedImports()

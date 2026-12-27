@@ -6,16 +6,13 @@
 // fewer than that, the if-cascade and the switch are about equally
 // readable.
 //
-// AST-only minimum-viable port: visit `IfStatement` and only fire on
-// the outermost `if` of a chain. Walk the else-chain and require THREE OR
-// MORE branches, the outermost `if` included, whose condition is a
-// `BinaryExpression` with `===` AND whose left operand is the same
-// reference as the outermost if's left operand AND whose
-// right operand is a string-or-numeric literal. The outermost `if`
-// itself must satisfy the same shape. The shape constraint is
-// intentionally conservative — switch can only dispatch on strict equality
-// against literal labels. `==` converts its operands, and `next() === 1` calls
-// once per branch where a switch calls once.
+// AST-only: visit `IfStatement` and only fire on the first `if` of a run. A
+// run is THREE OR MORE successive branches of an else-chain whose condition is a
+// `BinaryExpression` with `===`, whose left operand is the same reference
+// and whose right operand is a string-or-numeric literal. Branches with other
+// conditions may stand before and after the run. `==` converts its operands, and
+// `next() === 1` calls once per branch where a switch calls once. A condition
+// joined by `||` and a literal on the left end the run.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-switch.md
 package linthost
 
@@ -28,37 +25,25 @@ func (unicornPreferSwitch) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindIfStatement}
 }
 func (unicornPreferSwitch) Check(ctx *Context, node *shimast.Node) {
-  // Only fire on the outermost if — if our parent is also an
-  // `IfStatement` whose else-branch is `node`, this is a middle of the
-  // chain and a higher-up visit will report it once.
-  if node.Parent != nil && node.Parent.Kind == shimast.KindIfStatement {
-    parent := node.Parent.AsIfStatement()
-    if parent != nil && parent.ElseStatement == node {
-      return
-    }
-  }
   stmt := node.AsIfStatement()
-  if stmt == nil || stmt.Expression == nil {
-    return
-  }
   discriminant := unicornPreferSwitchDiscriminant(stmt.Expression)
   if discriminant == nil {
     return
   }
-  // Count the outermost `if` plus every well-shaped `else if` that
-  // compares against the same discriminant.
+  if node.Parent.Kind == shimast.KindIfStatement {
+    parent := node.Parent.AsIfStatement()
+    if parent.ElseStatement == node && sameReferenceExpression(unicornPreferSwitchDiscriminant(parent.Expression), discriminant) {
+      // The run began above and is counted there.
+      return
+    }
+  }
   branches := 1
-  cur := stmt.ElseStatement
-  for cur != nil && cur.Kind == shimast.KindIfStatement {
-    inner := cur.AsIfStatement()
-    if inner == nil || inner.Expression == nil {
-      return
+  for next := stmt.ElseStatement; next != nil && next.Kind == shimast.KindIfStatement; branches++ {
+    branch := next.AsIfStatement()
+    if !sameReferenceExpression(unicornPreferSwitchDiscriminant(branch.Expression), discriminant) {
+      break
     }
-    if !sameReferenceExpression(unicornPreferSwitchDiscriminant(inner.Expression), discriminant) {
-      return
-    }
-    branches++
-    cur = inner.ElseStatement
+    next = branch.ElseStatement
   }
   if branches >= 3 {
     ctx.Report(node, "Three or more `if` / `else if` branches comparing the same value should be a `switch`.")

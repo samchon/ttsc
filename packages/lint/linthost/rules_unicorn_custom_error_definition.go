@@ -8,9 +8,9 @@
 // AST-only: visit each `ClassDeclaration` / `ClassExpression`. Match
 // the `extends <Identifier>` clause against the eight built-in Error
 // constructors. When a constructor exists, fire if its body contains
-// no `super(...)` call — the conservative MVP. Anything subtler (does
-// the super call forward `message`? is `this.name` ever assigned?) is
-// out of scope for the AST-only port.
+// no `super(...)` call. Whether that call forwards `message` and whether
+// `this.name` is assigned is not checked: a base class or a helper may do both,
+// and one file does not show it.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/custom-error-definition.md
 package linthost
 
