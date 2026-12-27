@@ -212,8 +212,10 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
   if openStoredAnswers(root, "tsconfig.json", nil, host, driver.LoadProgramOptions{TsgoArgs: []string{}}) != nil {
     t.Error("an answer under compiler arguments has a file")
   }
-  if openStoredAnswers(root, "tsconfig.json", []graph.Artifact{{}}, host, driver.LoadProgramOptions{}) != nil {
-    t.Error("an answer with artifacts of the start has a file")
+  for _, artifacts := range [][]graph.Artifact{{{}}, {}} {
+    if openStoredAnswers(root, "tsconfig.json", artifacts, host, driver.LoadProgramOptions{}) != nil {
+      t.Errorf("an answer with a set of %d artifacts from the start has a file", len(artifacts))
+    }
   }
   for _, variable := range []string{"TTSC_TSGO_ARGS", "TTSC_LINKED_PLUGINS_JSON", "TTSC_COMPILATION_SNAPSHOT", "TTSC_PRIVATE_CONFIG_OVERLAY", ""} {
     inherited := host

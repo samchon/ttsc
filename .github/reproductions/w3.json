@@ -1,1 +1,23 @@
-[]
+[
+  {
+    "issue": 3580,
+    "tests": [
+      "packages/ttsc/cmd/ttscgraph/serve_claims_a_set_without_artifacts_test.go"
+    ],
+    "failures": ["claims the set: false, want true"]
+  },
+  {
+    "issue": 3581,
+    "tests": [
+      "packages/ttsc/cmd/ttscgraph/serve_unchanged_request_parses_no_config_test.go"
+    ],
+    "failures": ["unchanged requests parsed configs again"]
+  },
+  {
+    "issue": 3582,
+    "tests": [
+      "packages/ttsc/cmd/ttscgraph/run_help_version_and_bad_flags_exit_codes_test.go"
+    ],
+    "failures": ["run dump -h exit = 2, want 0"]
+  }
+]

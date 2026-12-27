@@ -1,6 +1,7 @@
 package main
 
 import (
+  "errors"
   "flag"
   "fmt"
   "path/filepath"
@@ -22,6 +23,15 @@ type preparedDumpCommand struct {
   texts    map[string]string
   origin   graph.DumpOrigin
   pretty   bool
+}
+
+// flagStatus is the exit code of a subcommand whose flags did not parse. A
+// request for help got the usage it asked for (samchon/ttsc#3582).
+func flagStatus(err error) int {
+  if errors.Is(err, flag.ErrHelp) {
+    return 0
+  }
+  return 2
 }
 
 // runDump emits the complete raw graph as a JSON document, without MCP caps.
@@ -52,7 +62,7 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
     "path to the artifacts a plugin published (JSON); absent or missing means none",
   )
   if err := fs.Parse(args); err != nil {
-    return nil, 2
+    return nil, flagStatus(err)
   }
   options, err := graphCompilerOptions(fs, *permissionFlag)
   if err != nil {
@@ -102,7 +112,7 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
   }
   graph.ApplyArtifacts(g, artifacts)
   texts := graph.SourceTexts(prog)
-  origin, err := dumpOrigin(prog, texts, strings.TrimSpace(*artifactsFlag) != "")
+  origin, err := dumpOrigin(prog, texts, artifacts != nil)
   if err != nil {
     fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
     _ = prog.Close()

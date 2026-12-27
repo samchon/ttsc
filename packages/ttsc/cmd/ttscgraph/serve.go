@@ -82,13 +82,13 @@ var fullSnapshotCapabilities = []string{
 var serveCapabilities = fullSnapshotCapabilities
 
 // capabilities is what THIS session proves, which is the shared list plus the
-// artifact claim when a plugin published one.
+// artifact claim when it was handed a published set, also an empty one.
 //
 // The claim has to be conditional for the same reason it is on the dump command:
 // a project that publishes no artifacts and a session that was never handed any
 // are the same absent nodes, and only the claim separates them.
 func (s *graphSession) capabilities() []string {
-  if len(s.artifacts) == 0 {
+  if s.artifacts == nil {
     return fullSnapshotCapabilities
   }
   return append(
@@ -112,9 +112,9 @@ func (s *graphSession) provenance(texts map[string]string) graph.Provenance {
 }
 
 // artifactProducer names the second producer behind this session's artifact
-// nodes, and is nil when it has none.
+// nodes, and is nil when no set was handed to it.
 func (s *graphSession) artifactProducer() *graph.Producer {
-  if len(s.artifacts) == 0 {
+  if s.artifacts == nil {
     return nil
   }
   return &graph.Producer{Tool: "@ttsc/lint graph-nodes"}
@@ -219,7 +219,9 @@ type graphSession struct {
   artifactsDigest [sha256.Size]byte
 
   // compiler is nil in a session that gave a stored answer, until something
-  // changes. configs then names the projects whose folders a request lists.
+  // changes. configs names the projects whose folders a request lists. They are
+  // the ones the states below were captured from, since a changed config file
+  // reloads. A request therefore parses none of them again (samchon/ttsc#3581).
   compiler     *driver.Session
   configs      []*shimtsoptions.ParsedCommandLine
   loadOptions  driver.LoadProgramOptions
@@ -525,13 +527,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     return &graphChange{mode: serveModeReload, full: true}, nil
   }
 
-  configs := s.configs
-  if s.compiler != nil {
-    if configs, err = parsedConfigs(s.compiler.Program()); err != nil {
-      return nil, err
-    }
-  }
-  if !slices.Equal(s.rootFiles, projectRootFilesFromConfigs(configs, true)) {
+  if !slices.Equal(s.rootFiles, projectRootFilesFromConfigs(s.configs, true)) {
     if err := s.reload(); err != nil {
       return nil, err
     }
@@ -712,7 +708,6 @@ func (s *graphSession) reload() error {
     return err
   }
   s.unrecorded = false
-  s.configs = nil
   if previous != nil {
     _ = previous.Close()
   }
@@ -769,6 +764,7 @@ func (s *graphSession) captureState() error {
   for _, path := range missingRootInputs(configs, sourceHashes) {
     inputs = append(inputs, auxiliaryInput{path: path})
   }
+  s.configs = configs
   s.configHashes = configHashes
   s.auxStates = captureDiskStates(s.disk, compactAuxiliaryInputs(inputs))
   loaded.supersede(s.auxStates)
@@ -1396,7 +1392,7 @@ func (c command) runServe(args []string, host serveHost) int {
     "path to the artifacts a plugin published (JSON); absent or missing means none",
   )
   if err := fs.Parse(args); err != nil {
-    return 2
+    return flagStatus(err)
   }
   options, err := graphCompilerOptions(fs, *permissionFlag)
   if err != nil {

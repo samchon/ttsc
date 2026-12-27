@@ -136,7 +136,7 @@ type storedAnswer struct {
 // the disk. No proof names the code of a content mapper either, and only a
 // compiler argument permits one to run.
 func openStoredAnswers(cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions) *storedAnswers {
-  if host.executable == "" || len(artifacts) != 0 || options.TsgoArgs != nil {
+  if host.executable == "" || artifacts != nil || options.TsgoArgs != nil {
     return nil
   }
   for _, name := range []string{
