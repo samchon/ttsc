@@ -54,12 +54,12 @@ export function resolveTsgo(
     cwd?: string;
 
     /**
-     * Complete environment for executable selection; omission reads the current
-     * process environment. Public compiler owners merge caller overrides before
-     * invoking this resolver, retaining their original overlay for channel
-     * ownership.
+     * Base environment for executable selection. Defaults to the process.
      */
     env?: NodeJS.ProcessEnv;
+
+    /** Caller overrides when the command does not yet need a full environment. */
+    envOverrides?: NodeJS.ProcessEnv;
 
     /**
      * Hear each file that decides the answer just before it is read, absent
@@ -142,6 +142,7 @@ function overridden(
   opts: {
     binary?: string;
     env?: NodeJS.ProcessEnv;
+    envOverrides?: NodeJS.ProcessEnv;
   },
   platform: NodeJS.Platform,
 ): string | undefined {
@@ -151,6 +152,7 @@ function overridden(
       opts.env ?? process.env,
       "TTSC_TSGO_BINARY",
       platform,
+      opts.envOverrides,
     );
   if (!explicit) return undefined;
   if (!path.isAbsolute(explicit) || !fs.existsSync(explicit)) {

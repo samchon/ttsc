@@ -21,6 +21,24 @@ import { windowsEnvironmentNames } from "../input/windowsEnvironmentNames";
  */
 export namespace SidecarEnvironment {
   /**
+   * Prepare one child environment on first use by a command or its option
+   * report (#3491, #3494). Give each request its own reader.
+   *
+   * @evidence contracts/common.md#principled-implementation A later request observes both layers again. A request with no consumer reads neither.
+   * @evidence contracts/common.md#clear-and-simple-design The returned function owns one snapshot and delegates merging.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The caller keeps the original overrides for channel ownership.
+   * @evidence contracts/common.md#meaningful-documentation The summary states when the environment is read and the limit on sharing.
+   * @evidence contracts/portability.md#os-neutral-implementation The native merge owns platform-specific name handling.
+   * @evidence contracts/performance.md#efficient-algorithms One merge costs the names and values of both layers. Later reads return the same object.
+   * @evidence contracts/performance.md#reuse-equivalent-work The first consumer prepares the environment for the rest of this request.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The reader retains the overrides and at most one merged environment until its request releases it.
+   */
+  export function reader(overrides: NodeJS.ProcessEnv | undefined) {
+    let snapshot: NodeJS.ProcessEnv | undefined;
+    return () => (snapshot ??= merge(process.env, overrides));
+  }
+
+  /**
    * Replace an owned environment with a complete native-name snapshot.
    *
    * Worker process.env is case-sensitive even on Windows. Canonicalizing the
@@ -169,15 +187,15 @@ export namespace SidecarEnvironment {
 
   /**
    * Read a plain child-environment name using the host's native identity rule.
-   * Undefined includes an absent layer or a selected undefined-valued
-   * spelling.
+   * An enumerable override masks the underlying name even when its value is
+   * undefined. Without an override, read the supplied environment directly.
    *
    * @evidence contracts/common.md#principled-implementation Exact lookup serves POSIX names; the minimum matching spelling serves Windows aliases using the same selection Node applies to plain spawn environments.
    * @evidence contracts/common.md#clear-and-simple-design One accessor supplies channel-presence decisions without duplicating Windows alias handling in every cleanup helper.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The accessor inspects supplied data rather than modifying a global environment or guessing an expected channel value.
    * @evidence contracts/common.md#meaningful-documentation The comment states native name semantics and the meaning of undefined, separated from tags according to the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Case folding occurs only for Windows environment identity; POSIX variables with different case remain distinct.
-   * @evidence contracts/performance.md#efficient-algorithms POSIX performs one supplied-object property lookup, including its name/data access costs. Windows allocates an Object.keys array and scans E own names with uppercase/comparison text costs to select the minimum spelling, without a full sort or historical index.
+   * @evidence contracts/performance.md#efficient-algorithms Each consulted layer costs one named lookup on POSIX or one scan of the names and their folded spellings on Windows. Only the selected value is read.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller owns a mutable environment, so previous reads have no stable validity identity or coordinated reuse boundary.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This synchronous accessor retains no environment history, descriptor or task.
@@ -186,10 +204,29 @@ export namespace SidecarEnvironment {
     env: NodeJS.ProcessEnv | undefined,
     name: string,
     platform: NodeJS.Platform = process.platform,
+    overrides?: NodeJS.ProcessEnv,
   ): string | undefined {
+    if (overrides !== undefined) {
+      const key =
+        platform === "win32"
+          ? windowsKey(overrides, name)
+          : Object.prototype.propertyIsEnumerable.call(overrides, name)
+            ? name
+            : undefined;
+      if (key !== undefined) return overrides[key];
+    }
     if (env === undefined) return undefined;
     if (platform !== "win32")
       return Object.hasOwn(env, name) ? env[name] : undefined;
+    const key = windowsKey(env, name);
+    return key === undefined ? undefined : env[key];
+  }
+
+  /** The spelling Node selects among a Windows layer's enumerable aliases. */
+  function windowsKey(
+    env: NodeJS.ProcessEnv,
+    name: string,
+  ): string | undefined {
     const identity = name.toUpperCase();
     let selected: string | undefined;
     for (const key of Object.keys(env)) {
@@ -200,7 +237,7 @@ export namespace SidecarEnvironment {
         selected = key;
       }
     }
-    return selected === undefined ? undefined : env[selected];
+    return selected;
   }
 
   /**

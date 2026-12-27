@@ -108,7 +108,7 @@ export namespace runSingleFileEmit {
       project,
       options.passthrough,
       options.binary,
-      SidecarEnvironment.merge(process.env, options.env),
+      SidecarEnvironment.reader(options.env),
       compilerArgsCwd,
     )?.("rootDir");
     const rootDir =

@@ -234,7 +234,7 @@ export function buildSingleRootProject(props: {
         resolveTsgo({
           cwd: readOriginal().root,
           binary: options.binary,
-          env: SidecarEnvironment.merge(process.env, options.env),
+          envOverrides: options.env,
         });
       virtualConfig =
         tsgo.packageJson !== "" &&
@@ -403,12 +403,12 @@ function compile(
     tsconfig,
   });
   fs.mkdirSync(props.emitDir, { recursive: true });
-  const env = SidecarEnvironment.merge(process.env, options.env);
+  const environment = SidecarEnvironment.reader(options.env);
   const effectiveOptions = readEffectiveCompilerOptions(
     project,
     options.passthrough,
     options.binary,
-    env,
+    environment,
     undefined,
     // Only a kept config is asked about again.
     () =>
@@ -417,7 +417,7 @@ function compile(
         : PluginContentIdentities.open({
             projectRoot: original.root,
             cacheDir: path.dirname(runtime.directory),
-            env,
+            env: environment(),
           }),
   );
   const kept =

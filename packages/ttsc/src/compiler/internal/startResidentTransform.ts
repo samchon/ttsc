@@ -63,7 +63,7 @@ export function startResidentTransform(
   } = {},
 ): StartedResidentTransform {
   const cwd = path.resolve(context.cwd ?? process.cwd());
-  const env = SidecarEnvironment.merge(process.env, context.env);
+  const env = inheritedSidecarEnv(context.env, context.binary);
   const loaded = (edges.plugins ?? loadProjectPlugins)({
     binary: resolveBinary({ env }) ?? "",
     cacheDir:
@@ -71,7 +71,7 @@ export function startResidentTransform(
       SidecarEnvironment.read(context.env, "TTSC_CACHE_DIR"),
     cwd,
     entries: context.plugins,
-    env: inheritedSidecarEnv(context.env, context.binary),
+    env,
     pluginConfigDir: context.pluginConfigDir,
     projectRoot: context.projectRoot,
     tsconfig: context.tsconfig,

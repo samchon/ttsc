@@ -62,7 +62,7 @@ import { runtimeEmitProfile } from "./runtimeEmitProfile";
  * @evidence contracts/common.md#meaningful-documentation Separate native paragraphs explain discovery, cleanup and mandatory producer provenance; result members distinguish relative output-list paths from absolute output-to-source records without property acknowledgments.
  * @evidence contracts/portability.md#os-neutral-implementation Native path/identity helpers preserve lexical discovery separately from best-effort native source/cache coordinates. Cooperating directory locks serialize ownership mutations without pinning filesystem objects; the private output layout encodes distinct volume roots through native path operations rather than shell commands, and creates no link to or copy of a user file.
  * @evidence contracts/performance.md#efficient-algorithms Delegated config discovery, effective-options preparation and compilation precede native output inventory and provenance-shape inspection. Each nonempty entry lookup builds an EmitOwnershipIndex with record/path/identity costs; an empty inventory or unowned entry selects the additional checked build. No user file is linked or copied into the private layout, so preparation adds no per-entry work over the project's own directories.
- * @evidence contracts/performance.md#reuse-equivalent-work A context retains the accepted producer record and output inventory for lookup and transfer, without synthesizing ownership or re-reading producer observations. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering within this context; changed lowered arguments and completed-emit provenance keep their separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation; the context keeps the profile of its first reader.
+ * @evidence contracts/performance.md#reuse-equivalent-work Project discovery, option reporting and compiler selection share one environment. A context retains the accepted producer record and output inventory for lookup and transfer. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering. Changed lowered arguments and completed-emit provenance keep separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation. The context keeps the profile of its first reader.
  * @evidence contracts/performance.md#bound-retention-and-release-resources At most two deferred publications and the selected emit transfer with the run. An excluded entry releases the project bundle first. Failure releases the active bundle and publications before guarded directory removal. Native cleanup failures can retain storage.
  */
 export function prepareExecution(
@@ -201,10 +201,13 @@ export function prepareExecution(
   // forces. See `resolveEntrySpelling`.
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const entry = resolveEntrySpelling(cwd, entryFile);
+  // The compiler chosen here must agree with the option report (#3494).
+  const environment = SidecarEnvironment.reader(options.env);
   const context = createProjectContext(
     cwd,
     path.resolve(cwd, entryFile),
     options,
+    environment,
   );
   try {
     // Looked up once, so the builds, the prebuild workers and the program of
@@ -212,7 +215,7 @@ export function prepareExecution(
     const compiler = resolveTsgo({
       binary: options.binary,
       cwd: context.root,
-      env: SidecarEnvironment.merge(process.env, options.env),
+      env: environment(),
     });
     context.compiler = compiler;
     options.onRuntimeDirectory?.({
@@ -522,6 +525,7 @@ function createProjectContext(
   cwd: string,
   discoveryFile: string,
   options: NonNullable<Parameters<typeof prepareExecution>[1]>,
+  environment: () => NodeJS.ProcessEnv,
 ) {
   const project = options.project
     ? readProjectConfig({
@@ -529,7 +533,7 @@ function createProjectContext(
         projectRoot: options.projectRoot,
         tsconfig: path.resolve(cwd, options.project),
       })
-    : discoverOwningProject(cwd, discoveryFile, options);
+    : discoverOwningProject(cwd, discoveryFile, options, environment);
   const tsconfig = project.path;
   const root = project.root;
   // Relative response requests use the selected project's compiler cwd, which
@@ -537,7 +541,7 @@ function createProjectContext(
   // Refuse watch before effective-option reporting, cache writes or compilation.
   assertTtsxNoWatch(options.passthrough ?? [], root);
   const explicitCacheDir = resolveCacheDir(cwd, options.cacheDir);
-  const env = SidecarEnvironment.merge(process.env, options.env);
+  const env = environment();
   const defaultCache =
     explicitCacheDir === undefined
       ? defaultRuntimeCacheDir(root, env)
@@ -683,13 +687,14 @@ function discoverOwningProject(
   cwd: string,
   file: string,
   options: NonNullable<Parameters<typeof prepareExecution>[1]>,
+  environment: () => NodeJS.ProcessEnv,
 ): ReturnType<typeof readProjectConfig> {
   const nearest = readProjectConfig({
     cwd,
     file,
     projectRoot: options.projectRoot,
   });
-  const env = SidecarEnvironment.merge(process.env, options.env);
+  const env = environment();
   const owning = resolveOwningProjectConfig({
     binary: options.binary,
     env,

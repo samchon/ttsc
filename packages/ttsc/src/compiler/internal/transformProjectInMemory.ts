@@ -164,18 +164,16 @@ export function transformProjectInMemory(
   delta?: ResidentTransformDelta;
 } {
   const cwd = path.resolve(options.cwd ?? process.cwd());
+  const env = inheritedSidecarEnv(options.env, options.binary);
   const loaded = WatchInputPublication.run(
     (edges.plugins ?? loadProjectPlugins.steps)({
-      binary:
-        resolveBinary({
-          env: SidecarEnvironment.merge(process.env, options.env),
-        }) ?? "",
+      binary: resolveBinary({ env }) ?? "",
       cacheDir:
         options.cacheDir ??
         SidecarEnvironment.read(options.env, "TTSC_CACHE_DIR"),
       cwd,
       entries: options.plugins,
-      env: inheritedSidecarEnv(options.env, options.binary),
+      env,
       pluginConfigDir: options.pluginConfigDir,
       projectRoot: options.projectRoot,
       sourceTransform: resident !== undefined,
@@ -467,9 +465,9 @@ function transformProjectWithPlugins(
   const { executable, linkedCheck, standaloneChecks, transformers } = selection;
   const configOrigin = resolvePluginConfigDir(options);
   const tsgoBinary = resolveTsgo({
-    ...options,
+    binary: options.binary,
     cwd: project.root,
-    env: SidecarEnvironment.merge(process.env, options.env),
+    envOverrides: options.env,
   }).binary;
   const checked = runNativeChecks(
     options,

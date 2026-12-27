@@ -123,12 +123,6 @@ export namespace BuildExecution {
     return SidecarEnvironment.merge(process.env, extra);
   }
 
-  /** One snapshot for option reporting and execution of this request (#3491). */
-  function compilerEnvReader(extra: NodeJS.ProcessEnv | undefined) {
-    let snapshot: NodeJS.ProcessEnv | undefined;
-    return () => (snapshot ??= compilerEnv(extra));
-  }
-
   /**
    * Build the environment for a native plugin spawn. Injects `TTSC_TSGO_BINARY`
    * and `TTSC_TTSX_BINARY` alongside inherited variables, plus
@@ -831,7 +825,7 @@ export namespace BuildExecution {
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
     const answer: { reply?: ResidentCompileReply } = {};
-    let environment = compilerEnvReader(reportedOptions.env);
+    let environment = SidecarEnvironment.reader(reportedOptions.env);
     if (residentCompileServes(execution, reportedOptions, environment)) {
       yield reportedOptions.residentCompile!(
         compilerCommand(execution, environment, args),
@@ -841,7 +835,7 @@ export namespace BuildExecution {
       });
       // A declined request can resume after the caller's overrides change.
       if (answer.reply === undefined)
-        environment = compilerEnvReader(reportedOptions.env);
+        environment = SidecarEnvironment.reader(reportedOptions.env);
     }
     const emitted = runTsgoBuild(
       execution,
@@ -1644,7 +1638,7 @@ export namespace BuildExecution {
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
   ): Promise<TtscBuildResult | undefined> {
-    const environment = compilerEnvReader(options.env);
+    const environment = SidecarEnvironment.reader(options.env);
     if (!residentCompileServes(execution, options, environment))
       return undefined;
     const reply = await options.residentCompile!(
@@ -1760,7 +1754,7 @@ export namespace BuildExecution {
     options: RunBuildOptions,
     buildInfoFile: string | undefined,
   ): TtscBuildResult {
-    const environment = compilerEnvReader(options.env);
+    const environment = SidecarEnvironment.reader(options.env);
     const effective = effectiveOptions(execution, options, environment);
     const incremental = WatchIncrementalArgs.select(
       options,
@@ -1995,7 +1989,7 @@ export namespace BuildExecution {
     options: RunBuildOptions,
     args: readonly string[],
     answered?: ResidentCompileReply,
-    environment = compilerEnvReader(options.env),
+    environment = SidecarEnvironment.reader(options.env),
   ): TtscBuildResult {
     const userOptions = effectiveOptions(execution, options, environment);
     const userListedEmitted = userOptions?.("listEmittedFiles") === true;
@@ -2910,7 +2904,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing compiler stays an error; no former one is returned.
    * @evidence contracts/common.md#meaningful-documentation The summary states the directory and the failure.
    * @evidence contracts/portability.md#os-neutral-implementation The resolver owns native paths, executable names and environment spelling.
-   * @evidence contracts/performance.md#efficient-algorithms One resolution, or none for a supplied compiler. Only environment overrides without an explicit binary need a merged environment for selection.
+   * @evidence contracts/performance.md#efficient-algorithms One resolution, or none for a supplied compiler. Without an explicit path the resolver reads only the compiler variable from the overrides and process.
    * @evidence contracts/performance.md#reuse-equivalent-work A supplied compiler answers for every build of its run; the watch session decides when a former answer stands.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is kept.
    */
@@ -2921,14 +2915,10 @@ export namespace BuildExecution {
     return (
       options.resolvedCompiler ??
       resolveTsgo({
-        ...options,
+        binary: options.binary,
         cwd: projectRoot,
-        // An explicit binary bypasses environment lookup. Without overrides
-        // the resolver already reads the process environment.
-        env:
-          options.binary === undefined && options.env !== undefined
-            ? compilerEnv(options.env)
-            : undefined,
+        envOverrides: options.env,
+        onCompilerInput: options.onCompilerInput,
       })
     );
   }

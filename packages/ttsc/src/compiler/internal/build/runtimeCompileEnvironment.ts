@@ -23,18 +23,22 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The processes change together with the key; no option string is parsed or filtered.
  * @evidence contracts/common.md#meaningful-documentation Native prose states the cause, the shared use by key and processes, and the program's own value.
  * @evidence contracts/portability.md#os-neutral-implementation SidecarEnvironment applies the host's variable-name identity to every read and to the returned overlay.
- * @evidence contracts/performance.md#efficient-algorithms One environment merge and one record read; an ordinary run stops after the first lookup.
- * @evidence contracts/performance.md#reuse-equivalent-work A nested run finds the builds a direct run stored.
+ * @evidence contracts/performance.md#efficient-algorithms An ordinary run reads only the record name. A nested run also looks up NODE_OPTIONS, parses the record and copies the overlay. Each Windows lookup scans the consulted layers' names.
+ * @evidence contracts/performance.md#reuse-equivalent-work An ordinary run returns the caller's overlay without copying either layer. A nested run finds the builds a direct run stored.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned overlay belongs to the caller; nothing is retained.
  */
 export function runtimeCompileEnvironment(
   overlay: NodeJS.ProcessEnv | undefined,
   inherited: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv | undefined {
-  const env = SidecarEnvironment.merge(inherited, overlay);
-  if (SidecarEnvironment.read(env, TtsxNodeOptions.RECORD) === undefined)
-    return overlay;
-  const received = TtsxNodeOptions.received(env);
+  const read = (name: string) =>
+    SidecarEnvironment.read(inherited, name, process.platform, overlay);
+  const record = read(TtsxNodeOptions.RECORD);
+  if (record === undefined) return overlay;
+  const received = TtsxNodeOptions.received({
+    [TtsxNodeOptions.RECORD]: record,
+    NODE_OPTIONS: read("NODE_OPTIONS"),
+  });
   return SidecarEnvironment.merge(overlay, {
     NODE_OPTIONS: received.trim() === "" ? undefined : received,
     [TtsxNodeOptions.RECORD]: undefined,

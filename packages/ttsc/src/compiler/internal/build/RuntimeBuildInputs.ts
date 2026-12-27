@@ -191,6 +191,10 @@ export namespace RuntimeBuildInputs {
       if (unproven !== undefined)
         return refuse("descriptor-input-proof-unavailable", unproven);
     }
+    // A wrapper can have undisclosed inputs. Reject it before preparing the
+    // compiler arguments and environment for a proof we cannot use (#3494).
+    if (execution.tsgo.packageJson === "")
+      return refuse("custom-compiler-without-package-authority");
     const emitDir = options.isolateOutputsTo;
     const args = TsgoArguments.createTsgoBuildArgs(execution, options, {
       listEmittedFiles: false,
@@ -199,9 +203,6 @@ export namespace RuntimeBuildInputs {
     // Merge has already selected each Windows spelling and removed the prototype.
     const environmentValue = (name: string): string | undefined =>
       env[process.platform === "win32" ? name.toUpperCase() : name];
-    // A custom executable can be a wrapper with undisclosed external inputs.
-    if (execution.tsgo.packageJson === "")
-      return refuse("custom-compiler-without-package-authority");
     const identities =
       execution.identities ??
       PluginContentIdentities.open({
