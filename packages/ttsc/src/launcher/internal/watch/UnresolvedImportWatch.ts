@@ -42,16 +42,18 @@ import type { watchDirectory } from "./watchDirectory";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a diagnostic's text nor an event's name decides a build.
  * @evidence contracts/common.md#meaningful-documentation The prose states when the compiler is asked, what requests a build and what the late answer can miss.
  * @evidence contracts/portability.md#os-neutral-implementation Node resolves native paths and reads link targets. Folded keys admit candidates on every filesystem. Only exact paths outside the Program take exclusive ownership.
- * @evidence contracts/performance.md#efficient-algorithms One question runs at a time. Each answer checks its places and scans files until it finds a change.
+ * @evidence contracts/performance.md#efficient-algorithms One question runs at a time. Empty trees share one directory index per answer. Each inspection checks its children by lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal reports share an answer until a place moves. A failed lookup permits a retry on the next report.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Replacing places drops their name index. The next answer reconciles directory handles, and a failed lookup retires those with no remaining places. Close attempts every remaining handle.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each answer replaces the previous indexes and announcement subjects. A failed lookup retires watches with no remaining places. Close attempts every remaining handle.
  */
 export class UnresolvedImportWatch {
-  private readonly announced = new Set<string>();
-  /** Whether the compiler just named the places being settled. */
-  private answered = false;
+  /** Suppress repeated races only across consecutive answers (#3561). */
+  private announced = new Set<string>();
+  private answering: Set<string> | undefined;
   private asking: Promise<void> | undefined;
   private closed = false;
+  /** The directories waited for or waited in, including newly empty trees. */
+  private readonly directories = new Set<string>();
   private imports = "";
   private named: NamedPlaces | undefined;
   private readonly places: PlaceWatch<Place>;
@@ -62,14 +64,24 @@ export class UnresolvedImportWatch {
   public constructor(private readonly topology: Owner) {
     this.places = new PlaceWatch({
       hears: topology.hears,
-      moved: (place) => this.moved(place),
+      moved: (place) => {
+        if (place.kind !== "manifest") return this.moved(place);
+        const stamp = UnresolvedImportPlace.stamp(place.path);
+        if (stamp === place.stamp) return false;
+        // A repeated race can need no build but still needs a watch. Keep
+        // the exact observation that detected the change as its baseline.
+        place.stamp = stamp;
+        return true;
+      },
       onError: topology.onError,
-      onMoved: (moved) => {
+      onMoved: (moved, renew) => {
         this.named = undefined;
         const told: Place[] = [];
-        const known = this.directories();
         const kept: Place[] = [];
+        for (const place of moved)
+          if (place.kind === "directory") this.directories.delete(place.path);
         for (const place of moved) {
+          if (place.kind === "manifest") renew(place);
           const inside =
             place.kind === "directory"
               ? topology.inspect(place.path)
@@ -79,14 +91,12 @@ export class UnresolvedImportWatch {
             continue;
           }
           for (const directory of [place.path, ...inside.directories]) {
-            if (known.has(directory)) continue;
-            known.add(directory);
+            if (this.directories.has(directory)) continue;
+            this.directories.add(directory);
             kept.push({ entries: true, kind: "directory", path: directory });
           }
         }
-        // One that moved already is announced once for the same imports, so
-        // that a place the compiler makes nothing of cannot rebuild for ever.
-        if (told.length !== 0) this.announce(told, this.answered);
+        if (told.length !== 0) this.announce(told);
         return kept;
       },
       openDirectoryWatch: topology.openDirectoryWatch,
@@ -115,6 +125,7 @@ export class UnresolvedImportWatch {
     if (imports !== this.imports) {
       this.imports = imports;
       this.announced.clear();
+      this.directories.clear();
       this.named = undefined;
       this.places.expect([]);
       this.stale = imports !== "";
@@ -243,6 +254,7 @@ export class UnresolvedImportWatch {
     this.closed = true;
     this.imports = "";
     this.announced.clear();
+    this.directories.clear();
     this.named = undefined;
     this.places.close();
   }
@@ -288,30 +300,34 @@ export class UnresolvedImportWatch {
       // The topology follows its own members.
       ({ kind, path: file }) => kind !== "found" || !this.topology.holds(file),
     );
-    this.places.expect([
-      ...places.map((place) =>
-        place.kind === "directory"
-          ? { ...place, entries: true as const }
-          : place,
-      ),
-      ...passedLinks(places),
-    ]);
+    const expected = places.map((place): Place => {
+      if (place.kind === "directory") return { ...place, entries: true };
+      // Renewals update our own stamp, leaving the compiler's report intact.
+      return place.kind === "manifest" ? { ...place } : place;
+    });
+    for (const link of passedLinks(places)) expected.push(link);
+    this.directories.clear();
+    for (const place of expected)
+      if (place.kind === "directory") this.directories.add(place.path);
+    this.places.expect(expected);
     this.named = undefined;
-    this.answered = true;
+    const answering = (this.answering = new Set<string>());
     try {
       this.places.settle();
+      if (this.closed) return;
+      const hears = this.topology.hears();
+      const unseen = located.files.find(
+        (file) =>
+          !this.topology.holds(file) &&
+          (hears(path.dirname(file)) === false ||
+            WatchFileSnapshot.stat(file) === undefined),
+      );
+      if (unseen !== undefined)
+        this.announce([{ kind: "found", path: unseen }]);
+      if (!this.closed) this.announced = answering;
     } finally {
-      this.answered = false;
+      this.answering = undefined;
     }
-    const hears = this.topology.hears();
-    const unseen = located.files.find(
-      (file) =>
-        !this.topology.holds(file) &&
-        (hears(path.dirname(file)) === false ||
-          WatchFileSnapshot.stat(file) === undefined),
-    );
-    if (unseen !== undefined)
-      this.announce([{ kind: "found", path: unseen }], true);
   }
 
   /**
@@ -325,24 +341,23 @@ export class UnresolvedImportWatch {
     const { directories, holds } = this.topology.inspect(place.path);
     if (holds) return true;
     if (directories.length < 2) return false;
-    const known = this.directories();
-    return directories.some((directory) => !known.has(directory));
-  }
-
-  /** The directories waited for or waited in. */
-  private directories(): Set<string> {
-    return new Set(
-      this.places.places.flatMap(({ kind, path: directory }) =>
-        kind === "directory" ? directory : [],
-      ),
-    );
+    return directories.some((directory) => !this.directories.has(directory));
   }
 
   /** Request a build, whose report then asks for the places again. */
-  private announce(moved: readonly Place[], once: boolean): void {
-    const subject = moved.map((place) => place.path).join("\0");
-    if (once && this.announced.has(subject)) return;
-    if (once) this.announced.add(subject);
+  private announce(moved: readonly Place[]): void {
+    if (this.answering) {
+      const subject = moved
+        .map((place) =>
+          place.kind === "manifest"
+            ? `${place.path}\0${place.stamp}`
+            : place.path,
+        )
+        .join("\0");
+      if (this.answering.has(subject)) return;
+      this.answering.add(subject);
+      if (this.announced.has(subject)) return;
+    } else this.announced.clear();
     this.stale = true;
     const [first] = moved;
     const arrived = moved.flatMap(({ kind, path: location }) =>

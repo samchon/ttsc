@@ -124,12 +124,14 @@ export class PlaceWatch<
       if (moved.length !== 0) {
         const gone = new Set(moved);
         this.held = this.held.filter((place) => !gone.has(place));
-        const kept = this.owner.onMoved(moved);
-        if (kept.length !== 0) {
-          this.held = [...this.held, ...kept];
-          // They were not asked yet.
-          opened = true;
-        }
+        const renewed: Place[] = [];
+        const kept = this.owner.onMoved(moved, (place) => renewed.push(place));
+        if (this.closed) break;
+        if (renewed.length || kept.length)
+          this.held = [...this.held, ...renewed, ...kept];
+        // A fresh reading of an existing place already answers this round.
+        // A new place or a newly opened watch still needs another look.
+        if (kept.length) opened = true;
       }
       if (this.held.length === 0) {
         try {
@@ -364,8 +366,14 @@ type Owner<Place> = {
   onDue?: () => void;
   /** A watch failed. */
   onError: (error: unknown) => void;
-  /** Places moved; those returned are waited at further. */
-  onMoved: (places: readonly Place[]) => readonly Place[];
+  /**
+   * Renew a moved place at its freshly observed state (#3561). Return any
+   * places whose state must still be checked before waiting.
+   */
+  onMoved: (
+    places: readonly Place[],
+    renew: (place: Place) => void,
+  ) => readonly Place[];
   openDirectoryWatch: typeof watchDirectory;
   /** Whether a directory is known to stand, without asking the filesystem. */
   stands?: (directory: string) => boolean;
