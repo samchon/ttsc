@@ -70,6 +70,23 @@ export interface IPluginCachePruneOptions {
    */
   onWork?: (work: "resolve" | "snapshot") => void;
 
+  /**
+   * Told right before each step that removes the coordination root of
+   * `lockDir`, once its key is taken: `move` sets the root aside, `release`
+   * ends the signs of its holder and `delete` removes what was set aside. A
+   * caller can act there as another process would.
+   *
+   * @evidence contracts/common.md#principled-implementation Another process can act between any two steps, so each of them is announced before it changes a file.
+   * @evidence contracts/common.md#clear-and-simple-design One callback names the root and the step and carries nothing else.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The callback announces steps the collector takes in every pass and selects none of them.
+   * @evidence contracts/common.md#meaningful-documentation The comment states when it is called and what each step does.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The member declares a signature only and holds no resource.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only; the collector owns the steps it announces.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only and shares no work.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The member passes a native lock path through unchanged; the collector decides the order each system needs.
+   */
+  onRemoval?: (lockDir: string, step: "move" | "release" | "delete") => void;
+
   /** Recent-use age for the binary cohort or single-file size protection. */
   protectedAgeMs?: number;
 

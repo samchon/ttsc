@@ -110,7 +110,7 @@ export function prunePluginCacheRoot(
         options.protectedAgeMs ?? CachePrunePolicy.PROTECTED_AGE_MS,
       targetBytes: options.targetBytes ?? CachePrunePolicy.TARGET_BYTES,
     });
-    pruneLockRoots(cacheRoot, options.acquireRoot);
+    pruneLockRoots(cacheRoot, options);
     removeStagingLeftovers(cacheRoot);
     const protectedAgeMs =
       options.protectedAgeMs ?? CachePrunePolicy.PROTECTED_AGE_MS;
@@ -439,7 +439,7 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
  */
 function pruneLockRoots(
   root: string,
-  acquireRoot: IPluginCachePruneOptions["acquireRoot"],
+  options: Pick<IPluginCachePruneOptions, "acquireRoot" | "onRemoval">,
 ): void {
   removeLockLeftovers(root);
   let names: string[];
@@ -453,7 +453,7 @@ function pruneLockRoots(
     const protocolRoot = path.join(root, name);
     if (!isOrdinaryCacheChild(root, protocolRoot)) continue;
     pruneRetiredLockGenerations(protocolRoot);
-    removeUnusedLockRoot(protocolRoot, acquireRoot);
+    removeUnusedLockRoot(protocolRoot, options);
   }
 }
 
@@ -544,8 +544,10 @@ function pruneRetiredLockGenerations(protocolRoot: string): void {
  */
 function removeUnusedLockRoot(
   protocolRoot: string,
-  acquireRoot: IPluginCachePruneOptions["acquireRoot"] = (lockDir, acquire) =>
-    acquire(lockDir),
+  {
+    acquireRoot = (lockDir, acquire) => acquire(lockDir),
+    onRemoval,
+  }: Pick<IPluginCachePruneOptions, "acquireRoot" | "onRemoval">,
 ): void {
   const lockDir = protocolRoot.slice(0, -".v3".length);
   const entry = lockDir.slice(0, -".lock".length);
@@ -578,10 +580,19 @@ function removeUnusedLockRoot(
     const aside = `${protocolRoot}.candidate-${generation}`;
     // Windows moves no directory with an open file in it. There the open file
     // of a build that took the key over refuses the rename.
-    if (process.platform === "win32") LockHolder.drop(protocolRoot, generation);
+    const releasedFirst = process.platform === "win32";
+    if (releasedFirst) {
+      onRemoval?.(lockDir, "release");
+      LockHolder.drop(protocolRoot, generation);
+    }
+    onRemoval?.(lockDir, "move");
     fs.renameSync(protocolRoot, aside);
     lease = null;
-    LockHolder.drop(aside, generation);
+    if (!releasedFirst) {
+      onRemoval?.(lockDir, "release");
+      LockHolder.drop(aside, generation);
+    }
+    onRemoval?.(lockDir, "delete");
     fs.rmSync(aside, { force: true, recursive: true });
   } catch {
     // Left for a later pass.
