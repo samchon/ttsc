@@ -1,4 +1,6 @@
+import type { ChildProcess } from "node:child_process";
 import readline from "node:readline";
+import { Readable, Writable } from "node:stream";
 
 import { GraphHost } from "../internal/GraphHost";
 import type { IGraphHost } from "../internal/IGraphHost";
@@ -130,6 +132,11 @@ export namespace TtscGraphLinePeer {
    * a nonzero status already delivered to the request owner. A transport
    * failure, signal, forced kill or unjoined deadline rejects instead.
    *
+   * A program the system refuses to start is answered like a missing one: its
+   * error reaches the events, and nothing else happens. When no file descriptor
+   * was left (`EMFILE`, `ENFILE`), Node returns its child without streams, so
+   * the connection reads and writes open stand-ins (samchon/ttsc#3626).
+   *
    * The native connection also answers `alive`, whether the operating system
    * still runs the child. No state owner decides by it, because a child can end
    * right after the answer; it lets an observer tell a retired child from one
@@ -161,7 +168,6 @@ export namespace TtscGraphLinePeer {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
-    const lines = readline.createInterface({ input: child.stdout });
     let stderr = "";
     let readerClosed = false;
     let terminated = false;
@@ -184,7 +190,9 @@ export namespace TtscGraphLinePeer {
     child.on("error", (error) => {
       failure = error;
     });
-    for (const stream of [child.stdin, child.stdout, child.stderr])
+    const { stdin, stdout, stderr: diagnostics } = streamsOf(child);
+    const lines = readline.createInterface({ input: stdout });
+    for (const stream of [stdin, stdout, diagnostics])
       stream.on("error", (error) => {
         failure = error;
         events.error(error);
@@ -203,18 +211,24 @@ export namespace TtscGraphLinePeer {
       stderr = (stderr + chunk).slice(-64 * 1024);
     };
     if (options.stderr === "capture") {
-      child.stderr.setEncoding("utf8");
-      child.stderr.on("data", captureStderr);
-    } else child.stderr.resume();
+      diagnostics.setEncoding("utf8");
+      diagnostics.on("data", captureStderr);
+    } else diagnostics.resume();
     lines.on("line", events.line);
     // The interface emits its input's error again, and an unheard one ends this
     // process. The stream's own listener above has reported it.
     lines.on("error", () => undefined);
     child.on("error", events.error);
     child.on("exit", events.exit);
+    const alive = () =>
+      child.pid !== undefined &&
+      child.exitCode === null &&
+      child.signalCode === null;
     const forceTerminationAndJoin = () => {
       if (joined || deadline !== undefined) return;
-      if (child.exitCode === null && child.signalCode === null) {
+      // A refused child has no process id, and a signal to the unset one of its
+      // handle reaches the process group of the caller.
+      if (alive()) {
         forced = true;
         try {
           child.kill("SIGKILL");
@@ -236,9 +250,8 @@ export namespace TtscGraphLinePeer {
         lines.close();
         child.removeListener("error", events.error);
         child.removeListener("exit", events.exit);
-        child.stderr.removeListener("data", captureStderr);
-        for (const stream of [child.stdin, child.stdout, child.stderr])
-          stream.destroy();
+        diagnostics.removeListener("data", captureStderr);
+        for (const stream of [stdin, stdout, diagnostics]) stream.destroy();
         child.unref();
       }, TERMINATION_GRACE_MS);
     };
@@ -251,9 +264,9 @@ export namespace TtscGraphLinePeer {
       get stderr() {
         return stderr;
       },
-      alive: () => child.exitCode === null && child.signalCode === null,
+      alive,
       write: (line, done) => {
-        child.stdin.write(line, done);
+        stdin.write(line, done);
       },
       close: (terminate) => {
         if (!readerClosed) {
@@ -265,13 +278,13 @@ export namespace TtscGraphLinePeer {
         terminated = true;
         // Keep output drained until Node's close event joins both the process
         // and inherited stdio. EOF permits the real resident loop to finish.
-        child.stdout.resume();
+        stdout.resume();
         // The child cannot act on EOF until the pipe finishes. Starting its
         // grace period before that callback charged a blocked parent event
         // loop against a shutdown request it had not yet delivered.
-        if (!child.stdin.destroyed) {
+        if (!stdin.destroyed) {
           try {
-            child.stdin.end(startTerminationGrace);
+            stdin.end(startTerminationGrace);
             // An unread pipe can prevent the EOF callback indefinitely. Start
             // delivery's own deadline only after synchronous caller work yields.
             queueMicrotask(() => {
@@ -284,7 +297,7 @@ export namespace TtscGraphLinePeer {
             });
           } catch (error) {
             failure = error instanceof Error ? error : new Error(String(error));
-            child.stdin.destroy();
+            stdin.destroy();
             startTerminationGrace();
           }
         } else startTerminationGrace();
@@ -316,4 +329,20 @@ export namespace TtscGraphLinePeer {
       );
     return undefined;
   }
+}
+
+/** The streams of a child, or ones that take every write and never answer. */
+function streamsOf(child: ChildProcess): {
+  stdin: Writable;
+  stdout: Readable;
+  stderr: Readable;
+} {
+  const silent = (): Readable => new Readable({ read: () => undefined });
+  return {
+    stdin:
+      child.stdin ??
+      new Writable({ write: (_chunk, _encoding, done) => done() }),
+    stdout: child.stdout ?? silent(),
+    stderr: child.stderr ?? silent(),
+  };
 }

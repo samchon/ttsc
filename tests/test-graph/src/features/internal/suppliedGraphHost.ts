@@ -30,6 +30,7 @@ export interface ISuppliedAnswer {
  * and ends; nothing here answers by itself.
  */
 export class SuppliedChild extends EventEmitter {
+  public readonly pid = 7;
   public readonly stdout = new PassThrough();
   public readonly stderr = new PassThrough();
   public readonly stdin: Writable;

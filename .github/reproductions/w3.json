@@ -33,5 +33,19 @@
       "packages/ttsc/cmd/ttscgraph/run_help_version_and_bad_flags_exit_codes_test.go"
     ],
     "failures": ["run dump -h exit = 2, want 0"]
+  },
+  {
+    "issue": 3626,
+    "tests": [
+      "tests/test-graph/src/features/test_ttscgraph_line_peer_owns_its_program_to_the_end.ts"
+    ],
+    "failures": ["a refused start ended its caller"]
+  },
+  {
+    "issue": 3626,
+    "tests": [
+      "tests/test-ttsc/src/features/source-plugin/test_go_build_cache_heartbeat_starts_and_ends_with_its_task.ts"
+    ],
+    "failures": ["a child that never started was signalled"]
   }
 ]

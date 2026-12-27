@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 
 import { TtscGraphLinePeer } from "../../../../packages/graph/src/model/TtscGraphLinePeer";
 import {
@@ -24,6 +25,9 @@ const GRACE = 1_000;
  * 3. Shut programs down that end at the end of their input, with a status or by a
  *    signal, that ignore it, that never read it, that lost or refuse it, that
  *    leave a descendant on their streams, and that cannot be killed.
+ * 4. Refuse the start for want of file descriptors, where Node returns a child
+ *    without a process id and streams: its error arrives as that of any other
+ *    failed start, and no signal is sent (samchon/ttsc#3626).
  *
  * @evidence contracts/testing.md#behavioral-verification The production transport attaches to Node streams and events supplied as a child process presents them; the events delivered, the promises settled, the kills and the remaining timers are observed.
  * @evidence contracts/testing.md#independent-expectations Node documents exit before close, close after the streams, and an end callback after the input was taken; each scene writes out the sequence of one such program and the outcome its owner may rely on.
@@ -298,6 +302,31 @@ export async function test_ttscgraph_line_peer_owns_its_program_to_the_end(): Pr
   assert.equal(peer.alive(), false);
   await peer.close(true);
   assert.deepEqual([child.kills, supplied.due()], [[], []]);
+
+  // 4. A program that never started.
+  const signals: unknown[] = [];
+  const refused = Object.assign(new EventEmitter(), {
+    exitCode: null as number | null,
+    signalCode: null,
+    kill: (signal?: string) => signals.push(signal) > 0,
+    unref: () => undefined,
+  });
+  let unstarted: ReturnType<typeof open> | undefined;
+  assert.doesNotThrow(() => {
+    unstarted = open(refused as unknown as SuppliedChild);
+  }, "a refused start ended its caller");
+  assert.equal(unstarted!.peer.alive(), false);
+  unstarted!.peer.write("request\n", () => undefined);
+  const refusal = unstarted!.peer.close(true) as Promise<void>;
+  await settle();
+  // The clock runs out before Node tells the error.
+  unstarted!.supplied.elapse(GRACE);
+  refused.exitCode = -24;
+  refused.emit("error", new Error("spawn EMFILE"));
+  refused.emit("close", -24, null);
+  await assert.rejects(refusal, { message: "spawn EMFILE" });
+  assert.deepEqual(unstarted!.events, ["error: spawn EMFILE"]);
+  assert.deepEqual([signals, unstarted!.supplied.due()], [[], []]);
 }
 
 /** Open the transport over a supplied program, recording its events. */

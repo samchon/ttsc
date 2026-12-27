@@ -197,6 +197,21 @@ export async function test_go_build_cache_heartbeat_starts_and_ends_with_its_tas
     assert.deepEqual(await rejected(begun.retirements), [], name);
   }
 
+  // Its missing id must not be signalled, whatever fails next: the system reads
+  // it as the process group of the caller.
+  const refused = new Child(undefined);
+  refused.unref = () => {
+    throw new Error("unref refused");
+  };
+  assert.equal(
+    startGoBuildCacheHeartbeat(file, 20, {
+      worker: denied,
+      child: childOf(refused, () => undefined),
+    }),
+    undefined,
+  );
+  assert.equal(refused.killed, 0, "a child that never started was signalled");
+
   // A launched child whose control or termination fails reaches the owner.
   const refusal = new Error("kill refused");
   const stubborn = start(file, 20, {
