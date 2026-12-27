@@ -2683,21 +2683,6 @@ export namespace RuntimeBuildCache {
     return { record, entry: JSON.parse(payload) };
   }
 
-  /** Admit only a nonempty relative descendant coordinate. */
-  function safeRelative(name: string): boolean {
-    return (
-      name.length !== 0 &&
-      !name.includes("\0") &&
-      !name.endsWith(path.sep) &&
-      !path.isAbsolute(name) &&
-      path.parse(name).root === "" &&
-      path.normalize(name) === name &&
-      name !== "." &&
-      name !== ".." &&
-      !name.startsWith(".." + path.sep)
-    );
-  }
-
   /** Validate and move a producer's output names before delivery. */
   function relocate(
     result: TtscBuildResult,
@@ -2730,7 +2715,7 @@ export namespace RuntimeBuildCache {
       if (index !== undefined) {
         if (!index.has(relative))
           throw new Error("missing runtime cache provenance output");
-      } else if (!safeRelative(relative)) {
+      } else if (!RuntimeEmitBundle.safeRelative(relative)) {
         throw new Error("runtime provenance escapes its output root");
       }
       return path.join(current, relative);

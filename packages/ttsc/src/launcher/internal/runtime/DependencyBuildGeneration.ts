@@ -194,24 +194,84 @@ export namespace DependencyBuildGeneration {
 
   /**
    * True when a physical tree or explicitly selected valid bundle holds emitted
-   * JavaScript. Presence does not establish source ownership.
+   * JavaScript. A marker also supplies its native relative names and absolute
+   * writer paths. All must belong to this generation (#3496). A missing or
+   * unreadable alias may throw. The reader treats that as a miss.
    *
-   * @evidence contracts/common.md#principled-implementation Physical traversal accepts real regular-file JavaScript and does not follow symlink leaves; explicit bundles validate their stored population before testing JavaScript names.
+   * @evidence contracts/common.md#principled-implementation A producer needs a real script. Marker reuse also requires the listed scripts and the recorded writer paths to agree with this generation. Empty owner records remain distinct from missing files.
    * @evidence contracts/common.md#clear-and-simple-design One presence predicate selects physical traversal or explicit bundle inventory; the separate build record owns source associations.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unmarked generation never interprets a reserved filename as a bundle; marked missing or damaged storage cannot establish output presence.
    * @evidence contracts/common.md#meaningful-documentation Native prose defines JavaScript presence at any depth; the completion reader separately documents why presence alone does not establish ownership.
-   * @evidence contracts/portability.md#os-neutral-implementation Native Dirent classification and path joins preserve host filesystem semantics; suffix grammar describes JavaScript outputs rather than host case policy.
-   * @evidence contracts/performance.md#efficient-algorithms A physical walk stops at the first script. After whole-bundle validation the same test stops at the first matching name without sorting an inventory.
+   * @evidence contracts/portability.md#os-neutral-implementation Native directory entries and separators give the relative names. Alternate physical spellings require a realpath witness. A bundle resolves parent aliases without opening virtual leaves.
+   * @evidence contracts/performance.md#efficient-algorithms A producer stops at the first script. A reader checks each writer once and resolves aliases on demand. The physical walk visits at most the whole tree and stops at the last listed script. After whole admission, the bundle answers one range lookup per name without sorting.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller determines immutable generation publication; this predicate does not cache a result while a build may still be writing.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Synchronous directory reads retain no handle or history; generation storage belongs to its cache container.
+   * @evidence contracts/performance.md#reuse-equivalent-work The marker supplies its name set once. The bundle memo reuses a fully admitted index for unchanged storage. The physical walk observes current entries because the producer can still be writing before publication.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A physical walk holds directory entries along its active path, with no independent depth cap or retained handle. The caller owns the marker set. The bundle memo retains one validated index per physical root until release.
    */
   export function emittedAnything(
     directory: string,
     bundledOutputs = false,
+    recorded?: {
+      names: ReadonlySet<string>;
+      writers: Readonly<Record<string, readonly string[]>>;
+    },
   ): boolean {
-    if (bundledOutputs)
-      return RuntimeEmitBundle.shared(directory)?.someOutput(isScript) ?? false;
+    const bundle = bundledOutputs
+      ? RuntimeEmitBundle.shared(directory)
+      : undefined;
+    if (bundledOutputs && bundle === undefined) return false;
+    if (recorded === undefined)
+      return bundle === undefined
+        ? containsFile(directory, isScript)
+        : bundle.someOutput(isScript);
+
+    const { names, writers } = recorded;
+    // The compiler also records copied project markers. They belong to
+    // this generation, but are absent from the JavaScript list.
+    const accepts = (name: string): boolean =>
+      names.has(name) ||
+      (!RuntimeEmitBundle.isScript(name) &&
+        RuntimeEmitBundle.safeRelative(name));
+    const prefix = path.resolve(directory) + path.sep;
+    let physical: string | undefined;
+    for (const output in writers) {
+      if (!Object.hasOwn(writers, output)) continue;
+      if (bundle !== undefined) {
+        const located = bundle.locate(output);
+        if (located === null || !accepts(located[1])) return false;
+        continue;
+      }
+      if (output.startsWith(prefix) && accepts(output.slice(prefix.length)))
+        continue;
+      // Only an alternate spelling needs a native identity check.
+      physical ??= fs.realpathSync.native(directory) + path.sep;
+      const file = fs.realpathSync.native(path.resolve(output));
+      if (!file.startsWith(physical) || !accepts(file.slice(physical.length)))
+        return false;
+    }
+    let found = false;
+    if (bundle !== undefined) {
+      for (const name of names) {
+        if (!bundle.hasOutput(name)) return false;
+        found ||= isScript(name);
+      }
+      return found;
+    }
+    // Directory entries are unique within a nonfollowing walk. Count
+    // their matches without opening every output or copying the set.
+    let remaining = names.size;
+    return containsFile(directory, (name) => {
+      if (!names.has(name)) return false;
+      found ||= isScript(name);
+      return --remaining === 0 && found;
+    });
+  }
+
+  function containsFile(
+    directory: string,
+    matches: (name: string) => boolean,
+    prefix = "",
+  ): boolean {
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(directory, { withFileTypes: true });
@@ -219,12 +279,11 @@ export namespace DependencyBuildGeneration {
       return false;
     }
     for (const entry of entries) {
-      const full = path.join(directory, entry.name);
+      const name = prefix + entry.name;
       if (entry.isDirectory()) {
-        if (emittedAnything(full)) {
-          return true;
-        }
-      } else if (entry.isFile() && isScript(entry.name)) {
+        const child = path.join(directory, entry.name);
+        if (containsFile(child, matches, name + path.sep)) return true;
+      } else if (entry.isFile() && matches(name)) {
         return true;
       }
     }

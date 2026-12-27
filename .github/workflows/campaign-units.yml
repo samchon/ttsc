@@ -4288,7 +4288,36 @@ jobs:
             git restore --source=HEAD --worktree -- @timers
             if ($LASTEXITCODE) { throw 'Cannot restore the queued edit timing' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits)
+          $markers = @(
+            [pscustomobject]@{
+              issue = '3496'
+              unit = 'test-ttsc'
+              name = 'dependency_marker_is_reused_only_when_every_field_holds'
+              reason = 'marker mixed output generations'
+            }
+            [pscustomobject]@{
+              issue = '3496'
+              unit = 'test-ttsc'
+              name = 'runtimeemitbundle_dependency_markers_require_complete_storage'
+              reason = 'marker named an absent bundle output'
+            }
+          )
+          $markerSources = @(
+            'packages/ttsc/src/launcher/internal/runtime/readDependencyCache.ts'
+            'packages/ttsc/src/launcher/internal/runtime/DependencyBuildGeneration.ts'
+            'packages/ttsc/src/launcher/internal/runtime/RuntimeEmitProvenance.ts'
+            'packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts'
+            'packages/ttsc/src/compiler/internal/build/RuntimeBuildCache.ts'
+          )
+          try {
+            git restore --source=ae348ca9ac4fe9cc1b791fdfd7e21591b0035fdf --worktree -- @markerSources
+            if ($LASTEXITCODE) { throw 'Cannot restore the earlier dependency reader' }
+            Invoke-AuditedUnits 'ae348ca9a' $markers
+          } finally {
+            git restore --source=HEAD --worktree -- @markerSources
+            if ($LASTEXITCODE) { throw 'Cannot restore dependency admission' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

@@ -361,7 +361,7 @@ export class RuntimeEmitBundle {
   private static ownsItsMaps(outputs: readonly [string, Buffer][]): boolean {
     const names = new Set(outputs.map(([name]) => name));
     return outputs.every(([name, bytes]) => {
-      if (!/\.(?:[cm]?js|jsx)$/i.test(name)) return true;
+      if (!RuntimeEmitBundle.isScript(name)) return true;
       // Locate the last nonblank line before decoding. A long URL can be
       // external, and an inline map can dwarf the script that owns it.
       let end = bytes.length;
@@ -710,6 +710,38 @@ export class RuntimeEmitBundle {
   }
 
   /**
+   * Whether to list an output as a script, including preserved JSX.
+   *
+   * @evidence contracts/common.md#principled-implementation The bundle writer, its inventory and dependency markers classify the same four script suffixes.
+   * @evidence contracts/common.md#clear-and-simple-design This predicate selects script names. The dependency producer separately requires at least one executable script.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An extension classifies an output without granting ownership or proving presence.
+   * @evidence contracts/common.md#meaningful-documentation The comment distinguishes this inventory from executable JavaScript alone.
+   * @evidence contracts/portability.md#os-neutral-implementation The suffix grammar applies equally to native and slash-separated names.
+   * @evidence contracts/performance.md#efficient-algorithms A fixed suffix pattern needs at most a linear scan of the name.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate needs no external observation or shared index.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No name or handle is retained.
+   */
+  public static isScript(name: string): boolean {
+    return /\.(?:[cm]?js|jsx)$/i.test(name);
+  }
+
+  /**
+   * Whether the index contains a native relative output name.
+   *
+   * @evidence contracts/common.md#principled-implementation Only an exact key in the admitted range index can supply that output.
+   * @evidence contracts/common.md#clear-and-simple-design The range map owns the lookup.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A neighboring physical file cannot supply a missing range.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the coordinate the lookup expects.
+   * @evidence contracts/portability.md#os-neutral-implementation Names use the same native spelling as the index.
+   * @evidence contracts/performance.md#efficient-algorithms One map lookup without reading a body or sorting the inventory.
+   * @evidence contracts/performance.md#reuse-equivalent-work The previously verified range map answers every lookup.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No new handle or reference survives the lookup.
+   */
+  public hasOutput(name: string): boolean {
+    return this.ranges.has(name);
+  }
+
+  /**
    * Test native relative output names in index order until one matches.
    *
    * @evidence contracts/common.md#principled-implementation A presence query needs only one matching entry in the validated range index.
@@ -741,7 +773,7 @@ export class RuntimeEmitBundle {
   public outputs(): string[] {
     const names: string[] = [];
     for (const name of this.ranges.keys())
-      if (/\.(?:[cm]?js|jsx)$/i.test(name))
+      if (RuntimeEmitBundle.isScript(name))
         names.push(path.sep === "/" ? name : name.replaceAll(path.sep, "/"));
     return names.sort();
   }
@@ -882,8 +914,19 @@ export class RuntimeEmitBundle {
     }
   }
 
-  /** A transported output is a normalized native private descendant. */
-  private static safeRelative(name: string): boolean {
+  /**
+   * Whether a native output name is a normalized private descendant.
+   *
+   * @evidence contracts/common.md#principled-implementation The bundle and the records naming its outputs use the same relative path grammar.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate checks the complete native name.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Reject dot components and roots before joining any path.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the spelling and containment requirements.
+   * @evidence contracts/portability.md#os-neutral-implementation The native parser recognizes volume roots and separators on the consuming platform.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the name length with no disk reads.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work No observation or derived index is shared across names.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate retains nothing.
+   */
+  public static safeRelative(name: string): boolean {
     return (
       !name.includes("\0") &&
       !name.endsWith(path.sep) &&

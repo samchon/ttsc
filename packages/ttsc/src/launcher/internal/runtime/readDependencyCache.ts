@@ -21,8 +21,9 @@ import { projectModuleOptions } from "./projectModuleOptions";
  * replacement. These sequential reads do not pin an artifact snapshot or
  * authenticate its current bytes.
  *
- * Unreadable, malformed or incomplete markers are cache misses and leave
- * rebuilding to the dependency-build owner.
+ * The marker lists relative names and the compiler records absolute writes.
+ * Check both against the selected generation before caching it (#3496). A
+ * mismatch lets the builder repair the entry.
  *
  * Markers without the producer's emit-provenance record shape are historical
  * misses even when output filenames resemble the requested source. Shape
@@ -34,9 +35,9 @@ import { projectModuleOptions } from "./projectModuleOptions";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing historical module, output or emitted-source fields trigger owning rebuild rather than guessing emit format or reconstructing source membership from a stem.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish sequential marker/presence reads and cooperative publication from artifact or producer authentication, and explain historical misses and root context.
  * @evidence contracts/portability.md#os-neutral-implementation Native fs and generation path construction preserve platform spelling; the source root uses the shared filesystem-identity resolver with its documented best-effort fallback.
- * @evidence contracts/performance.md#efficient-algorithms Reading/parsing costs uncapped marker bytes; output and provenance checks process entries and native path text. Physical emit walks stop at the first JavaScript file; explicit bundles validate their range index and stream the bounded body through a fixed buffer before projecting names. Root resolution adds delegated native identity work.
+ * @evidence contracts/performance.md#efficient-algorithms Parsing and indexing cost the uncapped marker bytes and native path text. Canonical writer paths need no separate probes. Aliases and the source root use native resolution. One physical walk stops at the last listed file. A bundle checks each name by range after whole admission, which streams up to 128 MiB on a miss.
  * @evidence contracts/performance.md#reuse-equivalent-work The caller supplies the computed cache directory; ensureProjectBuilt memoizes success/failure by that directory, including selected compiler identity, while a miss reaches build admission. This reader validates current marker shape and presence each invocation but does not independently authenticate producer records, immutable retention or the caller's cache-key equivalence.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Marker text, decoded metadata, validation pairs and native-walk/context temporaries are call-local; returned arrays/records escape to the caller's build cache. Synchronous reads retain no handle here, while the caller owns cached metadata and generation storage lifetime; this reader imposes no historical quota or artifact-release policy.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The uncapped marker text, name set and directory entries along the current traversal are call-local. Returned metadata belongs to the caller. The bundle memo retains its verified index per root until release. No open descriptor passes to this reader.
  */
 export function readDependencyCache(
   cacheDir: string,
@@ -66,6 +67,8 @@ export function readDependencyCache(
     (meta.bundledOutputs !== undefined && meta.bundledOutputs !== true) ||
     !DependencyBuildGeneration.isDependencyGeneration(meta.generation) ||
     typeof meta.rootDir !== "string" ||
+    !path.isAbsolute(meta.rootDir) ||
+    meta.rootDir.includes("\0") ||
     // A marker with no `moduleOptions` object predates this field and cannot
     // say which format its emit carries. Treating the absence as "no options"
     // would classify a CommonJS emit as an ES module, so the generation is
@@ -77,7 +80,7 @@ export function readDependencyCache(
     (meta.moduleOptions.module !== undefined &&
       typeof meta.moduleOptions.module !== "string") ||
     !Array.isArray(meta.outputs) ||
-    !meta.outputs.every((output) => typeof output === "string") ||
+    meta.outputs.length === 0 ||
     !RuntimeEmitProvenance.isRecord(meta.emittedSources)
   ) {
     return null;
@@ -86,6 +89,15 @@ export function readDependencyCache(
     cacheDir,
     meta.generation,
   );
+  const recorded = new Set<string>();
+  for (const output of meta.outputs) {
+    if (typeof output !== "string" || !RuntimeEmitBundle.isScript(output))
+      return null;
+    const name = path.sep === "/" ? output : output.replaceAll("/", path.sep);
+    if (!RuntimeEmitBundle.safeRelative(name) || recorded.has(name))
+      return null;
+    recorded.add(name);
+  }
   try {
     if (
       canChange !== undefined &&
@@ -106,6 +118,7 @@ export function readDependencyCache(
       !DependencyBuildGeneration.emittedAnything(
         emitDir,
         meta.bundledOutputs === true,
+        { names: recorded, writers: meta.emittedSources },
       )
     )
       return null;
