@@ -156,21 +156,26 @@ func (store *artifactStore) checkPackDirectories(owner string) error {
   return nil
 }
 
-func (store *artifactStore) checkPackMarker(owner string, pack packageartifacts.Pack) error {
-  marker, err := store.readPackMarker(owner, pack)
-  if err != nil {
-    return err
-  }
-  return store.checkLiveFile(owner+"/.complete", marker)
-}
-
-func (store *artifactStore) readPackMarker(owner string, pack packageartifacts.Pack) (os.FileInfo, error) {
+// readPackMarker validates a receipt or, given a previous one, checks that
+// the same publication still holds. A new valid receipt admits only the next
+// lookup. A damaged replacement must still fail this one (#3482).
+func (store *artifactStore) readPackMarker(owner string, pack packageartifacts.Pack, before os.FileInfo) (os.FileInfo, error) {
   name := owner + "/.complete"
   info, err := store.root.Lstat(name)
-  if err != nil {
-    return nil, err
+  if err == nil {
+    if before != nil && info.Mode().IsRegular() && sameBodyFile(before, info) {
+      return info, nil
+    }
+    info, err = store.openPackMarker(name, pack, info)
+    if err == nil && before != nil {
+      return nil, os.ErrNotExist
+    }
   }
-  return store.openPackMarker(name, pack, info)
+  // On Windows a withdrawn marker can still be pending deletion.
+  if err != nil && artifactEntryRemoved(store.root, nil, name, err) {
+    return nil, os.ErrNotExist
+  }
+  return info, err
 }
 
 // openPackMarker binds a pack's receipt to the entry observed by Lstat.
@@ -193,7 +198,12 @@ func (store *artifactStore) openPackMarker(name string, pack packageartifacts.Pa
     return nil, err
   }
   if !sameBodyFile(info, opened) {
-    return nil, fmt.Errorf("admission marker changed for pack %s", pack.Name)
+    // A repair can publish a new receipt between Lstat and Open (#3482). Its
+    // bytes are valid, but a link to such a receipt is still invalid.
+    if err := store.checkLiveFile(name, opened); err != nil {
+      return nil, err
+    }
+    return nil, os.ErrNotExist
   }
   return opened, nil
 }
@@ -267,7 +277,7 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
   owner := filepath.ToSlash(filepath.Join("base", "packs", pack.Name+"-"+pack.SHA256))
   var marker os.FileInfo
   if err = store.checkPackDirectories(owner); err == nil {
-    marker, err = store.readPackMarker(owner, pack)
+    marker, err = store.readPackMarker(owner, pack, nil)
   }
   if errors.Is(err, os.ErrNotExist) {
     return mapping{}, "", false, nil
@@ -275,13 +285,8 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
   if err != nil {
     return mapping{}, "", false, err
   }
-  // A completed repair can publish a valid new marker. Let the next lookup
-  // observe its bodies from the start, just as for a withdrawn marker.
   checkAdmission := func() error {
-    err := store.checkLiveFile(owner+"/.complete", marker)
-    if err != nil && !errors.Is(err, os.ErrNotExist) && store.checkPackMarker(owner, pack) == nil {
-      return os.ErrNotExist
-    }
+    _, err := store.readPackMarker(owner, pack, marker)
     return err
   }
   location, err := store.pinBody(owner, value, nil, checkAdmission)

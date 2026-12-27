@@ -167,6 +167,12 @@ func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []pa
   if err := store.checkPackDirectories(name); err != nil {
     return false
   }
+  // A peer can leave every body in place while it repairs the pack. Each
+  // waiter can stop here until publication, regardless of pack size (#3454).
+  marker, err := store.readPackMarker(name, pack, nil)
+  if err != nil {
+    return false
+  }
   seen := make(map[string]bool)
   for _, action := range actions {
     if action.Pack != pack.Name || seen[action.OutputID] {
@@ -178,9 +184,9 @@ func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []pa
       return false
     }
   }
-  // A concurrent repair may have filled a gap while we checked lengths.
-  // Only the marker at the end can admit those replacements (#3255).
-  return len(seen) == pack.FileCount && store.checkPackMarker(name, pack) == nil
+  // Repair withdraws the marker before replacing any body. Require the
+  // same publication after the last length check (#3255).
+  return len(seen) == pack.FileCount && store.checkLiveFile(name+"/.complete", marker) == nil
 }
 
 // downloadAndAdmitPack requires the pack's guard, an empty staging path
