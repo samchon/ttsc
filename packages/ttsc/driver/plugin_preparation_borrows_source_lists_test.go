@@ -37,7 +37,7 @@ func TestPluginPreparationBorrowsSourceLists(t *testing.T) {
     if !p.HasLinkedProgramPlugins() || !p.TSProgram.Options().GetEmitDeclarations() || p.pluginsApplied {
       t.Fatal("expected a declaration emit with a pending Program hook")
     }
-    imports := testing.AllocsPerRun(10, p.resolveImports)
+    imports := testing.AllocsPerRun(10, func() { p.resolveImports(false) })
     reexports := testing.AllocsPerRun(10, func() { p.resolveReexports()() })
 
     files := p.SourceFiles()
