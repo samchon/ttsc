@@ -11,8 +11,12 @@ import platformPackage from "../../packages/ttsc/build/platform-package.cjs";
 const BASE = "8561f94cc73da76c7d34a676c58d0732873f2be1";
 const KEYS = ["failures", "issue", "os", "revert", "tests", "with"];
 const TREE = ["benchmarks", "config", "packages", "tests"];
-const WORKERS = ["w1", "w2", "w3", "w4", "w5", "w6", "w7", "w8"];
 const folder = path.dirname(fileURLToPath(import.meta.url));
+const WORKERS = fs
+  .readdirSync(folder)
+  .filter((name) => /^w\d+\.json$/.test(name))
+  .map((name) => path.basename(name, ".json"))
+  .sort();
 const root = path.resolve(folder, "../..");
 const cases = WORKERS.flatMap((worker) =>
   JSON.parse(fs.readFileSync(path.join(folder, `${worker}.json`), "utf8")).map(
