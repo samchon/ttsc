@@ -95,6 +95,7 @@ jobs:
           reproduce go test -count=1 -v -run '^Test(UnguardedEmitKeepsDiagnosticsSeparate|UncheckedProgramsResolveImportsBeforeThePlugins)$' ./packages/ttsc/driver ./packages/ttsc/test/driver
           require "report after unguarded emit lost TS2322 despite TS2318" "report after linked preparation lost TS2322 despite TS2318"
           require "file emit lost the imported enum value"
+          require "report first true: gated file lost its alias" "report first false: gated file lost its alias"
           reproduce env GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(RepeatsLateGlobals|TracesReplacedReaders)$' .
           require "unchanged before rest: declined=false status=" "compared the isolated provider through a replaced reader"
           build_ttsc
