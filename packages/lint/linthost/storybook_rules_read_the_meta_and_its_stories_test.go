@@ -39,6 +39,8 @@ func TestStorybookRulesReadTheMetaAndItsStories(t *testing.T) {
 
     {"no-redundant-story-name", "export const Step2 = { name: 'Step 2' }; export const HTMLPage = { name: `HTML Page` }; export const someName1234 = { name: 'Some Name 1234' }; export const some_custom_NAME = { storyName: 'Some Custom NAME' }; export const AButton = { name: ('A Button'), args: 1 }; export const Step2b = { name: 'Step 2 B' };", []string{"name: 'Step 2'", "name: `HTML Page`", "name: 'Some Name 1234'", "storyName: 'Some Custom NAME'", "name: ('A Button'),", "name: 'Step 2 B'"}},
     {"no-redundant-story-name", "export const Step2 = { name: 'Step2' }; export const HTMLPage = { name: 'HTMLPage' }; export const One = { name: 'Two' }; export const Three = { title: 'Three' }; const Four = { name: 'Four' }; export const Five = run({ name: 'Five' });", nil},
+    // Storybook sets a capital with a small letter behind it apart from whatever stands before.
+    {"no-redundant-story-name", "export const $Foo = { name: '$ Foo' }; export const $Bar = { name: '$Bar' }; export const a$Baz = { name: 'A$ Baz' }; export const $qux = { name: '$qux' }; export const AAAaaaAAAaaa = { name: 'AA Aaaa AA Aaaa' };", []string{"name: '$ Foo'", "name: 'A$ Baz'", "name: '$qux'", "name: 'AA Aaaa AA Aaaa'"}},
     {"no-redundant-story-name", "export const One = {}; One.storyName = 'One'; One.name = 'One'; One.storyName = 'Two'; Two.storyName = 'Two'; { One.storyName = 'One'; }", []string{"One.storyName = 'One';"}},
 
     {"no-redundant-story-name", "export const One = { name: 'One' } satisfies Story; export const Two = { name: 'Other' } satisfies Story;", []string{"name: 'One'"}},

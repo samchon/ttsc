@@ -9,7 +9,6 @@ import (
   "regexp"
   "slices"
   "strings"
-  "unicode"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -1256,35 +1255,31 @@ func storybookShouldAwaitName(name string) bool {
   return false
 }
 
+// storybookNameSteps are the replacements by which Storybook splits the name of
+// an export into words, in its order.
+// https://github.com/storybookjs/storybook/blob/next/code/core/src/csf/toStartCaseStr.ts
+var storybookNameSteps = []struct {
+  pattern     *regexp.Regexp
+  replacement string
+}{
+  {regexp.MustCompile(`[_.-]`), " "},
+  {regexp.MustCompile(`([^\n])([A-Z])([a-z])`), "${1} ${2}${3}"},
+  {regexp.MustCompile(`([a-z])([A-Z])`), "${1} ${2}"},
+  {regexp.MustCompile(`([A-Za-z])([0-9])`), "${1} ${2}"},
+  {regexp.MustCompile(`([0-9])([A-Za-z])`), "${1} ${2}"},
+}
+
+var storybookWordStart = regexp.MustCompile(`(?:^|\s)[a-z]`)
+
 // storybookNameFromExport returns the name that Storybook shows for a story
-// without one: `someName1234` is `Some Name 1234` and `HTMLPage` is `HTML Page`.
+// without one: `someName1234` is `Some Name 1234`, `HTMLPage` is `HTML Page` and
+// `$Foo` is `$ Foo`.
 func storybookNameFromExport(name string) string {
-  name = strings.ReplaceAll(name, "_", " ")
-  name = strings.ReplaceAll(name, "-", " ")
-  var out []rune
-  letters := []rune(name)
-  for i, r := range letters {
-    if i > 0 {
-      prev := letters[i-1]
-      if unicode.IsLower(prev) && unicode.IsUpper(r) ||
-        unicode.IsLetter(prev) && unicode.IsDigit(r) ||
-        unicode.IsDigit(prev) && unicode.IsLetter(r) ||
-        unicode.IsUpper(prev) && unicode.IsUpper(r) && i+1 < len(letters) && unicode.IsLower(letters[i+1]) {
-        out = append(out, ' ')
-      }
-    }
-    out = append(out, r)
+  for _, step := range storybookNameSteps {
+    name = step.pattern.ReplaceAllString(name, step.replacement)
   }
-  fields := strings.Fields(string(out))
-  for i, field := range fields {
-    if field == "" {
-      continue
-    }
-    runes := []rune(field)
-    runes[0] = unicode.ToUpper(runes[0])
-    fields[i] = string(runes)
-  }
-  return strings.Join(fields, " ")
+  name = storybookWordStart.ReplaceAllStringFunc(name, strings.ToUpper)
+  return strings.Join(strings.Fields(name), " ")
 }
 
 func storybookAddonEntries(ctx *Context) []storybookAddonEntry {

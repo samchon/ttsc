@@ -106,5 +106,12 @@
       "packages/lint/linthost/hook_rules_follow_the_scope_and_the_path_of_a_call_test.go"
     ],
     "failures": ["tanstack-query/exhaustive-deps on", "the key [o.id]"]
+  },
+  {
+    "issue": 3655,
+    "tests": [
+      "packages/lint/linthost/storybook_rules_read_the_meta_and_its_stories_test.go"
+    ],
+    "failures": ["no-redundant-story-name on"]
   }
 ]
