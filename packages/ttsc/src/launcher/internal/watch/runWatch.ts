@@ -49,7 +49,7 @@ import { watchChangeWaited } from "./watchChangeWaited";
  * @evidence contracts/common.md#meaningful-documentation The prose states when the call returns, what joins which build and what closing waits for.
  * @evidence contracts/portability.md#os-neutral-implementation Signals and the parent channel come from the process edge, and messages name paths through the physical path resolver.
  * @evidence contracts/performance.md#efficient-algorithms Only the first change consults system latency. Further changes queued during a build each read the monotonic clock once. Each step asks the root and projects heard since the previous step for queued notifications in parallel. The first build needs no round trip. Each cycle pays for the build and reconciliation.
- * @evidence contracts/performance.md#reuse-equivalent-work Delegated projects share resident processes. A build's Program answers the watch's membership. After a plugin watch fails, each subsequent cycle selects execution again without scheduling a cycle just for the loss.
+ * @evidence contracts/performance.md#reuse-equivalent-work Delegated projects share resident processes. A build's Program answers the watch's membership. A single-file report can certify the next failure only across a complete batch without invalidation. After a plugin watch fails, each subsequent cycle selects execution again without scheduling a cycle just for the loss.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A batch retains one callback per contributing project until the build starts or the watch closes. Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
  */
 export function runWatch(
@@ -63,6 +63,7 @@ export function runWatch(
         | "onProgramFiles"
         | "onProjectInputs"
         | "onWatchInputs"
+        | "watchChange"
       >,
   ) => Promise<number>,
   edges: WatchEdges = NATIVE_EDGES,
@@ -154,9 +155,9 @@ export function runWatch(
   // non-zero when its latest rebuild failed, instead of always reporting 0.
   let lastStatus = 0;
   let completedBuild = false;
-  // What a watch of one file remembers of its last list; a session keeps its
-  // own (#2461).
-  const lastProgramFile = {};
+  // A project session owns its own proof (#2461, #3540).
+  const lastProgramFile: TtscSingleFileEmitOptions["lastProgramFile"] =
+    resident === undefined ? {} : undefined;
 
   const runOnce = async () => {
     const watch = topology!;
@@ -194,6 +195,7 @@ export function runWatch(
         ? buildFile({
             ...invocation,
             lastProgramFile,
+            watchChange: change,
             // The project build's Program answers the watch's membership,
             // as it does in project mode.
             onProgramFiles: (files, reported) => {
@@ -239,8 +241,10 @@ export function runWatch(
       marker = status === 0 ? "watch build complete" : "watch build failed";
     } catch (error) {
       if (closed) return;
-      // The failed cycle may not have delivered the changes it took.
-      pendingChanges.push(undefined, true);
+      // A single-file build throws even after publishing a whole Program
+      // with diagnostics. Otherwise it may have missed the edits it took.
+      if (resident !== undefined || !programFiles?.length)
+        pendingChanges.push(undefined, true);
       // Same ordered-stream rule as the build path: the failure text goes on
       // the stream the marker uses, so a merged reader sees them in order
       // rather than racing two pipes.
@@ -254,6 +258,8 @@ export function runWatch(
       // reported it. A withdrawal drops the old list even if a newer edit
       // already superseded this build's diagnostics (#3522).
       const current = watch.membershipRevision === membershipRevision;
+      if (lastProgramFile && (!current || !programFiles?.length))
+        lastProgramFile.previous = undefined;
       if (
         (completed || programFiles !== undefined) &&
         !closed &&

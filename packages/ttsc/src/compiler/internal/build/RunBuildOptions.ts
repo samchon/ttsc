@@ -234,17 +234,15 @@ export type RunBuildOptions = TtscBuildOptions & {
   reportProgramFiles?: boolean;
 
   /**
-   * The last whole list for this Program. The single-file watch keeps only
-   * its last path. A session drops the list on invalidation and supplies
-   * `mayJoin` for certified edits that could extend it (#3532). A refused
-   * list triggers an independent counted listing.
+   * The last whole list for this Program. Each watch drops it on invalidation
+   * and supplies `mayJoin` to check whether the selection or edits could
+   * extend a matching list (#3532, #3540). A refused nonempty list triggers
+   * an independent counted listing.
    */
-  lastProgramFile?:
-    | { file?: string }
-    | {
-        files: readonly string[] | undefined;
-        mayJoin?: (files: readonly string[]) => boolean;
-      };
+  lastProgramFile?: {
+    files: readonly string[] | undefined;
+    mayJoin?: (files: readonly string[]) => boolean;
+  };
 
   /**
    * Hear each file that decides which compiler is selected, just before it is

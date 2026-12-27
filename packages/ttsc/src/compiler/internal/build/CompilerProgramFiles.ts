@@ -84,9 +84,9 @@ export namespace CompilerProgramFiles {
    * A compiler that is ended from outside leaves the first part of its list. On
    * Windows it then has an exit status like a run that found errors, so a
    * status other than zero proves nothing. Trust a successful run or the
-   * compiler's own count. Without a count the resident watch must match
-   * the entire earlier list and rule out additional members (#3532).
-   * A single-file watch supplies only the end of its earlier list (#2461).
+   * compiler's own count. Without a count both project and single-file
+   * watches must match the entire earlier list and rule out additional
+   * members (#3532, #3540).
    *
    * Two lists of which neither is proved say nothing about each other. The
    * compiler writes in blocks, so two ended runs are cut after the same file.
@@ -95,7 +95,7 @@ export namespace CompilerProgramFiles {
    * @param last The last whole list for this selection. The watch invalidates
    *   it when it loses track of changes or a host withdraws its report.
    * @returns False when the list may be a part. Its reader lists the project.
-   * @evidence contracts/common.md#principled-implementation A count must match when supplied on failure. Without a count a session checks all paths and possible additions. Single-file emit retains its weaker last-path check.
+   * @evidence contracts/common.md#principled-implementation A count must match when supplied on failure. Without a count each watch checks all paths and possible additions.
    * @evidence contracts/common.md#clear-and-simple-design One predicate serves listings and builds; only a repeated build supplies the memory.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unproved list is refused instead of taken for a smaller Program.
    * @evidence contracts/common.md#meaningful-documentation The prose names the outcome that looks alike on Windows and each proof.
@@ -117,19 +117,19 @@ export namespace CompilerProgramFiles {
           remember(last, []);
           return false;
         }
-      } else if (last !== undefined && "files" in last) {
-        const previous = last.files;
+      } else {
+        const previous = last?.files;
         if (
           previous === undefined ||
           previous.length !== files.length ||
           !previous.every((file, index) => file === files[index])
         )
           return false;
-        if (last.mayJoin?.(previous)) {
+        if (last?.mayJoin?.(previous)) {
           remember(last, []);
           return false;
         }
-      } else if (last?.file !== files.at(-1)) return false;
+      }
     }
     remember(last, files);
     return true;
@@ -144,7 +144,7 @@ export namespace CompilerProgramFiles {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A producer that names no files establishes no positive proof.
    * @evidence contracts/common.md#meaningful-documentation The summary distinguishes empty and absent reports.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Paths pass through unchanged.
-   * @evidence contracts/performance.md#efficient-algorithms One length check and one final element lookup.
+   * @evidence contracts/performance.md#efficient-algorithms One length check decides whether to retain the list.
    * @evidence contracts/performance.md#reuse-equivalent-work The list is borrowed from the producer for comparison after a later failure.
    * @evidence contracts/performance.md#bound-retention-and-release-resources A watch retains one list and releases the previous comparison callback.
    */
@@ -153,10 +153,8 @@ export namespace CompilerProgramFiles {
     files: readonly string[] | undefined,
   ): void {
     if (last === undefined || files === undefined) return;
-    if ("files" in last) {
-      last.files = files.length === 0 ? undefined : files;
-      last.mayJoin = undefined;
-    } else last.file = files.at(-1);
+    last.files = files.length === 0 ? undefined : files;
+    last.mayJoin = undefined;
   }
 
   /**
