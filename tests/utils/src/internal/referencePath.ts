@@ -120,10 +120,11 @@ const TIMER_FIELDS = ["_onTimeout", "_timerArgs", "_onImmediate", "_argv"];
 /** The global object, the common built-in modules and what they export. */
 function builtinValues(): Set<unknown> {
   const values = new Set<unknown>([globalThis, process]);
-  const owners: object[] = [
-    globalThis,
-    ...BUILTIN_MODULES.map((name) => process.getBuiltinModule(name)),
-  ];
+  const owners: object[] = [globalThis];
+  for (const name of BUILTIN_MODULES) {
+    const module = process.getBuiltinModule(name);
+    if (module !== undefined) owners.push(module);
+  }
   for (const owner of owners) {
     values.add(owner);
     for (const property of Object.values<PropertyDescriptor>(
