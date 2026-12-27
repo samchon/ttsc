@@ -154,18 +154,6 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
       want:    "import type { T } from \"./types\";\nimport { v } from \"react\";\nimport type { R } from \"react\";\nimport { local } from \"./local\";\nv;\n",
     },
     {
-      name:    "invalid pattern",
-      options: `{"order":["[","^[.]"],"unsafeSortRuntimeImports":true}`,
-      src:     "import { b } from \"./local\";\nimport { a } from \"alpha\";\na;\nb;\n",
-      want:    "import { a } from \"alpha\";\nimport { b } from \"./local\";\na;\nb;\n",
-    },
-    {
-      name:    "invalid pattern of types",
-      options: `{"order":["<TYPES>[","<THIRD_PARTY_MODULES>"],"unsafeSortRuntimeImports":true}`,
-      src:     "import { b } from \"m\";\nimport { a } from \"m\";\na;\nb;\n",
-      want:    "import { a, b } from \"m\";\na;\nb;\n",
-    },
-    {
       name:    "sorted block",
       options: unsafe,
       src:     "import alpha from \"alpha\";\nimport zebra from \"zebra\";\nimport { x } from \"./local-a\";\nimport { reduce } from \"./local-b\";\nJSON.stringify({ alpha, zebra, x, reduce });\n",

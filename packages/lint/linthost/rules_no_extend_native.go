@@ -1,6 +1,10 @@
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "encoding/json"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 // noExtendNative forbids extending a native builtin's prototype, which mutates a
 // shared global and leaks across the entire realm. Mirroring ESLint's
@@ -14,6 +18,10 @@ type noExtendNative struct{ optionsRule }
 
 type noExtendNativeOptions struct {
   Exceptions []string `json:"exceptions"`
+}
+
+func (noExtendNative) ValidateOptions(raw json.RawMessage) error {
+  return noExtendNativeOptionsCache.validate(raw)
 }
 
 func (noExtendNative) Name() string { return "no-extend-native" }

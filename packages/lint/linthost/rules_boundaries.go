@@ -14,11 +14,18 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-type boundariesElementTypes struct{ optionsRule }
-type boundariesExternal struct{ optionsRule }
-type boundariesEntryPoint struct{ optionsRule }
-type boundariesNoPrivate struct{ optionsRule }
-type boundariesNoUnknown struct{ optionsRule }
+// boundariesRule is embedded by the rules that share boundariesOptions.
+type boundariesRule struct{ optionsRule }
+
+func (boundariesRule) ValidateOptions(raw json.RawMessage) error {
+  return boundariesOptionsCache.validate(raw)
+}
+
+type boundariesElementTypes struct{ boundariesRule }
+type boundariesExternal struct{ boundariesRule }
+type boundariesEntryPoint struct{ boundariesRule }
+type boundariesNoPrivate struct{ boundariesRule }
+type boundariesNoUnknown struct{ boundariesRule }
 
 func (boundariesElementTypes) Name() string { return "boundaries/element-types" }
 func (boundariesExternal) Name() string     { return "boundaries/external" }
@@ -203,8 +210,8 @@ func (l *boundaryStringList) UnmarshalJSON(data []byte) error {
     return nil
   }
   var many []string
-  if err := json.Unmarshal(data, &many); err != nil {
-    return err
+  if json.Unmarshal(data, &many) != nil {
+    return fmt.Errorf("a list must be a string or an array of strings, not %s", data)
   }
   *l = boundaryStringList(many)
   return nil
@@ -299,7 +306,12 @@ var (
   boundariesOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (decodedBoundariesOptions, error) {
     var opts boundariesOptions
     if len(raw) > 0 {
-      _ = json.Unmarshal(raw, &opts)
+      if err := json.Unmarshal(raw, &opts); err != nil {
+        return decodedBoundariesOptions{}, err
+      }
+      if err := validateOptionChoice("default", opts.Default, "allow", "disallow"); err != nil {
+        return decodedBoundariesOptions{}, err
+      }
     }
     return decodedBoundariesOptions{
       options:  opts,

@@ -47,5 +47,17 @@
       "packages/evidence/native/bridge_answers_outlive_a_launch_test.go"
     ],
     "failures": ["documents of one project lost their answers"]
+  },
+  {
+    "issue": 3593,
+    "tests": [
+      "packages/lint/linthost/rules_refuse_options_they_cannot_use_test.go"
+    ],
+    "failures": [
+      "no-else-return accepted",
+      "boundaries/external accepted",
+      "typescript/ban-ts-comment accepted",
+      "format/sort-imports accepted"
+    ]
   }
 ]

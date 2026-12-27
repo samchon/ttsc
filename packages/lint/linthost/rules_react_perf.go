@@ -2,6 +2,7 @@ package linthost
 
 import (
   "encoding/json"
+  "errors"
   "path/filepath"
   "strings"
 
@@ -16,6 +17,10 @@ type reactPerfRule struct {
   name    string
   message string
   matcher reactPerfMatcher
+}
+
+func (reactPerfRule) ValidateOptions(raw json.RawMessage) error {
+  return reactPerfNativeAllowListCache.validate(raw)
 }
 
 func (r reactPerfRule) Name() string { return r.name }
@@ -103,7 +108,10 @@ func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeA
     return reactPerfNativeAllowList{}, nil
   }
   var raw reactPerfRuleOptions
-  if json.Unmarshal(rawPayload, &raw) != nil || len(raw.NativeAllowList) == 0 {
+  if err := json.Unmarshal(rawPayload, &raw); err != nil {
+    return reactPerfNativeAllowList{}, err
+  }
+  if len(raw.NativeAllowList) == 0 {
     return reactPerfNativeAllowList{}, nil
   }
 
@@ -112,12 +120,12 @@ func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeA
     if mode == "all" {
       return reactPerfNativeAllowList{all: true}, nil
     }
-    return reactPerfNativeAllowList{}, nil
+    return reactPerfNativeAllowList{}, validateOptionChoice("nativeAllowList", mode, "all")
   }
 
   var names []string
-  if err := json.Unmarshal(raw.NativeAllowList, &names); err != nil {
-    return reactPerfNativeAllowList{}, nil
+  if json.Unmarshal(raw.NativeAllowList, &names) != nil {
+    return reactPerfNativeAllowList{}, errors.New(`option "nativeAllowList" must be "all" or an array of strings`)
   }
   out := reactPerfNativeAllowList{names: make(map[string]struct{}, len(names))}
   for _, name := range names {

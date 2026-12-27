@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -47,6 +48,10 @@ const (
   reactRefreshNoExportMessage    = "Fast refresh only works when a file has exports. Move your component(s) to a separate file."
   reactRefreshContextMessage     = "Fast refresh only works when a file only exports components. Move your React context(s) to a separate file."
 )
+
+func (onlyExportComponents) ValidateOptions(raw json.RawMessage) error {
+  return onlyExportComponentsOptionsCache.validate(raw)
+}
 
 func (onlyExportComponents) Name() string {
   return "react/only-export-components"

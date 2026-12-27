@@ -2,6 +2,7 @@ package linthost
 
 import (
   "encoding/json"
+  "errors"
   "path/filepath"
   "runtime"
   "slices"
@@ -633,10 +634,13 @@ func (s *promiseTypeOrValueSpecifier) UnmarshalJSON(data []byte) error {
   if err := json.Unmarshal(data, &raw); err != nil {
     return err
   }
-  if err := json.Unmarshal(raw.Name, &name); err == nil {
+  if json.Unmarshal(raw.Name, &name) == nil {
     s.Names = []string{name}
-  } else if err := json.Unmarshal(raw.Name, &s.Names); err != nil {
-    return err
+  } else if json.Unmarshal(raw.Name, &s.Names) != nil {
+    return errors.New(`the "name" of a type or value specifier must be a string or an array of strings`)
+  }
+  if raw.From != "file" && raw.From != "lib" && raw.From != "package" {
+    return errors.New(`the "from" of a type or value specifier must be "file", "lib" or "package"`)
   }
   s.From = raw.From
   s.Path = raw.Path
@@ -655,6 +659,10 @@ type floatingPromiseResult struct {
 }
 
 var noFloatingPromisesOptionsCache = newJSONOptionsCache[noFloatingPromisesOptions](nil)
+
+func (noFloatingPromises) ValidateOptions(raw json.RawMessage) error {
+  return noFloatingPromisesOptionsCache.validate(raw)
+}
 
 func (noFloatingPromises) Name() string { return "typescript/no-floating-promises" }
 func (noFloatingPromises) NeedsTypeChecker() bool {

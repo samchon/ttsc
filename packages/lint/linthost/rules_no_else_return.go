@@ -22,6 +22,8 @@
 package linthost
 
 import (
+  "encoding/json"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -37,6 +39,10 @@ type noElseReturnOptions struct {
 }
 
 var noElseReturnOptionsCache = newJSONOptionsCache[noElseReturnOptions](nil)
+
+func (noElseReturn) ValidateOptions(raw json.RawMessage) error {
+  return noElseReturnOptionsCache.validate(raw)
+}
 
 func (noElseReturn) Name() string { return "no-else-return" }
 func (noElseReturn) Visits() []shimast.Kind {

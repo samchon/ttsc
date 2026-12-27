@@ -1,7 +1,9 @@
 package linthost
 
 import (
+  "cmp"
   "encoding/json"
+  "errors"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -11,11 +13,23 @@ import (
 // functionalPatternOptions.
 type functionalPatternRule struct{ optionsRule }
 
-// ValidateOptions refuses a name pattern that can match no name. The text in
+// validate judges the shared patterns and the payload as a whole. The text in
 // ignoreCodePattern may also be code to match exactly, such as `count++`, which
 // is no regular expression.
-func (functionalPatternRule) ValidateOptions(raw json.RawMessage) error {
-  return validatePatternOptions(raw, "ignoreIdentifierPattern")
+func (functionalPatternRule) validate(raw json.RawMessage, decoded error) error {
+  if err := cmp.Or(validatePatternOptions(raw, "ignoreIdentifierPattern"), decoded); err != nil || len(raw) == 0 {
+    return err
+  }
+  var options struct {
+    IgnoreCodePattern json.RawMessage `json:"ignoreCodePattern"`
+  }
+  var text string
+  var texts []string
+  if json.Unmarshal(raw, &options) == nil && len(options.IgnoreCodePattern) != 0 &&
+    json.Unmarshal(options.IgnoreCodePattern, &text) != nil && json.Unmarshal(options.IgnoreCodePattern, &texts) != nil {
+    return errors.New(`option "ignoreCodePattern" must be a string or an array of strings`)
+  }
+  return nil
 }
 
 type functionalParameters struct{ functionalPatternRule }
@@ -39,9 +53,58 @@ type functionalPreferTacit struct{ optionsRule }
 type functionalReadonlyType struct{ optionsRule }
 type functionalTypeDeclarationImmutability struct{ functionalPatternRule }
 
+func (r functionalParameters) ValidateOptions(raw json.RawMessage) error {
+  options, err := functionalParametersOptionsCache.get(raw)
+  return cmp.Or(
+    r.validate(raw, describeOptionError(err)),
+    validateOptionChoice("enforceParameterCount", options.EnforceParameterCount, true, false, "atLeastOne", "exactlyOne"),
+  )
+}
+
+func (r functionalImmutableData) ValidateOptions(raw json.RawMessage) error {
+  return r.validate(raw, functionalImmutableDataOptionsCache.validate(raw))
+}
+
+func (r functionalNoLet) ValidateOptions(raw json.RawMessage) error {
+  return r.validate(raw, functionalNoLetOptionsCache.validate(raw))
+}
+
+func (functionalNoMixedTypes) ValidateOptions(raw json.RawMessage) error {
+  return functionalNoMixedTypesOptionsCache.validate(raw)
+}
+
+func (functionalNoReturnVoid) ValidateOptions(raw json.RawMessage) error {
+  return functionalNoReturnVoidOptionsCache.validate(raw)
+}
+
+func (functionalNoTryStatements) ValidateOptions(raw json.RawMessage) error {
+  return functionalNoTryOptionsCache.validate(raw)
+}
+
+func (r functionalPreferImmutableTypes) ValidateOptions(raw json.RawMessage) error {
+  return r.validate(raw, functionalPreferImmutableTypesOptionsCache.validate(raw))
+}
+
+func (r functionalPreferReadonlyType) ValidateOptions(raw json.RawMessage) error {
+  options, err := functionalPreferReadonlyTypeOptionsCache.get(raw)
+  return cmp.Or(
+    r.validate(raw, describeOptionError(err)),
+    validateOptionChoice("ignoreClass", options.IgnoreClass, true, false, "fieldsOnly"),
+  )
+}
+
+func (functionalPreferTacit) ValidateOptions(raw json.RawMessage) error {
+  return functionalPreferTacitOptionsCache.validate(raw)
+}
+
+func (functionalReadonlyType) ValidateOptions(raw json.RawMessage) error {
+  options, err := functionalReadonlyTypeOptionsCache.get(raw)
+  return cmp.Or(describeOptionError(err), validateOptionChoice("prefer", options.Prefer, "keyword", "generic"))
+}
+
 // ValidateOptions also judges the names that each entry of `rules` selects.
 func (r functionalTypeDeclarationImmutability) ValidateOptions(raw json.RawMessage) error {
-  if err := r.functionalPatternRule.ValidateOptions(raw); err != nil {
+  if err := r.validate(raw, functionalImmutabilityDeclarationOptionsCache.validate(raw)); err != nil {
     return err
   }
   var options struct {

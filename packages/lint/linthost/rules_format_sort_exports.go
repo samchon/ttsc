@@ -70,7 +70,9 @@ type resolvedSortExportsOptions struct {
 var formatSortExportsOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSortExportsOptions, error) {
   var raw formatSortExportsOptions
   if len(rawPayload) > 0 {
-    _ = json.Unmarshal(rawPayload, &raw)
+    if err := json.Unmarshal(rawPayload, &raw); err != nil {
+      return resolvedSortExportsOptions{}, err
+    }
   }
   order := raw.Order
   if len(order) == 0 {
@@ -80,13 +82,21 @@ var formatSortExportsOptionsCache = newRuleOptionsCache(func(rawPayload json.Raw
   if raw.EndOfLine != nil && *raw.EndOfLine == "crlf" {
     eol = "\r\n"
   }
+  groups, err := parseImportOrder(order)
+  if err != nil {
+    return resolvedSortExportsOptions{}, err
+  }
   return resolvedSortExportsOptions{
-    groups:        parseImportOrder(order),
+    groups:        groups,
     caseSensitive: raw.CaseSensitive,
     exportedFirst: raw.ExportedFirst == nil || *raw.ExportedFirst,
     eol:           eol,
   }, nil
 })
+
+func (formatSortExports) ValidateOptions(raw json.RawMessage) error {
+  return formatSortExportsOptionsCache.validate(raw)
+}
 
 func loadSortExportsOptions(ctx *Context) resolvedSortExportsOptions {
   opts, _ := formatSortExportsOptionsCache.getForContext(ctx)

@@ -2,6 +2,7 @@ package linthost
 
 import (
   "encoding/json"
+  "fmt"
   "regexp"
   "sort"
   "strings"
@@ -177,13 +178,18 @@ type sortImportsGroup struct {
 var formatSortImportsOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSortImportsOptions, error) {
   var raw formatSortImportsOptions
   if len(rawPayload) > 0 {
-    _ = json.Unmarshal(rawPayload, &raw)
+    if err := json.Unmarshal(rawPayload, &raw); err != nil {
+      return resolvedSortImportsOptions{}, err
+    }
   }
   order := raw.Order
   if len(order) == 0 {
     order = defaultImportOrder
   }
-  groups := parseImportOrder(order)
+  groups, err := parseImportOrder(order)
+  if err != nil {
+    return resolvedSortImportsOptions{}, err
+  }
   eol := "\n"
   if raw.EndOfLine != nil && *raw.EndOfLine == "crlf" {
     eol = "\r\n"
@@ -197,6 +203,10 @@ var formatSortImportsOptionsCache = newRuleOptionsCache(func(rawPayload json.Raw
   }, nil
 })
 
+func (formatSortImports) ValidateOptions(raw json.RawMessage) error {
+  return formatSortImportsOptionsCache.validate(raw)
+}
+
 func loadSortImportsOptions(ctx *Context) resolvedSortImportsOptions {
   opts, _ := formatSortImportsOptionsCache.getForContext(ctx)
   return opts
@@ -205,8 +215,9 @@ func loadSortImportsOptions(ctx *Context) resolvedSortImportsOptions {
 // parseImportOrder turns the raw `order` array into resolved groups. "" entries
 // fold into the next group's sepBefore flag. A third-party catch-all is
 // injected at the front when the user omitted one so unmatched specifiers
-// always land in a real group rather than after every explicit one.
-func parseImportOrder(order []string) []sortImportsGroup {
+// always land in a real group rather than after every explicit one. An entry that
+// is no regular expression is an error.
+func parseImportOrder(order []string) ([]sortImportsGroup, error) {
   groups := make([]sortImportsGroup, 0, len(order))
   pendingSep := false
   for _, pat := range order {
@@ -214,12 +225,9 @@ func parseImportOrder(order []string) []sortImportsGroup {
       pendingSep = true
       continue
     }
-    group, ok := compileImportOrderGroup(pat)
-    if !ok {
-      // Bad regex: skip the group rather than failing the entire run.
-      // Users see "no match" behavior instead of a crash; a stray
-      // separator in front of the skipped group carries to the next.
-      continue
+    group, err := compileImportOrderGroup(pat)
+    if err != nil {
+      return nil, fmt.Errorf("the \"order\" entry %q must be a valid Go regular expression (RE2): %w", pat, err)
     }
     group.sepBefore = pendingSep
     pendingSep = false
@@ -228,35 +236,29 @@ func parseImportOrder(order []string) []sortImportsGroup {
   if !hasThirdPartyGroup(groups) {
     groups = append([]sortImportsGroup{{raw: thirdPartyModulesPlaceholder, thirdParty: true}}, groups...)
   }
-  return groups
+  return groups, nil
 }
 
 // compileImportOrderGroup resolves one non-separator `order` entry into a
-// group. The bool is false only when a regex entry fails to compile.
-func compileImportOrderGroup(pat string) (sortImportsGroup, bool) {
+// group.
+func compileImportOrderGroup(pat string) (sortImportsGroup, error) {
   switch {
   case pat == builtinModulesPlaceholder:
-    return sortImportsGroup{raw: pat, builtin: true}, true
+    return sortImportsGroup{raw: pat, builtin: true}, nil
   case pat == thirdPartyModulesPlaceholder:
-    return sortImportsGroup{raw: pat, thirdParty: true}, true
+    return sortImportsGroup{raw: pat, thirdParty: true}, nil
   case strings.HasPrefix(pat, typesPlaceholderPrefix):
     rest := strings.TrimPrefix(pat, typesPlaceholderPrefix)
     group := sortImportsGroup{raw: pat, typesOnly: true}
     if rest == "" {
-      return group, true
+      return group, nil
     }
     compiled, err := regexp.Compile(rest)
-    if err != nil {
-      return sortImportsGroup{}, false
-    }
     group.pattern = compiled
-    return group, true
+    return group, err
   default:
     compiled, err := regexp.Compile(pat)
-    if err != nil {
-      return sortImportsGroup{}, false
-    }
-    return sortImportsGroup{raw: pat, pattern: compiled}, true
+    return sortImportsGroup{raw: pat, pattern: compiled}, err
   }
 }
 

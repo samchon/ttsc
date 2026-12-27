@@ -149,7 +149,7 @@ func (o resolvedBanTsCommentOptions) policy(directive string) tsDirectivePolicy 
 //
 // Absent keys keep their default; present keys replace it wholesale, the
 // same per-key merge ESLint applies to defaultOptions.
-func resolveBanTsCommentOptions(raw banTsCommentOptions) resolvedBanTsCommentOptions {
+func resolveBanTsCommentOptions(raw banTsCommentOptions) (resolvedBanTsCommentOptions, error) {
   resolved := resolvedBanTsCommentOptions{
     minimumDescriptionLength: 3,
     check:                    tsDirectivePolicy{},
@@ -160,56 +160,64 @@ func resolveBanTsCommentOptions(raw banTsCommentOptions) resolvedBanTsCommentOpt
   if raw.MinimumDescriptionLength != nil {
     resolved.minimumDescriptionLength = *raw.MinimumDescriptionLength
   }
-  resolved.check = normalizeTsDirectiveConfig(raw.TsCheck, resolved.check)
-  resolved.expectError = normalizeTsDirectiveConfig(raw.TsExpectError, resolved.expectError)
-  resolved.ignore = normalizeTsDirectiveConfig(raw.TsIgnore, resolved.ignore)
-  resolved.nocheck = normalizeTsDirectiveConfig(raw.TsNocheck, resolved.nocheck)
-  return resolved
+  for _, directive := range []struct {
+    option string
+    value  json.RawMessage
+    policy *tsDirectivePolicy
+  }{
+    {"ts-check", raw.TsCheck, &resolved.check},
+    {"ts-expect-error", raw.TsExpectError, &resolved.expectError},
+    {"ts-ignore", raw.TsIgnore, &resolved.ignore},
+    {"ts-nocheck", raw.TsNocheck, &resolved.nocheck},
+  } {
+    policy, err := normalizeTsDirectiveConfig(directive.option, directive.value, *directive.policy)
+    if err != nil {
+      return resolvedBanTsCommentOptions{}, err
+    }
+    *directive.policy = policy
+  }
+  return resolved, nil
 }
 
 // normalizeTsDirectiveConfig turns one raw DirectiveConfig value into a
-// policy. Upstream validates the shape through its JSON schema and rejects
-// the whole config on mismatch; this host has no schema layer, so a value
-// outside the documented union quietly keeps the directive's documented
-// default rather than inventing a stricter policy.
-func normalizeTsDirectiveConfig(raw json.RawMessage, def tsDirectivePolicy) tsDirectivePolicy {
+// policy. Like the JSON schema of the original, it refuses a value outside the
+// documented union, and a format that is no regular expression.
+func normalizeTsDirectiveConfig(option string, raw json.RawMessage, def tsDirectivePolicy) (tsDirectivePolicy, error) {
   if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-    return def
+    return def, nil
   }
   var flag bool
   if json.Unmarshal(raw, &flag) == nil {
-    return tsDirectivePolicy{ban: flag}
+    return tsDirectivePolicy{ban: flag}, nil
   }
   var literal string
-  if json.Unmarshal(raw, &literal) == nil {
-    if literal == "allow-with-description" {
-      return tsDirectivePolicy{requireDescription: true}
-    }
-    return def
+  if json.Unmarshal(raw, &literal) == nil && literal == "allow-with-description" {
+    return tsDirectivePolicy{requireDescription: true}, nil
   }
   var object struct {
     DescriptionFormat *string `json:"descriptionFormat"`
   }
-  if json.Unmarshal(raw, &object) == nil {
-    // Upstream treats an object without a truthy descriptionFormat as
-    // plain allowance: it neither bans nor demands a description.
-    if object.DescriptionFormat == nil || *object.DescriptionFormat == "" {
-      return tsDirectivePolicy{}
-    }
-    format, err := regexp.Compile(*object.DescriptionFormat)
-    if err != nil {
-      // The format cannot be enforced (upstream would have thrown while
-      // constructing the RegExp). Keep the description-length gate the
-      // object form implies instead of silently allowing everything.
-      return tsDirectivePolicy{requireDescription: true}
-    }
-    return tsDirectivePolicy{requireDescription: true, format: format}
+  if json.Unmarshal(raw, &object) != nil {
+    return def, fmt.Errorf(`option %q must be a boolean, "allow-with-description" or an object with a "descriptionFormat" string`, option)
   }
-  return def
+  // Upstream treats an object without a truthy descriptionFormat as
+  // plain allowance: it neither bans nor demands a description.
+  if object.DescriptionFormat == nil || *object.DescriptionFormat == "" {
+    return tsDirectivePolicy{}, nil
+  }
+  format, err := regexp.Compile(*object.DescriptionFormat)
+  if err != nil {
+    return def, fmt.Errorf(`the "descriptionFormat" of option %q must be a valid Go regular expression (RE2): %w`, option, err)
+  }
+  return tsDirectivePolicy{requireDescription: true, format: format}, nil
 }
 
 // banTsComment implements typescript/ban-ts-comment.
 type banTsComment struct{ optionsRule }
+
+func (banTsComment) ValidateOptions(raw json.RawMessage) error {
+  return banTsCommentOptionsCache.validate(raw)
+}
 
 func (banTsComment) Name() string           { return "typescript/ban-ts-comment" }
 func (banTsComment) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
@@ -221,7 +229,7 @@ var banTsCommentOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessa
       return resolvedBanTsCommentOptions{}, err
     }
   }
-  return resolveBanTsCommentOptions(raw), nil
+  return resolveBanTsCommentOptions(raw)
 })
 
 func (banTsComment) Check(ctx *Context, node *shimast.Node) {
