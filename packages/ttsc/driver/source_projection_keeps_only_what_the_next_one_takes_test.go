@@ -43,9 +43,8 @@ func (p treeProjection) SourceTransform(ctx PluginContext) (func(*shimast.Source
 // @evidence contracts/testing.md#behavioral-verification Real Session generations are projected, retired and edited.
 // @evidence contracts/testing.md#independent-expectations Reachability is the collector's own answer, and the counts follow from two files and one edit.
 // @evidence contracts/testing.md#distinguishing-cases Reusable trees that must stay stand beside trees that must go.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over projects in memory; it starts no process.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over projects in memory; it starts no process. It runs alone, because the collector scans a preempted goroutine of another test without a stack map and can find a stale pointer there.
 func TestSourceProjectionKeepsOnlyWhatTheNextOneTakes(t *testing.T) {
-  t.Parallel()
   for _, c := range []struct {
     name                  string
     complete              bool

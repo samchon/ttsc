@@ -22,9 +22,8 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The production print step runs over records of two answers.
 // @evidence contracts/testing.md#independent-expectations The print count follows from the trees asked for, and reachability is the collector's own answer.
 // @evidence contracts/testing.md#distinguishing-cases The same tree and an equal one differ in the print and agree in the answer.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over trees without a Program; it starts no process.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over trees without a Program; it starts no process. It runs alone, because the collector scans a preempted goroutine of another test without a stack map and can find a stale pointer there.
 func TestTransformAnswersKeepNoPrintedTree(t *testing.T) {
-  t.Parallel()
   answer := func(base *transformAnswer) *transformRun {
     return &transformRun{base: base, next: transformAnswer{prints: map[string]printedSource{}}}
   }
