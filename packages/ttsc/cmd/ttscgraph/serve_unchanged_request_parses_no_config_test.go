@@ -2,15 +2,19 @@ package main
 
 import (
   "path/filepath"
+  "slices"
   "strings"
   "testing"
 
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
 // TestServeUnchangedRequestParsesNoConfig verifies a request over an unchanged
-// project reads no config of a nested project reference, and that a changed one
-// still reloads.
+// project reads no config of a nested project reference, and that a change of
+// one, or of what it extends, still reloads.
 //
 // The compiler keeps the parsed configs of direct references only. Every
 // request parsed the deeper ones again, although it had just found their files
@@ -19,11 +23,12 @@ import (
 //  1. Load a project whose reference has a reference of its own, and count what
 //     the Program's file system reads from there on.
 //  2. Send two unchanged requests: no config is read.
-//  3. Take the root file out of the nested config: the next request reloads.
+//  3. Take a file out of the config the nested one extends, and give it back in
+//     the nested one: each request reloads with the files of that moment.
 //
 // @evidence contracts/testing.md#behavioral-verification The production session answers over real files, and a file system in front of the Program's own counts the reads of its configs.
 // @evidence contracts/testing.md#independent-expectations No read follows from the config files being unchanged, and the reload from the authored edit.
-// @evidence contracts/testing.md#distinguishing-cases A repeated request and an edited nested config separate a kept config from a stale one.
+// @evidence contracts/testing.md#distinguishing-cases A repeated request, an edited extended config and an edited nested config separate a kept config from a stale one.
 // @evidence contracts/testing.md#execution-ownership One Go test function drives a session of this process over its own temporary project.
 func TestServeUnchangedRequestParsesNoConfig(t *testing.T) {
   root := t.TempDir()
@@ -34,9 +39,10 @@ func TestServeUnchangedRequestParsesNoConfig(t *testing.T) {
 }`)
   writeGraphFile(t, filepath.Join(root, "src", "index.ts"), "export const root = 1;\n")
   for name, references := range map[string]string{"middle": `[{ "path": "../leaf" }]`, "leaf": "[]"} {
+    writeGraphFile(t, filepath.Join(root, name, "base.json"), `{ "files": ["index.ts", "other.ts"] }`)
     writeGraphFile(t, filepath.Join(root, name, "tsconfig.json"), `{
+  "extends": "./base.json",
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "composite": true },
-  "files": ["index.ts", "other.ts"],
   "references": `+references+`
 }`)
     writeGraphFile(t, filepath.Join(root, name, "index.ts"), "export const value = 1;\n")
@@ -66,20 +72,29 @@ func TestServeUnchangedRequestParsesNoConfig(t *testing.T) {
     t.Errorf("unchanged requests parsed configs again: %v", counted.files)
   }
 
-  writeGraphFile(t, filepath.Join(root, "leaf", "tsconfig.json"), `{
+  for _, edit := range []struct {
+    file, text string
+    other      bool
+  }{
+    {"base.json", `{ "files": ["index.ts"] }`, false},
+    {"tsconfig.json", `{
+  "extends": "./base.json",
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "composite": true },
-  "files": ["index.ts"]
-}`)
-  dump, mode, changed, err := snapshotGraphState(session)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if dump == nil || mode != serveModeReload || !changed {
-    t.Fatalf("a changed nested config answered dump:%v mode:%q changed:%v", dump != nil, mode, changed)
-  }
-  for _, entry := range dump.Provenance.Universe.Roots {
-    if strings.HasSuffix(entry.File, "leaf/other.ts") {
-      t.Fatalf("the reloaded graph still has the file the config dropped: %+v", entry)
+  "files": ["index.ts", "other.ts"]
+}`, true},
+  } {
+    writeGraphFile(t, filepath.Join(root, "leaf", edit.file), edit.text)
+    dump, mode, changed, err := snapshotGraphState(session)
+    if err != nil {
+      t.Fatal(err)
+    }
+    if dump == nil || mode != serveModeReload || !changed {
+      t.Fatalf("a changed leaf/%s answered dump:%v mode:%q changed:%v", edit.file, dump != nil, mode, changed)
+    }
+    if other := slices.ContainsFunc(dump.Provenance.Universe.Roots, func(entry graph.RootFile) bool {
+      return strings.HasSuffix(entry.File, "leaf/other.ts")
+    }); other != edit.other {
+      t.Fatalf("after leaf/%s changed, the graph names leaf/other.ts: %v, want %v", edit.file, other, edit.other)
     }
   }
 }
@@ -90,9 +105,9 @@ type configReads struct {
   files []string
 }
 
-func (c *configReads) ReadFile(path string) (string, bool) {
-  if strings.HasSuffix(path, "tsconfig.json") {
-    c.files = append(c.files, path)
+func (c *configReads) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
+  if strings.HasSuffix(string(file), ".json") {
+    c.files = append(c.files, string(file))
   }
-  return c.FS.ReadFile(path)
+  return c.FS.ReadFile(file)
 }
