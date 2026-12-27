@@ -109,6 +109,24 @@ jobs:
           require "accepted a truncated fallback after withdrawal"
           require "resident success prepared fallback state" "a full listing wrote beside the resident compiler"
           require "seed search read an unfinished job" "expected the queued 90 MiB watch peak"
+
+          before=de86ba8bd663fd036739eabaa41c06aacf6942f7
+          through=429747d1f9005491fd573e30cd8022b0d365bb08
+          git merge-base --is-ancestor "$through" HEAD
+          added=$(git diff --name-only --diff-filter=A "$before" "$through" -- tests/test-ttsc/src/features)
+          mapfile -t files <<< "$added"
+          baseline "$before" "${files[@]}" packages/ttsc/driver/incremental_emit_uses_parsed_module_names_test.go
+          reproduce go test -count=1 -v -run '^TestIncrementalEmitUsesParsedModuleNames$' ./packages/ttsc/driver
+          require "emit misdiagnosed parsed module (rewrite=true) TS2882"
+          require "build information lost parsed dependency (rewrite=true)" "transform graph lost parsed dependency (rewrite=true)"
+          build_ttsc
+          units=$(sed -n 's|^.*/\(test_.*\.ts\)$|\1|p' <<< "$added" | paste -sd,)
+          reproduce pnpm --filter @ttsc/test-ttsc start --include="$units"
+          require "the sibling file answered a directory request" "the failed report lost the mapped builtin"
+          require "the writer ran before checking the preferred module suffix" "silent imports skipped the selected resolution options"
+          require "managed recovery copies took priority over completed archives"
+          require "A rewritten inline script retained its seeded external map"
+          require "single-file watch accepted a cut list after config reload" "single-file emit borrowed the previous selection's last path"
           exit "$failed"
       - name: Restore the pushed revision
         id: candidate
@@ -125,6 +143,7 @@ jobs:
           cases+='|CommittedFacades|Released|SelectedDiagnostics|ProgramDiagnosticsRepeat|ProgramLinkedDiagnostics|LinkedCheck'
           cases+='|InputReplay|HostInputReplay|SourceInputReplay|SessionAdvance|SessionApplyAll|SessionParses|SessionReuses'
           cases+='|.*(AcknowledgedFiles|ProgramFiles|FileList)'
+          cases+='|IncrementalEmit|EmitIncremental|TransformGraph'
           go test -count=1 -v -run "^Test($cases)" \
             ./packages/ttsc/driver ./packages/ttsc/test/driver ./packages/ttsc/internal/compileserve \
             ./packages/ttsc/utility ./packages/lint/linthost ./packages/ttsc/tools/gen_facade
@@ -145,6 +164,7 @@ jobs:
           include+=,watch_session_,watch_emit_,watch_asks_a_resident_,compiler_environment_,watch_build_info_,watch_incremental_args_,watch_type_check_,single_file_emit_
           include+=,workspace_transform_,joining_source_,source_imports_,watch_import_answers_,watch_topology_,async_watch_topology_,unresolved_import_watch_
           include+=,place_watch_,sync_watchers_,benchmark_memory_,readprojectconfig_
+          include+=,runtime_incremental_,watch_loop_rechecks_single_file_membership
           pnpm --filter @ttsc/test-ttsc start --include="$include" || failed=1
           exit "$failed"
       - name: Check generated Go exports
