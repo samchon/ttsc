@@ -147,6 +147,29 @@ func (s *residentCheckState) retire() {
   s.program = nil
 }
 
+// rest gives up the checkers of the resident Program, which hold every type the
+// last check resolved. Its files, resolutions, diagnostics and lint results
+// stay, so the next cycle answers as it would have. Only a declaration that no
+// check compared yet and a type-aware rule over an unchanged Program need new
+// checkers then. A Program that the compiler does not reuse keeps its pool.
+func (s *residentCheckState) rest() {
+  if s.program == nil || s.program.tsProgram == nil {
+    return
+  }
+  // The memo of the last cycle can reach the standalone checker.
+  s.program.projectCycle, s.program.checker = nil, nil
+  checked := s.program.tsProgram
+  rested := s.program.incremental.Rest(checked)
+  if rested == checked {
+    return
+  }
+  s.program.tsProgram = rested
+  if s.program.diagnosticsOf == checked {
+    s.program.diagnosticsOf = rested
+  }
+  s.graph.follow(checked, rested)
+}
+
 // files returns the parse cache the state's Programs load over, making a
 // state-local one when the process supplied none.
 func (s *residentCheckState) files() *shimcompiler.ParsedFileCache {
@@ -266,7 +289,8 @@ func residentCheckPath(location string) (string, bool) {
 // environment. Each project keeps its own warm Program and drops its reference
 // on release, exit or incompatible changes, and the Programs of all projects
 // share one parse cache, so a file several projects read is parsed and bound
-// once. Requests are served serially in the working directory of their
+// once. Only the project of the latest cycle keeps the checkers of its check
+// (#3640). Requests are served serially in the working directory of their
 // project, the directory a process started for that project alone would run
 // in. Callers supply nonnil streams. Exit status 2 reports startup, input or
 // response-write failure, while request failures appear in each response.
@@ -278,7 +302,7 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; the working directory changes through os.Chdir to each project's native cwd; no shell command or guessed platform separator implements watch transitions.
 // @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes, frames each argument once with its byte length in one key buffer and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure-AST walks and directive parsing via exact SourceFile pointer caching, and unaffected files outside the reverse-reference closure also skip type-scoped rule walks while external-state, uncacheable contributor and project rules still evaluate current state. Reached sibling workspace packages lint in-process on the same Program and reuse whole-sibling results when unaffected. In-place updates preserve file order and skip listing and comparing names. A reconstruction visits every file. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
 // @evidence contracts/performance.md#reuse-equivalent-work The last ordered list serves compatible edits even when a client loses its copy (#3260). One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result, and the first rule of a generation that needs the standalone checker builds it. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure-AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd, and type-scoped findings are reused whenever no global-scope, module-augmentation, ambient-module or transitive dependency changed. A source whose physical path moved, or whose config directory did, keeps neither. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Each project retains the last reported list of file names until replacement or close. Retirement closes the standalone checker and mapper hosts immediately. The next load borrows the files and incremental diagnostics until construction finishes or config validation fails. A compatible Program stays warm across a lint config error. That error clears the engine and file cache, retaining only a successfully validated rule resolver. A recovered panic or loop exit closes the Program and releases its loan. The parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Each project retains the last reported list of file names until replacement or close. Retirement closes the standalone checker and mapper hosts immediately. The next load borrows the files and incremental diagnostics until construction finishes or config validation fails. A project gives up its checkers before another one is checked, so the types of finished checks belong to one project however many the process serves. A compatible Program stays warm across a lint config error. That error clears the engine and file cache, retaining only a successfully validated rule resolver. A recovered panic or loop exit closes the Program and releases its loan. The parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   return theProcess.runCheckServeWithIO(in, out, os.Stderr, args)
 }
@@ -359,6 +383,9 @@ type checkServeProjects struct {
   projects    map[string]*checkServeProject
   parsedFiles *shimcompiler.ParsedFileCache
   discovery   pnpmDiscovery
+  // checked is the project of the latest cycle, the only one that may hold
+  // the checkers of a finished check.
+  checked *checkServeProject
 }
 
 // checkServeProject is one project's options, working directory and state.
@@ -380,10 +407,21 @@ func newCheckServeProjects(base *subcommandOpts, directory string) *checkServePr
 
 func (s *checkServeProjects) close() {
   s.discovery.clear()
+  s.checked = nil
   for key, project := range s.projects {
     project.state.close()
     delete(s.projects, key)
   }
+}
+
+// turnTo has the project of the previous cycle rest before project is checked.
+// Each project of a workspace would otherwise keep the types of its last check
+// until its own next edit, however many projects the process serves (#3640).
+func (s *checkServeProjects) turnTo(project *checkServeProject) {
+  if s.checked != nil && s.checked != project {
+    s.checked.state.rest()
+  }
+  s.checked = project
 }
 
 // checkServeProjectKey keeps argument boundaries even for empty strings and
@@ -489,6 +527,9 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     if project, ok := s.projects[key]; ok {
       project.state.close()
       delete(s.projects, key)
+      if s.checked == project {
+        s.checked = nil
+      }
       if len(s.projects) == 0 {
         s.discovery.clear()
       }
@@ -524,6 +565,7 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     response = serveCheckResponse{AnswersLookups: true, Lookups: state.lookups()}
     return
   }
+  s.turnTo(project)
   response = state.cycle(project.opts, req)
   return
 }

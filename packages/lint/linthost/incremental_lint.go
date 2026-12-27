@@ -133,6 +133,14 @@ func (g *residentProgramGraph) reset() {
   g.resolutions = shimcompiler.ProgramResolutions{}
 }
 
+// follow has the graph describe next if it described previous. Both must hold the
+// same files and resolutions.
+func (g *residentProgramGraph) follow(previous, next *shimcompiler.Program) {
+  if g != nil && g.base == weak.Make(previous) {
+    g.base = weak.Make(next)
+  }
+}
+
 // graphChange collects what one generation changed.
 type graphChange struct {
   // edited holds each node whose SourceFile was replaced, with the old file.

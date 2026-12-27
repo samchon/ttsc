@@ -42,5 +42,12 @@
     "failures": [
       "= \"https://eslint.org/docs/latest/rules/no-empty-named-blocks\""
     ]
+  },
+  {
+    "issue": 3640,
+    "tests": [
+      "packages/lint/linthost/check_serve_rests_the_project_it_leaves_test.go"
+    ],
+    "failures": ["the project that was left kept the Program of its check"]
   }
 ]
