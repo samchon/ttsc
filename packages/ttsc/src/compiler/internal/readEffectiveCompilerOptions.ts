@@ -30,10 +30,10 @@ import { spawnNative } from "./spawnNative";
  * the visible flags would miss the options inside it. A configured rootDir is
  * absolute. A visible argument is relative to the compiler working directory.
  * Resolve a rootDir shown by the compiler against its selected config before
- * returning it, since a private overlay can live elsewhere (#3543).
- * The optional compilerArgsCwd preserves the original argument base when
- * project selection redirects to another configuration. The supplied project
- * remains the authority for this query, including reference-child queries.
+ * returning it, since a private overlay can live elsewhere (#3543). The
+ * optional compilerArgsCwd preserves the original argument base when project
+ * selection redirects to another configuration. The supplied project remains
+ * the authority for this query, including reference-child queries.
  *
  * A separate observed safety tokenizer checks response frames before reporting
  * flags are appended; the native compiler still owns expansion and value

@@ -15,8 +15,8 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 import { answerCommands } from "../../internal/answerCommands";
 
 /**
- * Verifies a runtime edit keeps the script and map the compiler left alone.
- * A preserved JSX project emits JavaScript under the runtime options (#3543).
+ * Verifies a runtime edit keeps the script and map the compiler left alone. A
+ * preserved JSX project emits JavaScript under the runtime options (#3543).
  *
  * 1. Seed two scripts and their maps, then emit only the edited source.
  * 2. Override the root directly and through a nested response file.
@@ -108,8 +108,7 @@ export function test_snapshot_emit_uses_the_runtime_layout(): void {
           [name(prior)]: "old view",
           [name(prior + ".map")]: "old view map",
         });
-        const aliases =
-          rename && fs.existsSync(path.join(previous, "View.js"));
+        const aliases = rename && fs.existsSync(path.join(previous, "View.js"));
         const retry = refused || aliases;
         const argv = response
           ? ["@outer.rsp"]

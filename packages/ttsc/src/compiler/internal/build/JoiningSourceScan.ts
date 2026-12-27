@@ -13,12 +13,12 @@ import { SourceImports } from "../input/SourceImports";
  *
  * An import from the last emit under the same options brings in nothing new.
  * Text in a comment can turn into a real import, so a speculative match also
- * needs the same prefix through the last candidate and its attributes
- * (#3360, #3541). A member can answer a new name at its own path. Any
- * other import makes the caller list the Program, and is known from then on, as
- * long as the source stays a member and every emit reads its changes here. A
- * change that does not certify it names every edit makes all of them unknown,
- * since one that left unread could come back (samchon/ttsc#2848).
+ * needs the same prefix through the last candidate and its attributes (#3360,
+ * #3541). A member can answer a new name at its own path. Any other import
+ * makes the caller list the Program, and is known from then on, as long as the
+ * source stays a member and every emit reads its changes here. A change that
+ * does not certify it names every edit makes all of them unknown, since one
+ * that left unread could come back (samchon/ttsc#2848).
  *
  * @evidence contracts/common.md#principled-implementation Only a new import, or a change that is no edit of a member, can let a source join; both are read before the compiler writes.
  * @evidence contracts/common.md#clear-and-simple-design The scan answers one question; the plan lists and the compile's own report stays the last word.

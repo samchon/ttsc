@@ -101,8 +101,5 @@ export async function test_watch_topology_follows_implicit_imports(): Promise<vo
     cases.map((row) => row[4]),
     "empty reports lost implicit imports",
   );
-  assert.deepEqual(
-    listings,
-    cases.map((row) => row[4] === 1),
-  );
+  assert.deepEqual(listings, cases.map((row) => row[4] === 1));
 }

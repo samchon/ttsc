@@ -577,8 +577,8 @@ export namespace RuntimeIncrementalState {
    * written by the emitting run and the current Program's listed sources.
    *
    * - A rewritten script keeps an external map only if the compiler wrote it.
-   * - Stale seeded outputs whose owning source left the Program are deleted.
-   *   A removal error stops verification before cache admission.
+   * - Stale seeded outputs whose owning source left the Program are deleted. A
+   *   removal error stops verification before cache admission.
    * - Unwritten seeded outputs whose owning source is still unique, retains its
    *   physical identity and is marked up-to-date (not pending emit and not in
    *   `changeFileSet`) by the fresh build info are admitted with proof.
@@ -727,8 +727,8 @@ export namespace RuntimeIncrementalState {
 
   /**
    * Remove the seed and build information. Before a retry also remove the
-   * failed attempt's private writes, including new scripts and maps (#3543).
-   * A cleanup error prevents another emit over the remaining files.
+   * failed attempt's private writes, including new scripts and maps (#3543). A
+   * cleanup error prevents another emit over the remaining files.
    *
    * @evidence contracts/common.md#principled-implementation The union of seed and private write paths includes files created only by the discarded attempt. No unrelated directory contents are swept.
    * @evidence contracts/common.md#clear-and-simple-design One helper resolves each recorded relative path under emitDir and unlinks it with build-info.

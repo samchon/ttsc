@@ -164,8 +164,8 @@ export function runExternalEmitProvenance(options: {
   skipDiagnosticsCheck?: boolean;
 
   /**
-   * Called after an unproved attempt is withdrawn so the caller can repeat
-   * the emit once without a seed.
+   * Called after an unproved attempt is withdrawn so the caller can repeat the
+   * emit once without a seed.
    */
   onSeedVerificationFailed?: (reason: string) => void;
 

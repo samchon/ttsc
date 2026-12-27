@@ -8,8 +8,8 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
 import { answerCommands } from "../../internal/answerCommands";
 
 /**
- * Verifies a response-file root survives a private single-root config.
- * The compiler shows paths relative to that config, outside the source tree.
+ * Verifies a response-file root survives a private single-root config. The
+ * compiler shows paths relative to that config, outside the source tree.
  *
  * 1. Select scripts as the root from an argument in the project directory.
  * 2. Answer each option query relative to the actual private config.
