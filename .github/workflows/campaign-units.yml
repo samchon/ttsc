@@ -3854,7 +3854,7 @@ jobs:
           unit|name|reason
           compiler|TestResidentCompilationRestoresWithoutWriteMarks|diagnostic client retained write comparisons before checking;diagnostic client retained write comparisons after restore;diagnostic client retained write comparisons on repeat
           ttsc/internal/compileserve|TestReloadKeepsAcknowledgedFiles|large edit sent the acknowledged list again: 34 paths;same config sent the acknowledged list again: 34 paths;shorter list sent the acknowledged list again: 33 paths
-          ttsc/internal/compileserve|TestLoadedProgramRestsWithItsAnswer|first load: 0 forced collections, want 1;first load: rested=false, want true;edit after 48 MiB: 0 forced collections, want 1
+          ttsc/internal/compileserve|TestLoadedProgramRestsWithItsAnswer|first edit: 0 forced collections, want 1;first edit: rested=false, want true;edit after 48 MiB: 0 forced collections, want 1
           ttsc/internal/compileserve|TestFullReplacementCollectsFirst|every body: 0 forced collections, want 1;one equal body: 0 forced collections, want 1;every body again: loaded the replacement beside the spent generation
           test-ttsc|resident_check_process_keeps_the_last_file_list_of_its_host|release reinstalled a project list
           test-ttsc|watch_loop_answers_for_every_part_it_joins|a burst of 120 ms took 2 builds;a tool that never pauses was built after 60 ms

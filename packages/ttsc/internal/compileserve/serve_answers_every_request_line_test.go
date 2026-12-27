@@ -192,8 +192,8 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
 // edit in place left once no request came for the idle period, and not before
 // or after the end of its input.
 //
-//  1. Build, edit the one source in place and let the idle period pass but for
-//     a moment: the Program is the one the edit left.
+//  1. Build, edit the one source in place twice and let the idle period pass
+//     but for a moment: the Program is the one the second edit left.
 //  2. Let the moment pass: another Program stands in its place, and the next
 //     request is answered from it without a load.
 //  3. Edit again, end the input and let the idle period pass: the Program is
@@ -259,6 +259,8 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
     if first := ask("{}"); first.Declined || first.Telemetry.ProgramLoads != 1 {
       t.Fatalf("the build: %+v", first)
     }
+    // The first edit also collects what the build left.
+    edit("const main = 1.5;\n")
     edit("const main = 2;\n")
     built := program()
     time.Sleep(residentmemory.IdlePeriod - time.Millisecond)

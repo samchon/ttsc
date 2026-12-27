@@ -21,10 +21,11 @@ import (
 // which follow at once do not fill the heap that check allowed (#3442). Edits
 // in place are collected once they left enough behind together (#3445).
 //
-//  1. Load a project and read its answer: no time passes, and the Program is
-//     rested and collected once.
-//  2. Edit its source in place, repeat without an edit and ask for lookups:
-//     none of them collects, and the edit keeps its checkers.
+//  1. Load a project: its answer collects nothing, because the launcher prints
+//     the first report meanwhile (#3447), and neither does a question about
+//     it. Edit its source: that answer rests the Program and collects for both.
+//  2. Edit the source in place again and ask for lookups: neither collects,
+//     and the edit keeps its checkers.
 //  3. Hold 128 MiB, so that a quarter of the live heap lies between 32 and
 //     48 MiB, and allocate 24 MiB before each of two more edits: only the
 //     second one rests and collects. A small edit after them does not.
@@ -32,8 +33,8 @@ import (
 //     comparison and one from the answer. A declined line collects nothing.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual request loop answers over pipes. The runtime's own counter of forced collections and the compilation's state are read after each answer.
-// @evidence contracts/testing.md#independent-expectations Only a load leaves the types of a whole check, so only its answer earns a collection by itself. The test allocates the garbage of larger edits, and its ballast fixes the share of the live heap. The bubble's clock stands still, so the idle release cannot supply one.
-// @evidence contracts/testing.md#distinguishing-cases A host that waits for idleness collects nothing after the load. One that collects after every answer is caught by the edit in place, the lookups, the first 24 MiB and the declined line. One that never collects between loads fails on the second 24 MiB, and one that does not count anew on the edit after them.
+// @evidence contracts/testing.md#independent-expectations Only a load leaves the types of a whole check. The first one leaves them to the edit after it, and a later one collects by itself. The test allocates the garbage of larger edits, and its ballast fixes the share of the live heap. The bubble's clock stands still, so the idle release cannot supply one.
+// @evidence contracts/testing.md#distinguishing-cases A host that waits for idleness collects nothing after the first edit. One that collects after every load is caught by the first. One that collects after every answer is caught by the edit in place, the lookups, the first 24 MiB and the declined line. One that never collects between loads fails on the second 24 MiB, and one that does not count anew on the edit after them.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit in a synctest bubble over a temporary project. No process starts, and the bubble joins every collection before it is counted.
 func TestLoadedProgramRestsWithItsAnswer(t *testing.T) {
   root := t.TempDir()
@@ -80,7 +81,9 @@ func TestLoadedProgramRestsWithItsAnswer(t *testing.T) {
       collections      uint32
       declined         bool
     }{
-      {name: "first load", line: "{}", loads: 1, rested: true, collections: 1},
+      {name: "first load", line: "{}", loads: 1},
+      {name: "lookups of the load", line: `{"lookups":true}`, loads: 1},
+      {name: "first edit", line: string(edit), text: "const main = 1.5;\n", loads: 1, rested: true, collections: 1},
       {name: "edit in place", line: string(edit), text: "const main = 2;\n", loads: 1},
       {name: "lookups", line: `{"lookups":true}`, loads: 1},
       {name: "edit after 24 MiB", line: string(edit), text: "const main = 3;\n", allocated: 24 << 20, loads: 1},
