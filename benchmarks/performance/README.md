@@ -42,7 +42,7 @@ The first run packs the local `ttsc` workspace into tarballs, clones each fixtur
 
 ## Comparison with the last release
 
-`release` measures time and memory. Every pull request runs two Linux x64 jobs in `.github/workflows/benchmark.yml`. One installs npm `0.41.2` and the other packs the PR head. Both run `watch` and `launch` on the same revision of the fixture. Each uploads its own samples. The job that finishes later compares both results and warns on regressions. The earlier one logs that it has nothing to compare yet. Different runners can affect the result even when their processor counts match.
+`release` measures time and memory. Every pull request runs two Linux x64 jobs in `.github/workflows/benchmark.yml`, one for `watch` and one for `launch`. Each job installs npm `0.41.2` and the packed PR head, and both versions take turns on its machine. It prints the comparison, uploads its samples and warns about each measure that became worse. Never compare a time with one from another job: two CPU models once reversed the verdicts on one tree.
 
 ```bash
 pnpm run build --host                                      # what the checkout variant packs
@@ -65,11 +65,11 @@ The watch session first edits one file. It then writes ten different files at 25
 
 Each group runs first with valid edits, then with a distinct type error per file and revision. The final diagnostic report must contain exactly the final revisions together. The benchmark restores the files after each group and requires a clean build. It reports time from the first write, time after the last write and the clean rebuild separately. For the ten timed writes it also records the delay from each write to its first diagnostic. The settlement count tells the reader how many build markers to drain. The reported duration ends at the last marker and excludes the wait for the settlement message.
 
-The report lists the CPU model of each runner. In each burst total and clean rebuild, `writes` gives the median elapsed time from the start of the group through the last file write. It includes scheduled pauses and any contention with the watcher. The report keeps each turn's write span alongside its total. Verdicts still compare the full durations.
+The report names the CPU model of the machine. In each burst total and clean rebuild, `writes` gives the median elapsed time from the start of the group through the last file write. It includes scheduled pauses and any contention with the watcher. The report keeps each turn's write span alongside its total. Verdicts still compare the full durations.
 
 Each timing turn logs completed builds, marker arrival times and the final write time in milliseconds from the start of each group. A missing start appears as `?`. Markers arriving in one stdout chunk share a timestamp. Synchronous bursts delay stdout processing until the last write. A build reported then may have begun or finished earlier.
 
-Each Linux job clears its private Go objects and plugin cache before the one lint preparation between the two watch workloads. The log shows elapsed milliseconds for that preparation and each synchronous `go build` call. The call bounds include process startup and waiting. Other work includes Go metadata queries and trace collection. Module downloads can be cached. This single observation has no verdict. Use `plugin-lint` for repeated measurements without tracing.
+Each variant clears its private Go objects and plugin cache before its one lint preparation, which runs between the two watch workloads. The log shows elapsed milliseconds for that preparation and each synchronous `go build` call. The call bounds include process startup and waiting. Other work includes Go metadata queries and trace collection. Module downloads can be cached. This single observation has no verdict. Use `plugin-lint` for repeated measurements without tracing.
 
 Watch memory logs split the five-second and one-minute readings after edits by process in MiB. These details do not affect verdicts.
 
@@ -85,11 +85,11 @@ Each descendant at the peak also shows its memory in the last sample before edit
 - On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit.
 - On macOS, both variants must load the optional `fsevents` package, and the run stops without it. `ttsc --watch` would otherwise fall back to `fs.watch`, which hears an edit earlier and costs other memory. The installation runs no install script, because npm drops the package over one that its tarball does not have.
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
-- With no variant argument, both versions run on one machine in the order A B B A. The matrix passes `release` or `candidate` to measure just that version. Both modes discard the first timing turn.
+- Both versions run on one machine in the order A B B A. The first timing turn is discarded.
 - Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time: as many as for the time in `launch` and `lint`, one in `plugin-strip` and `plugin-lint`, and three in the other lanes. Two equal variants with three samples each lie fully apart in one comparison of ten, so repeat such a row before you explain it. Windows answers more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
 - On macOS, the memory is the physical footprint instead. There the resident memory counts pages that a process has already returned: a resting compiler host had 206 to 220 MiB of it and a footprint of 137 to 144. The run compiles a small reader for it with `cc`, which the command line tools of Xcode bring.
 - A bundler or Metro that has nothing to do is measured in two parts. Its JavaScript counts by what the heaps and buffers of all threads still hold after a forced collection, because the resident memory of an idle Node process depends on when it last collected. In one version that moved from 698 to 1242 MiB. The native processes count by their resident memory.
-- A measure is `worse` or `better` when the middle halves of both sample lists lie apart. A time that two CPU models measured is marked `(other CPU)` and raises no warning. Compare it with an earlier run on the same model.
+- A measure is `worse` or `better` when the middle halves of both sample lists lie apart.
 
 ## The matrix
 

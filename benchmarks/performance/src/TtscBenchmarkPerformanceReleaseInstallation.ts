@@ -23,8 +23,9 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
  * instead, whose own packages are its dependencies.
  */
 export class TtscBenchmarkPerformanceReleaseInstallation {
-  /** Versions installed and measured by this process, published first. */
-  public readonly variants: readonly ITtscBenchmarkPerformanceRelease.Variant[];
+  /** Versions that one comparison installs and measures, published first. */
+  public readonly variants: readonly ITtscBenchmarkPerformanceRelease.Variant[] =
+    ["release", "candidate"];
 
   /** Source file that an edit changes, relative to a project. */
   public static readonly EDITED: string =
@@ -76,9 +77,8 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   private readonly shell: TtscBenchmarkPerformanceProcess =
     new TtscBenchmarkPerformanceProcess({ tsconfigFiles: "", verbose: true });
 
-  /** Creates a private root for one matrix entry or the paired comparison. */
-  public constructor(variant?: ITtscBenchmarkPerformanceRelease.Variant) {
-    this.variants = variant ? [variant] : ["release", "candidate"];
+  /** Creates the private root of one comparison. */
+  public constructor() {
     this.root = fs.realpathSync.native(
       fs.mkdtempSync(
         path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), "ttsc-release-"),
@@ -276,8 +276,8 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   }
 
   /**
-   * Build the plugin before measuring the project. The two Linux jobs each
-   * observe their one lint preparation with empty plugin and Go caches (#3012).
+   * Builds the plugin of each variant before its project is measured. The lint
+   * preparation starts with empty plugin and Go caches and is traced (#3012).
    * The trace adds work, so these call bounds stay outside the scored samples.
    */
   public async prepare(
@@ -286,7 +286,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   ): Promise<void> {
     for (const variant of this.variants) {
       let trace: string | undefined;
-      if (kind === "lint" && this.variants.length === 1) {
+      if (kind === "lint") {
         this.empty(variant, true);
         trace = fs.mkdtempSync(path.join(this.state(variant), "tmp/prepare-"));
       }
@@ -311,8 +311,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
           `${variant} cold lint preparation ${run.wall.toFixed(1)} ms, ` +
             `traced go build calls (ms) ${JSON.stringify(builds)}\n`,
         );
-      } else if (kind === "lint")
-        log(`${variant} lint preparation ${run.wall.toFixed(1)} ms\n`);
+      }
     }
   }
 
