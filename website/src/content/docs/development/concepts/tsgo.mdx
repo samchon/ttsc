@@ -110,7 +110,9 @@ When that directory is present, the build uses the `ttsc_compiler_batch` Go tag 
 
 Keep your existing calls to `Program.InputsAreCurrent`. If you know which absolute paths changed, pass them to `InputsAreCurrentAfter` to check those inputs first. A successful check still covers all recorded inputs.
 
-Pass current source files to `Program.DiagnosticsForFiles` to check them individually. A nil slice requests the whole project, including linked checks. An empty slice returns only recorded driver failures.
+Pass files to `Program.DiagnosticsForFiles` to check each name against the current compiler sources. A projected tree selects its original source. Nil entries and missing files select nothing. A nil slice requests the whole project, including linked checks. An empty slice returns only recorded driver failures.
+
+You can request a selection before or after the full report. Each file follows its own diagnostic stages, so a syntax error in one file cannot hide another file's type errors.
 
 The `shim/compiler` functions `EmitFreshWithBuildInfo` and `EmitFromBuildInfo` keep their original signatures. If your host filters semantic diagnostics, use `EmitFreshWithBuildInfoFiltered` or `EmitFromBuildInfoFiltered` to apply that policy to `noEmitOnError`.
 

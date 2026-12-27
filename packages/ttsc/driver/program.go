@@ -388,6 +388,9 @@ type Program struct {
   // generation answers once and repeats that answer.
   wholeDiagnostics   []*ast.Diagnostic
   wholeDiagnosticsOf *shimcompiler.Program
+  // A selected report follows its own stage order for each source. The
+  // current generation keeps those answers without keeping a second checker.
+  selectedDiagnostics map[*ast.SourceFile][]*ast.Diagnostic
   // resolved names the generation whose checked files have their imports
   // resolved, so that resolveImports skips them. It keeps no Program alive.
   resolved weak.Pointer[shimcompiler.Program]
@@ -605,6 +608,7 @@ func (p *Program) ReleaseContentMappers() error {
 func (p *Program) Close() error {
   p.incremental = shimcompiler.ResidentDiagnostics{}
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
+  p.selectedDiagnostics = nil
   p.InvalidateLinkedDiagnostics()
   p.plugins.checkState = nil
   if p.checkerRelease != nil {
@@ -1845,20 +1849,21 @@ func (p *Program) Diagnostics() []Diagnostic {
   return p.DiagnosticsForFiles(nil)
 }
 
-// DiagnosticsForFiles queries each distinct source of the current Program
-// separately, preserving the compiler's diagnostic stages for each file.
-// Queries can include project findings and inspect dependencies. A nil slice
-// requests the full report including linked checks. An empty non-nil slice
-// returns only driver failures already recorded (#3503).
+// DiagnosticsForFiles checks the current source at each distinct file name.
+// A projected tree selects its compiler source. Nil entries and names absent
+// from this generation select nothing. A query can report project findings
+// and inspect dependencies. A nil slice requests the full report including
+// linked checks. An empty slice returns only recorded driver failures (#3503).
+// An inability to isolate the selected check is a driver error (#3505).
 //
-// @evidence contracts/common.md#principled-implementation Each selected file reaches its own syntax, bind and filtered semantic stages before results are combined.
+// @evidence contracts/common.md#principled-implementation ResidentDiagnostics.Selected isolates each source's staged report from the full report and preserves the driver's semantic filter.
 // @evidence contracts/common.md#clear-and-simple-design The two scopes share failure reporting, diagnostic ordering and source location conversion.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A selection cannot certify whole-program diagnostics or import resolution.
-// @evidence contracts/common.md#meaningful-documentation The caller can distinguish nil, empty and specific selections.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation The selection contains resident source pointers.
-// @evidence contracts/performance.md#efficient-algorithms A linear selection scan precedes one compiler query per distinct file and a combined diagnostic sort. Each query can inspect dependencies and global findings.
-// @evidence contracts/performance.md#reuse-equivalent-work Equal file pointers share a query. Only the full report uses the generation cache and linked checks.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The selection set and combined slice live for this call. Returned diagnostics can retain source references.
+// @evidence contracts/common.md#meaningful-documentation The caller can distinguish nil, empty, missing and projected entries and a refused check.
+// @evidence contracts/portability.md#os-neutral-implementation The compiler's file index applies its filesystem's case policy.
+// @evidence contracts/performance.md#efficient-algorithms Each new selection shares a checker across files until checking finds a global error. Each new checker copies the program index and may inspect dependencies. Both scopes sort their combined findings.
+// @evidence contracts/performance.md#reuse-equivalent-work Clean trees keep each selected answer until the generation changes. Only a full query can populate the whole report or run linked checks.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Replacement and Close release this generation's selected reports, at most one per source with no byte cap. The caller can retain returned diagnostics.
 func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
   if p == nil || p.TSProgram == nil {
     return []Diagnostic{{Message: "driver: nil program"}}
@@ -1902,16 +1907,19 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
   ctx := context.Background()
   var raw []*ast.Diagnostic
   if files != nil {
-    seen := make(map[*ast.SourceFile]struct{})
-    semantics := reportedSemantics(p.TSProgram)
-    for _, file := range files {
-      if _, duplicate := seen[file]; duplicate {
-        continue
-      }
-      seen[file] = struct{}{}
-      raw = append(raw, shimcompiler.GetDiagnosticsOfAnyProgram(
-        ctx, p.TSProgram, []*ast.SourceFile{file}, false, p.TSProgram.GetBindDiagnostics, semantics,
-      )...)
+    if len(files) == 0 {
+      return out
+    }
+    if !p.astsClean() {
+      p.selectedDiagnostics = nil
+    } else if p.selectedDiagnostics == nil {
+      p.selectedDiagnostics = make(map[*ast.SourceFile][]*ast.Diagnostic)
+    }
+    selection := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
+    var err error
+    raw, err = selection.Selected(p.TSProgram, files, p.selectedDiagnostics)
+    if err != nil {
+      return append(out, Diagnostic{Severity: SeverityError, Message: "driver: selected diagnostics: " + err.Error()})
     }
   } else if p.wholeDiagnosticsOf == p.TSProgram {
     // Asking upstream again would skip the semantic stage once its checking
