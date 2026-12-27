@@ -1,0 +1,132 @@
+name: Campaign units
+on:
+  push:
+    branches: [fix/metro-fact-packs]
+permissions:
+  contents: read
+jobs:
+  units:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache-dependency-path: go.work.sum
+      - run: pnpm install --frozen-lockfile
+      - name: Place just the new tests and shared assertion on the previous tree
+        run: |
+          before=71f504df9703d8b57e29e1d201bdb3039cdefbb4
+          git merge-base --is-ancestor "$before" HEAD
+          git restore --source="$before" --staged --worktree -- packages tests
+          git diff --diff-filter=A --name-only -z "$before" HEAD -- '*_test.go' 'tests/*/src/features/*/test_*.ts' packages/ttsc/test/programfiles/replies.go |
+            git restore --source=HEAD --staged --worktree --pathspec-from-file=- --pathspec-file-nul
+          git diff --stat "$before" -- packages tests
+          git diff --exit-code
+      - name: Reproduce driver, resident diagnostic and reply failures
+        run: |
+          failed=0
+          reproduce() {
+            local output
+            if output=$("$@" 2>&1); then
+              echo "Unexpected success $*"
+              failed=1
+            fi
+            printf '%s\n' "$output"
+            report=$output
+          }
+          require() {
+            for reason in "$@"; do
+              if ! grep -Fq -- "$reason" <<< "$report"; then
+                echo "Missing reproduction for $reason"
+                failed=1
+              fi
+            done
+          }
+          reproduce go test -count=1 -v -run '^TestSelectedDiagnostics$' ./packages/ttsc/driver
+          require "selection changed the resident checker's globals" "full report lost a diagnostic" "missing source selected the project" "TestSelectedDiagnostics/projected" "panic: runtime error: index out of range"
+          reproduce go test -count=1 -v -run '^Test(SourceInputReplayBeforeFullDiagnostics|SourceInputReplayRequiresAgreement|InputReplayUsesObservedSpelling|SessionParsesAnImportEditOnce)$' ./packages/ttsc/driver
+          require "load lost the projected source read" "split source predicates were lost" "case hint changed the replay result, folds=true" "unchanged edit required 2 parses, want 1" "import edit updates=0 loads=1 parses=2, want 0 1 1"
+          reproduce go test -count=1 -v -run '^TestSessionParsesAnImportEditBesideAMapper$' ./packages/ttsc/test/driver
+          require "ordinary edit beside mapper loads=1 parses=2, want 1 1 and no helper"
+          reproduce env GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationRetiresReplacedDiagnosticTrees$' .
+          require "the copied diagnostic kept the replaced callee alive at retirement"
+          for pkg in ./packages/ttsc/internal/compileserve ./packages/ttsc/utility ./packages/lint/linthost; do
+            reproduce go test -count=1 -v -run '^Test(CompileServe|Utility|Lint)EmptyProgramFiles$' "$pkg"
+            require 'want programFiles="[]" and programFilesUnchanged="", got'
+          done
+          exit "$failed"
+      - name: Reproduce public type, callback and runtime cache failures
+        if: always()
+        run: |
+          pnpm --filter "./packages/*" --filter "!./packages/ttsc-*" --filter "!./packages/graph-*" --filter "!@ttsc/metro" -r --no-bail exec tsc
+          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
+          pnpm --filter ttsc exec node build/pack.cjs
+          failed=0
+          reproduce() {
+            local reason=$1 output
+            shift
+            if output=$("$@" 2>&1); then
+              echo "Unexpected success $*"
+              failed=1
+            fi
+            printf '%s\n' "$output"
+            if ! grep -Fq -- "$reason" <<< "$output"; then
+              echo "Missing reproduction for $reason"
+              failed=1
+            fi
+          }
+          reproduce "TS18048: 'reuse.previous' is possibly 'undefined'" pnpm --filter @ttsc/test-ttsc exec tsc --noEmit -p tsconfig.json --pretty false
+          reproduce "watchGeneration receives four arguments" pnpm --filter @ttsc/test-unplugin start --include=watch_inputs_bind_the_released
+          reproduce "initial lease read a certificate" pnpm --filter @ttsc/test-ttsc start --include=transform_reuse_keeps_the_previous
+          reproduce "registered project was not parked" pnpm --filter @ttsc/test-ttsc start --include=runtimebuildcache_keeps_registered_entries
+          reproduce "managed producer admission was refused" pnpm --filter @ttsc/test-ttsc start --include=runtime_build_admission_guards_the_system_store
+          reproduce "failed prebuild retained admission for empty, blocked" pnpm --filter @ttsc/test-ttsc start --include=dependency_prebuild_releases_failed_projects
+          reproduce "check failure erased park" pnpm --filter @ttsc/test-ttsc start --include=runtimebuildcache_keeps_an_emit_across_a_rejected_check
+          exit "$failed"
+      - name: Restore the pushed revision
+        id: candidate
+        if: always()
+        run: |
+          git restore --source=HEAD --staged --worktree -- packages tests
+          git diff --exit-code HEAD
+          git rev-parse HEAD
+      - name: Verify driver queries, input replay, parsing and replies
+        if: always() && steps.candidate.outcome == 'success'
+        run: |
+          go test -count=1 -v -run '^Test(Released|SelectedDiagnostics|ProgramDiagnosticsRepeat|ProgramLinkedDiagnostics|InputReplay|HostInputReplay|SourceInputReplay|SessionAdvance|SessionApplyAll|SessionParses|SessionReuses|.*(AcknowledgedFiles|ProgramFiles|FileList))' ./packages/ttsc/driver ./packages/ttsc/test/driver ./packages/ttsc/internal/compileserve ./packages/ttsc/utility ./packages/lint/linthost
+      - name: Verify retirement, diagnostic reuse and emission
+        if: always() && steps.candidate.outcome == 'success'
+        run: GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(AnnouncesRetirement|ReportsFollow|Retires|Refreshes|ReusesStableImportDiagnostics|RestartsSemanticDiagnostics|Releases|WritesARefusedOutputAgain)' .
+      - name: Verify the transform types and runtime owners
+        if: always() && steps.candidate.outcome == 'success'
+        run: |
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc --filter @ttsc/unplugin exec tsc
+          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
+          pnpm --filter ttsc exec node build/pack.cjs
+          failed=0
+          pnpm --filter @ttsc/test-ttsc --filter @ttsc/test-unplugin -r --no-bail exec tsc --noEmit -p tsconfig.json || failed=1
+          pnpm --filter @ttsc/test-unplugin start --include=watch_inputs_,vite_compiler_watch_groups_ || failed=1
+          pnpm --filter @ttsc/test-ttsc start --include=transform_reuse_,runtimebuildcache_,runtime_build_admission_,prepared_runs_,managed_runtime_,dependency_prebuild_,resident_check_process_ || failed=1
+          exit "$failed"
+      - name: Check generated Go exports
+        if: always() && steps.candidate.outcome == 'success'
+        run: |
+          pnpm --filter ttsc shim:facade:check
+          pnpm --filter ttsc shim:audit
+      - name: Inspect the formatted candidate
+        if: always() && steps.candidate.outcome == 'success'
+        run: |
+          pnpm format | tail -n 12
+          git diff --exit-code --full-index --no-color
