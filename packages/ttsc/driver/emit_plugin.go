@@ -298,6 +298,9 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   // join the per-file chain after the host's own transforms. A host that only
   // passes its own transform would otherwise link, register, and silently never
   // run the linked hooks.
+  if err := p.checkBeforeHooks(false); err != nil {
+    return nil, err
+  }
   if err := p.ApplyLinkedPlugins(); err != nil {
     return nil, err
   }
@@ -326,19 +329,16 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
       return nil, err
     }
   }
-  // An unguarded callback needs no diagnostic checker before the transform.
-  // Choose its declaration checker only once the trees are final (#3554).
-  program := p.TSProgram
-  if !selected.active || options.NoEmitOnError.IsTrue() {
-    program, err = p.programForEmit(false)
+  if result, err := p.handleNoEmit(context.Background()); err != nil {
+    return nil, err
+  } else if result != nil {
+    return p.pluginEmitDiagnostics("pre-emit checking", result.Diagnostics)
+  }
+  if !selected.active {
+    program, err := p.programForEmit(false)
     if err != nil {
       return nil, err
     }
-    if result := p.handleNoEmit(context.Background(), program); result != nil {
-      return p.pluginEmitDiagnostics("pre-emit checking", result.Diagnostics)
-    }
-  }
-  if !selected.active {
     correctSourceMap := p.NewSourceMapCorrector()
     result, diagnostics, err := p.emitAllRaw(program, func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
       corrected, err := correctSourceMap(string(fileName), text)
@@ -362,6 +362,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   if err := p.requireSingleCheckerForEmit(); err != nil {
     return nil, err
   }
+  defer p.forgetAnswers()
   // Snapshot ownership before any transformer runs, including transforms that
   // mutate their input in place or reuse a member from another source file.
   members := newOriginalMemberIndex(p.TSProgram.SourceFiles())
@@ -479,19 +480,20 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   // so it also runs for a JavaScript-only `incremental` / `composite` project
   // that has no declarations to write at all.
   if !options.GetEmitDeclarations() && !p.emitsBuildInfo() {
-    if result := p.handleNoEmit(context.Background(), program); result != nil {
+    if result, err := p.handleNoEmit(context.Background()); err != nil {
+      return nil, err
+    } else if result != nil {
       return p.pluginEmitDiagnostics("JavaScript emit", result.Diagnostics)
     }
     return nil, output.flush()
   }
 
-  if !options.NoEmitOnError.IsTrue() {
-    // After an in-place edit only the loaded checker resolved the original
-    // imports. With no callback the resident report still needs isolation.
-    program, err = p.programForEmit(false)
-    if err != nil {
-      return nil, err
-    }
+  // Choose the declaration checker only once the trees are final (#3554).
+  // After an in-place edit only the loaded checker resolved the original
+  // imports. With no callback the resident report still needs isolation.
+  program, err := p.programForEmit(false)
+  if err != nil {
+    return nil, err
   }
 
   // What the build information this pass writes does and does not claim.
@@ -509,7 +511,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   // This plugin path starts each incremental emit with no prior snapshot
   // (see shimcompiler.EmitFreshWithBuildInfoFiltered).
   var wfMu sync.Mutex
-  result := p.emitProgram(program, shimcompiler.EmitOptions{
+  result, err := p.emitProgram(program, shimcompiler.EmitOptions{
     EmitOnly: shimcompiler.EmitOnlyDts,
     WriteFile: func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
       wfMu.Lock()
@@ -528,6 +530,9 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
       return output.write(fileName, text, data)
     },
   })
+  if err != nil {
+    return nil, err
+  }
   var diagnostics []Diagnostic
   if result != nil && len(result.Diagnostics) != 0 {
     var err error

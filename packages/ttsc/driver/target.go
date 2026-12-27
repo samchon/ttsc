@@ -52,17 +52,47 @@ func (h *pluginEmitHost) NewEmitResolver(emitContext *shimprinter.EmitContext) s
 // handleNoEmit applies noEmitOnError's whole-program diagnostic gate. A nil
 // result means emit may proceed. A finding this driver withholds from reports
 // closes no gate. The caller has handled noEmit.
-func (p *Program) handleNoEmit(ctx context.Context, program *shimcompiler.Program) *shimcompiler.EmitResult {
-  if !program.Options().NoEmitOnError.IsTrue() {
-    return nil
+func (p *Program) handleNoEmit(ctx context.Context) (*shimcompiler.EmitResult, error) {
+  if !p.TSProgram.Options().NoEmitOnError.IsTrue() {
+    return nil, nil
   }
-  return p.closedGate(ctx, program, nil)
+  return p.sourceGate(ctx, nil)
 }
 
-// closedGate returns the skipped emit that noEmitOnError asks for when files,
-// or every file when files is nil, have a finding this driver reports.
+// sourceGate returns the skipped emit that noEmitOnError asks for when files,
+// or every file when files is nil, have a finding this driver reports. The
+// sources answer as they were loaded and the declarations as the plugins left
+// them: a check of an edited tree reads declarations the binder never saw
+// (#3554), while only the edited tree knows what its declaration file names.
+func (p *Program) sourceGate(ctx context.Context, files []*ast.SourceFile) (*shimcompiler.EmitResult, error) {
+  var found []*ast.Diagnostic
+  var err error
+  if files == nil {
+    found, err = p.wholeReport(ctx)
+  } else {
+    found, err = p.selectedReport(files)
+  }
+  if err != nil {
+    return nil, err
+  }
+  if len(found) == 0 && p.TSProgram.Options().GetEmitDeclarations() {
+    defer p.checkImports()()
+    if files == nil {
+      found = p.TSProgram.GetDeclarationDiagnostics(ctx, nil)
+    }
+    for _, file := range files {
+      found = append(found, p.TSProgram.GetDeclarationDiagnostics(ctx, file)...)
+    }
+  }
+  if len(found) == 0 {
+    return nil, nil
+  }
+  return &shimcompiler.EmitResult{Diagnostics: shimcompiler.SortAndDeduplicateDiagnostics(found), EmitSkipped: true}, nil
+}
+
+// closedGate is the gate of a Program whose trees no plugin changed, through
+// the compiler's own stages.
 func (p *Program) closedGate(ctx context.Context, program *shimcompiler.Program, files []*ast.SourceFile) *shimcompiler.EmitResult {
-  defer p.checkImports()()
   found := shimcompiler.GetDiagnosticsOfAnyProgram(ctx, program, files, true, program.GetBindDiagnostics, reportedSemantics(program))
   if len(found) == 0 {
     return nil

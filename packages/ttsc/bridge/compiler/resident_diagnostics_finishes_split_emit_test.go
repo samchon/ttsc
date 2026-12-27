@@ -63,7 +63,7 @@ func TestResidentDiagnosticsFinishesSplitEmit(t *testing.T) {
         return func() { restored = true }
       }
       var state ResidentDiagnostics
-      result, _, _ := state.EmitWithDeclarationImports(context.Background(), p.program(), options, false, parsed, prepare)
+      result, _, _ := state.EmitWithDeclarationImports(context.Background(), p.program(), p.program(), options, false, parsed, prepare)
       if result == nil || !prepared || !restored {
         t.Fatal("did not finish both passes")
       }

@@ -136,6 +136,11 @@ func (c command) writeTransformedProgramResponse(prog *driver.Program, diags []d
     // the original source's resolved references — the transform's inputs —
     // not the mutated output.
     graph = driver.NewTransformGraph(prog, cwd)
+    if prog.HasLinkedProgramPlugins() {
+      // The report describes the authored source as well. Taken now, it needs no
+      // second parse; the one below adds what the hooks failed to do.
+      prog.Diagnostics()
+    }
     for _, file := range prog.SourceFiles() {
       typescript[apiOutputKey(cwd, string(file.FileName()))] = file.Text()
     }

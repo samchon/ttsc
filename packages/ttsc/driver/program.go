@@ -391,6 +391,13 @@ type Program struct {
   // Import resolution and emission can raise globals that neither reports.
   // Only a subsequent staged query needs to inspect the used checker.
   usedForEmit weak.Pointer[shimcompiler.Program]
+  // answered names the generation whose own checkers hold the answer of every
+  // file as it was parsed. Printing edited trees can add findings to them.
+  answered weak.Pointer[shimcompiler.Program]
+  // parsed holds the sources of an edited generation as they were loaded. A
+  // hook can insert a declaration the binder never saw or remove a use, so
+  // every later check reads this Program instead (#3554).
+  parsed *shimcompiler.Program
   // A host transformer can arrive after a loan or cache publication (#3544).
   // Give it private trees before any callback can change a shared source.
   sharedSources uint32 // concurrent borrowers publish with atomic.StoreUint32
@@ -606,7 +613,7 @@ func (p *Program) Close() error {
   p.incremental = shimcompiler.ResidentDiagnostics{}
   p.wholeDiagnostics, p.wholeDiagnosticsOf = nil, nil
   p.selectedDiagnostics = nil
-  p.imports = nil
+  p.imports, p.parsed = nil, nil
   p.InvalidateLinkedDiagnostics()
   p.plugins.checkState = nil
   if p.checkerRelease != nil {
@@ -1846,7 +1853,9 @@ func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (ma
 }
 
 // Diagnostics returns project diagnostics that must block compilation or
-// runtime execution before any JavaScript is emitted or evaluated. Under
+// runtime execution before any JavaScript is emitted or evaluated. They
+// describe the sources as they were loaded, also after a linked hook or a
+// callback edited the trees. Under
 // IncrementalDiagnostics, files upstream proves unaffected since the previous
 // generation keep that generation's semantic diagnostics (#2011). A generation
 // asked again repeats its first answer: upstream skips the semantic stage when
@@ -1859,7 +1868,7 @@ func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (ma
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
-// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost. A changed module name requires an independent checker over a copy of the file index for the first full answer.
+// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost. The first full answer after a hook edited the trees parses the project sources again.
 // @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics also require unchanged external rule inputs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers expire on generation changes or Close. External input changes also release the linked answer. The incremental wrapper keeps its per-file state until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
 func (p *Program) Diagnostics() []Diagnostic {
@@ -1871,16 +1880,17 @@ func (p *Program) Diagnostics() []Diagnostic {
 // from this generation select nothing. A query can report project findings
 // and inspect dependencies. A nil slice requests the full report including
 // linked checks. An empty slice returns only recorded driver failures (#3503).
-// An inability to isolate a check is a driver error (#3505, #3517).
+// An inability to isolate a check is a driver error (#3505, #3517). Edits of a
+// linked hook or a callback change no answer of either scope (#3554).
 //
 // @evidence contracts/common.md#principled-implementation ResidentDiagnostics.Selected isolates each source's staged report from the full report and preserves the driver's semantic filter.
 // @evidence contracts/common.md#clear-and-simple-design The two scopes share failure reporting, diagnostic ordering and source location conversion.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A selection cannot certify whole-program diagnostics or import resolution.
 // @evidence contracts/common.md#meaningful-documentation The caller can distinguish nil, empty, missing and projected entries and a refused check.
 // @evidence contracts/portability.md#os-neutral-implementation The compiler's file index applies its filesystem's case policy.
-// @evidence contracts/performance.md#efficient-algorithms Selected files share a checker until a global error. A full report after an import edit also needs a fresh checker. Each independent program copies the file index and reuses parsed sources. Both scopes restore parsed names for checking and sort the findings.
-// @evidence contracts/performance.md#reuse-equivalent-work Clean trees keep each selected answer until the generation changes. Only a full query can populate the whole report or run linked checks.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Replacement and Close release this generation's selected reports, at most one per source with no byte cap. The caller can retain returned diagnostics.
+// @evidence contracts/performance.md#efficient-algorithms Selected files share a checker until a global error. Each independent program copies the file index and reuses parsed sources. The first check after an edit parses the project sources again unless an earlier report holds the answer. Both scopes sort the findings.
+// @evidence contracts/performance.md#reuse-equivalent-work Each selected answer lasts until the generation changes. A clean full report answers every selection. Only a full query can populate that report or run linked checks.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Replacement and Close release the trees parsed again and this generation's selected reports, at most one per source with no byte cap. The caller can retain returned diagnostics.
 func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
   if p == nil || p.TSProgram == nil {
     return []Diagnostic{{Message: "driver: nil program"}}
@@ -1923,53 +1933,22 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
   }
   ctx := context.Background()
   var raw []*ast.Diagnostic
+  var err error
+  scope := "project"
   if files != nil {
     if len(files) == 0 {
       return out
     }
-    if !p.astsClean() {
-      p.selectedDiagnostics = nil
-    } else if p.selectedDiagnostics == nil {
-      p.selectedDiagnostics = make(map[*ast.SourceFile][]*ast.Diagnostic)
-    }
-    selection := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
-    var err error
-    func() {
-      defer p.checkImports()()
-      raw, err = selection.Selected(p.TSProgram, files, p.selectedDiagnostics)
-    }()
-    if err != nil {
-      return append(out, Diagnostic{Severity: SeverityError, Message: "driver: selected diagnostics: " + err.Error()})
-    }
-  } else if p.wholeDiagnosticsOf == p.TSProgram {
-    // Asking upstream again would skip the semantic stage once its checking
-    // found a global diagnostic; the generation's answer has not moved.
-    raw = p.wholeDiagnostics
-    p.checkedFiles = 0
-  } else if p.IncrementalDiagnostics() {
-    // An updated generation re-checks only what upstream marks affected and
-    // the files whose stored diagnostics name a replaced file. Text versions
-    // are what upstream compares, so ASTs a linked plugin mutated never reuse.
-    p.incremental.Report = filterDiagnostics
-    raw = p.incremental.Diagnostics(ctx, p.TSProgram)
-    p.checkedFiles = p.incremental.Checked()
+    scope = "selected"
+    raw, err = p.selectedReport(files)
   } else {
-    program, err := p.checkingProgram()
-    if err != nil {
-      return append(out, Diagnostic{Severity: SeverityError, Message: "driver: project diagnostics: " + err.Error()})
+    if p.wholeDiagnosticsOf == p.TSProgram {
+      p.checkedFiles = 0
     }
-    raw = p.compilerDiagnostics(ctx, program)
+    raw, err = p.wholeReport(ctx)
   }
-  if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
-    if p.sourceInputs != nil {
-      p.inputObserver.mergeFrom(p.sourceInputs)
-    }
-    // The sort below copies what it orders, so both may hold one slice.
-    p.wholeDiagnostics, p.wholeDiagnosticsOf = raw, p.TSProgram
-    // A Program that left the incremental path keeps no wrapper alive.
-    if !p.IncrementalDiagnostics() {
-      p.incremental = shimcompiler.ResidentDiagnostics{}
-    }
+  if err != nil {
+    return append(out, Diagnostic{Severity: SeverityError, Message: "driver: " + scope + " diagnostics: " + err.Error()})
   }
   out = append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
   if files == nil && !p.linkedAnalysisActive {
@@ -1983,8 +1962,58 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
   return out
 }
 
+// wholeReport returns the compiler's report of this generation and keeps it.
+// Asking upstream again would skip the semantic stage once its checking found
+// a global diagnostic; the generation's answer has not moved.
+func (p *Program) wholeReport(ctx context.Context) ([]*ast.Diagnostic, error) {
+  if p.wholeDiagnosticsOf == p.TSProgram {
+    return p.wholeDiagnostics, nil
+  }
+  var raw []*ast.Diagnostic
+  if p.IncrementalDiagnostics() {
+    // An updated generation re-checks only what upstream marks affected and
+    // the files whose stored diagnostics name a replaced file. Text versions
+    // are what upstream compares, so ASTs a linked plugin mutated never reuse.
+    p.incremental.Report = filterDiagnostics
+    raw = p.incremental.Diagnostics(ctx, p.TSProgram)
+    p.checkedFiles = p.incremental.Checked()
+  } else {
+    program, err := p.checkingProgram()
+    if err != nil {
+      return nil, err
+    }
+    raw = p.compilerDiagnostics(ctx, program)
+  }
+  if p.sourceInputs != nil {
+    p.inputObserver.mergeFrom(p.sourceInputs)
+  }
+  // Consumers sort a copy, so all of them may hold one slice.
+  p.wholeDiagnostics, p.wholeDiagnosticsOf = raw, p.TSProgram
+  // A Program that left the incremental path keeps no wrapper alive.
+  if !p.IncrementalDiagnostics() {
+    p.incremental = shimcompiler.ResidentDiagnostics{}
+  }
+  return raw, nil
+}
+
+// selectedReport returns the staged report of each file, isolated from the
+// others. A clean whole report leaves nothing for a single file to find.
+func (p *Program) selectedReport(files []*ast.SourceFile) ([]*ast.Diagnostic, error) {
+  if p.wholeDiagnosticsOf == p.TSProgram && len(p.wholeDiagnostics) == 0 {
+    return nil, nil
+  }
+  program, err := p.parsedProgram()
+  if err != nil {
+    return nil, err
+  }
+  if p.selectedDiagnostics == nil {
+    p.selectedDiagnostics = make(map[*ast.SourceFile][]*ast.Diagnostic)
+  }
+  selection := shimcompiler.ResidentDiagnostics{Report: filterDiagnostics}
+  return selection.Selected(program, files, p.selectedDiagnostics)
+}
+
 func (p *Program) compilerDiagnostics(ctx context.Context, program *shimcompiler.Program) []*ast.Diagnostic {
-  defer p.checkImports()()
   semantics := reportedSemantics(program)
   return shimcompiler.GetDiagnosticsOfAnyProgram(
     ctx,
@@ -1995,37 +2024,79 @@ func (p *Program) compilerDiagnostics(ctx context.Context, program *shimcompiler
     func(ctx context.Context, file *ast.SourceFile) []*ast.Diagnostic {
       if program == p.TSProgram {
         p.markResolved()
+        p.answered = weak.Make(program)
       }
       return semantics(ctx, file)
     },
   )
 }
 
+// checkingProgram returns the Program whose checkers answer for the sources
+// as they were parsed.
+//
 // Declaration inference can raise a global even when emit reports no errors.
 // Repeating the global stage would hide the file errors (#3517). Only inspect
 // an already used checker, leaving the compiler's first stage order intact.
 func (p *Program) checkingProgram() (*shimcompiler.Program, error) {
-  // An emit can cache file diagnostics under a rewritten module name even
-  // with no global errors (#3554). Swapping the literal back for the query
-  // cannot undo an earlier lookup. Retain the parsed trees and resolutions.
-  if len(p.imports) != 0 {
-    defer p.checkImports()()
-    return p.incremental.IndependentProgram(p.TSProgram)
-  }
-  if p.usedForEmit.Value() == p.TSProgram || p.resolved.Value() == p.TSProgram || p.wholeDiagnosticsOf == p.TSProgram && p.IncrementalDiagnostics() {
-    // A pinned checker already owns every file. A pooled batch has to
-    // consult the compiler's aggregate instead.
-    var globals []*ast.Diagnostic
-    if !p.pooled && p.Checker != nil {
-      globals = p.Checker.GetGlobalDiagnostics()
-    } else {
-      globals = p.TSProgram.GetGlobalDiagnostics(context.Background())
+  program := p.TSProgram
+  if p.transformed {
+    if p.answered.Value() == program && len(p.globalDiagnostics()) == 0 {
+      return program, nil
     }
-    if len(globals) != 0 {
-      return p.incremental.IndependentProgram(p.TSProgram)
+    parsed, err := p.parsedProgram()
+    if err != nil {
+      return nil, err
+    }
+    if len(parsed.GetGlobalDiagnostics(context.Background())) != 0 {
+      return p.incremental.IndependentProgram(parsed)
+    }
+    return parsed, nil
+  }
+  if p.usedForEmit.Value() == program || p.resolved.Value() == program || p.wholeDiagnosticsOf == program && p.IncrementalDiagnostics() {
+    if len(p.globalDiagnostics()) != 0 {
+      return p.incremental.IndependentProgram(program)
     }
   }
-  return p.TSProgram, nil
+  return program, nil
+}
+
+// A pinned checker already owns every file. A pooled batch has to consult the
+// compiler's aggregate instead.
+func (p *Program) globalDiagnostics() []*ast.Diagnostic {
+  if !p.pooled && p.Checker != nil {
+    return p.Checker.GetGlobalDiagnostics()
+  }
+  return p.TSProgram.GetGlobalDiagnostics(context.Background())
+}
+
+// parsedProgram returns the sources of this generation as they were loaded.
+// Once a hook or a callback edited the trees, their loaded texts are parsed
+// again, once per generation. No disk change can enter (#3505).
+func (p *Program) parsedProgram() (*shimcompiler.Program, error) {
+  if !p.transformed {
+    return p.TSProgram, nil
+  }
+  if p.parsed == nil {
+    parsed, _, err := p.parseAgain(true)
+    if err != nil {
+      return nil, err
+    }
+    p.parsed = parsed
+  }
+  return p.parsed, nil
+}
+
+// checkBeforeHooks takes the report that a guarded or checked emit needs while
+// the trees are still the parsed ones. The loaded checker then also knows the
+// uses a hook removes, and nothing has to be parsed again.
+func (p *Program) checkBeforeHooks(checks bool) error {
+  options := p.TSProgram.Options()
+  if p.pluginsApplied || p.transformed || p.linkedAnalysisActive || p.readOnly || p.sourceInputs != nil || !p.plugins.hasProgramPlugins() ||
+    !checks && (options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue()) {
+    return nil
+  }
+  _, err := p.wholeReport(context.Background())
+  return err
 }
 
 // filterDiagnostics returns in without the findings this driver withholds: the

@@ -16,9 +16,10 @@ import (
 // re-exports in the same scope as imports, before restoring earlier edits.
 func (p *Program) prepareLinkedHooks(apply bool) func() {
   // A check, apply or emit can leave partial edits even when it fails.
+  edited := p.transformed
   p.transformed = true
   defer p.checkImports()()
-  p.resolveImports()
+  p.resolveImports(edited)
   if apply {
     return p.resolveReexports()
   }
@@ -51,8 +52,9 @@ func (p *Program) prepareEmitHooks() func() {
 // (samchon/ttsc#2911). The same holds for each file a check leaves out, such as
 // one under `// @ts-nocheck`.
 //
-// A prior mutating check can have rewritten some imports. Resolve with their
-// parsed names and remember every name the next hook can change. After the
+// A prior mutating check can have edited the trees. Every import was resolved
+// before it, and a second walk would meet declarations the binder never saw
+// (#3554). Then only remember every name the next hook can change. After the
 // hook, keepChangedImports retains only those that differ.
 //
 // Files of a check that called markResolved need no further resolution.
@@ -60,7 +62,7 @@ func (p *Program) prepareEmitHooks() func() {
 // walked too, which can infer the type of a name whose property it reads. A file
 // with an `import()` call is checked instead, since the type of that call lives
 // in the declarations that use it. No finding of this pass is reported.
-func (p *Program) resolveImports() {
+func (p *Program) resolveImports(edited bool) {
   if p.TSProgram == nil || p.Checker == nil {
     return
   }
@@ -75,7 +77,7 @@ func (p *Program) resolveImports() {
   for file := range p.eachSourceFile {
     p.rememberModuleNames(file.Imports())
     p.rememberModuleNames(file.ModuleAugmentations)
-    if checked && !p.TSProgram.SkipTypeChecking(file, false) {
+    if edited || checked && !p.TSProgram.SkipTypeChecking(file, false) {
       continue
     }
     if !resolveFileImports(p.Checker, file) {

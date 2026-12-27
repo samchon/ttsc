@@ -607,7 +607,13 @@ func (s *ResidentDiagnostics) replaceProgram(program, next *Program) {
   if s.settled == weak.Make(program) {
     s.settled = weak.Make(next)
   }
-  *(**Program)(unsafe.Add(unsafe.Pointer(s.wrapper), incrementalLayout().program)) = next
+  setWrappedProgram(s.wrapper, next)
+}
+
+// setWrappedProgram has wrapper read next, whose files have the same paths and
+// texts as those of the Program it read before.
+func setWrappedProgram(wrapper *incremental.Program, next *Program) {
+  *(**Program)(unsafe.Add(unsafe.Pointer(wrapper), incrementalLayout().program)) = next
 }
 
 // begin makes program the current generation and releases the previous one, so

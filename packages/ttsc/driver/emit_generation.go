@@ -87,13 +87,7 @@ func (p *Program) enterPrivateGeneration() (func(), error) {
 // A callback supplied at emit time needs the same source isolation as a
 // linked hook. Keep the declaration files shared in either case (#3544).
 func (p *Program) newEmitGeneration(plugins linkedPluginState, private bool) (*Program, error) {
-  host := projectHost(p.hosts, p.plugins.cwd, parsedTexts{FS: p.compilerFS(), program: p.TSProgram})
-  lent, endLending := shimcompiler.LendParsedFiles(p.TSProgram, host)
-  if private {
-    lent = &declarationHost{CompilerHost: host, lent: lent, program: p.TSProgram}
-  }
-  program, err := createProgramFromConfig(p.ParsedConfig, lent)
-  endLending()
+  program, host, err := p.parseAgain(private)
   if err != nil {
     return nil, err
   }
@@ -114,6 +108,22 @@ func (p *Program) newEmitGeneration(plugins linkedPluginState, private bool) (*P
     generation.sharedSources = 1
   }
   return generation, nil
+}
+
+// parseAgain builds a Program from the texts p was parsed from. A private one
+// shares only p's declaration files, which no plugin may change.
+func (p *Program) parseAgain(private bool) (*shimcompiler.Program, shimcompiler.CompilerHost, error) {
+  host := projectHost(p.hosts, p.plugins.cwd, parsedTexts{FS: p.compilerFS(), program: p.TSProgram})
+  lent, endLending := shimcompiler.LendParsedFiles(p.TSProgram, host)
+  if private {
+    lent = &declarationHost{CompilerHost: host, lent: lent, program: p.TSProgram}
+  }
+  program, err := createProgramFromConfig(p.ParsedConfig, lent)
+  endLending()
+  if err != nil {
+    return nil, nil, err
+  }
+  return program, host, nil
 }
 
 // resolveBeforePlugins has the checker resolve on the parsed trees what an emit
@@ -139,8 +149,8 @@ func (p *Program) resolveBeforePlugins() {
         p.checkedFiles++
       }
     }
-    p.TSProgram.GetSemanticDiagnostics(ctx, nil)
-    p.markResolved()
+    // The gate of the emit repeats this report after the hooks ran.
+    p.wholeDiagnostics, p.wholeDiagnosticsOf = p.compilerDiagnostics(ctx, p.TSProgram), p.TSProgram
     return
   }
   // A declaration names a type by a module that its file imports, and the

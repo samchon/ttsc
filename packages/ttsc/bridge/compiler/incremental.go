@@ -118,7 +118,7 @@ func EmitFreshWithBuildInfoFiltered(ctx context.Context, program *Program, optio
 // @evidence contracts/performance.md#reuse-equivalent-work Diagnostics and the gate share one incremental wrapper. An unchecked emit starts fresh because source hashes cannot describe plugin effects.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Deferred calls restore edits and release checked state even on failure. Writers and results can retain their outputs.
 func (state *ResidentDiagnostics) EmitWithBuildInfo(ctx context.Context, program *Program, options EmitOptions, check bool, parsedNames func() func()) (*EmitResult, []*innerast.Diagnostic, int) {
-  return state.EmitWithDeclarationImports(ctx, program, options, check, parsedNames, nil)
+  return state.EmitWithDeclarationImports(ctx, program, program, options, check, parsedNames, nil)
 }
 
 // EmitWithDeclarationImports runs EmitWithBuildInfo with an optional
@@ -127,15 +127,22 @@ func (state *ResidentDiagnostics) EmitWithBuildInfo(ctx context.Context, program
 // for no change or a function that restores the bindings before script emit.
 // Supply prepare only for a fresh snapshot with parsedNames.
 //
-// @evidence contracts/common.md#principled-implementation The snapshot and gate read parsed names. Only declaration output sees the prepared imports. The same snapshot emits any remaining scripts.
-// @evidence contracts/common.md#clear-and-simple-design The driver owns plugin edits. The incremental wrapper owns pending outputs and publishes only the final state.
+// checking answers every question about the sources and program writes the
+// output. They are one Program unless a plugin changed program's trees after
+// parsing. Then checking holds the same texts, resolutions and options over
+// trees nobody changed. The checker of an edited tree can miss the symbol of
+// an inserted declaration (#3554). program still judges its own declarations.
+// Two Programs share no SourceFile, so options then name no target files.
+//
+// @evidence contracts/common.md#principled-implementation The snapshot and the source checks read parsed trees. The declaration checks and both passes read what the plugins left. Only declaration output sees the prepared imports.
+// @evidence contracts/common.md#clear-and-simple-design The driver owns plugin edits. The incremental wrapper owns pending outputs, changes its Program once and publishes only the final state.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Both passes use upstream emit and the same refusal handler without patching resolutions or declaration text.
-// @evidence contracts/common.md#meaningful-documentation The caller knows when to apply and withdraw edits and how to decline a split.
+// @evidence contracts/common.md#meaningful-documentation The caller knows what each Program answers, when to apply and withdraw edits and how to decline a split.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The native writer supplies all paths and distinguishes build information by metadata.
 // @evidence contracts/performance.md#efficient-algorithms Only a mixed emit with declaration-only edits visits pending files twice and serializes an intermediate snapshot. Each artifact is emitted once.
 // @evidence contracts/performance.md#reuse-equivalent-work Both passes consume pending work in one snapshot. The first pass keeps its declaration signatures for the second.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Deferred calls restore names, clauses and state on failure. The intermediate record is discarded before the script pass.
-func (state *ResidentDiagnostics) EmitWithDeclarationImports(ctx context.Context, program *Program, options EmitOptions, check bool, parsedNames, prepare func() func()) (*EmitResult, []*innerast.Diagnostic, int) {
+func (state *ResidentDiagnostics) EmitWithDeclarationImports(ctx context.Context, checking, program *Program, options EmitOptions, check bool, parsedNames, prepare func() func()) (*EmitResult, []*innerast.Diagnostic, int) {
   if check {
     // A refused write leaves the snapshot unusable (#2867).
     defer state.restore(nil)
@@ -151,22 +158,27 @@ func (state *ResidentDiagnostics) EmitWithDeclarationImports(ctx context.Context
       defer parsedNames()()
     }
     if check {
-      diagnostics = state.Diagnostics(ctx, program)
+      diagnostics = state.Diagnostics(ctx, checking)
       // A syntax error and noCheck end the report before changes are compared.
       state.settleChanges(ctx)
       // A cold start resets signatures. Complete them after settling changes.
       inc = state.wrapper
-      completeSerializedDeclarationSignatures(ctx, program, inc)
+      completeSerializedDeclarationSignatures(ctx, checking, inc)
     } else {
-      inc = incremental.NewProgram(program, nil, incremental.CreateHost(program.Host()), time.Now, false)
+      inc = incremental.NewProgram(checking, nil, incremental.CreateHost(checking.Host()), time.Now, false)
+    }
+    separate := checking != program
+    if separate {
+      // Every stored result is keyed by path and stands for either Program.
+      defer setWrappedProgram(inc, program)
     }
     settings := inc.Options()
-    if settings.NoEmit.IsTrue() || !settings.NoEmitOnError.IsTrue() || state.Report == nil && parsedNames == nil {
+    if settings.NoEmit.IsTrue() || !settings.NoEmitOnError.IsTrue() || state.Report == nil && parsedNames == nil && !separate {
       return
     }
     // A repeated gate would see rewritten names or count withheld findings.
-    bypass = parsedNames != nil
-    gate = GetDiagnosticsOfAnyProgram(ctx, inc, options.TargetSourceFiles, true, inc.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+    bypass = parsedNames != nil || separate
+    gate = GetDiagnosticsOfAnyProgram(ctx, inc, options.TargetSourceFiles, !separate, inc.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
       found := inc.GetSemanticDiagnostics(ctx, file)
       if state.Report == nil {
         return found
@@ -175,6 +187,10 @@ func (state *ResidentDiagnostics) EmitWithDeclarationImports(ctx context.Context
       bypass = bypass || len(kept) != len(found)
       return kept
     })
+    if separate && len(gate) == 0 && settings.GetEmitDeclarations() {
+      setWrappedProgram(inc, program)
+      gate = inc.GetDeclarationDiagnostics(ctx, nil)
+    }
   }()
   if check && options.WriteFile != nil {
     options.WriteFile = withFileProofs(program, options.WriteFile)
