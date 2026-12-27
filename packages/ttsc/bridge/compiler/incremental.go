@@ -327,8 +327,13 @@ func emitPending(ctx context.Context, inc *incremental.Program, options EmitOpti
       return options.WriteFile(name, text, data)
     }
     result := inc.Emit(ctx, first)
-    if result != nil && skipped != "" {
-      result.EmittedFiles = slices.DeleteFunc(result.EmittedFiles, func(name tspath.RootedFilePath) bool { return name == skipped })
+    if skipped != "" {
+      // Upstream cleared the pending flag when our writer returned success.
+      // There may be no script update to set it again (#3555).
+      snapshotOf(inc).buildInfoEmitPending.Store(true)
+      if result != nil {
+        result.EmittedFiles = slices.DeleteFunc(result.EmittedFiles, func(name tspath.RootedFilePath) bool { return name == skipped })
+      }
     }
     return result
   }()
@@ -398,7 +403,9 @@ func readableDiagnostics(stored []*incremental.BuildInfoDiagnostic, emit bool) b
       return false
     }
     diagnostic.Category.Name()
-    if diagnostic.MessageText == "" {
+    // Repopulation can fall back to a serialized diagnostic without its
+    // raw text. Display then needs a working key and arguments (#3555).
+    if diagnostic.MessageText == "" || diagnostic.RepopulateInfo != nil {
       innerdiagnostics.Localize(locale.Default, nil, diagnostic.MessageKey, diagnostic.MessageArgs...)
     }
     if !readableDiagnostics(diagnostic.MessageChain, false) || !readableDiagnostics(diagnostic.RelatedInformation, false) {
