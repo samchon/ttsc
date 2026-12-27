@@ -4114,7 +4114,21 @@ jobs:
             git restore --source=HEAD --worktree -- $capture
             if ($LASTEXITCODE) { throw 'Cannot restore publication dispatch' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery)
+          $eviction = [pscustomobject]@{
+            issue = '3490'
+            unit = 'test-unplugin'
+            name = 'shared_compile_evicts_only_the_inspected_manifest'
+            reason = 'an old prune removed the replacement'
+          }
+          try {
+            git restore --source=ca791d6c095f3d9e3cb800549be662bd3f0123c5 --worktree -- $claim
+            if ($LASTEXITCODE) { throw 'Cannot restore the former eviction' }
+            Invoke-AuditedUnits 'ca791d6c0' @($eviction)
+          } finally {
+            git restore --source=HEAD --worktree -- $claim
+            if ($LASTEXITCODE) { throw 'Cannot restore eviction under lock' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

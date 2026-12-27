@@ -307,6 +307,8 @@ Pruning skips files that disappeared during inspection and removes malformed man
 
 If a payload is missing or altered, delivery evicts the generation and requests another compile. The adopter also removes an altered payload so the next publisher can restore it. Only the affected store refuses that manifest digest. The refusal ends when this process republishes the digest there or a complete prune finds no surviving manifest with that digest (samchon/ttsc#3488).
 
+Before evicting a manifest, a prune tries its state lock once and checks that the file still matches the inventory (samchon/ttsc#3490). A busy state, a replacement or a failed inspection defers eviction. The prune moves an expired file into a private directory under the lock. A takeover removes the destination of a delayed move along with that lock.
+
 A publish and a prune can run at the same time in different processes. The publish renames its manifest into place and lists the payloads afterwards. The prune renames unnamed payloads aside and lists the manifests afterwards. The publisher writes a missing payload again, or the prune restores it.
 
 During the move a lazy reader can use the complete saved file if its bytes match the requested content key (samchon/ttsc#3353). If the second listing fails, the prune tries to restore every moved payload. A competing file must match the content key before the prune discards the saved copy. When restoration fails, the next prune checks the saved copy against the surviving manifests again (samchon/ttsc#3284).

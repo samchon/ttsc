@@ -220,7 +220,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   Node native paths and filesystem operations own store publication. The
  *   manifest leaves a private path inside the lock. Reclamation moves that
  *   path away. A refused replacement can move its destination only into a
- *   directory reserved under the same lock. Heartbeat and release still
+ *   directory reserved under the same lock. Eviction uses the same move
+ *   after rechecking the file identity. Heartbeat and release still
  *   check ownership separately from touching or removing the lock.
  *
  * @evidence contracts/performance.md#efficient-algorithms
@@ -242,6 +243,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   JSON entries, sorts J last-use observations and scans names again for
  *   abandoned state. A changed manifest takes one pass to collect distinct
  *   keys. Only history needs the sizes of payloads outside the live set.
+ *   Each eviction candidate costs one nonwaiting claim and at most one
+ *   additional stat and move, independent of its module count.
  *   A prune remembers each size while it keeps that payload. Encoded bytes,
  *   native IO and removed descendants contribute beyond entry counts.
  *   Transient state includes the parsed publication, its distinct keys
@@ -553,6 +556,39 @@ function owns(lock: string, token: string): boolean {
   }
 }
 
+/** Release the directory and any manifests staged or retired inside it. */
+function releaseLock(lock: string, token: string): void {
+  if (!owns(lock, token)) return;
+  try {
+    fs.rmSync(lock, { force: true, recursive: true });
+  } catch {
+    // A failed removal must not prevent release of independent resources.
+  }
+}
+
+/**
+ * A takeover after the ownership check removes the private destination.
+ * A delayed unlink by name could instead remove the successor's manifest.
+ */
+async function retireManifest(
+  file: string,
+  lock: string,
+  token: string,
+  io: SharedCompilePayloads.IO,
+): Promise<boolean> {
+  const retired = path.join(lock, crypto.randomUUID());
+  await io.mkdir(retired);
+  if (!owns(lock, token)) return false;
+  try {
+    await io.rename(file, path.join(retired, "manifest"));
+  } catch (error) {
+    missing(error);
+    // The destination can disappear on takeover, too.
+    return owns(lock, token);
+  }
+  return true;
+}
+
 /** The claim of a worker that holds the lock. */
 function holdLock(
   store: string,
@@ -595,14 +631,8 @@ function holdLock(
           await io.rename(temporary, publication);
         } catch (error) {
           // Windows refuses to replace a file another worker has open.
-          // Move it into a private directory that a takeover removes with
-          // the staged file. An unlink by name could remove the successor.
           if (!owns(lock, token)) throw error;
-          const retired = `${temporary}.old`;
-          await io.mkdir(retired);
-          if (!owns(lock, token)) throw error;
-          const previous = path.join(retired, "manifest");
-          await io.rename(publication, previous).catch(missing);
+          if (!(await retireManifest(publication, lock, token, io))) throw error;
           await io.rename(temporary, publication);
         }
         await confirm();
@@ -628,14 +658,7 @@ function holdLock(
       if (released) return;
       released = true;
       clearInterval(heartbeat);
-      if (owns(lock, token)) {
-        try {
-          fs.rmSync(lock, { force: true, recursive: true });
-        } catch {
-          // Cleanup is best effort: a failed removal must not prevent the
-          // caller's independent generation resources from being released.
-        }
-      }
+      releaseLock(lock, token);
     },
   };
 }
@@ -803,6 +826,7 @@ async function prunePublications(
         return {
           entry,
           file,
+          witness: manifest.witness,
           live:
             generations.delete(`${name}.${manifest.fingerprint}`) ||
             live.has(name),
@@ -833,7 +857,7 @@ async function prunePublications(
     if (size !== undefined) memo.sizes.set(key, size);
     return size ?? 0;
   };
-  const removed = new Set<string>();
+  const removed = new Map<string, string>();
   const states = new Map<string, number>();
   const kept = new Set<string>();
   // A path can now name another environment's result. Retain only the
@@ -860,14 +884,14 @@ async function prunePublications(
   let keptCount = 0;
   for (const manifest of dated) {
     if (manifest.keys === undefined) {
-      removed.add(manifest.file);
+      removed.set(manifest.file, manifest.witness);
       continue;
     }
     const owner = manifest.entry.slice(0, manifest.entry.indexOf("-"));
     const count = states.get(owner) ?? 0;
     if (!manifest.live) {
       if (count >= KEPT_PUBLICATIONS || keptCount >= limits.publications) {
-        removed.add(manifest.file);
+        removed.set(manifest.file, manifest.witness);
         continue;
       }
       const available = limits.bytes - keptBytes;
@@ -877,7 +901,7 @@ async function prunePublications(
         if (!kept.has(key)) added += await sizeOf(key);
       }
       if (added > available) {
-        removed.add(manifest.file);
+        removed.set(manifest.file, manifest.witness);
         continue;
       }
       keptBytes += added;
@@ -886,8 +910,13 @@ async function prunePublications(
     states.set(owner, count + 1);
     for (const key of manifest.keys) kept.add(key);
   }
-  for (const file of removed)
-    await io.rm(file, { force: true }).catch(() => removed.delete(file));
+  let publishing = false;
+  for (const [file, witness] of removed)
+    if (!(await evictManifest(file, witness, io).catch(() => false))) {
+      removed.delete(file);
+      // The inventory cannot account for a concurrent publisher's keys.
+      publishing = true;
+    }
   // The memo keeps only what the surviving manifests name.
   const surviving = new Set(
     dated.map((manifest) => manifest.file).filter((file) => !removed.has(file)),
@@ -896,13 +925,12 @@ async function prunePublications(
     if (!surviving.has(file)) memo.manifests.delete(file);
     else obsolete?.delete(memo.manifests.get(file)!.fingerprint);
   }
-  if (refused && obsolete && REFUSED.get(store) === refused) {
+  if (!publishing && refused && obsolete && REFUSED.get(store) === refused) {
     for (const digest of obsolete) refused.delete(digest);
     if (refused.size === 0) REFUSED.delete(store);
   }
   for (const key of memo.sizes.keys())
     if (!kept.has(key)) memo.sizes.delete(key);
-  let publishing = false;
   for (const entry of entries) {
     const file = path.join(store, entry);
     if (entry.endsWith(".lock")) {
@@ -962,19 +990,36 @@ async function prunePublications(
   await SharedCompilePayloads.retire(store, kept, named, ProcessOwner.gone, io);
 }
 
-/**
- * The manifest's fingerprint and keys, with no keys for a malformed file. A
- * publication replaces a manifest by renaming a new file over it, so its file
- * identity, creation time and size name its content. A marked use changes none
- * of them.
- */
+/** Only evict the file inspected before budgeting. Never wait for a compile. */
+async function evictManifest(
+  file: string,
+  witness: string,
+  io: SharedCompilePayloads.IO,
+): Promise<boolean> {
+  const lock = file.slice(0, -".json".length) + ".lock";
+  const token = await acquire(lock);
+  if (token === undefined) return false;
+  try {
+    if (manifestWitness(await io.stat(file)) !== witness) return false;
+    return await retireManifest(file, lock, token, io);
+  } finally {
+    releaseLock(lock, token);
+  }
+}
+
+/** Replacement installs a new file. Marking a use changes only its times. */
+function manifestWitness(stat: fs.Stats): string {
+  return `${stat.dev}:${stat.ino}:${stat.birthtimeMs}:${stat.size}`;
+}
+
+/** The manifest's fingerprint and keys, with no keys for a malformed file. */
 async function manifestKeys(
   file: string,
   stat: fs.Stats,
   memo: StoreMemo,
   io: SharedCompilePayloads.IO,
 ) {
-  const witness = `${stat.dev}:${stat.ino}:${stat.birthtimeMs}:${stat.size}`;
+  const witness = manifestWitness(stat);
   const known = memo.manifests.get(file);
   if (known?.witness === witness) return known;
   const text = await io.readFile(file, "utf8");
