@@ -714,7 +714,7 @@ export function createExtension<C extends EditorClient>(props: {
   ): Promise<void> {
     await registry?.open({
       id: spec.id,
-      launcher: `${spec.launcher}\0${spec.version}`,
+      launcher: `${spec.launcher}\0${spec.version}\0${spec.candidate.tsconfig ?? ""}`,
       root: spec.cwd,
       retry,
       create: () => {
