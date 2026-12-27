@@ -18,7 +18,6 @@ import { systemTempOutsideProject } from "../../../internal/systemTempOutsidePro
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
-import { parseCommonJsExports } from "../parseCommonJsExports";
 import { CommonJsRuntimeSource } from "./CommonJsRuntimeSource";
 import type { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { JavaScriptExportMetadata } from "./JavaScriptExportMetadata";
@@ -35,6 +34,7 @@ import { RuntimeLoaderCapabilities } from "./RuntimeLoaderCapabilities";
 import type { RuntimeManifest } from "./RuntimeManifest";
 import type { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
 import { RuntimeProjectMarker } from "./RuntimeProjectMarker";
+import { TypeScriptExportScan } from "./TypeScriptExportScan";
 import { advertiseTypeScriptExtensions } from "./advertiseTypeScriptExtensions";
 import { checkNodeRuntimeSupport } from "./checkNodeRuntimeSupport";
 import { commonJsExportNames } from "./commonJsExportNames";
@@ -507,16 +507,7 @@ function rememberRuntimeEntry(
 const projectBuilds =
   new MemoizedProjectBuild<DependencyBuildGeneration.BuiltProject>();
 
-const commonJsNameScanMetadata = new Map<
-  string,
-  ReturnType<typeof parseCommonJsExports> | null
->();
-
-/**
- * The latest small project output an export-name scan read, until the module's
- * load takes it or another scan replaces it. The emit already lives on disk.
- */
-let scannedProjectSource: { file: string; output: ServedSource } | undefined;
+const typeScriptExports = new TypeScriptExportScan<ServedSource>();
 
 function load(
   url: string,
@@ -740,7 +731,7 @@ function runtimeCommonJsExportNames(
     filename,
     (target) =>
       isTypeScriptSource(target)
-        ? readCommonJsExportMetadata(target)
+        ? typeScriptExports.read(target, readCommonJsScanSource)
         : javaScriptExports.of(target),
     (parent, specifier) => {
       // A barrel resolves every edge from one parent.
@@ -991,12 +982,7 @@ function resolveServedSource(
   }
   // A barrel's export-name scan read this output moments ago; its load takes
   // that reading over instead of reading the output a second time.
-  const scanned =
-    scannedProjectSource?.file === real
-      ? scannedProjectSource.output
-      : undefined;
-  if (scanned !== undefined) scannedProjectSource = undefined;
-  const built = scanned ?? serveProjectEmit(real);
+  const built = typeScriptExports.take(real) ?? serveProjectEmit(real);
   if (built !== null) {
     holdDescriptorEmit(real, built.source);
     return withInlineSourceMap(built);
@@ -1233,9 +1219,10 @@ function emitOrphanSource(
  * `real` is the target's physical path, which the name scan resolved when it
  * followed the edge.
  */
-function readCommonJsExportMetadata(
+function readCommonJsScanSource(
   real: string,
-): ReturnType<typeof parseCommonJsExports> | null {
+  offer: (output: ServedSource | null) => void,
+): string | null {
   const {
     RuntimeIsolatedEmit,
     RuntimeModuleFormat,
@@ -1243,17 +1230,6 @@ function readCommonJsExportMetadata(
     resolveTsgo,
     spawnNative,
   } = runtimeBuildPath();
-  const cached = commonJsNameScanMetadata.get(real);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const remember = (source: string | null) => {
-    // Copy the names and specifiers so a lexer substring cannot retain the emit.
-    const metadata =
-      source === null ? null : structuredClone(parseCommonJsExports(source));
-    commonJsNameScanMetadata.set(real, metadata);
-    return metadata;
-  };
   // The owned lanes can fail loudly: a root the program reaches outside every
   // checked build stops the run when its check fails. A name scan only looks
   // ahead of that load, so it falls back to the isolated emit and leaves the
@@ -1263,10 +1239,7 @@ function readCommonJsExportMetadata(
     served = serveEntryEmit(real);
     if (served === null) {
       served = serveProjectEmit(real);
-      scannedProjectSource =
-        served !== null && served.source.length <= 128 * 1024
-          ? { file: real, output: served }
-          : undefined;
+      offer(served);
     }
   } catch {
     served = null;
@@ -1275,13 +1248,13 @@ function readCommonJsExportMetadata(
     served !== null &&
     RuntimeModuleFormat.moduleFormat(real, served.moduleOptions) === "commonjs"
   ) {
-    return remember(served.source);
+    return served.source;
   }
   let tsgo: string;
   try {
     tsgo = resolveTsgo.binary({ cwd: path.dirname(real) });
   } catch {
-    return remember(null);
+    return null;
   }
   const outDir = createProjectTempDirectory(
     "ttsx-export-scan-",
@@ -1303,10 +1276,10 @@ function readCommonJsExportMetadata(
       { cwd: outDir, encoding: "utf8", projectless: true },
     );
     const emitted = isolatedEmitOf(input, outDir);
-    return remember(emitted === null ? null : readFileOrNull(emitted));
+    return emitted === null ? null : readFileOrNull(emitted);
   } catch (error) {
     if (error instanceof RuntimeEmitOwnershipError) throw error;
-    return remember(null);
+    return null;
   } finally {
     fs.rmSync(outDir, { force: true, recursive: true });
   }
