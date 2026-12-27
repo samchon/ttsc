@@ -181,6 +181,7 @@ function resolveWithinProject(
     authority !== null
       ? readCapabilityResolution({
           cwd,
+          reserveBinaries: true,
           file: authority,
           tsconfig,
           version,
@@ -484,6 +485,7 @@ function resolved(
             return false;
           const current = readCapabilityResolution({
             cwd,
+            reserveBinaries: true,
             file: authority,
             tsconfig,
             version: ttscBuildLabel(),

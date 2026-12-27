@@ -96,7 +96,10 @@ export function buildUnderPluginLock(props: {
   const idle = { lastProgressAt: performance.now() };
   for (;;) {
     OwnedSynchronousProcess.checkpoint();
-    if (fs.existsSync(binaryPath) && PluginBinaryUse.holds(cacheDir)) {
+    if (
+      PluginBinaryUse.published(binaryPath) &&
+      PluginBinaryUse.holds(cacheDir)
+    ) {
       props.validateAdoption();
       OwnedSynchronousProcess.checkpoint();
       props.touch();
@@ -154,7 +157,7 @@ export function buildUnderPluginLock(props: {
         try {
           OwnedSynchronousProcess.checkpoint();
           // Re-check under the lock: a previous holder may have just published.
-          const published = fs.existsSync(binaryPath);
+          const published = PluginBinaryUse.published(binaryPath);
           // The collector can remove an entry before we take the adjacent
           // lease. Restore it once, then bind both names for this attempt.
           if (!published) props.createEntry?.();

@@ -1,6 +1,7 @@
 import type childProcess from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { WatchInputPublication } from "../../../compiler/internal/build/WatchInputPublication";
 import { packagedLauncherPath } from "../../../compiler/internal/packagedLauncherPath";
@@ -10,7 +11,6 @@ import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
-import { appendItems } from "../../../internal/appendItems";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { javascriptRuntimeCapabilities } from "../../../internal/javascriptRuntimeCapabilities";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
@@ -28,7 +28,9 @@ import { pluginDescriptorProcessFailure } from "../pluginDescriptorProcessFailur
 import { CompilerLine } from "../source/CompilerLine";
 import { CompilerTarget } from "../source/CompilerTarget";
 import { GoEnvironmentReading } from "../source/GoEnvironmentReading";
+import type { IPluginModuleReplaceDirectory } from "../source/IPluginModuleReplaceDirectory";
 import { NativeSourcePackages } from "../source/NativeSourcePackages";
+import { PluginBinaryUse } from "../source/PluginBinaryUse";
 import { PluginBuildEnvironmentWitness } from "../source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../source/PluginContentIdentities";
 import { SourceBuildCachePreparation } from "../source/SourceBuildCachePreparation";
@@ -516,6 +518,7 @@ export namespace loadProjectPlugins {
       });
     // Every Go command of this load compiles the compiler target of the
     // project's TypeScript line; the target travels in the environment.
+    const compilerWitness: PluginBuildEnvironmentWitness.Record = new Map();
     const effectiveEnv = CompilerTarget.buildEnv(
       callerEnv,
       CompilerTarget.resolve(
@@ -527,6 +530,7 @@ export namespace loadProjectPlugins {
       project.root,
       identities,
       additionalProjectRoots,
+      compilerWitness,
     );
     const cwd = path.resolve(options.cwd ?? process.cwd());
     const context = {
@@ -671,9 +675,25 @@ export namespace loadProjectPlugins {
       tsgoVersion: versions.tsgo,
     };
     const sourceAliases = new Map<string, string>();
+    const knownInputs = new Set(projectHostInputs);
+    let sourcesQualified = true;
+    let watch: ReturnType<typeof pluginSourceDeclarations>["watch"] | undefined;
     const keepSourceAlias = (declared: string, physical: string): void => {
       const lexical = path.resolve(context.projectRoot, declared);
-      if (lexical !== physical) sourceAliases.set(lexical, physical);
+      // A directory that currently names itself can become a link. Retain
+      // the result of the selecting lookup until final revalidation.
+      if (!knownInputs.has(lexical)) {
+        knownInputs.add(lexical);
+        projectHostInputs.push(lexical);
+        projectHostInputHashes[lexical] =
+          HostInputObservationPhase.DIRECTORY_HASH;
+        projectHostInputRealpaths[lexical] = physical;
+      } else if (projectHostInputRealpaths[lexical] !== physical)
+        sourcesQualified = false;
+      if (lexical !== physical && sourceAliases.get(lexical) !== physical) {
+        sourceAliases.set(lexical, physical);
+        watch = undefined;
+      }
     };
     const candidates = plugins
       .map((plugin, index) => {
@@ -728,26 +748,33 @@ export namespace loadProjectPlugins {
       candidates.length === 0
         ? undefined
         : SourcePluginWorkspace.compilerSourceDeclaration(effectiveEnv);
-    const { unobserved, watch: sourceWatchInputs } = pluginSourceDeclarations(
-      sourceAliases,
-      compilerDeclaration,
-      projectHostInputs,
-      projectHostInputRealpaths,
-    );
-    if (unobserved.length !== 0) {
-      appendItems(projectHostInputs, unobserved);
+    if (
+      compilerDeclaration !== undefined &&
+      !knownInputs.has(compilerDeclaration)
+    ) {
+      knownInputs.add(compilerDeclaration);
+      projectHostInputs.push(compilerDeclaration);
       const phase = HostInputObservationPhase.create();
       Object.assign(
         projectHostInputHashes,
-        hashHostInputPaths(unobserved, phase),
+        hashHostInputPaths([compilerDeclaration], phase),
       );
       Object.assign(
         projectHostInputRealpaths,
-        realpathHostInputPaths(unobserved, phase),
+        realpathHostInputPaths([compilerDeclaration], phase),
       );
     }
-    for (const [lexical, physical] of sourceAliases)
-      projectHostInputRealpaths[lexical] = physical;
+    const sourceWatchInputs = (
+      directories: readonly string[] | ReadonlySet<string>,
+    ): readonly string[] => {
+      watch ??= pluginSourceDeclarations(
+        sourceAliases,
+        compilerDeclaration,
+        knownInputs,
+        projectHostInputRealpaths,
+      ).watch;
+      return watch(directories);
+    };
     // The overlay modules every selection and build of this load uses, found
     // once: each lookup walks the compiler line's shim tree. A compiler source
     // the project declares is one of them.
@@ -790,10 +817,45 @@ export namespace loadProjectPlugins {
     // first watch query through metadata and builds. Do not allocate this after
     // watch projection: that silently repeats selected-Go work (#1712).
     const packageReaders = new Map<string, SourcePluginWorkspace.GoModReader>();
-    const watchReplacements =
-      options.onWatchInputs === undefined
-        ? undefined
-        : new Map<string, readonly string[]>();
+    const replacements = new Map<
+      string,
+      readonly IPluginModuleReplaceDirectory[]
+    >();
+    const observeReplacements = (
+      moduleRoot: string,
+      rows: readonly IPluginModuleReplaceDirectory[],
+    ): void => {
+      for (const row of rows)
+        keepSourceAlias(path.resolve(moduleRoot, row.spelled), row.directory);
+      replacements.set(moduleRoot, rows);
+    };
+    const replacementDirectories = (
+      moduleRoot: string,
+      identities?: PluginContentIdentities.Store,
+    ): string[] => {
+      let rows = replacements.get(moduleRoot);
+      if (rows === undefined) {
+        try {
+          rows = pluginModuleReplaceDirectories(
+            { moduleRoot, manifestDirectory: moduleRoot },
+            effectiveEnv,
+            undefined,
+            undefined,
+            packageReaders,
+            identities,
+            project.root,
+          );
+        } catch {
+          // Watch discovery is provisional. Leave failures retryable for
+          // selection and let package or build admission own the diagnostic.
+          return [];
+        }
+        observeReplacements(moduleRoot, rows);
+      }
+      return rows
+        .filter((row) => row.moduleRelative === undefined)
+        .map((row) => row.directory);
+    };
     if (options.onWatchInputs !== undefined) {
       // The prospective context reads the admitted module layout and anchors its
       // tool there before kind exists. Keep both possible final-root baselines:
@@ -820,22 +882,22 @@ export namespace loadProjectPlugins {
         sourceIdentities,
       );
       const initialSize = interests.size;
+      const initialAliases = sourceAliases.size;
       for (const candidate of candidates) {
         // Nested source-only proposals replace the outer root manifests. Do not
         // activate their irrelevant module graph just to discover watch inputs.
         if (candidate.stage === "transform" && candidate.entry !== ".")
           continue;
-        for (const directory of pluginReplacementWatchDirectories(
+        for (const directory of replacementDirectories(
           candidate.moduleRoot,
-          effectiveEnv,
-          project.root,
-          watchReplacements,
-          packageReaders,
           sourceIdentities,
         ))
           if (reportsPluginSource(directory)) interests.add(directory);
       }
-      if (interests.size !== initialSize)
+      if (
+        interests.size !== initialSize ||
+        sourceAliases.size !== initialAliases
+      )
         yield options.onWatchInputs(
           sourceWatchInputs(interests),
           sourceIdentities,
@@ -928,8 +990,11 @@ export namespace loadProjectPlugins {
         !proposals[candidate.index]!.ownModule,
     );
     const composition = composeNativeHosts(records, {
-      resolveSource: (source) =>
-        resolvePluginSource(source, context.projectRoot),
+      resolveSource: (source) => {
+        const physical = resolvePluginSource(source, context.projectRoot);
+        keepSourceAlias(source, physical);
+        return physical;
+      },
       sourceTransform: options.sourceTransform,
       workspaceOwner: options.workspaceOwner,
     });
@@ -967,10 +1032,7 @@ export namespace loadProjectPlugins {
         ? records
         : [...records, { ...adapterModule, kind: "executable" as const }],
       effectiveEnv,
-      project.root,
-      watchReplacements,
-      packageReaders,
-      adapterIdentities,
+      (moduleRoot) => replacementDirectories(moduleRoot, adapterIdentities),
     );
     const effectiveSourceIdentities = PluginContentIdentities.outside(
       adapterIdentities,
@@ -993,6 +1055,18 @@ export namespace loadProjectPlugins {
       readings.currentWitnessReadings.clear();
     }
     const keyedDirectories = new Set(buildDirectories);
+    const onReplacements: NonNullable<
+      Parameters<typeof buildSourcePlugin>[0]["onReplacements"]
+    > = (moduleRoot, rows) => {
+      if (isDeepStrictEqual(replacements.get(moduleRoot) ?? [], rows)) return;
+      // A handoff or Go command changed the lookup. Report the actual
+      // sources, but never publish a proof spanning two selections.
+      sourcesQualified = false;
+      observeReplacements(moduleRoot, rows);
+      for (const { directory, moduleRelative } of rows)
+        if (moduleRelative === undefined && reportsPluginSource(directory))
+          keyedDirectories.add(directory);
+    };
     // Every host compiles the linked sources under its own module/tool context.
     // Equivalent entries in one module share this metadata command and reader;
     // a second executable host can select a genuinely different Go context.
@@ -1116,6 +1190,7 @@ export namespace loadProjectPlugins {
         packageOwnership: packageOwnership(utility!.entry, contributors),
         environmentDigests,
         environmentWitnesses,
+        onReplacements,
         onWorkspaceEnvironment,
         onWorkspaceFailure,
         overlayDirs: hostOverlays(utility!.moduleRoot),
@@ -1191,6 +1266,7 @@ export namespace loadProjectPlugins {
             source: record.source,
             environmentDigests,
             environmentWitnesses,
+            onReplacements,
             onWorkspaceEnvironment,
             onWorkspaceFailure,
             overlayDirs:
@@ -1237,6 +1313,7 @@ export namespace loadProjectPlugins {
                     source: record.source,
                     environmentDigests,
                     environmentWitnesses,
+                    onReplacements,
                     onWorkspaceEnvironment,
                     onWorkspaceFailure,
                     overlayDirs,
@@ -1283,7 +1360,7 @@ export namespace loadProjectPlugins {
     // also ends the selection. The second pass finds the others in the cache.
     if (
       cache.select() !== paths &&
-      !nativePlugins.every(({ binary }) => fs.existsSync(binary))
+      !nativePlugins.every(({ binary }) => PluginBinaryUse.published(binary))
     )
       nativePlugins = build();
     const environment = () =>
@@ -1297,7 +1374,9 @@ export namespace loadProjectPlugins {
     if (selectedWatchInputs !== undefined) {
       reportReadings = undefined;
       yield options.onWatchInputs?.(
-        selectedWatchInputs,
+        sourcesQualified
+          ? selectedWatchInputs
+          : sourceWatchInputs(keyedDirectories),
         effectiveSourceIdentities,
         workspaceInputs ?? {},
       );
@@ -1307,13 +1386,17 @@ export namespace loadProjectPlugins {
     // never a pre-build selection. Detached workspaces need fresh proof.
     const currentWorkspaceReadings =
       reportReadings ?? new Map<string, string>();
-    const workspacesQualified = workspaceWitnesses.every((witness) =>
-      PluginBuildEnvironmentWitness.holds(
-        witness,
-        "descriptor-workspace-publication",
-        currentWorkspaceReadings,
-      ),
-    );
+    const workspacesQualified =
+      sourcesQualified &&
+      (compilerWitness.size === 0 ||
+        PluginBuildEnvironmentWitness.holds(compilerWitness)) &&
+      workspaceWitnesses.every((witness) =>
+        PluginBuildEnvironmentWitness.holds(
+          witness,
+          "descriptor-workspace-publication",
+          currentWorkspaceReadings,
+        ),
+      );
     const descriptorReadsDeclared = loadedEntries.every(
       (entry) =>
         entry.observationsComplete && declaresHostInputReads(entry.plugin),
@@ -1393,6 +1476,7 @@ export namespace loadProjectPlugins {
                   undefined,
                   effectiveSourceIdentities,
                   currentWorkspaceReadings,
+                  project.root,
                 ),
             }),
           ]),
@@ -2800,10 +2884,7 @@ function pluginBuildDirectories(
     packageDir: string;
   }[],
   env: NodeJS.ProcessEnv,
-  projectRoot: string,
-  replacements?: Map<string, readonly string[]>,
-  readers?: Map<string, SourcePluginWorkspace.GoModReader>,
-  identities?: PluginContentIdentities.Store,
+  replacementDirectories: (moduleRoot: string) => readonly string[],
 ): string[] {
   const directories = new Set<string>();
   for (const record of records) {
@@ -2813,14 +2894,7 @@ function pluginBuildDirectories(
       ),
     );
     if (record.kind === "executable") {
-      for (const directory of pluginReplacementWatchDirectories(
-        record.moduleRoot,
-        env,
-        projectRoot,
-        replacements,
-        readers,
-        identities,
-      ))
+      for (const directory of replacementDirectories(record.moduleRoot))
         directories.add(directory);
     }
     for (const contributor of record.contributors ?? [])
@@ -2841,42 +2915,6 @@ function pluginBuildDirectories(
 function declaredCompilerSource(env: NodeJS.ProcessEnv): string[] {
   const source = SourcePluginWorkspace.compilerSource(env);
   return source === undefined ? [] : [source];
-}
-
-/**
- * Discover known external replacement interests after the module is observed.
- * The load shares this best-effort watch projection, not package validity or a
- * cross-load manifest cache. Go metadata/build admission still owns errors.
- */
-function pluginReplacementWatchDirectories(
-  moduleRoot: string,
-  env: NodeJS.ProcessEnv,
-  projectRoot: string,
-  observed?: Map<string, readonly string[]>,
-  readers?: Map<string, SourcePluginWorkspace.GoModReader>,
-  identities?: PluginContentIdentities.Store,
-): readonly string[] {
-  const previous = observed?.get(moduleRoot);
-  if (previous !== undefined) return previous;
-  let directories: readonly string[];
-  try {
-    // The load's store goes with the reader this registers first (#1739).
-    directories = pluginModuleReplaceDirectories(
-      moduleRoot,
-      env,
-      undefined,
-      undefined,
-      readers,
-      identities,
-      projectRoot,
-    ).map((replacement) => replacement.directory);
-  } catch {
-    // An unreadable manifest/tool is not valid metadata. The already observed
-    // module retains its repair path; actual proposal/build refusal propagates.
-    directories = [];
-  }
-  observed?.set(moduleRoot, directories);
-  return directories;
 }
 
 /**

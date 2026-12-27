@@ -143,6 +143,12 @@ export function buildSourcePlugin(opts: {
    */
   environmentWitnesses?: Map<string, PluginBuildEnvironmentWitness.Record>;
 
+  /** The replacement lookups consumed by this build's cache key. */
+  onReplacements?: (
+    moduleRoot: string,
+    rows: readonly IPluginModuleReplaceDirectory[],
+  ) => void;
+
   /**
    * The successful workspace's external proof and source-replay eligibility. An
    * adopted binary also lends its final observations for the loader's immediate
@@ -419,6 +425,7 @@ function buildSourcePluginAttempt(
     identities,
     onReplacements: (rows) => {
       keyedReplacements = rows;
+      opts.onReplacements?.(dir, rows);
     },
     overlayDirs,
     projectRoot: opts.baseDir,
@@ -612,7 +619,10 @@ function buildSourcePluginAttempt(
     const binaryName = process.platform === "win32" ? "plugin.exe" : "plugin";
     const binaryPath = path.join(cacheDir, binaryName);
     OwnedSynchronousProcess.checkpoint();
-    if (fs.existsSync(binaryPath) && PluginBinaryUse.holds(cacheDir)) {
+    if (
+      PluginBinaryUse.published(binaryPath) &&
+      PluginBinaryUse.holds(cacheDir)
+    ) {
       requireBuildEnvironment(
         environmentWitness,
         opts.pluginName,
@@ -1431,7 +1441,7 @@ function publishBuiltBinary(
       const code = (error as NodeJS.ErrnoException).code;
       if (
         (code === "EEXIST" || code === "EPERM" || code === "EACCES") &&
-        fs.existsSync(binaryPath)
+        PluginBinaryUse.published(binaryPath)
       ) {
         return;
       }

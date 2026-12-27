@@ -12,11 +12,11 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * 1. Distinguish absent sources, files and directories at internal/batch.
  * 2. Merge the batch tag into caller and stored flags without mutation.
- * 3. Remove the injected tag while preserving caller tags in cache inputs.
+ * 3. Preserve lookalike tags and leave malformed syntax to Go.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls production CompilerTarget.buildEnv and withoutTag over temporary compiler source directories and a temporary GOENV file, asserting exact GOFLAGS values, input immutability and caller tag preservation.
+ * @evidence contracts/testing.md#behavioral-verification Calls production CompilerTarget.buildEnv over temporary compiler source directories and a temporary GOENV file, asserting exact GOFLAGS values, input immutability and caller tag preservation.
  * @evidence contracts/testing.md#independent-expectations Expected GOFLAGS values, tag names (ttsc_compiler_batch and ttsc_typescript_7_1) and line results come directly from the compiler batch contract and Go's -tags=a,b flag syntax rather than the implementation under test.
- * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across caller tags, stored GOFLAGS, already-present tags, an empty variable over stored flags, legacy lists whose tags hold a comma, a space, an apostrophe or both quotes, and lookalike tags in withoutTag.
+ * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across caller tags, stored GOFLAGS, already-present tags, an empty variable over stored flags, legacy lists whose tags hold a comma, a space, an apostrophe or both quotes, and lookalike tags in buildEnv.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` reports the stored GOFLAGS of the temporary GOENV file.
  */
 export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): void {
@@ -131,47 +131,26 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
   }
   fs.rmSync(stored, { force: true });
 
-  // withoutTag removes ttsc_compiler_batch alone and with ttsc_typescript_7_1, keeping lookalikes and caller flags.
   for (const [flags, expected] of [
-    ["-tags=ttsc_compiler_batch", ""],
+    ["-tags=ttsc_compiler_batch", "-tags=ttsc_compiler_batch"],
     [
       "-tags=ttsc_typescript_7_1,ttsc_compiler_batch",
-      "-tags=ttsc_typescript_7_1",
-    ],
-    [
-      "-mod=mod -tags=netgo,ttsc_typescript_7_1,ttsc_compiler_batch -v",
-      "-mod=mod -tags=netgo,ttsc_typescript_7_1 -v",
+      "-tags=ttsc_typescript_7_1,ttsc_compiler_batch",
     ],
     [
       "--tags=ttsc_compiler_batchx -trimpath",
-      "--tags=ttsc_compiler_batchx -trimpath",
+      "--tags=ttsc_compiler_batchx,ttsc_compiler_batch -trimpath",
     ],
     [
-      "'-ldflags=-s  -w' '-tags=netgo ttsc_typescript_7_1 ttsc_compiler_batch'",
-      "'-ldflags=-s  -w' -tags=netgo,ttsc_typescript_7_1",
+      "-tags=old '-tags=ttsc_compiler_batch'",
+      "-tags=old -tags=ttsc_compiler_batch",
     ],
-    ["-tags=old '-tags=ttsc_compiler_batch'", "-tags=old -tags="],
-    ["'-tags=unclosed", "'-tags=unclosed"],
   ] as const)
     assert.equal(
-      CompilerTarget.withoutTag(flags),
+      buildEnv({ ...declaredBase, GOFLAGS: flags }, "7.1").GOFLAGS,
       expected,
-      `withoutTag(${flags})`,
     );
 
   const malformed = { ...declaredBase, GOFLAGS: "'-tags=unclosed" };
   assert.equal(buildEnv(malformed, "7.1"), malformed);
-
-  for (const line of ["7.1"] as const)
-    assert.equal(
-      CompilerTarget.withoutTag(
-        CompilerTarget.buildEnv(
-          { ...declaredBase, GOFLAGS: "-mod=mod -tags=netgo" },
-          line,
-          root,
-        ).GOFLAGS!,
-      ),
-      "-mod=mod -tags=netgo",
-      `withoutTag inverts buildEnv for ${line}`,
-    );
 }

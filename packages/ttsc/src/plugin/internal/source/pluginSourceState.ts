@@ -77,6 +77,8 @@ export function pluginSourceState(
                 env: options.env,
                 sources: [directory],
               }),
+          undefined,
+          options.projectRoot,
         ));
   return crypto
     .createHash("sha256")

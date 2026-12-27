@@ -8,11 +8,16 @@ import { DiscoveryManifestProjection } from "./load/DiscoveryManifestProjection"
 import { HostInputObservationPhase } from "./load/HostInputObservationPhase";
 import { hashHostInputPaths } from "./load/hashHostInputPaths";
 import { realpathHostInputPaths } from "./load/realpathHostInputPaths";
+import { PluginBinaryUse } from "./source/PluginBinaryUse";
 import { PluginContentIdentities } from "./source/PluginContentIdentities";
+import { SourceBuildCacheLayout } from "./source/SourceBuildCacheLayout";
+import { acquirePluginBuildLock } from "./source/acquirePluginBuildLock";
+import { pluginSourceCacheConflict } from "./source/pluginSourceCacheConflict";
 import { pluginSourceFilesSignature } from "./source/pluginSourceFilesSignature";
 import { pluginSourceStateHolds } from "./source/pluginSourceStateHolds";
 import type { processPluginBuildEnvironment } from "./source/processPluginBuildEnvironment";
 import { recordCacheFileUse } from "./source/recordCacheFileUse";
+import { releasePluginBuildLock } from "./source/releasePluginBuildLock";
 
 /**
  * Read the recorded answer for a project, or `null` when there is none that is
@@ -33,8 +38,9 @@ import { recordCacheFileUse } from "./source/recordCacheFileUse";
  * fresh separability evidence are available; unavailable evidence also causes a
  * content read, even without a known metadata change. These sequential checks
  * rely on producer declarations and native metadata semantics. Each absolute
- * binary path must still name a regular file. This check does not establish
- * executable permissions, byte identity or future availability.
+ * binary path must still name an ordinary file. Resolvers also reserve each
+ * binary under its cache key so cooperating collectors preserve it while
+ * this process uses the answer. External removal remains possible.
  *
  * @evidence contracts/common.md#principled-implementation Shape/version, both host-input snapshots, every plugin source's build state and binary presence must all hold before returning the recorded answer; any unproved premise yields null for real project discovery.
  * @evidence contracts/common.md#clear-and-simple-design One reader owns entry acceptance while shared format, source-build proof and input-observation helpers own their distinct identities.
@@ -43,7 +49,7 @@ import { recordCacheFileUse } from "./source/recordCacheFileUse";
  * @evidence contracts/portability.md#os-neutral-implementation Native fs and shared path/realpath observers preserve input spelling/physical projections and query binary presence. Metadata acceleration requires matching device-clock witnesses without inferring precision or case from an OS name; binary contents are not independently identified here.
  * @evidence contracts/performance.md#efficient-algorithms Full entry read/JSON/shape/map checks, host file hashes and realpaths precede source population/signature walks and binary presence queries. Signature reuse avoids source-content reads only under recorded digest/separation premises; other cases hash content, and mismatched state can refresh build environment. Delegated authority/root/executable observation, probe operations and path/key/numeric/record/file bytes contribute native work and transient storage.
  * @evidence contracts/performance.md#reuse-equivalent-work One project/version entry can answer every capability while its recorded hash/physical/source-build projections pass the sequential checks. Metadata acceleration assumes native write/stamp semantics and producer completeness; unavailable observations refuse reuse, without claiming atomic or complete-world identity.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Parsed entry data transfers to the caller. Usage refresh and transient clock-probe removal are attempted by their owners and can skip/fail; default pruning has its own interval/protection/failure policy, while explicit roots remain caller-owned. This reader imposes no entry/input/output byte ceiling.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Key acquisition pairs with release in finally. The reader keeps one reservation per distinct key until exit, including earlier keys if a later admission fails. Parsed entry data transfers to the caller. Usage refresh and transient clock-probe removal can fail. No byte ceiling applies.
  */
 export function readCapabilityResolution(options: {
   /** Invocation directory included in the shared cache-entry identity. */
@@ -70,6 +76,9 @@ export function readCapabilityResolution(options: {
    * key computation when the caller already computed it for the same inputs.
    */
   file?: string;
+
+  /** A resolver returning executable paths must reserve each owned entry. */
+  reserveBinaries?: boolean;
 
   /** Reader of the build environment, as `pluginSourceStateHolds` takes it. */
   readEnvironment?: typeof processPluginBuildEnvironment;
@@ -135,14 +144,60 @@ export function readCapabilityResolution(options: {
     )
       return null;
   try {
-    for (const plugin of entry.plugins)
-      if (!fs.statSync(plugin.binary).isFile()) return null;
+    const binaries = new Set(entry.plugins.map((plugin) => plugin.binary));
+    if (options.reserveBinaries && binaries.size !== 0) {
+      const root = path.join(
+        path.dirname(path.dirname(file)),
+        SourceBuildCacheLayout.PLUGIN_CACHE_DIRNAME,
+      );
+      if (
+        !fs.lstatSync(root).isDirectory() ||
+        pluginSourceCacheConflict([root], directories) !== undefined
+      )
+        return null;
+      const physical = fs.realpathSync.native(root);
+      for (const binary of binaries)
+        if (!reserveBinary(binary, root, physical)) return null;
+    } else
+      for (const binary of binaries)
+        if (!PluginBinaryUse.published(binary)) return null;
   } catch {
     return null;
   }
   if (CapabilityResolutionFormat.canRecord(file, directories))
     recordCacheFileUse(file);
   return entry;
+}
+
+/** A capability record can name only a key of its own plugin cache. */
+function reserveBinary(binary: string, root: string, physical: string): boolean {
+  const directory = path.dirname(binary);
+  const key = path.basename(directory);
+  const name = process.platform === "win32" ? "plugin.exe" : "plugin";
+  if (
+    !/^[0-9a-f]{32}$/.test(key) ||
+    (binary !== path.join(root, key, name) &&
+      binary !== path.join(physical, key, name))
+  )
+    return false;
+  const admitted = (): boolean =>
+    fs.lstatSync(directory).isDirectory() &&
+    fs.realpathSync.native(directory) === path.join(physical, key) &&
+    PluginBinaryUse.published(binary);
+  if (!admitted()) return false;
+  if (PluginBinaryUse.holds(directory)) return true;
+  // Collection can win between validation and acquisition. Never recreate
+  // an entry on this path or register a reader through a redirected key.
+  const lock = `${directory}.lock`;
+  const lease = acquirePluginBuildLock(lock);
+  if (lease === null) return false;
+  try {
+    if (!admitted()) return false;
+    PluginBinaryUse.retain(directory);
+    return true;
+  } finally {
+    releasePluginBuildLock(lock, lease);
+  }
 }
 
 /**

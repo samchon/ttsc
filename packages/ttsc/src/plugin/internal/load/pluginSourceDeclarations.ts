@@ -18,7 +18,7 @@
 export function pluginSourceDeclarations(
   aliases: ReadonlyMap<string, string>,
   compiler: string | undefined,
-  inputs: readonly string[],
+  inputs: readonly string[] | ReadonlySet<string>,
   realpaths: Readonly<Record<string, string | null>>,
 ): {
   unobserved: string[];
@@ -29,9 +29,10 @@ export function pluginSourceDeclarations(
   const declarations = [...aliases.keys()];
   if (compiler !== undefined && !aliases.has(compiler))
     declarations.push(compiler);
-  const known = declarations.length > 1 ? new Set(inputs) : undefined;
+  const known =
+    "has" in inputs || declarations.length <= 1 ? inputs : new Set(inputs);
   const unobserved = declarations.filter(
-    (file) => !(known?.has(file) ?? inputs.includes(file)),
+    (file) => !("has" in known ? known.has(file) : known.includes(file)),
   );
   let physical: Set<string> | undefined;
   return {

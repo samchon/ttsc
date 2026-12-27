@@ -51,8 +51,8 @@ export function readPluginBuildEnvironment(
   projectRoot?: string,
 ): string {
   const identity = [
-    // Earlier answers can omit SDK membership on an open tick (#3371).
-    13,
+    // Earlier answers can omit caller-supplied compiler batch tags (#3459).
+    14,
     goBinary ?? null,
     directory,
     path.isAbsolute(directory) ? null : process.cwd(),

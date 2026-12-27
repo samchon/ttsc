@@ -26,7 +26,7 @@ import { readSourceBuildFile } from "./readSourceBuildFile";
  */
 export namespace GoWorkspaceEnvironment {
   // Earlier proofs can omit SDK membership on an open tick (#3371).
-  const KIND = "go-workspace-environment-v9";
+  const KIND = "go-workspace-environment-v10";
 
   /**
    * Skip a generated workspace probe only when the explicit local setting has

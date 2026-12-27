@@ -62,6 +62,9 @@ export namespace SourceBuildCacheLayout {
   /** Directory name of ttsc's cache root below `node_modules/.cache`. */
   export const TTSC_CACHE_DIRNAME = "ttsc";
 
+  /** Directory of compiled plugin entries under the selected cache. */
+  export const PLUGIN_CACHE_DIRNAME = "plugins";
+
   /** Directory name of ttsc's own Go object cache inside the cache root. */
   export const GO_BUILD_CACHE_DIRNAME = "go-build";
 

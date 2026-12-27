@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
-import { CompilerTarget } from "./CompilerTarget";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
@@ -55,7 +54,7 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  *   #1722); without it every process reads them.
  * @returns Whether the launcher handled the command without delegating and
  *   normalization of the reported settings completed.
- * @evidence contracts/common.md#principled-implementation Fixed artifact flags, observed compiler bytes/version, selected reported-or-fallback build values, named command executables and selected SDK files enter the same framed identity used by source-state reporting. Fallback values and metadata-qualified reuse are explicit premises, not complete observation of arbitrary toolchain inputs. GOFLAGS enters without ttsc's own build tags, so the caller's environment reproduces a 7.1 or compiler-batch load's digest; targets and compiler sources are separated by their overlay modules in the build key.
+ * @evidence contracts/common.md#principled-implementation Fixed artifact flags, observed compiler bytes/version, selected reported-or-fallback build values, named command executables and selected SDK files enter the same framed identity used by source-state reporting. Fallback values and metadata-qualified reuse are explicit premises, not complete observation of arbitrary toolchain inputs. The effective GOFLAGS value includes every tag Go receives, whether supplied by the caller or selected by the compiler source.
  * @evidence contracts/common.md#clear-and-simple-design Private helpers separate compiler identity, Go-reported settings, external variables and SDK content while sharing one hash sink and optional pre-read witness.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Cache signatures use observed metadata and effective Go settings. Only a matched installed platform package can stand for its SDK tree. The mutable-SDK fallback needs a complete content witness for reuse.
  * @evidence contracts/common.md#meaningful-documentation Native documentation names the input classes and witness purpose; private comments explain context-sensitive compiler memoization and SDK exclusions without treating a passing check as proof.
@@ -77,7 +76,7 @@ export function hashPluginBuildEnvironment(
   // Fixed artifact policy must invalidate binaries and reported source states
   // together, including binaries cached before this policy was introduced.
   hash.update(
-    JSON.stringify(["source-build-flags", GoSourceInputs.BUILD_FLAGS]),
+    JSON.stringify(["source-build-flags", 2, GoSourceInputs.BUILD_FLAGS]),
   );
   if (goBinary !== undefined) {
     GoEnvironmentReading.witnessToolchain(goBinary, directory, env, witness);
@@ -457,12 +456,6 @@ function normalizeGoBuildEnvValue(
       if (packaged !== undefined) return packaged;
     }
     return resolveGoRootCacheIdentity(value, filesystem, witness, identities);
-  }
-  if (key === "GOFLAGS") {
-    // Omit only the synthesized compiler batch hook. A reader can then
-    // reproduce the build's source state from the caller's original flags,
-    // including any compiler tags the caller supplied.
-    return CompilerTarget.withoutTag(value);
   }
   if (GO_BUILD_COMMAND_ENV_KEYS.has(key)) {
     return `${value}\0${resolveCommandCacheIdentity(
