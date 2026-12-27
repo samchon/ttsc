@@ -36,6 +36,8 @@ func TestPutRepairsBesidePeer(t *testing.T) {
   sum := sha256.Sum256([]byte("body"))
   output := hex.EncodeToString(sum[:])
   body := filepath.Join(root, "overlay", "bodies", output)
+  // Opening a store creates the directory the damaged body lies in.
+  first, peer := open(), open()
   if err := os.WriteFile(body, []byte("edit"), 0600); err != nil {
     t.Fatal(err)
   }
@@ -55,7 +57,6 @@ func TestPutRepairsBesidePeer(t *testing.T) {
       t.Fatalf("Go reads %q %v", raw, err)
     }
   }
-  first, peer := open(), open()
   repaired := false
   first.verifyBody = func(reader io.Reader, value mapping) error {
     err := verifyBody(reader, value)
