@@ -32,6 +32,8 @@ export async function test_typescript_loader_finds_a_source_without_a_failed_loo
     "entry.ts": "",
     "main.ts": "",
     "main.js": "",
+    "view.tsx": "",
+    "view.js": "",
     "folder/index.ts": "",
     tool: "",
     "tool.ts": "",
@@ -66,6 +68,7 @@ export async function test_typescript_loader_finds_a_source_without_a_failed_loo
 
   for (const [specifier, found] of [
     ["./main", url("main.ts")],
+    ["./view", url("view.tsx")],
     ["./folder", url("folder/index.ts")],
     ["./tool", "./tool"],
     ["./main.js", "./main.js"],

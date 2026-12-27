@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 const { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } = fs;
 
 /** Changes when the entry layout or a derivation below changes. */
-const REVISION = 2;
+const REVISION = 3;
 
 /** The store the loaders share, inside the checkout's ignored cache folder. */
 export function openTranspileStore() {
@@ -81,7 +81,7 @@ export function createTranspileStore({ checkout, directory, version, load }) {
   return {
     /**
      * Compile one module with TypeScript's single-file transpiler, with its
-     * source map inlined.
+     * source map inlined. JSX becomes calls of the runtime that React exports.
      *
      * The map leaves the source out. Node decodes every map when it loads the
      * module, and reads the source from its file for the rare error it prints.
@@ -99,6 +99,7 @@ export function createTranspileStore({ checkout, directory, version, load }) {
             compilerOptions: {
               esModuleInterop,
               inlineSourceMap: true,
+              jsx: ts.JsxEmit.ReactJSX,
               module: ts.ModuleKind[module],
               target: ts.ScriptTarget.ESNext,
             },

@@ -161,7 +161,8 @@ function importsTypia(specifier, { conditions, parentURL }) {
 // namespaces these sources use. Registering the extension lets the ordinary
 // CommonJS resolver find `name.ts` for `require("name")` and gives that module
 // the same compilation as the import path.
-createRequire(import.meta.url).extensions[".ts"] = (module, filename) => {
+const { extensions } = createRequire(import.meta.url);
+extensions[".ts"] = extensions[".tsx"] = (module, filename) => {
   module._compile(compileCommonjs(filename), filename);
 };
 
@@ -171,7 +172,7 @@ export const hooks = registerHooks({
     // These owners emit CommonJS. Preserve their dependency export conditions,
     // __dirname and require cache while compiling the authored source in units.
     if (
-      url.endsWith(".ts") &&
+      /\.tsx?$/.test(url) &&
       commonjsSources.some((prefix) => url.startsWith(prefix))
     ) {
       const filename = fileURLToPath(url);
