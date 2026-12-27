@@ -213,11 +213,13 @@ export namespace AuthoredWatchLoop {
     };
     let delegate!: ConstructorParameters<typeof WorkspaceProjectWatch>[1];
     let topology!: AsyncWatchTopology;
+    let clock = 0;
     const edges: Edges = {
-      // No time passes. A batch ends once the topology has told every change
-      // it was given before, so a slow machine cannot split one.
-      delay: (start) =>
+      // Only the requested timer advances the clock. Drain the notifications
+      // before its callback so a slow machine cannot split a batch.
+      delay: (start, milliseconds) =>
         setTimeout(() => {
+          clock += milliseconds;
           void topology.whenIdle().then(start, () => {
             // The watch closed, or its thread was lost.
           });
@@ -227,6 +229,7 @@ export namespace AuthoredWatchLoop {
         return () => void signals.delete(signal);
       },
       host: host as unknown as Edges["host"],
+      now: () => clock,
       pool: () =>
         new ResidentCheckProcessPool(
           undefined,

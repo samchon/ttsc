@@ -4262,7 +4262,33 @@ jobs:
             git restore --source=HEAD --worktree -- @positionalOwners
             if ($LASTEXITCODE) { throw 'Cannot restore the shared positional output decision' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional)
+          $queuedEdits = @(
+            [pscustomobject]@{
+              issue = '3443'
+              unit = 'test-ttsc'
+              name = 'watch_build_keeps_the_first_timer_during_continuous_edits'
+              reason = 'endless batch after 480 ms behind a build'
+            }
+            [pscustomobject]@{
+              issue = '3443'
+              unit = 'test-ttsc'
+              name = 'watch_loop_answers_for_every_part_it_joins'
+              reason = 'second edit at 79 ms before the build ends at 80 ms'
+            }
+          )
+          $timers = @(
+            'packages/ttsc/src/launcher/internal/watch/WatchBatch.ts'
+            'packages/ttsc/src/launcher/internal/watch/runWatch.ts'
+          )
+          try {
+            git restore --source=5fd48c05ff351a0d7a670bc366f76b7f71181d1c --worktree -- @timers
+            if ($LASTEXITCODE) { throw 'Cannot restore the original watch timer' }
+            Invoke-AuditedUnits '5fd48c05f' $queuedEdits
+          } finally {
+            git restore --source=HEAD --worktree -- @timers
+            if ($LASTEXITCODE) { throw 'Cannot restore the queued edit timing' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

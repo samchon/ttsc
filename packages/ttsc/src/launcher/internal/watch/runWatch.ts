@@ -43,12 +43,12 @@ import { watchChangeWaited } from "./watchChangeWaited";
  *   watch works through; the real ones by default.
  * @returns The status known so far, which is a failure only when nothing could
  *   be started.
- * @evidence contracts/common.md#principled-implementation A cycle's report stands only at the membership revision it began with, and everything heard meanwhile requests the next cycle; the marker follows the registration of the cycle's inputs.
+ * @evidence contracts/common.md#principled-implementation A cycle publishes its report at the membership revision it began with. The first change during the cycle starts the wait and the last subsequent arrival can extend it within the limit.
  * @evidence contracts/common.md#clear-and-simple-design One loop owns scheduling, output order and shutdown; the topology hears, the session builds and the workspace watch owns delegated projects.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Silence never stands for idleness: a settle request is answered from the state of every owner. A shutdown failure is reported, not dropped.
  * @evidence contracts/common.md#meaningful-documentation The prose states when the call returns, what joins which build and what closing waits for.
  * @evidence contracts/portability.md#os-neutral-implementation Signals and the parent channel come from the process edge, and messages name paths through the physical path resolver.
- * @evidence contracts/performance.md#efficient-algorithms Each step of a batch asks the root and each project heard since the step before once for queued notifications. A single edit takes one step. Independent ports answer in parallel. The initial build needs no round trip. Each cycle pays for its build and the reconciliation of its report.
+ * @evidence contracts/performance.md#efficient-algorithms Only the first change consults system latency. Further changes queued during a build each read the monotonic clock once. Each step asks the root and projects heard since the previous step for queued notifications in parallel. The first build needs no round trip. Each cycle pays for the build and reconciliation.
  * @evidence contracts/performance.md#reuse-equivalent-work Delegated projects share resident processes. A build's Program answers the watch's membership. After a plugin watch fails, each subsequent cycle selects execution again without scheduling a cycle just for the loss.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A batch retains one callback per contributing project until the build starts or the watch closes. Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
  */
@@ -67,7 +67,7 @@ export function runWatch(
   ) => Promise<number>,
   edges: WatchEdges = NATIVE_EDGES,
 ): number {
-  const { host } = edges;
+  const { host, now } = edges;
   const cwd = path.resolve(options.cwd ?? process.cwd());
   let topology: AsyncWatchTopology | undefined;
   const invocation = {
@@ -98,7 +98,8 @@ export function runWatch(
   let active: Promise<void> | undefined;
   let closing: Promise<void> | undefined;
   let rerunRequestedAt: number | undefined;
-  const batch = new WatchBatch(() => deliverBatch(), edges.delay);
+  let lastQueuedChangeAt: number | undefined;
+  const batch = new WatchBatch(() => deliverBatch(), edges.delay, now);
   const settlement = new WatchSettlement();
   let completedBuilds = 0;
   // The root project and every delegated project share the resident processes
@@ -316,7 +317,6 @@ export function runWatch(
   const trigger = (change?: WatchInputChange, reload = false) => {
     if (closed) return;
     pendingChanges.push(change, reload);
-    batch.hear();
     schedule(change);
   };
   // A delegated workspace project's own watch reports its edits. Alone, they
@@ -332,24 +332,32 @@ export function runWatch(
       if (delivering !== 0) joinDelivery(flush());
     }
     pendingChanges.pushDelegated();
-    batch.hear();
     schedule(change);
   };
   const schedule = (change?: WatchInputChange) => {
     settlement.changed();
     // The first build drains notifications delivered before the refresh reply.
     // A batch that waits already counts from its first change.
-    if (!started || batch.open) return;
+    if (!started) return;
+    if (batch.open) return batch.hear();
     if (running) {
-      rerunRequestedAt ??= performance.now() - edges.waited(change);
+      // Only the first change sets the deadline. A later notification
+      // can fall in the final step while this build still runs (#3443).
+      if (rerunRequestedAt === undefined)
+        rerunRequestedAt = now() - edges.waited(change);
+      else lastQueuedChangeAt = now();
       return;
     }
-    const elapsed =
-      rerunRequestedAt === undefined
-        ? edges.waited(change)
-        : performance.now() - rerunRequestedAt;
+    if (rerunRequestedAt === undefined)
+      return batch.start(edges.waited(change));
+    const end = now();
+    batch.start(
+      end - rerunRequestedAt,
+      lastQueuedChangeAt === undefined ? undefined : end - lastQueuedChangeAt,
+      end,
+    );
     rerunRequestedAt = undefined;
-    batch.start(elapsed);
+    lastQueuedChangeAt = undefined;
   };
 
   const close = (): Promise<void> => {
@@ -746,6 +754,9 @@ type WatchEdges = {
     stdout: OutputStream;
   };
 
+  /** Monotonic milliseconds for the queue and its timers. */
+  now: () => number;
+
   /** Own the resident processes every project of the watch shares. */
   pool: () => ResidentCheckProcessPool;
 
@@ -781,6 +792,7 @@ const NATIVE_EDGES: WatchEdges = {
   delay: setTimeout,
   hold: HeldTerminationSignals.hold,
   host: process,
+  now: () => performance.now(),
   pool: () => new ResidentCheckProcessPool(),
   session: (pool) => new ResidentCheckWatchSession(pool),
   topology: (...request) => new AsyncWatchTopology(...request),

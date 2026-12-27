@@ -11,11 +11,11 @@ import { WatchBatch } from "../../../../../packages/ttsc/src/launcher/internal/w
  * 2. Hear edits before the last step, during it and during its delivery.
  * 3. Hear one in every step: the batch ends about 500 ms after it began, and the
  *    next one has its own steps.
- * 4. Close a batch that waits.
+ * 4. Count time spent behind a build toward the limit. Close a waiting batch.
  *
  * @evidence contracts/testing.md#behavioral-verification The batch itself starts the timers of the case, which record what they were asked for, and the case runs them.
  * @evidence contracts/testing.md#independent-expectations Issue #2117 requires that edits cannot starve a build. Issue #3443 states the 60 ms, the steps of 20 ms and the limit of about 500 ms.
- * @evidence contracts/testing.md#distinguishing-cases An edit before the last step, one during it and one brought by the delivery differ. A batch without a limit or with steps left over from the last one fails the third part.
+ * @evidence contracts/testing.md#distinguishing-cases A late arrival during the timer or delivery extends the wait. Delays of 480, 490 and 500 ms leave 20, 10 and zero milliseconds respectively. The first timer fires at 495 or 510 ms with five or zero milliseconds left to schedule. A late reply also counts toward the deadline. A new batch has its own allowance.
  * @evidence contracts/testing.md#execution-ownership In-process unit; the timer is a function of the case, so no time passes and no global changes.
  */
 export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
@@ -23,6 +23,7 @@ export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
     const waits: number[] = [];
     let due: (() => void) | undefined;
     let deliveries = 0;
+    let clock = 0;
     const batch = new WatchBatch(
       () => ++deliveries,
       (start, milliseconds) => {
@@ -31,15 +32,16 @@ export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
         due = start;
         return setTimeout(() => {}, 0);
       },
+      () => clock,
     );
-    const expire = (): void => {
+    const expire = (late = 0): void => {
+      clock += waits.at(-1)! + late;
       const start = due!;
       due = undefined;
       start();
     };
     const open = (elapsed: number): void => {
       waits.length = deliveries = 0;
-      batch.hear();
       batch.start(elapsed);
       assert.equal(batch.open, true);
     };
@@ -76,19 +78,53 @@ export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
     assert.deepEqual(waits, [40, 20, 20, 20]);
     assert.equal(deliveries, 3);
 
-    for (const round of ["first", "next"]) {
-      open(0);
-      expire();
+    for (const [elapsed, remaining] of [
+      [0, 500],
+      [480, 20],
+      [490, 10],
+      [500, 0],
+      [710, 0],
+      [0, 500],
+    ] as const) {
+      open(elapsed);
+      if (elapsed === 0) expire();
       do {
         batch.hear();
         expire();
       } while (!batch.complete());
       assert.equal(
         waits.reduce((sum, wait) => sum + wait),
-        500,
-        `the ${round} endless batch`,
+        remaining,
+        `endless batch after ${elapsed} ms behind a build`,
       );
     }
+
+    // The first timer arrives at 495 ms. A queued change at the end of
+    // the five remaining milliseconds cannot extend the wait.
+    open(0);
+    expire(455);
+    batch.hear();
+    expire();
+    assert.equal(batch.complete(), true);
+    assert.deepEqual(waits, [40, 5]);
+
+    // The first timer has already yielded and exhausted the budget.
+    open(0);
+    expire(470);
+    assert.equal(deliveries, 1);
+    assert.equal(batch.open, true);
+    batch.hear();
+    assert.equal(batch.complete(), true);
+    assert.deepEqual(waits, [40]);
+
+    // Notification delivery runs across the deadline.
+    open(0);
+    expire();
+    expire();
+    clock += 450;
+    batch.hear();
+    assert.equal(batch.complete(), true);
+    assert.deepEqual(waits, [40, 20]);
 
     open(0);
     batch.close();

@@ -51,7 +51,7 @@ type Watch = ReturnType<typeof open>;
  *
  * @evidence contracts/testing.md#behavioral-verification The real runWatch runs; the calls it makes on its parts, what it prints, its replies and its exit code are compared.
  * @evidence contracts/testing.md#independent-expectations Transcripts, messages and statuses are authored literals, and each argument is compared with the object the row handed in.
- * @evidence contracts/testing.md#distinguishing-cases A timer runs before the last change arrives. One edit, a burst and an endless writer differ in when the build starts. Delivery, refusal and shutdown lead to different build counts and statuses. Coverage loss and complete batches, and file and project watches are checked separately.
+ * @evidence contracts/testing.md#distinguishing-cases One edit, a burst and an endless writer differ in when the build starts. Root and delegated edits during a build distinguish a quiet last interval from one with a change. Moving a write from 440 to 459 ms lets the same build take the edit at 465 ms. Delivery, refusal and shutdown lead to different build counts and statuses. Coverage loss and complete batches, and file and project watches are checked separately.
  * @evidence contracts/testing.md#execution-ownership The unit owns one temporary project and supplies every part, so no process, thread or native watcher starts.
  */
 export async function test_watch_loop_answers_for_every_part_it_joins(): Promise<void> {
@@ -93,6 +93,7 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
     ] satisfies Rows[number],
     ...delivery(root),
     ...bursts(root),
+    ...queuedBursts(root),
     ...ends(root),
   ]) {
     try {
@@ -172,9 +173,12 @@ function bursts(root: string): Rows {
     let opened = false;
     const starts: number[] = [];
     const pass = (milliseconds: number): void => {
-      clock += milliseconds;
-      for (; writes.length !== 0 && writes[0]! <= clock; writes.shift())
+      const end = clock + milliseconds;
+      while (writes.length !== 0 && writes[0]! <= end) {
+        clock = writes.shift()!;
         watch.edit();
+      }
+      clock = end;
     };
     const watch: Watch = open(root, {
       build: () => {
@@ -185,6 +189,7 @@ function bursts(root: string): Rows {
         return {};
       },
       once: false,
+      now: () => clock,
       passes: pass,
     });
     try {
@@ -228,6 +233,17 @@ function bursts(root: string): Rows {
       },
     ],
     [
+      "a burst that continues after a running build",
+      async () => {
+        // The first build ends at 460 ms. Only the second schedule has
+        // a quiet interval before that, so its last edit needs a new build.
+        const busy = await run([0, 400, 459, 465]);
+        const quiet = await run([0, 400, 440, 465]);
+        assert.deepEqual(busy.starts, [60, 500]);
+        assert.deepEqual(quiet.starts, [60, 460, 860]);
+      },
+    ],
+    [
       "a tool that never pauses",
       async () => {
         const { starts } = await run(every(10, 700));
@@ -236,10 +252,49 @@ function bursts(root: string): Rows {
           500,
           `a tool that never pauses was built after ${starts[0]} ms`,
         );
-        assert.equal(starts.length, 2, "what it wrote later takes a build");
+        assert.deepEqual(starts, [500, 900]);
       },
     ],
   ];
+}
+
+/** Edits in the last interval of a running build count too (#3443). */
+function queuedBursts(root: string): Rows {
+  const cases = [
+    { last: 40, end: 50, waits: [10] },
+    { last: 41, end: 50, waits: [10, 20] },
+    { last: 40, end: 60, waits: [0] },
+    { last: 59, end: 60, waits: [0, 20] },
+    { last: 79, end: 80, waits: [0, 20], waited: 60 },
+    { last: 499, end: 500, waits: [0] },
+  ];
+  return cases.map(({ last, end, waits, waited }) => [
+    `second edit at ${last} ms before the build ends at ${end} ms`,
+    async () => {
+      let time = waited ?? 0;
+      const watch: Watch = open(root, {
+        now: () => time,
+        waited,
+        passes: (milliseconds) => {
+          time += milliseconds;
+        },
+        build: () => {
+          watch.edit();
+          time = last;
+          watch.delegation.onChange();
+          time = end;
+          return {};
+        },
+      });
+      try {
+        assert.equal(await watch.settle(), 2);
+        assert.deepEqual(watch.waits, waits);
+        assert.equal(watch.measured.length, 1);
+      } finally {
+        await watch.stop();
+      }
+    },
+  ]);
 }
 
 /** 1. */
@@ -835,6 +890,7 @@ interface Parts {
   env?: Record<string, string>;
   expired?: () => void;
   flush?: () => Promise<void>;
+  now?: () => number;
   /** Whether only the first build is the authored one. */
   once?: boolean;
   /** Hears how long each timer of a batch waited, before the timer acts. */
@@ -994,7 +1050,7 @@ function open(root: string, parts: Parts = {}) {
   // The wait of a batch.
   const measured: unknown[] = [];
   const waits: number[] = [];
-  let waitedInBatch = 0;
+  let timerElapsed = 0;
   const returned = runWatch(
     parseTtscBuildArgs([
       "--cwd",
@@ -1011,13 +1067,14 @@ function open(root: string, parts: Parts = {}) {
       return result.status;
     },
     {
-      // A batch ends with the turn of its first change.
+      // Advance only by the requested delay, regardless of machine load.
       delay: (start, milliseconds) => {
         waits.push(milliseconds);
         return setTimeout(() => {
           parts.passes?.(milliseconds);
+          timerElapsed += milliseconds;
           start();
-          if ((waitedInBatch += milliseconds) >= 60) parts.expired?.();
+          if (timerElapsed >= 60) parts.expired?.();
         }, 0);
       },
       hold: (signal, listener) => {
@@ -1029,6 +1086,7 @@ function open(root: string, parts: Parts = {}) {
         };
       },
       host: host as unknown as Edges["host"],
+      now: parts.now ?? (() => timerElapsed),
       pool: () => pool,
       session: (given) => {
         pools.push(given);

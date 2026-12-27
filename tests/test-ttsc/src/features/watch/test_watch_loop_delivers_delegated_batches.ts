@@ -53,6 +53,7 @@ export async function test_watch_loop_delivers_delegated_batches(): Promise<void
     const ports = new Map<string, WatchTopologyWorkerProtocol.Callbacks>();
     const pending = new Map<string, PromiseWithResolvers<void>>();
     let projects = [a, b, c];
+    let clock = 0;
     const edit = (project: string, name: string) =>
       ports.get(project)!.onInputChange({
         kind: "compiler",
@@ -107,7 +108,13 @@ export async function test_watch_loop_delivers_delegated_batches(): Promise<void
       false,
       async () => assert.fail("unexpected file build"),
       {
-        delay: (run) => setTimeout(run, 60),
+        // The guard releases one timer per request from expire().
+        delay: (run, milliseconds) =>
+          setTimeout(() => {
+            clock += milliseconds;
+            run();
+          }, 60),
+        now: () => clock,
         waited: () => 0,
         hold: (signal, listener) => {
           signals.set(signal, listener);
