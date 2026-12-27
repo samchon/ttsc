@@ -4,6 +4,7 @@ import (
   "bufio"
   "bytes"
   "encoding/json"
+  "errors"
   "fmt"
   "io"
   "maps"
@@ -148,8 +149,10 @@ type checkServeState struct {
 // driver.Session; an unknown path, an unreadable change or an invalidation
 // loads it again. A request with candidates checks nothing and compares the
 // resident Program's texts of those paths, and the lookups that missed them,
-// with the disk. Exit status 2 reports a startup, read or response-write
-// failure; check failures travel in each response.
+// with the disk. A process-wide compilation snapshot is refused at startup
+// because it would freeze reads across watch cycles. Startup, read and write
+// failures exit with status 2. A mapper shutdown error changes a successful
+// cycle to status 3, or a clean exit to status 3 at the end of the stream.
 //
 // @evidence contracts/common.md#principled-implementation Every request reports the current generation's diagnostics, linked check workspace inputs and hook outcome with check's status policy; residency is limited to Programs whose linked ProgramPlugins all answer through the non-mutating CheckProgram, and unknown or unreadable paths reload rather than guess.
 // @evidence contracts/common.md#clear-and-simple-design The loop owns the stream protocol while checkServeState owns the one resident Program and its reload policy.
@@ -170,7 +173,7 @@ func newAnswerMemory() *residentmemory.Releaser {
 
 // serveChecks runs the request loop check-serve and build-serve share. linked is
 // hostOptions' linked, and memory releases the garbage of the answers.
-func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []string, linked []any, memory *residentmemory.Releaser) int {
+func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []string, linked []any, memory *residentmemory.Releaser) (status int) {
   base, ok := parseHostOptions(command, args, io.Discard, errOut)
   if !ok {
     return 2
@@ -182,7 +185,9 @@ func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []str
   }
   base.noEmit = command == "check-serve"
   state := &checkServeState{command: command, base: base}
-  defer state.close()
+  defer func() {
+    status = reportProgramFinalization(errOut, status, state.close())
+  }()
   // The loop calls BeforeRequest when a request arrives and AfterAnswer once its
   // answer is written (#2017). A return cancels a release that waits for the
   // host to idle. It does not join a running one: exit returns the memory
@@ -210,31 +215,49 @@ func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []str
   }
 }
 
-func (s *checkServeState) close() {
+func (s *checkServeState) close() error {
+  var err error
   if s.session != nil {
-    _ = s.session.Close()
+    err = s.session.Close()
     s.session = nil
   }
-  s.closeRetired()
+  if s.retired != nil {
+    err = errors.Join(err, s.retired.Close())
+    s.retired = nil
+  }
+  return err
 }
 
 // retire drops the resident Program for a fresh load that may still take its
 // unchanged files. Such a load opens its own content mappers.
-func (s *checkServeState) retire() {
+func (s *checkServeState) retire() error {
   if s.session == nil {
-    return
+    return nil
   }
-  s.closeRetired()
-  _ = s.session.Program().ReleaseContentMappers()
+  // A load closes the retired session before installing its replacement.
+  // A failed release still detaches the mappers, so only lending remains safe.
   s.retired = s.session
   s.session = nil
+  return s.retired.Program().ReleaseContentMappers()
 }
 
-func (s *checkServeState) closeRetired() {
-  if s.retired != nil {
-    _ = s.retired.Close()
-    s.retired = nil
+// reportFinalization appends a shutdown diagnostic to any check diagnostics.
+func (r *checkServeResponse) reportFinalization(err error) {
+  if err != nil {
+    var message strings.Builder
+    r.Status = reportProgramFinalization(&message, r.Status, err)
+    r.Stderr += message.String()
   }
+}
+
+// panicked discards a partially checked session before another request.
+func (s *checkServeState) panicked(problem any) checkServeResponse {
+  response := checkServeResponse{
+    Status: 2,
+    Stderr: fmt.Sprintf("ttsc utility %s: request panicked: %v\n", s.command, problem),
+  }
+  response.reportFinalization(s.close())
+  return response
 }
 
 // handle answers one request line; a panic drops the resident Program.
@@ -242,11 +265,7 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
   response = checkServeResponse{Status: 2}
   defer func() {
     if recovered := recover(); recovered != nil {
-      s.close()
-      response = checkServeResponse{
-        Status: 2,
-        Stderr: fmt.Sprintf("ttsc utility %s: request panicked: %v\n", s.command, recovered),
-      }
+      response = s.panicked(recovered)
     }
     response.Telemetry.PID = os.Getpid()
     response.Telemetry.ProgramLoads = s.loads
@@ -263,7 +282,13 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
   if req.Lookups {
     return checkServeResponse{AnswersLookups: true, Lookups: s.lookups()}
   }
-  reused := s.apply(req)
+  reused, err := s.apply(req)
+  if err != nil {
+    response = checkServeResponse{ProgramFiles: []string{}}
+    response.reportFinalization(err)
+    s.listed = nil
+    return response
+  }
   response = s.check(reused)
   response.AnswersCandidates, response.AnswersLookups = true, true
   if req.ProgramFilesHeld && len(s.listed) != 0 && (reused || slices.Equal(response.ProgramFiles, s.listed)) {
@@ -314,13 +339,12 @@ func (s *checkServeState) membership(candidates []string) string {
 // preamble proof. Environment reads are checked even on an empty batch.
 // The fresh load still takes every file the dropped Program parsed that reads
 // the same.
-func (s *checkServeState) apply(req checkServeRequest) bool {
+func (s *checkServeState) apply(req checkServeRequest) (bool, error) {
   if req.Invalidate {
-    s.retire()
-    return false
+    return false, s.retire()
   }
   if s.session == nil {
-    return false
+    return false, nil
   }
   s.session.Program().ReportChanges(req.Changed, req.Complete)
   if len(req.External) != 0 {
@@ -348,8 +372,7 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   for _, location := range req.Changed {
     resolved, err := filepath.Abs(location)
     if err != nil {
-      s.retire()
-      return false
+      return false, s.retire()
     }
     previous := paths[resolved]
     if previous == visited {
@@ -366,33 +389,30 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
     members = append(members, resolved)
   }
   if !s.session.Accepts(members...) {
-    s.retire()
-    return false
+    return false, s.retire()
   }
   edits := make([]driver.SessionEdit, len(members))
   for index, member := range members {
     content, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(member))
     if !ok {
-      s.retire()
-      return false
+      return false, s.retire()
     }
     edits[index] = driver.SessionEdit{Path: member, Content: content}
   }
   // An update in place keeps the preamble the Program was loaded with.
   if suspect && !s.session.Program().PreambleIsCurrent() {
-    s.retire()
-    return false
+    return false, s.retire()
   }
   // A load here is the session reconstructing the Program, not a reuse.
   updates, loads := s.session.ApplyAll(edits)
   s.updates += updates
   s.loads += loads
-  return loads == 0
+  return loads == 0, nil
 }
 
 // check reports the current Program as one-shot check does, loading it first
 // when no resident Program survived apply.
-func (s *checkServeState) check(reused bool) checkServeResponse {
+func (s *checkServeState) check(reused bool) (response checkServeResponse) {
   var stdout, stderr bytes.Buffer
   opts := s.base
   // A resident Program re-checks only what upstream marks affected (#2011).
@@ -422,7 +442,10 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
         HostInputs: reports.HostInputs, HostInputHashes: reports.HostInputHashes,
       }
     }
-    s.closeRetired()
+    if err := s.close(); err != nil {
+      response.reportFinalization(errors.Join(err, loaded.Close()))
+      return response
+    }
     s.loads++
     reused = false
     prog = loaded
@@ -431,7 +454,12 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
     if emits || !loaded.HasMutatingLinkedCheckPlugins() {
       s.session = driver.NewSessionFromProgram(opts.cwd, overlay, loaded)
     } else {
-      defer loaded.Close()
+      defer func() {
+        if recovered := recover(); recovered != nil {
+          response = s.panicked(recovered)
+        }
+        response.reportFinalization(loaded.Close())
+      }()
     }
   } else {
     prog = s.session.Program()
@@ -443,7 +471,7 @@ func (s *checkServeState) check(reused bool) checkServeResponse {
   if !reused || len(files) == 0 {
     files = programFileNames(prog)
   }
-  response := checkServeResponse{ProgramFiles: files, TypeScriptDiagnosticsReported: true}
+  response = checkServeResponse{ProgramFiles: files, TypeScriptDiagnosticsReported: true}
   response.Telemetry.Reused = reused
   response.Telemetry.CheckedFiles = prog.CheckedFiles()
   if emits {

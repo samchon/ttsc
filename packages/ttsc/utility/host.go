@@ -702,6 +702,16 @@ func parseHostOptions(command string, args []string, stdout, stderr io.Writer) (
   if stderr == nil {
     stderr = io.Discard
   }
+  // A snapshot freezes reads for one invocation. These streams have no way
+  // to supply a new document for each edit. transform-serve parses "transform"
+  // per request and publishes that request's document before answering.
+  switch command {
+  case "serve", "check-serve", "build-serve":
+    if os.Getenv("TTSC_COMPILATION_SNAPSHOT") != "" {
+      fmt.Fprintf(stderr, "ttsc utility %s: TTSC_COMPILATION_SNAPSHOT cannot span resident edits\n", command)
+      return hostOptions{}, false
+    }
+  }
   fs := flag.NewFlagSet(command, flag.ContinueOnError)
   fs.SetOutput(stderr)
   cwd := fs.String("cwd", "", "project directory")
@@ -877,7 +887,7 @@ func loadUtilityProgram(opts hostOptions) (*driver.Program, []driver.PluginEntry
   }
   if driver.CountErrors(diags) != 0 {
     if prog != nil {
-      _ = prog.Close()
+      reportProgramFinalization(opts.stderr, 2, prog.Close())
     }
     return nil, nil, false
   }

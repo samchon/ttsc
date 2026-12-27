@@ -3,6 +3,7 @@ package utility
 import (
   "bufio"
   "encoding/json"
+  "errors"
   "fmt"
   "io"
   "os"
@@ -86,7 +87,10 @@ type serveUpdateResponse struct {
 // in and out are explicit so the request loop is testable; the utility-host
 // command wires them to os.Stdin and os.Stdout. Both must be usable nonnil
 // streams; the caller owns closing them.
-// Read or response-write failure terminates the request stream with status 2.
+// A process-wide compilation snapshot is refused at startup because it would
+// freeze reads across updates. Startup, read and response-write failures exit
+// with status 2. A mapper shutdown failure rejects the pending update before
+// it can replace the previous output.
 // Well-formed file/update replies preserve explicit incomplete observations
 // from the committed generation; malformed JSON receives an empty not-found
 // response without that field. Neither omission nor a cached reply establishes
@@ -106,7 +110,7 @@ func RunServe(in io.Reader, out io.Writer, args []string) int {
 
 // serveSources is RunServe with its error stream, its linked implementations
 // (hostOptions' linked) and the releaser of its answers as values.
-func serveSources(in io.Reader, out, errOut io.Writer, args []string, linked []any, memory *residentmemory.Releaser) int {
+func serveSources(in io.Reader, out, errOut io.Writer, args []string, linked []any, memory *residentmemory.Releaser) (status int) {
   opts, ok := parseHostOptions("serve", args, out, errOut)
   if !ok {
     return 2
@@ -118,7 +122,9 @@ func serveSources(in io.Reader, out, errOut io.Writer, args []string, linked []a
   observationsIncomplete := false
   opts.observationsIncomplete = &observationsIncomplete
   state := &serveState{opts: opts, overlay: overlay}
-  defer state.close()
+  defer func() {
+    status = reportProgramFinalization(errOut, status, state.close())
+  }()
   if !state.build() {
     return 2
   }
@@ -282,18 +288,29 @@ func (s *serveState) build() bool {
     return false
   }
   s.loads++
-  s.close()
-  _ = prog.ReleaseContentMappers()
+  err := prog.ReleaseContentMappers()
+  if err == nil && s.lender != nil {
+    err = s.lender.Close()
+  }
+  if err != nil {
+    reportProgramFinalization(opts.stderr, 0, errors.Join(err, prog.Close()))
+    return false
+  }
+  if opts.observationsIncomplete != nil {
+    *opts.observationsIncomplete = prog.PluginObservationsIncomplete()
+  }
   s.cache, s.sources, s.lender = map[string]string{}, nil, prog
   return true
 }
 
 // close releases the committed generation's Program.
-func (s *serveState) close() {
-  if s.lender != nil {
-    _ = s.lender.Close()
-    s.lender = nil
+func (s *serveState) close() error {
+  if s.lender == nil {
+    return nil
   }
+  lender := s.lender
+  s.lender = nil
+  return lender.Close()
 }
 
 // serveObservationCompleteness exposes only an explicit limitation. A nil result
@@ -316,11 +333,8 @@ func transformServeProgram(opts hostOptions) (*driver.Program, bool) {
   }
   if err := prog.ApplyLinkedPlugins(); err != nil {
     fmt.Fprintln(opts.stderr, err)
-    _ = prog.Close()
+    reportProgramFinalization(opts.stderr, 2, prog.Close())
     return nil, false
-  }
-  if opts.observationsIncomplete != nil {
-    *opts.observationsIncomplete = prog.PluginObservationsIncomplete()
   }
   return prog, true
 }

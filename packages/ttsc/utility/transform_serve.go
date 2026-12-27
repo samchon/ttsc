@@ -182,7 +182,7 @@ func RunSourceTransformServe(in io.Reader, out, errOut io.Writer, args []string,
 // runTransformServe runs the request loop of both servers. write is nil for the
 // linked transform, whose implementations linked holds as hostOptions' linked
 // does. memory releases the garbage of the answers.
-func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write sourceResponse, linked []any, memory *residentmemory.Releaser) int {
+func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write sourceResponse, linked []any, memory *residentmemory.Releaser) (status int) {
   if len(args) != 0 {
     fmt.Fprintf(errOut, "ttsc utility transform-serve: unexpected arguments %q; each request carries its own\n", args)
     return 2
@@ -199,7 +199,9 @@ func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write
     directory: directory,
     current:   directory,
   }
-  defer state.close()
+  defer func() {
+    status = reportProgramFinalization(errOut, status, state.close())
+  }()
   // An idle host returns the garbage of its answers, as check-serve does
   // (samchon/ttsc#2334). A return cancels a waiting release.
   defer memory.BeforeRequest()
@@ -257,11 +259,11 @@ type transformServeState struct {
 // answer runs one generation under the request's environment and writes its
 // frame and response.
 func (s *transformServeState) answer(request transformServeRequest, out, errOut io.Writer) error {
-  for _, project := range request.Release {
-    s.release(project)
-  }
   response := transformServeResponse{Nonce: request.Nonce}
-  if request.Args != nil {
+  for _, project := range request.Release {
+    response.Status = reportProgramFinalization(errOut, response.Status, s.release(project))
+  }
+  if request.Args != nil && response.Status == 0 {
     directory, err := residentcwd.Resolve(s.directory, request.Cwd, func() error { return s.enter(s.directory) })
     // An explicit path can be redirected between requests even when its
     // spelling stays the same. The dedicated SDK path omits cwd.
@@ -444,16 +446,27 @@ func setSnapshotPublish(publish *bool) func() {
 // and mappers must finish as they do in Close. The caller assigns an answer
 // only after both succeed, leaving the last delivered answer on failure.
 func (s *transformServeState) commit(project string, prog *driver.Program, next *transformGeneration) error {
-  if old := s.committed[project]; old != nil && old != prog {
-    _ = old.Close()
-  }
-  delete(s.committed, project)
-  delete(s.sessions, project)
+  old := s.committed[project]
   if !prog.CanLend() {
-    return prog.Close()
+    if old == prog {
+      return s.release(project)
+    }
+    if err := prog.Close(); err != nil {
+      return err
+    }
+    return s.release(project)
   }
-  snapshotErr := prog.PublishCompilationSnapshot()
-  mapperErr := prog.ReleaseContentMappers()
+  err := errors.Join(prog.PublishCompilationSnapshot(), prog.ReleaseContentMappers())
+  if old != prog {
+    if err != nil {
+      return errors.Join(err, prog.Close())
+    }
+    if err := s.release(project); err != nil {
+      return errors.Join(err, prog.Close())
+    }
+  }
+  // An in-place advance has already moved the kept Program. Even on failure
+  // keep its distance from the last delivered answer for the next edit.
   if s.committed == nil {
     s.committed = make(map[string]*driver.Program)
   }
@@ -461,23 +474,26 @@ func (s *transformServeState) commit(project string, prog *driver.Program, next 
     s.sessions = make(map[string]*transformGeneration)
   }
   s.committed[project], s.sessions[project] = prog, next
-  return errors.Join(mapperErr, snapshotErr)
+  return err
 }
 
 // release closes the project's committed Program.
-func (s *transformServeState) release(project string) {
+func (s *transformServeState) release(project string) error {
   delete(s.sessions, project)
   if prog, ok := s.committed[project]; ok {
-    _ = prog.Close()
     delete(s.committed, project)
+    return prog.Close()
   }
+  return nil
 }
 
 // close releases every committed Program.
-func (s *transformServeState) close() {
+func (s *transformServeState) close() error {
+  var err error
   for project := range s.committed {
-    s.release(project)
+    err = errors.Join(err, s.release(project))
   }
+  return err
 }
 
 // applyRequestEnvironment sets each variable to its request value, unsetting
