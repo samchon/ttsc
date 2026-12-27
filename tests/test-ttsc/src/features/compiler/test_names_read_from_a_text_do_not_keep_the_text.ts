@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { isMainThread } from "node:worker_threads";
 
 import { SourceImports } from "../../../../../packages/ttsc/src/compiler/internal/input/SourceImports";
 import { detachText } from "../../../../../packages/ttsc/src/internal/detachText";
 import { InstalledNames } from "../../../../../packages/ttsc/src/launcher/internal/watch/InstalledNames";
 import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/internal/watch/SilentImportScan";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import { countCalls } from "../../internal/countCalls";
 
 /**
@@ -28,9 +30,10 @@ import { countCalls } from "../../internal/countCalls";
  * @evidence contracts/testing.md#behavioral-verification The production readers take real files. A copy that marks its result shows which kept text it made, and the state a scan holds between questions is compared as a whole.
  * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and each kept one owes one copy.
  * @evidence contracts/testing.md#distinguishing-cases A binding, an import for effects, a relative one, both references, a JSX runtime and installed names of three lengths are separate kept names. The same check refuses the names of a reader that copies nothing.
- * @evidence contracts/testing.md#execution-ownership In-process over one test-owned folder; nothing is started, and no verdict depends on the memory of the process.
+ * @evidence contracts/testing.md#execution-ownership A fresh worker counts the copies over one test-owned folder; nothing is started, and no verdict depends on the memory of the process.
  */
 export async function test_names_read_from_a_text_do_not_keep_the_text(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
   const root = TestProject.tmpdir("ttsc-kept-names-");
   const write = (location: string, text: string): string => {
     const file = path.join(root, location);

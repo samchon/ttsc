@@ -3,6 +3,9 @@ import { Session } from "node:inspector/promises";
 /**
  * How often the engine enters the function `name` of `script` during `run`.
  *
+ * Call it only from a case that runs in `runCoverageCase`. In a shared worker
+ * an earlier case can leave compiled functions that are not counted.
+ *
  * @param script The end of the source's URL, with its folder's slash.
  * @param name The function's own name.
  * @param run Synchronous work.
