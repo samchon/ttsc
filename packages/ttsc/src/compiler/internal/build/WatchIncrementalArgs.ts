@@ -29,14 +29,15 @@ export namespace WatchIncrementalArgs {
    * Select `--incremental true --tsBuildInfoFile <file>` when the session
    * supplied a private build-info file and neither the user's effective options
    * nor private output isolation claims incremental state or emitted-file
-   * listing.
+   * listing. A watch supplies a function so rejected options never open a
+   * state file (#3533).
    *
    * @evidence contracts/common.md#principled-implementation User-configured incremental, composite, build-info, listEmittedFiles and private isolation options suppress internal injection; unreadable effective options conservatively decline injection.
-   * @evidence contracts/common.md#clear-and-simple-design One pure predicate serves both `runWatchTypeCheck` and `runTsgoBuild`.
+   * @evidence contracts/common.md#clear-and-simple-design Checks and emits apply the same gates before asking the watch for its file.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unreadable options return no flags instead of guessing; no user option is overwritten.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the exact suppression gates.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The supplied native path passes through unchanged as one argv element.
-   * @evidence contracts/performance.md#efficient-algorithms Fixed scalar/option checks allocate at most a four-element argv array.
+   * @evidence contracts/performance.md#efficient-algorithms Fixed option checks precede at most one request for a path. The watch owns directory allocation and validation.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Computes invocation flags without retaining state.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns a small call-local array and retains nothing.
    */
@@ -46,7 +47,7 @@ export namespace WatchIncrementalArgs {
       "isolateOutputsTo" | "privateOutputDestinations"
     >,
     effective: ((name: string, aliases?: readonly string[]) => unknown) | null,
-    buildInfoFile: string | undefined,
+    buildInfoFile: string | (() => string | undefined) | undefined,
   ): string[] {
     if (buildInfoFile === undefined || effective === null) return [];
     if (
@@ -61,7 +62,11 @@ export namespace WatchIncrementalArgs {
       effective("listEmittedFiles") === true
     )
       return [];
-    return ["--incremental", "true", "--tsBuildInfoFile", buildInfoFile];
+    const file =
+      typeof buildInfoFile === "string" ? buildInfoFile : buildInfoFile();
+    return file === undefined
+      ? []
+      : ["--incremental", "true", "--tsBuildInfoFile", file];
   }
 
   /**

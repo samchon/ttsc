@@ -20,8 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Emit first, edit, break, mend: one identical request each, the private state
  *    of the first run still there, and the Program's files reported whether or
  *    not the compiler found errors. A list beside a failing status counts with
- *    a count, or with the end of the last whole list; two equal cuts prove
- *    nothing.
+ *    a count, or by repeating the last whole list after a certified edit.
+ *    Two equal cuts prove nothing.
  * 2. Change a delegated project only: nothing runs after a current emit, and the
  *    emit runs again after a failed one. Reload: the changed configuration is
  *    read and the private state stays. Without a reload the configuration of
@@ -33,7 +33,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, build policy and output readers run whole cycles; only the compiler's process is supplied.
  * @evidence contracts/testing.md#independent-expectations Arguments follow the compiler's own command line, and its output is authored in the form it prints: diagnostics, TSFILE lines, then the listing.
- * @evidence contracts/testing.md#distinguishing-cases Success, errors, a refused start and a signal; an edit, a delegated change and a reload; an emit and a check, quiet and verbose.
+ * @evidence contracts/testing.md#distinguishing-cases Success, errors, a refused start and a signal cover command outcomes. Certified and uncertified edits, a delegated change and a reload exercise proof reuse for checks and emits.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no compiler starts.
  */
 export async function test_watch_session_follows_every_answer_of_its_compiler(): Promise<void> {
@@ -148,7 +148,8 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     assert.deepEqual(only(), { args: emitting, cwd: root, kept: true });
 
     const failing: Answer = { status: 1, stdout: broken + listing };
-    const failed = await cycle({ changed: [a] }, failing);
+    const certified = { changed: [a], complete: true as const };
+    const failed = await cycle(certified, failing);
     assert.equal(failed.status, 1);
     assert.deepEqual(failed.programFiles, program);
     assert.deepEqual(
@@ -159,8 +160,16 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     assert.deepEqual(only(), { args: emitting, cwd: root, kept: true });
 
     // On Windows an ended compiler leaves the status of errors (#2461). A list
-    // with another end than the last whole one is refused, however often it
-    // comes, and one counted listing answers in its place.
+    // that differs from the last whole one needs a counted listing.
+    const unproved = await cycle({ changed: [a] }, failing);
+    assert.deepEqual(unproved.programFiles, program);
+    assert.equal(asked.length, 2, "an uncertified edit needs a listing");
+    const inconsistent = await cycle(certified, {
+      status: 1,
+      stdout: `${listing}Files: 4\n`,
+    });
+    assert.deepEqual(inconsistent.programFiles, program);
+    assert.equal(asked.length, 2, "a count contradicts the old list");
     const print = (files: readonly string[]): string =>
       files.map((file) => `${file}\n`).join("");
     const cut = [library, a];
@@ -182,10 +191,10 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
               status: 1,
               stdout: `${broken}${print(whole)}Files:   ${whole.length}\n`,
             };
-      const { programFiles } = await cycle(
-        { changed: [a] },
-        { status: 1, stdout: print(files) },
-      );
+      const { programFiles } = await cycle(certified, {
+        status: 1,
+        stdout: print(files),
+      });
       assert.deepEqual(programFiles, members, name);
       assert.equal(asked.length, runs, name);
     }
@@ -247,7 +256,7 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     assert.deepEqual(only().args, emitting);
 
     // 4. An analysis keeps a state of its own.
-    const checked = await cycle({ changed: [a] }, failing, { emit: false });
+    const checked = await cycle(certified, failing, { emit: false });
     const analysis = stateOf(only().args)!;
     assert.deepEqual(only().args, [
       "-p",

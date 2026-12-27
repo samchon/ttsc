@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import type { RunBuildOptions } from "./RunBuildOptions";
 
 /** The `(line,column): ` that follows a non-pretty diagnostic's file name. */
 const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
@@ -82,39 +83,80 @@ export namespace CompilerProgramFiles {
    *
    * A compiler that is ended from outside leaves the first part of its list. On
    * Windows it then has an exit status like a run that found errors, so a
-   * status other than zero proves nothing. The list is whole when the run
-   * succeeded, when the compiler printed as many `Files:` after it, or when it
-   * ends with the same file as an earlier list that was whole: the last file of
-   * a Program seldom changes.
+   * status other than zero proves nothing. Trust a successful run or the
+   * compiler's own count. Without a count the resident watch must match
+   * the entire earlier list and rule out additional members (#3532).
+   * A single-file watch supplies only the end of its earlier list (#2461).
    *
    * Two lists of which neither is proved say nothing about each other. The
    * compiler writes in blocks, so two ended runs are cut after the same file.
    *
    * @param run The files of one run, its exit status and its standard output.
-   * @param last The end of the last whole list. A list known to be whole
-   *   replaces it; a refused one leaves it.
+   * @param last The last whole list for this selection. The watch invalidates
+   *   it when it loses track of changes or a host withdraws its report.
    * @returns False when the list may be a part. Its reader lists the project.
-   * @evidence contracts/common.md#principled-implementation Success, the compiler's own count and the end of a list proved before are the only proofs.
+   * @evidence contracts/common.md#principled-implementation A count must match when supplied on failure. Without a count a session checks all paths and possible additions. Single-file emit retains its weaker last-path check.
    * @evidence contracts/common.md#clear-and-simple-design One predicate serves listings and builds; only a repeated build supplies the memory.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unproved list is refused instead of taken for a smaller Program.
    * @evidence contracts/common.md#meaningful-documentation The prose names the outcome that looks alike on Windows and each proof.
    * @evidence contracts/portability.md#os-neutral-implementation The rule never reads the platform, so a cut list is refused alike everywhere.
-   * @evidence contracts/performance.md#efficient-algorithms One search of the text, only for a run that failed.
-   * @evidence contracts/performance.md#reuse-equivalent-work A build that keeps failing over one Program needs no listing after its first.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The memory is one path of the caller's.
+   * @evidence contracts/performance.md#efficient-algorithms Only failures search stdout for a count. Without one, matching the earlier list costs a pass over its paths before any changed sources need scanning.
+   * @evidence contracts/performance.md#reuse-equivalent-work A repeated failure needs no listing while the caller establishes unchanged membership.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller holds one whole list until replacement or invalidation.
    */
   export function known(
     run: { files: readonly string[]; status: number | null; stdout: string },
-    last?: { file?: string },
+    last?: RunBuildOptions["lastProgramFile"],
   ): boolean {
-    const end = run.files.at(-1);
-    if (run.status === null || end === undefined) return false;
-    const whole =
-      run.status === 0 ||
-      last?.file === end ||
-      Number(/^Files:\s+(\d+)\s*$/m.exec(run.stdout)?.[1]) === run.files.length;
-    if (whole && last !== undefined) last.file = end;
-    return whole;
+    const { files, status } = run;
+    if (status === null || files.length === 0) return false;
+    if (status !== 0) {
+      const count = /^Files:\s+(\d+)\s*$/m.exec(run.stdout);
+      if (count !== null) {
+        if (Number(count[1]) !== files.length) {
+          remember(last, []);
+          return false;
+        }
+      } else if (last !== undefined && "files" in last) {
+        const previous = last.files;
+        if (
+          previous === undefined ||
+          previous.length !== files.length ||
+          !previous.every((file, index) => file === files[index])
+        )
+          return false;
+        if (last.mayJoin?.(previous)) {
+          remember(last, []);
+          return false;
+        }
+      } else if (last?.file !== files.at(-1)) return false;
+    }
+    remember(last, files);
+    return true;
+  }
+
+  /**
+   * Replace a watch's proof with a current, complete report. An empty list
+   * withdraws it. An omitted report leaves it alone.
+   *
+   * @evidence contracts/common.md#principled-implementation A current report accounts for all preceding edits. Withdrawal clears the proof its owner keeps.
+   * @evidence contracts/common.md#clear-and-simple-design Checks, emits and independent listings share this update.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A producer that names no files establishes no positive proof.
+   * @evidence contracts/common.md#meaningful-documentation The summary distinguishes empty and absent reports.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Paths pass through unchanged.
+   * @evidence contracts/performance.md#efficient-algorithms One length check and one final element lookup.
+   * @evidence contracts/performance.md#reuse-equivalent-work The list is borrowed from the producer for comparison after a later failure.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A watch retains one list and releases the previous comparison callback.
+   */
+  export function remember(
+    last: RunBuildOptions["lastProgramFile"],
+    files: readonly string[] | undefined,
+  ): void {
+    if (last === undefined || files === undefined) return;
+    if ("files" in last) {
+      last.files = files.length === 0 ? undefined : files;
+      last.mayJoin = undefined;
+    } else last.file = files.at(-1);
   }
 
   /**
@@ -134,7 +176,7 @@ export namespace CompilerProgramFiles {
    *   component. The caller must not change the array afterwards.
    * @param compilerBinary The selected compiler executable, whose directory
    *   holds its default libraries.
-   * @returns The translated list, or `undefined` if a library cannot be
+   * @returns The frozen translated list, or `undefined` if a library cannot be
    *   confirmed as a regular file. The caller then lists the project itself.
    * @evidence contracts/common.md#principled-implementation A regular directory entry confirms a library beside the executable. Stat follows links and checks names the listing could not confirm.
    * @evidence contracts/common.md#clear-and-simple-design Both resident and one-shot callers use the same translation and file checks.
@@ -165,7 +207,7 @@ export namespace CompilerProgramFiles {
         libraries.set(name, library);
         resolved.push(library);
       }
-      last = { directory, files: resolved, libraries };
+      last = { directory, files: Object.freeze(resolved), libraries };
       translated.set(files, last);
     }
     let pending = last.libraries;

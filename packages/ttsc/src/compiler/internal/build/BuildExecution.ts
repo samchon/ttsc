@@ -743,12 +743,12 @@ export namespace BuildExecution {
    * policy. Once a complete check of the Program has passed, the emitting
    * compiler runs with `--noCheck` rather than checking every file again.
    *
-   * @evidence contracts/common.md#principled-implementation Transform hosts share one compatibility-checked process, snapshot emit preserves the native VFS contract, and direct compiler emission honors diagnostic gating and private watch incremental state.
+   * @evidence contracts/common.md#principled-implementation Transform hosts share one compatible process. A snapshot preserves the native VFS contract. An independent emitter retires the watch's compiler state before changing outputs.
    * @evidence contracts/common.md#clear-and-simple-design One shared emit phase serves both `runPreparedSnapshotBuild` and `ResidentCheckWatchSession`, avoiding duplicated emit dispatch.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unacknowledged transform failures still trigger recovery diagnostics; watch incremental flags remain gated by `WatchIncrementalArgs.select`.
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies the shared one-shot and watch callers and the precondition that checks already passed.
    * @evidence contracts/portability.md#os-neutral-implementation Delegates native process spawning and path resolution to `buildWithNativeCompilerPlugins`, `runSnapshotCompilerBuild` and `runTsgoBuild`.
-   * @evidence contracts/performance.md#efficient-algorithms Dispatches directly to the selected emit producer without re-running check plugins; watch cycles can reuse upstream incremental build info on direct `tsgo` emits.
+   * @evidence contracts/performance.md#efficient-algorithms Dispatches to the selected emitter without repeating checks. A resident answer needs no private compiler state. A new command reads its environment once.
    * @evidence contracts/performance.md#reuse-equivalent-work Reuses the already-passed check output and resolved execution context without a second check pass when check plugins reported TypeScript diagnostics; a passed complete check, acknowledged by a check host, lets the emitting compiler skip its own semantic check, and without one the emitting run is the check.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Result buffers transfer to the caller; no resident handle is acquired here.
    */
@@ -806,6 +806,8 @@ export namespace BuildExecution {
           !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions))) &&
       execution.tsgo.packageJson !== ""
     ) {
+      const retiring = reportedOptions.retireCompilerState?.();
+      if (retiring) yield retiring;
       return appendBuildOutput(
         checked,
         runSnapshotCompilerBuild(execution, reportedOptions),
@@ -836,6 +838,11 @@ export namespace BuildExecution {
       // A declined request can resume after the caller's overrides change.
       if (answer.reply === undefined)
         environment = SidecarEnvironment.reader(reportedOptions.env);
+    } else {
+      // A full emitted-file listing bypasses the host altogether. Its next
+      // request could otherwise reuse outputs this command replaced (#3533).
+      const retiring = reportedOptions.retireCompilerState?.();
+      if (retiring) yield retiring;
     }
     const emitted = runTsgoBuild(
       execution,
@@ -1570,7 +1577,9 @@ export namespace BuildExecution {
     return {
       args,
       cwd: execution.compilerSelection.compilerArgsCwd,
-      env: environment(),
+      get env() {
+        return environment();
+      },
     };
   }
 
@@ -1607,9 +1616,7 @@ export namespace BuildExecution {
     options: RunBuildOptions,
     reply: ResidentCompileReply,
   ): Parameters<typeof normalizeBuildOutput>[0] {
-    const last = reply.programFiles?.at(-1);
-    if (options.lastProgramFile !== undefined && last !== undefined)
-      options.lastProgramFile.file = last;
+    CompilerProgramFiles.remember(options.lastProgramFile, reply.programFiles);
     return {
       ...(reply.programFiles === undefined
         ? {}
@@ -1631,7 +1638,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#meaningful-documentation The result states when nothing is answered and who runs instead.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The paths are those of the selected execution and cross unchanged.
    * @evidence contracts/performance.md#efficient-algorithms One request; the host updates its Program for the changed files.
-   * @evidence contracts/performance.md#reuse-equivalent-work The option query and host request share one environment. The host's Program and file list stand for a new load and a listing.
+   * @evidence contracts/performance.md#reuse-equivalent-work The option query and host launch share one environment. A running host needs no launch environment and reuses its Program and file list.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The session owns the host, and the result transfers to the caller.
    */
   export async function residentWatchTypeCheck(
@@ -1669,8 +1676,8 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#meaningful-documentation The result states what no file means and when the call throws.
    * @evidence contracts/portability.md#os-neutral-implementation An ended compiler is refused alike with and without an exit status.
    * @evidence contracts/performance.md#efficient-algorithms One compiler run and one pass over its lines.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The plan decides when an earlier list still stands.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array transfers to the caller and the process has exited.
+   * @evidence contracts/performance.md#reuse-equivalent-work A listing uses no previous proof. Its answer can certify a subsequent failed build in this watch.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The watch keeps at most its current list. The process has exited before the result returns.
    */
   export function listProgramFiles(
     execution: ReturnType<typeof resolveExecutionContext>,
@@ -1682,7 +1689,10 @@ export namespace BuildExecution {
       { ...options, lastProgramFile: undefined },
       "displayed",
     );
-    if (programFiles !== undefined) return programFiles;
+    if (programFiles !== undefined) {
+      CompilerProgramFiles.remember(options.lastProgramFile, programFiles);
+      return programFiles;
+    }
     if (
       status !== 0 &&
       (diagnostics.length === 0 ||
@@ -1691,6 +1701,7 @@ export namespace BuildExecution {
       throw new Error(
         `ttsc.build: the compiler ended with status ${status} before its list of files was whole`,
       );
+    CompilerProgramFiles.remember(options.lastProgramFile, []);
     return [];
   }
 
@@ -1698,8 +1709,8 @@ export namespace BuildExecution {
    * The files of a run's Program, or undefined when nothing proves them.
    *
    * A watch, which supplies `lastProgramFile`, would list the project after a
-   * refused list. The listing runs here instead, because only its counted end
-   * can prove the lists of the next failing runs. Otherwise a project that
+   * refused list. The listing runs here so its counted answer can prove the
+   * lists of the next failing runs. Otherwise a project that
    * fails from its first build is listed in every cycle. When that listing
    * fails too, the watch lists and reports the failure.
    */
@@ -1719,9 +1730,7 @@ export namespace BuildExecution {
     } catch {
       return undefined;
     }
-    if (files.length === 0) return undefined;
-    last.file = files.at(-1);
-    return files;
+    return files.length === 0 ? undefined : files;
   }
 
   /**
@@ -1745,14 +1754,14 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No diagnostic is cached by ttsc: the compiler decides what is affected and replays its own per-file diagnostics, and unreadable options select the plain run.
    * @evidence contracts/common.md#meaningful-documentation Native prose states both flags' purpose, the user-option precedence and where the state lives.
    * @evidence contracts/portability.md#os-neutral-implementation The build-info path is a native absolute path passed as one argv element; listed paths are resolved with path.resolve.
-   * @evidence contracts/performance.md#efficient-algorithms One effective-option read (a compiler query only for response files) and one compiler run; list separation is linear in stdout lines.
+   * @evidence contracts/performance.md#efficient-algorithms One effective-option read and one check. Only eligible options open the private file. Splitting stdout costs one pass. An unproved partial list needs another compiler command.
    * @evidence contracts/performance.md#reuse-equivalent-work The option query and check share one environment. Upstream build info carries check results across cycles, and the reported list replaces the topology's own listing.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The build-info file belongs to the session that supplied it; the returned list transfers to the caller.
    */
   export function runWatchTypeCheck(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
-    buildInfoFile: string | undefined,
+    buildInfoFile: Parameters<typeof WatchIncrementalArgs.select>[2],
   ): TtscBuildResult {
     const environment = SidecarEnvironment.reader(options.env);
     const effective = effectiveOptions(execution, options, environment);
@@ -1980,9 +1989,8 @@ export namespace BuildExecution {
    * watch cycle's run also answers `--listFiles`, reported as the result's
    * `programFiles` and hidden unless the user's own options list files (#1865);
    * a provenance run lists its sources anyway, and reports them when the caller
-   * asked for the Program's files. A resident host's `answered` stands for the
-   * run. Its command already received an environment, so consuming the reply
-   * needs no second copy.
+   * asked for the Program's files. A resident reply needs neither a command
+   * environment nor a private incremental file (#3533).
    */
   function runTsgoBuild(
     execution: ReturnType<typeof resolveExecutionContext>,
@@ -2024,15 +2032,17 @@ export namespace BuildExecution {
       runtimeIncremental && runtimeEmitDir !== undefined
         ? path.join(runtimeEmitDir, runtimeState().BUILD_INFO_FILENAME)
         : undefined;
+    let privateBuildInfoFile = runtimeBuildInfoFile;
+    const watchFile = options.watchBuildInfoFile;
     const incrementalArgs =
-      options.watchBuildInfoFile !== undefined &&
+      answered === undefined &&
+      watchFile !== undefined &&
       traced === undefined &&
       options.forceEmitProvenance !== true
-        ? WatchIncrementalArgs.select(
-            options,
-            userOptions,
-            options.watchBuildInfoFile,
-          )
+        ? WatchIncrementalArgs.select(options, userOptions, () => {
+            privateBuildInfoFile = watchFile();
+            return privateBuildInfoFile;
+          })
         : runtimeIncremental
           ? ["--incremental", "true"]
           : [];
@@ -2200,8 +2210,6 @@ export namespace BuildExecution {
         }),
       };
     const displayed = applyEmittedFileListing(result, userListedEmitted);
-    const privateBuildInfoFile =
-      options.watchBuildInfoFile ?? runtimeBuildInfoFile;
     const emittedFiles =
       incrementalArgs.length !== 0
         ? WatchIncrementalArgs.filterEmittedFiles(
@@ -2588,7 +2596,7 @@ export namespace BuildExecution {
    * @evidence contracts/portability.md#os-neutral-implementation spawnNative receives executable and argv separately with native project cwd; platform-aware environment helpers publish compiler/context payloads without shell interpolation.
    * @evidence contracts/performance.md#efficient-algorithms The interval includes environment key scans, linked payload serialization and delegated runtime capability probes before plugin launch. Argv/native work, complete capture/decode, timing label formatting and diagnostic normalization follow their actual text/record sizes; one wrapper call does not bound native duration or output bytes.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A requested effectful plugin command cannot be reused merely because argv matches; scheduling and shared-host compatibility belong to orchestration.
+   * @evidence contracts/performance.md#reuse-equivalent-work Commands run independently. A translated report replaces the watch's proof for this Program, so a later failed compiler run can repeat the same list.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources Timing lines stay in the build-owned ledger and returned diagnostic/output records transfer to the caller. No timeout or output ceiling is supplied here; delegated capture cleanup is best effort and does not certify native descendant release. This wrapper stores no child handle or historical result.
    */
@@ -2708,6 +2716,7 @@ export namespace BuildExecution {
               ].map((name) => SidecarEnvironment.read(env, name) ?? ""),
             },
           );
+    CompilerProgramFiles.remember(options.lastProgramFile, programFiles);
     return normalizeBuildOutput(
       programFiles === undefined ? result : { ...result, programFiles },
       execution.projectRoot,

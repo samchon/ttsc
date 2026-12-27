@@ -473,7 +473,7 @@ export namespace WorkspaceTransformPlan {
         { ...execution, nativePlugins: transforms },
       ];
       if (compilers.length === 0) {
-        const retiring = options.onWorkspaceEmit?.();
+        const retiring = options.retireCompilerState?.();
         if (retiring) yield retiring;
       }
       const kept = plans

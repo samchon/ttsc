@@ -34,7 +34,7 @@ import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers"
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each command follows from the edits and compiler arguments. Only the supplied host can signal exit, so a new writer before that signal violates exclusive ownership.
- * @evidence contracts/testing.md#distinguishing-cases Check and emit, plugins and plain builds, changes of workspace owners, unsupported and failed requests, replaced and unchanged installations, idle periods, delayed and rejected exits, disposal before fallback and a queued reply at shutdown.
+ * @evidence contracts/testing.md#distinguishing-cases Command counts distinguish certified and uncertified edits after host failure. Other cases cover checks and emits, changing workspace owners, unsupported requests, replaced installations, idle periods, failed exits and disposal during a handoff.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over test-owned projects; no compiler, host or plugin build starts.
  */
 export async function test_watch_asks_a_resident_compiler_instead_of_starting_one(): Promise<void> {
@@ -450,16 +450,33 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       await moved.steps({ changed: [moved.index] }, { outDir: "other" }),
       ["tsc ends", "tsc starts", "tsc {}"],
     );
-    // A failed run's list counts by the end the host's answer had, without a
-    // listing of its own.
+    // A failed run repeating the host's whole list needs no independent
+    // listing after a certified edit (#3532).
     moved.answer("tsc", new Error("pipe closed"));
     moved.setStatus(1);
     const fallen = await moved.run(
+      { changed: [moved.index], complete: true },
+      { outDir: "other" },
+    );
+    assert.deepEqual(moved.log, [
+      'tsc {"changed":["index.ts"],"complete":true}',
+      "tsc ends",
+      "compile",
+    ]);
+    assert.deepEqual(fallen.programFiles, [moved.index, moved.other]);
+    moved.answer("tsc", { declined: true });
+    const uncertain = await moved.run(
       { changed: [moved.index] },
       { outDir: "other" },
     );
-    assert.deepEqual(moved.log, [edited, "tsc ends", "compile"]);
-    assert.deepEqual(fallen.programFiles, [moved.index, moved.other]);
+    assert.deepEqual(moved.log, [
+      "tsc starts",
+      "tsc {}",
+      "tsc ends",
+      "compile",
+      "list",
+    ]);
+    assert.equal(uncertain.programFiles, undefined);
   } finally {
     await moved.close();
   }
