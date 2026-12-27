@@ -27,10 +27,11 @@ import { spawnNative } from "./spawnNative";
  *
  * A forwarded `@file` response file is expanded by the compiler itself through
  * `--showConfig`, which owns its quoting, nesting, and ordering; replaying only
- * the visible flags would miss the options inside it. Path values are returned
- * as written: a config path is already absolute, a forwarded one is relative to
- * the build's working directory, and a response-file one to the config's
- * directory. The optional compilerArgsCwd preserves that original base when
+ * the visible flags would miss the options inside it. A configured rootDir is
+ * absolute. A visible argument is relative to the compiler working directory.
+ * Resolve a rootDir shown by the compiler against its selected config before
+ * returning it, since a private overlay can live elsewhere (#3543).
+ * The optional compilerArgsCwd preserves the original argument base when
  * project selection redirects to another configuration. The supplied project
  * remains the authority for this query, including reference-child queries.
  *
@@ -69,7 +70,7 @@ import { spawnNative } from "./spawnNative";
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources The returned closure retains the compiler-options reference, assignment Map and optional shown record until its caller discards it; they are not a deep snapshot of mutable configuration. The invocation owns no historical reader cache. Response inspection and spawnNative own synchronous observation/capture cleanup attempts; child duration and expanded/captured bytes have no ceiling supplied here.
  *
- * @evidence contracts/portability.md#os-neutral-implementation Executable and argument arrays are passed through the supported native runner; path values preserve compiler-selected bases instead of shell interpolation or an OS-specific rewrite.
+ * @evidence contracts/portability.md#os-neutral-implementation The native runner receives an argv array. A shown rootDir uses the selected config's directory. Visible path operands retain the compiler argument base.
  */
 export function readEffectiveCompilerOptions(
   project: ITtscParsedProjectConfig,
@@ -169,8 +170,12 @@ export function readEffectiveCompilerOptions(
         .find((candidate) => candidate !== undefined);
     const canonical = spec?.name ?? name;
     if (shown !== undefined) {
-      if (Object.prototype.hasOwnProperty.call(shown, canonical))
-        return shown[canonical];
+      if (Object.prototype.hasOwnProperty.call(shown, canonical)) {
+        const value = shown[canonical];
+        return canonical === "rootDir" && typeof value === "string" && value
+          ? path.resolve(path.dirname(project.path), value)
+          : value;
+      }
       // showConfig omits reporting booleans even when explicitly enabled.
       // Paths and enums stay native-owned; omission must not revive a reset.
       if (spec?.kind !== "boolean") return undefined;

@@ -58,7 +58,6 @@ import { loadNativeHostPath } from "./loadNativeHostPath";
 import { mergeProjectInputSnapshots } from "./mergeProjectInputSnapshots";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { parseProjectInputSnapshot } from "./parseProjectInputSnapshot";
-import { privateRuntimeRootDir } from "./privateRuntimeRootDir";
 import { publishHostInputs } from "./publishHostInputs";
 
 /**
@@ -1850,9 +1849,12 @@ export namespace BuildExecution {
       options.runtimeIncrementalEmit === true &&
       emitDir !== undefined &&
       !PassthroughFlags.forwardsTerminalTsgoFlag(options);
-    const seed = useIncremental
-      ? options.runtimeIncrementalSeedEmit?.()
-      : undefined;
+    const layout =
+      useIncremental && options.runtimeIncrementalSeedEmit !== undefined
+        ? TsgoArguments.snapshotEmitLayout(execution, options, emitDir)
+        : undefined;
+    const seed =
+      layout === undefined ? undefined : options.runtimeIncrementalSeedEmit?.();
     if (useIncremental && seed === undefined)
       options.runtimeIncrementalSeedCheckOnly?.();
     const runOnce = (
@@ -1885,6 +1887,7 @@ export namespace BuildExecution {
           [TSGO_ARGS_CWD_ENV]: execution.compilerSelection.compilerArgsCwd,
         }),
       );
+      CompilerProjectSelection.assertCurrent(execution.compilerSelection);
       const compiled = loadNativeHostPath().compileProjectInMemory({
         cwd: execution.projectRoot,
         projectRoot: execution.projectRoot,
@@ -1895,6 +1898,7 @@ export namespace BuildExecution {
         edges: options.edges,
         incrementalEmit: incremental,
       });
+      CompilerProjectSelection.assertCurrent(execution.compilerSelection);
       const rendered = CompilerDiagnostics.renderSilentFailure(compiled.result);
       const emittedFiles: string[] = [];
       if (
@@ -1921,38 +1925,23 @@ export namespace BuildExecution {
         emittedFiles.push(output);
       }
       let emittedSources = rendered.emittedSources;
-      if (activeSeed !== undefined && emitDir !== undefined) {
+      if (
+        activeSeed !== undefined &&
+        emitDir !== undefined &&
+        layout !== undefined
+      ) {
         const listed = compiled.result.programFiles;
         if (listed === undefined || listed.length === 0) {
           return { result: { ...rendered, emittedFiles }, seedFailed: true };
         }
-        const rootDir =
-          options.privateEmitRootDir ??
-          (typeof execution.project.compilerOptions.rootDir === "string"
-            ? execution.project.compilerOptions.rootDir
-            : options.pinInferredRootDir === true
-              ? privateRuntimeRootDir(
-                  execution.projectRoot,
-                  undefined,
-                  execution.project.compilerOptions.composite,
-                )
-              : undefined);
         const verified = runtimeState().verifyCarriedOutputs({
           emitDir,
           seed: activeSeed,
           listed,
           written: new Set(emittedFiles),
           predictOutputs: externalEmit().predictCompiledOutputs(
-            {
-              compilerOptions: {
-                ...execution.project.compilerOptions,
-                noEmit: false,
-                emitDeclarationOnly: false,
-                outDir: emitDir,
-                ...(rootDir === undefined ? {} : { rootDir }),
-              },
-            },
-            path.dirname(execution.tsconfig),
+            { compilerOptions: layout },
+            execution.compilerSelection.compilerArgsCwd,
           ),
           status: rendered.status,
           skipDiagnosticsCheck: options.skipDiagnosticsCheck === true,
@@ -1971,7 +1960,11 @@ export namespace BuildExecution {
     };
     const first = runOnce(useIncremental, seed);
     if (first.seedFailed && seed !== undefined && emitDir !== undefined) {
-      runtimeState().clearSeededFiles(emitDir, seed.seededFiles);
+      runtimeState().clearSeededFiles(
+        emitDir,
+        seed.seededFiles,
+        first.result.emittedFiles,
+      );
       return runOnce(useIncremental, undefined).result;
     }
     return first.result;
@@ -2145,39 +2138,8 @@ export namespace BuildExecution {
     // custom executable answers for its own.
     const project =
       execution.tsgo.packageJson === "" ? undefined : execution.project;
-    let result =
-      options.forceEmitProvenance === true
-        ? externalEmit().runExternalEmitProvenance({
-            args,
-            binary: execution.tsgo.binary,
-            project,
-            listsFiles: userListedFiles,
-            cwd: execution.compilerSelection.compilerArgsCwd,
-            additionalProjectRoots: [
-              execution.projectRoot,
-              path.dirname(execution.tsconfig),
-            ],
-            env: environment(),
-            pipe: execution.tsgo.packageJson !== "",
-            reportProgramFiles: options.reportProgramFiles,
-            seededEmit: runtimeSeed,
-            skipDiagnosticsCheck: options.skipDiagnosticsCheck,
-            onSeedVerificationFailed: () => {
-              seedVerificationFailed = true;
-            },
-            run,
-          })
-        : answered !== undefined
-          ? collect(residentCompileResult(options, answered))
-          : run(args).result;
-    if (
-      seedVerificationFailed &&
-      runtimeSeed !== undefined &&
-      runtimeEmitDir !== undefined &&
-      options.forceEmitProvenance === true
-    ) {
-      runtimeState().clearSeededFiles(runtimeEmitDir, runtimeSeed.seededFiles);
-      result = externalEmit().runExternalEmitProvenance({
+    const prove = (seededEmit?: RuntimeIncrementalState.EmitSeed) =>
+      externalEmit().runExternalEmitProvenance({
         args,
         binary: execution.tsgo.binary,
         project,
@@ -2190,10 +2152,20 @@ export namespace BuildExecution {
         env: environment(),
         pipe: execution.tsgo.packageJson !== "",
         reportProgramFiles: options.reportProgramFiles,
+        seededEmit,
         skipDiagnosticsCheck: options.skipDiagnosticsCheck,
+        onSeedVerificationFailed: () => {
+          seedVerificationFailed = true;
+        },
         run,
       });
-    }
+    let result =
+      options.forceEmitProvenance === true
+        ? prove(runtimeSeed)
+        : answered !== undefined
+          ? collect(residentCompileResult(options, answered))
+          : run(args).result;
+    if (seedVerificationFailed) result = prove();
     if (
       options.forceEmitProvenance === true &&
       result.programFiles !== undefined

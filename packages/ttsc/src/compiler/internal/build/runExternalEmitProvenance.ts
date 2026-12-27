@@ -66,7 +66,9 @@ import { createPhysicalPathReader } from "./createPhysicalPathReader";
  * compiler behavior.
  *
  * Seed cleanup needs every reported write, including separate source maps. Only
- * scripts and copied project markers need source ownership (#3539).
+ * scripts and copied project markers need source ownership (#3539). Without a
+ * supported probe, withdraw the seed before the run. A failed proof after
+ * emission also withdraws the attempt's private writes before a retry (#3543).
  *
  * A foreign compiler host that cannot report its writes, a plugin library's own
  * executable built before ttsc required provenance, is observed instead: the
@@ -84,7 +86,7 @@ import { createPhysicalPathReader } from "./createPhysicalPathReader";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain producer preservation, unknown states and the non-atomic observation limitation; the investigation record documents the supported upstream naming subset.
  * @evidence contracts/portability.md#os-neutral-implementation Native node:path and filesystem realpath/stat separate writer spelling from physical source identity. Executables receive separate argv entries through spawnNative, without a shell or OS-based case folding.
  * @evidence contracts/performance.md#efficient-algorithms A reporting producer emits once. A pinned layout with supplied settings defers the configuration query to failures needing proof. Unpinned layouts require reinspection. Written outputs share one listing and resolution per source directory, with individual resolution for links or unlisted names. Seed verification also checks the program and build information. Source and output indexes avoid cross-product matching. Changed observed roots add one source probe and a deduplicated union of both populations. Response inspection uses an iterative frame stack and active physical-path set. Executable and response observations hash whole files. Reports, signatures and paths cost their actual sizes with no duration or size limit.
- * @evidence contracts/performance.md#reuse-equivalent-work One write set serves ownership and seed cleanup. Carried outputs need fresh build information. Each invocation observes its own external producer and filesystem dependencies.
+ * @evidence contracts/performance.md#reuse-equivalent-work One write set serves ownership, seed cleanup and rollback. Carried outputs need fresh build information. Each invocation observes its own external producer and filesystem dependencies.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Response/config/source tokens and predicted owner sets live for this invocation; returned provenance/refusal records transfer to the caller. Retained bytes grow with complete reports, expanded arguments, paths and observations; files are hashed in parts, so the compiler's size does not count while it runs. Probe capture cleanup is delegated and may be best effort; no timeout, output ceiling or descendant-release certification is provided here.
  */
 export function runExternalEmitProvenance(options: {
@@ -162,9 +164,8 @@ export function runExternalEmitProvenance(options: {
   skipDiagnosticsCheck?: boolean;
 
   /**
-   * Called when `seededEmit` verification fails so the caller can clear seeded
-   * outputs and fall back to a clean unseeded emit rather than mixing
-   * generations.
+   * Called after an unproved attempt is withdrawn so the caller can repeat
+   * the emit once without a seed.
    */
   onSeedVerificationFailed?: (reason: string) => void;
 
@@ -195,6 +196,16 @@ export function runExternalEmitProvenance(options: {
     observed && probe !== undefined
       ? observePredictedOutputs(probe)
       : undefined;
+  const seed = options.seededEmit;
+  const withdraw = (written?: ReadonlySet<string>): void => {
+    if (seed !== undefined)
+      RuntimeIncrementalState.clearSeededFiles(
+        path.dirname(seed.buildInfoFile),
+        seed.seededFiles,
+        written,
+      );
+  };
+  if (probe === undefined || observed) withdraw();
   const { result, completedNormally } = options.run(
     probe === undefined || observed
       ? options.args
@@ -218,13 +229,15 @@ export function runExternalEmitProvenance(options: {
           .split(/(?<=\n)/)
           .filter((line) => !sourceLines.has(line.replace(/\r?\n$/, "")))
           .join("");
-  if (!completedNormally)
+  if (!completedNormally) {
+    withdraw();
     return {
       ...result,
       emittedSources: undefined,
       emittedSourceProofFailures: undefined,
       stdout,
     };
+  }
   const writtenFiles =
     outputsBefore !== undefined
       ? movedOutputs(outputsBefore)
@@ -248,7 +261,10 @@ export function runExternalEmitProvenance(options: {
       options.skipDiagnosticsCheck === true ||
       options.seededEmit !== undefined) &&
     readConfig(options) === undefined;
-  if (rejected) refusal = UNSUPPORTED_CONFIGURATION;
+  if (rejected) {
+    refusal = UNSUPPORTED_CONFIGURATION;
+    withdraw(writtenFiles);
+  }
   if (probe === undefined || rejected) {
     for (const output of written) emittedSourceProofFailures[output] = refusal;
     return {
@@ -388,7 +404,6 @@ export function runExternalEmitProvenance(options: {
         for (const [output, sources] of Object.entries(verified.carriedSources))
           emittedSources[output] = sources;
       } else {
-        options.onSeedVerificationFailed?.(verified.reason);
         stable = false;
         failure = `Incremental emit seed verification failed: ${verified.reason}.`;
       }
@@ -398,8 +413,14 @@ export function runExternalEmitProvenance(options: {
     failure = `Provenance failed during ${stage}: ${error instanceof Error ? error.message : String(error)}.`;
     for (const output of written) emittedSources[output] = [];
   }
-  if (!stable)
+  if (!stable) {
+    if (seed !== undefined && !observed) {
+      withdraw(writtenFiles);
+      if (result.status === 0 || options.skipDiagnosticsCheck === true)
+        options.onSeedVerificationFailed?.(failure!);
+    }
     for (const output of written) emittedSourceProofFailures[output] = failure!;
+  }
   const programFiles =
     options.reportProgramFiles === true && !observed && listed.length !== 0
       ? listed.map((file) => path.resolve(file))

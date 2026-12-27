@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { normalizeCompilerEnumValue } from "../../../flags/normalizeCompilerEnumValue";
 import type { TtscCommonOptions } from "../../../structures/internal/TtscCommonOptions";
 import { CompilerProjectSelection } from "../project/CompilerProjectSelection";
 import type { BuildExecution } from "./BuildExecution";
@@ -134,6 +135,39 @@ export namespace TsgoArguments {
         execution.project.compilerOptions.composite,
       ),
     ];
+  }
+
+  /**
+   * The private snapshot host forces JavaScript emission after parsing its
+   * arguments. Its isolated outDir is final. The root precedes the runtime
+   * arguments, which can replace it and lower preserved JSX (#3543).
+   *
+   * @evidence contracts/common.md#principled-implementation The selected frame includes response assignments in order. An explicit root reset leaves no known layout, so the caller omits the seed.
+   * @evidence contracts/common.md#clear-and-simple-design The emitter and verifier share the same root default. The host clears both options that would suppress JavaScript.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only explicit options and the private destination select the layout. No output name establishes its own source.
+   * @evidence contracts/common.md#meaningful-documentation The summary states precedence and the scope of the host override.
+   * @evidence contracts/portability.md#os-neutral-implementation Config roots are absolute. Relative arguments use the original compiler argument directory, including those in response files.
+   * @evidence contracts/performance.md#efficient-algorithms Fixed lookups plus normalization of the root path and configured enum avoid another compiler query.
+   * @evidence contracts/performance.md#reuse-equivalent-work The caller checks the selection's response observations around compilation. Its assignment map includes the runtime overrides.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the returned layout survives the call.
+   */
+  export function snapshotEmitLayout(
+    execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
+    options: RunBuildOptions,
+    outDir: string,
+  ) {
+    const { assignments, compilerArgsCwd } = execution.compilerSelection;
+    const configured = execution.project.compilerOptions;
+    const root = assignments.has("rootDir")
+      ? assignments.get("rootDir")
+      : (pinnedRootDirArgs(execution, options)[1] ?? configured.rootDir);
+    if (typeof root !== "string" || root.length === 0) return undefined;
+    const jsx = assignments.has("jsx")
+      ? assignments.get("jsx")
+      : typeof configured.jsx === "string"
+        ? normalizeCompilerEnumValue(configured.jsx, "json")
+        : undefined;
+    return { outDir, rootDir: path.resolve(compilerArgsCwd, root), jsx };
   }
 
   /**
