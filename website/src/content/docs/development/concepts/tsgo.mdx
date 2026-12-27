@@ -114,6 +114,10 @@ Pass files to `Program.DiagnosticsForFiles` to check each name against the curre
 
 You can request a selection before or after the full report. Each file follows its own diagnostic stages, so a syntax error in one file cannot hide another file's type errors.
 
+`Program.EmitFile` emits the current source with the target's name. Pass `nil` to emit the whole project. A name missing from the project returns an error.
+
+With `noEmitOnError`, a file that needs a missing global type can fail to emit while another file still emits successfully. You can repeat a whole emit or request `Program.Diagnostics` afterward and see both the missing type and any assignment errors in other files.
+
 The `shim/compiler` functions `EmitFreshWithBuildInfo` and `EmitFromBuildInfo` keep their original signatures. If your host filters semantic diagnostics, use `EmitFreshWithBuildInfoFiltered` or `EmitFromBuildInfoFiltered` to apply that policy to `noEmitOnError`.
 
 The scanner and options parser keep their function variables. You can now name their parameter and result types through `shim/core`, including `LanguageVariant`, `UTF16Offset`, `ProjectReference` and `ScriptTarget`.

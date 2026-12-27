@@ -120,7 +120,8 @@ func emitPastWithheld(ctx context.Context, inc *incremental.Program, options Emi
     result, _ := emitPastRefusals(ctx, inc, options)
     return result
   }
-  // inc keeps the findings, so its own gate does not compute them again.
+  // inc caches the findings. A global raised during checking can stop its
+  // next gate before it reads the cached file errors (#3517).
   withheld := false
   gate := GetDiagnosticsOfAnyProgram(ctx, inc, options.TargetSourceFiles, true, inc.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
     found := inc.GetSemanticDiagnostics(ctx, file)
@@ -128,13 +129,9 @@ func emitPastWithheld(ctx context.Context, inc *incremental.Program, options Emi
     withheld = withheld || len(kept) != len(found)
     return kept
   })
-  if !withheld || ctx.Err() != nil {
+  if !withheld || len(gate) != 0 || ctx.Err() != nil {
     result, _ := emitPastRefusals(ctx, inc, options)
-    return result
-  }
-  if len(gate) != 0 {
-    result := inc.Emit(ctx, options)
-    if result != nil {
+    if result != nil && len(gate) != 0 && !slices.Equal(gate, result.Diagnostics) {
       result.Diagnostics = SortAndDeduplicateDiagnostics(append(slices.Clone(result.Diagnostics), gate...))
     }
     return result

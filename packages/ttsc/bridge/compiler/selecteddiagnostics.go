@@ -51,12 +51,10 @@ func (s *ResidentDiagnostics) Selected(program *Program, files []*innerast.Sourc
     // Reaching semantics means the global stage was clear. Any globals
     // present now would stop this query before it checks its own file.
     if checking == nil || checked && len(checking.GetGlobalDiagnostics(ctx)) != 0 {
-      checking = selectedProgram(program)
-      if checking == nil {
-        if err := program.ModuleResolutionError(); err != nil {
-          return nil, err
-        }
-        return nil, errors.New("compiler could not reuse the current files with independent checkers")
+      var err error
+      checking, err = s.IndependentProgram(program)
+      if err != nil {
+        return nil, err
       }
     }
     checked = false
@@ -76,22 +74,37 @@ func (s *ResidentDiagnostics) Selected(program *Program, files []*innerast.Sourc
   return result, nil
 }
 
-// selectedProgram also handles projects where only mapped files can supply
-// the unchanged source required by ReuseProgram. The mapper ran at load time.
-func selectedProgram(program *Program) *Program {
+// IndependentProgram shares program's files and resolutions with a fresh
+// checker pool. Use it for a file query or emit whose global diagnostics
+// must stay separate from the resident report (#3505, #3517). A failure
+// to share the loaded files returns an error before any emission.
+//
+// @evidence contracts/common.md#principled-implementation Upstream ReuseProgram supplies independent checkers over the same file objects. A mapped source supplies its original supplemental files too.
+// @evidence contracts/common.md#clear-and-simple-design Selected and the driver's file emitter need the same isolation without advancing the resident snapshot.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Refusal cannot trigger a new disk load or a fallback to the resident pool.
+// @evidence contracts/common.md#meaningful-documentation The caller knows which state is shared and that the operation can fail.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Compiler path keys select loaded sources without any native filesystem access.
+// @evidence contracts/performance.md#efficient-algorithms A successful replacement copies the file list and path index once. A refusal can require trying every source.
+// @evidence contracts/performance.md#reuse-equivalent-work The compiler reuses parsed trees and resolutions. A previous checker could carry globals from another operation.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The returned program belongs to the caller. The resident state stores no reference to its pool.
+func (*ResidentDiagnostics) IndependentProgram(program *Program) (*Program, error) {
   if fresh := withoutCheckers(program); fresh != nil {
-    return fresh
+    return fresh, nil
   }
+  // Only mapped files may be available. The mapper already ran at load time.
   for _, file := range program.GetSourceFiles() {
     if file.ContentMapper() == "" || file.IsContentMapperSupplemental() {
       continue
     }
     host := selectedMapperHost{CompilerHost: program.Host(), file: file}
     if fresh, _, ok := program.ReuseProgram(file.PathKey(), host, nil, nil); ok {
-      return fresh
+      return fresh, nil
     }
   }
-  return nil
+  if err := program.ModuleResolutionError(); err != nil {
+    return nil, err
+  }
+  return nil, errors.New("compiler could not reuse the current files with independent checkers")
 }
 
 // ReuseProgram requests only the named canonical file and its outputs.

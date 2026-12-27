@@ -388,6 +388,9 @@ type Program struct {
   // generation answers once and repeats that answer.
   wholeDiagnostics   []*ast.Diagnostic
   wholeDiagnosticsOf *shimcompiler.Program
+  // A locationless finding can first appear during semantic checking.
+  // Repeating the global stage on that pool could hide the file errors.
+  reportedGlobal weak.Pointer[shimcompiler.Program]
   // A selected report follows its own stage order for each source. The
   // current generation keeps those answers without keeping a second checker.
   selectedDiagnostics map[*ast.SourceFile][]*ast.Diagnostic
@@ -1854,7 +1857,7 @@ func (p *Program) Diagnostics() []Diagnostic {
 // from this generation select nothing. A query can report project findings
 // and inspect dependencies. A nil slice requests the full report including
 // linked checks. An empty slice returns only recorded driver failures (#3503).
-// An inability to isolate the selected check is a driver error (#3505).
+// An inability to isolate a check is a driver error (#3505, #3517).
 //
 // @evidence contracts/common.md#principled-implementation ResidentDiagnostics.Selected isolates each source's staged report from the full report and preserves the driver's semantic filter.
 // @evidence contracts/common.md#clear-and-simple-design The two scopes share failure reporting, diagnostic ordering and source location conversion.
@@ -1934,16 +1937,22 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
     raw = p.incremental.Diagnostics(ctx, p.TSProgram)
     p.checkedFiles = p.incremental.Checked()
   } else {
-    semantics := reportedSemantics(p.TSProgram)
+    program, err := p.checkingProgram()
+    if err != nil {
+      return append(out, Diagnostic{Severity: SeverityError, Message: "driver: project diagnostics: " + err.Error()})
+    }
+    semantics := reportedSemantics(program)
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
-      p.TSProgram,
+      program,
       nil,
       false,
-      p.TSProgram.GetBindDiagnostics,
+      program.GetBindDiagnostics,
       func(ctx context.Context, file *ast.SourceFile) []*ast.Diagnostic {
         // Only a report without an earlier finding gets here.
-        p.markResolved()
+        if program == p.TSProgram {
+          p.markResolved()
+        }
         return semantics(ctx, file)
       },
     )
@@ -1954,6 +1963,7 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
     }
     // The sort below copies what it orders, so both may hold one slice.
     p.wholeDiagnostics, p.wholeDiagnosticsOf = raw, p.TSProgram
+    p.noteGlobal(p.TSProgram, raw)
     // A Program that left the incremental path keeps no wrapper alive.
     if !p.IncrementalDiagnostics() {
       p.incremental = shimcompiler.ResidentDiagnostics{}
@@ -1969,6 +1979,27 @@ func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
     out = append(out, p.linkedDiagnostics...)
   }
   return out
+}
+
+// A late global and an earlier global both lack a source. Either warrants
+// a fresh pool for a new staged request. Asking for globals up front would
+// run that stage even for a syntax error (#3517).
+func (p *Program) noteGlobal(program *shimcompiler.Program, diagnostics []*ast.Diagnostic) {
+  if program == p.TSProgram {
+    for _, d := range diagnostics {
+      if d != nil && d.File() == nil {
+        p.reportedGlobal = weak.Make(program)
+        return
+      }
+    }
+  }
+}
+
+func (p *Program) checkingProgram() (*shimcompiler.Program, error) {
+  if p.reportedGlobal.Value() == p.TSProgram {
+    return p.incremental.IndependentProgram(p.TSProgram)
+  }
+  return p.TSProgram, nil
 }
 
 // filterDiagnostics returns in without the findings this driver withholds: the
