@@ -57,7 +57,8 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "x = ({ aa: 1, bb: 2, cc: 3 });", kind: paren, width: 20, want: "({\n  aa: 1,\n  bb: 2,\n  cc: 3,\n})"},
 
     {source: "x = { aa: 1, bb: 2 } as T;", kind: cast, width: 20, want: "{\n  aa: 1,\n  bb: 2,\n} as T"},
-    {source: "x = <T>{ aa: 1, bb: 2 };", kind: prefix, width: 20, want: "<T>{\n  aa: 1,\n  bb: 2,\n}"},
+    {source: "x = <T>{ aa: 1, bb: 2 };", kind: prefix, width: 19, want: "<T>{ aa: 1, bb: 2 }"},
+    {source: "x = <T>{ aa: 1, bb: 2 };", kind: prefix, width: 18, want: "<T>{\n  aa: 1,\n  bb: 2,\n}"},
     {source: "x = <T>run(aaaaaa, bbbbbb);", kind: prefix, width: 20, want: "<T>run(aaaaaa, bbbbbb)"},
     {source: "x = { aa: 1, bb: 2 } /* note */ as T;", kind: cast, width: 20, want: "{ aa: 1, bb: 2 } /* note */ as T"},
     {source: "x = y as {\n  a: 1;\n};", kind: cast},
