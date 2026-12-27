@@ -24,15 +24,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Create directories that arrive holding a nested source, a manifest, a link or
  *    a type directive name, and assert each lists.
  * 4. Where each directory needs a watch of its own, remove one of two empty
- *    directories and declare a file in the other a project input: the watch of
- *    each is closed. The removed one is heard again once it returns.
+ *    directories and declare a file in the other a project input. The removed
+ *    one is heard again on return. The other still hears a new source.
  *
  * The configuration changes while the first listing runs. What it admits comes
  * from the one reading before that, and from the next one afterwards.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded directory notifications over real directories; listings counted through its supplied compiler operation are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The compiler reads sources, manifests and what links reach, and nothing in an empty or log directory, so the listing counts are authored from those facts.
- * @evidence contracts/testing.md#distinguishing-cases Empty, log-only and installed directories contrast with ones holding a nested source, a manifest, a link, a first mapped file and a name below @types; a source created later contrasts with one that arrived inside.
+ * @evidence contracts/testing.md#distinguishing-cases Empty, log-only and installed directories contrast with ones holding a nested source, a manifest, a link, a first mapped file and a name below @types. A later source is heard even beside an unrelated project input (#3448).
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lists_only_for_directories_that_can_hold_an_input(): Promise<void> {
@@ -196,6 +196,7 @@ async function observe(): Promise<void> {
   const { openDirectoryWatch, openFileWatch, watchers } = recordWatchers(
     watchDirectoryThroughFsWatch,
   );
+  const questions: string[] = [];
   const topology = new WatchTopology(
     { cwd: root, emit: false, files: [], projectRoot: root, tsconfig },
     {
@@ -203,7 +204,10 @@ async function observe(): Promise<void> {
         throw error;
       },
       onInputChange: () => undefined,
-      onMembershipCandidates: async () => "same",
+      onMembershipCandidates: async (files) => {
+        questions.push(...files);
+        return "same";
+      },
       onTopologyChange: () => undefined,
     },
     openDirectoryWatch,
@@ -249,9 +253,14 @@ async function observe(): Promise<void> {
     await topology.whenIdle();
     assert.equal(
       declared.watcher.active,
-      false,
-      "the project inputs hear a declared one themselves",
+      true,
+      "a project input cannot retire compiler coverage",
     );
+    const source = path.join(declared.directory, "first.ts");
+    fs.writeFileSync(source, "export {};\n");
+    questions.length = 0;
+    await announce(source);
+    assert.deepEqual(questions, [source]);
   } finally {
     topology.close();
   }

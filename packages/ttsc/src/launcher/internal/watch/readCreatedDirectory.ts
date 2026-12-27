@@ -11,14 +11,15 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * compiler may read is named, at every depth. An entry that is neither a file
  * nor a directory, such as a link, is named itself, since its target is never
  * walked. More than 1,024 entries, or a directory that cannot be read, answer
- * that the names are incomplete.
+ * that the names are incomplete. During registration the caller can open
+ * watches on newly discovered children before the walk enters them (#3449).
  *
  * @evidence contracts/common.md#principled-implementation Current directory entries decide; a bound or a failed read is reported as incomplete rather than as absence.
  * @evidence contracts/common.md#clear-and-simple-design One walk yields the candidate files, the directories to watch and whether both are complete.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The name rule is the one every directory event uses; no directory name is exempted.
  * @evidence contracts/common.md#meaningful-documentation The prose states what is named, what is not walked and what makes the answer incomplete.
  * @evidence contracts/portability.md#os-neutral-implementation Node enumerates and joins native entries on every host.
- * @evidence contracts/performance.md#efficient-algorithms Each entry is visited once, up to the stated bound.
+ * @evidence contracts/performance.md#efficient-algorithms Each entry is visited once, up to the stated bound. Registration receives siblings together and only the caller opens watches.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each event asks about the directory as it is.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The entry bound limits the returned arrays; no handle stays open.
  */
@@ -31,6 +32,8 @@ export function readCreatedDirectory(
   mapped: readonly string[] = [],
   /** Entries observed by this watch, including their native kinds. */
   readEntries?: (directory: string) => fs.Dirent[],
+  /** Cover these immediate children before reading their own entries. */
+  beforeChildren?: (children: readonly string[]) => void,
 ): CreatedDirectory {
   const result: CreatedDirectory = {
     complete: true,
@@ -52,11 +55,14 @@ export function readCreatedDirectory(
         fs.readdirSync(current, { withFileTypes: true });
     } catch (error) {
       // A directory that vanished meanwhile holds nothing.
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        result.directories.push(current);
         result.complete = false;
+      }
       continue;
     }
     result.directories.push(current);
+    const start = pending.length;
     for (const entry of entries) {
       if (++walked > MAX_ENTRIES) return { ...result, complete: false };
       const location = path.join(current, entry.name);
@@ -71,6 +77,7 @@ export function readCreatedDirectory(
       )
         result.files.push(location);
     }
+    if (pending.length !== start) beforeChildren?.(pending.slice(start));
   }
   return result;
 }
