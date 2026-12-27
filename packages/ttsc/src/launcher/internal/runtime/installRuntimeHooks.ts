@@ -1890,9 +1890,13 @@ function ensureRootBuilt(
   tsconfig: string,
   source: string,
 ): DependencyBuildGeneration.BuiltProject {
-  const { DependencyBuildAdmission, readDependencyCache } = runtimeBuildPath();
-  const identity = `${source}\0${contentDigest(source)}`;
-  const paths = dependencyCachePaths(tsconfig, identity);
+  const {
+    DependencyBuildAdmission,
+    DependencyBuildGeneration,
+    readDependencyCache,
+  } = runtimeBuildPath();
+  const rootInput = DependencyBuildGeneration.captureRoot(source);
+  const paths = dependencyCachePaths(tsconfig, rootInput.identity);
   const { cacheDir, lockDir, metaPath, root, canChange } = paths;
   const memo = cacheDir;
   const cached = rootBuilds.get(memo, (value) =>
@@ -1933,17 +1937,6 @@ function ensureRootBuilt(
 
 const rootBuilds =
   new MemoizedProjectBuild<DependencyBuildGeneration.BuiltProject>();
-
-/** SHA-256 of a file's bytes, or of nothing when it cannot be read. */
-function contentDigest(file: string): string {
-  const hash = crypto.createHash("sha256");
-  try {
-    hash.update(fs.readFileSync(file));
-  } catch {
-    // The build reports the unreadable file itself; the key only has to exist.
-  }
-  return hash.digest("hex");
-}
 
 /**
  * Compile `source` alone through the options of `tsconfig` into a fresh
@@ -2038,7 +2031,7 @@ function buildRoot(
       );
     }
     assertCompilerStillCurrent(tsconfig, compilerProof);
-    publishDependencyMeta(metaPath, {
+    DependencyBuildGeneration.publish(metaPath, {
       generation,
       bundledOutputs: built.bundledOutputs,
       moduleOptions,
@@ -2060,7 +2053,11 @@ function buildRoot(
     };
   } catch (error) {
     if (canChange?.(emitDir) === false) throw error;
-    throwAfterFailedArtifactCleanup(error, emitDir, true);
+    return DependencyBuildGeneration.throwAfterFailedArtifactCleanup(
+      error,
+      emitDir,
+      true,
+    );
   }
 }
 
@@ -2630,7 +2627,7 @@ function buildDependency(
       result.bundledOutputs === true,
     );
     assertCompilerStillCurrent(tsconfig, compilerProof);
-    publishDependencyMeta(metaPath, {
+    DependencyBuildGeneration.publish(metaPath, {
       generation,
       bundledOutputs: result.bundledOutputs,
       moduleOptions,
@@ -2652,7 +2649,11 @@ function buildDependency(
     };
   } catch (error) {
     if (canChangeRuntimeBuild?.(emitDir) === false) throw error;
-    throwAfterFailedArtifactCleanup(error, emitDir, true);
+    return DependencyBuildGeneration.throwAfterFailedArtifactCleanup(
+      error,
+      emitDir,
+      true,
+    );
   }
 }
 
@@ -2670,51 +2671,6 @@ function dependencyPublicationRunDir(): string | undefined {
   )
     return undefined;
   return runDir;
-}
-
-/**
- * Publish the completion marker atomically: write it to a private temp name in
- * the same directory, then rename onto `metaPath`. Successful native rename
- * replaces the whole marker rather than writing it in place; refusal propagates
- * with an attempted temporary-file cleanup. The producer calls this after emit
- * presence and provenance checks. Stable layout and retained immutable emit
- * remain cooperative premises, and no fsync establishes crash durability.
- */
-function publishDependencyMeta(
-  metaPath: string,
-  meta: DependencyBuildGeneration.DependencyCacheMeta,
-): void {
-  const tmp = `${metaPath}.${process.pid}.${Date.now()}.${crypto
-    .randomBytes(6)
-    .toString("hex")}.tmp`;
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(meta), "utf8");
-    fs.renameSync(tmp, metaPath);
-  } catch (error) {
-    throwAfterFailedArtifactCleanup(error, tmp, false);
-  }
-}
-
-/**
- * Remove only the artifact owned by the failed publication. Preserve its
- * original failure; a refused removal adds a second causal outcome rather than
- * replacing the compiler or marker error with a filesystem error.
- */
-function throwAfterFailedArtifactCleanup(
-  error: unknown,
-  location: string,
-  recursive: boolean,
-): never {
-  try {
-    fs.rmSync(location, { force: true, recursive });
-  } catch (cleanupError) {
-    throw new AggregateError(
-      [error, cleanupError],
-      `ttsx: publication failed and its private artifact could not be removed: ${location}`,
-      { cause: error },
-    );
-  }
-  throw error;
 }
 
 /**
