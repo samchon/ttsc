@@ -362,9 +362,9 @@ type Program struct {
   pluginsApplied bool
   // Source access from an analysis hook must not start the apply hooks.
   linkedAnalysisActive bool
-  // borrowedForCheck keeps mutation off a Program that borrowed trees for a
-  // check whose declared hooks leave them untouched.
-  borrowedForCheck bool
+  // A check-only load can share its trees in either direction. Once shared,
+  // the mutating form of its checking hooks cannot run.
+  checkLinkedPluginsOnly bool
   // readOnly keeps mutation off this Program for good (LoadProgramOptions).
   readOnly        bool
   pluginsApplyErr error
@@ -508,8 +508,8 @@ type LoadProgramOptions struct {
   LendFrom *Program
 
   // CheckLinkedPluginsOnly permits a read-only checking hook to borrow from
-  // LendFrom. A Program loaded this way cannot apply the mutating form of a
-  // hook after borrowing. Checks that must mutate still load private trees.
+  // LendFrom and lend to later loads. Once it shares trees in either direction
+  // the Program rejects in-place apply. Checks that mutate use private trees.
   CheckLinkedPluginsOnly bool
 
   // ReadOnly keeps every linked plugin from changing this Program's ASTs, so a
@@ -536,29 +536,18 @@ type LoadProgramOptions struct {
   StartContentMapper func(command []string, directory string, stderr io.Writer) (io.ReadWriteCloser, error)
 }
 
-// lend wraps host so a Program built over it takes the files p parsed that
-// still read the same text. The returned release ends the lending; a nil p,
-// or one whose linked plugins may have changed its ASTs in place, lends
-// nothing: a check plugin that answers by mutation, or any applied
-// ProgramPlugin.
-func (p *Program) lend(host shimcompiler.CompilerHost) (shimcompiler.CompilerHost, func()) {
-  if !p.lends() {
-    return host, func() {}
-  }
-  return shimcompiler.LendParsedFiles(p.TSProgram, host)
-}
-
-// lends reports whether p's parsed files can serve another Program.
+// A lender stays usable after the load. Even a read-only CheckProgram can
+// have a mutating ApplyProgram that the lender has yet to run (#3553).
 func (p *Program) lends() bool {
-  return p != nil && p.TSProgram != nil && p.astsClean()
+  return p != nil && p.TSProgram != nil && !p.transformed &&
+    (p.readOnly || p.sourceInputs != nil || p.plugins.keepsASTs() ||
+      p.checkLinkedPluginsOnly && !p.plugins.hasMutatingCheckPlugins())
 }
 
-// astsClean reports whether every AST p parsed still holds what the compiler
-// parsed. Source projections write to separate trees. Other programs can
-// lend only before a ProgramPlugin or emit callback runs and without mutating
-// checks, or when they were loaded ReadOnly.
+// Text-based reuse requires unchanged trees. A check that mutates runs on
+// every request, so it cannot benefit from retaining a diagnostic snapshot.
 func (p *Program) astsClean() bool {
-  return !p.transformed && (p.readOnly || p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins()))
+  return !p.transformed && (p.readOnly || p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins())
 }
 
 // CanLend reports whether a later load given p as LoadProgramOptions.LendFrom
@@ -694,6 +683,10 @@ func (p *Program) ResetSourceProjection() {
   if p == nil || p.sourceInputs == nil {
     return
   }
+  p.resetLinkedApply()
+}
+
+func (p *Program) resetLinkedApply() {
   p.pluginsApplied = false
   p.pluginsApplyErr = nil
   p.projectedSources = nil
@@ -1103,7 +1096,6 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   } else {
     host = projectHost(hosts, cwd, fs)
   }
-  borrowedForCheck := false
   var sharedSources uint32
   var parses *atomic.Int64
   if options.CountParses {
@@ -1122,9 +1114,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
           constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
           sharedSources = 1
         }
-      } else if options.CheckLinkedPluginsOnly && options.LendFrom.lends() && !pluginState.hasMutatingCheckPlugins() {
-        borrowedForCheck = true
-      } else {
+      } else if !options.CheckLinkedPluginsOnly || pluginState.hasMutatingCheckPlugins() {
         lender = nil
       }
     }
@@ -1170,7 +1160,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
     sourceTransforms:       sourceTransforms,
     SourcePreamble:         options.SourcePreamble,
     incrementalDiagnostics: options.IncrementalDiagnostics,
-    borrowedForCheck:       borrowedForCheck,
+    checkLinkedPluginsOnly: options.CheckLinkedPluginsOnly,
     sharedSources:          sharedSources,
     readOnly:               options.ReadOnly,
   }
@@ -1426,15 +1416,15 @@ func (p *Program) eachSourceFile(yield func(*ast.SourceFile) bool) {
 }
 
 // ApplyLinkedPlugins attempts registered linked ProgramPlugin hooks in order,
-// stopping at the first missing registration or hook error. Serial calls do
-// not repeat dispatch: the applied bit is set before hooks run. Reentrant calls
-// return the current stored error, which can still be nil during dispatch;
-// this bit/error pair supplies no concurrent-call synchronization.
+// stopping at the first missing registration or hook error. Serial calls in
+// one generation share a result. The applied bit is set before hooks run.
+// Reentrant calls return the current stored error, which can still be nil
+// during dispatch. The bit and error provide no synchronization.
 // A returned hook failure is latched for later calls: SourceFiles
 // swallows the error by contract, so without the latch a lookup that happened
 // to run first would consume the only report and let a later emit proceed over
 // the half-applied program as if nothing failed.
-// A generation that borrowed trees for read-only checks rejects mutating hooks.
+// A generation that shared trees for read-only checks rejects mutating hooks.
 // Calls from linked analysis hooks return without starting the apply pass.
 // The checker resolves every import of the sources before the first hook runs,
 // so a hook that rewrites a specifier leaves the same types with a check and
@@ -1463,8 +1453,8 @@ func (p *Program) ApplyLinkedPlugins() error {
     return errReadOnlyProgram
   }
   p.pluginsApplied = true
-  if p.borrowedForCheck {
-    p.pluginsApplyErr = errors.New("ttsc driver: cannot apply linked plugins to a Program that borrowed ASTs for read-only checks")
+  if p.checkLinkedPluginsOnly && atomic.LoadUint32(&p.sharedSources) != 0 && p.sourceInputs == nil && p.plugins.hasProgramPlugins() {
+    p.pluginsApplyErr = errors.New("ttsc driver: cannot apply linked plugins to a Program that lent or borrowed ASTs for read-only checks")
     return p.pluginsApplyErr
   }
   if p.sourceInputs != nil {
@@ -1487,18 +1477,18 @@ func (p *Program) ApplyLinkedPlugins() error {
 // untouched; any other ProgramPlugin runs ApplyProgram, over sources whose
 // imports the checker resolved before, as ApplyLinkedPlugins has them. Unlike
 // ApplyLinkedPlugins nothing is latched, so a resident host can call it once
-// per watch cycle. When HasMutatingLinkedCheckPlugins is false the Program
-// stays reusable afterwards. A hook can use the Program's source accessors
-// without also starting the linked apply pass.
+// per watch cycle. A source projection runs mutating checks on private trees
+// to protect the compiler inputs and any unchanged trees it returned. A hook
+// can use source accessors without starting the linked apply pass.
 //
 // @evidence contracts/common.md#principled-implementation Each plugin's declared analysis outcome is used, and a plugin that can only answer by mutation still runs its real hook.
 // @evidence contracts/common.md#clear-and-simple-design One analysis guard serves both analysis-hook interfaces and keeps source access from dispatching the apply pass.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No hook is skipped: every ProgramPlugin answers through CheckProgram or ApplyProgram.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the dispatch, source-access behavior and conditions for later reuse.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms Only mutating checks resolve imports and record each literal's spelling. Read-only checks scan the entries and run the hooks.
-// @evidence contracts/performance.md#reuse-equivalent-work Non-mutating answers keep the Program reusable for later cycles.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger. After a mutating pass only renamed imports and module augmentations keep their parsed spellings until the next pass or Close.
+// @evidence contracts/portability.md#os-neutral-implementation Private files use the Program's compiler host and rooted paths.
+// @evidence contracts/performance.md#efficient-algorithms Only mutating checks resolve imports and record each literal's spelling. On a projected Program they also reparse the project's sources from loaded text.
+// @evidence contracts/performance.md#reuse-equivalent-work Read-only checks and source projections preserve the compiler inputs. Private checks share the declaration files.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger. An in-place pass keeps only changed module spellings. A private check releases its checker on return.
 func (p *Program) CheckLinkedPlugins() error {
   if p == nil || p.linkedAnalysisActive {
     return nil
@@ -1506,6 +1496,15 @@ func (p *Program) CheckLinkedPlugins() error {
   if p.plugins.hasMutatingCheckPlugins() {
     if p.readOnly {
       return errReadOnlyProgram
+    }
+    if p.sourceInputs != nil {
+      // A diagnostic plugin beside a projection can also implement
+      // ApplyProgram without CheckProgram. Its fallback needs private files.
+      restore, err := p.enterPrivateGeneration()
+      if err != nil {
+        return err
+      }
+      defer restore()
     }
     p.prepareLinkedHooks(false)
     defer p.keepChangedImports()
@@ -1521,8 +1520,8 @@ func (p *Program) beginLinkedAnalysis() func() {
   return func() { p.linkedAnalysisActive = false }
 }
 
-// HasMutatingLinkedCheckPlugins reports whether answering CheckLinkedPlugins
-// mutates the Program: some linked ProgramPlugin lacks CheckProgram.
+// HasMutatingLinkedCheckPlugins reports whether a linked ProgramPlugin lacks
+// CheckProgram and therefore needs a mutating hook to answer a check.
 //
 // @evidence contracts/common.md#principled-implementation The plugins' own interfaces decide whether a check can leave the Program clean.
 // @evidence contracts/common.md#clear-and-simple-design A guarded delegation preserves one classification owner.
@@ -1716,11 +1715,11 @@ func (p *Program) InvalidateLinkedDiagnostics() {
 // preamble keeps carrying them. Resident hosts report it in their telemetry.
 //
 // @evidence contracts/common.md#principled-implementation The answer is the exact condition Diagnostics uses to choose the upstream incremental wrapper, so telemetry cannot disagree with the diagnostic path.
-// @evidence contracts/common.md#clear-and-simple-design One predicate serves both the diagnostic path and its reporting, over the same clean-AST rule lending uses.
+// @evidence contracts/common.md#clear-and-simple-design One predicate serves both the diagnostic path and its reporting. Sharing trees with a separate live Program also requires protection against future writes.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An applied ProgramPlugin or AST-mutating check plugin withdraws reuse instead of trusting text versions over mutated ASTs, and spares a Program that never stays resident the wrapper's cost.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the condition, the apply without a ProgramPlugin, the issue and the consumer.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The predicate reads Program fields and performs no native operation.
-// @evidence contracts/performance.md#efficient-algorithms Field reads and at most two scans of linked entries.
+// @evidence contracts/performance.md#efficient-algorithms Field reads and at most one scan of linked entries.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate reports reuse eligibility and shares no work itself.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No state or resource is acquired.
 func (p *Program) IncrementalDiagnostics() bool {

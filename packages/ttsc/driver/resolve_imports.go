@@ -15,6 +15,8 @@ import (
 // A mutating check can precede declaration preparation (#3536). Resolve
 // re-exports in the same scope as imports, before restoring earlier edits.
 func (p *Program) prepareLinkedHooks(apply bool) func() {
+  // A check, apply or emit can leave partial edits even when it fails.
+  p.transformed = true
   defer p.checkImports()()
   p.resolveImports()
   if apply {
@@ -26,7 +28,7 @@ func (p *Program) prepareLinkedHooks(apply bool) func() {
 // An earlier hook already resolved the imports and marked re-exports. Do
 // not repeat a checker walk over trees the binder has never seen (#3544).
 func (p *Program) prepareEmitHooks() func() {
-  if !p.transformed && !p.plugins.hasProgramPlugins() {
+  if !p.transformed {
     return p.prepareLinkedHooks(true)
   }
   defer p.checkImports()()

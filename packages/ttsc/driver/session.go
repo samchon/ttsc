@@ -16,11 +16,9 @@ import (
 // reconstructs the Program over the disk as it is now. A reused result does not
 // mean the old Program object is returned.
 //
-// It is the driver-level incremental type-check primitive. The resident
-// transform path (utility-host `serve`) deliberately does not use it: the
-// linked-plugin pass mutates source ASTs in place, so a transform cannot reuse a
-// warm clean program and must rebuild a fresh one per edit. Session therefore
-// provides type-check reuse, not transform reuse.
+// After an in-place check, apply or emit callback, the next changed edit
+// rebuilds from the source texts. A source projection leaves the compiler's
+// trees intact, so the session can still reuse them.
 //
 // Construct one per project (cwd absolute), feed file edits through Apply, and
 // read the resident program's source through SourceText. Apply reuses the
@@ -218,7 +216,8 @@ const MaxBatchReplacements = 64
 
 // ApplyAll sets the in-memory content of every edited file and moves the
 // resident Program to them, replacing its generation-specific fields. The
-// driver facade itself remains stable.
+// driver facade itself remains stable. Each new generation starts with the
+// linked apply pass pending, even if its predecessor failed.
 //
 // Every text is in the overlay before the first update, so an update that
 // reconstructs the Program reads the whole batch at its final text, and the
@@ -242,7 +241,7 @@ const MaxBatchReplacements = 64
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Only compiler-approved replacements count as reuse of a changed member. Equal saves consume no replacements.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the install order, the single reconstruction and checker, the skipped members and both counts.
 // @evidence contracts/portability.md#os-neutral-implementation Resident member spelling, the Program's base directory and its case policy produce the native path key; these are lexical compiler keys, not independent physical-alias or directory capability proofs.
-// @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, indexed membership checks and a text comparison. A batch copies the file list and path index at most MaxBatchReplacements times. A reconstruction resolves imports again and borrows unchanged trees when the Program can lend them. Only the final generation acquires a checker.
+// @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, indexed membership checks and a text comparison. A batch copies the file list and path index at most MaxBatchReplacements times. A reconstruction resolves imports again and borrows unchanged trees unless a hook could have changed them. Only the final generation acquires a checker.
 // @evidence contracts/performance.md#reuse-equivalent-work Native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse; a member a reconstruction already read at its new text is not updated again.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. The overlay holds one text per edited member. An exact match found during comparison reuses parsed storage.
 func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
@@ -431,14 +430,17 @@ func (s *Session) update(name string, rebuild bool) (built, reused bool) {
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
   newHost := projectHost(s.prog.hosts, s.cwd, s.prog.compilerFS())
-  // An edit that moves imports reconstructs the Program; it takes every file
-  // this generation parsed that still reads the same, as tsc's watch does,
-  // rather than parsing the whole Program again.
-  updateHost, endLending := s.prog.lend(countSourceLoads(newHost, s.prog.parses))
+  // The old generation retires here, so only past writes matter. After an
+  // in-place hook even an unedited file can hold a rewritten import (#3553).
+  updateHost := countSourceLoads(newHost, s.prog.parses)
+  endLending := func() {}
   var newProg *shimcompiler.Program
-  if !rebuild && !s.prog.transformed {
-    changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
-    newProg, reused = shimcompiler.ReuseProgram(s.prog.TSProgram, changed, updateHost)
+  if !s.prog.transformed {
+    updateHost, endLending = shimcompiler.LendParsedFiles(s.prog.TSProgram, updateHost)
+    if !rebuild {
+      changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
+      newProg, reused = shimcompiler.ReuseProgram(s.prog.TSProgram, changed, updateHost)
+    }
   }
   if !reused {
     s.renew()
@@ -463,10 +465,11 @@ func (s *Session) update(name string, rebuild bool) (built, reused bool) {
   s.prog.selectedDiagnostics = nil
   s.prog.imports = nil
   if s.prog.transformed {
+    // A report taken before the hook may still own the edited trees.
+    s.prog.incremental = shimcompiler.ResidentDiagnostics{}
     s.prog.transformed = false
-    s.prog.pluginsApplied = false
   }
-  s.prog.ResetSourceProjection()
+  s.prog.resetLinkedApply()
   for _, projection := range s.prog.sourceProjections {
     projection.project, projection.bound = nil, nil
   }

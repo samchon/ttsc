@@ -253,7 +253,7 @@ func restoreOriginalDeclarationSymbols(ec *shimprinter.EmitContext, root *shimas
 // imports itself.
 //
 // Linked plugins are honored on every call: registered ProgramPlugins apply
-// to the program before emit (once per Program), and registered
+// to the program before emit (once per generation), and registered
 // EmitTransformPlugins are chained after the caller's transforms in
 // registration order.
 //
@@ -316,31 +316,27 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
     return p.pluginEmitDiagnostics("analysis-only emit", result.Diagnostics)
   }
   if selected.active && !options.EmitDeclarationOnly.IsTrue() && (atomic.LoadUint32(&p.sharedSources) != 0 || p.readOnly || p.sourceInputs != nil) {
-    // Host callbacks can close over p.Checker. Keep it paired with the
-    // callback's private files, even when a writer refuses an output (#3544).
-    generation, err := p.newEmitGeneration(p.plugins, true)
+    restore, err := p.enterPrivateGeneration()
     if err != nil {
       return nil, err
     }
-    previous := *p
-    *p = *generation
+    defer restore()
     p.pluginsApplied = true
-    defer func() {
-      p.checkerRelease()
-      *p = previous
-    }()
     if err := p.plugins.selectEmitSources(p, &selected); err != nil {
       return nil, err
     }
   }
-  program, err := p.programForEmit(false)
-  if err != nil {
-    return nil, err
-  }
-  // noEmit returned above, so this applies exactly noEmitOnError's
-  // whole-program diagnostic gate.
-  if result := p.handleNoEmit(context.Background(), program); result != nil {
-    return p.pluginEmitDiagnostics("pre-emit checking", result.Diagnostics)
+  // An unguarded callback needs no diagnostic checker before the transform.
+  // Choose its declaration checker only once the trees are final (#3554).
+  program := p.TSProgram
+  if !selected.active || options.NoEmitOnError.IsTrue() {
+    program, err = p.programForEmit(false)
+    if err != nil {
+      return nil, err
+    }
+    if result := p.handleNoEmit(context.Background(), program); result != nil {
+      return p.pluginEmitDiagnostics("pre-emit checking", result.Diagnostics)
+    }
   }
   if !selected.active {
     correctSourceMap := p.NewSourceMapCorrector()
@@ -380,11 +376,16 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
     selected.files = shimcompiler.SourceFilesToEmit(host)
   }
   var finish func()
-  defer func() {
+  // Re-export preparation starts a one-time visibility pass. Complete its
+  // local half even when a map or writer fails before declarations (#3554).
+  complete := func() {
     if finish != nil {
+      finish()
+      finish = nil
       p.keepChangedImports()
     }
-  }()
+  }
+  defer complete()
   for _, sf := range selected.files {
     paths := shimcompiler.OutputPathsFor(sf, options, host)
     // The compiler blocks an output that would overwrite an input or that two
@@ -397,7 +398,6 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
         // Capture the entire generation once, before the first call (#3544).
         if finish == nil {
           finish = p.prepareEmitHooks()
-          p.transformed = true
         }
         if next := transform(ec, out); next != nil {
           out = next
@@ -474,11 +474,7 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
       }
     }
   }
-  if finish != nil {
-    finish()
-    finish = nil
-    p.keepChangedImports()
-  }
+  complete()
   // The declaration pass below doubles as this lane's build-information pass,
   // so it also runs for a JavaScript-only `incremental` / `composite` project
   // that has no declarations to write at all.
@@ -487,6 +483,15 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
       return p.pluginEmitDiagnostics("JavaScript emit", result.Diagnostics)
     }
     return nil, output.flush()
+  }
+
+  if !options.NoEmitOnError.IsTrue() {
+    // After an in-place edit only the loaded checker resolved the original
+    // imports. With no callback the resident report still needs isolation.
+    program, err = p.programForEmit(false)
+    if err != nil {
+      return nil, err
+    }
   }
 
   // What the build information this pass writes does and does not claim.

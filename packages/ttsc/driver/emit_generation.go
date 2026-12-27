@@ -69,6 +69,21 @@ func (p *Program) EmitGeneration() (*Program, error) {
   return generation, nil
 }
 
+// A callback can close over the loaded Program. During a mutating check or
+// emit, its checker and source accessors must all see the private trees.
+func (p *Program) enterPrivateGeneration() (func(), error) {
+  generation, err := p.newEmitGeneration(p.plugins, true)
+  if err != nil {
+    return nil, err
+  }
+  previous := *p
+  *p = *generation
+  return func() {
+    p.checkerRelease()
+    *p = previous
+  }, nil
+}
+
 // A callback supplied at emit time needs the same source isolation as a
 // linked hook. Keep the declaration files shared in either case (#3544).
 func (p *Program) newEmitGeneration(plugins linkedPluginState, private bool) (*Program, error) {
