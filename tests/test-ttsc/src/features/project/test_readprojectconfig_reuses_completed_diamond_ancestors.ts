@@ -1,9 +1,13 @@
 import { Session } from "node:inspector/promises";
+import { isMainThread } from "node:worker_threads";
 
+import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/internal/project/readJsoncFile";
+import { resolveTsconfigExtends } from "../../../../../packages/ttsc/src/compiler/internal/project/resolveTsconfigExtends";
 import { ParsedTexts } from "../../../../../packages/ttsc/src/internal/ParsedTexts";
 import { PluginPackageResolution } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginPackageResolution";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import {
   assert,
   fs,
@@ -14,24 +18,25 @@ import {
 /**
  * Verifies one project read evaluates completed diamond ancestors once.
  *
- * V8 function call counts observe the actual JSONC reader and extends resolver
- * without replacing filesystem methods or changing production resolution. The
- * topology has two configs per layer but exponentially many paths.
+ * Each layer adds two configs and doubles the paths to the base.
  *
- * 1. Author singleton, duplicate-base and layered diamond configurations. Read
- *    each through the production source under precise call coverage.
- * 2. Assert unique reads, declared-edge resolutions and ordered merged values.
- * 3. Require the plugin loader to select the configs of that DAG twice over one
- *    reading of them, and a new operation to read an edited config.
- * 4. Count the file reads of that load and of one that discovers packages
- *    (samchon/ttsc#2873).
+ * 1. Check V8 call counts and their reset on a separate project.
+ * 2. Count reads and resolutions and check merge order at each depth.
+ * 3. Check both loader selections and discovery reads (samchon/ttsc#2873).
+ * 4. Edit inputs and check which operation sees the new bytes.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls readProjectConfig and uses V8's supported precise function counts to require one readJsoncFile call per distinct config and one resolveTsconfigExtends call per declared edge. Also asserts inherited values, final-consumer paths and exact configPaths order. The actual no-plugin loader must select all distinct configs in each of two reader observations, both over the bytes it hashed, while preserving its host-input proofs.
- * @evidence contracts/testing.md#independent-expectations Authored layer counts give 2d+2 files and 4d+2 edges independently of reader traversal. At each layer the right branch reapplies every lower layer after the left branch, leaving all left configs before the shared base and all right configs after it.
- * @evidence contracts/testing.md#distinguishing-cases Empty singleton, duplicate direct bases and depths one and six distinguish no sharing, immediate sharing and recursively shared completed work. Separate reads each require their own full unique population, ruling out a persistent result cache; the actual loader's two observations distinguish invocation reuse from skipped stability confirmation. Observation and error cases have separate named owners.
- * @evidence contracts/testing.md#execution-ownership The sequential source-unit runner invokes this async entry. An in-process inspector session observes real source calls on a private fixture filesystem and disconnects in finally. loadProjectPlugins receives entries:false and exits with no native plugins before descriptor/source-host preparation; no subprocess, install, native producer or product host runs.
+ * @evidence contracts/testing.md#behavioral-verification V8 counts readJsoncFile and resolveTsconfigExtends calls during readProjectConfig. Assertions check inherited values, resolved paths and configPaths order. The loader selects the project twice over shared texts and records hashes and physical paths.
+ * @evidence contracts/testing.md#independent-expectations Two direct calls per function followed by no calls check counting and reset. V8 groups calls to each function across all paths. The singleton needs one read and no resolution. For d >= 0, the entry and base plus two files per layer give 2d+2 reads. Each non-base file declares two edges, giving 4d+2 resolutions. The last application of the shared base puts it between the left and right configs.
+ * @evidence contracts/testing.md#distinguishing-cases The singleton, duplicate bases and diamonds of depths one and six distinguish independent reads, immediate reuse and recursive reuse. Loader counts separate repeated selection from repeated parsing. Edits distinguish sharing within an operation from reuse across operations. Other project units cover shared ancestor observations and invalid configs.
+ * @evidence contracts/testing.md#execution-ownership The unit runner invokes this export. runCoverageCase checks completion and exit of a fresh worker so earlier cases cannot affect its counters. The worker uses temporary projects and disconnects its inspector in finally. Neither load starts a compiler or plugin host.
  */
 export async function test_readprojectconfig_reuses_completed_diamond_ancestors(): Promise<void> {
+  if (isMainThread) return runCoverageCase(import.meta.url);
+  const calibration = TestProject.createProject({
+    "entry.json": '{"extends":"./base.json"}',
+    "base.json": "{}",
+  });
+  const calibrationFile = path.join(calibration, "entry.json");
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-config-dag-"));
   const session = new Session();
   const failures: Error[] = [];
@@ -50,8 +55,30 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
     await session.post("Profiler.enable");
     await session.post("Profiler.startPreciseCoverage", {
       callCount: true,
-      detailed: false,
+      detailed: true,
     });
+    const takeCounts = async () => {
+      const { result } = await session.post("Profiler.takePreciseCoverage");
+      const calls = (name: string): number => {
+        const scripts = result.filter((script) =>
+          script.url.replaceAll("\\", "/").endsWith(`/${name}.ts`),
+        );
+        assert.ok(scripts.length <= 1, `duplicate script for ${name}`);
+        const functions =
+          scripts[0]?.functions.filter(
+            (entry) => entry.functionName === name,
+          ) ?? [];
+        assert.ok(functions.length <= 1, `duplicate function ${name}`);
+        return functions[0]?.ranges[0]!.count ?? 0;
+      };
+      return [calls("readJsoncFile"), calls("resolveTsconfigExtends")] as const;
+    };
+    for (let i = 0; i < 2; i++) {
+      readJsoncFile(calibrationFile);
+      resolveTsconfigExtends(calibrationFile, "./base.json");
+    }
+    assert.deepEqual(await takeCounts(), [2, 2], "imprecise config counters");
+    assert.deepEqual(await takeCounts(), [0, 0], "counters did not reset");
     for (const depth of [-1, 0, 1, 6]) {
       write("base.json", {
         compilerOptions: { strict: true, outDir: "${configDir}/out" },
@@ -82,30 +109,12 @@ export async function test_readprojectconfig_reuses_completed_diamond_ancestors(
       const result = readProjectConfig({
         tsconfig: path.join(root, "entry.json"),
       });
-      const coverage = await session.post("Profiler.takePreciseCoverage");
-      const calls = (file: string, name: string): number => {
-        const scripts = coverage.result.filter((script) =>
-          script.url.replaceAll("\\", "/").endsWith(`/${file}.ts`),
-        );
-        assert.ok(scripts.length <= 1, `${file} coverage identity`);
-        const functions =
-          scripts[0]?.functions.filter(
-            (entry) => entry.functionName === name,
-          ) ?? [];
-        assert.ok(functions.length <= 1, `${name} coverage identity`);
-        return functions[0]?.ranges[0]?.count ?? 0;
-      };
+      const [reads, resolutions] = await takeCounts();
       check(`depth ${depth} unique reads`, () => {
-        assert.equal(
-          calls("readJsoncFile", "readJsoncFile"),
-          depth < 0 ? 1 : 2 * depth + 2,
-        );
+        assert.equal(reads, depth < 0 ? 1 : 2 * depth + 2);
       });
       check(`depth ${depth} declared edges`, () => {
-        assert.equal(
-          calls("resolveTsconfigExtends", "resolveTsconfigExtends"),
-          depth < 0 ? 0 : 4 * depth + 2,
-        );
+        assert.equal(resolutions, depth < 0 ? 0 : 4 * depth + 2);
       });
       check(`depth ${depth} merged values and order`, () => {
         const expected: string[] = [];
