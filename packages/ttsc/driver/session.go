@@ -43,7 +43,7 @@ type Session struct {
   prog    *Program
   // missed are the files of the Program that its resolutions did not find.
   missed shimcompiler.MissedMembers
-  // manifests indexes renamed package.json targets on the first JSON query.
+  // manifests shares the project and graph input identities across edits.
   manifests ManifestAliases
   // overridden holds the overlay keys installed by this session (#3107).
   overridden map[string]struct{}
@@ -113,7 +113,7 @@ func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Sessi
 }
 
 // rememberMissed refreshes the lookups that belong to this construction.
-// Misses come from its observations. Manifest aliases wait for a JSON edit.
+// The argument parser can read another response file from a response file.
 func (s *Session) rememberMissed() {
   s.missed = shimcompiler.MissedMembers{}
   s.manifests = ManifestAliases{}
@@ -121,6 +121,11 @@ func (s *Session) rememberMissed() {
     return
   }
   missed := s.prog.missedLookups()
+  for _, input := range s.prog.compilerArguments {
+    if input.read != nil && input.path != "" {
+      s.manifests.Config = append(s.manifests.Config, shimtspath.RootedFilePathFromPath(input.path))
+    }
+  }
   s.manifests.Graph = missed.Manifests
   s.missed = missed.Members(s.prog.TSProgram, s.overlay.disk())
 }
@@ -540,7 +545,7 @@ func (s *Session) Contains(absPath string) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A config is known by the parsed project and never by its file name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why such a member exists and what the host does instead.
 // @evidence contracts/portability.md#os-neutral-implementation Configs and manifests use the physical paths the session's filesystem reports under the Program's case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. Only JSON members need config comparisons and a lazy pass over package entries.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. A folded key needs a live spelling check. The first candidate indexes the resolution inputs.
 // @evidence contracts/performance.md#reuse-equivalent-work Edits that preserve resolutions keep the manifest index. A member supplies its key for lookup probes and its file name for a certified advance.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The manifest spellings and renamed targets remain indexed until the next Program construction.
 func (s *Session) Accepts(absPaths ...string) bool {
@@ -564,33 +569,46 @@ func (s *Session) accepts(absPaths []string, collect func(*ast.SourceFile)) bool
   return !s.missed.Has(s.overlay.disk(), members...)
 }
 
-// configures reports whether file, a member of the Program, also decides what
-// the Program is: a manifest, or a config the project was parsed from.
+// A file's suffix says nothing about other names through which the command,
+// config parser or module resolver read it (#3450).
 func (s *Session) configures(file *ast.SourceFile) bool {
-  name := string(file.FileName())
-  if !shimtspath.FileExtensionIs(name, ".json") {
-    return false
-  }
   return s.manifests.IsResolutionInput(s.prog.TSProgram, s.prog.ParsedConfig, s.overlay, file.FileName())
 }
 
 // sourceFile looks absPath up in the current generation without hooks.
 func (s *Session) sourceFile(absPath string) *ast.SourceFile {
-  file, _ := s.indexedSource(absPath)
+  file, _, _ := s.lookupSource(absPath)
   return file
 }
 
-// indexedSource keeps redirected entries visible to Contains so an external
-// input cannot bypass resolution. It reports whether the tree belongs to a
-// different compiler path, even when both declarations have identical text.
-func (s *Session) indexedSource(absPath string) (file *ast.SourceFile, redirected bool) {
+func (s *Session) lookupSource(absPath string) (*ast.SourceFile, shimtspath.RootedFilePath, shimtspath.PathKey) {
   if s.prog == nil || s.prog.TSProgram == nil || absPath == "" {
-    return nil, false
+    return nil, "", ""
   }
   program := s.prog.TSProgram
-  key := shimcompiler.ProgramPathKey(program, shimtspath.ToRootedFilePath(absPath, program.GetCurrentDirectory()))
-  file = program.GetSourceFileByPath(key)
-  return file, file != nil && file.PathKey() != key
+  name := shimtspath.ToRootedFilePath(absPath, program.GetCurrentDirectory())
+  key := shimcompiler.ProgramPathKey(program, name)
+  return program.GetSourceFileByPath(key), name, key
+}
+
+// indexedSource keeps redirected entries visible to Contains so an external
+// input cannot bypass resolution. A folded key can also hide a rename of
+// the file or a parent (#3486). Either the report or the live disk can
+// supply the new spelling. A link to another key is no evidence of a rename.
+func (s *Session) indexedSource(absPath string) (file *ast.SourceFile, redirected bool) {
+  file, name, key := s.lookupSource(absPath)
+  if file == nil || file.PathKey() != key {
+    return file, file != nil
+  }
+  program := s.prog.TSProgram
+  if !shimcompiler.ProgramCaseSensitivity(program).IsCaseInsensitive() {
+    return file, false
+  }
+  if name != file.FileName() {
+    return file, true
+  }
+  physical := shimtspath.RootedFilePathFromPath(s.overlay.disk().Realpath(name.AsPath()))
+  return file, physical != name && shimcompiler.ProgramPathKey(program, physical) == key
 }
 
 // Program returns the resident driver facade, reflecting every Apply so far.

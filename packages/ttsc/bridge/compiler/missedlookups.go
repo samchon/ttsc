@@ -8,6 +8,7 @@ import (
   "sync"
 
   "github.com/microsoft/TypeScript/tsc/internal/module"
+  "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
   innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
 )
@@ -170,6 +171,51 @@ type MissedLookups struct {
   Manifests   []tspath.RootedFilePath
 }
 
+// ResolutionInputs indexes the files that determined the current options
+// and bindings (#3450). Keep the command's response reads and config-phase
+// manifests in inputs when replacing only the graph.
+//
+// @evidence contracts/common.md#principled-implementation The parsed project, its resolved references and actual file reads identify the inputs shared by source edits and resolution.
+// @evidence contracts/common.md#clear-and-simple-design All resident hosts compare their candidates against the same file identities.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Source names and contents cannot identify an alias. The compiler and disk supply both spellings.
+// @evidence contracts/common.md#meaningful-documentation The summary identifies the inputs retained across a graph rebuild.
+// @evidence contracts/portability.md#os-neutral-implementation The Program supplies the case policy and the host filesystem resolves links.
+// @evidence contracts/performance.md#efficient-algorithms Visit each input and project reference once. A repeated file key needs no further disk lookup.
+// @evidence contracts/performance.md#reuse-equivalent-work Hosts reuse the returned set while they keep the current resolutions.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The set holds only compiler path keys and keeps no Program or file text alive.
+func (m MissedLookups) ResolutionInputs(program *Program, parsed *tsoptions.ParsedCommandLine, disk innervfs.FS, inputs []tspath.RootedFilePath) map[tspath.PathKey]struct{} {
+  keys := make(map[tspath.PathKey]struct{})
+  add := func(path tspath.RootedFilePath) {
+    key := program.PathKeyForFileName(path)
+    if _, known := keys[key]; !known {
+      keys[key] = struct{}{}
+      keys[program.CaseSensitivity().PathKey(disk.Realpath(path.AsPath()))] = struct{}{}
+    }
+  }
+  visit := func(config *tsoptions.ParsedCommandLine) {
+    if config == nil || config.ConfigFile == nil || config.ConfigFile.SourceFile == nil {
+      return
+    }
+    add(config.ConfigName())
+    for _, path := range config.ExtendedSourceFiles() {
+      add(path)
+    }
+  }
+  visit(parsed)
+  program.RangeResolvedProjectReference(func(path tspath.PathKey, config, _ *tsoptions.ParsedCommandLine, _ int) bool {
+    visit(config)
+    keys[path] = struct{}{}
+    return true
+  })
+  for _, path := range inputs {
+    add(path)
+  }
+  for _, path := range m.Manifests {
+    add(path)
+  }
+  return keys
+}
+
 // MissedMembers knows the files of one Program that its own resolutions looked
 // for and did not find. Such a file was gone for a moment while the Program was
 // built, and was read before or after. Its text is that of the disk, and what
@@ -189,6 +235,11 @@ type MissedMembers struct {
   // lookup paths can start resolving independently (samchon/ttsc#3103).
   files       map[tspath.PathKey]map[tspath.RootedFilePath]missOrigin
   directories map[tspath.PathKey]map[tspath.RootedDirectoryPath]missOrigin
+  // A visible target outside the graph can have a second, independent
+  // link among the reported members (#3485). A host that already resolves
+  // its source files can supply those keys instead of resolving the batch.
+  external bool
+  aliases  map[tspath.PathKey]tspath.PathKey
   // An absent package can return with links below its root (#3229). Keep
   // those spellings together so one negative probe still covers them all.
   unresolved unresolvedPaths
@@ -371,7 +422,12 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
           }
         }
       }
-      member = target
+      external := program.GetSourceFileByPath(target) == nil
+      if target != original || external {
+        rememberMiss(found.files, target, file, origin)
+        found.external = found.external || external
+      }
+      return
     }
     if member != original && program.GetSourceFileByPath(member) != nil {
       rememberMiss(found.files, member, file, origin)
@@ -442,8 +498,11 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
       rememberMiss(found.directories, original, directory, origin)
     }
     physical := key(target.AsPath())
-    if _, holds := above[physical]; holds && physical != original {
+    if physical != original {
       rememberMiss(found.directories, physical, directory, origin)
+      if _, holds := above[physical]; !holds {
+        found.external = true
+      }
     }
   }
   for _, directory := range m.Directories {
@@ -483,7 +542,7 @@ func (m MissedLookups) MembersWithConfig(program *Program, disk innervfs.FS, con
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time and no equal text stands for the answer.
 // @evidence contracts/common.md#meaningful-documentation The prose states the result, what the disk must be and who asks for several members.
 // @evidence contracts/portability.md#os-neutral-implementation The disk decides existence, case and links.
-// @evidence contracts/performance.md#efficient-algorithms Check each member's spellings and missed ancestors. Probe each unresolved directory once per batch, skipping descendants of absent packages. Only returning directories require indexing members or their ancestors.
+// @evidence contracts/performance.md#efficient-algorithms Check each member's spellings and missed ancestors. External targets need only the physical keys of the batch. Probe each unresolved directory once, skipping descendants of absent packages.
 // @evidence contracts/performance.md#reuse-equivalent-work Siblings share ancestor walks. Logical and physical members share the probe for each original spelling within this call. Later batches ask the disk again.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
 func (m MissedMembers) Has(disk innervfs.FS, members ...tspath.PathKey) bool {
@@ -536,6 +595,21 @@ func (p *missProbes[T]) first(path T) bool {
 func (m MissedMembers) recovered(disk innervfs.FS, members []tspath.PathKey, stop missOrigin) missOrigin {
   if len(members) == 0 || len(m.files)+len(m.directories)+len(m.unresolved)+len(m.packages) == 0 {
     return noMiss
+  }
+  if m.external || len(m.aliases) != 0 {
+    // Preserve the caller's backing array and the logical keys. Both
+    // routes still share a single probe of the original missed spelling.
+    members = members[:len(members):len(members)]
+    var resolved missProbes[tspath.PathKey]
+    for _, member := range members {
+      target := m.aliases[member]
+      if m.external && resolved.first(member) {
+        target = disk.CaseSensitivity().PathKey(disk.Realpath(tspath.RootedPath(member)))
+      }
+      if target != "" && target != member {
+        members = append(members, target)
+      }
+    }
   }
   var result missOrigin
   var checked missProbes[tspath.PathKey]

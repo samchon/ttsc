@@ -325,6 +325,13 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     // choices intact, including their package manifests (#3370).
     configLookups = recorder.TakeConfig()
     manifests.Config = configLookups.Manifests
+    // The argument directory precedes every response read. Preserve the
+    // latter with the config across graph-only rebuilds (#3450).
+    for i, path := range arguments.inputs {
+      if i != 0 {
+        manifests.Config = append(manifests.Config, shimtspath.RootedFilePathFromAbsolute(path))
+      }
+    }
   }
   // The parsed project decides whether its content mappers run, so the
   // Program's host is built only now, over the same filesystem.
@@ -1035,13 +1042,9 @@ func (b *sourceBatch) capture(file *shimast.SourceFile) batchReading {
 
 // decidesResolution reports whether the Program resolved modules or took its
 // options from the content of the file at path, including package manifests,
-// referenced configs and their bases. UpdateProgram replaces one file and
-// keeps both, so an import that reads such a file as a JSON module would
-// otherwise hide a changed `type`, `exports` or option from every other file.
+// referenced configs, their bases and nested response files. Any source
+// name can link to one of those files (#3450).
 func (p *program) decidesResolution(path string) bool {
-  if !isJSONDocument(path) {
-    return false
-  }
   name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
   if !ok {
     return strings.EqualFold(filepath.Base(path), "package.json")

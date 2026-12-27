@@ -144,7 +144,7 @@ type ResidentChange struct {
   // Paths are the absolute paths that changed, appeared or left.
   Paths []string
   // External are those of Paths that somebody other than the compiler reads.
-  // One that the Program does not hold needs no load.
+  // Only paths outside both the Program and its resolution inputs can be skipped.
   External []string
   // Complete says that Paths misses no change.
   Complete bool
@@ -251,11 +251,11 @@ type ResidentCompilation struct {
   program *Program
   // A graph rebuild can keep the parsed config. Match its earlier misses
   // against the new members (#3396) and keep its manifest reads (#3370).
-  configLookups  MissedLookups
-  missed         MissedMembers
-  graphManifests []tspath.RootedFilePath
-  manifests      map[tspath.PathKey]struct{}
-  state          ResidentDiagnostics
+  configLookups MissedLookups
+  configInputs  []tspath.RootedFilePath
+  missed        MissedMembers
+  inputs        map[tspath.PathKey]struct{}
+  state         ResidentDiagnostics
   // broken is true after a config that could not be read. The held Program then
   // belongs to the config before it.
   broken bool
@@ -293,7 +293,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing and counts checked sources while listing names. Small edits copy the index once per changed text up to a fixed limit. Only those edits need inspection for complete replacement. Larger batches resolve the graph once and can detach old trees in two linear passes. A fixed check counts replaced texts while collecting pending signatures. Above the replacement limit it scans current files and prior edges at most once if any signature remains. It queues each pending module at most once to skip old emits with no surviving reader. Leaving a fixed check materializes deferred outputs in one pass unless upstream supplied a fresh or restored snapshot.
+// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing and counts checked sources and matches resolution aliases through the cached disk while listing names. Small edits copy the index once per changed text up to a fixed limit. Only those edits need inspection for complete replacement. Larger batches resolve the graph once and can detach old trees in two linear passes. A fixed check counts replaced texts while collecting pending signatures. Above the replacement limit it scans current files and prior edges at most once if any signature remains. It queues each pending module at most once to skip old emits with no surviving reader. Leaving a fixed check materializes deferred outputs in one pass unless upstream supplied a fresh or restored snapshot.
 // @evidence contracts/performance.md#reuse-equivalent-work Equal text shares its held parse across the replacement limit. A reload compares an acknowledged list in order and copies its prefix only at the first mismatch. In-place edits preserve membership, script kinds and check directives. A fixed check can keep the loaded graph and start fresh when no checked text survives or a full semantic restart is already known. Partial updates compare declarations only while results can survive. Fixed checks skip the extra script walk.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement, and tells its owner at that point. Every other load tells it after the comparison, before new checkers exist. Its reading table holds at most one entry per prior source until construction finishes. A fixed check keeps the pending queue only while declaration checks can still need it.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
@@ -333,6 +333,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
       return ResidentCompilationResult{Declined: true}
     }
     c.configLookups = recorder.TakeConfig()
+    c.configInputs = append(c.configLookups.Manifests, c.configInputs...)
     // The command asks whether -p names a directory before reading the
     // config. Its exact file spelling cannot be a dangling directory while
     // this config holds. Keep every other alias for member edits (#3229).
@@ -350,8 +351,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   // An update keeps every resolution, and so what they missed.
   if missed := recorder.Settle(); loaded {
     c.missed = missed.MembersWithConfig(program, c.options.FS, c.configLookups)
-    c.graphManifests = missed.Manifests
-    c.manifests = nil
+    c.inputs = missed.ResolutionInputs(program, c.config, disk, c.configInputs)
   }
 
   started = process.Now()
@@ -422,7 +422,24 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     }
     c.checkedSources = 0
     count := c.state.fixedCheckOnly && !program.Options().NoCheck.IsTrue()
+    // This pass supplies every eligible source's physical key, including
+    // independent aliases of missed files. Later batches need no probes.
+    c.missed.external = false
     for index, file := range files {
+      // A source and a resolution input can be separate links to a
+      // third name. Join them while the load's realpath cache is live.
+      // Only the alias keys survive. An edit needs no new link walk.
+      if _, input := c.inputs[file.PathKey()]; !input {
+        physical := program.CaseSensitivity().PathKey(disk.Realpath(file.FileName().AsPath()))
+        if _, shared := c.inputs[physical]; shared || strings.EqualFold(physical.BaseName(), "package.json") {
+          c.inputs[file.PathKey()] = struct{}{}
+        } else if physical != file.PathKey() && (c.missed.files != nil || c.missed.directories != nil) {
+          if c.missed.aliases == nil {
+            c.missed.aliases = make(map[tspath.PathKey]tspath.PathKey)
+          }
+          c.missed.aliases[file.PathKey()] = physical
+        }
+      }
       name := file.FileName().AsString()
       if names == nil && change.ListedFiles[index] != name {
         names = make([]string, len(files))
@@ -499,7 +516,7 @@ func replacesEveryCheckedSource(previous, current *Program) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text, and a file that cannot be read is not the same.
 // @evidence contracts/common.md#meaningful-documentation Native prose states both results, the members it does not answer for and the broken config.
 // @evidence contracts/portability.md#os-neutral-implementation The path is converted by the compiler's own rooted conversion and looked up under its case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and at most one read. Only JSON needs config comparisons and a lazy pass over package entries.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and at most one read. The current resolution index includes source aliases.
 // @evidence contracts/performance.md#reuse-equivalent-work Membership shares the manifest index while the Program keeps its resolutions.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Only the current config and graph retain manifest names. The next load retires the index of renamed targets.
 func (c *ResidentCompilation) Holds(path string) (member, same bool) {
@@ -515,8 +532,8 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A known change outweighs an unknown candidate in either order.
 // @evidence contracts/common.md#meaningful-documentation The summary states which mixed batches have a known answer.
 // @evidence contracts/portability.md#os-neutral-implementation Distinct rooted spellings still reach the compiler's own case and redirect checks.
-// @evidence contracts/performance.md#efficient-algorithms Read each distinct eligible name once. Probe missed lookups in one batch across both resolution phases. Only the first ordinary JSON query walks recorded manifest reads.
-// @evidence contracts/performance.md#reuse-equivalent-work Equal names share their source read. Siblings share ancestor probes across both phases. JSON members share the manifest index.
+// @evidence contracts/performance.md#efficient-algorithms Read each distinct eligible name once. Probe missed lookups in one batch across both resolution phases. Resolution input checks are keyed lookups.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal names share their source read. Siblings share ancestor probes across both phases. Members share the resolution input index.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Candidate names and keys live only for this question. Renamed manifest targets remain indexed until the next load.
 func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
   if c.program == nil || c.broken || len(paths) == 0 {
@@ -661,7 +678,12 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     file := c.program.GetSourceFileByPath(key)
     if file == nil {
       if _, foreign := external[path]; foreign && !tspath.FileExtensionIs(name.AsString(), ".json") {
-        continue
+        if _, input := c.inputs[key]; !input {
+          physical := c.program.CaseSensitivity().PathKey(host.FS().Realpath(name.AsPath()))
+          if _, input := c.inputs[physical]; !input {
+            continue
+          }
+        }
       }
       return nil, false, nil
     }
@@ -782,63 +804,30 @@ func (c *ResidentCompilation) respelled(file *innerast.SourceFile, reported tspa
 // redirect indexes another installation's file under this key (#3067).
 // A manifest or config decides more than the source text alone.
 func (c *ResidentCompilation) canFollow(key tspath.PathKey, file *innerast.SourceFile) bool {
-  if file.PathKey() != key {
-    return false
+  _, input := c.inputs[key]
+  return file.PathKey() == key && !input && !strings.EqualFold(file.FileName().BaseName(), "package.json")
+}
+
+// commandInputs sees exactly the response files read by upstream, including
+// nested arguments. It lends the parser the same filesystem as the load.
+type commandInputs struct {
+  innervfs.FS
+  files []tspath.RootedFilePath
+}
+
+func (d *commandInputs) ReadFile(path tspath.RootedFilePath) (string, bool) {
+  text, ok := d.FS.ReadFile(path)
+  if ok {
+    d.files = append(d.files, path)
   }
-  name := file.FileName()
-  if !tspath.FileExtensionIs(name.AsString(), ".json") {
-    return true
-  }
-  if strings.EqualFold(name.BaseName(), "package.json") {
-    return false
-  }
-  identity := func(path tspath.RootedFilePath) tspath.PathKey {
-    return c.program.PathKeyForFileName(tspath.RootedFilePathFromPath(c.options.FS.Realpath(path.AsPath())))
-  }
-  member, found := identity(name), false
-  if strings.EqualFold(member.BaseName(), "package.json") {
-    return false
-  }
-  visit := func(config *innertsoptions.ParsedCommandLine) {
-    if config == nil || config.ConfigFile == nil {
-      return
-    }
-    found = found || identity(config.ConfigName()) == member
-    for _, path := range config.ExtendedSourceFiles() {
-      found = found || identity(path) == member
-    }
-  }
-  visit(c.config)
-  if !found {
-    c.program.RangeResolvedProjectReference(func(_ tspath.PathKey, config *innertsoptions.ParsedCommandLine, _ *innertsoptions.ParsedCommandLine, _ int) bool {
-      visit(config)
-      return !found
-    })
-  }
-  if found {
-    return false
-  }
-  // An imported JSON member can itself be the target of a package.json
-  // link. Only the first JSON query per resolution needs this walk (#3331).
-  if c.manifests == nil {
-    c.manifests = make(map[tspath.PathKey]struct{})
-    for _, paths := range [][]tspath.RootedFilePath{c.configLookups.Manifests, c.graphManifests} {
-      for _, path := range paths {
-        target := identity(path)
-        if !strings.EqualFold(target.BaseName(), "package.json") {
-          c.manifests[target] = struct{}{}
-        }
-      }
-    }
-  }
-  _, manifest := c.manifests[member]
-  return !manifest
+  return text, ok
 }
 
 // configure parses the command and its config as upstream's command does. It
 // returns false for a command that is declined.
 func (c *ResidentCompilation) configure(disk innervfs.FS, extended innertsoptions.ExtendedConfigCache) bool {
-  command := innertsoptions.ParseCommandLine(c.options.Args, disk, tspath.RootedDirectoryPathFromAbsolute(c.options.CurrentDirectory))
+  arguments := &commandInputs{FS: disk}
+  command := innertsoptions.ParseCommandLine(c.options.Args, arguments, tspath.RootedDirectoryPathFromAbsolute(c.options.CurrentDirectory))
   options := command.CompilerOptions()
   if len(command.Errors) != 0 || options.Project == "" || len(command.FileNames()) != 0 || !servesOptions(options) {
     return c.decline()
@@ -867,6 +856,7 @@ func (c *ResidentCompilation) configure(disk innervfs.FS, extended innertsoption
     return c.decline()
   }
   c.command, c.config, c.broken = command, parsed, false
+  c.configInputs = arguments.files
   // Only the command can rule out future script writes. A config or
   // response file can enable them again. Build information also carries
   // pending writes to other commands, even under noEmit (#3289).
