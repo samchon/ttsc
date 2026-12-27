@@ -6,6 +6,7 @@ import type { TtscProjectRecord } from "../../bridge/TtscProjectRecord";
 import { membershipRecordDigest } from "../../bridge/membershipRecordDigest";
 import { privateProjectRecordAvailable } from "../../bridge/privateProjectRecordAvailable";
 import { projectRecordFile } from "../../bridge/projectRecordFile";
+import { projectRecordRefusal } from "../../bridge/projectRecordRefusal";
 import { readProjectRecordFile } from "../../bridge/readProjectRecordFile";
 import { restoredModules } from "../../bridge/restoredModules";
 import { warnUnwritableProjectRecord } from "../../bridge/warnUnwritableProjectRecord";
@@ -124,19 +125,22 @@ const HANDED = new WeakMap<
  * A record lives below the host's tool directory, or, when that cannot be
  * written, below the fallback the host accepts (`fallbackToolDirectory`,
  * samchon/ttsc#1480): the first place a write lands is the one handed over,
- * since only a record the adapter can write can move. When no write lands this
- * time, a record that is there is handed over all the same: a module handed
- * over without it depends on its own bytes alone, and a host's persistent cache
- * restores it on those whatever its types did; the bytes it holds stand for the
- * last state written, and the next delivery of the generation writes it again.
- * A record that is not there is not handed over, since what a host does with a
- * dependency on a path that does not exist differs per host: the user is told
- * once that the host watches each module alone (`warnUnwritableProjectRecord`),
- * and the caller marks the module uncacheable, which keeps a one-shot build and
- * a persistent cache correct. A watching session would serve the module from
- * its watcher's silence after a type-only edit, so a successful delivery there
- * fails instead (`TtscProjectRecordUnwritableError`); a failed one keeps its
- * own diagnostics.
+ * since only a record the adapter can write can move. A place whose files are
+ * there and refuse a write is passed over although their bytes are already
+ * right (`projectRecordRefusal`). When no write lands this time, a record that
+ * is there is handed over all the same: a module handed over without it depends
+ * on its own bytes alone, and a host's persistent cache restores it on those
+ * whatever its types did; the bytes it holds stand for the last state written,
+ * and the next delivery of the generation writes it again. A record that is not
+ * there is not handed over, since what a host does with a dependency on a path
+ * that does not exist differs per host: the user is told once that the host
+ * watches each module alone (`warnUnwritableProjectRecord`), and the caller
+ * marks the module uncacheable, which keeps a one-shot build and a persistent
+ * cache correct. A watching session would serve the module from its watcher's
+ * silence after a type-only edit, whether the record is missing or cannot move,
+ * so a successful delivery there fails instead
+ * (`TtscProjectRecordUnwritableError`); a failed one keeps its own
+ * diagnostics.
  *
  * @param inputs The generation's inputs, derived on first call.
  * @param additionalInputs This delivery's config-selection inputs, which can
@@ -227,6 +231,13 @@ export function notifyProjectRecord(
       handed.written.delete(file);
     }
     try {
+      const refusal = projectRecordRefusal(file);
+      // The last place still serves a host that only proves it at its start.
+      if (
+        refusal !== undefined &&
+        (project.watching === true || candidate !== records.at(-1))
+      )
+        throw refusal;
       const previous = readProjectRecordFile(file);
       const next = restoredModules.inherit(previous, {
         ...recordOf(cached, [...evidenced, ...routed.values()]),
@@ -257,7 +268,13 @@ export function notifyProjectRecord(
       refused ??= error;
     }
   }
-  record ??= records.find((candidate) => stampOf(candidate) !== undefined);
+  record ??= records.find(
+    (candidate) =>
+      stampOf(candidate) !== undefined &&
+      (project.watching !== true ||
+        failed ||
+        projectRecordRefusal(candidate.file) === undefined),
+  );
   if (record === undefined) {
     const primary = records[0]!.file;
     warnUnwritableProjectRecord(primary, refused);

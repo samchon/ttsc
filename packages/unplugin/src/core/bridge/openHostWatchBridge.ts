@@ -209,20 +209,24 @@ export function openHostWatchBridge(
    * Move one signal; a write that fails is tried again on the schedule. A
    * signal of a delivered `module`, or of the project, whose name is then
    * empty, is created again if `ttsc clean` removed it from a running session.
+   *
+   * @returns False when the signal is there and refused to move.
    */
   const moveSignal = (
     project: BridgeProject,
     file: string,
     module: string | undefined,
     owed: () => boolean,
-  ): void => {
+  ): boolean => {
     try {
       if (module !== undefined)
         projectSignals.ensure(file, module, project.privateStorage);
       if (projectSignals.move(file, project.privateStorage))
         announce?.(file, owed);
+      return true;
     } catch {
       // The run stays owed.
+      return false;
     }
   };
   /** Learn of the signals that other sessions and workers created meanwhile. */
@@ -241,6 +245,10 @@ export function openHostWatchBridge(
    * it moves any, and a delivery never asks for its own module, so an equal
    * count means all. Inside a build it would also run the modules this build
    * has still to reach once more.
+   *
+   * It moves as well when a module's own signal cannot, which another user may
+   * have created: every such module depends on the project's too, and a
+   * restored one is told only once.
    */
   const move = (
     record: string,
@@ -274,13 +282,17 @@ export function openHostWatchBridge(
         () => restored.length !== 0 || project.owed.size !== 0,
       );
     else {
+      let refused = false;
       for (const key of keys) {
         const module = project.modules.get(key);
-        if (module !== undefined)
-          moveSignal(project, module.signal, key, () => project.owed.has(key));
+        if (module === undefined) continue;
+        const owed = (): boolean => project.owed.has(key);
+        if (!moveSignal(project, module.signal, key, owed)) refused = true;
       }
       for (const file of restored)
-        moveSignal(project, file, undefined, () => true);
+        if (!moveSignal(project, file, undefined, () => true)) refused = true;
+      if (refused)
+        moveSignal(project, projectSignals.ofProject(record), "", () => true);
     }
   };
   const schedule = (
