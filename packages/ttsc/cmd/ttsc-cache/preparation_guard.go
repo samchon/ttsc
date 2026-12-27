@@ -31,16 +31,36 @@ func preparationGuardPath(name string) string {
 // holdPreparation locks the guard of one partial download without waiting.
 // Closing the returned file frees it.
 func holdPreparation(store *artifactStore, name string) (*os.File, error) {
-  file, _, err := lockPreparation(store, name, nil)
+  file, _, err := lockPreparation(store, preparationGuardPath(name), nil)
   return file, err
+}
+
+// Distinct packs spend the same capacity (#3562). Hold the root guard from
+// before the first accounting walk through publication or staging cleanup.
+// Its fixed file sits outside the five populations charged to the receipt.
+// Never wait for a pack guard while holding the root guard. Cleanup and
+// marker retirement can still take a pack guard alone.
+func lockAdmission(store *artifactStore, name string, reserve func() error) (release func(), created bool, err error) {
+  admission, _, err := lockPreparation(store, "base/admission.guard", nil)
+  if err != nil {
+    return nil, false, err
+  }
+  guard, created, err := lockPreparation(store, preparationGuardPath(name), reserve)
+  if err != nil {
+    admission.Close()
+    return nil, false, err
+  }
+  return func() {
+    guard.Close()
+    admission.Close()
+  }, created, nil
 }
 
 // lockPreparation runs reserve before creating a permanent guard (#3341).
 // Only the exclusive creator can use that reservation. If a peer created
 // the guard meanwhile, the caller must check publication and reserve again
 // under its lock. Cleanup and marker retirement supply no transfer.
-func lockPreparation(store *artifactStore, name string, reserve func() error) (*os.File, bool, error) {
-  guard := preparationGuardPath(name)
+func lockPreparation(store *artifactStore, guard string, reserve func() error) (*os.File, bool, error) {
   file, err := store.root.OpenFile(guard, os.O_RDWR, 0600)
   created := false
   if errors.Is(err, os.ErrNotExist) {

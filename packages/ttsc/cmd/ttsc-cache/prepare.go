@@ -122,9 +122,9 @@ func prepareSelectedPack(ctx context.Context, store *artifactStore, pack package
     if err := ctx.Err(); err != nil {
       return false, err
     }
-    guard, created, err := lockPreparation(store, name, reserve)
+    release, created, err := lockAdmission(store, name, reserve)
     if err == nil {
-      defer guard.Close()
+      defer release()
       if admittedPack(store, pack, actions) {
         return false, nil
       }
