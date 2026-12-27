@@ -2154,8 +2154,8 @@ export namespace BuildExecution {
         reportProgramFiles: options.reportProgramFiles,
         seededEmit,
         skipDiagnosticsCheck: options.skipDiagnosticsCheck,
-        onSeedFailure: (cause) => {
-          if (cause === "report")
+        onSeedFailure: (outcome) => {
+          if (outcome === "report")
             throw new Error(
               `ttsx: selected emitting producer cannot provide source ownership for ${JSON.stringify(execution.tsconfig)}`,
             );

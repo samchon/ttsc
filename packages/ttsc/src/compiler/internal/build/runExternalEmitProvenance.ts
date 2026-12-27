@@ -69,9 +69,10 @@ import { createPhysicalPathReader } from "./createPhysicalPathReader";
  *
  * Seed cleanup needs every reported write, including separate source maps. Only
  * scripts and copied project markers need source ownership (#3539). Without a
- * supported probe, withdraw the seed before the run. Only a stable producer
- * report can establish a failed carry and permit a clean retry. An absent or
- * truncated source list cannot authorize another emit (#3543, #3548).
+ * supported probe, withdraw the seed before the run. An absent or truncated
+ * source list cannot authorize another emit. After a complete list, a failed
+ * carry and an input that changed during the emit both permit a clean retry.
+ * The caller then finds what changed and reports it (#3543, #3548).
  *
  * A foreign compiler host that cannot report its writes, a plugin library's own
  * executable built before ttsc required provenance, is observed instead: the
@@ -167,10 +168,11 @@ export function runExternalEmitProvenance(options: {
   skipDiagnosticsCheck?: boolean;
 
   /**
-   * A rejected carry permits one fresh emit after cleanup. A broken report must
-   * stop the runtime before it can fall back to compiling only the entry.
+   * Called after a seeded emit that proved nothing was withdrawn. `retry`
+   * permits one fresh emit. A broken `report` must stop the runtime before it
+   * can fall back to compiling only the entry.
    */
-  onSeedFailure?: (cause: "carry" | "report") => void;
+  onSeedFailure?: (outcome: "retry" | "report") => void;
 
   /**
    * Execute the single emitting command, preserving raw output and whether the
@@ -281,8 +283,8 @@ export function runExternalEmitProvenance(options: {
 
   const truncated =
     seed !== undefined && !observed && sourceLines.has(lines.at(-1)!);
-  let stable = observed || (listed.length !== 0 && !truncated);
-  let rejectedCarry = false;
+  const reported = observed || (listed.length !== 0 && !truncated);
+  let stable = reported;
   let failure = stable
     ? undefined
     : truncated
@@ -412,7 +414,6 @@ export function runExternalEmitProvenance(options: {
         for (const [output, sources] of Object.entries(verified.carriedSources))
           emittedSources[output] = sources;
       } else {
-        rejectedCarry = true;
         stable = false;
         failure = `Incremental emit seed verification failed: ${verified.reason}.`;
       }
@@ -424,9 +425,9 @@ export function runExternalEmitProvenance(options: {
   }
   if (!stable) {
     if (seed !== undefined && !observed) {
-      withdraw(rejectedCarry ? writtenFiles : undefined);
+      withdraw(reported ? writtenFiles : undefined);
       if (result.status === 0 || options.skipDiagnosticsCheck === true)
-        options.onSeedFailure?.(rejectedCarry ? "carry" : "report");
+        options.onSeedFailure?.(reported ? "retry" : "report");
     }
     for (const output of written) emittedSourceProofFailures[output] = failure!;
   }
