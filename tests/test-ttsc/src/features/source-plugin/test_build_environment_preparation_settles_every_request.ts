@@ -92,7 +92,14 @@ export async function test_build_environment_preparation_settles_every_request()
       ...question,
       env: { ...question.env },
     })),
-    [{ directory: at("plugin"), env, projectRoot: at("project") }],
+    [
+      {
+        directory: at("plugin"),
+        env,
+        projectRoot: at("project"),
+        batchFlags: null,
+      },
+    ],
   );
   assert.equal(first.referenced, true, "a question keeps the process alive");
   answer(first, "one");
@@ -385,5 +392,6 @@ namespace AuthoredWorker {
     directory: string;
     env: NodeJS.ProcessEnv;
     projectRoot?: string;
+    batchFlags: string | null;
   }
 }
