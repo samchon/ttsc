@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import platformPackage from "../packages/ttsc/build/platform-package.cjs";
 import { createGoTestReport } from "./go-test-report.mjs";
 import { prepareGoUnitCheck, prepareGoUnitGuard } from "./go-unit-guard.mjs";
+import { goBridgeTestModules } from "./goBridgeTestModules.ts";
 
 // Keep independent Go populations observable when native tests fail. Go owns
 // package discovery, per-package timeouts and the final test verdicts.
@@ -75,7 +76,8 @@ const mode = process.argv[2] ?? "test";
 if (!["test", "programs", "vet"].includes(mode))
   throw new Error(`Unknown mode: ${mode}`);
 const report = createGoTestReport();
-const populations = mode === "vet" ? [] : [refuseUnlistedLintTests()];
+const { bridges, status } = testFolders();
+const populations = [status];
 // go-unit-guard/check refuses a test that replaces a package variable, and a
 // function of the system that the guard does not know.
 const [guard, check] = mode === "vet"
@@ -101,9 +103,7 @@ if (mode !== "programs") populations.push(...await Promise.all([
   ["packages/unplugin/test/fixtures/native-transform-producer", "."],
   // Go admits the bridges' imports of the compiler's internal tree only inside
   // their own module graph.
-  ["packages/ttsc/bridge/ast", "./..."],
-  ["packages/ttsc/bridge/compiler", "./..."],
-  ["packages/ttsc/bridge/vfs", "./..."],
+  ...bridges.map((directory) => [directory, "./..."]),
 ].map(([module, packages]) => run([packages], module))));
 populations.push(...await Promise.all(checked));
 const unplanned = report.finish();
@@ -111,24 +111,33 @@ for (const failure of unplanned) console.error(failure);
 populations.push(unplanned.length ? 1 : 0);
 process.exitCode = populations.find((status) => status !== 0) ?? 0;
 
-// The lint folders are named one by one, so a test in another folder would run
-// nowhere without a word.
-function refuseUnlistedLintTests() {
-  const { status, stdout, stderr } = spawnSync(
+// Discover bridge modules for both vet and test. Lint folders are listed by
+// hand above, so keep refusing lint tests outside those folders.
+function testFolders() {
+  const { status, stdout, stderr, error } = spawnSync(
     "git",
     [
-      "ls-files", "--", "packages/lint/*_test.go",
-      ...lint.map((name) => `:(exclude)packages/lint/${name}/`),
+      "ls-files", "-z", "--",
+      ...(mode === "programs" ? [] : [
+        "packages/ttsc/bridge/*go.mod",
+        "packages/ttsc/bridge/*_test.go",
+      ]),
+      ...(mode === "vet" ? [] : [
+        "packages/lint/*_test.go",
+        ...lint.map((name) => `:(exclude)packages/lint/${name}/`),
+      ]),
     ],
     { cwd: root, encoding: "utf8" },
   );
-  if (status === 0 && stdout === "") return 0;
-  console.error(
-    status === 0
-      ? `config/test-go.mjs lists no folder of these tests:\n${stdout}`
-      : `The search for unlisted Go tests failed: ${stderr}`,
-  );
-  return 1;
+  if (status !== 0) {
+    console.error(`The search for Go tests failed: ${error ?? stderr}`);
+    return { bridges: [], status: 1 };
+  }
+  const files = stdout.split("\0");
+  const unlisted = files.filter((file) => file.startsWith("packages/lint/"));
+  if (unlisted.length)
+    console.error(`config/test-go.mjs lists no folder of these tests:\n${unlisted.join("\n")}`);
+  return { bridges: goBridgeTestModules(files), status: unlisted.length ? 1 : 0 };
 }
 
 // The programs are compiled on one system, so every system must build the same
