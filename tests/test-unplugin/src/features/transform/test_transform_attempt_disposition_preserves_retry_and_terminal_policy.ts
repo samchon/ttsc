@@ -94,7 +94,10 @@ export function test_transform_attempt_disposition_preserves_retry_and_terminal_
     choose({ ...diagnostic, adopted: { ...adopted, refuted: false } }).kind,
     "accepted",
   );
-  assert.equal(choose({ adopted, projectSnapshotComplete: true }).kind, "retry");
+  assert.equal(
+    choose({ adopted, projectSnapshotComplete: true }).kind,
+    "retry",
+  );
   assert.equal(choose({ adopted, snapshotDeliveryOnly: true }).kind, "retry");
 
   for (const [name, change, expected] of [
