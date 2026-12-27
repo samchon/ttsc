@@ -728,8 +728,8 @@ export namespace RuntimeIncrementalState {
   /**
    * Remove the seed and build information. Before a retry also remove the
    * failed attempt's private writes, including new scripts and maps (#3543). A
-   * retry requires an empty tree of ordinary directories. A partial report
-   * may have omitted a file. Leave it alone and refuse the retry (#3548).
+   * retry requires an empty tree of ordinary directories. A partial report may
+   * have omitted a file. Leave it alone and refuse the retry (#3548).
    *
    * @evidence contracts/common.md#principled-implementation The union of seed and private write paths includes files created only by the discarded attempt. No unrelated directory contents are swept.
    * @evidence contracts/common.md#clear-and-simple-design One helper resolves each recorded relative path under emitDir and unlinks it with build-info.

@@ -6,8 +6,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
 
 /**
- * Verifies that two projects can supply different flags for one plugin.
- * A relative Go settings file is read from the project selecting batch tags.
+ * Verifies that two projects can supply different flags for one plugin. A
+ * relative Go settings file is read from the project selecting batch tags.
  *
  * 1. Read the shared source from each project without a refresh.
  * 2. Check the individual and batch caches, including an unnamed project.

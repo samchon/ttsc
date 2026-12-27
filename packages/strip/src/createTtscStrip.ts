@@ -17,8 +17,8 @@ import path from "node:path";
  * fingerprints candidate state; it neither evaluates config nor rewrites ASTs.
  *
  * Each evaluation probes seven candidates per visited directory and hashes the
- * bytes of readable regular files. An explicit path probes one candidate.
- * Input arrays and maps are fresh per call; the factory retains no watchers,
+ * bytes of readable regular files. An explicit path probes one candidate. Input
+ * arrays and maps are fresh per call; the factory retains no watchers,
  * subprocesses or cross-call cache. Host reuse must validate the returned
  * candidate observations, including absent files and physical targets. These
  * observations describe descriptor evaluation, not complete native dependency
@@ -263,7 +263,8 @@ function observeConfigCandidate(file: string): {
         .update(fs.readFileSync(descriptor))
         .digest("hex");
       // Only a directory may publish the host's directory marker (#3343).
-      if (hash === DIRECTORY_INPUT_HASH) return { existsAsFile: true, realpath };
+      if (hash === DIRECTORY_INPUT_HASH)
+        return { existsAsFile: true, realpath };
       return { existsAsFile: true, hash, realpath };
     } finally {
       fs.closeSync(descriptor);

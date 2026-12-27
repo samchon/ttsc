@@ -289,7 +289,8 @@ function observeConfigCandidate(file: string): {
         .update(fs.readFileSync(descriptor))
         .digest("hex");
       // Only a directory may publish the host's directory marker (#3343).
-      if (hash === DIRECTORY_INPUT_HASH) return { existsAsFile: true, realpath };
+      if (hash === DIRECTORY_INPUT_HASH)
+        return { existsAsFile: true, realpath };
       return { existsAsFile: true, hash, realpath };
     } finally {
       fs.closeSync(descriptor);

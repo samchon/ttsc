@@ -9,10 +9,10 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
 /**
  * Verifies a scope cannot start another scope walk (samchon/ttsc#3560).
  *
- * 1. Place two links back to node_modules beside an ordinary scope with a
- *    nested @ entry and a linked member.
- * 2. Count listings, then repeat the report. The member link still receives
- *    its own events.
+ * 1. Place two links back to node_modules beside an ordinary scope with a nested @
+ *    entry and a linked member.
+ * 2. Count listings, then repeat the report. The member link still receives its
+ *    own events.
  *
  * @evidence contracts/testing.md#behavioral-verification The real member owner follows native directory links through a counted directory reader.
  * @evidence contracts/testing.md#independent-expectations Only node_modules and its three direct scopes can contain package entries.

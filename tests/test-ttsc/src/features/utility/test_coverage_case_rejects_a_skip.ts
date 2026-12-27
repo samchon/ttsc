@@ -14,7 +14,9 @@ import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase"
  * @evidence contracts/testing.md#distinguishing-cases A skip after a successful import and clean exit must fail specifically as a skip. The project selection and watch coverage cases exercise normal completion.
  * @evidence contracts/testing.md#execution-ownership The unit runner invokes this export on the main thread. Only the nested fixture returns false. No compiler or child process runs.
  */
-export async function test_coverage_case_rejects_a_skip(): Promise<void | false> {
+export async function test_coverage_case_rejects_a_skip(): Promise<
+  void | false
+> {
   if (!isMainThread) return false;
   return assert.rejects(
     runCoverageCase(import.meta.url),

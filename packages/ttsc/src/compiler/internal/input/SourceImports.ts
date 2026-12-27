@@ -360,9 +360,7 @@ export namespace SourceImports {
       const second = bytes[at + 2]! | 0x20;
       if (
         (first === 0x74 && second === 0x73 && bytes[at + 3] === 0x2d) ||
-        (first === 0x6a &&
-          second === 0x73 &&
-          (bytes[at + 3]! | 0x20) === 0x78)
+        (first === 0x6a && second === 0x73 && (bytes[at + 3]! | 0x20) === 0x78)
       )
         return false;
     }

@@ -9,13 +9,13 @@ import { fileURLToPath } from "node:url";
 import type createBanner from "../../../../packages/banner/src/index";
 
 /**
- * Verifies that banner discovery keeps a special file visible without
- * reading it, because opening a pipe for a digest can wait for a writer.
+ * Verifies that banner discovery keeps a special file visible without reading
+ * it, because opening a pipe for a digest can wait for a writer.
  *
  * 1. Observe a directory and an empty regular file at one config path.
  * 2. On POSIX, follow a link to the regular file and require its digest.
- * 3. Observe the null device directly and through a config link. Check
- *    explicit selection and discovery with a regular config in the parent.
+ * 3. Observe the null device directly and through a config link. Check explicit
+ *    selection and discovery with a regular config in the parent.
  *
  * @evidence contracts/testing.md#behavioral-verification The source factory reports the selected path and physical target without publishing a digest for the device or continuing to a parent config.
  * @evidence contracts/testing.md#independent-expectations Node hashes the authored empty bytes and directory marker. The fixture supplies the target paths and nearest candidate.

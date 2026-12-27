@@ -106,9 +106,9 @@ export namespace CompilerTarget {
   }
 
   /**
-   * Select the flags to extend with the batch tag. A compiler without the
-   * hook returns null. An empty string tells Go to read the project's flags.
-   * Only that case makes the project part of a shared reading (#3565).
+   * Select the flags to extend with the batch tag. A compiler without the hook
+   * returns null. An empty string tells Go to read the project's flags. Only
+   * that case makes the project part of a shared reading (#3565).
    *
    * @evidence contracts/common.md#principled-implementation The compiler directory and the effective variable decide whether Go must answer from the project's working directory.
    * @evidence contracts/common.md#clear-and-simple-design The queue and the build use one selection and its witness.
@@ -130,8 +130,8 @@ export namespace CompilerTarget {
 
   /**
    * Add the batch tag only when the declared compiler supplies internal/batch.
-   * Merge with the last tags setting from GOFLAGS or the Go environment file.
-   * A caller passing `selected` owns the witness from {@link batchFlags}.
+   * Merge with the last tags setting from GOFLAGS or the Go environment file. A
+   * caller passing `selected` owns the witness from {@link batchFlags}.
    *
    * @evidence contracts/common.md#principled-implementation GOFLAGS reaches every go command a build runs, so go list, the package-artifact probe and go build select the same tagged files; an existing -tags list gains the needed tags instead of being replaced, and flags stored by go env -w survive because Go reports them before the variable is set.
    * @evidence contracts/common.md#clear-and-simple-design One environment transform owns the batch build tag instead of threading tags through each Go command.

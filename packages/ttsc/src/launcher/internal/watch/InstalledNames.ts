@@ -16,8 +16,8 @@ import { detachText } from "../../../internal/detachText";
  * member or in the manifest an import of `#name` leads through. Imports of the
  * project's own sources have places of their own (`UnresolvedImportWatch`).
  *
- * The compiler can also request JSX runtimes, emitted helpers from `tslib`
- * and library replacements under `@typescript` without a quoted import.
+ * The compiler can also request JSX runtimes, emitted helpers from `tslib` and
+ * library replacements under `@typescript` without a quoted import.
  *
  * @evidence contracts/common.md#principled-implementation Quoted names count across imports, references and augmentations. Declarations and manifests use the compiler's byte order and literal escapes.
  * @evidence contracts/common.md#clear-and-simple-design One question about names; the topology decides what follows.

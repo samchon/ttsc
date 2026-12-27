@@ -7,8 +7,8 @@ import { environmentInputMismatch } from "./environmentInputMismatch";
  * Check plugin reads against this delivery's compiler environment.
  *
  * A plugin can declare some reads and leave others unknown. Its recorded
- * variables must still match, including names omitted from the whole digest.
- * An exception carries no plugin reads.
+ * variables must still match, including names omitted from the whole digest. An
+ * exception carries no plugin reads.
  *
  * @evidence contracts/common.md#principled-implementation Undeclared reads require the capture's digest in addition to every declared input.
  * @evidence contracts/common.md#clear-and-simple-design Live results and terminal errors use the same comparison before consulting disk proofs.

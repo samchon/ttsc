@@ -167,8 +167,8 @@ export function runExternalEmitProvenance(options: {
   skipDiagnosticsCheck?: boolean;
 
   /**
-   * A rejected carry permits one fresh emit after cleanup. A broken report
-   * must stop the runtime before it can fall back to compiling only the entry.
+   * A rejected carry permits one fresh emit after cleanup. A broken report must
+   * stop the runtime before it can fall back to compiling only the entry.
    */
   onSeedFailure?: (cause: "carry" | "report") => void;
 

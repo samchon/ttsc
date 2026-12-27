@@ -1,6 +1,6 @@
 /**
- * Check that a recorded list of directory links follows the directory names
- * in the same listing. A missing list carries no link information (#3551).
+ * Check that a recorded list of directory links follows the directory names in
+ * the same listing. A missing list carries no link information (#3551).
  *
  * @evidence contracts/common.md#principled-implementation A linked directory occurs among the observed directory names in listing order.
  * @evidence contracts/common.md#clear-and-simple-design The native decoder, graph merger and watch baseline validator share one ordered subset check.

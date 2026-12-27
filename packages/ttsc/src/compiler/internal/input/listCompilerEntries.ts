@@ -12,9 +12,9 @@ import { nativeCompilerInputFilesystem } from "./nativeCompilerInputFilesystem";
  *
  * Names use UTF-8 byte ordering, matching Go's directory enumeration rather
  * than JavaScript's UTF-16 ordering for supplementary Unicode characters. The
- * supplied filesystem selects the path grammar used for linked children.
- * Pass an empty directoryLinks array to also receive linked directory names
- * in listing order, from the same target classifications (#3551).
+ * supplied filesystem selects the path grammar used for linked children. Pass
+ * an empty directoryLinks array to also receive linked directory names in
+ * listing order, from the same target classifications (#3551).
  *
  * @evidence contracts/common.md#principled-implementation Native entry kinds and followed link targets produce the compiler's separate directory and regular-file lists, with Go-compatible UTF-8 ordering and failed-read semantics.
  * @evidence contracts/common.md#clear-and-simple-design One observer serves compiler trace capture, runtime replay and bundler watch baselines.

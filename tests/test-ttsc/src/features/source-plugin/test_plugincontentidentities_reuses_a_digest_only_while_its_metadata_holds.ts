@@ -17,8 +17,8 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * Every launch is a new process, so the record store is what spares a warm load
  * from reading every plugin source byte (#1722). A record that outlived an edit
  * would key a binary on stale sources, so each way content can change must
- * reread. A checksummed record with an authored digest distinguishes reuse
- * from a fresh reading.
+ * reread. A checksummed record with an authored digest distinguishes reuse from
+ * a fresh reading.
  *
  * 1. Record a module's digest, corrupt it, and reopen the store as a new process
  *    would; unchanged separable metadata must return the record. Rewrite

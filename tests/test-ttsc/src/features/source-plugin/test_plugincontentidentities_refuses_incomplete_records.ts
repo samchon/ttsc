@@ -64,7 +64,10 @@ export function test_plugincontentidentities_refuses_incomplete_records(): void 
   const modified = prove();
 
   const rows = record.listing.directories as [string, string][];
-  assert.deepEqual(rows.map(([name]) => name), ["", "sub"]);
+  assert.deepEqual(
+    rows.map(([name]) => name),
+    ["", "sub"],
+  );
   rows.pop();
   fs.writeFileSync(file, JSON.stringify(record));
   fs.writeFileSync(path.join(source, "sub", "b.go"), "package sub\n");

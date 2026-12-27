@@ -10,8 +10,8 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
 /**
  * Verifies empty trees share a directory index (samchon/ttsc#3561).
  *
- * 1. Supply one missing file beside many empty trees. Count accesses to that
- *    file during registration and an equal report.
+ * 1. Supply one missing file beside many empty trees. Count accesses to that file
+ *    during registration and an equal report.
  * 2. Mark one child as occupied. Its arrival requests exactly one build.
  *
  * @evidence contracts/testing.md#behavioral-verification The production watch checks existing directories and a counted file path during installation, reuse and arrival.

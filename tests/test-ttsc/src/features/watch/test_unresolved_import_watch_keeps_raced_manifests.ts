@@ -12,10 +12,10 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *
  * 1. Answer the same question twice with one manifest changed during the read.
  *    Expect one build and one subscription.
- * 2. Deliver an unchanged event, then rewrite the manifest and deliver two
- *    events. Only the rewrite requests another build.
- * 3. Replace the manifest in the answer, then bring the original back. Both
- *    races count, and an empty report retires the watch.
+ * 2. Deliver an unchanged event, then rewrite the manifest and deliver two events.
+ *    Only the rewrite requests another build.
+ * 3. Replace the manifest in the answer, then bring the original back. Both races
+ *    count, and an empty report retires the watch.
  *
  * @evidence contracts/testing.md#behavioral-verification The watch consumes authored compiler reports and directory events over two real manifests.
  * @evidence contracts/testing.md#independent-expectations The case controls each rewrite and counts builds and active subscriptions separately.

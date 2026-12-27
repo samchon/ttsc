@@ -10,8 +10,8 @@ import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plug
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a capability answer cannot reserve another request's binary when
- * the same project files support both answers.
+ * Verifies a capability answer cannot reserve another request's binary when the
+ * same project files support both answers.
  *
  * 1. Publish two environment selections and check each without reserving.
  * 2. Exchange the complete records and request reservations for both.

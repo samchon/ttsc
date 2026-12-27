@@ -83,7 +83,8 @@ export function test_snapshot_emit_uses_the_runtime_layout(): void {
         const linked = mode === "link";
         const rename = mode === "case";
         const hidden = mode === "hidden" || mode === "junction";
-        const refused = hidden || ["moved", "pending", "unlisted"].includes(mode);
+        const refused =
+          hidden || ["moved", "pending", "unlisted"].includes(mode);
         const previous = at(`old-${lane}-${mode}`);
         const emitDir = at(`emit-${lane}-${mode}`);
         fs.mkdirSync(emitDir);
@@ -277,7 +278,9 @@ export function test_snapshot_emit_uses_the_runtime_layout(): void {
                     }
                     if (first && mode === "truncated") {
                       const partial = view.slice(0, -1);
-                      return reply(`TSFILE: ${output("a.js")}\n${a}\n${partial}`);
+                      return reply(
+                        `TSFILE: ${output("a.js")}\n${a}\n${partial}`,
+                      );
                     }
                     return reply(
                       [

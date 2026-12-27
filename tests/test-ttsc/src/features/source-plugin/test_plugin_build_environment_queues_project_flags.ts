@@ -8,8 +8,8 @@ import { PluginBuildEnvironmentReadings } from "../../../../../packages/ttsc/src
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that concurrent requests share only equivalent tag selections.
- * A second project can join the first before either has a completed reading.
+ * Verifies that concurrent requests share only equivalent tag selections. A
+ * second project can join the first before either has a completed reading.
  *
  * 1. Queue two projects and repeat the first request before the worker runs.
  * 2. Compare both replies and the cache entries with the requested roots.

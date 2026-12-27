@@ -9,8 +9,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies installed sources retain their compiler imports (samchon/ttsc#3560).
  *
- * 1. Give a compiled JavaScript member a project JSX runtime and a pragma.
- *    Change only the options and then only the member.
+ * 1. Give a compiled JavaScript member a project JSX runtime and a pragma. Change
+ *    only the options and then only the member.
  * 2. Ask for helpers in external TypeScript and declaration inputs.
  *
  * @evidence contracts/testing.md#behavioral-verification InstalledNames receives successive selections and observed stamps for real files.
@@ -65,17 +65,15 @@ export function test_installed_names_follow_implicit_imports(): void {
   assert.deepEqual([...ask(undefined)], ["ui"]);
   fs.writeFileSync(file, "/** @jsxRuntime automatic */\nexports.x = 1;");
   stamp = "2";
-  assert.deepEqual([...ask(selected)], [
-    "tslib",
-    "@types/tslib",
-    "@view/js",
-    "react",
-  ]);
+  assert.deepEqual(
+    [...ask(selected)],
+    ["tslib", "@types/tslib", "@view/js", "react"],
+  );
   for (const extension of [".ts", ".mts", ".cts"])
-    assert.deepEqual([...use(extension, "export {};").ask(selected)], [
-      "tslib",
-      "@types/tslib",
-    ]);
+    assert.deepEqual(
+      [...use(extension, "export {};").ask(selected)],
+      ["tslib", "@types/tslib"],
+    );
   for (const extension of [".d.ts", ".d.mts", ".d.cts", ".d.css.ts"])
     assert.deepEqual([...use(extension, "export {};").ask(selected)], []);
 }

@@ -14,9 +14,9 @@ import { nativeCompilerInputFilesystem } from "./nativeCompilerInputFilesystem";
  * tree until the system refuses the path, and two double it at every level.
  *
  * @param base The directory to start from.
- * @param descends Whether the matcher enters a named child. The include
- *   planner also marks directories with path-specific rules below them.
- *   Omit when the pattern stays in `base`.
+ * @param descends Whether the matcher enters a named child. The include planner
+ *   also marks directories with path-specific rules below them. Omit when the
+ *   pattern stays in `base`.
  * @param filesystem What lists a directory and names its physical path; the
  *   native one by default.
  * @param listings Optional shared directory readings for walks over the same
@@ -72,7 +72,11 @@ export function* walkCompilerDirectories(
     const reused = listing !== undefined;
     if (listing === undefined) {
       const directoryLinks: string[] = [];
-      const entries = listCompilerEntries(directory, filesystem, directoryLinks);
+      const entries = listCompilerEntries(
+        directory,
+        filesystem,
+        directoryLinks,
+      );
       listing =
         entries === undefined
           ? { entries }

@@ -39,8 +39,7 @@ export function test_plugin_build_environment_retries_project_flags(): void {
     go.reply = (query) => {
       if (query.args[0] !== "env") return undefined;
       if (query.cwd === source) flags.add(query.env.GOFLAGS);
-      if (query.cwd !== root || query.args[2] !== "GOFLAGS")
-        return undefined;
+      if (query.cwd !== root || query.args[2] !== "GOFLAGS") return undefined;
       if (++probes !== 1) return undefined;
       if (failure === "exit") return { status: 1 };
       return {

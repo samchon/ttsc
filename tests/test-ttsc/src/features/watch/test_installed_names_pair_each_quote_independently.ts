@@ -10,8 +10,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Give a declaration opposing quotes in strings, a template and a mapped
  *    import. Leave the packages empty during the scan.
- * 2. Change only the manifest, then only the declaration. Ask about both old
- *    and new packages at each step.
+ * 2. Change only the manifest, then only the declaration. Ask about both old and
+ *    new packages at each step.
  *
  * @evidence contracts/testing.md#behavioral-verification The watch reads native files under an installed package and selects among empty sibling packages.
  * @evidence contracts/testing.md#independent-expectations The authored import roots and manifest targets determine each expected set.
@@ -33,7 +33,7 @@ export function test_installed_names_pair_each_quote_independently(): void {
     [
       `/* ' */ export * from "wanted/it's";`,
       "export * from 'other/a\"b';",
-      'export type T = import(`both/a"b\'c`).T;',
+      "export type T = import(`both/a\"b'c`).T;",
       'import "#local/it\'s";',
     ].join("\n"),
   );

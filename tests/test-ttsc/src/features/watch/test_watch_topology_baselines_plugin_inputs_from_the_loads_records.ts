@@ -22,9 +22,9 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * WARNING (#1728): the topology read every reported plugin source by content
  * before the first build, although the load proves the same directories from
  * the plugin cache's records a moment later; typia's Go module cost each watch
- * start 0.3-0.6 s. A checksummed record with an authored digest distinguishes
- * a baseline taken from the record from a content reading of unchanged files.
- * A load records nothing for a file that changed in the tick of its clock
+ * start 0.3-0.6 s. A checksummed record with an authored digest distinguishes a
+ * baseline taken from the record from a content reading of unchanged files. A
+ * load records nothing for a file that changed in the tick of its clock
  * reference, so the sources are settled before each load, and every case under
  * a store requires the record itself.
  *

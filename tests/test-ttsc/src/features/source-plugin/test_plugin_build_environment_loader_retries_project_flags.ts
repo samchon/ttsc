@@ -4,8 +4,8 @@ import path from "node:path";
 import { CapabilityProject } from "../../internal/CapabilityProject";
 
 /**
- * Verifies that a plugin load cannot certify an unproved flag selection.
- * A valid plugin build can succeed under the fallback after a probe failed.
+ * Verifies that a plugin load cannot certify an unproved flag selection. A
+ * valid plugin build can succeed under the fallback after a probe failed.
  *
  * 1. Fail the first stored flag query and inspect the loader's publication.
  * 2. Load again with unchanged inputs and check the recovered build flags.

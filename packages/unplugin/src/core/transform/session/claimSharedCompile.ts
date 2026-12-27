@@ -131,15 +131,15 @@ const MARKING = new Map<string, Promise<boolean>>();
  * worker's publication, or the lock to compile it here (samchon/ttsc#1390).
  *
  * `identity` encodes reported compile configuration and `state` a supplied
- * project-input projection. Neither key alone certifies a publication.
- * A worker takes the lock by creating a directory and opening its owner file
- * for exclusive creation. The others wait without blocking the event loop and
- * adopt the publication the holder leaves behind. When the holder releases the
- * lock without publishing, the next waiter takes the lock instead. A holder
- * whose process has died, or whose heartbeat a waiter missed for 15 seconds of
- * its own watching, can lose the lock to that waiter. No clocks of two hosts
- * are compared, and a waiter that slept has not watched. A changing holder has
- * no deadline. A busy move gets one more look at the holder. If the lock still
+ * project-input projection. Neither key alone certifies a publication. A worker
+ * takes the lock by creating a directory and opening its owner file for
+ * exclusive creation. The others wait without blocking the event loop and adopt
+ * the publication the holder leaves behind. When the holder releases the lock
+ * without publishing, the next waiter takes the lock instead. A holder whose
+ * process has died, or whose heartbeat a waiter missed for 15 seconds of its
+ * own watching, can lose the lock to that waiter. No clocks of two hosts are
+ * compared, and a waiter that slept has not watched. A changing holder has no
+ * deadline. A busy move gets one more look at the holder. If the lock still
  * cannot be reclaimed or inspection fails, the caller compiles locally without
  * publishing (#3388). Native operations can block.
  *
@@ -187,8 +187,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   recorded environment read of an adopted publication must still match.
  * @param options.rejectedPublication Digest of the exact previously refuted
  *   payload; a replacement still requires the caller's full proof.
- * @param options.io Filesystem operations on manifests, payloads, owner
- *   writes, lock inspection and retirement, and the inventory of use markers.
+ * @param options.io Filesystem operations on manifests, payloads, owner writes,
+ *   lock inspection and retirement, and the inventory of use markers.
  * @param options.pause Waits between two looks at a held lock; a timer by
  *   default.
  * @param options.now A steady clock in milliseconds, which measures how long a

@@ -9,14 +9,14 @@ import { TtscTerminalGenerationError } from "./TtscTerminalGenerationError";
  *
  * A broken save can cost a whole-project compile per delivered module
  * (samchon/ttsc#1303). Modules in one pass can replay the same diagnostics
- * while the plugin inputs still match (samchon/ttsc#3568). This also applies
- * to hosts that open one pass for their whole session, such as Bun's runtime
+ * while the plugin inputs still match (samchon/ttsc#3568). This also applies to
+ * hosts that open one pass for their whole session, such as Bun's runtime
  * plugin and Vite with `server.watch: null` (samchon/ttsc#970).
  *
- * A new pass ends the verdict. A compiler failure keeps its recorded inputs
- * for ordinary admission. A host exception has no inputs to check and the
- * adapter attempts the compile again. A host without passes never retains a
- * verdict and makes the same distinction on each delivery.
+ * A new pass ends the verdict. A compiler failure keeps its recorded inputs for
+ * ordinary admission. A host exception has no inputs to check and the adapter
+ * attempts the compile again. A host without passes never retains a verdict and
+ * makes the same distinction on each delivery.
  *
  * @evidence contracts/common.md#principled-implementation The epoch records the pass that authorizes replay and the envelope discriminator records whether a recorded snapshot exists to re-prove, while Error cause and the original stack preserve the actual failure; outside that pass callers must prove the generation again or attempt again.
  * @evidence contracts/common.md#clear-and-simple-design A predicate keeps the recorded plugin reads out of serialized errors and shares environment comparison with successful generations.

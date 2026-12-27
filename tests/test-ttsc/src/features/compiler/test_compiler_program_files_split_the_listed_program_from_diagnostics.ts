@@ -32,7 +32,9 @@ export function test_compiler_program_files_split_the_listed_program_from_diagno
   );
   const drive = first.toUpperCase().startsWith("D:") ? "E:" : "D:";
   const external =
-    path.sep === "/" ? "/elsewhere/types.d.ts" : `${drive}\\elsewhere\\types.d.ts`;
+    path.sep === "/"
+      ? "/elsewhere/types.d.ts"
+      : `${drive}\\elsewhere\\types.d.ts`;
   const diagnostics = [
     "src/main.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\n",
     `${external}(3,1): error TS2300: Duplicate identifier 'value'.\n`,

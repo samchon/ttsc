@@ -36,14 +36,14 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *
  * - Root membership: a literal file include needs only the file's presence. The
  *   compiler expands the other includes by listing directories. The listing of
- *   each reached directory records the linked children. The compiler visits
- *   a physical subtree once, so even a skipped alias must keep pointing to
- *   the same target (#3551). A listing is taken after the compile, so a
- *   directory whose entries moved after the clock reference minted before the
- *   compile leaves nothing recorded: its listing may hold an entry that compile
- *   never read. Descent skips only what the compiler's matcher never enters
- *   below a wildcard: hidden and package directories, unless a later literal of
- *   an include names one, and directories a literal `exclude` names.
+ *   each reached directory records the linked children. The compiler visits a
+ *   physical subtree once, so even a skipped alias must keep pointing to the
+ *   same target (#3551). A listing is taken after the compile, so a directory
+ *   whose entries moved after the clock reference minted before the compile
+ *   leaves nothing recorded: its listing may hold an entry that compile never
+ *   read. Descent skips only what the compiler's matcher never enters below a
+ *   wildcard: hidden and package directories, unless a later literal of an
+ *   include names one, and directories a literal `exclude` names.
  * - Module format: the nearest `package.json` of every file decides it, so each
  *   ancestor `package.json`, present or absent, is recorded. Beside the whole
  *   text of each manifest read as package metadata, the members the compiler

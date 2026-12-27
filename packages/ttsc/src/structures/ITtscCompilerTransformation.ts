@@ -200,8 +200,8 @@ export namespace ITtscCompilerTransformation {
     };
 
     /**
-     * Linked directories in listing order. An empty array certifies the
-     * absence of directory links. Omission means the adapter did not say.
+     * Linked directories in listing order. An empty array certifies the absence
+     * of directory links. Omission means the adapter did not say.
      */
     directoryLinks?: string[];
 

@@ -51,7 +51,7 @@ func TestResidentDiagnosticsFinishesSplitEmit(t *testing.T) {
         p.disk.refused = []string{example.refused}
       }
       options := EmitOptions{
-        EmitOnly:  EmitAll,
+        EmitOnly: EmitAll,
         WriteFile: func(name tspath.RootedFilePath, text string, _ *WriteFileData) error {
           return p.disk.WriteFile(name, text)
         },

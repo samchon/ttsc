@@ -39,10 +39,10 @@ export function test_compiler_argument_paths_preserve_the_invocation_directory()
     });
     const expected = path.join(cwd, "project/tsconfig.json");
     assert.equal(selected.project.path, expected);
-    assert.deepEqual([...selected.observations.keys()], [
-      path.join(cwd, "options/outer.rsp"),
-      path.join(cwd, "nested/flags.rsp"),
-    ]);
+    assert.deepEqual(
+      [...selected.observations.keys()],
+      [path.join(cwd, "options/outer.rsp"), path.join(cwd, "nested/flags.rsp")],
+    );
     assert.deepEqual(selected.args, ["@options/outer.rsp"]);
   });
   ledger.row("visible compiler path operands", () => {

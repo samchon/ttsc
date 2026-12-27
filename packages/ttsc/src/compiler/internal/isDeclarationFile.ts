@@ -1,7 +1,7 @@
 /**
  * Identify declaration inputs as TypeScript-Go does in tspath/extension.go.
- * Only the basename counts. An arbitrary extension after `.d.` works with
- * `.ts` alone, and all markers are case sensitive (#3549).
+ * Only the basename counts. An arbitrary extension after `.d.` works with `.ts`
+ * alone, and all markers are case sensitive (#3549).
  *
  * @evidence contracts/common.md#principled-implementation The compiler's two module suffixes and its general .ts basename rule decide declaration status.
  * @evidence contracts/common.md#clear-and-simple-design Emit, workspace and import consumers share this predicate.
