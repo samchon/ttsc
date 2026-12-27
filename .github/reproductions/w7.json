@@ -28,5 +28,10 @@
       "packages/lint/linthost/a_path_below_a_regular_file_is_missing_test.go"
     ],
     "failures": ["below a regular file withdrew the proof"]
+  },
+  {
+    "issue": 3606,
+    "tests": ["packages/lint/linthost/format_jsdoc_sorts_tags_test.go"],
+    "failures": ["format/jsdoc: text mismatch"]
   }
 ]

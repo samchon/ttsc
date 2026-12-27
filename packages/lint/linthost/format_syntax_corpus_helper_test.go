@@ -299,7 +299,7 @@ func syntaxUnits(t *testing.T, path, text string) []syntaxUnit {
   t.Helper()
   var units []syntaxUnit
   whole := wholeSyntax(parseSourceText(t, path, text))
-  literals, _ := whole.walk()
+  literals, _ := whole.walk(false)
   whole.eachUnit(literals, func(unit syntaxUnit) { units = append(units, unit) })
   return units
 }

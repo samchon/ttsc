@@ -142,7 +142,7 @@ Each `format` key controls one behavior:
 | `printWidth`, `tabWidth`, `useTabs`, `endOfLine` | Column-aware line reflow. Object/array literals, call/new arguments, and named import/export clauses break across lines when their flat form overflows the budget. |
 | `sortImports` (opt-in) | Sort named specifiers and erased type-only imports. Runtime declaration sorting requires `unsafeSortRuntimeImports`. |
 | `sortExports` (opt-in) | Sort named exports and re-exports, and place movable exported declarations first. |
-| `jsDoc` (on by default) | Normalize JSDoc blocks toward [prettier-plugin-jsdoc](https://github.com/hosseinmd/prettier-plugin-jsdoc). |
+| `jsDoc` (on by default) | Rename JSDoc tag synonyms, and sort tags with `sortTags`. |
 
 Set `sortImports` and `sortExports` to enable either sorter. The `format` block also applies several keyless layout behaviors, including statement splitting, indentation, and whitespace normalization. Set `jsDoc: false` to disable JSDoc normalization.
 
