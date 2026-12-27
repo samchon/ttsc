@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 
+import { HostProcessChild } from "./HostProcessChild";
 import type { StartHostProcess } from "./StartHostProcess";
 import { StreamSequenceSearch } from "./StreamSequenceSearch";
 import { ensureExecutable } from "./ensureExecutable";
@@ -274,24 +275,7 @@ export class ResidentTransformServeHost {
     this.child.stdin?.destroy();
     this.child.stdout?.destroy();
     this.child.stderr?.destroy();
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    try {
-      this.child.kill();
-    } catch {
-      // Still attempt forced retirement if the host survives.
-    }
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    const force = setTimeout(() => {
-      if (this.child.exitCode !== null || this.child.signalCode !== null)
-        return;
-      try {
-        this.child.kill("SIGKILL");
-      } catch {
-        // The process may have exited before the signal reached it.
-      }
-    }, TERMINATION_GRACE_MS);
-    force.unref();
-    this.child.once("exit", () => clearTimeout(force));
+    HostProcessChild.stop(this.child, TERMINATION_GRACE_MS);
   }
 }
 export namespace ResidentTransformServeHost {

@@ -1,9 +1,11 @@
 import type { ChildProcess } from "node:child_process";
 import path from "node:path";
 import { type Interface, createInterface } from "node:readline";
+import type { Writable } from "node:stream";
 import { type MessagePort, parentPort } from "node:worker_threads";
 
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HostProcessChild } from "./HostProcessChild";
 import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
@@ -59,6 +61,7 @@ export class ResidentCheckProcessHost {
   private pendingHead = 0;
   /** Last full lists by project, only for hosts that can repeat them. */
   private readonly listed?: Map<string, readonly string[]>;
+  private readonly stdin: Writable;
   private readonly reader: Interface;
   private failure: Error | undefined;
   private stderr = "";
@@ -110,12 +113,8 @@ export class ResidentCheckProcessHost {
     // Legacy dispose initiates retirement without returning a promise. Keep its
     // rejected join observable to awaiters without an unhandled rejection.
     void this.exited.catch(() => {});
-    const stdin = this.child.stdin;
-    const stdout = this.child.stdout;
-    if (stdin === null || stdout === null) {
-      this.child.kill();
-      throw new Error("ttsc: resident check host has no stdio pipes");
-    }
+    const { stdin, stdout } = HostProcessChild.pipes(this.child);
+    this.stdin = stdin;
     this.reader = createInterface({ input: stdout });
     const onLine = (line: string) => this.onLine(line);
     const onReaderClose = () => {
@@ -188,8 +187,7 @@ export class ResidentCheckProcessHost {
     release: boolean = false,
   ): Promise<HostResult> {
     if (this.failure !== undefined) return Promise.reject(this.failure);
-    const stdin = this.child.stdin;
-    if (stdin === null || stdin.destroyed) {
+    if (this.stdin.destroyed) {
       const error = new Error("ttsc: resident check host stdin is closed");
       this.fail(error);
       return Promise.reject(error);
@@ -204,7 +202,7 @@ export class ResidentCheckProcessHost {
       };
       this.pending.push(pending);
       try {
-        stdin.write(line, (error) => {
+        this.stdin.write(line, (error) => {
           if (error === null || error === undefined || pending.settled) return;
           this.settle(pending, error);
           this.fail(error);
@@ -445,13 +443,12 @@ export class ResidentCheckProcessHost {
   private terminate(): void {
     if (this.closing) return;
     this.closing = true;
-    const stdin = this.child.stdin;
-    if (stdin !== null && !stdin.destroyed) {
+    if (!this.stdin.destroyed) {
       try {
         // EOF cannot reach the child until the owned writable pipe finishes.
         // A blocked parent event loop must not spend the child's shutdown grace
         // before that delivery can happen.
-        stdin.end(() => this.startTerminationGrace());
+        this.stdin.end(() => this.startTerminationGrace());
         // Start delivery's own deadline after the caller gives Node control.
         // This bounds an unread full pipe without charging synchronous caller
         // work against either delivery or the child's later EOF grace.
@@ -464,7 +461,7 @@ export class ResidentCheckProcessHost {
         });
         return;
       } catch {
-        stdin.destroy();
+        this.stdin.destroy();
       }
     }
     this.startTerminationGrace();
@@ -490,11 +487,8 @@ export class ResidentCheckProcessHost {
     if (this.didClose || this.terminationDeadline !== undefined) return;
     if (this.child.exitCode === null && this.child.signalCode === null) {
       this.forced = true;
-      try {
-        this.child.kill("SIGKILL");
-      } catch {
-        // The deadline still requires actual close, even if kill fails.
-      }
+      // The deadline still requires actual close, even if the signal fails.
+      HostProcessChild.signal(this.child, "SIGKILL");
     }
     this.terminationDeadline = setTimeout(() => {
       this.rejectExit?.(

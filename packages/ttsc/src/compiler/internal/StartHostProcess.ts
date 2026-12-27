@@ -11,7 +11,7 @@ import type { ChildProcess, SpawnOptions } from "node:child_process";
  * @param binary The executable.
  * @param args Its complete arguments.
  * @param options Working directory, environment and stdio.
- * @returns The started child, with a pipe for each requested stream.
+ * @returns The child, whose error tells a refused start (`HostProcessChild`).
  * @evidence contracts/common.md#principled-implementation The signature is the start operation of Node itself, so a supplied function receives the exact request the system would.
  * @evidence contracts/common.md#clear-and-simple-design One function type names the edge; every client owns its own protocol above it.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The type gives a client no way to tell a supplied function from the real one.

@@ -1,7 +1,9 @@
 import type { ChildProcess } from "node:child_process";
 import { type Interface, createInterface } from "node:readline";
+import type { Writable } from "node:stream";
 
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HostProcessChild } from "./HostProcessChild";
 import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentReplyKind } from "./ResidentReplyKind";
 import type { ResidentTransformProcessOptions } from "./ResidentTransformProcessOptions";
@@ -40,6 +42,7 @@ import type { StartHostProcess } from "./StartHostProcess";
  */
 export class ResidentTransformProcess {
   private readonly child: ChildProcess;
+  private readonly stdin: Writable;
   private readonly reader: Interface;
   private readonly requests = new ResidentTransformRequests();
   private stderr = "";
@@ -67,12 +70,8 @@ export class ResidentTransformProcess {
       windowsHide: true,
     });
     E2ETrace.asynchronous(trace, this.child);
-    const stdout = this.child.stdout;
-    const stdin = this.child.stdin;
-    if (stdout === null || stdin === null) {
-      this.child.kill();
-      throw new Error("ttsc: resident transform host has no stdio pipes");
-    }
+    const { stdin, stdout } = HostProcessChild.pipes(this.child);
+    this.stdin = stdin;
     this.reader = createInterface({ input: stdout });
     // Readline repeats an error of its input, which nobody else would hear.
     this.reader.on("error", (error) => this.end(error));
@@ -132,8 +131,7 @@ export class ResidentTransformProcess {
     }
     const { signal } = options;
     if (signal?.aborted) return Promise.reject(cancelledError(signal));
-    const stdin = this.child.stdin!;
-    if (stdin.destroyed)
+    if (this.stdin.destroyed)
       this.end(new Error("ttsc: resident transform host stdin is closed"));
     let line: string;
     try {
@@ -171,7 +169,7 @@ export class ResidentTransformProcess {
           ),
         );
       try {
-        stdin.write(line, (error) => {
+        this.stdin.write(line, (error) => {
           if (error !== null && error !== undefined && !pending.settled)
             unwritten(error);
         });
@@ -258,26 +256,8 @@ export class ResidentTransformProcess {
     this.reader.close();
     this.child.stdout?.destroy();
     this.child.stderr?.destroy();
-    const stdin = this.child.stdin;
-    if (stdin !== null && !stdin.destroyed) stdin.destroy();
-    if (this.child.exitCode !== null || this.child.signalCode !== null) return;
-    try {
-      this.child.kill();
-    } catch {
-      // A failed cooperative signal does not cancel the forced attempt.
-    }
-    const force = setTimeout(() => {
-      if (this.child.exitCode !== null || this.child.signalCode !== null) {
-        return;
-      }
-      try {
-        this.child.kill("SIGKILL");
-      } catch {
-        // The host exited between the liveness check and the forced signal.
-      }
-    }, this.grace);
-    force.unref();
-    this.child.once("exit", () => clearTimeout(force));
+    this.stdin.destroy();
+    HostProcessChild.stop(this.child, this.grace);
   }
 
   private exitError(): Error {
