@@ -4,8 +4,8 @@ import type { TtscWatchInput } from "./TtscWatchInput";
  * Register generation inputs and the local inputs of one module.
  *
  * The project path stays fixed when the generation owner changes. Call
- * `affected` for each module with one immutable set per change. Return false
- * to request flat registration.
+ * `affected` for each module with one immutable set per change. Return false to
+ * request flat registration.
  *
  * @evidence contracts/common.md#principled-implementation The callback receives the generation owner, its project and its input set, the module's input set, and the generation's invalidation predicate over its modules.
  * @evidence contracts/common.md#clear-and-simple-design The callback separates group registration from module dependency selection and reports whether it accepted the handoff.

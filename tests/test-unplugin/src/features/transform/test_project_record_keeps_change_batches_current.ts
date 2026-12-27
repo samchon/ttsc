@@ -149,8 +149,7 @@ export function test_project_record_keeps_change_batches_current(): void {
   });
   ledger.row("restored modules missed their changing inputs", () => {
     const route = at("route.json");
-    const restore = () =>
-      deliver(files[0]!, [route], at("host"), generation());
+    const restore = () => deliver(files[0]!, [route], at("host"), generation());
     const { record } = restore();
     const signals = () =>
       files.map((file) =>

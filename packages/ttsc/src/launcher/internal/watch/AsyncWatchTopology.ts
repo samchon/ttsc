@@ -297,8 +297,8 @@ export class AsyncWatchTopology {
    *
    * A resident host hands out one array until a member moves, so the array the
    * worker received last is not cloned again (#2840). A caller must therefore
-   * never change an array it reported. An empty array withdraws both copies
-   * and asks for a listing. Omission asks for a listing but keeps both copies.
+   * never change an array it reported. An empty array withdraws both copies and
+   * asks for a listing. Omission asks for a listing but keeps both copies.
    *
    * @evidence contracts/common.md#principled-implementation The worker compares the expected revision against its own notifications even if a callback is still in flight. On a match it executes the core's refresh before replying, using any supplied list from the actual build.
    * @evidence contracts/common.md#clear-and-simple-design This operation frames one refresh and delegates transport correlation to request.

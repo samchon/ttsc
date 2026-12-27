@@ -31,8 +31,8 @@ export interface TtscProjectRegistration {
   /**
    * Whether one of the `changed` inputs, in the spelling of {@link inputs}, can
    * change what `file` compiles to. A successful generation supplies it, so a
-   * bridge can run the modules a change reaches instead of all of them.
-   * A host can change the contents of its set between calls (#3519).
+   * bridge can run the modules a change reaches instead of all of them. A host
+   * can change the contents of its set between calls (#3519).
    *
    * @evidence contracts/common.md#principled-implementation The generation that produced the outputs answers from its own import graph and declared dependencies.
    * @evidence contracts/common.md#clear-and-simple-design The public predicate accepts any host's current set. The bridge owns sharing across modules in one batch.

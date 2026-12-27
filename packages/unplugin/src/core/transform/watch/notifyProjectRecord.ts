@@ -79,9 +79,9 @@ const HANDED = new WeakMap<
  * from them until a write lands. Configs consulted while routing a module are
  * kept beside them, and a new pass replaces the state of one that moved
  * (`observeRouting`). Only such a change replaces the watching snapshot and
- * requires another write at each host. Observing or inheriting a routing
- * change also clears the per-batch routing answers used by the bridge and
- * restored modules. A public host can edit its set between calls.
+ * requires another write at each host. Observing or inheriting a routing change
+ * also clears the per-batch routing answers used by the bridge and restored
+ * modules. A public host can edit its set between calls.
  *
  * A new generation takes over the routing configs of the record it replaces, as
  * far as they still hold (`restoredModules.inherit`). The modules they routed
@@ -298,8 +298,8 @@ function refreshRouting(
 
 /**
  * A config that only routed modules can reroute any of them. The compiler's
- * graph cannot answer for it. Share the check within one immutable batch
- * until a delivery observes or inherits new routing evidence (#3519).
+ * graph cannot answer for it. Share the check within one immutable batch until
+ * a delivery observes or inherits new routing evidence (#3519).
  */
 function projectMatchers(
   routed: ReadonlyMap<string, TtscWatchInput>,

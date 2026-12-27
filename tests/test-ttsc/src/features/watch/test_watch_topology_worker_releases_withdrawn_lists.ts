@@ -11,14 +11,14 @@ import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launc
  * Verifies that both topology owners release a withdrawn list without losing
  * reuse across an ordinary omission (samchon/ttsc#3522).
  *
- * A launcher that still holds the old array can send a reuse marker for it.
- * A worker that still holds its copy can turn that marker into stale files.
+ * A launcher that still holds the old array can send a reuse marker for it. A
+ * worker that still holds its copy can turn that marker into stale files.
  *
  * 1. Omit a report, then supply the same array and observe reuse.
  * 2. Withdraw at an older revision and send a reuse marker directly. Both
  *    refreshes must list. Repeat the withdrawal and offer the original array.
- * 3. Refuse a withdrawal before delivery, then omit a report. Require both
- *    owners to recover and reuse the next list.
+ * 3. Refuse a withdrawal before delivery, then omit a report. Require both owners
+ *    to recover and reuse the next list.
  *
  * @evidence contracts/testing.md#behavioral-verification The launcher and worker dispatcher exchange real port messages. The endpoint records transfers and the core records applied reports.
  * @evidence contracts/testing.md#independent-expectations Authored arrays and the calls requiring independent listings determine both traces.

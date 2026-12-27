@@ -242,8 +242,8 @@ export class ResidentCheckWatchSession {
    * checks, as long as the root's outputs are current, the way tsc's watch does
    * no work for a project none of whose inputs changed.
    *
-   * If a resident withdrew its list and no producer supplied a replacement,
-   * the watch gets an empty array to release its copy and list independently
+   * If a resident withdrew its list and no producer supplied a replacement, the
+   * watch gets an empty array to release its copy and list independently
    * (#3522). An omitted report alone leaves the watch's copy reusable.
    * A failed compiler's uncounted list must repeat a whole list for the same
    * Program. Only certified edits can keep that proof (#3532).
