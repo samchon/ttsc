@@ -255,8 +255,7 @@ export interface ITtscLintCoreRules {
    * Every function-like declaration is checked: function declarations, function
    * expressions, arrow functions, methods, accessors, and constructors.
    * Function types are checked too. A `this: void` parameter does not count.
-   * The threshold is fixed at three to match the ESLint default; rule options
-   * are deferred.
+   * The threshold is fixed at three, the ESLint default.
    *
    * @reference https://eslint.org/docs/latest/rules/max-params
    */

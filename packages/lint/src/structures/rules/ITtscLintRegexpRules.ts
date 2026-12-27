@@ -91,8 +91,14 @@ export interface ITtscLintRegexpRules {
   "regexp/no-empty-lookarounds-assertion"?: TtscLintRuleSetting;
 
   /**
-   * Reject misleading Unicode characters in regex classes. Alias of the bare
-   * misleading-character check.
+   * Reject a visible character of several parts in a class or before a
+   * quantifier. A class matches each part alone, and a quantifier repeats the
+   * last part only.
+   *
+   * A joined emoji, a national flag and a letter with a combining mark have
+   * several parts. Without the `u` or `v` flag, every character beyond U+FFFF
+   * has two. The rule reads the characters as they are written, so it does not
+   * judge an escape such as `\u{1f44d}`.
    *
    * @reference https://ota-meshi.github.io/eslint-plugin-regexp/rules/no-misleading-unicode-character.html
    */
