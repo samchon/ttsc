@@ -127,11 +127,11 @@ func (c command) resolveLaunch(args []string) int {
 }
 
 // runLSP parses LSP-mode flags and starts the proxy. It returns 0 on clean
-// shutdown, 1 on a runtime error from the LSP host, and 2 on invalid
-// invocation (missing --stdio, unresolvable cwd, unknown flags).
+// shutdown or a request for help, 1 on a runtime error from the LSP host, and
+// 2 on invalid invocation (missing --stdio, unresolvable cwd, unknown flags).
 func (c command) runLSP(args []string) int {
   options, code := c.parseLSPLaunch(args)
-  if code != 0 {
+  if code != 0 || !options.LSP {
     return code
   }
   return c.startLSP(options)
@@ -140,6 +140,8 @@ func (c command) runLSP(args []string) int {
 // parseLSPLaunch owns all native flag definitions, spelling, ordering and
 // termination rules for both launcher preparation and actual server startup.
 // It resolves only process defaults, leaving project-dependent work to callers.
+// A request for help among the flags has printed them and selects no server
+// (samchon/ttsc#3639).
 func (c command) parseLSPLaunch(args []string) (*lspLaunchOptions, int) {
   fs := flag.NewFlagSet("ttscserver", flag.ContinueOnError)
   fs.SetOutput(c.stderr)
@@ -156,7 +158,9 @@ func (c command) parseLSPLaunch(args []string) (*lspLaunchOptions, int) {
   // the JavaScript launcher resolves either input population.
   lspPluginsFileFlag := fs.String("lsp-plugins-file", "", "path to the private LSP plugin manifest written by the ttsc launcher")
   _ = fs.String("clientProcessId", "", "ignored VSCode language-client compatibility flag")
-  if err := fs.Parse(args); err != nil {
+  if err := fs.Parse(args); errors.Is(err, flag.ErrHelp) {
+    return &lspLaunchOptions{}, 0
+  } else if err != nil {
     return nil, 2
   }
   if !*stdioFlag {

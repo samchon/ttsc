@@ -52,5 +52,12 @@
       "packages/ttsc/internal/lspserver/lsp_completion_reads_the_corpus_without_a_copy_test.go"
     ],
     "failures": ["a refused request over 1000 hints allocates"]
+  },
+  {
+    "issue": 3639,
+    "tests": [
+      "packages/ttsc/cmd/ttscserver/resolve_launch_uses_native_flag_authority_test.go"
+    ],
+    "failures": ["a query for help exits 2"]
   }
 ]
