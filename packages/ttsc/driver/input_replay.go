@@ -43,9 +43,9 @@ func (p *Program) InputsAreCurrent(fs vfs.FS) bool {
 // @evidence contracts/common.md#clear-and-simple-design One replay per kind of input.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts An unrecorded, conflicting or mapped input answers false, which loads.
 // @evidence contracts/common.md#meaningful-documentation The comment states the inputs and the caller's choice.
-// @evidence contracts/portability.md#os-neutral-implementation Plugin inputs are hashed from raw bytes and resolved with the platform realpath.
+// @evidence contracts/portability.md#os-neutral-implementation Edit hints use the recording filesystem's case policy and select the original native spelling. Plugin inputs use raw bytes and the platform realpath.
 // @evidence contracts/performance.md#efficient-algorithms A moved edited path costs its own predicates. Full replay is linear in the edit names, recorded predicates, plugin inputs and their bytes.
-// @evidence contracts/performance.md#reuse-equivalent-work Each normalized edit is asked once, before the remaining predicates. Physical aliases keep their own lexical proofs.
+// @evidence contracts/performance.md#reuse-equivalent-work Hints sharing one recorded spelling replay it once. Physical aliases keep their own lexical proofs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The fresh observer and the set of proven edit spellings live only for this replay.
 func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
   if p == nil || p.mapped || p.inputObserver == nil || p.PluginObservationsIncomplete() {
@@ -53,34 +53,28 @@ func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
   }
   // A fresh observer answers in the recorded form, so equality is the proof.
   current := newInputObservationFS(fs)
-  replayed := map[tspath.RootedPath]struct{}{}
+  replayed := map[string]struct{}{}
   for _, name := range edited {
-    path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(name))
-    if !ok {
+    spelling, recorded := p.editedObservation(name, replayed)
+    if spelling == "" {
       continue
     }
-    if _, asked := replayed[path]; asked {
-      continue
-    }
-    recorded, failure := p.inputObserver.predicateProof(filepath.FromSlash(string(path)))
-    if failure != "" {
-      continue
-    }
-    if !current.replay(path, recorded) {
+    path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(spelling))
+    if !ok || !current.replay(path, recorded) {
       return false
     }
-    replayed[path] = struct{}{}
+    replayed[spelling] = struct{}{}
   }
   observations, complete := p.CompilerObservations()
   if !complete {
     return false
   }
   for name, recorded := range observations {
-    path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(name))
-    if !ok {
-      return false
+    if _, asked := replayed[name]; asked {
+      continue
     }
-    if _, asked := replayed[path]; !asked && !current.replay(path, recorded) {
+    path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(name))
+    if !ok || !current.replay(path, recorded) {
       return false
     }
   }
@@ -91,6 +85,27 @@ func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
     }
   }
   return p.plugins.inputs.environmentIsCurrent()
+}
+
+// A hint selects a compiler question. A different case can change the
+// adapter's realpath answer, and a target indexed only for a link's read
+// has no question of its own (#3507). Full replay rejects conflicts.
+func (p *Program) editedObservation(name string, replayed map[string]struct{}) (string, TransformInputObservation) {
+  key := p.inputObserver.observationKey(name)
+  inputs := p.lockCompilerInputs()
+  defer inputs.unlock()
+  spelling := inputs.observationSpellings[key]
+  if spelling == "" && inputs.sources != nil {
+    spelling = inputs.sources.observationSpellings[key]
+  }
+  if _, asked := replayed[spelling]; spelling == "" || asked {
+    return "", TransformInputObservation{}
+  }
+  proof, failure, _ := inputs.proofAt(key)
+  if failure != "" {
+    return "", TransformInputObservation{}
+  }
+  return spelling, proof
 }
 
 // The first read fixes a variable for all hooks in the generation, even
