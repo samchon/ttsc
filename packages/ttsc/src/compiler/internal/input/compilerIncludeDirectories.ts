@@ -36,7 +36,7 @@ import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath"
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Restated type options and wildcard excludes are never guessed: the former returns undefined, and the latter refuse no descent.
  * @evidence contracts/common.md#meaningful-documentation The prose states which config owns each declaration, what the descent skips and when type roots are listed.
  * @evidence contracts/portability.md#os-neutral-implementation Both separators split wildcard segments. The prefix retains its last separator so native resolution preserves filesystem and drive roots. Package names compare case-insensitively.
- * @evidence contracts/performance.md#efficient-algorithms The project supplies the effective declarations. A manual chain reads each config once. Each include segment is scanned once.
+ * @evidence contracts/performance.md#efficient-algorithms A manual chain reads each config once. Each include segment is scanned once. Literal excludes share their common ancestors in one set.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal resolved bases share a walk. Recursive descent wins in either order and every pattern can admit hidden or package directories.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The result holds the include bases, the literal excludes and the type roots, and transfers to the caller.
  */
@@ -53,7 +53,11 @@ export function compilerIncludeDirectories(
       flatRoots?: ReadonlySet<string>;
       /** Recursive bases that also have a literal file pattern (#3287). */
       mixedLiterals?: ReadonlySet<string>;
-      descends: (directory: string, name: string) => boolean;
+      descends: {
+        (directory: string, name: string): boolean;
+        /** Lexical ancestors of exclusions and roots with flat patterns. */
+        readonly restricted: ReadonlySet<string>;
+      };
       typeRoots: string[];
     }
   | undefined {
@@ -126,6 +130,17 @@ export function compilerIncludeDirectories(
           .filter((spec) => !/[*?]/.test(spec))
           .map((spec) => resolve(spec, exclude.directory)),
   );
+  // Everywhere else, descending depends on the child name alone. Aliases
+  // there can share the traversal of the same physical subtree (#3551).
+  const restricted = new Set<string>();
+  for (const entry of excluded)
+    for (
+      let parent = path.dirname(entry);
+      !restricted.has(parent);
+      parent = path.dirname(parent)
+    )
+      restricted.add(parent);
+  for (const root of flatRoots ?? []) restricted.add(root);
 
   const typeRoots: string[] = [];
   if (strings(options.types).includes("*"))
@@ -148,11 +163,14 @@ export function compilerIncludeDirectories(
     includes: Array.from(bases, ([base, recursive]) => ({ base, recursive })),
     flatRoots,
     mixedLiterals,
-    descends: (directory, name) =>
-      !flatRoots?.has(directory) &&
-      (allowHidden || !name.startsWith(".")) &&
-      (allowPackages || !PACKAGE_FOLDERS.has(name.toLowerCase())) &&
-      !excluded.has(path.join(directory, name)),
+    descends: Object.assign(
+      (directory: string, name: string) =>
+        !flatRoots?.has(directory) &&
+        (allowHidden || !name.startsWith(".")) &&
+        (allowPackages || !PACKAGE_FOLDERS.has(name.toLowerCase())) &&
+        !excluded.has(path.join(directory, name)),
+      { restricted },
+    ),
     typeRoots,
   };
 }

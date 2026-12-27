@@ -105,6 +105,15 @@ export function watchInputEvidenceMatchesBaseline(
     return false;
   }
   if (
+    observation.directoryLinks !== undefined &&
+    (broad?.accessibleEntries?.directoryLinks === undefined ||
+      !sameEntryNames(
+        observation.directoryLinks,
+        broad.accessibleEntries.directoryLinks,
+      ))
+  )
+    return false;
+  if (
     observation.fileExists !== undefined &&
     observation.fileExists !== baseline.fileExists
   ) {

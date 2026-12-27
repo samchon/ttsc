@@ -47,6 +47,7 @@ export function trackedInputScope(
 ): TtscTrackedInputScope {
   if (observation !== undefined) {
     if (observation.readFile?.ok === true) return "content";
+    if (observation.directoryLinks !== undefined) return "children";
     if (observation.accessibleEntries !== undefined) {
       if (
         observation.accessibleEntries.directories.length !== 0 ||

@@ -36,9 +36,10 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *
  * - Root membership: a literal file include needs only the file's presence. The
  *   compiler expands the other includes by listing directories. The listing of
- *   every directory below each include base is recorded, so any entry added or
- *   removed there is a changed answer. A listing is taken after the compile, so
- *   a directory whose entries moved after the clock reference minted before the
+ *   each reached directory records the linked children. The compiler visits
+ *   a physical subtree once, so even a skipped alias must keep pointing to
+ *   the same target (#3551). A listing is taken after the compile, so a
+ *   directory whose entries moved after the clock reference minted before the
  *   compile leaves nothing recorded: its listing may hold an entry that compile
  *   never read. Descent skips only what the compiler's matcher never enters
  *   below a wildcard: hidden and package directories, unless a later literal of
@@ -76,7 +77,7 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *
  * @evidence contracts/common.md#principled-implementation The population is the compiler's own reported membership and resolution answers, plus listings that over-approximate its unreported directory reads; an over-approximated answer can only cost reuse, never admit a changed input.
  * @evidence contracts/common.md#clear-and-simple-design One function turns one query's output into the observation shape the native producer reports, so both lanes are replayed by the same proof.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, directory listings are recorded whole, and a descent is skipped only where the compiler's matcher provably never enters.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Candidates come from the trace. Equivalent physical subtrees share descent only when their lexical exclusions agree. Link membership and targets are checked again during settlement and replay.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state what the compiler reports, what it does not, how each gap is covered, and why recording replaces the per-run query.
  * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve; directory kinds follow links as the compiler's enumeration does, and names are compared as returned.
  * @evidence contracts/performance.md#efficient-algorithms One pass over the output and one content witness per read file. Each include base needs a directory walk or a literal file check. Distinct declaration spellings share the observed real paths and visit their ancestors to find matching outputs. Linked configs check the displaced ancestors of their own branch. Fixed references avoid walking unrelated source trees.
@@ -496,10 +497,20 @@ export namespace CompilerTraceObservations {
       roots(into);
       return Object.entries(again).every(([file, listing]) =>
         isDeepStrictEqual(
-          [listing.directoryExists, listing.accessibleEntries, listing.stat],
+          [
+            listing.directoryExists,
+            listing.accessibleEntries,
+            listing.directoryLinks,
+            listing.realpath,
+            listing.stat,
+          ],
           [
             observations[file]?.directoryExists,
             observations[file]?.accessibleEntries,
+            observations[file]?.directoryLinks,
+            listing.realpath === undefined
+              ? undefined
+              : observations[file]?.realpath,
             observations[file]?.stat,
           ],
         ),
@@ -723,8 +734,9 @@ export namespace CompilerTraceObservations {
     for (const {
       directory,
       entries,
+      directoryLinks,
       physical,
-      returns,
+      resolved,
       reused,
     } of walkCompilerDirectories(root, descends, undefined, listings)) {
       if (!reused) contents.settleDirectory(directory, true);
@@ -733,8 +745,10 @@ export namespace CompilerTraceObservations {
         continue;
       }
       const observation = at(directory);
-      // Nothing below a returning link is listed, so the link itself must stay.
-      if (returns) observation.realpath = { ok: true, path: physical! };
+      // A sibling alias can suppress a whole subtree even without a cycle.
+      // Ordinary children inherit their identity from the parent listing.
+      observation.directoryLinks = directoryLinks;
+      if (resolved) observation.realpath = { ok: true, path: physical! };
       // An overlapping project can accept more extensions. Keep the union
       // and let an unfiltered listing (e.g. an automatic type root) win.
       const prior = observation.rootExtensions;

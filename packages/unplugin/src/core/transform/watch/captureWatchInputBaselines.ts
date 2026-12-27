@@ -168,16 +168,18 @@ function capture(
     }
     nativePredicates[kind] = observed;
   }
+  let accessibleEntries: TtscWatchInputBaseline["accessibleEntries"];
+  if (options.accessibleEntries === true) {
+    const directoryLinks: string[] = [];
+    const listed = listCompilerEntries(file, filesystem, directoryLinks);
+    accessibleEntries =
+      listed === undefined
+        ? { directories: [], files: [] }
+        : { ...listed, directoryLinks };
+  }
   return {
     ...(Object.keys(nativePredicates).length === 0 ? {} : { nativePredicates }),
-    ...(options.accessibleEntries === true
-      ? {
-          accessibleEntries: listCompilerEntries(file, filesystem) ?? {
-            directories: [],
-            files: [],
-          },
-        }
-      : {}),
+    ...(accessibleEntries === undefined ? {} : { accessibleEntries }),
     directoryExists: stat === "directory",
     fileExists: stat === "file",
     graphHash:

@@ -37,11 +37,12 @@ export interface TtscWatchInputBaseline extends TtscWatchInputFileBaseline {
 
   /**
    * Sorted compiler-accessible entry names, captured only when requested.
+   * Directory links are available after a successful enumeration (#3551).
    * Absence cannot establish a recorded listing predicate's agreement.
    */
   accessibleEntries?: NonNullable<
     ITtscCompilerTransformation.IInputObservation["accessibleEntries"]
-  >;
+  > & { directoryLinks?: string[] };
 
   /** Whether the compiler's stat classifies the path as a directory. */
   directoryExists: boolean;

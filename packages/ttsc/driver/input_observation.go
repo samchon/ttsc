@@ -77,7 +77,7 @@ type TransformInputRealpathObservation struct {
   Path string `json:"path,omitempty"`
 }
 
-// TransformInputEntriesObservation is the exact result of one compiler
+// TransformInputEntriesObservation carries the names from one compiler
 // GetAccessibleEntries predicate. Both lists retain returned lexical child
 // names. The native VFS returns sorted entries and follows recognizable links
 // when target stat succeeds; errors or unclassifiable entries can be omitted.
@@ -87,7 +87,7 @@ type TransformInputRealpathObservation struct {
 // @evidence contracts/common.md#clear-and-simple-design Two returned name lists represent one enumeration without collapsing file and directory membership or inventing an enumeration-success flag.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Directory members come from the observed native predicate rather than a later guessed glob.
 // @evidence contracts/common.md#meaningful-documentation Native prose states ordering, lexical names, and followed-link behavior following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation Lists preserve returned native child names, not joined paths or physical identities. The native VFS distinguishes file/directory targets through stat for recognized links/reparse points; failed enumeration or target classification can omit names. Neither empty lists nor discarded link metadata certify complete native membership or an OS-default case policy.
+// @evidence contracts/portability.md#os-neutral-implementation Lists preserve native child names. The VFS classifies link targets and can omit inaccessible entries. The enclosing observation retains directory link membership separately.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The filesystem observer owns enumeration and copying; this type carries the result.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Membership data does not itself coordinate computation reuse.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller-owned predicate value owns no separate resource lifecycle.
@@ -114,6 +114,11 @@ type TransformInputEntriesObservation struct {
 type TransformInputObservation struct {
   // AccessibleEntries records a requested directory-membership predicate.
   AccessibleEntries *TransformInputEntriesObservation `json:"accessibleEntries,omitempty"`
+
+  // DirectoryLinks names the links in AccessibleEntries.Directories in listing
+  // order. A nil slice means the adapter supplied no link information. A known
+  // empty set lets the compiler skip child realpath queries (#3551).
+  DirectoryLinks []string `json:"directoryLinks,omitzero"`
 
   // DirectoryExists records the requested directory predicate, including false.
   DirectoryExists *bool `json:"directoryExists,omitempty"`
@@ -142,7 +147,7 @@ type TransformInputObservation struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A predicate one side lacks is a difference, never assumed equal.
 // @evidence contracts/common.md#meaningful-documentation The comment states what equality means.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Values are compared as recorded.
-// @evidence contracts/performance.md#efficient-algorithms Constant work per predicate.
+// @evidence contracts/performance.md#efficient-algorithms Compare each recorded name and predicate at most once.
 // @evidence contracts/performance.md#reuse-equivalent-work An equal entry is left out of a difference.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
 func (observation TransformInputObservation) Equal(other TransformInputObservation) bool {
@@ -151,9 +156,7 @@ func (observation TransformInputObservation) Equal(other TransformInputObservati
     samePredicate(observation.Stat, other.Stat, equalValue) &&
     samePredicate(observation.ReadFile, other.ReadFile, equalValue) &&
     samePredicate(observation.Realpath, other.Realpath, equalValue) &&
-    samePredicate(observation.AccessibleEntries, other.AccessibleEntries, func(left, right TransformInputEntriesObservation) bool {
-      return sameEntriesObservation(&left, &right)
-    }) &&
+    observation.sameListing(other) &&
     reflect.DeepEqual(observation.NativePredicates, other.NativePredicates)
 }
 
@@ -269,8 +272,20 @@ func (fs *inputObservationFS) DirectoryExists(directory shimtspath.RootedDirecto
 
 func (fs *inputObservationFS) GetAccessibleEntries(directory shimtspath.RootedDirectoryPath) vfs.Entries {
   entries := fs.FS.GetAccessibleEntries(directory)
+  var links []string
+  if entries.Symlinks != nil {
+    links = []string{}
+    if len(entries.Symlinks) != 0 {
+      for _, name := range entries.Directories {
+        if _, linked := entries.Symlinks[name]; linked {
+          links = append(links, name)
+        }
+      }
+    }
+  }
   fs.observe(shimtspath.RootedPath(directory), observedInput{
     proof: TransformInputObservation{
+      DirectoryLinks: links,
       AccessibleEntries: &TransformInputEntriesObservation{
         Directories: append([]string{}, entries.Directories...),
         Files:       append([]string{}, entries.Files...),
@@ -559,11 +574,12 @@ func mergeInputObservation(previous, next TransformInputObservation) (TransformI
   if previous.Realpath != nil && next.Realpath != nil && !sameRealpathObservation(previous.Realpath, next.Realpath) {
     return previous, inputProofRealpathChanged
   }
-  if previous.AccessibleEntries != nil && next.AccessibleEntries != nil && !sameEntriesObservation(previous.AccessibleEntries, next.AccessibleEntries) {
+  if previous.AccessibleEntries != nil && next.AccessibleEntries != nil && !previous.sameListing(next) {
     return previous, inputProofAccessibleEntriesChanged
   }
   if previous.AccessibleEntries == nil {
     previous.AccessibleEntries = next.AccessibleEntries
+    previous.DirectoryLinks = next.DirectoryLinks
   }
   if previous.FileExists == nil {
     previous.FileExists = next.FileExists
@@ -630,8 +646,11 @@ func equalNativeInputPaths(left, right *string) bool {
   return *left == *right
 }
 
-func sameEntriesObservation(left, right *TransformInputEntriesObservation) bool {
-  return left == right || slices.Equal(left.Directories, right.Directories) && slices.Equal(left.Files, right.Files)
+func (observation TransformInputObservation) sameListing(other TransformInputObservation) bool {
+  left, right := observation.AccessibleEntries, other.AccessibleEntries
+  return (observation.DirectoryLinks == nil) == (other.DirectoryLinks == nil) &&
+    slices.Equal(observation.DirectoryLinks, other.DirectoryLinks) &&
+    (left == right || left != nil && right != nil && slices.Equal(left.Directories, right.Directories) && slices.Equal(left.Files, right.Files))
 }
 
 // observedPaths returns the exact lexical spellings on which this wrapper

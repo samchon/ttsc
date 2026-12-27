@@ -235,7 +235,9 @@ export function envelopeGraphIndexes(
     // kept where the complete pre-compile walk did not enumerate the exact
     // lexical directory, including skipped links and failed enumeration, where
     // automatic type discovery read it as a type root, which the walk does not
-    // model, and where it is the only predicate the path carries.
+    // model, and where it is the only predicate the path carries. Keep
+    // directoryLinks independently. Changing a directory into an alias can
+    // suppress a sibling's files even when all names stay put (#3551).
     const membership = TRANSFORM_RESULT_MEMBERSHIP.get(props.result);
     if (membership !== undefined) {
       const universalInputs = new Set(
@@ -250,7 +252,9 @@ export function envelopeGraphIndexes(
         }
         const { accessibleEntries: _listing, ...remaining } = observation;
         if (
-          Object.values(remaining).every((value) => value === undefined) ||
+          Object.entries(remaining).every(
+            ([key, value]) => key === "directoryLinks" || value === undefined,
+          ) ||
           !membership.enumeratedDirectories.has(spelling)
         ) {
           continue;

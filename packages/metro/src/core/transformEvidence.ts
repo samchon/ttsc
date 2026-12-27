@@ -188,9 +188,14 @@ function captureOptions(
   if (state?.codec === "host" || state?.codec === "graph") return {};
   if (state?.codec === "tree") return { tree: true };
   if (state?.codec !== "predicates") return undefined;
-  const { accessibleEntries, nativePredicates = [] } = state.observation;
+  const {
+    accessibleEntries,
+    directoryLinks,
+    nativePredicates = [],
+  } = state.observation;
   return {
-    accessibleEntries: accessibleEntries !== undefined,
+    accessibleEntries:
+      accessibleEntries !== undefined || directoryLinks !== undefined,
     nativePredicates: [...new Set(nativePredicates.map(({ kind }) => kind))],
   };
 }

@@ -39,6 +39,7 @@ export function provesRecordedAbsence(
   if (
     (observation.nativePredicates?.length ?? 0) !== 0 ||
     observation.accessibleEntries !== undefined ||
+    observation.directoryLinks !== undefined ||
     observation.fileExists === true ||
     observation.directoryExists === true ||
     (observation.stat !== undefined && observation.stat !== "missing") ||

@@ -3,6 +3,7 @@ import path from "node:path";
 import type { ITtscCompilerDiagnostic } from "../../structures/ITtscCompilerDiagnostic";
 import type { ITtscCompilerTransformation } from "../../structures/ITtscCompilerTransformation";
 import type { ResidentTransformDelta } from "./ResidentTransformDelta";
+import { isCompilerDirectoryLinkList } from "./input/isCompilerDirectoryLinkList";
 import { parseEnvironmentInputs } from "./parseEnvironmentInputs";
 import { parseHostWitnesses } from "./parseHostWitnesses";
 
@@ -650,6 +651,16 @@ function parseGraphInputObservation(
       directories: [...lists.directories],
       files: [...lists.files],
     };
+  }
+  if (Object.prototype.hasOwnProperty.call(entry, "directoryLinks")) {
+    const directories = observation.accessibleEntries?.directories;
+    const links = entry.directoryLinks;
+    if (
+      directories === undefined ||
+      !isCompilerDirectoryLinkList(directories, links)
+    )
+      return "malformed";
+    observation.directoryLinks = [...links];
   }
   if (Object.prototype.hasOwnProperty.call(entry, "fileExists")) {
     if (typeof entry.fileExists !== "boolean") return "malformed";

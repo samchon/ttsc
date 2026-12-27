@@ -14,27 +14,33 @@ import { nativeCompilerInputFilesystem } from "./nativeCompilerInputFilesystem";
  * tree until the system refuses the path, and two double it at every level.
  *
  * @param base The directory to start from.
- * @param descends Whether the matcher enters a named child; omitted when the
- *   pattern stays in `base`.
+ * @param descends Whether the matcher enters a named child. The include
+ *   planner also marks directories with path-specific rules below them.
+ *   Omit when the pattern stays in `base`.
  * @param filesystem What lists a directory and names its physical path; the
  *   native one by default.
  * @param listings Optional shared directory readings for walks over the same
  *   filesystem in one synchronous pass. Discard before a later pass (#3399).
  * @returns Each directory with its entries, undefined when it cannot be listed,
- *   its physical path, whether it returns to an ancestor and whether the
- *   listing came from another walk.
+ *   its linked children, its physical path, whether it was resolved directly,
+ *   whether it returns to an ancestor and whether another walk listed it.
  * @evidence contracts/common.md#principled-implementation A walk ends where a listed directory is physically one it is already inside, which is the condition of an endless descent.
  * @evidence contracts/common.md#clear-and-simple-design One walk serves the recorded observations, the derived source root and the stored root lists.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No depth is guessed: only physical identity ends a branch, and its listing is still answered.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Only physical identity ends a branch. Sibling aliases share descent only when both subtrees have the same name-based rules.
  * @evidence contracts/common.md#meaningful-documentation The prose states what a returning link answers, and the warning what an unended walk costs.
  * @evidence contracts/portability.md#os-neutral-implementation Native realpath names a directory whether a symbolic link or a junction leads to it, and a listing gives the name an entry physically has.
  * @evidence contracts/performance.md#efficient-algorithms One enumeration per directory and one comparison per directory above it. Only the base and links are resolved; any other entry lies in its parent's physical directory under its listed name.
- * @evidence contracts/performance.md#reuse-equivalent-work Walks of one pass share entries by lexical directory. Each walk checks its own ancestors and descent rules.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the optional map of directory names and entries for one pass. Pending branches end with the generator.
+ * @evidence contracts/performance.md#reuse-equivalent-work Each walk expands an unrestricted physical directory once, lists each alias and honors lexical exclusions independently. Walks of one pass share lexical listings.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the optional listing map for one pass. Pending branches and the set of expanded physical directories end with the generator.
  */
 export function* walkCompilerDirectories(
   base: string,
-  descends: ((directory: string, name: string) => boolean) | undefined,
+  descends:
+    | {
+        (directory: string, name: string): boolean;
+        readonly restricted?: ReadonlySet<string>;
+      }
+    | undefined,
   filesystem: Pick<
     typeof nativeCompilerInputFilesystem,
     "readdir" | "realpath" | "stat"
@@ -43,6 +49,8 @@ export function* walkCompilerDirectories(
 ): Generator<{
   directory: string;
   entries: ITtscCompilerTransformation.IInputObservation["accessibleEntries"];
+  directoryLinks: string[];
+  resolved: boolean;
   physical: string | undefined;
   returns: boolean;
   reused: boolean;
@@ -57,51 +65,68 @@ export function* walkCompilerDirectories(
     /** Its physical path, unless a link may lead to it. */
     known: string | undefined;
   }[] = [{ directory: base, above: undefined, known: undefined }];
+  const expanded = new Set<string>();
   while (pending.length !== 0) {
     const { directory, above, known } = pending.pop()!;
     let listing = listings?.get(directory);
     const reused = listing !== undefined;
     if (listing === undefined) {
-      const own = new Set<string>();
-      const entries = listCompilerEntries(directory, {
-        readdir: (location) => {
-          const listed = filesystem.readdir(location);
-          for (const entry of listed)
-            if (entry.isDirectory()) own.add(entry.name);
-          return listed;
-        },
-        stat: filesystem.stat,
-      });
+      const directoryLinks: string[] = [];
+      const entries = listCompilerEntries(directory, filesystem, directoryLinks);
       listing =
         entries === undefined
           ? { entries }
-          : { entries, own, physical: known ?? filesystem.realpath(directory) };
+          : {
+              entries,
+              directoryLinks,
+              physical: known ?? filesystem.realpath(directory),
+            };
       listings?.set(directory, listing);
     }
     if (listing.entries === undefined) {
       yield {
         directory,
         entries: undefined,
+        directoryLinks: [],
+        resolved: false,
         physical: undefined,
         returns: false,
         reused,
       };
       continue;
     }
-    const { entries, physical, own } = listing;
+    const { entries, physical, directoryLinks } = listing;
     let returns = false;
     for (let outer = above; outer !== undefined && !returns; )
       if (outer.physical === physical) returns = true;
       else outer = outer.above;
-    yield { directory, entries, physical, returns, reused };
+    yield {
+      directory,
+      entries,
+      directoryLinks,
+      physical,
+      resolved: known === undefined,
+      returns,
+      reused,
+    };
     if (descends === undefined || returns) continue;
-    for (const name of entries.directories)
+    if (descends.restricted?.has(directory) === false) {
+      if (expanded.has(physical)) continue;
+      expanded.add(physical);
+    }
+    // Push in reverse so the first lexical alias is expanded first.
+    let link = directoryLinks.length - 1;
+    for (let i = entries.directories.length - 1; i >= 0; i--) {
+      const name = entries.directories[i]!;
+      const linked = name === directoryLinks[link];
+      if (linked) --link;
       if (descends(directory, name))
         pending.push({
           directory: path.join(directory, name),
           above: { physical, above },
-          known: own.has(name) ? path.join(physical, name) : undefined,
+          known: linked ? undefined : path.join(physical, name),
         });
+    }
   }
 }
 
@@ -112,6 +137,6 @@ type Listing =
       entries: NonNullable<
         ITtscCompilerTransformation.IInputObservation["accessibleEntries"]
       >;
-      own: ReadonlySet<string>;
+      directoryLinks: string[];
       physical: string;
     };

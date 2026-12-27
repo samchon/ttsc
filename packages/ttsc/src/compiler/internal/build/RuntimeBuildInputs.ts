@@ -468,9 +468,8 @@ export namespace RuntimeBuildInputs {
         // Only private destination values are normalized. The relative layout
         // remains in the identity because source maps are output-relative.
         return (identified = JSON.stringify({
-          // Earlier traces could list the project directory in place of
-          // the filesystem root for an absolute wildcard (#3471).
-          format: 11,
+          // Earlier traces omitted sibling directory identities (#3551).
+          format: 12,
           version: identities.version,
           compiler,
           args: inspected.args.map(privately),

@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isCompilerDirectoryLinkList } from "ttsc/internal/compiler-input";
 
 import { InputStateHash } from "../inputs/InputStateHash";
 import { stableStringify } from "../utils/stableStringify";
@@ -132,9 +133,13 @@ function isNativePredicateBaselines(value: unknown): boolean {
 function isAccessibleEntriesBaseline(value: unknown): boolean {
   if (!isPlainRecord(value)) return false;
   const keys = Object.keys(value);
+  const links = Object.prototype.hasOwnProperty.call(value, "directoryLinks");
+  const expected = links
+    ? ["directories", "directoryLinks", "files"]
+    : ["directories", "files"];
   if (
-    keys.length !== 2 ||
-    stableStringify(keys.sort()) !== stableStringify(["directories", "files"])
+    keys.length !== expected.length ||
+    stableStringify(keys.sort()) !== stableStringify(expected)
   ) {
     return false;
   }
@@ -150,7 +155,11 @@ function isAccessibleEntriesBaseline(value: unknown): boolean {
       previous = encoded;
     }
   }
-  return true;
+  return (
+    !links ||
+    (Array.isArray(value.directories) &&
+      isCompilerDirectoryLinkList(value.directories, value.directoryLinks))
+  );
 }
 
 /** Whether an unknown value is one ordinary JSON object. */

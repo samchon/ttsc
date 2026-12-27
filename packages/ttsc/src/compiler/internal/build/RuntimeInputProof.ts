@@ -400,6 +400,7 @@ export namespace RuntimeInputProof {
               file,
               observed.accessibleEntries,
               observed.rootExtensions,
+              observed.directoryLinks,
             )
           )
             return file;
@@ -433,8 +434,16 @@ export namespace RuntimeInputProof {
     file: string,
     recorded: { directories: string[]; files: string[] },
     extensions: readonly string[] | undefined,
+    directoryLinks: readonly string[] | undefined,
   ): boolean {
-    const current = listCompilerEntries(file) ?? { directories: [], files: [] };
+    const links = directoryLinks === undefined ? undefined : [];
+    const listed = listCompilerEntries(file, undefined, links);
+    if (
+      directoryLinks !== undefined &&
+      (listed === undefined || !stringListsEqual(links!, directoryLinks))
+    )
+      return false;
+    const current = listed ?? { directories: [], files: [] };
     return (
       stringListsEqual(current.directories, recorded.directories) &&
       stringListsEqual(
@@ -523,6 +532,7 @@ export namespace RuntimeInputProof {
           file,
           observed.accessibleEntries,
           observed.rootExtensions,
+          observed.directoryLinks,
         )) &&
       (observed.sourceRoot === undefined ||
         currentSourceRoot(file) === observed.sourceRoot)
