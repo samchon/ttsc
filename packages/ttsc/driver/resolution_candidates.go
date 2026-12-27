@@ -233,7 +233,7 @@ func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) boo
 // path references. These use the compiler's supported-extension list directly
 // rather than the module resolver cache covered by ProgramResolutionTasks.
 func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shimtspath.CaseSensitivity, output *ProgramResolutionObservation, sources map[*ast.SourceFile]struct{}) {
-  supported := shimtsoptions.GetSupportedExtensions(prog.TSProgram.Options(), nil)
+  supported := shimtsoptions.GetSupportedExtensions(prog.TSProgram.Options(), prog.TSProgram.CommandLine().ContentMapperExtensions())
   supported = shimtsoptions.GetSupportedExtensionsWithJsonIfResolveJsonModule(prog.TSProgram.Options(), supported)
   for _, source := range prog.TSProgram.SourceFiles() {
     if source == nil || len(source.ReferencedFiles) == 0 || source.FileName() == "" || strings.HasPrefix(string(source.FileName()), bundledScheme) {

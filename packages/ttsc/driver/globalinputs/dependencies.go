@@ -145,7 +145,11 @@ func (d *Dependencies) node(node *shimast.Node) bool {
     if node.Type() != nil {
       return d.children(node, node.Initializer())
     }
-    if initializer := node.Initializer(); initializer != nil && !isPlainLiteral(initializer) {
+    if initializer := node.Initializer(); initializer != nil {
+      if !isPlainLiteral(initializer) {
+        return d.inferred(node)
+      }
+    } else if node.Kind == shimast.KindPropertyDeclaration && classCanAssign(node) {
       return d.inferred(node)
     }
   case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction,
@@ -165,6 +169,21 @@ func (d *Dependencies) children(node, except *shimast.Node) bool {
     return moved
   })
   return moved
+}
+
+// classCanAssign reports whether the checker infers a property without a type
+// and an initializer from assignments: those of the constructor, or for a
+// static property those of the static blocks.
+func classCanAssign(property *shimast.Node) bool {
+  if property.ModifierFlags()&shimast.ModifierFlagsStatic == 0 {
+    return shimast.FindConstructorDeclaration(property.Parent) != nil
+  }
+  for _, member := range property.Parent.Members() {
+    if member.Kind == shimast.KindClassStaticBlockDeclaration {
+      return true
+    }
+  }
+  return false
 }
 
 func isPlainLiteral(node *shimast.Node) bool {

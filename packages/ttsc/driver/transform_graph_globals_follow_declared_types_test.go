@@ -15,9 +15,9 @@ import (
 //  1. Load one project per declaration form beside a helper the global never uses.
 //  2. Require the exact list for a written, aliased, re-exported, inherited,
 //     merged and UMD type.
-//  3. Require the whole import closure where the type is inferred or unresolved,
-//     comes from JavaScript or names a whole module, and where every file of it
-//     is a declaration file.
+//  3. Require the whole import closure where the type is inferred, also from the
+//     assignments of a class, or unresolved, comes from JavaScript or names a
+//     whole module, and where every file of it is a declaration file.
 //
 // @evidence contracts/testing.md#behavioral-verification Each case loads a real Program and reads the published list of NewTransformGraph.
 // @evidence contracts/testing.md#independent-expectations Each expected list names the authored files that the declaration's text leads to.
@@ -59,6 +59,10 @@ func TestTransformGraphGlobalsFollowDeclaredTypes(t *testing.T) {
     {"inferred return type", "global.ts", "/// <reference path=\"./helper.ts\" />\nfunction answer() { return 1; }\n", []string{"global.ts", "helper.ts"}},
     {"literal initializer", "global.ts", "/// <reference path=\"./helper.ts\" />\nvar answer = 1;\n", []string{"global.ts"}},
     {"computed initializer", "global.ts", "/// <reference path=\"./helper.ts\" />\nvar answer = Number(\"1\");\n", []string{"global.ts", "helper.ts"}},
+    {"property a constructor assigns", "global.ts", "import { guess } from \"./guess\";\nclass Holder { value; constructor() { this.value = guess; } }\ndeclare global { var answer: Holder }\n", []string{"global.ts", "guess.ts", "helper.ts"}},
+    {"property a static block assigns", "global.ts", "import { guess } from \"./guess\";\nclass Holder { static value; static { this.value = guess; } }\ndeclare global { var answer: typeof Holder }\n", []string{"global.ts", "guess.ts", "helper.ts"}},
+    {"static property beside a constructor", "global.ts", "import { value } from \"./value\";\nclass Holder { static own; constructor() { value.toFixed(); } }\ndeclare global { var answer: typeof Holder }\n", []string{"global.ts"}},
+    {"property nothing assigns", "global.ts", "import { value } from \"./value\";\nclass Holder { own; static { value.toFixed(); } }\ndeclare global { var answer: Holder }\n", []string{"global.ts"}},
     {"namespace alias", "global.ts", "import { value } from \"./value\";\ndeclare namespace Types { export interface Own { own: number } }\nimport Own = Types.Own;\ndeclare global { var answer: Own }\nexport const keep = value;\n", []string{"global.ts"}},
     {"whole import type", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: typeof import(\"./inner\") }\nexport const keep = value;\n", []string{"global.ts", "helper.ts", "inner.ts", "value.ts"}},
     {"JavaScript declaration", "global.ts", "import { legacy } from \"./legacy\";\ndeclare global { var answer: typeof legacy }\n", []string{"global.ts", "helper.ts", "legacy.js"}},
