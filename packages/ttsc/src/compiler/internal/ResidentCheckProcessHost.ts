@@ -12,7 +12,7 @@ import { parseHostWitnesses } from "./parseHostWitnesses";
 import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
 /**
- * Worker-owned FIFO JSON-line transport for a `check-serve` sidecar.
+ * Worker-owned FIFO JSON-line transport for a resident compiler or plugin.
  *
  * A watch session serializes cycles, but the client still queues replies so a
  * caller cannot accidentally pair a late response with the next request. Any
@@ -35,31 +35,30 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * bounds; synchronous blocking or callback starvation can postpone their
  * delivery.
  *
- * A plugin's own host can name every Program file for every edit. The owner
- * keeps the last list of each project as the host spelled it, and answers an
- * equal one with `programFilesHeld`, so nothing resolves, copies or compares
- * thousands of paths for one edit (samchon/ttsc#2903). What it keeps follows
- * the replies exactly as the client's lists do. A release ends that list even
- * if the host includes file names in its final reply for the project.
+ * A plugin can name every Program file for every edit. The worker compares
+ * those lists in the host's spelling and sends `programFilesHeld` for an
+ * equal list, saving path resolution and copying (#2903).
+ *
+ * The plain compiler compares its own lists (#3531). Its worker forwards
+ * each full list without keeping a copy. Both kinds of host can confirm the
+ * client's list with a marker. A release ends the list even if the host
+ * names files in its final reply for that project.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle. Invalid framing or shape retires the stream. Conflicting hashes leave their input declared without reusable evidence.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Protocol validation uses the declared reply fields, and transport failure is rejection rather than a fabricated successful check or a consumer-specific recovery.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain FIFO ownership, retirement, caller disposal and the absence of request bounds, following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Node spawns the supplied native executable with an argv array and pipe streams, without shell quoting; cwd and environment retain caller-provided native semantics.
- * @evidence contracts/performance.md#efficient-algorithms A head cursor consumes replies with amortized constant queue work and failure drains outstanding requests once. Writing and decoding visit line bytes; caller-defined serialization belongs to the client. Stderr decoding and concatenation scan the new chunk plus retained tail before truncation. Native spawn, check execution and shutdown completion remain delegated and event-loop scheduled.
- * @evidence contracts/performance.md#reuse-equivalent-work One startup-selected child is shared across FIFO cycles, but its native session can update or reconstruct Program generations. Changed/external paths travel with each request and the watch owner replaces the process on configuration/plugin identity changes; the client does not reuse a response or certify every custom host's internal Program cache. A file list equal to the project's last one is neither resolved nor copied again.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Each settled slot releases its request, and one file list is kept per project until its release or the host's end; retirement clears the queue, stops line assembly and drains raw output until actual close or the failed join deadline. That deadline releases owned transport handles and callbacks without claiming the physical child or unrelated descendants joined; live request count and line bytes have no fixed cap.
+ * @evidence contracts/performance.md#efficient-algorithms A head cursor consumes replies with amortized constant queue work and failure drains outstanding requests once. Writing and decoding visit line bytes. Full lists require validation and path resolution unless an ordered plugin comparison saves resolution. Markers visit no paths. Stderr decoding and concatenation scan the new chunk plus retained tail before truncation. Native spawn, check execution and shutdown completion remain delegated and event-loop scheduled.
+ * @evidence contracts/performance.md#reuse-equivalent-work One child serves FIFO requests until retirement. Each request can update the Program. A host marker or an ordered match with the last plugin list for that project lets the client reuse its resolved array.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only plugin workers retain a comparison list per project until replacement, withdrawal, release or retirement. Each settled slot releases its request. Retirement clears the queue and drains output until actual close or the failed join deadline. That deadline releases transport handles and callbacks without certifying a join. Request count and line bytes have no fixed cap.
  */
 export class ResidentCheckProcessHost {
   private readonly child: ChildProcess;
   private readonly pending: (PendingRequest | undefined)[] = [];
   private pendingHead = 0;
-  /**
-   * The last file list of each project the client holds, as the host spelled
-   * it.
-   */
-  private readonly listed = new Map<string, readonly string[]>();
+  /** Last full lists by project, only for hosts that can repeat them. */
+  private readonly listed?: Map<string, readonly string[]>;
   private readonly reader: Interface;
   private failure: Error | undefined;
   private stderr = "";
@@ -80,6 +79,7 @@ export class ResidentCheckProcessHost {
     private readonly grace: number = TERMINATION_GRACE_MS,
     private readonly platform: NodeJS.Platform = process.platform,
   ) {
+    if (options.programFilesUnchanged !== true) this.listed = new Map();
     const nativeArgs = [...options.args];
     const trace = E2ETrace.begin(
       options.binary,
@@ -379,7 +379,7 @@ export class ResidentCheckProcessHost {
     this.settle(pending, this.nameFilesOnce(pending, result));
   }
 
-  /** Keep a reply's file list, or say that the client holds an equal one. */
+  /** Resolve a full list unless the worker can confirm the client's copy. */
   private nameFilesOnce(
     { project, release }: PendingRequest,
     result: HostResult,
@@ -387,23 +387,23 @@ export class ResidentCheckProcessHost {
     // This is the owner's freshly decoded reply. A release has no
     // membership to publish, even if a plugin reports one (#3438).
     if (release) {
-      this.listed.delete(project);
+      this.listed?.delete(project);
       delete result.programFiles;
       delete result.programFilesHeld;
       return result;
     }
     if (result.programFiles === undefined) {
-      if (result.programFilesHeld === false) this.listed.delete(project);
+      if (result.programFilesHeld === false) this.listed?.delete(project);
       return result;
     }
     const { programFiles, ...rest } = result;
-    const last = this.listed.get(project);
+    const last = this.listed?.get(project);
     if (
       last?.length === programFiles.length &&
       last.every((file, index) => file === programFiles[index])
     )
       return { ...rest, programFilesHeld: true };
-    this.listed.set(project, programFiles);
+    this.listed?.set(project, programFiles);
     return {
       ...rest,
       programFiles: programFiles.map((file) =>
@@ -429,7 +429,7 @@ export class ResidentCheckProcessHost {
   private fail(error: Error): void {
     if (this.failure !== undefined) return;
     this.failure = error;
-    this.listed.clear();
+    this.listed?.clear();
     const pending = this.pending.splice(0);
     this.pendingHead = 0;
     for (const request of pending) {
