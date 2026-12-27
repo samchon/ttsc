@@ -11,12 +11,12 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  *
  * 1. Clear the configured directory and change preserved JSX to JavaScript.
  * 2. Keep an explicit copy directory and let a later JSX option win.
- * 3. Check a member and an excluded source without writing JavaScript.
+ * 3. Check membership, diagnostics and when missing JavaScript is an error.
  * 4. Clear configured noEmit and keep the launcher's own check private.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the positional launcher with an in-process compiler and checks the actual copy, selected file, diagnostics and exit status.
  * @evidence contracts/testing.md#independent-expectations React Native uses .js and a cleared directory puts that file beside the source. A launcher directory mirrors the source below cwd. Only the named source belongs to the project.
- * @evidence contracts/testing.md#distinguishing-cases Covers configured and explicit output, response resets, a later override, an excluded source, a type error and a check after a reset.
+ * @evidence contracts/testing.md#distinguishing-cases Response options clear a directory or change the suffix while an explicit launcher directory retains priority. A check rejects an excluded source and a type error. The same empty compiler output suffices for declarations and fails an ordinary JavaScript request.
  * @evidence contracts/testing.md#execution-ownership The unit owns its project and answers compiler commands through AuthoredCompiler. No child process starts.
  */
 export function test_positional_response_options_control_the_public_copy(): void {
@@ -81,7 +81,17 @@ export function test_positional_response_options_control_the_public_copy(): void
   );
   assert.ok(fs.existsSync(at("copy/src/view.js")));
   ok("--noEmit true", file, "@flags.rsp");
+  const placement = "--outDir selected --jsx react";
+  ok(placement + " --noEmit", file, "@flags.rsp");
   assert.equal(fs.existsSync(at("dist")), false);
+  assert.equal(fs.existsSync(at("selected")), false);
+  fs.writeFileSync(at(file), "// emits 0 files\n" + source);
+  ok("--declaration --emitDeclarationOnly", file, "@flags.rsp");
+  assert.equal(fs.existsSync(at("dist")), false);
+  const missing = run("--declaration", file, "@flags.rsp");
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /emitted no JavaScript owned by .*view\.tsx/);
+  fs.writeFileSync(at(file), source);
   const outside = run("--noEmit true", "src/outside.ts", "@flags.rsp");
   assert.notEqual(outside.status, 0);
   assert.match(outside.stderr, /outside\.ts/);
@@ -91,9 +101,11 @@ export function test_positional_response_options_control_the_public_copy(): void
   assert.match(failed.stderr, /TS2322/);
   fs.writeFileSync(at(file), source);
   configure(true);
-  const reset = "--noEmit null --jsx react-native";
+  const reset = placement + " --noEmit null";
   ok(reset, "--noEmit", file, "@flags.rsp");
   assert.equal(fs.existsSync(at("dist")), false);
   ok(reset, file, "@flags.rsp");
   assert.match(fs.readFileSync(at("dist/view.js"), "utf8"), /view = 1/);
+  assert.equal(fs.existsSync(at("dist/view.jsx")), false);
+  assert.equal(fs.existsSync(at("selected")), false);
 }

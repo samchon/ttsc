@@ -31,8 +31,8 @@ import { readProjectConfig } from "./project/readProjectConfig";
  * discovery. Watch-input handlers must complete synchronously; use
  * {@link runSingleFileEmit.async} for promise-returning handlers.
  *
- * A launcher request that explicitly suppresses JavaScript checks membership
- * in the compiler's reported Program instead. A spelling miss can require a
+ * A launcher request that explicitly suppresses JavaScript checks membership in
+ * the compiler's reported Program instead. A spelling miss can require a
  * physical identity lookup for every member (#3495).
  *
  * @returns JavaScript text or an empty string for a launcher check.
