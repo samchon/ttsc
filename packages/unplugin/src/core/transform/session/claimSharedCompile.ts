@@ -187,8 +187,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   recorded environment read of an adopted publication must still match.
  * @param options.rejectedPublication Digest of the exact previously refuted
  *   payload; a replacement still requires the caller's full proof.
- * @param options.io Filesystem operations on manifests, payloads, lock
- *   inspection and retirement, and the inventory of use markers.
+ * @param options.io Filesystem operations on manifests, payloads, owner
+ *   writes, lock inspection and retirement, and the inventory of use markers.
  * @param options.pause Waits between two looks at a held lock; a timer by
  *   default.
  * @param options.now A steady clock in milliseconds, which measures how long a
@@ -349,7 +349,7 @@ export async function claimSharedCompile(
           };
         }
       }
-      const token = await acquire(lock);
+      const token = await acquire(lock, io);
       if (token !== undefined) {
         const claim = holdLock(store, publication, lock, token, limits, io);
         if (options.adopt) {
@@ -425,7 +425,10 @@ function environmentHolds(
  * another worker holds it. The token lets a release tell its own lock from one
  * a waiter took over after this holder's heartbeat went stale.
  */
-async function acquire(lock: string): Promise<string | undefined> {
+async function acquire(
+  lock: string,
+  io: SharedCompilePayloads.IO,
+): Promise<string | undefined> {
   try {
     await fs.promises.mkdir(lock);
   } catch (error) {
@@ -434,7 +437,7 @@ async function acquire(lock: string): Promise<string | undefined> {
   }
   const token = `${ProcessOwner.name()}:${crypto.randomUUID()}`;
   try {
-    await fs.promises.writeFile(path.join(lock, "owner"), token);
+    await io.writeFile(path.join(lock, "owner"), token);
   } catch (error) {
     fs.rmSync(lock, { force: true, recursive: true });
     throw error;
@@ -998,7 +1001,7 @@ async function evictManifest(
   io: SharedCompilePayloads.IO,
 ): Promise<boolean> {
   const lock = file.slice(0, -".json".length) + ".lock";
-  const token = await acquire(lock);
+  const token = await acquire(lock, io);
   if (token === undefined) return false;
   try {
     if (manifestWitness(await io.stat(file)) !== witness) return false;
