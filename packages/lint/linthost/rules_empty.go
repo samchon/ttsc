@@ -73,10 +73,10 @@ type noEmptyFunctionOptions struct {
 var noEmptyFunctionOptionsCache = newJSONOptionsCache[noEmptyFunctionOptions](nil)
 
 func (noEmptyFunction) ValidateOptions(raw json.RawMessage) error {
-  options, err := noEmptyFunctionOptionsCache.get(raw)
-  if err != nil {
-    return describeOptionError(err)
+  if err := noEmptyFunctionOptionsCache.validate(raw); err != nil {
+    return err
   }
+  options, _ := noEmptyFunctionOptionsCache.get(raw)
   for _, allowed := range options.Allow {
     if err := validateOptionChoice(
       "allow", allowed, "functions", "arrowFunctions", "generatorFunctions", "methods", "generatorMethods", "getters", "setters", "constructors",

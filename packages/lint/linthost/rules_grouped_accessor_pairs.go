@@ -133,24 +133,22 @@ func groupedAccessorMembers(node *shimast.Node) []*shimast.Node {
 // positional slot is transported as a bare JSON string (see
 // RuleOptionsMap). An absent value is `anyOrder`, which disables the ordering
 // check.
-var groupedAccessorOrderCache = newJSONOptionsCache[string](nil)
+var groupedAccessorOrderCache = newJSONOptionsCache[*string](nil)
 
 func (groupedAccessorPairs) ValidateOptions(raw json.RawMessage) error {
-  order, err := groupedAccessorOrderCache.get(raw)
-  if err != nil {
-    return describeOptionError(err)
+  if err := groupedAccessorOrderCache.validate(raw); err != nil {
+    return err
   }
+  order, _ := groupedAccessorOrderCache.get(raw)
   return validateOptionChoice("order", order, "anyOrder", "getBeforeSet", "setBeforeGet")
 }
 
 func groupedAccessorOrder(ctx *Context) string {
   order, _ := groupedAccessorOrderCache.getForContext(ctx)
-  switch order {
-  case "getBeforeSet", "setBeforeGet":
-    return order
-  default:
+  if order == nil {
     return "anyOrder"
   }
+  return *order
 }
 
 // accessorRole names an accessor half for the `invalidOrder` message.

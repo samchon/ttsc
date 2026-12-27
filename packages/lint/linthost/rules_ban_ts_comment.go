@@ -105,7 +105,7 @@ type tsDirectivePolicy struct {
 // the string "allow-with-description", or `{ descriptionFormat }` — the
 // upstream DirectiveConfig union.
 type banTsCommentOptions struct {
-  MinimumDescriptionLength *int            `json:"minimumDescriptionLength"`
+  MinimumDescriptionLength *float64        `json:"minimumDescriptionLength"`
   TsCheck                  json.RawMessage `json:"ts-check"`
   TsExpectError            json.RawMessage `json:"ts-expect-error"`
   TsIgnore                 json.RawMessage `json:"ts-ignore"`
@@ -115,7 +115,7 @@ type banTsCommentOptions struct {
 // resolvedBanTsCommentOptions is the per-run policy table after merging
 // user options over the upstream recommended defaults.
 type resolvedBanTsCommentOptions struct {
-  minimumDescriptionLength int
+  minimumDescriptionLength float64
   check                    tsDirectivePolicy
   expectError              tsDirectivePolicy
   ignore                   tsDirectivePolicy
@@ -280,9 +280,9 @@ func (banTsComment) Check(ctx *Context, node *shimast.Node) {
       }
     }
     if policy.requireDescription {
-      if stringLength(strings.TrimSpace(matched.description)) < options.minimumDescriptionLength {
+      if float64(stringLength(strings.TrimSpace(matched.description))) < options.minimumDescriptionLength {
         ctx.ReportRange(pos, end, fmt.Sprintf(
-          "Include a description after the `@ts-%[1]s` directive to explain why the @ts-%[1]s is necessary. The description must be %[2]d characters or longer.",
+          "Include a description after the `@ts-%[1]s` directive to explain why the @ts-%[1]s is necessary. The description must be %[2]v characters or longer.",
           matched.directive, options.minimumDescriptionLength,
         ))
       } else if policy.format != nil && !policy.format.MatchString(matched.description) {

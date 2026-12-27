@@ -54,9 +54,9 @@ type functionalReadonlyType struct{ optionsRule }
 type functionalTypeDeclarationImmutability struct{ functionalPatternRule }
 
 func (r functionalParameters) ValidateOptions(raw json.RawMessage) error {
-  options, err := functionalParametersOptionsCache.get(raw)
+  options, _ := functionalParametersOptionsCache.get(raw)
   return cmp.Or(
-    r.validate(raw, describeOptionError(err)),
+    r.validate(raw, functionalParametersOptionsCache.validate(raw)),
     validateOptionChoice("enforceParameterCount", options.EnforceParameterCount, true, false, "atLeastOne", "exactlyOne"),
   )
 }
@@ -86,9 +86,9 @@ func (r functionalPreferImmutableTypes) ValidateOptions(raw json.RawMessage) err
 }
 
 func (r functionalPreferReadonlyType) ValidateOptions(raw json.RawMessage) error {
-  options, err := functionalPreferReadonlyTypeOptionsCache.get(raw)
+  options, _ := functionalPreferReadonlyTypeOptionsCache.get(raw)
   return cmp.Or(
-    r.validate(raw, describeOptionError(err)),
+    r.validate(raw, functionalPreferReadonlyTypeOptionsCache.validate(raw)),
     validateOptionChoice("ignoreClass", options.IgnoreClass, true, false, "fieldsOnly"),
   )
 }
@@ -98,8 +98,8 @@ func (functionalPreferTacit) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (functionalReadonlyType) ValidateOptions(raw json.RawMessage) error {
-  options, err := functionalReadonlyTypeOptionsCache.get(raw)
-  return cmp.Or(describeOptionError(err), validateOptionChoice("prefer", options.Prefer, "keyword", "generic"))
+  options, _ := functionalReadonlyTypeOptionsCache.get(raw)
+  return cmp.Or(functionalReadonlyTypeOptionsCache.validate(raw), validateOptionChoice("prefer", options.Prefer, "keyword", "generic"))
 }
 
 // ValidateOptions also judges the names that each entry of `rules` selects.
@@ -313,7 +313,7 @@ type functionalPreferReadonlyTypeOptions struct {
 }
 
 type functionalReadonlyTypeOptions struct {
-  Prefer string `json:"prefer"`
+  Prefer *string `json:"prefer"`
 }
 
 type functionalPatternOptions struct {
@@ -753,9 +753,9 @@ func functionalForwardedCallee(node *shimast.Node) *shimast.Node {
 
 func (functionalReadonlyType) Check(ctx *Context, node *shimast.Node) {
   opts, _ := functionalReadonlyTypeOptionsCache.getForContext(ctx)
-  prefer := opts.Prefer
-  if prefer == "" {
-    prefer = "keyword"
+  prefer := "keyword"
+  if opts.Prefer != nil {
+    prefer = *opts.Prefer
   }
   switch node.Kind {
   case shimast.KindTypeReference:

@@ -115,12 +115,9 @@ func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeA
     return reactPerfNativeAllowList{}, nil
   }
 
-  var mode string
-  if err := json.Unmarshal(raw.NativeAllowList, &mode); err == nil {
-    if mode == "all" {
-      return reactPerfNativeAllowList{all: true}, nil
-    }
-    return reactPerfNativeAllowList{}, validateOptionChoice("nativeAllowList", mode, "all")
+  var mode *string
+  if json.Unmarshal(raw.NativeAllowList, &mode) == nil {
+    return reactPerfNativeAllowList{all: mode != nil && *mode == "all"}, validateOptionChoice("nativeAllowList", mode, "all")
   }
 
   var names []string

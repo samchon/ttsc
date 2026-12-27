@@ -220,7 +220,7 @@ func (l *boundaryStringList) UnmarshalJSON(data []byte) error {
 type boundariesOptions struct {
   Elements []boundaryElement    `json:"elements"`
   Rules    []boundaryPolicyRule `json:"rules"`
-  Default  string               `json:"default"`
+  Default  *string              `json:"default"`
   Allow    boundaryStringList   `json:"allow"`
   Disallow boundaryStringList   `json:"disallow"`
   Message  string               `json:"message"`
@@ -636,9 +636,9 @@ func classifyBoundaryFileCompiled(fileName, cwd string, elements []compiledBound
 }
 
 func evaluateBoundaryPolicy(opts boundariesOptions, fromType, targetType string) (string, *boundaryPolicyRule) {
-  defaultPolicy := opts.Default
-  if defaultPolicy == "" {
-    defaultPolicy = "allow"
+  defaultPolicy := "allow"
+  if opts.Default != nil {
+    defaultPolicy = *opts.Default
   }
   for i := range opts.Rules {
     rule := &opts.Rules[i]

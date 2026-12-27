@@ -21,7 +21,7 @@ type noInnerDeclarationsOptions struct {
 }
 
 type noInnerDeclarationsBlockOptions struct {
-  BlockScopedFunctions string `json:"blockScopedFunctions"`
+  BlockScopedFunctions *string `json:"blockScopedFunctions"`
 }
 
 func (noInnerDeclarations) ValidateOptions(raw json.RawMessage) error {
@@ -102,14 +102,14 @@ func parseNoInnerDeclarationsOptions(rawPayload json.RawMessage) (noInnerDeclara
   }
 
   if len(slots) > 0 {
-    var mode string
+    var mode *string
     if err := json.Unmarshal(slots[0], &mode); err != nil {
       return resolved, err
     }
     if err := validateOptionChoice("mode", mode, "functions", "both"); err != nil {
       return resolved, err
     }
-    resolved.both = mode == "both"
+    resolved.both = mode != nil && *mode == "both"
   }
   if len(slots) > 1 {
     var options noInnerDeclarationsBlockOptions
@@ -119,7 +119,7 @@ func parseNoInnerDeclarationsOptions(rawPayload json.RawMessage) (noInnerDeclara
     if err := validateOptionChoice("blockScopedFunctions", options.BlockScopedFunctions, "allow", "disallow"); err != nil {
       return resolved, err
     }
-    resolved.allowBlockScopedFunc = options.BlockScopedFunctions != "disallow"
+    resolved.allowBlockScopedFunc = options.BlockScopedFunctions == nil || *options.BlockScopedFunctions != "disallow"
   }
   return resolved, nil
 }
