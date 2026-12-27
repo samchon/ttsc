@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "issue": 3626,
+    "tests": [
+      "tests/test-ttsc/src/features/ttsx-runtime/test_ttsx_signals_no_child_the_system_refused_to_start.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/RefusedHostProcess.ts"],
+    "failures": ["a child that never started was signalled"]
+  }
+]

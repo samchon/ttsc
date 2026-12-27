@@ -161,20 +161,29 @@ export namespace ProcessTree {
    * one that handles `SIGTERM` gets no turn while the worker builds. The run
    * would then end only once the worker had built everything it was given.
    *
+   * WARNING (samchon/ttsc#3599): a child the system refused to start has no
+   * process id and receives nothing. Node would pass the unset id of its handle
+   * to the system, where id 0 means the caller's own process group.
+   *
    * @param child The child.
    * @param system The operating system to ask.
-   * @evidence contracts/common.md#principled-implementation Kills the POSIX process group or falls back to the child. Nothing it does is wanted any more, and no handler of the child can put its end off.
+   * @evidence contracts/common.md#principled-implementation Kills the POSIX process group or falls back to the child; a child without a process id never started and has nothing to end. Nothing it does is wanted any more, and no handler of the child can put its end off.
    * @evidence contracts/common.md#clear-and-simple-design Shared by stop and synchronous exit cleanup so termination logic lives in one place.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No process enumeration or name matching; only the spawned child or its group is signalled.
-   * @evidence contracts/common.md#meaningful-documentation States why synchronous signalling exists alongside async stop.
+   * @evidence contracts/common.md#meaningful-documentation States why synchronous signalling exists alongside async stop, and why a refused child is left alone.
    * @evidence contracts/portability.md#os-neutral-implementation Uses negative-pid group signalling on POSIX and Node's default kill on Windows.
    * @evidence contracts/performance.md#efficient-algorithms One guard check and one signal call.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Signalling is an effect on one child.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no handle or listener.
    */
   export function killSync(child: ChildProcess, system: System = NATIVE): void {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    if (grouped(system.platform) && child.pid !== undefined)
+    if (
+      child.pid === undefined ||
+      child.exitCode !== null ||
+      child.signalCode !== null
+    )
+      return;
+    if (grouped(system.platform))
       try {
         system.kill(-child.pid, "SIGKILL");
         return;

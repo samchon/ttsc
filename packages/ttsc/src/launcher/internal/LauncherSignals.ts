@@ -132,6 +132,7 @@ export class LauncherSignals {
       signal !== "SIGINT" &&
       this.system.platform !== "win32" &&
       child !== undefined &&
+      child.pid !== undefined &&
       child.exitCode === null &&
       child.signalCode === null
     ) {
@@ -144,10 +145,10 @@ export namespace LauncherSignals {
   /**
    * The part of a spawned child the signal forwarding needs.
    *
-   * @evidence contracts/common.md#principled-implementation Exit code and signal together tell whether the child still runs, as Node documents them.
-   * @evidence contracts/common.md#clear-and-simple-design The three members the forwarding reads or calls.
+   * @evidence contracts/common.md#principled-implementation The process id tells whether the child started, and exit code and signal together whether it still runs, as Node documents them.
+   * @evidence contracts/common.md#clear-and-simple-design The four members the forwarding reads or calls.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Node's own `ChildProcess` fits it unchanged.
-   * @evidence contracts/common.md#meaningful-documentation Each member states when it is `null` or what it sends.
+   * @evidence contracts/common.md#meaningful-documentation Each member states when it is missing or `null`, or what it sends.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The type performs no process operation.
    * @evidenceExclude contracts/performance.md#efficient-algorithms A type declaration chooses no algorithm.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing.
@@ -167,6 +168,13 @@ export namespace LauncherSignals {
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It holds nothing.
      */
     kill(signal: NodeJS.Signals): boolean;
+
+    /**
+     * The child's process id, or `undefined` when the system refused to start
+     * it. Signalling such a child could reach the launcher's own process group
+     * (samchon/ttsc#3599).
+     */
+    pid?: number;
 
     /** The child's exit code, or `null` while it runs or after a signal. */
     exitCode: number | null;
