@@ -463,25 +463,19 @@ func (s *shimSurface) resolveExports(inner map[string]*packages.Package) {
 // Follow public aliases through private names as gen_facade.newAliasIndex
 // does. A specialization only names one instance of a generic type.
 func (s shimSurface) collectAlias(export *types.Alias) {
-  params := export.TypeParams()
   for t := export.Rhs(); ; {
+    var target *types.TypeParamList
     var args *types.TypeList
     switch value := t.(type) {
     case *types.Alias:
-      args = value.TypeArgs()
+      target, args = value.TypeParams(), value.TypeArgs()
     case *types.Named:
-      args = value.TypeArgs()
+      target, args = value.TypeParams(), value.TypeArgs()
     default:
       return
     }
-    if pkg, name, internal := namedInfo(t); internal && args.Len() == params.Len() {
-      same := true
-      for i := range params.Len() {
-        same = same && types.Identical(params.At(i), args.At(i))
-      }
-      if same {
-        s.add(pkg, name)
-      }
+    if pkg, name, internal := namedInfo(t); internal && coversType(export, target, args) {
+      s.add(pkg, name)
     }
     alias, ok := t.(*types.Alias)
     if !ok {
@@ -489,6 +483,28 @@ func (s shimSurface) collectAlias(export *types.Alias) {
     }
     t = alias.Rhs()
   }
+}
+
+// coversType checks that the bridge forwards its parameters in order and
+// accepts every argument the target allows. Instantiating in reverse also
+// substitutes references between parameters in dependent constraints (#3557).
+func coversType(export *types.Alias, target *types.TypeParamList, args *types.TypeList) bool {
+  params := export.TypeParams()
+  if params.Len() != args.Len() || params.Len() != target.Len() {
+    return false
+  }
+  if params.Len() == 0 {
+    return true
+  }
+  reverse := make([]types.Type, params.Len())
+  for i := range params.Len() {
+    if !types.Identical(params.At(i), args.At(i)) {
+      return false
+    }
+    reverse[i] = target.At(i)
+  }
+  _, err := types.Instantiate(nil, export, reverse, true)
+  return err == nil
 }
 
 // scanShimEnumExports records constants that an owning shim actually publishes.

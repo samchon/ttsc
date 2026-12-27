@@ -281,26 +281,25 @@ func newAliasIndex(bridges []bridge) aliasIndex {
       if !ok || !obj.Exported() || !obj.IsAlias() {
         continue
       }
-      alias, ok := obj.Type().(*types.Alias)
+      export, ok := obj.Type().(*types.Alias)
       if !ok {
         continue
       }
       ref := aliasRef{bridgePath: b.pkg.Path(), name: name}
       // The facade instantiates the bridge alias. An intermediate alias
       // can drop a parameter that the bridge still requires (#3420).
-      params := alias.TypeParams()
-      for {
+      for alias := export; ; {
         rhs := alias.Rhs()
         next, isAlias := rhs.(*types.Alias)
         if isAlias {
-          if key, ok := internalKey(next.Obj()); ok && sameTypeParams(params, next.TypeArgs()) {
+          if key, ok := internalKey(next.Obj()); ok && coversType(export, next.TypeParams(), next.TypeArgs()) {
             add(key, ref)
           }
           alias = next
           continue
         }
         if named, isNamed := rhs.(*types.Named); isNamed {
-          if key, ok := internalKey(named.Obj()); ok && sameTypeParams(params, named.TypeArgs()) {
+          if key, ok := internalKey(named.Obj()); ok && coversType(export, named.TypeParams(), named.TypeArgs()) {
             add(key, ref)
           }
         }
@@ -319,18 +318,26 @@ func internalKey(obj *types.TypeName) (string, bool) {
   return obj.Pkg().Path() + "." + obj.Name(), true
 }
 
-// sameTypeParams reports whether args instantiate a generic type with exactly
-// params, in order, so the alias stands for the whole generic type.
-func sameTypeParams(params *types.TypeParamList, args *types.TypeList) bool {
-  if params.Len() != args.Len() {
+// coversType checks that the bridge forwards its parameters in order and
+// accepts every argument the target allows. Instantiating in reverse also
+// substitutes references between parameters in dependent constraints (#3557).
+func coversType(export *types.Alias, target *types.TypeParamList, args *types.TypeList) bool {
+  params := export.TypeParams()
+  if params.Len() != args.Len() || params.Len() != target.Len() {
     return false
   }
+  if params.Len() == 0 {
+    return true
+  }
+  reverse := make([]types.Type, params.Len())
   for i := range params.Len() {
-    if arg, ok := args.At(i).(*types.TypeParam); !ok || arg.Obj() != params.At(i).Obj() {
+    if !types.Identical(params.At(i), args.At(i)) {
       return false
     }
+    reverse[i] = target.At(i)
   }
-  return true
+  _, err := types.Instantiate(nil, export, reverse, true)
+  return err == nil
 }
 
 // importSet assigns each imported package one local name in a facade file.
