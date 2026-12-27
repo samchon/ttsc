@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 
 import { ResidentCheckProcess } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcess";
+import { ResidentCheckProcessPool } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessPool";
 import type { ResidentCheckRequest } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckRequest";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
@@ -23,7 +24,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  *    again before its release was answered. Include files on a release reply,
  *    switch between base spellings and vary project and release on each read.
  * 4. Retire the client, and require a later request to be refused and the client
- *    of the next host to claim nothing.
+ *    of the next host to claim nothing. Release one of two leases while its
+ *    request is being encoded and check the next project on the wire.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against the owner thread it is given; the posted lines and the resolved results are observed.
  * @evidence contracts/testing.md#independent-expectations Each row authors one answer, the claim before it and the list its caller must get.
@@ -187,6 +189,46 @@ export async function test_resident_check_process_keeps_the_last_file_list_of_it
   next.answer(request.id, { programFiles: first });
   assert.equal((await reply).programFiles, first);
   restarted.dispose();
+
+  // Releasing a project during conversion must not reopen it on the shared
+  // host. The surviving lease must still get its own list.
+  const shared = new OwnerThread();
+  const pool = new ResidentCheckProcessPool(
+    (options) => new ResidentCheckProcess(options, shared as never),
+  );
+  const options = { args: [], binary: "/host", cwd: "/x", env: {} };
+  const alpha = pool.acquire("host", options, ["alpha"])!;
+  const beta = pool.acquire("host", options, ["beta"])!;
+  const paths = ["a.ts"];
+  Object.defineProperty(paths, 0, {
+    get() {
+      alpha.dispose();
+      return "a.ts";
+    },
+  });
+  const refused = alpha.request({ changed: paths });
+  const release = shared.take();
+  assert.deepEqual(release.payload, { project: ["alpha"], release: true });
+  shared.answer(release.id, {});
+  const remaining = beta.request({});
+  const live = shared.take();
+  assert.deepEqual(
+    live.payload,
+    { project: ["beta"] },
+    "conversion reopened a released lease",
+  );
+  shared.answer(live.id, { programFiles: own });
+  await assert.rejects(refused, /lease released/);
+  assert.equal((await remaining).programFiles, own);
+  const another = beta.request({});
+  const held = shared.take();
+  assert.equal(held.payload.programFilesHeld, true);
+  shared.answer(held.id, same);
+  assert.equal((await another).programFiles, own);
+  const closed = pool.close();
+  shared.emit("message", { kind: "terminal" });
+  shared.emit("exit", 0);
+  await closed;
 }
 
 /** The owner thread of a host, answering only what the test tells it to. */

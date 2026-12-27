@@ -276,6 +276,7 @@ interface Entry {
 class Lease implements ResidentCheckProcessPool.Process {
   private released: Promise<void> | undefined;
   private retiring = false;
+  private refusal: Error | undefined;
 
   public constructor(
     private readonly entries: Map<string, Entry>,
@@ -285,13 +286,19 @@ class Lease implements ResidentCheckProcessPool.Process {
     private readonly project: string[],
   ) {}
 
+  /** A local refusal leaves the other leases on this process intact. */
+  public get releaseError(): Error | undefined {
+    if (this.released === undefined) return undefined;
+    return (this.refusal ??= new Error("ttsc: resident check lease released"));
+  }
+
   public request(payload: ResidentCheckRequest): Promise<ResidentCheckResult> {
-    if (this.released !== undefined)
-      return Promise.reject(new Error("ttsc: resident check lease released"));
+    const refused = this.releaseError;
+    if (refused !== undefined) return Promise.reject(refused);
     return this.entry.process
-      .request({ ...payload, project: this.project })
+      .request({ ...payload, project: this.project }, this)
       .catch((error: unknown) => {
-        this.fail();
+        if (this.refusal === undefined || error !== this.refusal) this.fail();
         throw error;
       });
   }

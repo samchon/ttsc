@@ -163,6 +163,9 @@ export class ResidentCheckProcess {
    * One project snapshot identifies the command, file list and release.
    * Acknowledgements come only from lists held by this client (#3500).
    *
+   * Recheck the lease after conversion. A released project must stay closed
+   * even when a sibling keeps the host alive (#3501).
+   *
    * @evidence contracts/common.md#principled-implementation The wire request and worker metadata use one project and release decision. Retirement during serialization prevents admission. Identifiers pair results with callers in FIFO execution.
    * @evidence contracts/common.md#clear-and-simple-design Caller serialization stays in the client, and the host alone validates native replies and retires a failed transport.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed conversion adds no request slot; worker failure rejects rather than fabricating a check result.
@@ -172,7 +175,10 @@ export class ResidentCheckProcess {
    * @evidence contracts/performance.md#reuse-equivalent-work Each effectful cycle owns a request and reply even when its payload matches an earlier cycle.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each admitted call retains resolver callbacks until its result or shared retirement; request population and serialized bytes have no fixed cap.
    */
-  public request(payload: ResidentCheckRequest): Promise<ResidentCheckResult> {
+  public request(
+    payload: ResidentCheckRequest,
+    lease?: { readonly releaseError: Error | undefined },
+  ): Promise<ResidentCheckResult> {
     if (this.failure !== undefined) return Promise.reject(this.failure);
     let line: string;
     let project: string;
@@ -197,7 +203,8 @@ export class ResidentCheckProcess {
     } catch (error) {
       return Promise.reject(asError(error));
     }
-    if (this.failure !== undefined) return Promise.reject(this.failure);
+    const refused = this.failure ?? lease?.releaseError;
+    if (refused !== undefined) return Promise.reject(refused);
     return new Promise<ResidentCheckResult>((resolve, reject) => {
       const id = ++this.ordinal;
       this.pending.set(id, { project, release, resolve, reject });

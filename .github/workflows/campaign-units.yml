@@ -4434,7 +4434,25 @@ jobs:
             git restore --source=HEAD --worktree -- @admissionOwners
             if ($LASTEXITCODE) { throw 'Cannot restore resident project and queue checks' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers + $rootInputs + $scans + $admission)
+          $lease = [pscustomobject]@{
+            issue = '3501'
+            unit = 'test-ttsc'
+            name = 'resident_check_process_keeps_the_last_file_list_of_its_host'
+            reason = 'conversion reopened a released lease'
+          }
+          $leaseSources = @(
+            'packages/ttsc/src/compiler/internal/ResidentCheckProcess.ts'
+            'packages/ttsc/src/compiler/internal/ResidentCheckProcessPool.ts'
+          )
+          try {
+            git restore --source=5be79caceb900b21cd410ca1aec59923240aa3e9 --worktree -- @leaseSources
+            if ($LASTEXITCODE) { throw 'Cannot restore the earlier check lease' }
+            Invoke-AuditedUnits '5be79cace' @($lease)
+          } finally {
+            git restore --source=HEAD --worktree -- @leaseSources
+            if ($LASTEXITCODE) { throw 'Cannot restore the lease admission check' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers + $rootInputs + $scans + $admission + $lease)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
