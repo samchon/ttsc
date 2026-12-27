@@ -392,7 +392,7 @@ A host with a persistent cache restores a module by the dependencies it recorded
 
   A start that may restore modules also needs each stale record and signal to move, and fails when one refuses (samchon/ttsc#3631). For webpack and Rspack that is a start with a persistent cache, or a later pass of a compiler with a memory cache (`bridge/hostRestoresModules.ts`). For Farm it is any start without `persistentCache: false`. One refusal does not keep the other records from moving. A watching start hands each record to its bridge instead, and warns about one that cannot move.
 
-  `withTtsc` does not fail, because `next start` runs it too and restores nothing. It puts a new `refusedRecords` value into the options of the Turbopack rules it writes, so Turbopack runs their modules again. A rule written by hand carries no such value.
+  `withTtsc` does not fail, because `next start` runs it too and restores nothing. It puts a new `refusedRecords` value into the options of the Turbopack rules it writes, so Turbopack runs their modules again. A rule written by hand carries no such value, and `withTtsc` proves only the records below the directory Next was started in. The loader's first run therefore proves the records below Turbopack's root, and warns about one that cannot move.
 
   Rspack 1.7.11 restored nothing in the same probe, even under unchanged options, so the probe says nothing of it. Which projects such a cache holds is not the adapter's to know, and the cost is one proof per record of the directory, however many tsconfigs were ever built from that root.
 

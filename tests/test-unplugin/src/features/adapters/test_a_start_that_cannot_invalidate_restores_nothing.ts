@@ -8,6 +8,7 @@ import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core
 import { writeProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/writeProjectRecordFile";
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
+import { createTurbopackWatchState } from "../../../../../packages/unplugin/src/core/turbopack/createTurbopackWatchState";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createPluginIn } from "../../internal/createPluginIn";
 import { createSignalProject } from "../../internal/createSignalProject";
@@ -30,6 +31,8 @@ import { loadNext } from "../internal/adapter-next/loadNext";
  * 3. Load the Next.js config, which `next start` does as well: assert that it
  *    loads and that the options of its Turbopack rules differ at each start,
  *    and that they are the caller's own once the record can move.
+ * 4. Deliver twice in a one-shot Turbopack worker, which knows nothing of the
+ *    cache before it: assert one warning, and none once the record can move.
  *
  * @evidence contracts/testing.md#behavioral-verification The plugin's own start and the config wrapper run over real records, and the refusal, the other record's signal and the rule's options are observed.
  * @evidence contracts/testing.md#independent-expectations The caches are named as each host documents them: `filesystem` in webpack, `persistent` in Rspack 2 and below `experiments` in Rspack 1, `persistentCache` in Farm. Turbopack keys a module by its rule's options.
@@ -182,6 +185,54 @@ export async function test_a_start_that_cannot_invalidate_restores_nothing(): Pr
   ledger.row("Next.js over a record that moves", () =>
     assert.deepEqual(ruleOptions(), options),
   );
+
+  // 4. A one-shot Turbopack worker, whose rule no wrapper may have written.
+  const warnings: string[] = [];
+  const listen = (warning: Error & { code?: string }) => {
+    if (warning.code === "TTSC_PROJECT_RECORD_UNWRITABLE")
+      warnings.push(warning.message);
+  };
+  /** The warnings of one worker's first two deliveries. */
+  const deliver = async (): Promise<string[]> => {
+    warnings.length = 0;
+    const worker = createTurbopackWatchState();
+    for (let delivery = 0; delivery < 2; ++delivery)
+      worker.prepare({
+        canWatch: true,
+        compilerArguments: captureCompilerArguments(
+          resolveCompilerEnvironment(),
+        ).identity,
+        projectRoot: project.root,
+        toolDirectory: tool,
+        watching: false,
+      });
+    // Node tells a warning in a later turn.
+    await new Promise((resolve) => setImmediate(resolve));
+    return [...warnings];
+  };
+  process.on("warning", listen);
+  try {
+    const [stuck, moving] = stale();
+    await refusesWritesDuring(stuck, async () => {
+      const told = await deliver();
+      ledger.row("Turbopack", () => {
+        assert.equal(
+          told.length,
+          1,
+          "a worker must warn once of a stale record that cannot move",
+        );
+        assert.ok(told[0]!.includes(stuck), told[0]);
+        assert.notEqual(signal(moving), 0, "the other record moved");
+      });
+    });
+    stale();
+    const told = await deliver();
+    ledger.row("Turbopack over records that move", () =>
+      assert.deepEqual(told, []),
+    );
+  } finally {
+    process.off("warning", listen);
+  }
   ledger.throwIfFailed("a start over a record that cannot move");
 }
 

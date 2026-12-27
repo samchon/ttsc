@@ -20,6 +20,11 @@ import { pathIdentityKey } from "../transform/filesystem/pathIdentityKey";
  * `refreshProjectRecordFiles` succeeds ensures a failed refresh is retried
  * rather than permanently suppressed.
  *
+ * A one-shot worker cannot tell Turbopack to forget a module, and does not know
+ * whether Turbopack restores any. If a stale record cannot be moved, it warns
+ * and goes on (samchon/ttsc#3631). A watching worker's bridge warns of such a
+ * record itself.
+ *
  * @evidence contracts/common.md#principled-implementation
  *   Watching roots each own a bridge anchored at their resolved `projectRoot`
  *   and refresh their `toolDirectory` records whenever the effective compiler
@@ -91,13 +96,26 @@ export function createTurbopackWatchState(
       toolDirectory: string,
       bridge: HostWatchBridge | undefined,
       compilerArguments: string,
-    ) =>
-      refreshProjectRecordFiles(
-        toolDirectory,
-        bridge,
-        undefined,
-        compilerArguments,
-      ));
+    ) => {
+      try {
+        refreshProjectRecordFiles(
+          toolDirectory,
+          bridge,
+          undefined,
+          compilerArguments,
+          false,
+          bridge === undefined,
+        );
+      } catch (error) {
+        if (bridge !== undefined) throw error;
+        const reason = error instanceof Error ? error.message : String(error);
+        process.emitWarning(
+          `${reason}. It cannot tell Turbopack that modules in its cache may ` +
+            `be out of date. Make ${toolDirectory} writable, or remove it.`,
+          { code: "TTSC_PROJECT_RECORD_UNWRITABLE" },
+        );
+      }
+    });
   const bridges = new Map<
     string,
     {
