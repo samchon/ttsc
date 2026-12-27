@@ -171,6 +171,27 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
       {},
       load({ workspaceReplayRequired: true }),
     ],
+    [
+      "a host input without its hash",
+      false,
+      {},
+      load({ hostInputs: [at("descriptor.json"), at("package.json")] }),
+    ],
+    [
+      "a host input without its place",
+      false,
+      {},
+      load({ hostInputRealpaths: {} }),
+    ],
+    [
+      "one that is proven later",
+      true,
+      {},
+      load({
+        deferredHostInputs: [at("package.json")],
+        hostInputs: [at("descriptor.json"), at("package.json")],
+      }),
+    ],
     ["a silent check", false, {}, host("check", { emitObservations: true })],
     [
       "a silent transform",
@@ -244,6 +265,14 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
     ),
     undefined,
     "a descriptor input lay elsewhere",
+  );
+
+  // No Go command is answered here, so the state of a source is not proven.
+  fs.mkdirSync(at("plugin"));
+  assert.equal(
+    nameOf(create({}, load({ pluginSources: { [at("plugin")]: "state" } }))),
+    undefined,
+    "a plugin source has another state",
   );
 
   const passthrough = ["@arguments.txt"];

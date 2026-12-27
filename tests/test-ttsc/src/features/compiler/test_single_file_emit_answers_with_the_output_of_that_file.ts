@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { CompilerProjectSelection } from "../../../../../packages/ttsc/src/compiler/internal/project/CompilerProjectSelection";
 import { runSingleFileEmit } from "../../../../../packages/ttsc/src/compiler/internal/runSingleFileEmit";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -18,10 +19,11 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  *    a discovered and a named config and with a forwarded root.
  * 2. Write the result to a file whose folder does not exist.
  * 3. Name files the project does not emit, and break the project.
+ * 4. Switch the output off, and require only that the project holds the file.
  *
  * @evidence contracts/testing.md#behavioral-verification The production operation selects the project, builds it, finds the owner of each output and cleans up over real files; only the compiler is answered.
  * @evidence contracts/testing.md#independent-expectations Each source exports a name of its own, so the returned text says which file it came from.
- * @evidence contracts/testing.md#distinguishing-cases Two files of one name, five spellings, a declaration, an excluded and a missing file, a type error and a broken config.
+ * @evidence contracts/testing.md#distinguishing-cases Two files of one name, five spellings, a declaration, an excluded and a missing file, a type error and a broken config. A check accepts the declaration that an emit refuses, and both refuse the excluded file.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned project; no compiler starts.
  */
 export function test_single_file_emit_answers_with_the_output_of_that_file(): void {
@@ -49,19 +51,26 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
     options: Partial<Parameters<typeof runSingleFileEmit>[0]> & {
       file: string;
     },
+    selected = false,
   ): string =>
     compiler.run(() =>
-      runSingleFileEmit({
-        binary: compiler.binary,
-        cwd: root,
-        lastProgramFile,
-        onProgramFiles: (files, diagnostics) => {
-          programs.push([...files]);
-          reported = diagnostics.map(({ code }) => Number(code));
+      runSingleFileEmit(
+        {
+          binary: compiler.binary,
+          cwd: root,
+          lastProgramFile,
+          onProgramFiles: (files, diagnostics) => {
+            programs.push([...files]);
+            reported = diagnostics.map(({ code }) => Number(code));
+          },
+          plugins: false,
+          ...options,
         },
-        plugins: false,
-        ...options,
-      }),
+        // The command line selects the project before it asks for the file.
+        selected
+          ? CompilerProjectSelection.read({ cwd: root, ...options })
+          : undefined,
+      ),
     );
   /** The private folder of the last build, which must be gone. */
   const released = (name: string): void => {
@@ -162,5 +171,26 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
 
   fs.writeFileSync(at("tsconfig.json"), config);
   assert.match(emit({ file: "src/a/index.ts" }), /export const first = 1;/);
+  compiler.taken();
+
+  // 4. Without output the answer is empty, so it must say that the file was
+  // checked at all.
+  const passthrough = ["--noEmit"];
+  for (const file of ["src/a/index.ts", "linked/a/index.ts", "src/types.d.ts"])
+    ledger.row(`a check of ${file}`, () => {
+      try {
+        assert.equal(emit({ file, passthrough }, true), "");
+        assert.equal(compiler.commands.length, 1, "one compile");
+        released(file);
+      } finally {
+        compiler.taken();
+      }
+    });
+  assert.throws(
+    () => emit({ file: "outside.ts", passthrough }, true),
+    /tsconfig\.json did not report .*outside\.ts in its Program/,
+  );
+  released("a check of a file outside the project");
+  assert.equal(fs.existsSync(at("src/a/index.js")), false);
   ledger.throwIfFailed("A file was answered with the wrong output");
 }
