@@ -1,0 +1,101 @@
+# Temporary: shows that each regression test of this branch fails on the sources
+# of the base commit (BASE in .github/reproductions/run.mjs). It is removed
+# before the pull request is complete.
+#
+# Worker N registers its cases in .github/reproductions/wN.json, and only there.
+# The file holds one JSON array. A case has these members:
+#
+#   issue     number of the issue that the test guards
+#   tests     test files, from the repository root. Every Test function of a Go
+#             file must fail, and so must the unit that a TypeScript file under
+#             tests/test-*/src/features is named after.
+#   failures  texts that the failing run must print. Copy them from the assertion
+#             that detects the defect, never from a compile or import error.
+#   with      optional: helpers and fixtures that the tests need and the base
+#             commit does not have
+#   os        optional: Node platform names, ["linux"] by default. Use "win32"
+#             or "darwin" for a defect of that system. The case must fail on
+#             every system it lists.
+#   revert    optional: see below
+#
+# Without `revert`, a case runs on the tree of the base commit, over which only
+# its files from `tests` and `with` are laid. The Go package or the test project
+# must compile there, so such a test may use only names that the base has.
+#
+# A test that needs a new name gives `revert`: a list of product files. The case
+# then runs on this branch, with these files taken from the base commit. A file
+# that the base does not have is removed.
+#
+# Example of a Go case and of a unit case on two systems:
+#
+#   [
+#     {
+#       "issue": 3600,
+#       "tests": ["packages/ttsc/cmd/ttsc-cache/put_repairs_a_body_test.go"],
+#       "failures": ["the damaged body was refused again"]
+#     },
+#     {
+#       "issue": 3601,
+#       "os": ["linux", "win32"],
+#       "tests": ["tests/test-ttsc/src/features/watch/test_watch_regains.ts"],
+#       "with": ["tests/test-ttsc/src/internal/WatchFixture.ts"],
+#       "failures": ["the second cycle loaded the whole Program"]
+#     }
+#   ]
+#
+# The log ends with one line per case: "reproduced" or "NOT REPRODUCED".
+name: reproductions
+
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  reproduce:
+    name: reproductions (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - name: Count the cases of this system
+        id: cases
+        run: |
+          count=$(node .github/reproductions/run.mjs --count)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v6
+        if: ${{ steps.cases.outputs.count != '0' }}
+        with:
+          version: 10.6.4
+      - uses: actions/setup-go@v7
+        id: go
+        if: ${{ steps.cases.outputs.count != '0' }}
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        if: ${{ steps.cases.outputs.count != '0' }}
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+        if: ${{ steps.cases.outputs.count != '0' }}
+      - name: Run every case on the unrepaired sources
+        if: ${{ steps.cases.outputs.count != '0' }}
+        run: node .github/reproductions/run.mjs
