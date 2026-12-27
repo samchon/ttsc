@@ -185,7 +185,7 @@ func runTransform(args []string) int {
         if file == nil || file.IsDeclarationFile {
             continue
         }
-        out.TypeScript[outputKey(opts.cwd, file.FileName())] = shimprinter.EmitSourceFile(printer, file)
+        out.TypeScript[outputKey(opts.cwd, string(file.FileName()))] = shimprinter.EmitSourceFile(printer, file)
     }
     data, err := json.Marshal(out)
     if err != nil {
@@ -367,7 +367,7 @@ Consumer `package.json`:
   "private": true,
   "devDependencies": {
     "ttsc": "^0.18.0",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "ttsc-plugin-debugger-strip": "0.1.0"
   }
 }

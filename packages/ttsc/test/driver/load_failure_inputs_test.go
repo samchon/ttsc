@@ -21,7 +21,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Real LoadProgram invokes the recovery sink once on config and argument failures with no Program; actual response-file hashes and missing predicates survive, while a repaired successful Program owns its ordinary graph and invokes no failure sink.
 // @evidence contracts/testing.md#independent-expectations Authored response text supplies independent SHA-256 expectations, literal missing config/argument names require false native file/read predicates, and a success must have zero callback invocations.
-// @evidence contracts/testing.md#distinguishing-cases Nested response reads, missing extends config, missing nested argument file, nil Program, repaired success and both supported compiler targets distinguish failure metadata from completed source authority.
+// @evidence contracts/testing.md#distinguishing-cases Nested response reads, missing extends config, missing nested argument file, nil Program and repaired success distinguish failure metadata from completed source authority.
 // @evidence contracts/testing.md#execution-ownership The Go driver runner discovers this direct API test; it owns one temporary project, its callback records and each acquired checker lease without launching another compiler or installing fixtures.
 func TestLoadFailureRetainsObservedRecoveryInputs(t *testing.T) {
   root := t.TempDir()

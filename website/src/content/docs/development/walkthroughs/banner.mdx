@@ -486,7 +486,7 @@ if err != nil { return 2 }
 defer prog.Close()
 ```
 
-Forget it and the lease leaks back to the pool. After a handful of invocations subsequent loads stall silently. The symptom is `ttsc --watch` hanging without printing a diagnostic. Banner gets away without writing the line because the close lives inside `utility.RunBuild`; your third-party plugin will not.
+Without it, the Program keeps its leased checker, and the processes of its content mappers run until the plugin exits. Banner gets away without writing the line because the close lives inside `utility.RunBuild`; your third-party plugin will not.
 
 ### Sidebar: why exit 2 on `fix` / `format`
 

@@ -78,8 +78,8 @@ import (
 //   - Build information stores locations as offsets and no module resolution.
 //     A result it restores is dropped when a file it points into changed, or when
 //     its file imports a module without a declaration.
-//   - TypeScript 7.0 does not mark every file affected when a file that affects
-//     the global scope changes its declarations. Such a change starts over.
+//   - Any file can use a declaration of the global scope without a reference to
+//     the file that declares it. A change of such a declaration starts over.
 //   - A generation whose query stopped at a syntax error never compared its
 //     changes. They stay pending here until a later generation compares them.
 //   - A checker raises a report without a location, such as a missing global

@@ -37,10 +37,10 @@
 // `pnpm --filter ttsc shim:audit [mode]`, which is what CI uses):
 //
 //  cd packages/ttsc/tools/shim_audit
-//  go run . -anchor ../../shim/ast -shim ../../shim           # human report
-//  go run . -md     -anchor ../../shim/ast -shim ../../shim   # markdown report
-//  go run . -fix    -anchor ../../shim/ast -shim ../../shim   # regenerate enum closure
-//  go run . -check  -anchor ../../shim/ast -shim ../../shim   # CI gate
+//  go run . -anchor ../../bridge/ast -shim ../../bridge           # human report
+//  go run . -md     -anchor ../../bridge/ast -shim ../../bridge   # markdown report
+//  go run . -fix    -anchor ../../bridge/ast -shim ../../bridge   # regenerate enum closure
+//  go run . -check  -anchor ../../bridge/ast -shim ../../bridge   # CI gate
 //
 // Only public declarations establish which compiler types and operations a
 // plugin can name. Private references do not contribute to the surface.

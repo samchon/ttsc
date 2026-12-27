@@ -180,7 +180,7 @@ npx ttsc --runExternalCode
 
 On a project that configures a ttsc plugin, the mapped TypeScript joins the program the plugins see. A plugin such as typia therefore reads the types a mapped `.sql` import exports, as it reads any other source. Each mapper process lives as long as the program that started it. A resident session, such as `ttsc check --watch`, keeps its mappers across the edits it applies to that program.
 
-Without the flag, the build fails with `TS18068`, as `tsc` does. A TypeScript 7.0 project has no content mappers, so 7.0 rejects `--runExternalCode` as an unknown option (`TS5023`).
+Without the flag, the build fails with `TS18068`, as `tsc` does.
 
 Bundler adapters accept `runExternalCode: true`; see [Unplugin](/docs/setup/unplugin). Mapper package manifests and upstream-declared dynamic `watchedFiles` are project dependencies in transform metadata, so schema and mapper configuration edits invalidate cached output without pretending those declarations are compiler-read observations.
 

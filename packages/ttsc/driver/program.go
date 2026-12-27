@@ -593,7 +593,7 @@ func (p *Program) CanLend() bool {
 // @evidence contracts/portability.md#os-neutral-implementation Mapper shutdown uses the shim's os/exec boundary.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Release closes two handles and chooses no algorithm.
 // @evidence contracts/performance.md#reuse-equivalent-work A later load still borrows the parsed files and incremental diagnostics; the released mappers were never shared with it.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The host drops projected trees on both targets and closes any mapper processes. Close afterwards releases the checker lease and snapshot owner.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The host drops projected trees and closes any mapper processes. Close afterwards releases the checker lease and snapshot owner.
 func (p *Program) ReleaseContentMappers() error {
   p.ResetSourceProjection()
   hosts := p.hosts
@@ -601,9 +601,9 @@ func (p *Program) ReleaseContentMappers() error {
   return hosts.Close()
 }
 
-// Close releases the checker pool lease acquired by LoadProgram and, on the
-// TypeScript 7.1 target, stops the project's content-mapper processes. Its
-// error joins content-mapper shutdown and compilation-snapshot publication errors.
+// Close releases the checker pool lease acquired by LoadProgram and stops the
+// project's content-mapper processes. Its error joins content-mapper shutdown
+// and compilation-snapshot publication errors.
 //
 // @evidence contracts/common.md#principled-implementation The checker lease and project hosts are detached once; dirty snapshot answers are published through their detached invocation owner, and mapper and publication errors are joined without skipping mapper shutdown.
 // @evidence contracts/common.md#clear-and-simple-design Checker and content-mapper ownership share one cleanup operation instead of independent releases by each consumer.

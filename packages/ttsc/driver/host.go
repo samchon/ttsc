@@ -57,9 +57,8 @@ type renewableFS struct {
 }
 
 // DefaultHost returns a CompilerHost over fs that can find tsgo's bundled
-// library files via `bundled.LibPath()`. On the TypeScript 7.0 target the host
-// carries cwd as the Program's working directory; on 7.1 the parsed command
-// line's base directory anchors a Program, and cwd is unused.
+// library files via `bundled.LibPath()`. The parsed command line's base
+// directory anchors a Program, so the host does not use cwd.
 // The constructor retains the supplied cwd and FS without independently
 // normalizing or probing that anchor. In noembed builds the native library
 // provider initializes a process-wide disk location, which can perform native
@@ -104,9 +103,8 @@ func (h *countingHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.Sourc
   return file
 }
 
-// projectHost is DefaultHost for a Program built from a parsed project: on the
-// TypeScript 7.1 target, hosts transforms the project's content-mapped files
-// through its content mappers. A nil hosts yields DefaultHost's host.
+// projectHost is DefaultHost for a Program built from a parsed project: hosts
+// transforms the project's content-mapped files through its content mappers. A nil hosts yields DefaultHost's host.
 func projectHost(hosts *shimcompiler.ProjectHosts, cwd string, fs vfs.FS) shimcompiler.CompilerHost {
   return wrappedHost(cwd, hosts.Host(shimtspath.RootedDirectoryPath(cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath())))
 }

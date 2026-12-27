@@ -255,10 +255,10 @@ type CompletionHintSource interface {
 
 // CompletionHintRefresher is the optional extension a CompletionHintSource
 // implements when its corpus can change during a session. The proxy calls it
-// after a saved document, the close of an unsaved one, a configuration change or a
-// watched-file change, and expects the call to return immediately: the source owns the scheduling and the
-// staleness rules, and completion keeps reading the previous corpus until the
-// new one is stored.
+// after a saved document, the close of an unsaved one, a configuration change
+// or a watched-file change, and expects the call to return immediately: the
+// source owns the scheduling and the staleness rules, and completion keeps
+// reading the previous corpus until the new one is stored.
 //
 // @evidence contracts/common.md#principled-implementation The no-result notification models scheduling; corpus publication remains a separate source responsibility.
 // @evidence contracts/common.md#clear-and-simple-design Refresh notification is isolated from retrieving the current completion corpus.

@@ -11,8 +11,8 @@ import (
 )
 
 // TestNeutralResolveModuleNameResolvesSpecifiersNoFileImports Verifies the
-// version-neutral ResolveModuleName and SourceFileForResolvedModule helpers
-// resolve specifiers no file of the Program imported, on both compiler targets.
+// ResolveModuleName and SourceFileForResolvedModule helpers resolve specifiers
+// no file of the Program imported.
 //
 // A plugin can need the target of a specifier no file wrote, such as a package
 // its transform introduces or a specifier the checker printed. The Program's

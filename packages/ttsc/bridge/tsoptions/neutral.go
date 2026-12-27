@@ -6,21 +6,17 @@ import (
   innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
 )
 
-// Version-neutral command-line and config parsing entry points.
+// Command-line and config parsing entry points for plugins.
 //
-// TypeScript 7.0 parses through a host that carries the working directory,
-// while TypeScript 7.1 takes the filesystem and directory separately and asks
-// its config host whether a content-mapper package may run. Code that must
-// compile on both compiler targets calls these functions, which the 7.0 shim
-// declares with identical signatures.
+// Compiler lines pass the filesystem and the working directory in different
+// ways. Plugin code that calls these functions compiles across such a change.
 
-// NewParseConfigHost returns the config-parsing host over fs. TypeScript 7.0
-// resolves relative paths against currentDirectory; TypeScript 7.1 resolves
-// them against the config file and leaves content-mapper authorization to the
-// runExternalCode option, so here currentDirectory is unused.
+// NewParseConfigHost returns the config-parsing host over fs. The compiler
+// resolves relative paths against the config file, so currentDirectory is
+// unused. The runExternalCode option authorizes content mappers.
 //
 // @evidence contracts/common.md#principled-implementation Returns NewDefaultParseConfigHost, the compiler's host that defers content-mapper authorization to runExternalCode.
-// @evidence contracts/common.md#clear-and-simple-design One constructor call keeps the target difference inside the shim.
+// @evidence contracts/common.md#clear-and-simple-design One constructor call keeps the compiler's own API inside the bridge.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No authorization policy is added here.
 // @evidence contracts/common.md#meaningful-documentation Native prose states each target's use of currentDirectory.
 // @evidence contracts/portability.md#os-neutral-implementation The supplied FS owns every native operation; the host adds none.
@@ -35,7 +31,7 @@ func NewParseConfigHost(fs innervfs.FS, currentDirectory innertspath.RootedDirec
 // currentDirectory, the directory the arguments were given in.
 //
 // @evidence contracts/common.md#principled-implementation Calls ParseCommandLine with the filesystem and argument base.
-// @evidence contracts/common.md#clear-and-simple-design One parser call keeps the target difference inside the shim.
+// @evidence contracts/common.md#clear-and-simple-design One parser call keeps the compiler's own API inside the bridge.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Argument parsing remains the compiler's.
 // @evidence contracts/common.md#meaningful-documentation Native prose states which directory relative values use.
 // @evidence contracts/portability.md#os-neutral-implementation Response-file reads go through the supplied FS.
