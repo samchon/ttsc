@@ -4053,7 +4053,22 @@ jobs:
             git restore --source=HEAD --worktree -- @sourceProof
             if ($LASTEXITCODE) { throw 'Cannot restore the source proof' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase)
+          $reclaimCase = [pscustomobject]@{
+            issue = '3388'
+            unit = 'test-unplugin'
+            name = 'shared_compile_former_holder_neither_publishes_nor_touches_its_successor'
+            reason = 'a busy move needs one fresh look'
+          }
+          $claim = 'packages/unplugin/src/core/transform/session/claimSharedCompile.ts'
+          try {
+            git restore --source=19520356d147dc4f3fd71910c2765c76792578b1 --worktree -- $claim
+            if ($LASTEXITCODE) { throw 'Cannot restore the original lock handling' }
+            Invoke-AuditedUnits '19520356d' @($reclaimCase)
+          } finally {
+            git restore --source=HEAD --worktree -- $claim
+            if ($LASTEXITCODE) { throw 'Cannot restore the lock fix' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

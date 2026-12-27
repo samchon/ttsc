@@ -140,8 +140,9 @@ const MARKING = new Map<string, Promise<boolean>>();
  * whose process has died, or whose heartbeat a waiter missed for 15 seconds of
  * its own watching, can lose the lock to that waiter. No clocks of two hosts
  * are compared, and a waiter that slept has not watched. A changing holder has
- * no deadline. If the lock cannot be inspected or reclaimed, the caller
- * compiles locally without publishing (#3388). Native operations can block.
+ * no deadline. A busy move gets one more look at the holder. If the lock still
+ * cannot be reclaimed or inspection fails, the caller compiles locally without
+ * publishing (#3388). Native operations can block.
  *
  * The store outlives the processes that use it (samchon/ttsc#1483), so it
  * best-effort prunes itself: an adoption marks its publication used, and each
@@ -227,7 +228,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   Each waiting iteration may reread and parse all manifest bytes, inspect
  *   envelope lists, path maps and nested predicates, check both lock and
  *   owner kinds, read the token, probe the process and reclaim a subtree.
- *   A move requires a second inspection.
+ *   A move requires a second inspection. A busy move costs at most one
+ *   extra wait and claim attempt per unchanged holder.
  *   Backoff intervals are capped, not iteration count or total time.
  *   Each valid read additionally hashes its serialized UTF-8 manifest in O(bytes)
  *   time for attempt-local refutation identity. This is not an input proof.
@@ -311,6 +313,7 @@ export async function claimSharedCompile(
   const now = options.now ?? (() => performance.now());
   let silent = watchSilence(now);
   let released = false;
+  let busyOwner: string | undefined;
   let wait = 20;
   try {
     // A process's first claim brings the store within its budgets, so the
@@ -378,6 +381,13 @@ export async function claimSharedCompile(
         const result = await reclaim(lock, holder.token, io);
         if (result === "retired") continue;
         if (result === "refused") return undefined;
+        if (result === "busy") {
+          // Another waiter can still have the owner file open (#1515).
+          // Recheck publication, ownership and silence after the normal
+          // pause. A persistent refusal must still end the wait (#3388).
+          if (busyOwner === holder.token) return undefined;
+          busyOwner = holder.token;
+        }
       }
       await pause(wait);
       wait = Math.min(wait * 2, MAX_WAIT_MS);
@@ -488,8 +498,8 @@ function watchSilence(now: () => number): (sign: string) => boolean {
 
 /**
  * Take an abandoned lock away from its holder, and only that holder's. Retry
- * immediately after retirement. Back off after a competing change. A refused
- * move leaves the caller free to compile independently.
+ * immediately after retirement. Back off after a competing change. Only a
+ * waiter can retry a busy move. A prune leaves the lock for a later pass.
  *
  * Removing the path would remove whatever lock is there by then, and two
  * reclaimers that saw the same abandoned holder would each remove the other's
@@ -504,15 +514,16 @@ async function reclaim(
   lock: string,
   stale: string,
   io: SharedCompilePayloads.IO,
-): Promise<"retired" | "changed" | "refused"> {
+): Promise<"retired" | "changed" | "busy" | "refused"> {
   const aside = `${lock}.${ProcessOwner.name()}.${crypto.randomUUID()}.retired`;
   try {
     await io.rename(lock, aside);
-  } catch {
+  } catch (error) {
     const current = await readHolder(lock, io);
-    return current === "invalid" || current?.token === stale
-      ? "refused"
-      : "changed";
+    if (current === "invalid") return "refused";
+    if (current?.token !== stale) return "changed";
+    const code = (error as NodeJS.ErrnoException).code;
+    return code === "EBUSY" || code === "EPERM" ? "busy" : "refused";
   }
   const moved = await readHolder(aside, io).catch(() => undefined);
   const known = moved !== undefined && moved !== "invalid";
