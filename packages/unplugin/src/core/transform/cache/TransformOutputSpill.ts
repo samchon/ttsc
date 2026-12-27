@@ -46,7 +46,9 @@ export namespace TransformOutputSpill {
     ITtscCompilerTransformation,
     Map<string, Spill>
   >();
-  const dropped = new FinalizationRegistry<Set<Spill>>(releaseAll);
+  const dropped: Abandonments = new FinalizationRegistry<() => void>((end) =>
+    end(),
+  );
 
   interface Spill {
     descriptor: number;
@@ -70,7 +72,10 @@ export namespace TransformOutputSpill {
    * @evidence contracts/performance.md#reuse-equivalent-work Carried modules keep their file instead of being written again.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each count ends with release or with the result's collection.
    */
-  export function adopt(result: ITtscCompilerTransformation): void {
+  export function adopt(
+    result: ITtscCompilerTransformation,
+    abandonments: Abandonments = dropped,
+  ): void {
     if (result.type !== "success" || held.has(result)) return;
     const spills = new Set<Spill>();
     const modules = new Map<string, Spill>();
@@ -84,7 +89,7 @@ export namespace TransformOutputSpill {
     for (const spill of spills) spill.holders += 1;
     held.set(result, spills);
     if (modules.size !== 0) inherited.set(result, modules);
-    dropped.register(result, spills, spills);
+    abandonments.register(result, endOf(spills), spills);
   }
 
   /**
@@ -100,8 +105,11 @@ export namespace TransformOutputSpill {
    * @evidence contracts/performance.md#reuse-equivalent-work The next result inherits the open files.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Explicit release unregisters the callback before decrementing counts. Collection of an abandoned callback can release the same counts without retaining the cache.
    */
-  export function pin(result: ITtscCompilerTransformation): () => void {
-    adopt(result);
+  export function pin(
+    result: ITtscCompilerTransformation,
+    abandonments: Abandonments = dropped,
+  ): () => void {
+    adopt(result, abandonments);
     const files = held.get(result);
     if (!files?.size) return () => {};
     const spills = new Set(files);
@@ -109,9 +117,9 @@ export namespace TransformOutputSpill {
     // A predecessor cache may disappear without an explicit reset (#2192).
     // Its pin has an independent lifetime from the original result.
     const unpin = () => {
-      if (dropped.unregister(spills)) releaseAll(spills);
+      if (abandonments.unregister(spills)) releaseAll(spills);
     };
-    dropped.register(unpin, spills, spills);
+    abandonments.register(unpin, endOf(spills), spills);
     return unpin;
   }
 
@@ -306,6 +314,15 @@ export namespace TransformOutputSpill {
     }
   }
 
+  /**
+   * What to run once the owner of a count was collected. It is created here, in
+   * a scope that holds the files alone. A function that reached the owner would
+   * keep it alive, and the engine would never report it.
+   */
+  function endOf(spills: ReadonlySet<Spill>): () => void {
+    return () => releaseAll(spills);
+  }
+
   /** End one reader of each file, closing a file no reader is left on. */
   function releaseAll(spills: Iterable<Spill>): void {
     for (const spill of spills) {
@@ -384,3 +401,12 @@ export namespace TransformOutputSpill {
     }
   }
 }
+
+/**
+ * Tells of an owner that was collected without a release, by running what was
+ * registered for it. A `FinalizationRegistry` of the engine by default.
+ */
+type Abandonments = Pick<
+  FinalizationRegistry<() => void>,
+  "register" | "unregister"
+>;
