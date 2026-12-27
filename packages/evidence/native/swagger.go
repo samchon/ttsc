@@ -201,7 +201,11 @@ func loadSwaggerInventories(
     }
     return inventories, problems.add(pendingSeverity, message)
   }
-  kept().keep(result.Observed, lastingSwaggerOutcomes(root, result))
+  standing := make([]string, 0, 2*len(digests))
+  for source, digest := range digests {
+    standing = append(standing, digest, locatedSwaggerDigest(root, source, digest))
+  }
+  kept().keep(result.Observed, lastingSwaggerOutcomes(root, result), standing...)
   return inventories, append(problems, settleSwaggerAnswer(root, config, inventories, pending, result)...)
 }
 

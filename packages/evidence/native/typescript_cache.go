@@ -11,17 +11,17 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 )
 
-// typeScriptProjectCacheLimit caps how many distinct projects retain warm
-// two-generation TypeScript inventory buckets concurrently in one resident
-// process. Workspace single-Program runs check several sibling projects in
-// sequence; keeping per-project generations prevents project switches from
-// evicting every sibling before its next cycle, while LRU eviction bounds
-// memory across long sessions with transient projects.
+// typeScriptProjectCacheLimit bounds the projects whose two-generation
+// TypeScript inventory buckets stay although no recent round checked them.
+// Workspace single-Program runs check several sibling projects in sequence;
+// keeping per-project generations prevents project switches from evicting every
+// sibling before its next cycle, while LRU eviction bounds memory across long
+// sessions with transient projects.
 const typeScriptProjectCacheLimit = 64
 
-// diskTypeScriptCacheLimit bounds the content-addressed cache for TypeScript
-// files parsed from disk (installed packages and rooted references outside the
-// active Program).
+// diskTypeScriptCacheLimit bounds the inventories of TypeScript files parsed from
+// disk (installed packages and rooted references outside the active Program)
+// that no recent round used.
 const diskTypeScriptCacheLimit = 512
 
 // typeScriptInventories remembers a scanned file for as long as the host keeps
@@ -63,7 +63,6 @@ type typeScriptInventoryKey struct {
 }
 
 type typeScriptProjectBucket struct {
-  project  string
   live     typeScriptGeneration
   previous typeScriptGeneration
 }
@@ -93,9 +92,7 @@ func newTypeScriptInventoryCache() *typeScriptInventoryCache {
 
 func newTypeScriptInventoryCacheWithLimit(limit int) *typeScriptInventoryCache {
   return &typeScriptInventoryCache{
-    lruCache: newLRUCache(limit, typeScriptProjectCacheLimit, func(bucket *typeScriptProjectBucket) string {
-      return bucket.project
-    }),
+    lruCache: newLRUCache[string, *typeScriptProjectBucket](limit),
   }
 }
 
@@ -106,7 +103,7 @@ type typeScriptInventoryCache struct {
 }
 
 // bucketLocked returns the two-generation bucket for one project key, creating
-// it and evicting the least-recently-used project when the cap is reached.
+// it for a project no Check has named yet.
 // Caller must hold cache.mutex.
 //
 // The graph names a project with the separators of the system and the module
@@ -115,7 +112,7 @@ type typeScriptInventoryCache struct {
 func (cache *typeScriptInventoryCache) bucketLocked(project string) *typeScriptProjectBucket {
   project = strings.ReplaceAll(project, "\\", "/")
   return cache.getOrCreateLocked(project, func() *typeScriptProjectBucket {
-    return &typeScriptProjectBucket{project: project, live: newTypeScriptGeneration()}
+    return &typeScriptProjectBucket{live: newTypeScriptGeneration()}
   })
 }
 
@@ -205,13 +202,8 @@ type diskTypeScriptInventoryKey struct {
   digest     [32]byte
 }
 
-type diskTypeScriptCacheEntry struct {
-  key       diskTypeScriptInventoryKey
-  inventory *artifactInventory
-}
-
 type diskTypeScriptInventoryCache struct {
-  lruCache[diskTypeScriptInventoryKey, *diskTypeScriptCacheEntry]
+  lruCache[diskTypeScriptInventoryKey, *artifactInventory]
 }
 
 func newDiskTypeScriptInventoryCache() *diskTypeScriptInventoryCache {
@@ -220,9 +212,7 @@ func newDiskTypeScriptInventoryCache() *diskTypeScriptInventoryCache {
 
 func newDiskTypeScriptInventoryCacheWithLimit(limit int) *diskTypeScriptInventoryCache {
   return &diskTypeScriptInventoryCache{
-    lruCache: newLRUCache(limit, diskTypeScriptCacheLimit, func(entry *diskTypeScriptCacheEntry) diskTypeScriptInventoryKey {
-      return entry.key
-    }),
+    lruCache: newLRUCache[diskTypeScriptInventoryKey, *artifactInventory](limit),
   }
 }
 
@@ -254,8 +244,8 @@ func (cache *diskTypeScriptInventoryCache) parseAndScan(
     identity:   identity,
     digest:     sha256.Sum256(content),
   }
-  if entry, hit := cache.get(key); hit {
-    return entry.inventory
+  if inventory, hit := cache.get(key); hit {
+    return inventory
   }
 
   file := shimparser.ParseSourceFile(
@@ -266,9 +256,5 @@ func (cache *diskTypeScriptInventoryCache) parseAndScan(
   if file == nil {
     return nil
   }
-  inventory := scanTypeScriptInventoryAt(typeScriptModuleAddress(display, identity), file)
-  return cache.putIfAbsent(key, &diskTypeScriptCacheEntry{
-    key:       key,
-    inventory: inventory,
-  }).inventory
+  return cache.putIfAbsent(key, scanTypeScriptInventoryAt(typeScriptModuleAddress(display, identity), file))
 }

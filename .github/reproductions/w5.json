@@ -33,5 +33,19 @@
       "tests/test-evidence/src/features/test_swagger_operation_digests_settle_recursive_and_repeated_components.ts"
     ],
     "failures": ["mutually recursive schemas are digested as one group"]
+  },
+  {
+    "issue": 3587,
+    "tests": [
+      "packages/evidence/native/resident_caches_answer_beyond_their_limit_test.go"
+    ],
+    "failures": ["the second pass repeated the work of"]
+  },
+  {
+    "issue": 3587,
+    "tests": [
+      "packages/evidence/native/bridge_answers_outlive_a_launch_test.go"
+    ],
+    "failures": ["documents of one project lost their answers"]
   }
 ]

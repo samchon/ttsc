@@ -150,7 +150,7 @@ func (capture *prismaCapture) covers(sources []string) bool {
   return true
 }
 
-// prismaScanCacheLimit bounds the schema files whose scan a resident host keeps.
+// prismaScanCacheLimit bounds the scans of schema files that no recent round used.
 const prismaScanCacheLimit = 512
 
 type prismaScanKey struct {
@@ -158,22 +158,15 @@ type prismaScanKey struct {
   digest [32]byte
 }
 
-type prismaScanEntry struct {
-  key  prismaScanKey
-  scan prismaFileScan
-}
-
 type prismaScanCache struct {
-  lruCache[prismaScanKey, *prismaScanEntry]
+  lruCache[prismaScanKey, prismaFileScan]
   // scans counts the files that were scanned.
   scans atomic.Int64
 }
 
 func newPrismaScanCache(limit int) *prismaScanCache {
   return &prismaScanCache{
-    lruCache: newLRUCache(limit, prismaScanCacheLimit, func(entry *prismaScanEntry) prismaScanKey {
-      return entry.key
-    }),
+    lruCache: newLRUCache[prismaScanKey, prismaFileScan](limit),
   }
 }
 
@@ -183,12 +176,9 @@ func (cache *prismaScanCache) scan(source string, file prismaCapturedFile) prism
     return scanPrismaFile(source, string(file.content), map[string]prismaLocation{})
   }
   key := prismaScanKey{source: source, digest: file.digest}
-  if entry, hit := cache.get(key); hit {
-    return entry.scan
+  if scan, hit := cache.get(key); hit {
+    return scan
   }
   cache.scans.Add(1)
-  return cache.putIfAbsent(key, &prismaScanEntry{
-    key:  key,
-    scan: scanPrismaFile(source, string(file.content), map[string]prismaLocation{}),
-  }).scan
+  return cache.putIfAbsent(key, scanPrismaFile(source, string(file.content), map[string]prismaLocation{}))
 }

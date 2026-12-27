@@ -29,7 +29,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run over real files with one supplied process. Each launch compares the documents that were asked for and the units that arrived, and the last step lists the store.
  * @evidence contracts/testing.md#independent-expectations The documents a process is due for are literals of the step. The units are derived from the bytes on disk, so an answer of an earlier state differs.
- * @evidence contracts/testing.md#distinguishing-cases An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable, one of the same size, each variable that selects modules and each kind of NODE_OPTIONS move separately. Another loader and another project of the installation find nothing. A refusal, a URL, an incomplete observation, a shim, a damaged file and an outcome with other fields are asked in every launch.
+ * @evidence contracts/testing.md#distinguishing-cases Documents of one project beyond the limit all stay, while answers written one by one release the oldest. An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable, one of the same size, each variable that selects modules and each kind of NODE_OPTIONS move separately. Another loader and another project of the installation find nothing. A refusal, a URL, an incomplete observation, a shim, a damaged file and an outcome with other fields are asked in every launch.
  * @evidence contracts/testing.md#execution-ownership TestBridgeAnswersOutliveALaunch owns one temporary installation and starts nothing. The clock is a variable of the case.
  */
 func TestBridgeAnswersOutliveALaunch(t *testing.T) {
@@ -301,12 +301,26 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
   }
   clock = clock.Add(time.Second)
   outcomes := map[string]any{}
-  for index := range bridgeAnswersLimit {
-    outcomes[decimal(index)] = swaggerDocumentOutcome{}
+  for index := range bridgeAnswersLimit + 1 {
+    outcomes["one project "+decimal(index)] = swaggerDocumentOutcome{}
   }
   openBridgeAnswers(bridge, swaggerBridge, root).keep(observe(), outcomes)
-  // The two documents are the oldest of their loader. The schema is of another.
-  if found := names(); len(found) != bridgeAnswersLimit+3 {
+  lost := 0
+  for documents := range outcomes {
+    if !openBridgeAnswers(bridge, swaggerBridge, root).find(documents, &swaggerDocumentOutcome{}) {
+      lost++
+    }
+  }
+  if lost != 0 {
+    t.Errorf("%d documents of one project lost their answers", lost)
+  }
+  for index := range bridgeAnswersLimit + 1 {
+    clock = clock.Add(time.Second)
+    openBridgeAnswers(bridge, swaggerBridge, root).keep(observe(), map[string]any{decimal(index): swaggerDocumentOutcome{}})
+  }
+  // The limit and the last answer stay. The two documents are the oldest of
+  // their loader. The schema is of another.
+  if found := names(); len(found) != bridgeAnswersLimit+4 {
     t.Errorf("the store holds %d files", len(found))
   }
   launch("beyond the limit", "a.json", "b.json")

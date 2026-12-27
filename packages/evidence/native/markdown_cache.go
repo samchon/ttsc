@@ -2,9 +2,8 @@ package evidence
 
 import "crypto/sha256"
 
-// markdownCacheLimit bounds the parsed Markdown inventory cache so a resident
-// host serving multiple projects cannot grow without end. Entries are evicted
-// least-recently-used so active contract documents stay warm across cycles.
+// markdownCacheLimit bounds the parsed Markdown inventories that no recent round
+// used, so a resident host serving multiple projects cannot grow without end.
 const markdownCacheLimit = 2048
 
 // markdownInventories remembers scanned Markdown inventories by address and
@@ -25,13 +24,8 @@ type markdownInventoryKey struct {
   digest   [32]byte
 }
 
-type markdownCacheEntry struct {
-  key       markdownInventoryKey
-  inventory *artifactInventory
-}
-
 type markdownInventoryCache struct {
-  lruCache[markdownInventoryKey, *markdownCacheEntry]
+  lruCache[markdownInventoryKey, *artifactInventory]
 }
 
 func newMarkdownInventoryCache() *markdownInventoryCache {
@@ -40,9 +34,7 @@ func newMarkdownInventoryCache() *markdownInventoryCache {
 
 func newMarkdownInventoryCacheWithLimit(limit int) *markdownInventoryCache {
   return &markdownInventoryCache{
-    lruCache: newLRUCache(limit, markdownCacheLimit, func(entry *markdownCacheEntry) markdownInventoryKey {
-      return entry.key
-    }),
+    lruCache: newLRUCache[markdownInventoryKey, *artifactInventory](limit),
   }
 }
 
@@ -62,15 +54,12 @@ func (cache *markdownInventoryCache) scan(
     display:  address.Display,
     digest:   sha256.Sum256(content),
   }
-  if entry, hit := cache.get(key); hit {
-    return entry.inventory
+  if inventory, hit := cache.get(key); hit {
+    return inventory
   }
 
   // Parsing runs outside the lock so concurrent checks of unrelated projects do
   // not block behind Goldmark work.
   inventory, _ := scanMarkdownInventory(address, string(content))
-  return cache.putIfAbsent(key, &markdownCacheEntry{
-    key:       key,
-    inventory: inventory,
-  }).inventory
+  return cache.putIfAbsent(key, inventory)
 }

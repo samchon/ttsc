@@ -11,8 +11,8 @@ import (
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// graphEvalCacheLimit caps how many distinct projects retain their latest
-// graph-evaluation diagnostics in a resident process.
+// graphEvalCacheLimit bounds the projects whose latest graph-evaluation
+// diagnostics stay although no recent round checked them.
 const graphEvalCacheLimit = 64
 
 // graphEvaluations remembers the latest `materializeClaimStates` +
@@ -31,7 +31,6 @@ const graphEvalCacheLimit = 64
 var graphEvaluations = newGraphEvalCache()
 
 type graphEvalCacheEntry struct {
-  project     string
   digest      [32]byte
   diagnostics graphDiagnostics
   proof       *graphEvaluationProof
@@ -51,9 +50,7 @@ func newGraphEvalCache() *graphEvalCache {
 
 func newGraphEvalCacheWithLimit(limit int) *graphEvalCache {
   return &graphEvalCache{
-    lruCache: newLRUCache(limit, graphEvalCacheLimit, func(entry *graphEvalCacheEntry) string {
-      return entry.project
-    }),
+    lruCache: newLRUCache[string, *graphEvalCacheEntry](limit),
   }
 }
 
@@ -61,17 +58,10 @@ func (cache *graphEvalCache) lookup(project string, digest [32]byte) (graphDiagn
   if cache == nil {
     return nil, nil, false
   }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  element, exists := cache.entries[project]
-  if !exists {
+  entry, exists := cache.get(project)
+  if !exists || entry.digest != digest {
     return nil, nil, false
   }
-  entry := element.Value.(*graphEvalCacheEntry)
-  if entry.digest != digest {
-    return nil, nil, false
-  }
-  cache.order.MoveToBack(element)
   return append(graphDiagnostics(nil), entry.diagnostics...), entry.proof, true
 }
 
@@ -79,13 +69,9 @@ func (cache *graphEvalCache) store(project string, digest [32]byte, diagnostics 
   if cache == nil {
     return
   }
-  copied := append(graphDiagnostics(nil), diagnostics...)
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  cache.putLocked(project, &graphEvalCacheEntry{
-    project:     project,
+  cache.put(project, &graphEvalCacheEntry{
     digest:      digest,
-    diagnostics: copied,
+    diagnostics: append(graphDiagnostics(nil), diagnostics...),
     proof:       proof,
   })
 }

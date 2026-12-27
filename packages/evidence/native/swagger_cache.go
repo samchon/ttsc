@@ -5,15 +5,11 @@ import (
   "encoding/hex"
   "slices"
   "strings"
-  "sync"
   "unicode/utf8"
 )
 
-// swaggerCacheLimit bounds the cache so a resident host cannot grow without
-// end. A project configures a handful of Swagger documents, not hundreds, so
-// this is a backstop against a pathological configuration rather than a tuning
-// knob — and the oldest entry is dropped rather than the whole map cleared, so
-// a project sitting exactly on the limit still gets hits.
+// swaggerCacheLimit bounds the outcomes that no recent round used, so a resident
+// host cannot grow without end while documents change.
 const swaggerCacheLimit = 64
 
 // swaggerDocumentOutcome is what one document's bytes normalized to.
@@ -42,23 +38,19 @@ type swaggerDocumentOutcome struct {
 }
 
 func newSwaggerCache() *swaggerCache {
-  return &swaggerCache{entries: map[string]swaggerDocumentOutcome{}}
+  return &swaggerCache{lruCache: newLRUCache[string, swaggerDocumentOutcome](swaggerCacheLimit)}
 }
 
 // swaggerCache holds outcomes under one kind of key. A nil cache holds none.
 type swaggerCache struct {
-  mutex   sync.Mutex
-  entries map[string]swaggerDocumentOutcome
-  order   []string
+  lruCache[string, swaggerDocumentOutcome]
 }
 
 func (cache *swaggerCache) lookup(digest string) (swaggerDocumentOutcome, bool) {
   if cache == nil || digest == "" {
     return swaggerDocumentOutcome{}, false
   }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  outcome, hit := cache.entries[digest]
+  outcome, hit := cache.get(digest)
   if !hit {
     return swaggerDocumentOutcome{}, false
   }
@@ -72,18 +64,9 @@ func (cache *swaggerCache) store(digest string, outcome swaggerDocumentOutcome) 
   if cache == nil || digest == "" {
     return
   }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  // An outcome read from other documents is replaced once one of them changed.
-  if _, exists := cache.entries[digest]; !exists {
-    if len(cache.order) >= swaggerCacheLimit {
-      delete(cache.entries, cache.order[0])
-      cache.order = cache.order[1:]
-    }
-    cache.order = append(cache.order, digest)
-  }
   outcome.Operations = append([]swaggerOperation(nil), outcome.Operations...)
-  cache.entries[digest] = outcome
+  // An outcome read from other documents is replaced once one of them changed.
+  cache.put(digest, outcome)
 }
 
 // swaggerDocumentLimit is the largest document the normalizer accepts, in bytes.

@@ -22,7 +22,8 @@ const (
   // bridgeAnswersDirectory holds the kept answers of an installation's projects
   // and nothing else. `ttsc clean` removes it by this name.
   bridgeAnswersDirectory = "ttsc-evidence-answers"
-  // bridgeAnswersLimit bounds the answers of one loader in one project.
+  // bridgeAnswersLimit bounds the answers that one loader keeps of documents one
+  // project no longer has.
   bridgeAnswersLimit = 64
   // bridgeAnswersAge is how long an answer stays after its last use.
   bridgeAnswersAge = 30 * 24 * time.Hour
@@ -160,8 +161,9 @@ func (answers *bridgeAnswers) find(documents string, outcome any) bool {
 // from. A process that could not observe its modules, or that is not the
 // executable that was started, as behind a version manager's shim, proves
 // nothing for the next launch. A file that cannot be written only costs the next
-// launch its process.
-func (answers *bridgeAnswers) keep(observed bridgeObservation, outcomes map[string]any) {
+// launch its process. standing names every document the project has, answered
+// now or before.
+func (answers *bridgeAnswers) keep(observed bridgeObservation, outcomes map[string]any, standing ...string) {
   if answers == nil || len(outcomes) == 0 || !observed.evaluation().Proven() {
     return
   }
@@ -178,8 +180,9 @@ func (answers *bridgeAnswers) keep(observed bridgeObservation, outcomes map[stri
       return
     }
     answers.write(answers.file(documents), body)
+    standing = append(standing, documents)
   }
-  answers.prune()
+  answers.prune(standing)
 }
 
 // write replaces one file at once, so no reader meets a part of it.
@@ -204,14 +207,20 @@ func (answers *bridgeAnswers) write(file string, body []byte) {
   }
 }
 
-// prune removes the answers no launch used for a month, the oldest beyond the
-// limit of this loader and project, and the staging files of killed writers.
-func (answers *bridgeAnswers) prune() {
+// prune removes the answers no launch used for a month, the oldest of this loader
+// and project beyond the limit, and the staging files of killed writers. An
+// answer for a standing document counts toward no limit: a project of more
+// documents than that would lose some of them at each launch.
+func (answers *bridgeAnswers) prune(standing []string) {
   entries, err := os.ReadDir(answers.directory)
   if err != nil {
     return
   }
   now := answers.now()
+  spared := map[string]bool{}
+  for _, documents := range standing {
+    spared[filepath.Base(answers.file(documents))] = true
+  }
   own := []os.FileInfo{}
   for _, entry := range entries {
     info, err := entry.Info()
@@ -224,7 +233,7 @@ func (answers *bridgeAnswers) prune() {
     }
     if now.Sub(info.ModTime()) >= limit {
       _ = os.Remove(filepath.Join(answers.directory, info.Name()))
-    } else if strings.HasPrefix(info.Name(), answers.project) {
+    } else if strings.HasPrefix(info.Name(), answers.project) && !spared[info.Name()] {
       own = append(own, info)
     }
   }

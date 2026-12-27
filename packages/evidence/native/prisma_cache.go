@@ -5,15 +5,13 @@ import (
   "encoding/hex"
   "slices"
   "strings"
-  "sync"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// prismaCacheLimit bounds the cache so a resident host cannot grow without end.
-// A project declares one schema set, so several entries only accumulate as its
-// bytes change; the bound is a backstop against a pathological session rather
-// than a tuning knob.
+// prismaCacheLimit bounds the outcomes that no recent round used, so a resident
+// host cannot grow without end. A project declares one schema set, so several
+// entries only accumulate as its bytes change.
 const prismaCacheLimit = 16
 
 // prismaSetOutcome is what one schema set's bytes parsed to.
@@ -40,23 +38,19 @@ type prismaSetOutcome struct {
 }
 
 func newPrismaCache() *prismaCache {
-  return &prismaCache{entries: map[string]prismaSetOutcome{}}
+  return &prismaCache{lruCache: newLRUCache[string, prismaSetOutcome](prismaCacheLimit)}
 }
 
 // prismaCache holds parse outcomes by schema content. A nil cache holds none.
 type prismaCache struct {
-  mutex   sync.Mutex
-  entries map[string]prismaSetOutcome
-  order   []string
+  lruCache[string, prismaSetOutcome]
 }
 
 func (cache *prismaCache) lookup(digest string) (prismaSetOutcome, bool) {
   if cache == nil || digest == "" {
     return prismaSetOutcome{}, false
   }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  outcome, hit := cache.entries[digest]
+  outcome, hit := cache.get(digest)
   if !hit {
     return prismaSetOutcome{}, false
   }
@@ -75,17 +69,7 @@ func (cache *prismaCache) store(digest string, outcome prismaSetOutcome) {
   if cache == nil || digest == "" {
     return
   }
-  cache.mutex.Lock()
-  defer cache.mutex.Unlock()
-  if _, exists := cache.entries[digest]; exists {
-    return
-  }
-  if len(cache.order) >= prismaCacheLimit {
-    delete(cache.entries, cache.order[0])
-    cache.order = cache.order[1:]
-  }
-  cache.entries[digest] = copyPrismaOutcome(outcome)
-  cache.order = append(cache.order, digest)
+  cache.putIfAbsent(digest, copyPrismaOutcome(outcome))
 }
 
 // copyPrismaOutcome deep-copies the models, because a caller builds units from

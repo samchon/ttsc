@@ -30,8 +30,8 @@ type evidenceMemory struct {
   documents *swaggerCache
 
   // remotes holds a URL's operations for the process lifetime, keyed by the
-  // address rather than by content, within the same entry bound as documents: a
-  // session reading more distinct URLs than the bound fetches the oldest again.
+  // address rather than by content, within the same bound as documents: a URL
+  // that several rounds did not read may be fetched again.
   //
   // A remote document has no key without fetching it, so it cannot be
   // revalidated the way a local file is. The choice is therefore not "cache or

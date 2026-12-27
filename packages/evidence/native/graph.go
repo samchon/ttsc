@@ -74,6 +74,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     ctx.Report("Evidence graph project root '" + root + "' is not a readable directory. Fix the ttsc project identity before evaluating evidence globs.")
     return
   }
+  evidenceRounds.begin(root + "\x00" + ctx.Identity.PhysicalConfigPath)
   typeScriptInventories.beginProjectCycle(root)
   diagnostics := graphDiagnostics{}
   // Every population is anchored before anything is read, so a loader, a

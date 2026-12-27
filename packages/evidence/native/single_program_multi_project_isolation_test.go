@@ -126,7 +126,8 @@ func TestSingleProgramMultiProjectIsolation(t *testing.T) {
   beforeDigest := func() [32]byte {
     graphEvaluations.mutex.Lock()
     defer graphEvaluations.mutex.Unlock()
-    return graphEvaluations.entries[roots["human"]].Value.(*graphEvalCacheEntry).digest
+    evaluated, _ := graphEvaluations.getLocked(roots["human"])
+    return evaluated.digest
   }()
   sharedSources[sourceIndex["human"]] = parseAt(
     humanPath,
@@ -141,7 +142,8 @@ func TestSingleProgramMultiProjectIsolation(t *testing.T) {
   afterDigest := func() [32]byte {
     graphEvaluations.mutex.Lock()
     defer graphEvaluations.mutex.Unlock()
-    return graphEvaluations.entries[roots["human"]].Value.(*graphEvalCacheEntry).digest
+    evaluated, _ := graphEvaluations.getLocked(roots["human"])
+    return evaluated.digest
   }()
   if afterDigest != beforeDigest {
     t.Fatal("private helper edit changed human's graph evaluation digest")

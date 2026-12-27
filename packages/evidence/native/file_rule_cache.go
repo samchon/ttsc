@@ -9,11 +9,11 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// fileRuleCacheLimit caps the number of weak SourceFile entries retained in the
-// clean-file memo. Because values store only flags, weak node pointers and
-// copied names, and never a strong pointer to any AST node or SourceFile, GC
-// reclaims edited or released files immediately; the cap only bounds dead
-// weak-pointer slots between sweeps.
+// fileRuleCacheLimit is the number of weak SourceFile entries from which the
+// clean-file memo sweeps out dead ones. Because values store only flags, weak
+// node pointers and copied names, and never a strong pointer to any AST node or
+// SourceFile, GC reclaims edited or released files immediately, and every live
+// entry belongs to a file the host holds.
 const fileRuleCacheLimit = 8192
 
 // documentedOptionsCacheLimit caps memoized `evidence/documented` option
@@ -108,9 +108,9 @@ func (cache *fileRuleCleanCache) update(
         delete(cache.entries, candidate)
       }
     }
-    if len(cache.entries) >= cache.limit {
-      clear(cache.entries)
-    }
+    // The next sweep waits until half of the entries can be dead, so the sweeps
+    // cost no more than the files that were added.
+    cache.limit = max(fileRuleCacheLimit, 2*len(cache.entries))
   }
   var state fileRuleCleanState
   mutate(&state)
@@ -268,7 +268,6 @@ var documentedOptionsMemo = newDocumentedOptionsCache()
 type documentedOptionsCache struct {
   mutex   sync.RWMutex
   entries map[string]cachedDocumentedOptions
-  order   []string
 }
 
 func newDocumentedOptionsCache() *documentedOptionsCache {
@@ -293,14 +292,17 @@ func (cache *documentedOptionsCache) decode(raw json.RawMessage) (symbolSet, []s
   if cached, hit := cache.entries[key]; hit {
     return cached.selected, cached.problems
   }
-  if len(cache.order) >= documentedOptionsCacheLimit {
-    delete(cache.entries, cache.order[0])
-    cache.order = cache.order[1:]
+  if len(cache.entries) >= documentedOptionsCacheLimit {
+    // Files ask for their options in one order, so removing the oldest would
+    // leave no later request a hit. A range starts at a random entry.
+    for victim := range cache.entries {
+      delete(cache.entries, victim)
+      break
+    }
   }
   cache.entries[key] = cachedDocumentedOptions{
     selected: selected,
     problems: problems,
   }
-  cache.order = append(cache.order, key)
   return selected, problems
 }

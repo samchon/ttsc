@@ -15,14 +15,11 @@ import (
 const graphConfigCacheLimit = 64
 
 type graphConfigCacheEntry struct {
-  raw      string
   config   graphConfig
   problems []string
 }
 
-var graphConfigCache = newLRUCache(graphConfigCacheLimit, graphConfigCacheLimit, func(entry *graphConfigCacheEntry) string {
-  return entry.raw
-})
+var graphConfigCache = newLRUCache[string, *graphConfigCacheEntry](graphConfigCacheLimit)
 
 // cloneDecodedGraphConfig copies the outer claim and reference slices so
 // per-cycle severity and base resolution can mutate them without touching the
@@ -48,7 +45,6 @@ func decodeGraphConfig(raw json.RawMessage) (graphConfig, []string) {
   }
   config, problems := decodeGraphConfigUncached(raw)
   stored := graphConfigCache.putIfAbsent(key, &graphConfigCacheEntry{
-    raw:      key,
     config:   config,
     problems: problems,
   })
