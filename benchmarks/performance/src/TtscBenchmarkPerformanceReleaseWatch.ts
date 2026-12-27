@@ -129,7 +129,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
    */
   public async first(clean: boolean = true): Promise<number> {
     await this.until("first build", () => this.reports.count > 0);
-    if (clean) this.reports.verify([]);
+    if (clean) this.reports.verifyFirst();
     return this.reports.first - this.started;
   }
 

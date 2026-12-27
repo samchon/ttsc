@@ -23,6 +23,8 @@ export class TtscBenchmarkWatchReports {
   private wave?: { start: number | undefined; end: number }[];
   /** Outcome of the last complete marker. Unset before the first build. */
   private failed: boolean | undefined;
+  /** Last 3,000 characters of a failed first report, otherwise absent. */
+  private firstFailure?: string;
 
   /** Read the last complete marker after stdout drains, or undefined before one. */
   public get lastBuildFailed(): boolean | undefined {
@@ -44,7 +46,12 @@ export class TtscBenchmarkWatchReports {
       this.failed = marker[1] === "failed";
       this.output = this.lines.join("\n");
       this.lines = [];
-      if (++this.count === 1) this.first = at;
+      if (++this.count === 1) {
+        // Another marker in this chunk can replace the report before the
+        // launch timer reads it (#3456).
+        this.first = at;
+        this.firstFailure = this.cleanBuildFailure();
+      }
       this.last = at;
       for (const key of this.probes())
         if (!this.seen.has(key)) this.seen.set(key, at);
@@ -94,12 +101,23 @@ export class TtscBenchmarkWatchReports {
     return "idle";
   }
 
+  /** Require the report timed by `first` to have succeeded without errors. */
+  public verifyFirst(): void {
+    if (this.count === 0 || this.firstFailure !== undefined)
+      throw new Error(`First build was not clean\n${this.firstFailure ?? ""}`);
+  }
+
   /** Require the final revision of each file in the same completed build. */
   public verify(expected: readonly string[]): void {
+    if (expected.length === 0) {
+      const failure = this.cleanBuildFailure();
+      if (failure !== undefined)
+        throw new Error(`Expected a clean build\n${failure}`);
+      return;
+    }
     const actual = this.probes();
-    const expectFailure = expected.length > 0;
     if (
-      this.failed !== expectFailure ||
+      this.failed !== true ||
       actual.size !== expected.length ||
       expected.some((key) => !actual.has(key)) ||
       (this.output.match(/\berror TS\d+\b/g) ?? []).length !== expected.length
@@ -108,6 +126,13 @@ export class TtscBenchmarkWatchReports {
         `Expected ${expected.length} final edits, saw ${actual.size}\n` +
           this.output.slice(-3000),
       );
+  }
+
+  /** A clean build requires both a success marker and no error diagnostics. */
+  private cleanBuildFailure(): string | undefined {
+    return this.failed === false && !/\berror TS\d+\b/.test(this.output)
+      ? undefined
+      : this.output.slice(-3000);
   }
 
   /** Each literal identifies a file and its revision. */
