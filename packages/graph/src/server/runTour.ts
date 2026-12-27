@@ -8,6 +8,7 @@ import { ITtscGraphNext } from "../structures/ITtscGraphNext";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTour } from "../structures/ITtscGraphTour";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
+import { SymbolNotation } from "./SymbolNotation";
 import { exportFanIn } from "./exportSurface";
 import { identifierWords } from "./identifierWords";
 import { isSupportPath, isTestPath } from "./pathPolicy";
@@ -513,6 +514,9 @@ function flowStartOf(node: ITtscGraphTrace.INode): ITtscGraphTour.INode {
  * part of the project is being asked about, while matching a hundred
  * identifiers. Whole-word equality is not enough to drop them, so a term the
  * project name contains goes too.
+ *
+ * One or two letters of an alphabet say too little to rank by. In a script
+ * without case, such as Korean or Japanese, they are a whole word.
  */
 function queryTermsOf(
   graph: TtscGraphMemory,
@@ -522,12 +526,14 @@ function queryTermsOf(
   const out: string[] = [];
   for (const name of names) {
     for (const term of identifierWords(name)) {
-      if (term.length <= 2 || project.includes(term)) continue;
+      if (SHORT_TERM.test(term) || project.includes(term)) continue;
       if (!out.includes(term)) out.push(term);
     }
   }
   return out;
 }
+
+const SHORT_TERM = /^\P{Lo}{1,2}$/u;
 
 interface IRankedTourSeed {
   node: ITtscGraphNode;
@@ -1140,10 +1146,7 @@ function isPrivateLike(node: ITtscGraphNode): boolean {
 }
 
 function hasExplicitSymbolHandle(query: string): boolean {
-  return (
-    /`[^`]+`/.test(query) ||
-    /\b[A-Za-z_$][\w$]*\.[A-Za-z_$][\w$]*\b/.test(query)
-  );
+  return /`[^`]+`/.test(query) || SymbolNotation.dotted(query).length !== 0;
 }
 
 /** How many leading path segments two files share. */

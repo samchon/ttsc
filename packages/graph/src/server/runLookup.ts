@@ -3,6 +3,7 @@ import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphLookup } from "../structures/ITtscGraphLookup";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
+import { SymbolNotation } from "./SymbolNotation";
 import { exportFanIn } from "./exportSurface";
 import { identifierWords } from "./identifierWords";
 import { isExternalNode, isSupportPath, isTestPath } from "./pathPolicy";
@@ -58,10 +59,8 @@ export function runLookup(
   const wantsSupport = wantsSupportSymbol(queryLc);
   const includeExternal = props.includeExternal === true;
   // The reverse citation question is answered before the name tokenizer gets a
-  // veto. `identifierWords` splits on ASCII alphanumerics, so a target written
-  // in another script, or one made only of punctuation, produces no term and
-  // used to return "no searchable terms" while the index held that exact
-  // address.
+  // veto. A target made only of punctuation produces no term and used to return
+  // "no searchable terms" while the index held that exact address.
   const target = documentationTarget(props.query);
   const cited =
     target === undefined ? [] : citationsOf(graph, target, includeExternal);
@@ -81,8 +80,8 @@ export function runLookup(
   const fileSubwords = new Map<string, string[]>();
   // With no term to match, nothing is a name match. The whole-query bonus below
   // is awarded when every term landed, and no terms trivially satisfies that —
-  // so a query the tokenizer cannot read (an address in another script) would
-  // otherwise return the citation hit followed by arbitrary central symbols,
+  // so a query without a word (an address made of punctuation) would otherwise
+  // return the citation hit followed by arbitrary central symbols,
   // presented as answers to a name it never matched.
   for (const node of terms.length === 0 ? [] : graph.nodes) {
     if (node.kind === "file") continue;
@@ -336,24 +335,12 @@ function isInternalish(node: ITtscGraphNode): boolean {
 }
 
 function exactCodeTerms(query: string): string[] {
-  const out = new Set<string>();
-  for (const match of query.matchAll(/`([^`]+)`/g)) {
-    const normalized = normalizeCodeTerm(match[1] ?? "");
-    if (normalized !== undefined) out.add(normalized);
-  }
-  for (const match of query.matchAll(
-    /\b([A-Za-z_$][\w$]*)\s+(method|function|class|interface|type|variable)\b/gi,
-  )) {
-    const normalized = normalizeCodeTerm(match[1] ?? "");
-    if (normalized !== undefined) out.add(normalized);
-  }
-  for (const match of query.matchAll(
-    /\b[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+\b/g,
-  )) {
-    const normalized = normalizeCodeTerm(match[0]);
-    if (normalized !== undefined) out.add(normalized);
-  }
-  return [...out];
+  const names = [
+    ...SymbolNotation.quoted(query),
+    ...SymbolNotation.introduced(query),
+    ...SymbolNotation.dotted(query),
+  ];
+  return [...new Set(names.map((name) => name.toLowerCase()))];
 }
 
 function requestedSymbolKinds(query: string): Set<string> {
@@ -370,11 +357,6 @@ function requestedSymbolKinds(query: string): Set<string> {
   if (/\btypes?\b/.test(lc)) kinds.add("type");
   if (/\bvariables?\b|\bconst\b|\blet\b/.test(lc)) kinds.add("variable");
   return kinds;
-}
-
-function normalizeCodeTerm(raw: string): string | undefined {
-  const value = raw.trim().toLowerCase();
-  return /^[a-z_$][\w$]*(?:\.[a-z_$][\w$]*)*$/.test(value) ? value : undefined;
 }
 
 /** Non-structural in+out degree (code dependency, not nesting). */

@@ -3,6 +3,7 @@ import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEntrypoints } from "../structures/ITtscGraphEntrypoints";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
+import { SymbolNotation } from "./SymbolNotation";
 import { compareReferences } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
@@ -193,16 +194,8 @@ function directMentions(query: string): string[] {
     handles.add(handle);
     return "#";
   });
-  for (const match of rest.matchAll(/`([^`]+)`/g)) {
-    const handle = normalizeHandle(match[1] ?? "");
-    if (handle !== undefined) handles.add(handle);
-  }
-  for (const match of rest.matchAll(
-    /\b[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+\b/g,
-  )) {
-    const handle = normalizeHandle(match[0]);
-    if (handle !== undefined) handles.add(handle);
-  }
+  for (const handle of SymbolNotation.quoted(rest)) handles.add(handle);
+  for (const handle of SymbolNotation.dotted(rest)) handles.add(handle);
   return [...handles];
 }
 
@@ -214,13 +207,6 @@ function normalizeNodeIdToken(raw: string): string | undefined {
   return /^[^\s#]+#[^\s#]+:(class|interface|type|enum|function|method|variable|property)$/.test(
     value,
   )
-    ? value
-    : undefined;
-}
-
-function normalizeHandle(raw: string): string | undefined {
-  const value = raw.trim();
-  return /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/.test(value)
     ? value
     : undefined;
 }
