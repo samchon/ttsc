@@ -396,6 +396,12 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
   defer func() {
     if recovered := recover(); recovered != nil {
       fmt.Fprintf(stderr, "@ttsc/lint lsp-serve: request panicked: %v\n", recovered)
+      // The client reports each change once, and the panic may have come before
+      // the Programs and the kept results took this report.
+      base.resident.programs.invalidate()
+      if editor := base.resident.editor; editor != nil {
+        editor.followChanges(false, nil)
+      }
       writeErr = reply.failed(2)
     }
   }()

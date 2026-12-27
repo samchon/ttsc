@@ -65,5 +65,22 @@
       "packages/lint/linthost/format_print_width_hugs_the_arguments_prettier_hugs_test.go"
     ],
     "failures": ["format/print-width: text mismatch"]
+  },
+  {
+    "issue": 3646,
+    "tests": [
+      "packages/lint/linthost/check_serve_forgets_the_program_of_a_lost_report_test.go"
+    ],
+    "failures": [
+      "the check after a lost report differs from a cold one",
+      "the project loaded 1 Programs, want 2"
+    ]
+  },
+  {
+    "issue": 3646,
+    "tests": [
+      "packages/lint/linthost/serve_loops_outlive_a_broken_request_test.go"
+    ],
+    "failures": ["editor request 5: "]
   }
 ]

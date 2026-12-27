@@ -550,6 +550,11 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
   // different lease or an earlier generation used that spelling.
   if len(req.Project) != 0 || project.directory != s.current {
     if err := s.enter(project.directory); err != nil {
+      if len(req.Candidates) == 0 && !req.Lookups {
+        // The client reports each change once, and nothing took this report.
+        // The Program it was meant for must not answer again.
+        state.apply(serveCheckRequest{Invalidate: true})
+      }
       response.Stderr = fmt.Sprintf(
         "@ttsc/lint check-serve: cwd: %v\n",
         err,
