@@ -14,7 +14,11 @@
 // The parser follows the ECMAScript RegExp grammar including the Annex B
 // web-compat extensions the TypeScript scanner accepts (legacy octal
 // escapes, identity escapes, literal `{` / `}` / `]`), so valid source
-// regexes parse instead of raising false "Problem parsing" reports. Strict
+// regexes parse instead of raising false "Problem parsing" reports. It also
+// reads what the language gained after regexp-tree: group names repeated in
+// different alternatives, `(?i:...)` modifiers and the escapes of a `v`-mode
+// class. Rules skip a literal that does not parse, so a gap hides its problems
+// (samchon/ttsc#3641). Strict
 // syntax violations regexp-tree also rejects (quantified assertions, bare
 // quantifiers, out-of-order ranges) stay parse errors because the upstream
 // rule reports those as parse-error diagnostics.
@@ -22,6 +26,7 @@ package linthost
 
 import (
   "fmt"
+  "slices"
   "sort"
   "strconv"
   "strings"
@@ -104,12 +109,15 @@ type regexDisjunctionNode struct {
   Right regexNode
 }
 
-// regexGroupNode is `(...)`, `(?:...)`, or `(?<name>...)`. Expression is
+// regexGroupNode is `(...)`, `(?:...)`, `(?<name>...)`, or a group with
+// modifiers such as `(?i-m:...)`, which does not capture. Expression is
 // nil for an empty group. HasNumber distinguishes parser-built capturing
 // groups (number always present) from transform-built non-capturing groups
 // (no number key), which matters for equality.
 type regexGroupNode struct {
-  Capturing  bool
+  Capturing bool
+  // Modifiers is the text between `(?` and `:`, empty for every other group.
+  Modifiers  string
   Name       string
   NameRaw    string
   Number     int
@@ -246,7 +254,7 @@ func regexGenerateNode(sb *strings.Builder, node regexNode) {
         sb.WriteByte(')')
       }
     } else {
-      sb.WriteString("(?:")
+      sb.WriteString("(?" + n.Modifiers + ":")
       regexGenerateNode(sb, n.Expression)
       sb.WriteByte(')')
     }
@@ -434,6 +442,9 @@ func regexEqualityKeyRec(sb *strings.Builder, node regexNode) {
     if n.Name != "" {
       fmt.Fprintf(sb, "name:%q,nameRaw:%q,", n.Name, n.NameRaw)
     }
+    if n.Modifiers != "" {
+      fmt.Fprintf(sb, "modifiers:%s,", n.Modifiers)
+    }
     if n.HasNumber {
       fmt.Fprintf(sb, "number:%d,", n.Number)
     }
@@ -564,6 +575,9 @@ type regexParser struct {
   // prescan results
   groupCount int
   groupNames map[string]bool
+  // namesTaken holds the group names a match can already have set where the
+  // parser stands. Another alternative may use a name again.
+  namesTaken []string
   // running capture-group numbering
   nextGroupNumber int
 }
@@ -708,9 +722,6 @@ func (p *regexParser) prescanGroups() error {
           if err != nil {
             return err
           }
-          if p.groupNames[name] {
-            return &regexParseError{Message: fmt.Sprintf("duplicate capture group name %q", name)}
-          }
           p.groupNames[name] = true
           p.groupCount++
           i = end
@@ -800,19 +811,25 @@ func decodeUnicodeEscapeBody(src []rune, allowBraces bool) (rune, int, bool) {
 // parseDisjunction parses `alt (| alt)*`. When top is true the disjunction
 // ends at end-of-input, otherwise at `)`.
 func (p *regexParser) parseDisjunction(top bool) (regexNode, error) {
-  first, err := p.parseAlternative(top)
+  // Each alternative starts from the names before the disjunction. What
+  // follows the disjunction meets the names of all of them.
+  before := len(p.namesTaken)
+  node, err := p.parseAlternative(top)
   if err != nil {
     return nil, err
   }
-  node := first
+  var earlier []string
   for p.pos < len(p.src) && p.src[p.pos] == '|' {
     p.pos++
+    earlier = append(earlier, p.namesTaken[before:]...)
+    p.namesTaken = p.namesTaken[:before]
     next, err := p.parseAlternative(top)
     if err != nil {
       return nil, err
     }
     node = &regexDisjunctionNode{Left: node, Right: next}
   }
+  p.namesTaken = append(p.namesTaken, earlier...)
   return node, nil
 }
 
@@ -1003,7 +1020,8 @@ func escapedSimpleChar(r rune) *regexCharNode {
   return c
 }
 
-// parseGroup parses `(...)`, `(?:...)`, `(?<name>...)`, and lookarounds.
+// parseGroup parses `(...)`, `(?:...)`, `(?<name>...)`, `(?i-m:...)` and
+// lookarounds.
 // Returns (node, quantifiable, err).
 func (p *regexParser) parseGroup() (regexNode, bool, error) {
   start := p.pos
@@ -1062,6 +1080,10 @@ func (p *regexParser) parseGroup() (regexNode, bool, error) {
       if err != nil {
         return nil, false, err
       }
+      if slices.Contains(p.namesTaken, name) {
+        return nil, false, &regexParseError{Message: fmt.Sprintf("duplicate capture group name %q", name)}
+      }
+      p.namesTaken = append(p.namesTaken, name)
       p.pos++ // consume '>'
       number := p.nextGroupNumber
       p.nextGroupNumber++
@@ -1074,7 +1096,17 @@ func (p *regexParser) parseGroup() (regexNode, bool, error) {
         Number: number, HasNumber: true, Expression: expr,
       }, true, nil
     default:
-      return nil, false, p.errorAt(start+1, "unexpected token \"?\"")
+      length := scanModifiers(p.src[p.pos:])
+      if length == 0 {
+        return nil, false, p.errorAt(start+1, "unexpected token \"?\"")
+      }
+      modifiers := string(p.src[p.pos : p.pos+length])
+      p.pos += length + 1 // consume the modifiers and ':'
+      expr, err := p.parseGroupBody()
+      if err != nil {
+        return nil, false, err
+      }
+      return &regexGroupNode{Modifiers: modifiers, Expression: expr}, true, nil
     }
   }
   number := p.nextGroupNumber
@@ -1084,6 +1116,36 @@ func (p *regexParser) parseGroup() (regexNode, bool, error) {
     return nil, false, err
   }
   return &regexGroupNode{Capturing: true, Number: number, HasNumber: true, Expression: expr}, true, nil
+}
+
+// scanModifiers returns the length of the modifiers at the start of src that a
+// `:` ends, or 0. They turn the flags `i`, `m` and `s` on and, after a `-`, off.
+// Each may stand once, and one at least must.
+func scanModifiers(src []rune) int {
+  seen, negated := "", false
+  for i, r := range src {
+    switch {
+    case r == ':' && seen != "":
+      return i
+    case r == '-' && !negated:
+      negated = true
+    case strings.ContainsRune("ims", r) && !strings.ContainsRune(seen, r):
+      seen += string(r)
+    default:
+      return 0
+    }
+  }
+  return 0
+}
+
+// regexHasModifiers reports whether a part of the pattern has flags of its own.
+func regexHasModifiers(re *regexRegExpNode) bool {
+  found := false
+  regexWalk(re, func(node regexNode, _ *regexSlot) {
+    group, ok := node.(*regexGroupNode)
+    found = found || ok && group.Modifiers != ""
+  })
+  return found
 }
 
 func (p *regexParser) parseGroupBody() (regexNode, error) {
@@ -1251,7 +1313,9 @@ func (p *regexParser) parseEscape(inClass bool) (regexNode, bool, error) {
   default:
     if p.uMode || p.vMode {
       // In unicode modes only syntax characters may be identity-escaped.
-      if !strings.ContainsRune("^$\\.*+?()[]{}|/-", r) {
+      // A `v`-mode class adds the characters it reserves for operators.
+      if !strings.ContainsRune("^$\\.*+?()[]{}|/-", r) &&
+        !(inClass && p.vMode && strings.ContainsRune("&!#%,:;<=>@`~", r)) {
         return nil, false, p.errorAt(p.pos-1, fmt.Sprintf("invalid identity escape %q", "\\"+string(r)))
       }
     }

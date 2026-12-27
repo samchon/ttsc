@@ -33,8 +33,9 @@ import (
 // regexOptimizeLiteral runs the full optimizer over a `/pattern/flags`
 // literal string and returns the optimized literal.
 //
-// Two kinds of literal come back as they are, because the tree holds one node
-// where the engine sees two characters. Without the `u` or `v` flag a character
+// A literal with modifiers comes back as it is, because the transforms ask the
+// flags of the whole literal. So do two kinds whose tree holds one node where
+// the engine sees two characters. Without the `u` or `v` flag a character
 // beyond U+FFFF is a pair of code units, which `[...]` takes apart and a
 // quantifier does not take together. And a `\c` without its letter is a `\` and a
 // `c`, which are two members of a class.
@@ -50,7 +51,7 @@ func regexOptimizeLiteral(literal string, blacklist map[string]bool) (string, er
       inseparable = true
     }
   })
-  if inseparable || !regexTextMeans(regexGenerate(ast), ast) {
+  if inseparable || regexHasModifiers(ast) || !regexTextMeans(regexGenerate(ast), ast) {
     return literal, nil
   }
   return regexOptimize(ast, blacklist), nil

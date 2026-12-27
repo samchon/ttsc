@@ -49,5 +49,14 @@
       "packages/lint/linthost/check_serve_rests_the_project_it_leaves_test.go"
     ],
     "failures": ["the project that was left kept the Program of its check"]
+  },
+  {
+    "issue": 3641,
+    "tests": [
+      "packages/lint/linthost/regex_parser_reads_current_syntax_test.go"
+    ],
+    "failures": [
+      "regexp/no-empty-capturing-group has 0 findings for /(?i:a)()/, want 1"
+    ]
   }
 ]

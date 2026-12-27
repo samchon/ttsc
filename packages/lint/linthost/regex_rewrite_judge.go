@@ -65,7 +65,7 @@ func regexWriteMeaning(sb *strings.Builder, node regexNode) {
     sb.WriteByte('|')
     regexWriteMeaning(sb, n.Right)
   case *regexGroupNode:
-    fmt.Fprintf(sb, "(%t%q ", n.Capturing, n.Name)
+    fmt.Fprintf(sb, "(%t%q%s ", n.Capturing, n.Name, n.Modifiers)
     regexWriteMeaning(sb, n.Expression)
     sb.WriteByte(')')
   case *regexBackreferenceNode:

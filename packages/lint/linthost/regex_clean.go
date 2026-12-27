@@ -181,6 +181,10 @@ func regexCleanRegexp(pattern, flags string) string {
   if err != nil {
     return pattern
   }
+  // A part with modifiers can turn off the flag that a shorthand needs.
+  if regexHasModifiers(want) {
+    return pattern
+  }
   got, err := regexParsePattern(cleaned, flags, false)
   if err != nil {
     return pattern
