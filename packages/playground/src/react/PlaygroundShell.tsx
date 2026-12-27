@@ -207,15 +207,16 @@ export function PlaygroundShell({
   );
 
   const updateSource = useCallback((next: string) => {
-    if (!latestSource.current.update(next)) return;
-    // Typing invalidates both the compile result and any click-driven Execute.
-    compileEpoch.current++;
-    executionLifecycle.current.invalidate("source changed");
-    dependencyAbort.current?.abort(createAbortError("source changed"));
-    setExecuting(false);
-    setDependencyProgress(null);
-    setDependencyPackageNames([]);
-    setSource(next);
+    latestSource.current.update(next, () => {
+      // Typing invalidates both the compile result and any click-driven Execute.
+      compileEpoch.current++;
+      executionLifecycle.current.invalidate("source changed");
+      dependencyAbort.current?.abort(createAbortError("source changed"));
+      setExecuting(false);
+      setDependencyProgress(null);
+      setDependencyPackageNames([]);
+      setSource(next);
+    });
   }, []);
 
   const updateOptions = useCallback((next: ITransformOptions) => {

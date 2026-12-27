@@ -42,6 +42,14 @@
     "failures": ["output of src/main.mts"]
   },
   {
+    "issue": 3623,
+    "tests": [
+      "tests/test-playground/src/features/test_playground_console_describes_a_message_once.ts"
+    ],
+    "revert": ["packages/playground/src/react/ConsoleViewer.tsx"],
+    "failures": ["getter calls"]
+  },
+  {
     "issue": 3616,
     "tests": [
       "packages/lint/linthost/rules_find_every_form_they_document_test.go"

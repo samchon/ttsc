@@ -8,28 +8,40 @@ import { PlaygroundSource } from "../../../../packages/playground/src/react/inte
  * Reset during a compile cancelled it, and React ran no effect for the equal
  * text, so the result pane stayed blank (samchon/ttsc#3623).
  *
- * 1. Give the first text again and require neither a change nor a new version.
- * 2. Give another text and require both.
+ * 1. Give the first text again and require neither the work of a change nor a new
+ *    version.
+ * 2. Give another text and require both, with the new text already in place when
+ *    the work runs.
  * 3. Return to the first text and require a third version.
  *
- * @evidence contracts/testing.md#behavioral-verification The returned decision, the text and the version are read after each update; the shell cancels work only for a true decision.
+ * @evidence contracts/testing.md#behavioral-verification The runs of the work, the text and the version are read after each update; the shell passes what cancels a compile as that work.
  * @evidence contracts/testing.md#independent-expectations React documents that setting an equal state runs no effect, so an equal text must not cancel.
  * @evidence contracts/testing.md#distinguishing-cases The first text is given while it is shown and again after another one was.
  * @evidence contracts/testing.md#execution-ownership This unit drives the state object of the shell in process; React does not run.
  */
 export const test_playground_source_ignores_an_equal_text = () => {
   const source = new PlaygroundSource("a");
+  const seen: [text: string, version: number][] = [];
+  const update = (next: string): void =>
+    source.update(next, () => seen.push([source.text, source.version]));
+
   const first = source.version;
-  assert.equal(source.update("a"), false);
+  update("a");
+  assert.deepEqual(seen, [], "an equal text ran the work of a change");
   assert.equal(source.version, first);
 
-  assert.equal(source.update("b"), true);
-  assert.equal(source.text, "b");
+  update("b");
   const second = source.version;
   assert.notEqual(second, first);
-  assert.equal(source.update("b"), false);
+  assert.deepEqual(seen, [["b", second]]);
+  update("b");
+  assert.equal(seen.length, 1);
 
-  assert.equal(source.update("a"), true);
-  assert.equal(source.text, "a");
-  assert.equal(new Set([first, second, source.version]).size, 3);
+  update("a");
+  const third = source.version;
+  assert.deepEqual(seen, [
+    ["b", second],
+    ["a", third],
+  ]);
+  assert.equal(new Set([first, second, third]).size, 3);
 };
