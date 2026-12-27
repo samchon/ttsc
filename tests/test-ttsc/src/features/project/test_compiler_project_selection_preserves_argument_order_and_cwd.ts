@@ -95,7 +95,8 @@ export async function test_compiler_project_selection_preserves_argument_order_a
       assert.equal(projections, 1, "one projection of the direct frame");
       assert.equal(direct.project.path, expected);
       assert.equal(direct.compilerArgsCwd, path.dirname(expected));
-      assert.deepEqual(direct.inspectedArgs, passthrough);
+      assert.deepEqual(direct.args, passthrough);
+      assert.deepEqual([...direct.assignments], [["outDir", "@scalar"]]);
       if (expected === configA) {
         assert.ok(direct.project.configSelectionInputs?.has(nearer));
         fs.writeFileSync(nearer, "{}");

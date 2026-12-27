@@ -91,10 +91,10 @@ export const test_ttsc_sidecar_env_owns_the_compiler_and_linked_plugin_manifest 
     >[2] = {
       compilerSelection: {
         args: [],
+        assignments: new Map(),
         passthrough: [],
         compilerArgsCwd: projectRoot,
         inspectionError: undefined,
-        inspectedArgs: [],
         observations: new Map(),
         project,
         projectGuard: [],

@@ -29,7 +29,8 @@ export namespace CompilerProjectSelection {
    * validation. Positional discovery starts at the supplied file until an
    * observed project assignment selects another config. Explicit
    * resolvedProject callers retain their independent API authority.
-   * Observations are sequential and do not pin bytes across a later producer.
+   * A watch uses the selected assignments for every reference. Observations
+   * are sequential and do not pin bytes across a later producer.
    *
    * @evidence contracts/common.md#principled-implementation Existing schema occurrence metadata and observed response inspection establish ordered canonical project assignments; one selected config is returned separately from the retained compiler argument cwd.
    * @evidence contracts/common.md#clear-and-simple-design One invocation record carries project, original transport, inspection projection and response observations to build and watch consumers.
@@ -109,7 +110,7 @@ export namespace CompilerProjectSelection {
         inspectionError = error;
       }
     }
-    const assignments =
+    const assignments: ReadonlyMap<string, unknown> =
       inspectionError !== undefined
         ? new Map<string, unknown>()
         : expand
@@ -147,10 +148,10 @@ export namespace CompilerProjectSelection {
     }
     return {
       args,
+      assignments,
       passthrough: [...passthrough],
       compilerArgsCwd,
       inspectionError,
-      inspectedArgs: inspected.args,
       observations: inspected.observations,
       project,
       projectGuard,

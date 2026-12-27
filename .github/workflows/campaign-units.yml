@@ -3641,6 +3641,7 @@ jobs:
             'test-unplugin' = 'linux_watch_,linux_directory_observer_,input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags,vite_compiler_watch_preserves_race_and_fallback_lifetimes'
             'test-ttsc' = @(
               'watch_type_check_reports,shown_options,ordinary_builds'
+              'watch_topology_keeps_an_unmoved_membership,watch_topology_keeps_newer_equal,watch_topology_models_effective,watch_topology_asks_for_imports,ttsc_sidecar_env_owns'
               'watch_paths_select_outermost_directories_by_prefix,watch_topology_follows_links_and_replaced_directories'
               'watch_topology_hears_a_package_it_watches_leave,watch_topology_hears_edits_before_the_streams_deliver_them'
               'watch_topology_reports_one_reload_per_config_write_across_lanes,watch_topology_attributes_reconciled_project_changes_to_actual_inputs'
@@ -4147,7 +4148,25 @@ jobs:
             git restore --source=HEAD --worktree -- @environmentOwners
             if ($LASTEXITCODE) { throw 'Cannot restore compiler environment sharing' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment)
+          $listingRequest = [pscustomobject]@{
+            issue = '3492'
+            unit = 'test-ttsc'
+            name = 'watch_topology_qualifies_listings_by_the_compiler_request'
+            reason = 'reused a stale library listing'
+          }
+          $listingOwners = @(
+            'packages/ttsc/src/compiler/internal/project/CompilerProjectSelection.ts'
+            'packages/ttsc/src/launcher/internal/watch/WatchTopology.ts'
+          )
+          try {
+            git restore --source=d4c8496264ec7b3e19bdf82f8656e97ffb4c9597 --worktree -- @listingOwners
+            if ($LASTEXITCODE) { throw 'Cannot restore the former listing lookup' }
+            Invoke-AuditedUnits 'd4c849626' @($listingRequest)
+          } finally {
+            git restore --source=HEAD --worktree -- @listingOwners
+            if ($LASTEXITCODE) { throw 'Cannot restore the current listing lookup' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

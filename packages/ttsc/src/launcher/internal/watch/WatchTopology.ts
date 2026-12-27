@@ -8,7 +8,6 @@ import { compilerIncludeDirectories } from "../../../compiler/internal/input/com
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { normalizeCompilerEnumValue } from "../../../flags/normalizeCompilerEnumValue";
-import { readCompilerOptionValues } from "../../../flags/readCompilerOptionValues";
 import { type ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createCaseSensitivityObservations } from "../../../internal/pathIdentity/createCaseSensitivityObservations";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
@@ -806,13 +805,15 @@ export class WatchTopology {
         (file) => this.resolved?.imports.unchecked(file) === true,
         this.resolved?.imports.jsx,
       );
+      const root = this.compilerListings.values().next().value;
       this.unresolvedImports.follow(
         imports === "" && silent === ""
           ? ""
           : [
               imports,
               this.silentImports.lookupKey,
-              this.compilerListings.values().next().value?.selection ?? "",
+              root?.selection ?? "",
+              root?.question ?? "",
             ].join("\0"),
       );
     } catch (error) {
@@ -878,7 +879,7 @@ export class WatchTopology {
    * @evidence contracts/common.md#meaningful-documentation Native prose states notification gating, thrown errors and registration error ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler processes use explicit argv/env; native APIs own path grammar and backend differences. Lexical membership uses measured component case policy, keeping unknown names and symlink aliases distinct instead of folding all Windows paths.
    * @evidence contracts/performance.md#efficient-algorithms Project/reference configuration discovery, output inference and supplied/native compiler listing precede indexed comparisons. A changed compiler file set with stable selection pays two membership walks, sorts only added and removed paths, and checks the bytes and owners of reload files before reusing selection. That check starts no listing. Fixed output files scale with projects and inferred outputs with compiler inputs. Native path work, Windows outermost-directory selection (directory count times key length, #2013) and extra/project watcher reconciliation retain their delegated costs without a file-count or deadline cap.
-   * @evidence contracts/performance.md#reuse-equivalent-work Matching build reports retain healthy project subscriptions. Registration failures and uncovered roots keep the retry path. New compiler files share up to four concurrent readers (#2118). Initial reports classify only edits after the read and preserve independent project baselines. Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. One current root selection shares response inspection across referenced-project output queries; response observations are checked again after membership and never cached across refreshes. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing. Under an unchanged selection the new topology is the previous one revised by the members that came or went (#2149), and a registration examines only the files it covered (#2150).
+   * @evidence contracts/performance.md#reuse-equivalent-work Matching build reports retain healthy project subscriptions. Registration failures and uncovered roots keep the retry path. New compiler files share up to four concurrent readers (#2118). Initial reports classify only edits after the read and preserve independent project baselines. Existing live watchers and unchanged fingerprints are reused by key; one fresh synchronous transaction shares parent case probes across membership, output and directory keys. Each refresh projects the root arguments once for all references. Reuse compares fresh response observations and override entries with the original listing request and checks the parsed config. Background results face the same comparison (#3492). Membership reads recheck response observations before publication. Registration microtasks coalesce gap work, and list again only when a newly covered directory holds a compiler-readable entry no read saw (#2016); a reporting build that follows a refresh re-resolves membership after its registration in place of a second listing, and answers a root project nothing listed in place of a startup listing. Under an unchanged selection the new topology is the previous one revised by the members that came or went (#2149), and a registration examines only the files it covered (#2150).
    * @evidence contracts/performance.md#bound-retention-and-release-resources The latest listing retains native paths, fully rooted report spellings and a lazy ownership set per project. Current snapshots prune removed members and synchronization attempts obsolete handle closure, keeping old coverage after incomplete registration. Current/recovery populations and observations have no size cap; supplied close/error callbacks can throw and close does not await backend completion. State remains owner-held until released.
    */
   public refresh(
@@ -1410,10 +1411,8 @@ export class WatchTopology {
     const next = resolveWatchTopology(
       this.options,
       this.lexicalIdentities,
-      (project, options) => {
-        const question = listingQuestion(project, options);
+      (project, options, question, selection) => {
         const last = this.compilerListings.get(project.path);
-        const selection = JSON.stringify(project);
         // Resolved root first, so a referenced project sees whether any config
         // before it moved. A build can report before that config's event.
         moved ||= last?.selection !== selection;
@@ -1449,6 +1448,7 @@ export class WatchTopology {
         // the registration's inspection.
         const reuse =
           last?.question === question &&
+          last.selection === selection &&
           last.pending !== true &&
           (reuseListings || (built && !moved && !last.stale));
         if (
@@ -1466,7 +1466,9 @@ export class WatchTopology {
           firstListing = true;
           firstListingSince = last.pendingSince;
         }
-        const background = this.backgroundListings?.get(question);
+        const candidate = this.backgroundListings?.get(selection);
+        const background =
+          candidate?.question === question ? candidate : undefined;
         const since =
           root !== undefined
             ? (report.readSince ?? last?.since)
@@ -4361,19 +4363,22 @@ export class WatchTopology {
       } catch {
         // The refresh below reads the same selection and reports its failure.
       }
-      for (const project of selected?.projects ?? []) {
-        const since = Date.now();
-        const question = listingQuestion(project, selected!.options);
-        try {
-          const inputs = await this.getCompilerInputsInBackground(
-            project,
-            selected!.options,
-          );
-          listings.set(question, { inputs, since });
-        } catch (error) {
-          listings.set(question, { error, since });
+      if (selected !== undefined) {
+        const question = listingQuestion(selected);
+        for (const project of selected.projects) {
+          const since = Date.now();
+          const selection = listingSelection(project);
+          try {
+            const inputs = await this.getCompilerInputsInBackground(
+              project,
+              selected.options,
+            );
+            listings.set(selection, { question, inputs, since });
+          } catch (error) {
+            listings.set(selection, { question, error, since });
+          }
+          if (this.closed) return;
         }
-        if (this.closed) return;
       }
       // Each refresh publishes a new map but can share every input array
       // with the previous report (#3177).
@@ -6771,7 +6776,7 @@ type MembershipQuestion = {
   named: boolean;
 };
 
-type BackgroundListing = { since: number } & (
+type BackgroundListing = { question: string; since: number } & (
   | { inputs: string[] }
   | { error: unknown }
 );
@@ -6871,24 +6876,27 @@ type CompilerListing = {
 };
 
 /**
- * Everything a compiler listing of `project` is asked with: the project, and
- * each option `listCompilerInputs` passes to the compiler. Two refreshes with
- * the same question ask the compiler the same thing; only the disk can answer
- * them differently.
+ * One compiler request for all references. A response file can change while
+ * its token stays the same. An own undefined override masks an inherited
+ * variable and would disappear from a serialized object (#3492).
  */
-function listingQuestion(
-  project: ITtscParsedProjectConfig,
-  options: Parameters<typeof listCompilerInputs>[1],
-): string {
+function listingQuestion({
+  options,
+  selection,
+}: ReturnType<typeof resolveWatchProjects>): string {
   return JSON.stringify([
-    project.path,
-    project.root,
     options.binary ?? null,
     options.compilerArgsCwd ?? null,
-    options.env ?? null,
+    Object.entries(options.env ?? {}),
     options.passthrough ?? null,
     options.pinCompilerProject ?? null,
+    [...selection.observations],
   ]);
+}
+
+/** Include the inherited declarations that merged compiler options omit. */
+function listingSelection(project: ITtscParsedProjectConfig): string {
+  return JSON.stringify([project, [...(project.configFiles ?? [])]]);
 }
 
 type CompilerFileMovement = {
@@ -6924,26 +6932,41 @@ function resolveWatchProjects(
 function resolveWatchTopology(
   options: WatchTopologyOptions,
   identities: ProjectInputPathIdentityContext,
-  getCompilerInputs: typeof listCompilerInputs,
+  getCompilerInputs: (
+    project: ITtscParsedProjectConfig,
+    options: WatchTopologyOptions,
+    question: string,
+    selection: string,
+  ) => string[],
   previous?: ResolvedWatchTopology,
 ): ResolvedWatchTopology {
   const selected = resolveWatchProjects(options, identities);
   const { projects, selection } = selected;
   options = selected.options;
-  let analysisOnly = options.emit === false;
-  const inspected = watchCompilerOptions(selection, options);
-  const inputs = projects.map((project) => {
-    const compilerInputs = getCompilerInputs(project, options);
+  const question = listingQuestion(selected);
+  const selections = projects.map(listingSelection);
+  const inputs = projects.map((project, index) => {
+    const compilerInputs = getCompilerInputs(
+      project,
+      options,
+      question,
+      selections[index]!,
+    );
     CompilerProjectSelection.assertCurrent(selection);
     return compilerInputs;
   });
-  const basis = JSON.stringify([
-    options,
-    projects,
-    inspected,
-    // What the merged options leave out, such as `include`.
-    projects.map(({ configFiles }) => [...(configFiles ?? [])]),
-  ]);
+  // JSON strings escape newlines, so the parts need no second encoding.
+  const basis = [
+    JSON.stringify([
+      options.cwd,
+      options.files,
+      options.emit,
+      options.outDir,
+      options.tsconfig,
+    ]),
+    question,
+    ...selections,
+  ].join("\n");
   // Equal listings share their arrays. Keep the project order without
   // serializing every source path on every warm build (#2118).
   if (
@@ -6965,21 +6988,26 @@ function resolveWatchTopology(
   const roots: string[] = [];
   const listed = new Map<string, string>();
   const emits: (EffectiveCompilerEmit | undefined)[] = [];
+  const { assignments, observations } = selection;
+  const analysisOnly =
+    passthroughBooleanOption(assignments, "--noEmit") ??
+    (options.emit === undefined
+      ? selection.project.compilerOptions.noEmit === true
+      : options.emit === false);
   for (const [index, project] of projects.entries()) {
     const compilerInputs = inputs[index]!;
-    if (project === projects[0]) {
-      analysisOnly = watchTopologyAnalysisOnly(inspected.options, project);
-    }
     roots.push(project.root);
     addPaths(files, project.configPaths, identities);
     addPaths(reloadFiles, project.configPaths, identities);
-    addPaths(files, inspected.responseFiles, identities);
-    addPaths(reloadFiles, inspected.responseFiles, identities);
+    if (index === 0) {
+      addPaths(files, observations.keys(), identities);
+      addPaths(reloadFiles, observations.keys(), identities);
+    }
     addPaths(files, compilerInputs, identities, listed);
     // A positional build writes into a private directory and copies out one
     // file, so the project's own outputs are not its products.
     if (options.files.length !== 0) continue;
-    const emit = effectiveCompilerEmit(project, inspected.options);
+    const emit = effectiveCompilerEmit(project, options, assignments);
     if (!analysisOnly && (emit.javascript || emit.declaration))
       emits[index] = emit;
     const compilerOutputs = resolveCompilerOutputs(project, emit);
@@ -7038,7 +7066,7 @@ function resolveWatchTopology(
   return {
     analysisOnly,
     basis,
-    imports: unspokenImports(inspected.options, projects[0]!),
+    imports: unspokenImports(assignments, selection.project),
     inputs,
     mapped: contentMapperSuffixes(projects),
     directories,
@@ -7188,39 +7216,6 @@ function reviseWatchTopology(
   };
 }
 
-/**
- * Share the root selection's observed options across its referenced projects.
- * The original request still reaches the compiler-input operation. Positional
- * output placement remains the single-file launcher's own copy policy.
- */
-function watchCompilerOptions(
-  selection: ReturnType<typeof CompilerProjectSelection.read>,
-  options: WatchTopologyOptions,
-): {
-  options: WatchTopologyOptions;
-  responseFiles: readonly string[];
-} {
-  return {
-    options: { ...options, passthrough: selection.inspectedArgs },
-    responseFiles: [...selection.observations.keys()],
-  };
-}
-
-function watchTopologyAnalysisOnly(
-  options: WatchTopologyOptions,
-  project: ITtscParsedProjectConfig,
-): boolean {
-  const noEmit =
-    passthroughBooleanOption(
-      readCompilerOptionValues(options.passthrough).values,
-      "--noEmit",
-    ) ??
-    (options.emit === undefined
-      ? project.compilerOptions.noEmit === true
-      : options.emit === false);
-  return noEmit;
-}
-
 type UnspokenImports = {
   /** The runtime JSX imports, when the options select one. */
   jsx: string | undefined;
@@ -7236,10 +7231,9 @@ type UnspokenImports = {
  * the check itself only costs the scan of its imports.
  */
 function unspokenImports(
-  options: WatchTopologyOptions,
+  values: ReadonlyMap<string, unknown>,
   project: ITtscParsedProjectConfig,
 ): UnspokenImports {
-  const { values } = readCompilerOptionValues(options.passthrough);
   const option = (name: string): unknown =>
     values.has(name) ? values.get(name) : project.compilerOptions[name];
   const implicitAny = option("noImplicitAny");
@@ -7470,9 +7464,9 @@ type EffectiveCompilerEmit = {
 function effectiveCompilerEmit(
   project: ITtscParsedProjectConfig,
   options: WatchTopologyOptions,
+  passthrough: ReadonlyMap<string, unknown>,
 ): EffectiveCompilerEmit {
   const compilerOptions = project.compilerOptions;
-  const passthrough = readCompilerOptionValues(options.passthrough).values;
   const noEmit =
     passthroughBooleanOption(passthrough, "--noEmit") ??
     (options.emit === false
