@@ -58,7 +58,8 @@ func printArrowFunction(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if arrow == nil || arrow.Body == nil {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
-  if arrowBodyBreaksAfterArrow(arrow.Body) {
+  if arrowBodyBreaksAfterArrow(arrow.Body) || isPrintedCast(arrow.Body) {
+    // Prettier moves a cast behind `=>` too, but never hugs an arrow for one.
     return printArrowWithBreakableExpressionBody(ctx, node, arrow.Body)
   }
   return printFunctionLike(ctx, node, arrow.Body)
@@ -231,6 +232,49 @@ func printParenthesizedExpression(ctx *PrintContext, node *shimast.Node) (Doc, b
   }
   inner, covered := PrintNode(ctx, paren.Expression)
   return Concat(Text("("), inner, Text(")")), covered
+}
+
+// isPrintedCast reports whether printCast lays node out. An assertion that the
+// parser read from a JSDoc comment has no text of its own. Prettier breaks
+// behind the `>` of `<T>x` unless an object or an array follows, so only those
+// two are printed.
+func isPrintedCast(node *shimast.Node) bool {
+  switch node.Kind {
+  case shimast.KindAsExpression, shimast.KindSatisfiesExpression:
+    return !isJSDocCast(node)
+  case shimast.KindTypeAssertionExpression:
+    switch node.Expression().Kind {
+    case shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression:
+      return true
+    }
+  }
+  return false
+}
+
+// printCast renders `expr as T`, `expr satisfies T` and `<T>expr`. The type is
+// copied and the expression is dispatched, so `{ … } as T` breaks inside its
+// braces. The third return value is false for a cast that isPrintedCast leaves
+// to the verbatim fallback, or one that holds a comment beside its parts.
+//
+// The second return value is the `covered` flag: see PrintNode.
+func printCast(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
+  if !isPrintedCast(node) || listHasInterItemComments(ctx, node) {
+    return Doc{}, false, false
+  }
+  cast := node.Type()
+  typeDoc, covered := verbatim(ctx, cast), !nodeSpansMultipleLines(ctx, cast)
+  if ctx.drops(covered) {
+    return typeDoc, false, true
+  }
+  inner, innerCovered := PrintNode(ctx, node.Expression())
+  covered = covered && innerCovered
+  switch node.Kind {
+  case shimast.KindAsExpression:
+    return Concat(inner, Text(" as "), typeDoc), covered, true
+  case shimast.KindSatisfiesExpression:
+    return Concat(inner, Text(" satisfies "), typeDoc), covered, true
+  }
+  return Concat(Text("<"), typeDoc, Text(">"), inner), covered, true
 }
 
 // printBlock renders a `{ … }` block statement. A statement-free block

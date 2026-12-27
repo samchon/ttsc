@@ -1,6 +1,9 @@
 package linthost
 
 import (
+  "slices"
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -187,6 +190,11 @@ func printArgList(ctx *PrintContext, list *shimast.NodeList, addComma bool, deco
     covered = covered && childCovered
     items = append(items, doc)
   }
+  if isReactHookDepsCall(list.Nodes) {
+    // Prettier joins these arguments and offers no other shape: the callback and
+    // the dependencies each break inside their own brackets.
+    return Concat(Text("("), Join(Text(", "), items), Text(")")), covered
+  }
   // Last-argument hugging wins when both predicates match; first-arg
   // hugging only applies to the two-argument `callback, simpleArg` shape.
   // Decline last-arg hugging when a leading argument forces the call
@@ -238,15 +246,8 @@ func printArgList(ctx *PrintContext, list *shimast.NodeList, addComma bool, deco
     HugLastBreakClose: hugLastBreakClose,
     HugLastForce:      forceHugLast,
     HugFirst:          hugFirst,
-    // A non-empty array second argument reaches HugFirst only via the
-    // React-hook deps branch of shouldHugFirstArgument; let that deps array
-    // break one-per-line instead of being pinned flat on the close line.
-    HugFirstTrailingBreaks: hugFirst && len(list.Nodes) == 2 &&
-      list.Nodes[1] != nil &&
-      list.Nodes[1].Kind == shimast.KindArrayLiteralExpression,
-    HugFirstForce: hugFirst && isReactHookDepsCall(list.Nodes),
-    ForceBreak:    forceFnBreak,
-    BlankBefore:   blankBeforeItems(ctx.Source, list.Nodes),
+    ForceBreak:        forceFnBreak,
+    BlankBefore:       blankBeforeItems(ctx.Source, list.Nodes),
   }
   return printList(ctx, shape), covered
 }
@@ -499,16 +500,16 @@ func isUseMemoArrowArrayShape(args []*shimast.Node) bool {
     args[1].Kind == shimast.KindArrayLiteralExpression
 }
 
-// isReactHookDepsCall reports the React-hook deps shape Prettier hugs WITHOUT an
-// exploded fallback: exactly two arguments, the first a ZERO-parameter
-// block-bodied arrow, the second an array literal (`useEffect(() => { … },
-// [deps])`). Prettier's isReactHookCallWithDepsArray / isValidHookCallbackAndDepsFormat
-// keys on this and never explodes the args — it keeps the callback hugged and
-// lets the open line overflow. A parameterized callback (`subscribe((e) => { … },
-// [])`) is NOT this shape and keeps the fallback, so the zero-parameter +
-// block-body gate is load-bearing (distinct from isUseMemoArrowArrayShape and
-// from the HugFirstTrailingBreaks array check).
+// isReactHookDepsCall reports the arguments of a React hook that Prettier never
+// explodes (isReactHookCallWithDepsArray): a block-bodied arrow without
+// parameters, then an array literal, as in `useEffect(() => { … }, [deps])`. A
+// name may stand before them, as in `useImperativeHandle(ref, () => { … },
+// [deps])`. A callback with a parameter (`subscribe((e) => { … }, [])`) is not
+// this shape.
 func isReactHookDepsCall(args []*shimast.Node) bool {
+  if len(args) == 3 && args[0] != nil && args[0].Kind == shimast.KindIdentifier {
+    args = args[1:]
+  }
   if len(args) != 2 || args[0] == nil || args[1] == nil {
     return false
   }
@@ -536,7 +537,8 @@ func anyLeadingItemBreaks(items []Doc) bool {
 // literal, a function expression, or an arrow function whose body has an
 // expandable layout. A block/object/array body also hugs the closing paren; a
 // call/conditional/JSX body breaks after `=>` and closes the outer list on its
-// own line. Hugging only applies when the argument is genuinely last.
+// own line. A cast around such a shape hugs as the shape does. Hugging only
+// applies when the argument is genuinely last.
 //
 // An arrow with any other expression body (`(x) => x.id`) is deliberately
 // excluded. It carries no internal break point, so the hugging shape would pin
@@ -547,7 +549,7 @@ func shouldHugLastArgument(args []*shimast.Node) bool {
     return false
   }
   last := args[len(args)-1]
-  if last == nil || !lastArgHuggableShape(last) {
+  if last == nil || !couldExpandArg(last, false) {
     return false
   }
   // Prettier's shouldGroupLastArg declines only when the penultimate argument
@@ -556,7 +558,7 @@ func shouldHugLastArgument(args []*shimast.Node) bool {
   // A different-kind penultimate (an arrow before an object, `@OneToMany(() =>
   // P, (p) => p.c, { … })`, or a plain `foo(a, b, { … })`) still hugs.
   if len(args) >= 2 {
-    if pen := args[len(args)-2]; pen != nil && pen.Kind == last.Kind {
+    if pen := args[len(args)-2]; pen != nil && stripParens(pen).Kind == last.Kind {
       return false
     }
     // Prettier's shouldExpandLastArg also declines a CONCISELY-PRINTED numeric
@@ -572,66 +574,67 @@ func shouldHugLastArgument(args []*shimast.Node) bool {
   return true
 }
 
-// lastArgHuggableShape reports whether `node` has a Prettier-style expandable
-// last-argument layout. Objects, arrays, and functions expand internally; an
-// arrow with a call/conditional/JSX body can break immediately after `=>`.
-// Other concise arrows (`(x) => x.id`) have no internal break point and are
-// excluded so an overflowing call can use the ordinary exploded list.
-func lastArgHuggableShape(last *shimast.Node) bool {
-  switch last.Kind {
+// couldExpandArg ports Prettier's predicate of the same name (call-arguments.js):
+// whether an argument has a layout that opens on the line of the call. Objects,
+// arrays and functions expand inside their brackets, and an arrow with a
+// call/conditional/JSX body can break after `=>`. Any other concise arrow
+// (`(x) => x.id`) has no break point, so an overflowing call explodes its list.
+//
+// inChain is set for the body of another arrow (`(a) => (b) => { … }`). There an
+// expression body is no reason to hug. Prettier still hugs a JSX body, which
+// this printer cannot keep beside the last `=>`, so it is left out.
+func couldExpandArg(arg *shimast.Node, inChain bool) bool {
+  switch arg.Kind {
   case shimast.KindFunctionExpression:
     return true
   case shimast.KindObjectLiteralExpression:
-    // Prettier's couldExpandArg requires a NON-EMPTY object (`properties.length
-    // > 0`); an empty `{}` is not expandable, so `foo(a, b, {})` explodes the
-    // list rather than hugging. (Inter-item comments route to verbatim, so the
-    // hasComment branch is moot here.)
-    if obj := last.AsObjectLiteralExpression(); obj != nil {
-      return obj.Properties != nil && len(obj.Properties.Nodes) > 0
-    }
-    return false
+    // An empty `{}` does not expand, so `foo(a, b, {})` explodes the list. The
+    // same holds for an empty array.
+    obj := arg.AsObjectLiteralExpression()
+    return obj != nil && obj.Properties != nil && len(obj.Properties.Nodes) > 0
   case shimast.KindArrayLiteralExpression:
-    // Likewise a non-empty array; an empty `[]` is not expandable.
-    if arr := last.AsArrayLiteralExpression(); arr != nil {
-      return arr.Elements != nil && len(arr.Elements.Nodes) > 0
-    }
-    return false
+    arr := arg.AsArrayLiteralExpression()
+    return arr != nil && arr.Elements != nil && len(arr.Elements.Nodes) > 0
+  case shimast.KindAsExpression, shimast.KindSatisfiesExpression, shimast.KindTypeAssertionExpression:
+    inner := arg.Expression()
+    return inner != nil && !isJSDocCast(arg) && couldExpandArg(stripParens(inner), false)
   case shimast.KindArrowFunction:
-    arrow := last.AsArrowFunction()
+    arrow := arg.AsArrowFunction()
     if arrow == nil || arrow.Body == nil {
       return false
     }
-    body := arrow.Body
-    // `(x) => ({ … })` parenthesizes its object body; hug on the inner
-    // expression, mirroring Prettier's couldExpandArg.
-    if body.Kind == shimast.KindParenthesizedExpression {
-      if p := body.AsParenthesizedExpression(); p != nil && p.Expression != nil {
-        body = p.Expression
-      }
+    // The parentheses of `(x) => ({ … })` are no node of Prettier's tree.
+    body := stripParens(arrow.Body)
+    // A return type that names another type may itself be long. Prettier hugs
+    // behind one only for a block that holds statements. A keyword, union, array
+    // or literal type does not count.
+    if arrow.Type != nil && arrow.Type.Kind == shimast.KindTypeReference && !isNonEmptyBlock(body) {
+      return false
     }
     switch body.Kind {
-    case shimast.KindBlock:
-      // A block-bodied arrow hugs regardless of any return-type annotation.
-      return true
-    case shimast.KindObjectLiteralExpression,
+    case shimast.KindBlock,
+      shimast.KindObjectLiteralExpression,
       shimast.KindArrayLiteralExpression:
-      // An object/array-bodied arrow hugs unless its return type is a type
-      // REFERENCE. Prettier's couldExpandArg gates only on
-      // `returnType.typeAnnotation.type === "TSTypeReference"`, so a keyword,
-      // union, array, or literal return type (`map((r): void => ({ … }))`)
-      // still hugs while a named-reference return (`map((r): Foo => ({ … })))`)
-      // explodes the whole list. A block body hugs regardless (handled above).
-      return arrow.Type == nil || arrow.Type.Kind != shimast.KindTypeReference
+      return true
+    case shimast.KindArrowFunction:
+      return couldExpandArg(body, true)
     }
-    return arrowBodyBreaksAfterArrow(body)
+    return !inChain && arrowBodyBreaksAfterArrow(body)
   }
-  // DEFERRED (architectural, not a one-line predicate fix; do not re-add to the
-  // switch above without the supporting layout work):
-  //   - A trailing `as`/`satisfies` cast wrapping a huggable last argument.
-  //     Prettier's couldExpandArg recurses into the cast, but ttsc does not
-  //     dispatch KindAsExpression (it prints verbatim), so forceBreakFirstGroup
-  //     finds no group and the hug is inert. Needs a cast printer first.
   return false
+}
+
+// isNonEmptyBlock reports whether node is a block with a statement other than
+// `;`. A block that holds only a comment is printed as it is written, so its
+// answer never matters.
+func isNonEmptyBlock(node *shimast.Node) bool {
+  if node.Kind != shimast.KindBlock {
+    return false
+  }
+  block := node.AsBlock()
+  return block != nil && block.Statements != nil && slices.ContainsFunc(block.Statements.Nodes, func(statement *shimast.Node) bool {
+    return statement != nil && statement.Kind != shimast.KindEmptyStatement
+  })
 }
 
 // shouldHugFirstArgument reports whether a call's argument list takes
@@ -641,10 +644,11 @@ func lastArgHuggableShape(last *shimast.Node) bool {
 // open paren and flows `, target)` after its closing brace, instead of
 // exploding both arguments onto their own lines.
 //
-// Mirrors Prettier's shouldGroupFirstArg: it declines when the second
+// Mirrors Prettier's shouldExpandFirstArg: it declines when the second
 // argument is itself a function, arrow, conditional, or any expandable
 // shape, so `both(() => {}, () => {})` falls through to the exploded
-// list rather than hugging.
+// list rather than hugging. A hook with its dependencies was printed before
+// (see isReactHookDepsCall).
 func shouldHugFirstArgument(ctx *PrintContext, args []*shimast.Node) bool {
   if len(args) != 2 {
     return false
@@ -653,22 +657,8 @@ func shouldHugFirstArgument(ctx *PrintContext, args []*shimast.Node) bool {
   if first == nil || second == nil {
     return false
   }
-  if !isFirstArgHuggableCallback(first) {
-    return false
-  }
-  // A NON-EMPTY array trailing arg hugs only in Prettier's React-hook deps
-  // shape (isReactHookCallWithDepsArray): a ZERO-parameter arrow callback plus
-  // an array, e.g. `useEffect(() => { … }, [a, b])`. With a parameter the call
-  // explodes (`subscribe((event) => { … }, [a, b])`), and a function expression
-  // (not an arrow) never qualifies. An EMPTY array falls through to
-  // isSimpleTrailingArg.
-  if second.Kind == shimast.KindArrayLiteralExpression {
-    if arr := second.AsArrayLiteralExpression(); arr != nil &&
-      arr.Elements != nil && len(arr.Elements.Nodes) > 0 {
-      return first.Kind == shimast.KindArrowFunction && len(first.Parameters()) == 0
-    }
-  }
-  return isSimpleTrailingArg(ctx, second)
+  return isFirstArgHuggableCallback(first) &&
+    isHopefullyShortArg(ctx, second) && !couldExpandArg(stripParens(second), false)
 }
 
 // isFirstArgHuggableCallback reports whether `node` is the callback shape
@@ -686,115 +676,52 @@ func isFirstArgHuggableCallback(node *shimast.Node) bool {
   return false
 }
 
-// isSimpleTrailingArg reports whether `node` is a value that may trail a
-// hugged first-argument callback. Prettier hugs the leading callback when
-// the trailing argument is an identifier, member access, literal, `this`,
-// or an EMPTY array/object literal. It also accepts a short call/new (at
-// most one value argument) and a short arithmetic/logical expression
-// (`setTimeout(fn, 1000 - x)`). A function, arrow, conditional, a non-empty
-// array, or a non-empty object literal is excluded, so first-argument hugging
-// declines and the whole list explodes. (A non-empty array after a
-// zero-parameter arrow is the React-hook deps shape, hugged earlier in
-// shouldHugFirstArgument and never routed here.)
-//
-// The call/new case rides the close line: the conditional-group fit check
-// only measures an option's first line, so a hugged-first option whose
-// trailing call overflows the closing line is still selected. Prettier
-// accepts the same trade for a short trailing call.
-func isSimpleTrailingArg(ctx *PrintContext, node *shimast.Node) bool {
+// isHopefullyShortArg ports Prettier's isHopefullyShortCallArgument: whether an
+// argument may follow a hugged callback on its closing line. The layout measures
+// only the first line of a hugged call, so nothing else keeps the closing line
+// short, and Prettier accepts that it overflows.
+func isHopefullyShortArg(ctx *PrintContext, node *shimast.Node) bool {
+  node = stripParens(node)
   switch node.Kind {
-  case shimast.KindIdentifier,
-    shimast.KindStringLiteral,
-    shimast.KindNumericLiteral,
-    shimast.KindBigIntLiteral,
-    shimast.KindTrueKeyword,
-    shimast.KindFalseKeyword,
-    shimast.KindNullKeyword,
-    shimast.KindThisKeyword,
-    shimast.KindPropertyAccessExpression,
-    shimast.KindElementAccessExpression:
-    return true
-  case shimast.KindArrayLiteralExpression:
-    // Only an EMPTY array is simple-trailing (the `[] as T[]` cast idiom).
-    // Prettier's couldExpandArg treats an array with elements as expandable,
-    // so a non-empty array cast (`[x] as number[]`) explodes the list rather
-    // than hugging. The non-empty bare-array deps shape (zero-param arrow) is
-    // handled in shouldHugFirstArgument before reaching here.
-    if arr := node.AsArrayLiteralExpression(); arr != nil {
-      return arr.Elements == nil || len(arr.Elements.Nodes) == 0
-    }
-    return false
-  case shimast.KindAsExpression:
-    // `[] as string[]`: the `reduce(fn, [] as T[])` idiom. Hug when the cast
-    // target is a simple type AND its inner expression is simple at depth 1 —
-    // Prettier's isHopefullyShortCallArgument cast branch is exactly
-    // `isSimpleType(typeAnnotation) && isSimpleCallArgument(node.expression, 1)`.
-    // Depth 1 (not the general isSimpleTrailingArg) is deliberate: it has no
-    // binaryish branch and bottoms a nested call's argument out at depth 0, so
-    // `(a - b) as T` and `makeInit(x) as T[]` are NOT simple and explode.
-    if as := node.AsAsExpression(); as != nil && as.Expression != nil {
-      return isSimpleCallArg(as.Expression, 1) && isSimpleCastType(as.Type)
-    }
-  case shimast.KindSatisfiesExpression:
-    // `[] satisfies T[]`: Prettier's isBinaryCastExpression covers
-    // TSSatisfiesExpression identically to TSAsExpression, so a satisfies cast
-    // takes the same simple-type + depth-1 simple-expression path as `as`.
-    if s := node.AsSatisfiesExpression(); s != nil && s.Expression != nil {
-      return isSimpleCallArg(s.Expression, 1) && isSimpleCastType(s.Type)
-    }
+  case shimast.KindAsExpression, shimast.KindSatisfiesExpression:
+    // `reduce(fn, [] as T[])`. Depth 1 leaves no room for a nested argument, so
+    // `makeInit(x) as T[]` is not short.
+    return isSimpleCastType(node.Type()) && isSimpleCallArg(ctx, node.Expression(), 1)
   case shimast.KindCallExpression, shimast.KindNewExpression:
-    // `reduce(fn, Object.create(null))` / `reduce(fn, new Map<…>())`: Prettier
-    // hugs the first arg over a trailing call/new only when it has at most one
-    // value argument AND that argument is itself structurally simple. Its
-    // isHopefullyShortCallArgument early-rejects >1 args, then falls through to
-    // isSimpleCallArgument (depth 2), so a 1-arg call whose sole argument is a
-    // non-trivial nested call/object/array (`reduce(fn, makeInit(deep(arg)))`)
-    // is NOT simple and the whole list explodes. Type arguments and long names
-    // still do not matter; the close line is allowed to overflow.
-    return callValueArgCount(node) <= 1 && isSimpleCallArg(node, 2)
-  case shimast.KindObjectLiteralExpression:
-    // `reduce(fn, {})`: an EMPTY object literal hugs (Prettier's couldGroupArg
-    // excludes a property-less object); an object with properties expands and
-    // explodes the list instead (`f(fn, { a: 1 })`).
-    if obj := node.AsObjectLiteralExpression(); obj != nil {
-      return obj.Properties == nil || len(obj.Properties.Nodes) == 0
+    if len(node.Arguments()) > 1 {
+      return false
     }
   case shimast.KindBinaryExpression:
-    // `setTimeout(fn, 1000 - ellapsed)`: a SINGLE arithmetic/logical operation
-    // whose two operands are simple leaves rides the close line and hugs. A
-    // chained binary (`60 * 60 * 1000`, an operand itself a binary) is not
-    // simple and explodes the list, matching Prettier's isHopefullyShortCallArgument
-    // (which only treats a binaryish short when both sides are themselves short).
-    if bin := node.AsBinaryExpression(); bin != nil {
-      return isSimpleBinaryOperand(bin.Left) && isSimpleBinaryOperand(bin.Right)
-    }
-  case shimast.KindPrefixUnaryExpression:
-    // `reduce(fn, -1)`: a unary applied to a simple leaf rides the close line.
-    if u := node.AsPrefixUnaryExpression(); u != nil {
-      return isSimpleBinaryOperand(u.Operand)
-    }
+    // `setTimeout(fn, 1000 - elapsed)`. An operand that is a binary expression
+    // itself is not simple, so `60 * 60 * 1000` explodes the list.
+    bin := node.AsBinaryExpression()
+    return bin != nil && bin.OperatorToken != nil &&
+      bin.OperatorToken.Kind != shimast.KindCommaToken && !isAssignmentOperator(bin.OperatorToken.Kind) &&
+      isSimpleCallArg(ctx, bin.Left, 1) && isSimpleCallArg(ctx, bin.Right, 1)
+  case shimast.KindRegularExpressionLiteral:
+    return true
   }
-  return false
+  return isSimpleCallArg(ctx, node, 2)
 }
 
-// isSimpleCallArg ports Prettier's isSimpleCallArgument (utilities/index.js): a
-// depth-bounded structural simplicity check. A node is simple when it is a leaf
-// (identifier, literal, this, member access) or a shallow composite whose parts
-// are simple at a reduced depth — a call/new is simple only when its callee is
-// simple, it has at most `depth` arguments, and every argument is simple at
-// `depth-1`. The recursion floor (`depth <= 0`) is what makes a nested call
-// like `makeInit(deep(arg))` non-simple, so first-argument hugging declines and
-// the list explodes, matching Prettier. A non-empty object is treated as
-// non-simple (its values bottom out below the depth floor anyway — the safe
-// under-match direction). Element access is treated as a simple leaf, matching
-// ttsc's existing member-access handling, rather than recursing into its
-// computed key (a pre-existing, rare residual over-match left out of scope).
-func isSimpleCallArg(node *shimast.Node, depth int) bool {
+// isSimpleCallArg ports Prettier's isSimpleCallArgument (utilities/index.js), a
+// structural check that is bounded by depth. A name or a literal is simple. A
+// member access, `!`, sign or increment is as simple as its parts. A template,
+// object, array, call or `new` is simple when what it holds is simple one level
+// deeper, and a call holds at most depth arguments. At depth 0 nothing is
+// simple, which rejects a nested call like `makeInit(deep(arg))`.
+func isSimpleCallArg(ctx *PrintContext, node *shimast.Node, depth int) bool {
   if node == nil || depth <= 0 {
     return false
   }
+  everyChild := func(children []*shimast.Node) bool {
+    return !slices.ContainsFunc(children, func(child *shimast.Node) bool {
+      return !isSimpleCallArg(ctx, child, depth-1)
+    })
+  }
   switch node.Kind {
   case shimast.KindIdentifier,
+    shimast.KindPrivateIdentifier,
     shimast.KindStringLiteral,
     shimast.KindNumericLiteral,
     shimast.KindBigIntLiteral,
@@ -802,104 +729,52 @@ func isSimpleCallArg(node *shimast.Node, depth int) bool {
     shimast.KindFalseKeyword,
     shimast.KindNullKeyword,
     shimast.KindThisKeyword,
-    shimast.KindElementAccessExpression:
+    shimast.KindSuperKeyword,
+    // The hole of an array.
+    shimast.KindOmittedExpression:
     return true
-  case shimast.KindParenthesizedExpression:
-    if p := node.AsParenthesizedExpression(); p != nil {
-      return isSimpleCallArg(p.Expression, depth)
+  case shimast.KindRegularExpressionLiteral:
+    text := node.Text()
+    return displayWidth(text[1:max(1, strings.LastIndexByte(text, '/'))]) <= 5
+  case shimast.KindNoSubstitutionTemplateLiteral:
+    return !nodeSpansMultipleLines(ctx, node)
+  case shimast.KindTemplateExpression:
+    template := node.AsTemplateExpression()
+    if template == nil || template.TemplateSpans == nil || nodeSpansMultipleLines(ctx, template.Head) {
+      return false
     }
-  case shimast.KindNonNullExpression:
-    // Prettier's isSimpleCallArgument unwraps TSNonNullExpression at the same
-    // depth, so `foo!()` / `target!` recurse into the asserted expression.
-    if n := node.AsNonNullExpression(); n != nil {
-      return isSimpleCallArg(n.Expression, depth)
-    }
+    return !slices.ContainsFunc(template.TemplateSpans.Nodes, func(node *shimast.Node) bool {
+      span := node.AsTemplateSpan()
+      return nodeSpansMultipleLines(ctx, span.Literal) || !isSimpleCallArg(ctx, span.Expression, depth-1)
+    })
+  case shimast.KindParenthesizedExpression, shimast.KindNonNullExpression:
+    return isSimpleCallArg(ctx, node.Expression(), depth)
   case shimast.KindPrefixUnaryExpression:
-    if u := node.AsPrefixUnaryExpression(); u != nil {
-      return isSimpleCallArg(u.Operand, depth)
-    }
+    return isSimpleCallArg(ctx, node.AsPrefixUnaryExpression().Operand, depth)
+  case shimast.KindPostfixUnaryExpression:
+    return isSimpleCallArg(ctx, node.AsPostfixUnaryExpression().Operand, depth)
   case shimast.KindPropertyAccessExpression:
-    // The `.name` half is an identifier (trivially simple); recurse the object
-    // so `a.b(x, y).c` (a member of a multi-argument call) is correctly not
-    // simple, matching Prettier's member recursion.
-    if m := node.AsPropertyAccessExpression(); m != nil {
-      return isSimpleCallArg(m.Expression, depth)
-    }
+    return isSimpleCallArg(ctx, node.Expression(), depth)
+  case shimast.KindElementAccessExpression:
+    return isSimpleCallArg(ctx, node.Expression(), depth) &&
+      isSimpleCallArg(ctx, node.AsElementAccessExpression().ArgumentExpression, depth)
   case shimast.KindArrayLiteralExpression:
-    if arr := node.AsArrayLiteralExpression(); arr != nil {
-      if arr.Elements == nil {
-        return true
-      }
-      for _, el := range arr.Elements.Nodes {
-        if !isSimpleCallArg(el, depth-1) {
-          return false
-        }
-      }
-      return true
-    }
+    return everyChild(node.Elements())
   case shimast.KindObjectLiteralExpression:
-    // Only an empty object is treated as simple. A non-empty object's values
-    // are checked at depth-1, which bottoms out to false at every depth that
-    // occurs as a trailing-call argument, so declining one never over-matches.
-    if obj := node.AsObjectLiteralExpression(); obj != nil {
-      return obj.Properties == nil || len(obj.Properties.Nodes) == 0
-    }
-  case shimast.KindCallExpression:
-    if c := node.AsCallExpression(); c != nil {
-      var args []*shimast.Node
-      if c.Arguments != nil {
-        args = c.Arguments.Nodes
-      }
-      if !isSimpleCallArg(c.Expression, depth) || len(args) > depth {
+    return !slices.ContainsFunc(node.Properties(), func(member *shimast.Node) bool {
+      switch member.Kind {
+      case shimast.KindShorthandPropertyAssignment:
         return false
-      }
-      for _, a := range args {
-        if !isSimpleCallArg(a, depth-1) {
-          return false
-        }
+      case shimast.KindPropertyAssignment:
+        return member.Name().Kind == shimast.KindComputedPropertyName ||
+          !isSimpleCallArg(ctx, member.Initializer(), depth-1)
       }
       return true
-    }
-  case shimast.KindNewExpression:
-    if n := node.AsNewExpression(); n != nil {
-      var args []*shimast.Node
-      if n.Arguments != nil {
-        args = n.Arguments.Nodes
-      }
-      if !isSimpleCallArg(n.Expression, depth) || len(args) > depth {
-        return false
-      }
-      for _, a := range args {
-        if !isSimpleCallArg(a, depth-1) {
-          return false
-        }
-      }
-      return true
-    }
-  }
-  return false
-}
-
-// isSimpleBinaryOperand reports whether a node is a short, non-recursive
-// operand, an identifier, a literal, `this`, or a member access. A binary,
-// call, conditional, or other compound expression is not, so a binary built
-// from such operands is treated as too complex to ride a hugged close line.
-func isSimpleBinaryOperand(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindIdentifier,
-    shimast.KindNumericLiteral,
-    shimast.KindStringLiteral,
-    shimast.KindBigIntLiteral,
-    shimast.KindTrueKeyword,
-    shimast.KindFalseKeyword,
-    shimast.KindNullKeyword,
-    shimast.KindThisKeyword,
-    shimast.KindPropertyAccessExpression,
-    shimast.KindElementAccessExpression:
-    return true
+    })
+  case shimast.KindCallExpression, shimast.KindNewExpression:
+    callee, args := node.Expression(), node.Arguments()
+    return (callee.Kind == shimast.KindImportKeyword || isSimpleCallArg(ctx, callee, depth)) &&
+      len(args) <= depth && everyChild(args)
   }
   return false
 }
@@ -947,23 +822,6 @@ func isSimpleTypeNode(node *shimast.Node) bool {
     return ref != nil && (ref.TypeArguments == nil || len(ref.TypeArguments.Nodes) == 0)
   }
   return false
-}
-
-// callValueArgCount returns the number of value arguments on a call or new
-// expression (type arguments are not counted). A new expression with no
-// argument list (`new Foo`) counts as zero.
-func callValueArgCount(node *shimast.Node) int {
-  switch node.Kind {
-  case shimast.KindCallExpression:
-    if c := node.AsCallExpression(); c != nil && c.Arguments != nil {
-      return len(c.Arguments.Nodes)
-    }
-  case shimast.KindNewExpression:
-    if n := node.AsNewExpression(); n != nil && n.Arguments != nil {
-      return len(n.Arguments.Nodes)
-    }
-  }
-  return 0
 }
 
 // forceBreakFirstGroup returns `doc` with the first Group found in a

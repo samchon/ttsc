@@ -139,8 +139,8 @@ func arrayForcesBreak(node *shimast.Node) bool {
 // fastPathForcesBreak reports whether `node`, or a force-breaking node nested
 // within the subtree its structured printer reaches, must explode even though
 // the outer source fits flat. It follows call/new arguments, array elements,
-// function bodies, conditional parts, parenthesized expressions, and printable
-// object-member bodies. The forced descendant can be a same-kind composite
+// function bodies, conditional parts, parenthesized and cast expressions, and
+// printable object-member bodies. The forced descendant can be a same-kind composite
 // array, a function-composition call, or a non-empty block. Without the walk,
 // the outer node's fast path would return before the descendant could deny it.
 func fastPathForcesBreak(node *shimast.Node, src string) bool {
@@ -173,6 +173,12 @@ func fastPathForcesBreak(node *shimast.Node, src string) bool {
   case shimast.KindParenthesizedExpression:
     if parenthesized := node.AsParenthesizedExpression(); parenthesized != nil {
       children = append(children, parenthesized.Expression)
+    }
+  case shimast.KindAsExpression,
+    shimast.KindSatisfiesExpression,
+    shimast.KindTypeAssertionExpression:
+    if isPrintedCast(node) {
+      children = append(children, node.Expression())
     }
   case shimast.KindObjectLiteralExpression:
     // A force-breaking array/object nested in an object PROPERTY value

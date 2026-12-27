@@ -58,5 +58,12 @@
     "failures": [
       "regexp/no-empty-capturing-group has 0 findings for /(?i:a)()/, want 1"
     ]
+  },
+  {
+    "issue": 3643,
+    "tests": [
+      "packages/lint/linthost/format_print_width_hugs_the_arguments_prettier_hugs_test.go"
+    ],
+    "failures": ["format/print-width: text mismatch"]
   }
 ]

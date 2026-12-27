@@ -225,10 +225,11 @@ Trailing `//` line comments do not count against the budget. A line comment runs
 | Named exports | `export { alpha, bravo, charlie };` | multi-line specifier list |
 | `import type { … }` | preserves the `type` modifier | same |
 | Non-empty callback or function body | `run(() => { first(); second(); });` | body statements on indented lines |
+| Cast | `run({ aaa: 1, bbb: 2 } as Options);` | the expression breaks; the type is copied |
 | Object member body | `const value = { method() { return 1; } };` | object and method body expanded, with the object trailing comma |
 | Control-flow statement in a reflowed body | one-line `if`, `for`, `while`, `try`, or `switch` | headers preserved; every controlled block expanded |
 
-A call or `new` whose **last argument** is a function, arrow function, object literal, or (non-numeric) array literal keeps that argument _hugging_ the parentheses, Prettier's last-argument hugging, instead of exploding the whole argument list. The callback body is re-indented to its new column:
+A call or `new` whose **last argument** is a function, arrow function, object literal, or (non-numeric) array literal keeps that argument _hugging_ the parentheses, Prettier's last-argument hugging, instead of exploding the whole argument list. The same holds inside a cast (`{ … } as Options`) and for an arrow that returns a block-bodied arrow. The callback body is re-indented to its new column:
 
 ```ts
 register("compile", async (ctx) => {
@@ -236,7 +237,7 @@ register("compile", async (ctx) => {
 });
 ```
 
-The mirror **first-argument hugging** keeps a leading block-bodied callback on the open-paren line when the trailing argument is short and simple (`reduce((acc, x) => { … }, init)`, `useEffect(() => { … }, [deps])`). A few related call shapes reflow specially, matching Prettier:
+The mirror **first-argument hugging** keeps a leading block-bodied callback on the open-paren line when the trailing argument is short and simple (`reduce((acc, x) => { … }, init)`, `useEffect(() => { … }, [deps])`). A React hook keeps its callback there behind a name too (`useImperativeHandle(ref, () => { … }, [deps])`). A few related call shapes reflow specially, matching Prettier:
 
 - A call with **two or more callback arguments** explodes one per line even when it fits (`promise.then(() => a, () => b)`), Prettier's function-composition rule; decorators are exempt.
 - A **test call** (`it` / `test` / `describe` and their focus/skip variants) keeps its callback hugged even when the description string runs past `printWidth`.

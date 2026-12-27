@@ -167,6 +167,10 @@ func dispatchNode(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
   case shimast.KindParenthesizedExpression:
     doc, covered := printParenthesizedExpression(ctx, node)
     return doc, covered, true
+  case shimast.KindAsExpression,
+    shimast.KindSatisfiesExpression,
+    shimast.KindTypeAssertionExpression:
+    return printCast(ctx, node)
   case shimast.KindBlock:
     doc, covered := printBlock(ctx, node)
     return doc, covered, true

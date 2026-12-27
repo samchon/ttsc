@@ -26,6 +26,8 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     arrow      = shimast.KindArrowFunction
     block      = shimast.KindBlock
     call       = shimast.KindCallExpression
+    cast       = shimast.KindAsExpression
+    prefix     = shimast.KindTypeAssertionExpression
     construct  = shimast.KindNewExpression
     exports    = shimast.KindNamedExports
     expression = shimast.KindExpressionStatement
@@ -53,6 +55,12 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "x = { a: 1 };", kind: object, want: "{ a: 1 }"},
     {source: "x = { aa: 1, bb: 2, cc: 3 };", kind: object, width: 20, want: "{\n  aa: 1,\n  bb: 2,\n  cc: 3,\n}"},
     {source: "x = ({ aa: 1, bb: 2, cc: 3 });", kind: paren, width: 20, want: "({\n  aa: 1,\n  bb: 2,\n  cc: 3,\n})"},
+
+    {source: "x = { aa: 1, bb: 2 } as T;", kind: cast, width: 20, want: "{\n  aa: 1,\n  bb: 2,\n} as T"},
+    {source: "x = <T>{ aa: 1, bb: 2 };", kind: prefix, width: 20, want: "<T>{\n  aa: 1,\n  bb: 2,\n}"},
+    {source: "x = <T>run(aaaaaa, bbbbbb);", kind: prefix, width: 20, want: "<T>run(aaaaaa, bbbbbb)"},
+    {source: "x = { aa: 1, bb: 2 } /* note */ as T;", kind: cast, width: 20, want: "{ aa: 1, bb: 2 } /* note */ as T"},
+    {source: "x = y as {\n  a: 1;\n};", kind: cast},
 
     {source: "export { a, b };", kind: exports, want: "{ a, b }"},
     {source: "export { alpha, bravo, charlie, delta, echo };", kind: exports, width: 20, want: names},
@@ -94,6 +102,7 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "x = [() => {\n  // note\n}];", kind: array},
     {source: "x = { a: () => {\n  // note\n} };", kind: object},
     {source: "x = (() => {\n  // note\n});", kind: paren},
+    {source: "x = (() => {\n  // note\n}) as T;", kind: cast},
     {source: "new Foo(() => {\n  // note\n});", kind: construct},
     {source: "x = function () {\n  // note\n};", kind: function},
     {source: "function f() { return () => {\n  // note\n}; }", kind: result},
