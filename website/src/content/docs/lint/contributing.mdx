@@ -105,14 +105,17 @@ TARBALL=$(ls *.tgz | tail -n1)
 WORKDIR=$(mktemp -d)
 cd "$WORKDIR"
 npm init -y >/dev/null
-npm install --no-save "${OLDPWD}/${TARBALL}" ttsc typescript @ttsc/lint
+npm install -D "${OLDPWD}/${TARBALL}" ttsc typescript @ttsc/lint
 
 # 3. Register the contributor and a source file that must report.
-# ... write lint.config.ts and src/main.ts ...
+# ... write tsconfig.json, lint.config.ts and src/main.ts ...
 
 # 4. Build the native contributor and assert the rule fires.
-npx ttsc-lint src
+OUTPUT=$(npx ttsc --noEmit 2>&1 || true)
+grep -F "[example/some-rule]" <<<"$OUTPUT"
 ```
+
+Install with `-D` rather than `--no-save`: `ttsc` finds `@ttsc/lint` through the dependencies that `package.json` lists.
 
 Step 4 is the one that matters: it forces the Go source to link into the lint binary on the consumer machine. A contributor that type-checks but omits its `source` directory from the tarball passes every earlier step and fails only here.
 
