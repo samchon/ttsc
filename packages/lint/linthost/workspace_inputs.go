@@ -3,10 +3,12 @@ package linthost
 import (
   "crypto/sha256"
   "encoding/hex"
+  "errors"
   "os"
   "path/filepath"
   "strings"
   "sync"
+  "syscall"
 )
 
 // consultedWorkspaceInputs records what workspace ownership consulted, so a
@@ -149,8 +151,15 @@ func workspaceInputFailure(err error) string {
   if err == nil {
     return ""
   }
-  if os.IsNotExist(err) {
+  if absentInput(err) {
     return "missing"
   }
   return "unavailable"
+}
+
+// absentInput reports a failure that proves nothing stands at a path. A path
+// below a regular file fails with ENOTDIR on POSIX, where Windows says that the
+// path was not found. ttsc's own observers read both as missing.
+func absentInput(err error) bool {
+  return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }

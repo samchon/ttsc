@@ -147,7 +147,7 @@ func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
     return os.ReadFile(name)
   }
   content, physical, settled, err := readSettledFile(name, r.physicalPath)
-  if os.IsNotExist(err) {
+  if absentInput(err) {
     r.record(key, nil, nil)
     return nil, err
   }
@@ -184,7 +184,7 @@ func (r *projectInputReader) entry(name string, follow bool) (os.FileInfo, error
   }
   physical, info, err := r.settledEntry(name, stat)
   if err != nil {
-    if os.IsNotExist(err) {
+    if absentInput(err) {
       r.compiler.observe(key, observedInput{proof: transformInputObservation{Stat: stringPointer("missing")}})
       if !follow {
         // A new dangling link still has a missing target. Also prove that
@@ -352,13 +352,13 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
     } else {
       stable = false
     }
-  } else if os.IsNotExist(beforeErr) && os.IsNotExist(afterErr) && os.IsNotExist(err) {
+  } else if absentInput(beforeErr) && absentInput(afterErr) && absentInput(err) {
     stable = true
     encoded = "missing\x00"
   }
   if physical == nil {
     // A dangling link has no physical path; any other failure is unexplained.
-    if _, targetErr := os.Stat(name); !os.IsNotExist(targetErr) {
+    if _, targetErr := os.Stat(name); !absentInput(targetErr) {
       stable = false
     }
   }

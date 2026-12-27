@@ -20,5 +20,13 @@
       "packages/lint/linthost/bounded_caches_answer_beyond_their_limit_test.go"
     ],
     "failures": ["1010 visits decoded 1010 payloads"]
+  },
+  {
+    "issue": 3600,
+    "os": ["linux", "darwin"],
+    "tests": [
+      "packages/lint/linthost/a_path_below_a_regular_file_is_missing_test.go"
+    ],
+    "failures": ["below a regular file withdrew the proof"]
   }
 ]

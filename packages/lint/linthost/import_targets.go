@@ -153,7 +153,7 @@ func (t *importTargets) stat(path string) (os.FileInfo, error) {
 func newDirectoryListing(entries []fs.DirEntry, err error) *directoryListing {
   listing := &directoryListing{entries: map[string]entryKind{}, folded: map[string]struct{}{}}
   if err != nil {
-    listing.missing = os.IsNotExist(err)
+    listing.missing = absentInput(err)
     listing.failed = !listing.missing
     return listing
   }

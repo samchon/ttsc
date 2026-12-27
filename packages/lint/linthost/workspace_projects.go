@@ -79,7 +79,7 @@ func findWorkspaceManifest(dir string, inputs *consultedWorkspaceInputs) (string
     if err == nil {
       return realProjectPath(dir), manifest
     }
-    if !os.IsNotExist(err) {
+    if !absentInput(err) {
       return dir, nil
     }
     if dir == filepath.Dir(dir) {
@@ -266,7 +266,7 @@ func (p *pnpmMembership) current(reader *projectInputReader) bool {
     }
     info, err := stat(path)
     if expected == "missing" {
-      if !os.IsNotExist(err) {
+      if !absentInput(err) {
         return false
       }
     } else if err != nil || !info.Mode().IsRegular() {

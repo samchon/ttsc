@@ -243,7 +243,7 @@ func runWorkspaceLint(
       // A missing base has no digest. Other failed reads must still wake
       // the watch, without a later read certifying different bytes (#3464).
       var pathErr *os.PathError
-      missing := errors.As(loadErr, &pathErr) && errors.Is(pathErr, os.ErrNotExist)
+      missing := errors.As(loadErr, &pathErr) && absentInput(pathErr)
       for _, name := range failed.inputs.paths {
         observation := "unavailable"
         if missing && filepath.Clean(pathErr.Path) == filepath.Clean(name) {
