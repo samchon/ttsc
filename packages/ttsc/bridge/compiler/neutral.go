@@ -196,18 +196,28 @@ func UpdateProgram(program *innercompiler.Program, changed innertspath.PathKey, 
 // edited, sharing every other file and resolution with program. It returns
 // false when the edit does not allow that, as when it moved an import. Unlike
 // UpdateProgram it then builds nothing, so the caller can prepare its
-// filesystem before it builds a Program itself.
+// filesystem before it builds a Program itself. A host lending this
+// Program also lends the ordinary file parsed during that attempt.
 //
 // @evidence contracts/common.md#principled-implementation Calls Program.ReuseProgram with the Program's own checker pool and module resolver.
-// @evidence contracts/common.md#clear-and-simple-design One method call; the caller owns the fallback.
+// @evidence contracts/common.md#clear-and-simple-design The lender receives the compiler's speculative parse. The caller still owns the fallback.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Reuse decisions remain the compiler's.
 // @evidence contracts/common.md#meaningful-documentation Native prose states both results and the difference from UpdateProgram.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The host owns any filesystem read; this call adds none.
-// @evidence contracts/performance.md#efficient-algorithms The compiler parses only the changed file.
-// @evidence contracts/performance.md#reuse-equivalent-work The compiler decides reuse of the old Program's files and data.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The new Program shares data with the old one; the caller owns releasing the old Program's checkers.
+// @evidence contracts/performance.md#efficient-algorithms The compiler parses only the changed file. The lender records its pointer without a second read or allocation.
+// @evidence contracts/performance.md#reuse-equivalent-work A declined replacement can still supply its parse under the lender's text and option checks. Mapped results depend on the transform.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The lender holds at most one declined edit until release. The caller releases the old Program's checkers.
 func ReuseProgram(program *innercompiler.Program, changed innertspath.PathKey, host innercompiler.CompilerHost) (*innercompiler.Program, bool) {
-  next, _, reused := program.ReuseProgram(changed, host, nil, nil)
+  next, file, reused := program.ReuseProgram(changed, host, nil, nil)
+  if !reused && file != nil && file.ContentMapper() == "" {
+    if lender, ok := host.(*lendingHost); ok && lender.program.Load() == program {
+      lender.edit.Store(file)
+      // Release may have ended the loan during the store.
+      if lender.program.Load() == nil {
+        lender.edit.Store(nil)
+      }
+    }
+  }
   return next, reused
 }
 
@@ -218,11 +228,11 @@ func ReuseProgram(program *innercompiler.Program, changed innertspath.PathKey, h
 // moved, or a reload after files were added or removed, parses only what
 // changed. Files that program lacked, or that now read differently, are parsed
 // by host. Ordinary hosts parse the text read for comparison. A custom
-// loader retains its own GetSourceFile on a miss. Release ends the lending,
-// after which the wrapper delegates to host. The built Program may keep
-// the wrapper but never keeps program reachable
-// through it. program must not have had its ASTs changed in place, since only
-// its text is compared.
+// loader retains its own GetSourceFile on a miss. If ReuseProgram declines
+// an ordinary edit, its parse joins the loan under the same checks.
+// Release makes the wrapper delegate to host and drops its references
+// to the previous Program and the edit. The caller must keep the lent
+// trees free of in-place mutations since the comparison uses source text.
 //
 // @evidence contracts/common.md#principled-implementation A lent file is the one the compiler parsed from the same text under the same parse options, as tsc's watch reuses a parsed file whose content did not change; a changed or new file goes to the host unchanged.
 // @evidence contracts/common.md#clear-and-simple-design One host wrapper keeps reuse beside the compiler's own GetSourceFile, and the release bounds it to one construction.
@@ -231,11 +241,14 @@ func ReuseProgram(program *innercompiler.Program, changed innertspath.PathKey, h
 // @evidence contracts/portability.md#os-neutral-implementation The text is read through host's own filesystem, the read the compiler's host makes, and paths are the compiler's own keys.
 // @evidence contracts/performance.md#efficient-algorithms Each requested file costs one indexed lookup. The compiler's ordinary loader shares one read across comparison and parsing. Custom loaders own any further reads.
 // @evidence contracts/performance.md#reuse-equivalent-work Every unchanged file parsed once serves each later generation, so incremental diagnostics keep the same files too.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Release drops program, so no generation keeps its predecessor reachable through its host; the files lent are shared with program.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Release drops program and the last declined edit so the host keeps neither alive.
 func LendParsedFiles(program *innercompiler.Program, host innercompiler.CompilerHost) (innercompiler.CompilerHost, func()) {
   lending := &lendingHost{CompilerHost: host}
   lending.program.Store(program)
-  return lending, func() { lending.program.Store(nil) }
+  return lending, func() {
+    lending.program.Store(nil)
+    lending.edit.Store(nil)
+  }
 }
 
 // sourceHost can finish the ordinary compiler host's GetSourceFile from
@@ -285,6 +298,7 @@ func (r sourceRead) load(host innercompiler.CompilerHost, opts innerast.SourceFi
 type lendingHost struct {
   innercompiler.CompilerHost
   program atomic.Pointer[innercompiler.Program]
+  edit    atomic.Pointer[innerast.SourceFile]
 }
 
 func (h *lendingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *innerast.SourceFile {
@@ -297,6 +311,11 @@ func (h *lendingHost) source(opts innerast.SourceFileParseOptions, read sourceRe
       read.observe(h.CompilerHost, opts)
       if read.exists && read.text == file.Text() {
         return file
+      }
+      // ReuseProgram parsed the edit with the old options. A rebuild
+      // can see new bytes or new options after the host renews (#3511).
+      if edit := h.edit.Load(); edit != nil && read.exists && edit.ParseOptions() == opts && read.text == edit.Text() {
+        return edit
       }
     }
   }
