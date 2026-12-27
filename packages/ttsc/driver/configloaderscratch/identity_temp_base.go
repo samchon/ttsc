@@ -49,19 +49,25 @@ func PlatformTempDir() string {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The store and its links may change between config loads, so each call observes current metadata.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Metadata operations close within their calls; this selector retains no handle, directory, or task, while its caller owns temporary creation and removal.
 func IdentityTempBase(location, systemTemp, recordRoot string) string {
+  return identityTempBase(location, systemTemp, recordRoot, filepath.VolumeName)
+}
+
+// identityTempBase is IdentityTempBase with the volume of each path supplied by
+// the caller.
+func identityTempBase(location, systemTemp, recordRoot string, volumeOf func(path string) string) string {
   if recordRoot == "" || !filepath.IsAbs(recordRoot) {
     return ""
   }
   if !filepath.IsAbs(location) {
     return ""
   }
-  volume := filepath.VolumeName(location)
+  volume := volumeOf(location)
   configDir := filepath.Dir(location)
   physicalConfigDir, err := canonicalDirectory(configDir)
   if err != nil {
     return ""
   }
-  if strings.EqualFold(filepath.VolumeName(systemTemp), volume) {
+  if strings.EqualFold(volumeOf(systemTemp), volume) {
     lexicalContains := false
     if volume != "" {
       lexicalContains, err = containsDirectory(systemTemp, configDir)
@@ -94,10 +100,10 @@ func IdentityTempBase(location, systemTemp, recordRoot string) string {
   }
   physicalIdentity, err := canonicalDirectory(identity)
   if err != nil || filepath.Dir(physicalIdentity) != physicalRoot ||
-    !strings.EqualFold(filepath.VolumeName(physicalIdentity), volume) {
+    !strings.EqualFold(volumeOf(physicalIdentity), volume) {
     return ""
   }
-  if strings.EqualFold(filepath.VolumeName(physicalIdentity), filepath.VolumeName(physicalConfigDir)) {
+  if strings.EqualFold(volumeOf(physicalIdentity), volumeOf(physicalConfigDir)) {
     contained, err := containsDirectory(physicalIdentity, physicalConfigDir)
     if err != nil || contained {
       return ""
@@ -119,12 +125,18 @@ func IdentityTempBase(location, systemTemp, recordRoot string) string {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each request checks live filesystem topology.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The read-only selector retains no file, handle or state.
 func SystemTempBase(location, systemTemp string) string {
-  base := PrivateTempBase(location, systemTemp)
+  return systemTempBase(location, systemTemp, accountHome(), filepath.VolumeName)
+}
+
+// systemTempBase is SystemTempBase with the exempt account home and the volume
+// of each path supplied by the caller.
+func systemTempBase(location, systemTemp, home string, volumeOf func(path string) string) string {
+  base := privateTempBase(location, systemTemp, home, volumeOf)
   if base == "" {
     return ""
   }
   absolute, err := filepath.Abs(location)
-  if err != nil || !strings.EqualFold(filepath.VolumeName(base), filepath.VolumeName(absolute)) {
+  if err != nil || !strings.EqualFold(volumeOf(base), volumeOf(absolute)) {
     return ""
   }
   return base
@@ -145,12 +157,12 @@ func SystemTempBase(location, systemTemp string) string {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes current pathname ownership.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The read-only selector acquires no retained state.
 func PrivateTempBase(location, systemTemp string) string {
-  return privateTempBase(location, systemTemp, accountHome())
+  return privateTempBase(location, systemTemp, accountHome(), filepath.VolumeName)
 }
 
 // privateTempBase is PrivateTempBase with the account home that exempts its
-// own markers supplied by the caller.
-func privateTempBase(location, systemTemp, home string) string {
+// own markers and the volume of each path supplied by the caller.
+func privateTempBase(location, systemTemp, home string, volumeOf func(path string) string) string {
   absolute, err := filepath.Abs(location)
   if err != nil || !filepath.IsAbs(systemTemp) {
     return ""
@@ -175,7 +187,7 @@ func privateTempBase(location, systemTemp, home string) string {
       break
     }
   }
-  if !strings.EqualFold(filepath.VolumeName(base), filepath.VolumeName(config)) {
+  if !strings.EqualFold(volumeOf(base), volumeOf(config)) {
     return base
   }
   // A marked directory above the config that also holds the base was refused
@@ -306,12 +318,18 @@ func InstallationTemp(location string) string {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the current layout.
 // @evidence contracts/performance.md#bound-retention-and-release-resources InstallationTemp's directory persists as ignored project cache; callers own their children.
 func SameVolumeInstallationTemp(location string) string {
+  return sameVolumeInstallationTemp(location, filepath.VolumeName)
+}
+
+// sameVolumeInstallationTemp is SameVolumeInstallationTemp with the volume of
+// each path supplied by the caller.
+func sameVolumeInstallationTemp(location string, volumeOf func(path string) string) string {
   absolute, err := filepath.Abs(location)
   if err != nil {
     return ""
   }
   base := InstallationTemp(absolute)
-  if base == "" || !strings.EqualFold(filepath.VolumeName(base), filepath.VolumeName(absolute)) {
+  if base == "" || !strings.EqualFold(volumeOf(base), volumeOf(absolute)) {
     return ""
   }
   return base

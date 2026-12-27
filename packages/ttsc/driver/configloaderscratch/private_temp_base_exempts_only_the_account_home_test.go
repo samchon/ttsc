@@ -43,10 +43,10 @@ func TestPrivateTempBaseExemptsOnlyTheAccountHome(t *testing.T) {
   if HoldsProjectMarker(temp) || !HoldsProjectMarker(home) {
     t.Fatal("marker detection does not follow the fixture")
   }
-  if got := privateTempBase(config, temp, home); got != temp {
+  if got := privateTempBase(config, temp, home, filepath.VolumeName); got != temp {
     t.Fatalf("exempt home selected %q, want %q", got, temp)
   }
-  if got := privateTempBase(config, temp, ""); got != "" {
+  if got := privateTempBase(config, temp, "", filepath.VolumeName); got != "" {
     t.Fatalf("unexempt home selected %q, want refusal", got)
   }
   for _, marker := range []string{
@@ -54,7 +54,7 @@ func TestPrivateTempBaseExemptsOnlyTheAccountHome(t *testing.T) {
   } {
     between := filepath.Join(home, "AppData", marker)
     write(between)
-    if got := privateTempBase(config, temp, home); got != "" {
+    if got := privateTempBase(config, temp, home, filepath.VolumeName); got != "" {
       t.Errorf("%s below the home selected %q, want refusal", marker, got)
     }
     if err := os.Remove(between); err != nil {
@@ -62,10 +62,10 @@ func TestPrivateTempBaseExemptsOnlyTheAccountHome(t *testing.T) {
     }
   }
   write(filepath.Join(home, "AppData", "other.json"))
-  if got := privateTempBase(config, temp, home); got != temp {
+  if got := privateTempBase(config, temp, home, filepath.VolumeName); got != temp {
     t.Errorf("a file that marks no project selected %q, want %q", got, temp)
   }
-  if got := privateTempBase(filepath.Join(home, "lint.config.cjs"), temp, home); got != "" {
+  if got := privateTempBase(filepath.Join(home, "lint.config.cjs"), temp, home, filepath.VolumeName); got != "" {
     t.Fatalf("config in the home selected %q, want refusal", got)
   }
 }

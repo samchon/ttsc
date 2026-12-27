@@ -15,12 +15,11 @@ import (
 //
 // 1. Create an ordinary project and record-store sibling, then select its preexisting identities child.
 // 2. Accept same-drive cache/config junctions and ancestor TEMP, but preserve independent same-drive TEMP.
-// 3. Accept lexical-volume identities for a cross-drive config junction and reject a physical-volume store.
-// 4. Create and remove a scratch child under the selected base and check the project directory stays fixed.
+// 3. Create and remove a scratch child under the selected base and check the project directory stays fixed.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the shared selector on real Windows directories and junctions, then performs temporary creation and removal at its selected base; unsupported layouts return no preferred base and the project directory's timestamp stays unchanged.
 // @evidence contracts/testing.md#independent-expectations The authored sibling, missing child, linked child, same-drive junction and ancestor layouts define valid and invalid paths before the selector runs; the project stat and empty identities listing independently detect root churn and scratch residue.
-// @evidence contracts/testing.md#distinguishing-cases Same-drive cache/config junctions and ancestor TEMP contrast with a cross-drive config junction, independent same-volume TEMP, missing and linked identities, and a config inside identities; callers separately test legacy fallback creation.
+// @evidence contracts/testing.md#distinguishing-cases Same-drive cache/config junctions and ancestor TEMP contrast with an independent same-volume TEMP, missing and linked identities, and a config inside identities; callers separately test legacy fallback creation.
 // @evidence contracts/testing.md#execution-ownership This named Go unit calls the shared filesystem selector directly; junction fixtures are created in process, and no compiler, config evaluator, or native plugin runs.
 func TestIdentityTempBaseUsesOnlyAnExistingOrdinaryChild(t *testing.T) {
   root := t.TempDir()
@@ -123,35 +122,5 @@ func TestIdentityTempBaseUsesOnlyAnExistingOrdinaryChild(t *testing.T) {
   }
   if got := IdentityTempBase(filepath.Join(nested, "banner.config.ts"), otherTemp, recordRoot); got != "" {
     t.Fatalf("config inside identities selected ancestor: %q", got)
-  }
-  checkout, err := os.Getwd()
-  if err != nil {
-    t.Fatal(err)
-  }
-  if !strings.EqualFold(filepath.VolumeName(checkout), filepath.VolumeName(root)) {
-    packageRoot := filepath.Clean(filepath.Join(checkout, "..", ".."))
-    otherPhysical, err := os.MkdirTemp(packageRoot, "ttsc-banner-junction-test-")
-    if err != nil {
-      t.Fatal(err)
-    }
-    t.Cleanup(func() {
-      if err := os.RemoveAll(otherPhysical); err != nil {
-        t.Errorf("remove cross-volume fixture: %v", err)
-      }
-    })
-    if err := os.Mkdir(filepath.Join(otherPhysical, "identities"), 0o755); err != nil {
-      t.Fatal(err)
-    }
-    configAlias := filepath.Join(root, "linked-other-volume-config")
-    if err := windowsjunction.Create(configAlias, otherPhysical); err != nil {
-      t.Fatalf("cross-volume config junction failed: %v", err)
-    }
-    linkedConfig := filepath.Join(configAlias, "banner.config.ts")
-    if got := IdentityTempBase(linkedConfig, otherTemp, recordRoot); got != physicalIdentity {
-      t.Fatalf("lexical-volume identities not selected for linked config: %q", got)
-    }
-    if got := IdentityTempBase(linkedConfig, otherTemp, otherPhysical); got != "" {
-      t.Fatalf("physical-volume identities selected for linked config: %q", got)
-    }
   }
 }
