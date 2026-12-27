@@ -76,18 +76,104 @@ export class TtscBenchmarkPerformanceReleaseReport {
       ),
       `${JSON.stringify(report, null, 2)}\n`,
     );
-    TtscBenchmarkPerformanceReleaseReport.publish(report);
+    if (report.variant === undefined)
+      TtscBenchmarkPerformanceReleaseReport.publish(report);
+  }
+
+  /** Compare the two artifacts published in this workflow run. */
+  public static compare(): void {
+    for (const lane of ["watch", "launch"] as const) {
+      const read = (
+        variant: ITtscBenchmarkPerformanceRelease.Variant,
+      ): ITtscBenchmarkPerformanceRelease => {
+        const file = path.join(
+          TtscBenchmarkConstant.WORK_ROOT,
+          "results",
+          `benchmark-${variant}`,
+          `release-${lane}-linux-x64.json`,
+        );
+        return JSON.parse(fs.readFileSync(file, "utf8"));
+      };
+      this.publish(this.join(read("release"), read("candidate")), true);
+    }
+  }
+
+  /** Pair measurements by name, independently of their recording order. */
+  public static join(
+    before: ITtscBenchmarkPerformanceRelease,
+    after: ITtscBenchmarkPerformanceRelease,
+  ): ITtscBenchmarkPerformanceRelease {
+    if (
+      before.variant !== "release" ||
+      after.variant !== "candidate" ||
+      !before.candidate ||
+      before.candidate !== after.candidate ||
+      before.release !== after.release ||
+      before.lane !== after.lane ||
+      before.platform !== after.platform ||
+      before.processors !== after.processors
+    )
+      throw new Error("Incompatible benchmark reports");
+    type Row = ITtscBenchmarkPerformanceRelease.IMeasure;
+    const rows = new Map<string, Row>();
+    for (const { variant, measures } of [before, after]) {
+      if (variant === undefined) throw new Error("Missing benchmark variant");
+      for (const { name, unit, samples, writeSpans } of measures) {
+        const row: Row = rows.get(name) ?? {
+          name,
+          unit,
+          samples: { release: [], candidate: [] },
+        };
+        if (
+          unit !== row.unit ||
+          row.samples[variant].length ||
+          !Array.isArray(samples[variant]) ||
+          !samples[variant].length
+        )
+          throw new Error(`Inconsistent samples for ${name}`);
+        row.samples[variant] = samples[variant];
+        const spans = writeSpans?.[variant];
+        if (spans !== undefined) {
+          if (!Array.isArray(spans) || spans.length !== samples[variant].length)
+            throw new Error(`Inconsistent write spans for ${name}`);
+          row.writeSpans ??= {};
+          row.writeSpans[variant] = spans;
+        }
+        for (const [i, value] of samples[variant].entries())
+          this.validate(name, unit, value, spans?.[i]);
+        rows.set(name, row);
+      }
+    }
+    const editPeaks = [...(before.editPeaks ?? []), ...(after.editPeaks ?? [])];
+    return {
+      ...before,
+      variant: undefined,
+      cpuModels: {
+        release: before.cpuModels?.release,
+        candidate: after.cpuModels?.candidate,
+      },
+      measures: [...rows.values()],
+      ...(editPeaks.length ? { editPeaks } : {}),
+    };
   }
 
   /** Send the completed comparison to the console and the job summary. */
-  private static publish(report: ITtscBenchmarkPerformanceRelease): void {
-    const text = this.render(report);
+  private static publish(
+    report: ITtscBenchmarkPerformanceRelease,
+    separate: boolean = false,
+  ): void {
+    const text =
+      (separate ? "Versions ran on separate Linux runners.\n\n" : "") +
+      this.render(report);
     process.stdout.write(text);
     if (process.env.GITHUB_STEP_SUMMARY !== undefined)
       fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
     if (process.env.GITHUB_ACTIONS === "true")
       for (const measure of report.measures)
-        if (this.verdict(measure) === "worse")
+        if (
+          this.verdict(measure) === "worse" &&
+          this.comparable(report, measure)
+        )
           process.stdout.write(
             `::warning title=Worse than ttsc ${report.release}::` +
               `${report.platform} ${measure.name}\n`,
@@ -112,7 +198,7 @@ export class TtscBenchmarkPerformanceReleaseReport {
     return [
       `### ${report.lane}, ${report.platform}, ${report.processors} processors`,
       "",
-      `Both versions took turns on one machine (${report.cpuModel}).`,
+      `CPU models (release ${report.cpuModels?.release ?? "unknown"}, candidate ${report.cpuModels?.candidate ?? "unknown"}).`,
       "",
       "Median [first quartile, third quartile] and the number of samples.",
       "",
@@ -121,7 +207,8 @@ export class TtscBenchmarkPerformanceReleaseReport {
       ...report.measures.map(
         (measure) =>
           `| ${measure.name} | ${measure.unit} | ${cell(measure, "release")} | ` +
-          `${cell(measure, "candidate")} | ${this.verdict(measure)} |`,
+          `${cell(measure, "candidate")} | ${this.verdict(measure)}` +
+          `${this.comparable(report, measure) ? "" : " (other CPU)"} |`,
       ),
       ...(report.editPeaks ?? []).map(
         (peak) =>
@@ -142,6 +229,23 @@ export class TtscBenchmarkPerformanceReleaseReport {
       "",
       "",
     ].join("\n");
+  }
+
+  /**
+   * Whether the verdict of a measure speaks about the versions. The time of two
+   * CPU models speaks about the runners just as much.
+   */
+  public static comparable(
+    report: Pick<ITtscBenchmarkPerformanceRelease, "cpuModels">,
+    measure: Pick<ITtscBenchmarkPerformanceRelease.IMeasure, "unit">,
+  ): boolean {
+    const { release, candidate } = report.cpuModels ?? {};
+    return (
+      measure.unit !== "ms" ||
+      release === undefined ||
+      candidate === undefined ||
+      release === candidate
+    );
   }
 
   /**
