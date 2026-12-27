@@ -130,7 +130,6 @@ Use typed paths from `shim/tspath` and the symbol accessors below. Replace symbo
 
 Pass a context to `NewProgram` and handle its error before using the program.
 
-
 | Package | Functions |
 | --- | --- |
 | `shim/ast` | `SymbolNameOf`, `SymbolFlagsOf`, `SymbolCheckFlagsOf`, `SymbolDeclarationsOf`, `SymbolValueDeclarationOf`, `SymbolMembersOf`, `SymbolExportsOf`, `SymbolParentOf`, `SymbolExportSymbolOf`, `SourceFilePathKey` |
@@ -146,7 +145,6 @@ A plugin that builds its own Program, instead of calling `driver.LoadProgram`, b
 For a one-shot batch host, call `shimcompiler.BeginBatchOnceForProgram()` before creating the Program. A non-nil callback calls for `BindSourceFiles()` followed by the callback before checking. The existing `BeginBatchOnce()` always returns a callable function, including when the hook is inactive.
 
 Use `ResolveModuleName` and `SourceFileForResolvedModule` to resolve a module specifier a file did not write, because TypeScript 7.1's Program caches only the resolutions its files wrote.
-
 
 ## Bootstrap with the driver
 
@@ -173,7 +171,7 @@ checker := prog.Checker         // ready to query
 Most shipped third-party-shaped consumers in this repo use this path:
 
 - [`packages/ttsc/utility/host.go`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/utility/host.go): the generic linked transform host (`loadUtilityProgram`).
-- [`tests/projects/go-source-plugin-checker/go-plugin/main.go`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin-checker/go-plugin/main.go): compact Program/Checker fixture.
+- [`packages/ttsc/test/go-linked-driver-host/cmd/driver-host/main.go`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/test/go-linked-driver-host/cmd/driver-host/main.go): compact Program/Checker fixture.
 
 `@ttsc/lint` is the exception: [`packages/lint/linthost/host.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/host.go) inlines the Program bootstrap, then creates a dedicated checker for type-aware lint rules so its native engine and WASM build can share one package without importing the public `driver` facade.
 
@@ -358,7 +356,7 @@ func dottedName(node *shimast.Node) (string, bool) {
 
 It does not treat `obj["log"]()` or optional chaining as the same shape. Add those cases only when your plugin needs them.
 
-Reference: [`packages/strip/driver/strip.go`](https://github.com/samchon/ttsc/tree/master/packages/strip/driver/strip.go) for `stripRewriter`, `callExpressionName`, and statement filtering.
+Reference: [`packages/strip/driver/strip.go`](https://github.com/samchon/ttsc/tree/master/packages/strip/driver/strip.go) for `stripRewriter` and statement filtering. Its `matchesCallExpression` accepts the same callee shapes but compares the names without building a string.
 
 ## Recognizing Imports and Module Specifiers
 
@@ -447,8 +445,6 @@ func propertyNames(decl *shimast.InterfaceDeclaration) []string {
 ```
 
 This only sees properties written directly in that interface body. It does not expand `extends`, intersections, mapped types, or aliases. Use the Checker for that.
-
-Reference: [`tests/projects/go-source-plugin-properties/go-plugin/main.go`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin-properties/go-plugin/main.go).
 
 ## Checker Basics
 
@@ -652,7 +648,7 @@ diags = shimcompiler.SortAndDeduplicateDiagnostics(diags)
 shimdiagnosticwriter.FormatMixedDiagnostics(os.Stderr, diags, lintFindings, cwd)
 ```
 
-Use only when you skipped `driver.LoadProgram`. Reference: [`packages/lint/linthost/compile.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/compile.go) and [`packages/ttsc/shim/diagnosticwriter/lint.go`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/shim/diagnosticwriter/lint.go).
+Use only when you skipped `driver.LoadProgram`. Reference: [`packages/lint/linthost/compile.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/compile.go) and [`packages/ttsc/bridge/diagnosticwriter/lint.go`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/bridge/diagnosticwriter/lint.go).
 
 ## Text Edits
 
@@ -799,7 +795,7 @@ Always call `release` after a successful raw load. It returns the leased checker
 
 Reference for the raw bootstrap:
 
-- [`tests/projects/go-source-plugin-checker/go-plugin/main.go`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin-checker/go-plugin/main.go): compact fixture.
+- [`packages/lint/linthost/host.go`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/host.go): `loadProgram`, the bootstrap of the lint engine.
 
 ## Study Path
 
@@ -808,6 +804,6 @@ Read these in order:
 1. [`packages/banner`](https://github.com/samchon/ttsc/tree/master/packages/banner/): source JSDoc preamble insertion (consumer behavior).
 2. [`packages/banner/driver`](https://github.com/samchon/ttsc/tree/master/packages/banner/driver/), [`packages/strip/driver`](https://github.com/samchon/ttsc/tree/master/packages/strip/driver/), and [`packages/paths/driver`](https://github.com/samchon/ttsc/tree/master/packages/paths/driver/): linked transform implementations.
 3. [`packages/ttsc/utility/host.go`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/utility/host.go): the generic host that loads linked transforms.
-4. [`tests/projects/go-source-plugin-checker`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin-checker/): Program/Checker bootstrap.
-5. [`tests/projects/go-source-plugin-properties`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin-properties/): interface AST walk.
+4. [`packages/ttsc/test/go-source-runtime-plugin`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/test/go-source-runtime-plugin/): a plugin that loads its own Program.
+5. [`packages/ttsc/test/go-linked-driver-host`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/test/go-linked-driver-host/): a host that reads types from the Checker.
 6. [`packages/lint/linthost`](https://github.com/samchon/ttsc/tree/master/packages/lint/linthost/): full diagnostics engine.

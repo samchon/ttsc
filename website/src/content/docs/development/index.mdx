@@ -36,7 +36,7 @@ The build-and-publish path. Pair with Walkthroughs: read banner before Getting s
 - [End-to-end transform](/docs/development/authoring/end-to-end): the same shape with a real AST mutation (`debugger` removal).
 - [Editor setup](/docs/development/authoring/local-dev): `go.work`, `gopls`, pnpm notes. Set up before you import a shim.
 - [Recipes](/docs/development/authoring/recipes): copyable patterns (auto-discovery, lint diagnostics, leaf-text mutation, toolchain re-spawn).
-- [Testing](/docs/development/authoring/testing): Go unit + e2e fixtures, AGENTS.md §2.2 shape, `tests/projects/` exemplar.
+- [Testing](/docs/development/authoring/testing): Go unit tests, end-to-end tests and project-shaped fixtures.
 - [Publishing](/docs/development/authoring/publishing): npm package shape, `peerDependencies`, Pre-Publish Check CI recipe.
 
 ## Reference
@@ -57,8 +57,8 @@ A `ttsc` plugin is an npm package with two halves: a **JS descriptor** that live
 
 When you want a Program/Checker bootstrap your plugin can copy verbatim, look at these fixtures:
 
-- [`tests/projects/go-source-plugin-checker`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin-checker): minimal Program/Checker setup.
-- [`tests/projects/go-source-plugin-properties`](https://github.com/samchon/ttsc/tree/master/tests/projects/go-source-plugin-properties): AST traversal fixture.
+- [`packages/ttsc/test/go-source-runtime-plugin`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/test/go-source-runtime-plugin): an executable plugin that loads a Program and emits it.
+- [`packages/ttsc/test/go-linked-driver-host`](https://github.com/samchon/ttsc/tree/master/packages/ttsc/test/go-linked-driver-host): a host that also reads types from the Checker.
 
 ## Status
 
