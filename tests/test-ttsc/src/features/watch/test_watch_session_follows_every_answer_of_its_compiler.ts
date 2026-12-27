@@ -177,12 +177,12 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     for (const [name, files, whole, members, runs] of [
       ["a cut list", cut, program, program, 2],
       ["the same cut again", cut, program, program, 2],
-      ["the known end", program, undefined, program, 1],
-      ["a new end", grown, grown, grown, 2],
-      ["the new end again", grown, undefined, grown, 1],
+      ["the known list", program, undefined, program, 1],
+      ["a longer list", grown, grown, grown, 2],
+      ["the longer list again", grown, undefined, grown, 1],
       ["a cut listing", cut, undefined, undefined, 2],
       ["the same after it", cut, undefined, undefined, 2],
-      ["the end known before", grown, undefined, grown, 1],
+      ["the list known before", grown, undefined, grown, 1],
     ] as const) {
       counted =
         whole === undefined

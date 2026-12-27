@@ -6,6 +6,7 @@ import type { ResidentCheckResult } from "../../../../packages/ttsc/src/compiler
 import type { ResidentCheckWatchChange } from "../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
 import { ResidentCheckWatchSession } from "../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession";
 import type { RunBuildOptions } from "../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
+import type { TtscBuildResult } from "../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /** An installed compiler whose host, fallback and listing answer separately. */
@@ -121,7 +122,7 @@ export function authorWatchCompiler() {
     run: (
       change: ResidentCheckWatchChange = { complete: true },
       options: RunBuildOptions = {},
-    ) => {
+    ): Promise<TtscBuildResult> => {
       runs.length = 0;
       return session.run(
         {

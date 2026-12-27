@@ -91,7 +91,9 @@ jobs:
           mapfile -t files <<< "$added"
           baseline "$before" "${files[@]}" \
             packages/ttsc/driver/{file,unguarded}_emit_keeps_diagnostics_separate_test.go \
-            packages/ttsc/test/driver/unchecked_programs_resolve_imports_before_the_plugins_test.go
+            packages/ttsc/test/driver/unchecked_programs_resolve_imports_before_the_plugins_test.go \
+            tests/test-ttsc/src/internal/authorWorkspaceEmits.ts \
+            tests/test-ttsc/src/features/watch/test_watch_emit_hands_a_joined_source_to_its_packages_host.ts
           reproduce go test -count=1 -v -run '^Test(UnguardedEmitKeepsDiagnosticsSeparate|UncheckedProgramsResolveImportsBeforeThePlugins)$' ./packages/ttsc/driver ./packages/ttsc/test/driver
           require "report after unguarded emit lost TS2322 despite TS2318" "report after linked preparation lost TS2322 despite TS2318"
           require "file emit lost the imported enum value"
@@ -100,7 +102,8 @@ jobs:
           require "unchanged before rest: declined=false status=" "compared the isolated provider through a replaced reader"
           build_ttsc
           units=$(sed -n 's|^.*/\(test_.*\.ts\)$|\1|p' <<< "$added" | paste -sd,)
-          reproduce pnpm --filter @ttsc/test-ttsc start --include="$units"
+          reproduce pnpm --filter @ttsc/test-ttsc start --include="$units,watch_emit_hands_a_joined_source_to_its_packages_host"
+          require "a failed compiler hid a joining source"
           require "missed or duplicated a removal" "obsolete watches survived"
           require "retained completed directory walk" "retained departed member map" "retained previous directory registration"
           require "revisited settled directory registrations" "rescanned an applied worker report"

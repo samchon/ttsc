@@ -6,21 +6,18 @@ import { authorWorkspaceEmits } from "../../internal/authorWorkspaceEmits";
  * Verifies a source of a package with a transform is written by that package's
  * host from the cycle it joins to the one it leaves.
  *
- * The project itself has no transform, so the compiler wrote its outputs until
- * then. Only the compile's own report tells that a source joined, after it was
- * written without its transform.
+ * The project has no transform of its own. A compiler can stop printing the
+ * list before it names the new source (#3532).
  *
- * 1. Let the source join: the report finds it, and the host writes the outputs
- *    again in the same cycle. The next save asks that host alone.
- * 2. Let it leave: the host answers once more, then the compiler takes over
- *    without its former state, and the host ends.
- * 3. Fail the compile that a source joins: it wrote nothing to replace, so the
- *    next save asks the host at once.
+ * 1. Add the source. The host rewrites the output and owns the next save.
+ * 2. Remove it. The host exits and the compiler starts with fresh state.
+ * 3. Cut a failed report at the old last path. A listing finds the source.
+ * 4. Count a complete failed report. The next save needs only the host.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and compiler lane run whole cycles over a real workspace; the compiler, the host and the plugin load are supplied and recorded.
- * @evidence contracts/testing.md#independent-expectations Every run follows from the authored packages and the files each compile reports, and the host's output differs from the compiler's.
- * @evidence contracts/testing.md#distinguishing-cases A joined, a stable and a left source, and a passed and a failed compile that finds it.
- * @evidence contracts/testing.md#execution-ownership One in-process unit owns its temporary workspace; no compiler, host or plugin build starts.
+ * @evidence contracts/testing.md#independent-expectations Only the engine package has a transform. Either a separate listing or an explicit count establishes membership after failure. The host emits distinct output.
+ * @evidence contracts/testing.md#distinguishing-cases A source joins, stays and leaves. A cut report and a counted report after failure require different numbers of compiler runs and the same next writer.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit owns both temporary workspaces. No compiler, host or plugin build starts.
  */
 export async function test_watch_emit_hands_a_joined_source_to_its_packages_host(): Promise<void> {
   const watch = authorWorkspaceEmits();
@@ -44,12 +41,33 @@ export async function test_watch_emit_hands_a_joined_source_to_its_packages_host
     assert.equal(seen.ended, true, "nobody needs the host's Program any more");
 
     // 3.
-    state.program = [engine, entry];
+    state.listed = [entry, engine];
     state.compile = { reports: true, status: 1 };
-    assert.deepEqual(await steps(), ["compile"]);
+    assert.deepEqual(
+      await steps(),
+      ["compile", "list"],
+      "a failed compiler hid a joining source",
+    );
+    state.program = state.listed;
+    state.listed = undefined;
     state.compile = { reports: true, status: 0 };
     assert.deepEqual(await steps(), ["load engine", "host engine"]);
   } finally {
     await watch.close();
+  }
+
+  // 4.
+  const counted = authorWorkspaceEmits();
+  try {
+    assert.deepEqual(await counted.steps(), ["list", "compile"]);
+    counted.state.program = [counted.entry, counted.engine];
+    counted.state.counted = true;
+    counted.state.compile = { reports: true, status: 1 };
+    assert.deepEqual(await counted.steps(), ["compile"]);
+    counted.state.counted = false;
+    counted.state.compile = { reports: true, status: 0 };
+    assert.deepEqual(await counted.steps(), ["load engine", "host engine"]);
+  } finally {
+    await counted.close();
   }
 }
