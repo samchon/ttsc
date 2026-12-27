@@ -68,7 +68,8 @@ type response struct {
   Lookups *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
   // ProgramFiles names a loaded Program. ProgramFilesUnchanged covers
   // updates in place and reloads matching the acknowledged list in order.
-  ProgramFiles          []string `json:"programFiles,omitempty"`
+  // An empty array clears the client's list. Only nil omits it (#3512).
+  ProgramFiles          []string `json:"programFiles,omitzero"`
   ProgramFilesUnchanged bool     `json:"programFilesUnchanged,omitempty"`
 }
 

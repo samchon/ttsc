@@ -74,9 +74,10 @@ type serveCheckResponse struct {
   Stderr    string                          `json:"stderr"`
   Telemetry serveCheckTelemetry             `json:"telemetry"`
   // ProgramFiles names every file of the resident Program after this request,
-  // as `--listFilesOnly` would print them, so the watch topology needs no
-  // compiler run of its own to learn the project's membership (#1865).
-  ProgramFiles []string `json:"programFiles,omitempty"`
+  // in the order of `--listFilesOnly`. A complete nonempty list lets the
+  // launcher skip its own listing (#1865).
+  // An empty array clears the client's list. Only nil omits it (#3512).
+  ProgramFiles []string `json:"programFiles,omitzero"`
   // ProgramFilesUnchanged replaces ProgramFiles when the client holds the list
   // and the Program's files are the same in the same order.
   ProgramFilesUnchanged bool `json:"programFilesUnchanged,omitempty"`

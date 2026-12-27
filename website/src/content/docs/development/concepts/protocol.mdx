@@ -314,9 +314,11 @@ A check-stage sidecar with `capabilities.residentCheck: true` must implement `ch
 }
 ```
 
-`programFiles` is optional. When present, it lists every file of the resident Program after the request, as absolute paths, the same population `tsc --listFilesOnly` prints. A default library read from the compiler's embedded bundle may keep its `bundled:///libs/<name>` name; the launcher maps it to the selected compiler's own file of that name. The watch then takes the project's membership from the list instead of starting the compiler again after the cycle. A host that omits it, or reports an empty or malformed list, leaves membership to that listing.
+The optional `programFiles` lists every file of the resident Program after the request, as absolute paths in the order of `tsc --listFilesOnly`. A bundled default library may keep its `bundled:///libs/<name>` name. The launcher maps it to the selected compiler's own file of that name.
 
-Once the launcher holds a list, each request for the same project carries `"programFilesHeld": true`. A host may then answer `"programFilesUnchanged": true` in place of `programFiles` when its Program has the files of the last list it sent for that project, in the same order. The field is optional: a host that does not know it sends the list again, and the launcher drops a list equal to the last one after reading it.
+The launcher keeps a valid nonempty list and sends `"programFilesHeld": true` on later checks of that project. If the same files remain in the same order, the host may then send `"programFilesUnchanged": true` in place of the list. Either report lets the watch skip a separate listing when all bundled libraries resolve.
+
+Send `"programFiles": []` when the loaded Program has no files. An empty or malformed list clears the launcher's previous list, even alongside `"programFilesUnchanged": true`. If a load fails before the host knows the files, omit both fields. That preserves the previous list for a later check. In both cases the watch must determine membership independently for the current check.
 
 A host that declares `residentCheckCandidates` also tells whether a path outside its Program can move that population. When an entry appears, leaves or is renamed, the watch sends its absolute path in place of a check:
 

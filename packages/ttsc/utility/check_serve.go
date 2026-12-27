@@ -73,9 +73,11 @@ type checkServeResponse struct {
   // Lookups answers Lookups. A host without a resident Program leaves it out.
   Lookups *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
 
-  // ProgramFiles names the checked Program's files, default libraries under
-  // their `bundled:///libs/` names, so the launcher needs no listing (#1865).
-  ProgramFiles []string `json:"programFiles,omitempty"`
+  // ProgramFiles names the checked Program's files. Default libraries keep
+  // their `bundled:///libs/` names. A complete nonempty list lets the
+  // launcher skip its own listing (#1865).
+  // An empty array clears the client's list. Only nil omits it (#3512).
+  ProgramFiles []string `json:"programFiles,omitzero"`
 
   // ProgramFilesUnchanged replaces ProgramFiles when the client holds the list
   // and the Program's files are the same in the same order.
