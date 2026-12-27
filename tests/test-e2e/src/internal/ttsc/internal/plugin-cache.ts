@@ -7,9 +7,9 @@
  * same warm entry. `runCandidateBoundaries` awaits the boundaries of a process
  * one after another. With every plugin-using case that does not observe build
  * stderr on one cache root, only the first case for a given plugin builds it
- * cold, and the rest hit warm. That cuts roughly twenty cold `@ttsc/lint` builds
- * (ten-plus seconds each) down to one per distinct plugin. A cell's companion
- * process has a root of its own.
+ * cold, and the rest hit warm. That cuts roughly twenty cold `@ttsc/lint`
+ * builds (ten-plus seconds each) down to one per distinct plugin. A cell's
+ * companion process has a root of its own.
  *
  * Tests whose purpose IS to observe a cold build, a warm cache hit, cache
  * pruning, invalidation, or a build failure keep their own isolated
