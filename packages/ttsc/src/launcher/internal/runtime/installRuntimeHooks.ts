@@ -134,13 +134,13 @@ export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
  * Entry points of the runtime that run without installing its hooks.
  *
  * @evidence contracts/common.md#principled-implementation The worker reaches the same project build the hooks reach, under the same per-process selection.
- * @evidence contracts/common.md#clear-and-simple-design One member exposes the existing build; nothing is duplicated.
+ * @evidence contracts/common.md#clear-and-simple-design The worker builds synchronously and can await the store's reads after publishing the generation marker.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No separate build path exists for workers.
- * @evidence contracts/common.md#meaningful-documentation The member states its caller.
+ * @evidence contracts/common.md#meaningful-documentation The members describe the worker's build and publication order.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The namespace delegates every native operation.
- * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace delegates its work.
+ * @evidence contracts/performance.md#efficient-algorithms Only a completed generation enters the queue. Each publication advances once per store step.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The delegated build owns reuse.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The delegated build owns its resources.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A failed build abandons its own publication before removing outputs. The worker drains successful builds before starting the next project and abandons unfinished steps on error.
  */
 export namespace installRuntimeHooks {
   /**
@@ -155,21 +155,26 @@ export namespace installRuntimeHooks {
   }
 
   /**
-   * Store the builds the last {@link prebuild} produced or adopted, so a later
-   * run restores them instead of adopting a parked build again. A build the
-   * worker is stopped before storing stays with the run owner, which parks it.
+   * Store completed builds after each successful {@link prebuild}. If the
+   * worker stops first, the run owner can still park the completed builds.
    */
   export async function publishPrebuilt(): Promise<void> {
-    for (const publication of prebuiltPublications.splice(0))
-      for (;;) {
-        const progress = publication.step();
-        if (progress === true) break;
-        if (progress !== false) await progress;
+    const batch = prebuiltPublications.splice(0);
+    let index = 0;
+    try {
+      while (index < batch.length) {
+        const progress = batch[index]!.step();
+        if (progress === true) index++;
+        else if (progress !== false) await progress;
       }
+    } catch (error) {
+      for (; index < batch.length; index++) batch[index]!.abandon();
+      throw error;
+    }
   }
 }
 
-/** Publications of this prebuild worker's builds, stored after building. */
+/** Only generations with a published completion marker can enter this queue. */
 const prebuiltPublications: RuntimeBuildCache.Publication[] = [];
 
 let buildPath: typeof import("./RuntimeBuildPath") | undefined;
@@ -2449,6 +2454,10 @@ function buildDependency(
     fs.mkdirSync(cacheDir, { recursive: true });
     fs.mkdirSync(emitDir);
   }
+  // One runBuild hands off at most one publication, fresh or adopted. Keep it
+  // here until the marker commits. The worker skips publishPrebuilt on any
+  // failure, so queuing earlier would strand this request's lock (#3515).
+  let publication: RuntimeBuildCache.Publication | undefined;
   try {
     if (canChangeRuntimeBuild === undefined)
       fs.mkdirSync(emitDir, { recursive: true });
@@ -2515,7 +2524,9 @@ function buildDependency(
       runtimePublicationRunDir: parkIn,
       deferRuntimePublication:
         prebuilding && parkIn !== undefined
-          ? (publication) => prebuiltPublications.push(publication)
+          ? (pending) => {
+              publication = pending;
+            }
           : undefined,
       runtimeBuildRunDir: system?.run ?? publicationRun,
       canChangeRuntimeBuild,
@@ -2596,6 +2607,7 @@ function buildDependency(
       emittedProjectMarkers,
       emittedSourceProofFailures,
     });
+    if (publication !== undefined) prebuiltPublications.push(publication);
     return {
       emitDir,
       bundledOutputs: result.bundledOutputs,
@@ -2607,6 +2619,7 @@ function buildDependency(
       emittedSourceProofFailures,
     };
   } catch (error) {
+    publication?.abandon();
     if (canChangeRuntimeBuild?.(emitDir) === false) throw error;
     return DependencyBuildGeneration.throwAfterFailedArtifactCleanup(
       error,
