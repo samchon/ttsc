@@ -1049,10 +1049,10 @@ function entryAnswered(
       SCRIPT_ENDINGS.some((suffix) => present(answers, folder + suffix))
     )
       return false;
-    // TypeScript-Go's getPackageFile prefers declarations to main.
-    // An unrelated index cannot vouch for a declared target.
-    const target =
-      entry === "." ? (typings ?? types ?? main ?? "index") : entry;
+    // TypeScript-Go's getPackageFile prefers declarations to main and skips
+    // an empty field (#3653). An unrelated index cannot vouch for a declared
+    // target.
+    const target = entry === "." ? typings || types || main || "index" : entry;
     return typeof target === "string" && supplied(target, entry === ".");
   }
   // As in the compiler's loadModuleFromExports, only conditions, arrays and

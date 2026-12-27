@@ -12,6 +12,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Keep one conditional target in a fixed Program.
  * 2. Change only the last import's mode, then only the body.
  * 3. Restore the first mode and repeat it.
+ * 4. Write the mode as an unfamiliar expression, and require a question for its
+ *    change too.
  *
  * @evidence contracts/testing.md#behavioral-verification The two watch scans read successive versions of one source and return the listing decision and silent lookup key.
  * @evidence contracts/testing.md#independent-expectations TypeScript-Go's GetResolutionModeOverride selects import or require. The former can bring in a new file. A body edit selects neither.
@@ -30,16 +32,11 @@ export function test_source_imports_track_resolution_attributes(): void {
   const file = path.join(root, "main.ts");
   const members = [file, path.join(root, "node_modules", "dep", "r.d.cts")];
   const files = new Map(members.map((member) => [member, member]));
-  for (const pattern of [
-    'import type { T } from "dep" with { "resolution-mode": MODE };',
-    'export type { T } from "dep" /* } */ with { "resolution-mode": MODE };',
-    'import type { T } from "dep" with { /* from "dep" */ "resolution-mode": MODE };',
-    'type T = import("dep", { with: { "resolution-mode": /* } */ MODE } }).T;',
-    'type T = import("dep", { with: { "resolution\\u002dmode": MODE } }).T;',
-  ]) {
+  /** Read successive versions of one source in one pair of scans. */
+  const reader = (pattern: string) => {
     const joining = new JoiningSourceScan();
     const silent = new SilentImportScan();
-    const edit = (mode: string, body = 0) => {
+    return (mode: string, body = 0) => {
       const text = pattern.replace("MODE", JSON.stringify(mode));
       const source = `${text}\nconst n = ${body};`;
       fs.writeFileSync(file, source);
@@ -52,6 +49,15 @@ export function test_source_imports_track_resolution_attributes(): void {
       assert.equal(names, "dep");
       return { key: silent.lookupKey, list };
     };
+  };
+  for (const pattern of [
+    'import type { T } from "dep" with { "resolution-mode": MODE };',
+    'export type { T } from "dep" /* } */ with { "resolution-mode": MODE };',
+    'import type { T } from "dep" with { /* from "dep" */ "resolution-mode": MODE };',
+    'type T = import("dep", { with: { "resolution-mode": /* } */ MODE } }).T;',
+    'type T = import("dep", { with: { "resolution\\u002dmode": MODE } }).T;',
+  ]) {
+    const edit = reader(pattern);
     const first = edit("require");
     const next = edit("import");
     assert.deepEqual(
@@ -63,4 +69,17 @@ export function test_source_imports_track_resolution_attributes(): void {
     assert.deepEqual(edit("require"), first);
     assert.deepEqual(edit("require", 2), { ...first, list: false });
   }
+
+  // The scan cannot read past the parenthesis, so the rest of the source
+  // belongs to the answer.
+  const edit = reader(
+    'import type { T } from "dep" with { "resolution-mode": (MODE) };',
+  );
+  const first = edit("require");
+  const next = edit("import");
+  assert.deepEqual(
+    [first.list, next.list, first.key !== next.key],
+    [true, true, true],
+    "an unfamiliar mode reused the previous import answer",
+  );
 }

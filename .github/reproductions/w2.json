@@ -21,5 +21,12 @@
       "a regular file in the way withdrew the proof",
       "a path below a regular file was not missing"
     ]
+  },
+  {
+    "issue": 3653,
+    "tests": [
+      "tests/test-ttsc/src/features/compiler/test_source_imports_read_package_fields.ts"
+    ],
+    "failures": ["a package field was misread"]
   }
 ]
