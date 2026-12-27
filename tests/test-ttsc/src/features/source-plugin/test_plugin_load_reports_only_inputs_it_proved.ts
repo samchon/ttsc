@@ -452,18 +452,16 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
     "outer/app/tsconfig.json": '{"files":[]}',
   });
   AuthoredGoTool.settle();
-  const resolver = Module as unknown as {
-    _resolveFilename: (request: string, ...rest: unknown[]) => string;
-  };
-  const resolveFilename = resolver._resolveFilename;
   for (const name of ["opted", "plain"]) {
     let writes = 0;
-    resolver._resolveFilename = function (request, ...rest) {
-      if (request.startsWith(name) && writes++ === 0)
-        for (const folder of ["outer", "outer/app"])
-          fs.writeFileSync(file(`${folder}/beside-${name}.txt`), "");
-      return resolveFilename.call(this, request, ...rest);
-    };
+    const hook = Module.registerHooks({
+      resolve: (specifier, context, next) => {
+        if (specifier.startsWith(name) && writes++ === 0)
+          for (const folder of ["outer", "outer/app"])
+            fs.writeFileSync(file(`${folder}/beside-${name}.txt`), "");
+        return next(specifier, context);
+      },
+    });
     let found: ReturnType<typeof load>;
     try {
       found = load(
@@ -474,7 +472,7 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
         },
       );
     } finally {
-      resolver._resolveFilename = resolveFilename;
+      hook.deregister();
     }
     assert.ok(writes > 0, `${name}: the folders moved during the lookup`);
     for (const missing of ["outer/app", "outer"].map((folder) =>
