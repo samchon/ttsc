@@ -15,6 +15,7 @@ import {
 } from "./bridge/buildHostRoot";
 import { createBuildWatchFile } from "./bridge/createBuildWatchFile";
 import { fallbackToolDirectoryLocation } from "./bridge/fallbackToolDirectoryLocation";
+import { hostRestoresModules } from "./bridge/hostRestoresModules";
 import { hostToolDirectory } from "./bridge/hostToolDirectory";
 import { openHostWatchBridge } from "./bridge/openHostWatchBridge";
 import { projectSignals } from "./bridge/projectSignals";
@@ -182,6 +183,8 @@ export function createTtscPluginOptions(
   // and closed where the session ends (samchon/ttsc#1388).
   let bridge: HostWatchBridge | undefined;
   let recordArgumentsIdentity: string | undefined;
+  // Whether an earlier pass took the inventory of the records.
+  let inventoried = false;
   // The bridge's change sequence when the current pass opened. A pass proves
   // the generation once, at its first delivery, and serves every later module
   // of the pass from it, so a delivery may carry a state a change since the
@@ -194,6 +197,8 @@ export function createTtscPluginOptions(
   // that watches: `farm start` and `farm watch` resolve it, `farm build` does
   // not.
   let farmWatching: boolean | undefined;
+  // Whether Farm may restore modules of an earlier process.
+  let farmRestores = true;
   // Farm's configured root, which Farm relates every watch file to. Its
   // records live below it like every host's, and Farm is told of each move,
   // since its watcher ignores `node_modules` (samchon/ttsc#1942).
@@ -306,6 +311,19 @@ export function createTtscPluginOptions(
     ).identity;
     if (!opening && recordArgumentsIdentity === identity) return;
     recordArgumentsIdentity = undefined;
+    const native = context.getNativeBuildContext?.();
+    const required =
+      native?.framework === "farm"
+        ? farmRestores
+        : (native?.framework === "webpack" || native?.framework === "rspack") &&
+          hostRestoresModules(
+            (
+              native.compiler as {
+                options?: Parameters<typeof hostRestoresModules>[0];
+              }
+            ).options,
+            inventoried,
+          );
     // Below the root, and in the fallback a host that cannot write there
     // keeps its records in (samchon/ttsc#1480).
     const refresh = (): void => {
@@ -314,6 +332,8 @@ export function createTtscPluginOptions(
         bridge,
         undefined,
         identity,
+        false,
+        required,
       );
       const fallback = recordFallback();
       if (fallback !== undefined)
@@ -323,7 +343,6 @@ export function createTtscPluginOptions(
     // its watcher, which opens afterwards, takes a signal newer than the build
     // for another change. In a later pass only the watcher can report one, so
     // the signal keeps its own time and starts another build.
-    const native = context.getNativeBuildContext?.();
     if (
       opening &&
       (native?.framework === "webpack" || native?.framework === "rspack")
@@ -342,6 +361,7 @@ export function createTtscPluginOptions(
       );
     } else refresh();
     recordArgumentsIdentity = identity;
+    inventoried = true;
   };
   // Whether a compiler hook opened the pass that `buildStart` belongs to.
   let passOpened = false;
@@ -669,9 +689,14 @@ export function createTtscPluginOptions(
         root?: string;
       }) => farmPersistentCacheWithoutRecords(config, system.cwd()),
       configResolved(config: {
-        compilation?: { mode?: string; watch?: unknown };
+        compilation?: {
+          mode?: string;
+          persistentCache?: unknown;
+          watch?: unknown;
+        };
         root?: string;
       }) {
+        farmRestores = config.compilation?.persistentCache !== false;
         farmWatching =
           config.compilation?.mode === "development" ||
           (config.compilation?.watch ?? false) !== false;

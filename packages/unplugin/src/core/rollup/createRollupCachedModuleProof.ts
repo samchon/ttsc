@@ -39,9 +39,9 @@ import type { TtscRollupDelivery } from "./TtscRollupDelivery";
  * Deliveries replace the saved digest for their own policy with their recorded
  * bytes and invalidate the other policy's digest. A later judgment need not
  * reread a record moved by another process in mid-build; the next pass observes
- * it. A failed managed invalidation prevents reuse for the rest of the pass
- * unless a delivery under that policy updates the record. Reading the same path
- * under another policy leaves this refusal in place.
+ * it. A failed invalidation prevents reuse for the rest of the pass unless a
+ * delivery under that policy updates the record. Reading the same path under
+ * another policy leaves this refusal in place.
  *
  * @param name The plugin's name, the key of its entry in a module's `meta`.
  * @param includes Whether the adapter transforms a module id.
@@ -49,7 +49,7 @@ import type { TtscRollupDelivery } from "./TtscRollupDelivery";
  *   (`rollupDeliveryOptions`).
  * @param bridge The watching session's bridge, if one is open.
  * @param moduleFile The file a module id was delivered as.
- * @evidence contracts/common.md#principled-implementation Adapter-owned modules compare options and pass-observed record digest; matching record-less metadata follows the no-project rule. Missing delivery, malformed or unreadable records, and a failed managed invalidation request retransformation.
+ * @evidence contracts/common.md#principled-implementation Adapter-owned modules compare options and pass-observed record digest; matching record-less metadata follows the no-project rule. Missing delivery, malformed or unreadable records, and a failed invalidation request retransformation.
  * @evidence contracts/common.md#clear-and-simple-design Per-pass proven and digest tables back the existing begin/deliver/moved interface; shared record refresh owns filesystem-state proof.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The adapter uses the host retransformation hook without patching its cache or inventing a record when no proof exists.
  * @evidence contracts/common.md#meaningful-documentation Paragraphs explain optional record refresh, pass observation reuse and invalidation, including callback failure and record-less delivery semantics.
@@ -68,7 +68,7 @@ import type { TtscRollupDelivery } from "./TtscRollupDelivery";
  *   The returned proof owner retains attempted keys and optional digests for R
  *   lexical records until begin clears them or the owner becomes unreachable.
  *   There is no count/byte cap within a pass or dedicated close. A failed
- *   managed refresh stores an unavailable result until reset or delivery. No
+ *   refresh stores an unavailable result until reset or delivery. No
  *   native handle or task is held.
  */
 export function createRollupCachedModuleProof(
@@ -126,15 +126,14 @@ export function createRollupCachedModuleProof(
             undefined,
             undefined,
             privateStorage === true,
-            privateStorage === true,
+            true,
           );
           if (refreshed === false) {
             proven.set(key, false);
             return true;
           }
-        } catch (error) {
-          if (privateStorage !== true) throw error;
-          // A failed managed signal can leave exactly the stale digest the
+        } catch {
+          // A record that could not move can hold exactly the stale digest the
           // host cached. Refuse that record for this pass.
           proven.set(key, false);
           return true;
