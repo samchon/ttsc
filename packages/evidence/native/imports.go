@@ -259,7 +259,8 @@ func packageTypeEntries(
   declared := ""
   redirected := subpath
   if subpath == "" {
-    declared = cmp.Or(field("types"), field("typings"))
+    // The compiler reads `typings` first and skips an empty field.
+    declared = cmp.Or(field("typings"), field("types"))
     redirected = cmp.Or(declared, field("main"), "index")
   }
   entries := typesVersionsEntries(manifest["typesVersions"], path.Clean(redirected))

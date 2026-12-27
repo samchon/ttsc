@@ -56,6 +56,13 @@
     "failures": ["documents of one project lost their answers"]
   },
   {
+    "issue": 3664,
+    "tests": [
+      "packages/evidence/native/graph_reads_the_package_entry_the_compiler_reads_test.go"
+    ],
+    "failures": ["containing \"Missing acknowledgement for 'modern'\", got:"]
+  },
+  {
     "issue": 3593,
     "tests": [
       "packages/lint/linthost/rules_refuse_options_they_cannot_use_test.go"

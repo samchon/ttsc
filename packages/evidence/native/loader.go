@@ -597,7 +597,7 @@ func isCleanProjectRelativePath(value string) bool {
 // resolvePackage finds the declaration entry of an installed package.
 //
 // The entry comes from the `types` condition of an `exports` map, then from
-// `types` or `typings` as `typesVersions` redirects it for the running compiler.
+// `typings` or `types` as `typesVersions` redirects it for the running compiler.
 // A package that emits JavaScript stops there, because its runtime entry names
 // the emit rather than the declarations a citation addresses.
 //
