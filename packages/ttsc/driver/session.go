@@ -141,7 +141,7 @@ func (p *Program) missedLookups() shimcompiler.MissedLookups {
       continue
     }
     // The second round reads the first record too, so both stay locked until the
-    // end. Nothing else holds one of these locks while it takes the other.
+    // end. lockCompilerInputs uses the same order (#3506).
     observer.mu.Lock()
     defer observer.mu.Unlock()
     for _, key := range observer.observationOrder {
