@@ -64,8 +64,8 @@ function sha1(value: Buffer | string): string {
  * modules across restarts that share one cache store.
  *
  * 1. Run a cold start through the worker wrapper and wrapped cache store, then
- *    restart unchanged and after a worker delivers a new external input; both
- *    perform zero transforms.
+ *    restart unchanged and after a worker delivers a module of the project;
+ *    both perform zero transforms.
  * 2. Edit an unimported module, a shared type, a global declaration, an
  *    environment value, a node_modules type, a sibling type, an unreachable
  *    external path and a reached external path; assert exact transform calls.
@@ -80,7 +80,7 @@ function sha1(value: Buffer | string): string {
  *
  * @evidence contracts/testing.md#behavioral-verification Drives production transformer.getCacheKey, worker.transform, wrapCacheStores and recordTransformEvidence through real temporary files, counting every worker-transform call across repeated starts sharing one cache store.
  * @evidence contracts/testing.md#independent-expectations Exact expected transform counts derive from the authored module dependency map and literal source edits rather than from implementation keys or evidence values.
- * @evidence contracts/testing.md#distinguishing-cases Separates unchanged hits, newly delivered external input, unimported edit, shared type edit, global declaration edit, node_modules and sibling type edits, environment change, reached and unreachable external edits, key-to-transform race, root membership addition, config edit, A-B-A restoration and one volatile module among ordinary ones.
+ * @evidence contracts/testing.md#distinguishing-cases Separates unchanged hits, a recorded delivery, unimported edit, shared type edit, global declaration edit, node_modules and sibling type edits, environment change, reached and unreachable external edits, key-to-transform race, root membership addition, config edit, A-B-A restoration and one volatile module among ordinary ones.
  * @evidence contracts/testing.md#execution-ownership One source unit owns its temporary project, sibling directory, cache store and environment in-process, and removes its roots in finally.
  */
 export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promise<void> {
@@ -265,23 +265,19 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
 
     const { createSnapshotRecorder, resolveProjectView } =
       await TestMetroRuntime.loadFingerprint();
-    const recorder = createSnapshotRecorder(unchanged.runId, undefined, {
-      evidenceKey: true,
-    });
-    recorder.recordMany({
-      inputs: [observedInput(reachedFile)],
+    createSnapshotRecorder(unchanged.runId).record({
       project: resolveProjectView({ projectRoot: root }),
     });
     const afterRecord = await runStart();
     assert.equal(
       afterRecord.staticKey,
       cold.staticKey,
-      "delivering a new external input leaves the static key stable",
+      "delivering from the walked project leaves the static key stable",
     );
     assert.deepEqual(
       afterRecord.calls,
       [],
-      "the restart after delivering a new input performs zero transforms",
+      "the restart after a delivery performs zero transforms",
     );
 
     // `ttsc clean` removes the snapshots and not Metro's store, so the store
@@ -459,10 +455,6 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
     volatileModule = "src/unused.ts";
     const declaredVolatile = await runStart();
     assert.deepEqual(declaredVolatile.calls, ["src/unused.ts"]);
-    const project = resolveProjectView({ projectRoot: root });
-    createSnapshotRecorder(declaredVolatile.runId, undefined, {
-      evidenceKey: true,
-    }).recordVolatile({ project });
     const afterVolatile = await runStart();
     assert.equal(afterVolatile.staticKey, declaredVolatile.staticKey);
     assert.deepEqual(

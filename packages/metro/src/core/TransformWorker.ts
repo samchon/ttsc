@@ -37,7 +37,7 @@ export interface TransformWorker {
   /** The same options as the shared transform core takes them. */
   compile: FirstUse<ReturnType<typeof resolveOptions>>;
 
-  /** Records inputs under the run identity the worker inherited. */
+  /** Records the delivered projects that the run's key did not walk. */
   recorder: FirstUse<ReturnType<typeof createSnapshotRecorder>>;
 }
 
@@ -82,8 +82,6 @@ export function createTransformWorker(
     options,
     compile: () => (compile ??= resolveOptions(options().ttsc)),
     recorder: () =>
-      (recorder ??= createSnapshotRecorder(options().snapshotRunId, undefined, {
-        evidenceKey: true,
-      })),
+      (recorder ??= createSnapshotRecorder(options().snapshotRunId)),
   };
 }

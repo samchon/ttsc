@@ -252,11 +252,8 @@ export async function transform(
         // validate on later reads. The recorder keeps the delivered project
         // when the static key did not walk it. Fires on cache hits too, so a
         // worker that never recompiled still states what backs its outputs.
-        // The project view is resolved once for this file and handed to every
-        // one of its watch inputs. `record` runs per input, and validating the
-        // memo means stat-ing the whole `extends` chain, which is an answer
-        // that cannot change between two inputs of one file
-        // (samchon/ttsc#1316).
+        // The project view is resolved once for this file, so the recorder and
+        // the compile name the same project (samchon/ttsc#1316).
         reuseWatchInputs: true,
         // The run's key cannot follow a root file that joins or leaves later,
         // so each result proves the root files it was compiled with.
@@ -279,20 +276,14 @@ export async function transform(
               ...environmentInputs,
             };
           }
-          worker.recorder().recordMany({
-            environmentInputs,
-            inputs: batch,
-            project,
-          });
+          worker.recorder().record({ project });
         },
         // A volatile declaration means the output depends on non-file inputs
         // that no file fingerprint can represent. The result evidence marks
         // this delivery uncacheable, so the wrapped stores never hold it and
-        // the static key can keep serving every other module. The snapshot
-        // records the mark for the full fingerprint, which has no evidence.
+        // the static key can keep serving every other module.
         markVolatile: () => {
           capturedVolatile = true;
-          worker.recorder().recordVolatile({ project });
         },
         workspaceReplayUsesVolatility: true,
       },
@@ -431,7 +422,6 @@ export function transformKey(
   hash.update(upstreamKey ?? `nonce:${randomBytes(32).toString("hex")}`);
   hash.update(
     computeProjectFingerprint({
-      environment,
       // The same overlay `transform` hands the recorder. Both read the options
       // of their worker, so the walk and the recorder judge one project by one
       // program (samchon/ttsc#1316).
@@ -440,7 +430,6 @@ export function transformKey(
         typeof opts.ttsc.project === "string" ? opts.ttsc.project : undefined,
       projectRoot: cacheKeyProjectRoot(args),
       runId: opts.snapshotRunId,
-      staticKey: true,
     }),
   );
   return hash.digest("hex");

@@ -10,6 +10,13 @@
     "failures": ["an error that nobody hears ends the host"]
   },
   {
+    "issue": 3627,
+    "tests": [
+      "tests/test-metro/src/features/cache/test_snapshot_of_an_older_format_is_replaced_by_an_empty_one.ts"
+    ],
+    "failures": ["an input list of an older version leaves the disk"]
+  },
+  {
     "issue": 3628,
     "tests": [
       "tests/test-metro/src/features/transform/test_worker_reports_why_the_projects_own_worker_failed.ts"

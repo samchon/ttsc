@@ -23,8 +23,9 @@ const KEPT = 32;
  * ever, yet dropping either one early would serve stale output or cost a whole
  * transform.
  *
- * 1. Deliver many inputs and environment reads from one worker, and require one
- *    document that names the unwalked projects alone.
+ * 1. Deliver every project twice from one worker, and require one document that
+ *    names the unwalked ones alone and one write for each of them. Deliver them
+ *    again after a compaction and require no write.
  * 2. Restart unchanged, then remove as many configs as are kept, restore them, and
  *    require the first key each time.
  * 3. Remove one more, and require a new epoch that still names every project whose
@@ -33,7 +34,7 @@ const KEPT = 32;
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder, compactor and static key run over a real workspace, with the recorder's writes counted at its operations boundary.
  * @evidence contracts/testing.md#independent-expectations The authored layout names the unwalked projects, the documented limit is written here as a literal, and key equality follows from which configs exist.
- * @evidence contracts/testing.md#distinguishing-cases Separates inputs from projects, a repeated project from a new one, an unchanged restart, the limit from one above it, a kept project from a dropped one, and a return below the limit from a return above it.
+ * @evidence contracts/testing.md#distinguishing-cases Separates the walked project from the others, a repeated project from a new one, an unchanged restart, the limit from one above it, a kept project from a dropped one, and a return below the limit from a return above it.
  * @evidence contracts/testing.md#execution-ownership TestProject owns the workspace. Recorder calls stand in for deliveries, so no Metro process or compiler starts.
  */
 export function test_snapshot_records_only_the_projects_its_key_reads(): void {
@@ -55,56 +56,47 @@ export function test_snapshot_records_only_the_projects_its_key_reads(): void {
   });
   const start = () => {
     const runId = prepareSnapshot(app);
-    const key = computeProjectFingerprint({
-      projectRoot: app,
-      runId,
-      staticKey: true,
-    });
+    const key = computeProjectFingerprint({ projectRoot: app, runId });
     assert.match(key, /^[a-f0-9]{64}$/);
     const state = readSnapshotState(app);
     assert.ok(state);
     return { key, runId, state };
   };
 
-  // 1. One worker delivers every project, with inputs and environment reads.
+  // 1. One worker delivers every project.
   const first = start();
   let writes = 0;
-  const recorder = createSnapshotRecorder(first.runId, undefined, {
-    evidenceKey: true,
-    operations: {
-      mkdirSync: fs.mkdirSync,
-      renameSync: fs.renameSync,
-      rmSync: fs.rmSync,
-      writeFileSync: ((...args: Parameters<typeof fs.writeFileSync>) => {
-        writes += 1;
-        fs.writeFileSync(...args);
-      }) as typeof fs.writeFileSync,
-    },
+  const recorder = createSnapshotRecorder(first.runId, {
+    mkdirSync: fs.mkdirSync,
+    renameSync: fs.renameSync,
+    rmSync: fs.rmSync,
+    writeFileSync: ((...args: Parameters<typeof fs.writeFileSync>) => {
+      writes += 1;
+      fs.writeFileSync(...args);
+    }) as typeof fs.writeFileSync,
   });
-  const deliver = (name: string, round: number) =>
-    recorder.recordMany({
-      environmentInputs: { [`TTSC_METRO_BOUND_${round}`]: "value" },
-      inputs: Array.from({ length: 20 }, (_, index) => ({
-        file: path.join(repo, "node_modules", `${name}-${round}-${index}.d.ts`),
-      })),
+  const deliver = (name: string) =>
+    recorder.record({
       project: resolveProjectView({
         filename: path.join(repo, name, "src", "index.ts"),
         projectRoot: app,
       }),
     });
-  deliver("app", 0);
-  assert.equal(writes, 1, "the first delivery clears an old volatile mark");
-  for (const name of names) deliver(name, 0);
-  assert.equal(writes, 1 + names.length, "each new project is written once");
-  for (const name of ["app", ...names]) deliver(name, 1);
-  assert.equal(writes, 1 + names.length, "new inputs of a known project");
+  deliver("app");
+  assert.equal(writes, 0, "the key walked this project");
+  for (const name of names) deliver(name);
+  assert.equal(writes, names.length, "each new project is written once");
+  for (const name of ["app", ...names]) deliver(name);
+  assert.equal(writes, names.length, "a known project writes nothing");
 
   const walked = start();
-  assert.deepEqual(walked.state.projects, names.map(config).sort());
-  assert.deepEqual(walked.state.files, []);
-  assert.deepEqual(walked.state.environment, []);
-  assert.equal(walked.state.tainted, false);
-  assert.equal(walked.state.id, first.state.id);
+  assert.deepEqual(walked.state, {
+    id: first.state.id,
+    projects: names.map(config).sort(),
+  });
+  // A dev server's worker outlives the start of another build beside it.
+  for (const name of names) deliver(name);
+  assert.equal(writes, names.length, "a compaction makes no project new");
   const baseline = JSON.parse(
     fs.readFileSync(
       path.join(
@@ -117,8 +109,8 @@ export function test_snapshot_records_only_the_projects_its_key_reads(): void {
   );
   assert.equal(baseline.projects.length, names.length + 1);
   assert.deepEqual(
-    [baseline.inputs, baseline.staticInputs],
-    [{}, []],
+    Object.keys(baseline).sort(),
+    ["projects", "runId", "version"],
     "no worker compares a file state",
   );
 

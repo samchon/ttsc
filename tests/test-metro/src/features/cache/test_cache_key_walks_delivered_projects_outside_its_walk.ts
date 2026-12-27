@@ -1,6 +1,5 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -11,7 +10,6 @@ import {
   readSnapshotState,
   resolveProjectView,
 } from "../../../../../packages/metro/src/core/fingerprint";
-import { pathIdentityKey } from "../../../../../packages/unplugin/src/core/transform/filesystem/pathIdentityKey";
 
 /**
  * Verifies a delivered project outside Metro's walk keys its membership.
@@ -22,14 +20,14 @@ import { pathIdentityKey } from "../../../../../packages/unplugin/src/core/trans
  * 1. Deliver an app module and an unreferenced sibling package's module, and
  *    require the next key to walk the sibling and only the sibling.
  * 2. Add, remove, rename, nest and exclude declarations in the sibling.
- * 3. Taint a run whose compile reads a declaration its key never saw.
+ * 3. Remove the sibling's config and restore it.
  * 4. Record nothing for a referenced package the key already walks; under an
  *    ancestor config and no app config, record a sibling and require an app
  *    declaration to move the key still.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder, compactor and key owner run over a real monorepo layout; keys and the persisted snapshot are the observed results.
  * @evidence contracts/testing.md#independent-expectations Authored files decide which keys must differ: a declaration the sibling's include admits moves the key, and an excluded one or an unchanged rerun keeps it.
- * @evidence contracts/testing.md#distinguishing-cases Covers the walked app, an unwalked sibling, add, removal, rename, a new directory, an excluded directory, a removed config, a late declaration against a matching walked file, a referenced package, and an ancestor config enclosing both the app and a recorded sibling.
+ * @evidence contracts/testing.md#distinguishing-cases Covers the walked app, an unwalked sibling, add, removal, rename, a new directory, an excluded directory, a removed config, a referenced package, and an ancestor config enclosing both the app and a recorded sibling.
  * @evidence contracts/testing.md#execution-ownership The Metro unit runner discovers this function by filename. Recorder calls stand in for worker deliveries and start no Metro process or native compiler.
  */
 export function test_cache_key_walks_delivered_projects_outside_its_walk(): void {
@@ -64,8 +62,8 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
   const firstRun = prepareSnapshot(app);
   const unwalked = key(firstRun);
   const firstWorker = createSnapshotRecorder(firstRun);
-  firstWorker.recordMany({ inputs: [], project: appView });
-  firstWorker.recordMany({ inputs: [], project: uiView });
+  firstWorker.record({ project: appView });
+  firstWorker.record({ project: uiView });
   assert.deepEqual(readSnapshotState(app)?.projects, [uiView.tsconfig]);
 
   // 1. The next key walks the sibling and is stable while nothing changes.
@@ -74,9 +72,8 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
   assert.notEqual(walked, unwalked, "the recorded sibling joins the key");
   assert.equal(key(), walked, "two unchanged observations share a key");
   const secondWorker = createSnapshotRecorder(secondRun);
-  secondWorker.recordMany({ inputs: [], project: uiView });
+  secondWorker.record({ project: uiView });
   assert.deepEqual(readSnapshotState(app)?.projects, [uiView.tsconfig]);
-  assert.equal(readSnapshotState(app)?.tainted, false);
 
   // 2. Membership edits in the sibling move the key; excluded ones do not.
   const extra = path.join(ui, "src", "extra.d.ts");
@@ -104,47 +101,14 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
   });
   assert.equal(key(), walked, "files the sibling does not admit keep the key");
 
-  // 3. A declaration the compile reads after its key was computed taints.
-  const thirdRun = prepareSnapshot(app);
-  assert.equal(key(thirdRun), walked);
-  const observed = (file: string) => ({
-    file,
-    evidence: {
-      identity: pathIdentityKey(file),
-      missing: false,
-      state: {
-        codec: "host" as const,
-        hash: createHash("sha256").update(fs.readFileSync(file)).digest("hex"),
-      },
-    },
-  });
-  const thirdWorker = createSnapshotRecorder(thirdRun);
-  thirdWorker.recordMany({
-    inputs: [observed(path.join(ui, "src", "button.ts"))],
-    project: uiView,
-  });
-  assert.equal(
-    readSnapshotState(app)?.tainted,
-    false,
-    "a walked sibling file matches its run baseline",
-  );
-  const late = path.join(ui, "src", "late.d.ts");
-  fs.writeFileSync(late, "declare global { interface Theme { z: 1 } }\n");
-  thirdWorker.recordMany({ inputs: [observed(late)], project: uiView });
-  assert.equal(readSnapshotState(app)?.tainted, true);
-  fs.rmSync(late);
-  prepareSnapshot(app);
-  const recovered = key();
-  assert.equal(key(), recovered);
-
-  // A removed sibling config keys its absence instead of withdrawing reuse.
+  // 3. A removed sibling config keys its absence instead of withdrawing reuse.
   const uiConfig = fs.readFileSync(uiView.tsconfig, "utf8");
   fs.rmSync(uiView.tsconfig);
   const removed = key();
-  assert.notEqual(removed, recovered);
+  assert.notEqual(removed, walked);
   assert.equal(key(), removed);
   fs.writeFileSync(uiView.tsconfig, uiConfig);
-  assert.equal(key(), recovered);
+  assert.equal(key(), walked);
 
   // 4. A referenced sibling is walked by the key, so nothing is recorded.
   const referencing = fs.realpathSync.native(
@@ -190,8 +154,7 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
     1,
     "the key walks the referenced package",
   );
-  createSnapshotRecorder(referencedRun).recordMany({
-    inputs: [],
+  createSnapshotRecorder(referencedRun).record({
     project: resolveProjectView({
       projectRoot: referencingApp,
       filename: path.join(referencedUi, "src", "button.ts"),
@@ -223,8 +186,7 @@ export function test_cache_key_walks_delivered_projects_outside_its_walk(): void
   };
   const ancestorRun = prepareSnapshot(mobile);
   computeProjectFingerprint({ projectRoot: mobile, runId: ancestorRun });
-  createSnapshotRecorder(ancestorRun).recordMany({
-    inputs: [],
+  createSnapshotRecorder(ancestorRun).record({
     project: resolveProjectView({
       projectRoot: mobile,
       filename: path.join(monorepo, "packages", "ui", "src", "button.ts"),

@@ -1,22 +1,23 @@
 import { assertRecorderGuardsImplicitDependencyTransitions } from "../../internal/metro-cache";
 
 /**
- * Verifies recorder baselines retain config and lexical input identities.
+ * Verifies what a worker may leave unrecorded, and which selections and links
+ * the key and the evidence tell apart.
  *
- * An unchanged byte set can conceal a different selected project or link
- * target. These source operations own the state decisions independently of the
- * native producer connection retained by the implicit-dependency boundary
- * entry.
+ * An unchanged set of names and texts can conceal a different selected project
+ * or link target, and a baseline that is not the run's own proves no walk.
  *
- * 1. Match ancestor config candidates against a prepared run baseline.
- * 2. Replace a directory link and restore it, then swap targets between aliases.
- * 3. Capture a temporarily unavailable nearer config, and change one field of a
- *    key baseline at a time.
- * 4. Assert exact taint, input retention, stable controls and epoch/key changes.
+ * 1. Deliver from a config above the Metro root and require no record.
+ * 2. Swap the targets of two linked projects that are equal in names and texts,
+ *    and restore them.
+ * 3. Select a project while a nearer config is unavailable, and ask whether the
+ *    selection holds once it is back.
+ * 4. Change one field of a run baseline at a time, then key the run again over the
+ *    same and over other projects.
  *
- * @evidence contracts/testing.md#behavioral-verification Authored recorder and fingerprint operations preserve unchanged ancestor-config coverage, reject A-to-B-to-A topology reuse, separate swapped lexical aliases, freeze config-selection evidence and retain inputs when a key baseline is malformed or belongs to another run.
- * @evidence contracts/testing.md#independent-expectations Literal fixture paths, equal-byte topology changes and authored config/baseline mutations independently require exact taint, empty or retained file lists and key/epoch relationships; equality controls exclude an always-invalidating implementation.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged ancestor candidates contrast link replacement/restoration, target swaps, and a single unavailable-config observation. An unchanged baseline that covers its input contrasts another version, another run, a malformed realpath witness, a non-string and a repeated project, and a static input without a witness. The native boundary separately owns compiler-emitted dependency delivery.
+ * @evidence contracts/testing.md#behavioral-verification Authored recorder and fingerprint operations run over real links, configs and baseline files; the documents on disk, the keys and the evidence comparison are the results.
+ * @evidence contracts/testing.md#independent-expectations Authored paths decide which project a file belongs to and which targets differ. Each baseline mutation breaks one documented rule, and an unproven walk must be recorded.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged ancestor delivery, swapped and restored link targets, an unavailable config against a present one, and an unchanged baseline against another version, another run, a non-string and a repeated project and a value that is no list. An equal second key contrasts with one over other projects.
  * @evidence contracts/testing.md#execution-ownership This named src/features/cache export directly loads authored Metro fingerprint and Unplugin API owners. It uses resolver fixture directories and declared filesystem callbacks in one Node process, with no installation, native compiler or product host.
  */
 export const test_recorder_guards_implicit_dependency_transitions =

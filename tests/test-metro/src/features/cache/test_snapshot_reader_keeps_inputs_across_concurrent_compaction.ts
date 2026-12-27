@@ -1,4 +1,3 @@
-import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,16 +6,16 @@ import { createBareProject } from "../../internal/metro-cache";
 import { TestMetroRuntime } from "../../internal/metro-runtime";
 
 /**
- * Verifies a snapshot reader never loses a recorded input, whichever way a
+ * Verifies a snapshot reader never loses a recorded project, whichever way a
  * compaction in another process interleaves with its reads.
  *
  * A compaction renames each worker file to a claimed name, publishes the merged
  * main file, and only then removes the claimed copy. A listing taken during a
  * rename may return the file under neither name. A reader that trusted such a
- * pass would hold the input in neither place it looks, and Metro would reuse a
- * cached transform whose input changed.
+ * pass would hold the project in neither place it looks, and Metro would reuse
+ * cached transforms after a root file joined that project.
  *
- * 1. Record one input, compact it, and keep the directory after each change.
+ * 1. Record one project, compact it, and keep the directory after each change.
  * 2. Replay the reader over those directories under every schedule: each read may
  *    find the compaction at the same step or any later one, and a listing may
  *    span several steps.
@@ -27,21 +26,17 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  *    pauses really block.
  *
  * @evidence contracts/testing.md#behavioral-verification The real prepareSnapshot compacts a real project through recording write operations. The real readSnapshotState then reads the recorded directories, and every schedule must return the recorded state or undefined. The default reads and pauses then meet a lock directory on disk.
- * @evidence contracts/testing.md#independent-expectations The input was recorded before the first read, so a trusted state that lacks it is wrong in every schedule. The epoch and flags come from the uncompacted directory. The six steps, eight lock checks, eight pauses and zero listings are authored from the documented protocol.
- * @evidence contracts/testing.md#distinguishing-cases Every ordering of the reads with the six steps runs, including listings that lose a renamed file and a compaction that stops while it holds the lock. Dropping either check after the pass, the lock or the main text, accepts a schedule that lost the input. On disk, a held lock gives undefined no sooner than half of the eight pauses, which a default that does not wait fails, and a released lock gives the recorded state.
+ * @evidence contracts/testing.md#independent-expectations The project was recorded before the first read, so a trusted state that lacks it is wrong in every schedule. The epoch comes from the uncompacted directory. The six steps, eight lock checks, eight pauses and zero listings are authored from the documented protocol.
+ * @evidence contracts/testing.md#distinguishing-cases Every ordering of the reads with the six steps runs, including listings that lose a renamed file and a compaction that stops while it holds the lock. Dropping either check after the pass, the lock or the main text, accepts a schedule that lost the project. On disk, a held lock gives undefined no sooner than half of the eight pauses, which a default that does not wait fails, and a released lock gives the recorded state.
  * @evidence contracts/testing.md#execution-ownership Unit layer: one real compaction in a temporary project, then in-memory reads and one lock directory on disk. No second process runs; the recorded steps stand for the concurrent compactor.
  */
 export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
   async () => {
     const fingerprint = await TestMetroRuntime.loadFingerprint();
     const root = createBareProject();
-    const input = path.join(
-      TestProject.tmpdir("ttsc-metro-interleaving-"),
-      "recorded.d.ts",
-    );
     fingerprint.prepareSnapshot(root);
+    // Without a run nothing proves that a key walked the project.
     fingerprint.createSnapshotRecorder().record({
-      input,
       project: fingerprint.resolveProjectView({ projectRoot: root }),
     });
 
@@ -80,7 +75,7 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
         return result;
       };
     const expected = fingerprint.readSnapshotState(root);
-    assert.deepEqual(expected.files, [input]);
+    assert.deepEqual(expected.projects, [path.join(root, "tsconfig.json")]);
     fingerprint.prepareSnapshot(root, {
       mkdirSync: recording(fs.mkdirSync),
       renameSync: recording(fs.renameSync),

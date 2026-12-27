@@ -49,18 +49,8 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       fingerprint.prepareSnapshot(root);
       const identity = JSON.parse(fs.readFileSync(mainFile, "utf8")).id;
       assert.match(identity, /^[a-f0-9]{32}$/);
-      const recorded = path.join(root, "..", "somewhere", "external.d.ts");
-      const worker = {
-        files: [recorded],
-        tainted: false,
-        trees: [],
-        accessibleEntries: [],
-        nativePredicates: {},
-        environment: [],
-        projects: [],
-        version: 7,
-        volatile: false,
-      };
+      const recorded = path.join(root, "..", "somewhere", "tsconfig.json");
+      const worker = { projects: [recorded], version: 8 };
       fs.writeFileSync(
         path.join(directory, workerName),
         JSON.stringify(worker),
@@ -235,14 +225,14 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       );
       const main = JSON.parse(fs.readFileSync(mainFile, "utf8"));
       assert.equal(main.id, identity);
-      assert.deepEqual(main.files, [recorded]);
+      assert.deepEqual(main.projects, [recorded]);
       assert.deepEqual(workers(), []);
 
       // An owner that slept through a day finds its lock taken. It neither
       // replaces the document its successor published nor removes a file.
       const successor = JSON.stringify({
         ...main,
-        files: [recorded, `${recorded}.successor`],
+        projects: [recorded, `${recorded}.successor`],
       });
       const moments = [
         "before the document is written",
@@ -252,7 +242,7 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       for (const [round, moment] of moments.entries()) {
         fs.writeFileSync(
           path.join(directory, workerName),
-          JSON.stringify({ ...worker, files: [`${recorded}.${round}`] }),
+          JSON.stringify({ ...worker, projects: [`${recorded}.${round}`] }),
         );
         let taken = 0;
         const take = () => {
@@ -303,7 +293,7 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       // What the displaced owners merged is not lost either.
       assert.match(fingerprint.prepareSnapshot(root), /^[a-f0-9]{32}$/);
       assert.deepEqual(
-        JSON.parse(fs.readFileSync(mainFile, "utf8")).files,
+        JSON.parse(fs.readFileSync(mainFile, "utf8")).projects,
         [
           recorded,
           `${recorded}.0`,

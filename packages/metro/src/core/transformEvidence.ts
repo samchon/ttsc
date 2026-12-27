@@ -243,7 +243,7 @@ function storedEvidence(
  * @evidence contracts/common.md#clear-and-simple-design Converts one callback batch and optional environment read map into the fixed transport shape.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing inputs remain an empty list and volatility remains an explicit refusal flag rather than an inferred cache decision.
  * @evidence contracts/common.md#meaningful-documentation Native prose states the callback batch, environment digest and volatility inputs.
- * @evidence contracts/portability.md#os-neutral-implementation Environment names use the same native canonicalization as the Metro fingerprint; no path is rewritten here.
+ * @evidence contracts/portability.md#os-neutral-implementation Environment names use the native canonicalization that the comparison uses; no path is rewritten here.
  * @evidence contracts/performance.md#efficient-algorithms Maps each supplied input and environment entry once in linear time.
  * @evidence contracts/performance.md#reuse-equivalent-work Records the exact facts a later cache read will need to validate before reuse.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Transfers one input array and digest map to the caller without retaining shared state.

@@ -158,7 +158,7 @@ export function withTtsc<T extends MetroConfigLike>(
     openSession: openTtscTransformSession,
   },
 ): T {
-  // Prepare the reference-graph snapshot backing the transformer's cache-key
+  // Prepare the delivered-project snapshot backing the transformer's cache-key
   // fingerprint (see `core/fingerprint.ts`). This runs in the single Metro
   // config process before its workers exist. The snapshot owner serializes
   // concurrent config processes while compacting the previous worker records.

@@ -93,11 +93,7 @@ function createRun() {
   const project = createSuppliedCompilerProject();
   TestProject.writeFiles(project.root, { [NOTE]: "note\n" });
   const runId = prepareSnapshot(project.root);
-  computeProjectFingerprint({
-    projectRoot: project.root,
-    runId,
-    staticKey: true,
-  });
+  computeProjectFingerprint({ projectRoot: project.root, runId });
   const upstream = path.join(
     TestProject.tmpdir("ttsc-metro-upstream-"),
     "upstream.cjs",
@@ -215,18 +211,14 @@ async function assertRecords(): Promise<void> {
       first = a.evidence;
     });
     const recorded = readSnapshotState(project.root);
-    assert.deepEqual(recorded?.files, [], "the results prove their inputs");
-    assert.deepEqual(recorded?.environment, []);
     assert.deepEqual(recorded?.projects, [], "the key walked the project");
-    assert.equal(recorded?.tainted, false);
-    assert.equal(recorded?.volatile, false);
-    assert.equal(run.documents(), 1);
+    assert.equal(run.documents(), 0, "the results prove their inputs");
 
     await run.worker(async (deliver) => {
       assert.deepEqual((await deliver("a.ts")).evidence, first);
       assert.equal(project.asked().length, 0, "the project was compiled");
     });
-    assert.equal(run.documents(), 2, "a worker records what it was served");
+    assert.equal(run.documents(), 0);
     assert.deepEqual(readSnapshotState(project.root), recorded);
   } finally {
     project.release();
@@ -343,11 +335,7 @@ async function assertAnswers(ledger: TestFailureLedger): Promise<void> {
             `${name}: ${file}`,
           );
         }
-        assert.equal(
-          readSnapshotState(project.root)?.volatile,
-          expected.some(([, volatile]) => volatile),
-          name,
-        );
+        assert.equal(run.documents(), 0, `${name}: only the result says so`);
       });
     } catch (cause) {
       ledger.add(new Error(name, { cause }));
@@ -375,9 +363,9 @@ async function assertFailure(): Promise<void> {
         type: "failure",
       });
       await assert.rejects(deliver("a.ts"), /supplied diagnostic/);
-      assert.deepEqual(
-        readSnapshotState(project.root)?.files,
-        [],
+      assert.equal(
+        run.documents(),
+        0,
         "a failure stores no result, so it leaves nothing to prove",
       );
       project.asked();
