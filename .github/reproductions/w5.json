@@ -26,5 +26,12 @@
       "packages/evidence/native/documentation_html_regions_preserve_real_annotations_test.go"
     ],
     "failures": ["an unclosed tag opened the comment behind it"]
+  },
+  {
+    "issue": 3588,
+    "tests": [
+      "tests/test-evidence/src/features/test_swagger_operation_digests_settle_recursive_and_repeated_components.ts"
+    ],
+    "failures": ["mutually recursive schemas are digested as one group"]
   }
 ]
