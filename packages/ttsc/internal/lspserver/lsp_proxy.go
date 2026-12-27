@@ -654,6 +654,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
           // Plugins answered about the other documents from the text that the
           // editor just gave up.
           p.movePluginState()
+          p.refreshPluginCompletionHints()
           p.followOpenDocuments()
         }
       }
@@ -2448,7 +2449,13 @@ func (p *Proxy) pluginCodeActionKinds() []string {
 // Optional-interface assertion for the same reason CodeActionKinds uses it: a
 // PluginSource that predates this — NullPluginSource included — must keep
 // compiling and must contribute nothing rather than break.
+//
+// The callers only read the corpus, and every completion request needs it, so
+// the shipped source lends its published one instead of a copy.
 func (p *Proxy) pluginCompletionHints() []LSPCompletionHint {
+  if native, ok := p.source.(*NativePluginSource); ok {
+    return native.publishedCompletionHints()
+  }
   type completionHintSource interface {
     CompletionHints() []LSPCompletionHint
   }

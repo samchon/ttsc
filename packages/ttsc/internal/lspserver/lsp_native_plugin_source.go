@@ -768,6 +768,18 @@ func (s *NativePluginSource) CompletionHints() []LSPCompletionHint {
   return out
 }
 
+// publishedCompletionHints borrows the published corpus for a reader that does
+// not change it. storeCompletionHints replaces the corpus and never edits a
+// published one, so the reader needs no lock afterwards (#3614).
+func (s *NativePluginSource) publishedCompletionHints() []LSPCompletionHint {
+  if s == nil {
+    return nil
+  }
+  s.hintsMu.RLock()
+  defer s.hintsMu.RUnlock()
+  return s.completionHints
+}
+
 // RefreshCompletionHints schedules one asynchronous corpus rediscovery.
 //
 // The corpus is a projection of what a project rule's Check found, so it goes

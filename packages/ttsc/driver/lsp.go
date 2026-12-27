@@ -255,8 +255,8 @@ type CompletionHintSource interface {
 
 // CompletionHintRefresher is the optional extension a CompletionHintSource
 // implements when its corpus can change during a session. The proxy calls it
-// after a saved document, a configuration change, or a watched-file change, and
-// expects the call to return immediately: the source owns the scheduling and the
+// after a saved document, the close of an unsaved one, a configuration change or a
+// watched-file change, and expects the call to return immediately: the source owns the scheduling and the
 // staleness rules, and completion keeps reading the previous corpus until the
 // new one is stored.
 //

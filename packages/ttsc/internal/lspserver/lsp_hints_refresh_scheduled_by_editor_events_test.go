@@ -27,13 +27,14 @@ func (s *refreshCountingSource) RefreshCompletionHints() { s.refreshes.Add(1) }
 // observed. Quiet events are exercised as a batch and checked by its final
 // monotonic count.
 //
-//  1. Send each notification that must schedule a refresh.
+//  1. Edit one document, then send each notification that must schedule a
+//     refresh. The close of the edited document is one of them (#3609).
 //  2. Assert one refresh per notification.
 //  3. Send the notifications that must not, and assert the count is unchanged.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual handleEditorEnvelope increments the owned RefreshCompletionHints recorder once after each of eight authored positive notifications, including JSON membership/content, package metadata and unreadable watched params. Five quiet notifications leave the final count unchanged. This observes dispatch, not completion of rediscovery.
+// @evidence contracts/testing.md#behavioral-verification Actual handleEditorEnvelope increments the owned RefreshCompletionHints recorder once after each of nine authored positive notifications, including JSON membership/content, package metadata, unreadable watched params and the close of an edited document. Five quiet notifications leave the final count unchanged. This observes dispatch, not completion of rediscovery.
 // @evidence contracts/testing.md#independent-expectations The expected refresh counts are literal per notification.
-// @evidence contracts/testing.md#distinguishing-cases Saved/config/watched input notifications are positive; empty watched changes, didChange, didOpen, didClose and an empty-source completion request are quiet. No real disk mutation or universal notification classification is certified.
+// @evidence contracts/testing.md#distinguishing-cases Saved/config/watched input notifications are positive; empty watched changes, didChange, didOpen, didClose of a document without an edit and an empty-source completion request are quiet. No real disk mutation or universal notification classification is certified.
 // @evidence contracts/testing.md#execution-ownership This Go unit builds the actual Proxy with supported discard streams and an owned optional refresher embedding NullPluginSource, parses authored envelopes and invokes the actual handler. It creates no directory or sidecar and starts no compiler, process or host. Document handlers may attempt native read-only disk checks for supplied URIs and schedule NullPluginSource diagnostics without a joined/result oracle; only synchronous refresh counts are asserted.
 func TestLSPHintsRefreshScheduledByEditorEvents(t *testing.T) {
   source := &refreshCountingSource{}
@@ -60,6 +61,14 @@ func TestLSPHintsRefreshScheduledByEditorEvents(t *testing.T) {
     // which inputs changed, so it assumes they all did — the same answer it
     // gives the resident daemon there.
     `{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles"}`,
+    // Plugins read the unsaved text that this close gives up.
+    `{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///edited.ts"}}}`,
+  }
+  for _, body := range []string{
+    `{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///edited.ts","languageId":"typescript","version":1,"text":"const a = 1;"}}}`,
+    `{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///edited.ts","version":2},"contentChanges":[{"text":"const a = 2;"}]}}`,
+  } {
+    handleHintRefreshEditorFrame(t, proxy, body)
   }
   for index, body := range refreshing {
     handleHintRefreshEditorFrame(t, proxy, body)
@@ -69,11 +78,12 @@ func TestLSPHintsRefreshScheduledByEditorEvents(t *testing.T) {
   }
 
   quiet := []string{
+    // The first event of this test saved this document.
+    `{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///a.ts"}}}`,
     // An empty change list dispatches no refresh.
     `{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[]}}`,
-    `{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///a.ts","version":2},"contentChanges":[{"text":"const a = 1;"}]}}`,
+    `{"jsonrpc":"2.0","method":"textDocument/didChange","params":{"textDocument":{"uri":"file:///typed.ts","version":2},"contentChanges":[{"text":"const a = 1;"}]}}`,
     `{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///a.ts","languageId":"typescript","version":1,"text":"const a = 1;"}}}`,
-    `{"jsonrpc":"2.0","method":"textDocument/didClose","params":{"textDocument":{"uri":"file:///a.ts"}}}`,
     `{"jsonrpc":"2.0","id":7,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///a.ts"},"position":{"line":0,"character":0}}}`,
   }
   for _, body := range quiet {
