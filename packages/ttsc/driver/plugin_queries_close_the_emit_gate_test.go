@@ -102,7 +102,7 @@ func TestPluginQueriesCloseTheEmitGate(t *testing.T) {
             _, got, _, err = p.EmitIncremental(nil, writer)
           default:
             got, err = p.EmitWithPluginTransformer(func(_ *printer.EmitContext, file *ast.SourceFile) *ast.SourceFile {
-              if lane == "asking callback" {
+              if lane == "asking callback" && filepath.Base(string(file.FileName())) == "index.ts" {
                 generated(p, file)
               }
               return file
