@@ -1,10 +1,8 @@
 "use client";
 
 import type { IConsoleMessage } from "../structures/IConsoleMessage";
-import {
-  type IConsoleSegment,
-  describeConsoleValue,
-} from "./internal/describeConsoleValue";
+import { describeConsoleMessage } from "./internal/describeConsoleMessage";
+import type { IConsoleSegment } from "./internal/describeConsoleValue";
 
 interface ConsoleViewerProps {
   messages: IConsoleMessage[];
@@ -17,7 +15,7 @@ interface ConsoleViewerProps {
  * argument after a fixed number of parts.
  *
  * @evidence contracts/common.md#principled-implementation Console types choose display colors and argument values become escaped React text. Reading an object's members can invoke getters, so formatting is not a user-code isolation boundary.
- * @evidence contracts/common.md#clear-and-simple-design Row layout delegates color to local tables and value formatting to describeConsoleValue while the caller owns captured-message state.
+ * @evidence contracts/common.md#clear-and-simple-design Row layout delegates color to local tables and value formatting to describeConsoleMessage while the caller owns captured-message state.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Color choices are presentation constants and the limits are general rendering bounds, not source-specific output substitution.
  * @evidence contracts/common.md#meaningful-documentation Native prose states ordering, text rendering and truncation semantics, separated from tags under the documentation skill.
  */
@@ -46,18 +44,16 @@ export function ConsoleViewer({
             {msg.type}
           </span>
           <span className="flex-1 whitespace-pre-wrap break-words text-slate-700">
-            {(Array.isArray(msg.value) ? msg.value : [msg.value]).map(
-              (arg, idx) => (
-                <span key={idx}>
-                  {idx > 0 ? " " : ""}
-                  {describeConsoleValue(arg).map(({ text, tone }, part) => (
-                    <span key={part} className={TONE_COLORS[tone]}>
-                      {text}
-                    </span>
-                  ))}
-                </span>
-              ),
-            )}
+            {describeConsoleMessage(msg).map((segments, idx) => (
+              <span key={idx}>
+                {idx > 0 ? " " : ""}
+                {segments.map(({ text, tone }, part) => (
+                  <span key={part} className={TONE_COLORS[tone]}>
+                    {text}
+                  </span>
+                ))}
+              </span>
+            ))}
           </span>
         </div>
       ))}

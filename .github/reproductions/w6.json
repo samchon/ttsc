@@ -1,1 +1,44 @@
-[]
+[
+  {
+    "issue": 3621,
+    "tests": [
+      "tests/test-playground/src/features/test_collect_external_package_names_tells_names_from_keywords.ts"
+    ],
+    "failures": ["packages of "]
+  },
+  {
+    "issue": 3621,
+    "tests": [
+      "tests/test-playground/src/features/test_package_name_from_specifier_reads_a_trailing_slash.ts"
+    ],
+    "failures": ["package of punycode/"]
+  },
+  {
+    "issue": 3621,
+    "tests": [
+      "tests/test-playground/src/features/test_npm_registry_queues_a_dependency_named_like_an_object_member.ts"
+    ],
+    "failures": ["queued dependencies"]
+  },
+  {
+    "issue": 3622,
+    "tests": [
+      "tests/test-playground/src/features/test_create_sandbox_require_resolves_directories_like_node.ts"
+    ],
+    "failures": ["modules that the requests load"]
+  },
+  {
+    "issue": 3622,
+    "tests": [
+      "tests/test-playground/src/features/test_create_sandbox_require_reports_errors_and_this_like_node.ts"
+    ],
+    "failures": ["outer code"]
+  },
+  {
+    "issue": 3623,
+    "tests": [
+      "tests/test-playground/src/features/test_pick_emitted_js_reads_module_extensions.ts"
+    ],
+    "failures": ["output of src/main.mts"]
+  }
+]

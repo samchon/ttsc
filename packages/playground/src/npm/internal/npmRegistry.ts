@@ -544,7 +544,7 @@ export function enqueuePackageDependencies(
 ): void {
   const optionalDependencies = packageJson.optionalDependencies ?? {};
   for (const [name, range] of Object.entries(packageJson.dependencies ?? {})) {
-    if (!(name in optionalDependencies) && isRegistryRange(range))
+    if (!Object.hasOwn(optionalDependencies, name) && isRegistryRange(range))
       enqueue({ name, range, optional: false, requester });
   }
   for (const [name, range] of Object.entries(optionalDependencies)) {

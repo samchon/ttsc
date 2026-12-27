@@ -32,6 +32,7 @@ import {
 } from "./internal/PlaygroundCompilerLifecycle";
 import { PlaygroundConsole } from "./internal/PlaygroundConsole";
 import { PlaygroundExecutionLifecycle } from "./internal/PlaygroundExecutionLifecycle";
+import { PlaygroundSource } from "./internal/PlaygroundSource";
 import { copyToClipboard } from "./internal/copyToClipboard";
 import { describeBundleFailure } from "./internal/describeBundleFailure";
 import { fillTransformOptions } from "./internal/fillTransformOptions";
@@ -125,8 +126,7 @@ export function PlaygroundShell({
   // to executeBundle so its require can resolve current npm dependencies.
   // The compiler's MemFS mount alone does not make them available to Execute.
   const runtimeDependencyFiles = useRef<Record<string, string>>({});
-  const sourceVersion = useRef(0);
-  const latestSource = useRef(source);
+  const latestSource = useRef(new PlaygroundSource(source));
   // Compile/run uses an epoch, while Execute uses an abortable lifecycle.
   // The boundaries stay separate so starting Execute does not invalidate an
   // in-flight compile. Source and option changes explicitly invalidate both
@@ -207,8 +207,7 @@ export function PlaygroundShell({
   );
 
   const updateSource = useCallback((next: string) => {
-    sourceVersion.current++;
-    latestSource.current = next;
+    if (!latestSource.current.update(next)) return;
     // Typing invalidates both the compile result and any click-driven Execute.
     compileEpoch.current++;
     executionLifecycle.current.invalidate("source changed");
@@ -279,12 +278,12 @@ export function PlaygroundShell({
   const installDependenciesForSource = useCallback(
     async (
       input: string,
-      version: number = sourceVersion.current,
+      version: number = latestSource.current.version,
     ): Promise<unknown | null> => {
       const result = await compilerLifecycle.current.enqueue(
         async (generation): Promise<unknown | null> => {
           const isCurrent = (): boolean =>
-            generation.isCurrent() && sourceVersion.current === version;
+            generation.isCurrent() && latestSource.current.version === version;
           const resetWorker = (): Promise<boolean> =>
             compilerLifecycle.current.resetWorkerIfCurrent(
               generation,
@@ -307,7 +306,7 @@ export function PlaygroundShell({
           if (!isCurrent()) return null;
 
           const packageNames = collectExternalPackageNames(
-            latestSource.current,
+            latestSource.current.text,
             preinstalledPackages,
           );
           const delta = dependencyRootDelta(
@@ -353,7 +352,7 @@ export function PlaygroundShell({
               const installedForSource =
                 await compilerLifecycle.current.mutateWorkerIfCurrent(
                   generation,
-                  () => sourceVersion.current === version,
+                  () => latestSource.current.version === version,
                   () =>
                     service.installDependencies({
                       files: installed.compilerFiles,
@@ -523,7 +522,7 @@ export function PlaygroundShell({
   useEffect(() => {
     if (bootPhase !== "ready") return;
     if (debounce.current !== null) window.clearTimeout(debounce.current);
-    const version = sourceVersion.current;
+    const version = latestSource.current.version;
     debounce.current = window.setTimeout(() => {
       void run(source, options, version);
     }, 280);
@@ -611,10 +610,10 @@ export function PlaygroundShell({
       // Reading `source` (React state) here can be stale within a batch
       // — installDependenciesForSource would compare against the fresh
       // ref and bail, while bundle would still run against the stale
-      // source so newly-needed deps stay un-mounted. latestSource is
-      // updated synchronously by updateSource alongside sourceVersion.
-      const currentSource = latestSource.current;
-      const currentVersion = sourceVersion.current;
+      // source so newly-needed deps stay un-mounted. updateSource updates
+      // latestSource synchronously.
+      const currentSource = latestSource.current.text;
+      const currentVersion = latestSource.current.version;
       const dependencyError = await installDependenciesForSource(
         currentSource,
         currentVersion,

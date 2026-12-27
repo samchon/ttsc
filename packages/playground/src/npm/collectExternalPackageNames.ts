@@ -58,18 +58,7 @@ function collectModuleSpecifiers(source: string): string[] {
     token && token.kind === "string" ? token.value : null;
   const isOpenParen = (token: Token | undefined): boolean =>
     token !== undefined && token.kind === "punct" && token.value === "(";
-  const isPunct = (token: Token | undefined, value: string): boolean =>
-    token !== undefined && token.kind === "punct" && token.value === value;
-  // `obj.name`, `obj?.name` and `this.#name` are not the free binding. The
-  // three dots of a spread are not a member access.
-  const isMemberAccessAt = (index: number): boolean => {
-    const previous = tokens[index - 1];
-    if (isPunct(previous, "#") || isPunct(previous, "?.")) return true;
-    if (!isPunct(previous, ".")) return false;
-    return !(
-      isPunct(tokens[index - 2], ".") && isPunct(tokens[index - 3], ".")
-    );
-  };
+
   const isOptionalChain = (token: Token | undefined): boolean =>
     token !== undefined && token.kind === "punct" && token.value === "?.";
 
@@ -79,7 +68,7 @@ function collectModuleSpecifiers(source: string): string[] {
 
     if (token.value === "require") {
       // `obj.require(...)` is an unrelated method call, not CommonJS require.
-      if (isMemberAccessAt(i)) continue;
+      if (token.member) continue;
       const optional =
         isOptionalChain(tokens[i + 1]) && isOpenParen(tokens[i + 2]);
       if (isOpenParen(tokens[i + 1]) || optional) {
@@ -91,7 +80,7 @@ function collectModuleSpecifiers(source: string): string[] {
 
     if (token.value === "import" || token.value === "export") {
       // `foo.import(...)` / `import.meta` are not module-loading imports.
-      if (token.value === "import" && isMemberAccessAt(i)) continue;
+      if (token.value === "import" && token.member) continue;
       // Dynamic `import("x")`.
       if (token.value === "import" && isOpenParen(tokens[i + 1])) {
         const spec = asString(tokens[i + 2]);
@@ -118,7 +107,8 @@ function collectModuleSpecifiers(source: string): string[] {
  * From token index `start`, find the specifier of a `... from "x"` clause,
  * bounded to the current statement. Stops at a `;` terminator or the start of
  * another `import`/`export` so a local `export const x = ...` never borrows a
- * later statement's `from`.
+ * later statement's `from`. A binding may be named `from` too, so only the one
+ * before a string counts.
  */
 function findFromSpecifier(tokens: Token[], start: number): string | null {
   for (let i = start; i < tokens.length; i++) {
@@ -132,17 +122,16 @@ function findFromSpecifier(tokens: Token[], start: number): string | null {
       return null;
     if (token.kind === "word" && token.value === "from") {
       const next = tokens[i + 1];
-      return next && next.kind === "string" && !next.template
-        ? next.value
-        : null;
+      if (next?.kind === "string" && !next.template) return next.value;
     }
   }
   return null;
 }
 
 type Token =
-  // An identifier or keyword.
-  | { kind: "word"; value: string }
+  // An identifier or keyword. `member` marks `obj.name`, `obj?.name` and
+  // `this.#name`, which are neither a keyword nor a free binding.
+  | { kind: "word"; value: string; member: boolean }
   // A single- or double-quoted string literal, with escapes decoded to their
   // literal characters so a specifier survives unchanged.
   | { kind: "string"; value: string; template?: true }
@@ -152,7 +141,7 @@ type Token =
       kind: "punct";
       value: string;
 
-      /** Whether a slash after this closing delimiter begins a regex literal. */
+      /** Whether a slash after a closing delimiter or `!` begins a regex. */
       regexAllowedAfter?: boolean;
 
       /** Whether this closes a function parameter list for an expression. */
@@ -217,30 +206,32 @@ class LexicalContext {
   }
 
   public pushWord(value: string): void {
-    if (
-      value === "function" &&
-      !isMemberAccess(this.tokens[this.tokens.length - 1])
-    )
+    const member = isMemberPosition(this.tokens);
+    if (value === "function" && !member)
       this.pendingFunctionExpression = isExpressionPosition(this.tokens);
-    else if (
-      value === "class" &&
-      !isMemberAccess(this.tokens[this.tokens.length - 1])
-    )
+    else if (value === "class" && !member)
       this.pendingClassExpressions.push(isExpressionPosition(this.tokens));
-    this.tokens.push({ kind: "word", value });
+    this.tokens.push({ kind: "word", value, member });
   }
 
   public pushOther(): void {
     this.tokens.push({ kind: "other" });
   }
 
-  public pushPunct(value: string): void {
+  public pushPunct(value: string, followsLineBreak: boolean = false): void {
+    if (value === "!") {
+      // After a value on the same line, `!` is the non-null assertion of
+      // TypeScript, which leaves a value. Before one it is the negation.
+      this.tokens.push({
+        kind: "punct",
+        value,
+        regexAllowedAfter: followsLineBreak || this.isRegexAllowed(),
+      });
+      return;
+    }
     if (value === ":") {
       const previous = this.tokens[this.tokens.length - 1];
-      if (
-        previous?.kind === "word" &&
-        !isMemberAccess(this.tokens[this.tokens.length - 2])
-      ) {
+      if (previous?.kind === "word" && !previous.member) {
         if (previous.value === "function")
           this.pendingFunctionExpression = undefined;
         else if (previous.value === "class") this.pendingClassExpressions.pop();
@@ -328,7 +319,7 @@ function isControlHeader(tokens: readonly Token[]): boolean {
   if (
     previous?.kind === "word" &&
     CONTROL_HEADER_KEYWORDS.has(previous.value) &&
-    !isMemberAccess(beforePrevious)
+    !previous.member
   )
     return true;
   return (
@@ -339,10 +330,18 @@ function isControlHeader(tokens: readonly Token[]): boolean {
   );
 }
 
-function isMemberAccess(token: Token | undefined): boolean {
-  return (
-    token?.kind === "punct" && (token.value === "." || token.value === "?.")
-  );
+/**
+ * Whether the next word names a member. The three dots of a spread are not a
+ * member access.
+ */
+function isMemberPosition(tokens: readonly Token[]): boolean {
+  const punct = (back: number): string | undefined => {
+    const token = tokens[tokens.length - back];
+    return token?.kind === "punct" ? token.value : undefined;
+  };
+  const previous = punct(1);
+  if (previous === "#" || previous === "?.") return true;
+  return previous === "." && !(punct(2) === "." && punct(3) === ".");
 }
 
 function isExpressionPosition(tokens: readonly Token[]): boolean {
@@ -354,7 +353,7 @@ function isExpressionPosition(tokens: readonly Token[]): boolean {
   const previous = tokens[index];
   if (!previous) return false;
   if (previous.kind === "word")
-    return REGEX_PRECEDING_KEYWORDS.has(previous.value);
+    return !previous.member && REGEX_PRECEDING_KEYWORDS.has(previous.value);
   if (previous.kind !== "punct") return false;
   return ![")", "]", "}", ";", "{", "++", "--"].includes(previous.value);
 }
@@ -369,10 +368,6 @@ function tokenize(source: string): Token[] {
   const context = new LexicalContext();
   const tokens = context.tokens;
   const n = source.length;
-  const isIdStart = (c: string): boolean =>
-    (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_" || c === "$";
-  const isIdPart = (c: string): boolean =>
-    isIdStart(c) || (c >= "0" && c <= "9");
   const isDigit = (c: string): boolean => c >= "0" && c <= "9";
 
   // A `/` opens a regex only in operator/statement position — never right after
@@ -381,14 +376,7 @@ function tokenize(source: string): Token[] {
   while (i < n) {
     const c = source[i]!;
     // Whitespace.
-    if (
-      c === " " ||
-      c === "\t" ||
-      c === "\r" ||
-      c === "\n" ||
-      c === "\f" ||
-      c === "\v"
-    ) {
+    if (/\s/.test(c)) {
       i++;
       continue;
     }
@@ -407,7 +395,7 @@ function tokenize(source: string): Token[] {
     }
     // Regular-expression literal.
     if (c === "/" && context.isRegexAllowed()) {
-      i = skipRegularExpression(source, i, isIdPart);
+      i = skipRegularExpression(source, i);
       context.pushOther();
       continue;
     }
@@ -456,9 +444,9 @@ function tokenize(source: string): Token[] {
       continue;
     }
     // Identifier / keyword.
-    if (isIdStart(c)) {
+    if (isIdentifierStart(c)) {
       let j = i + 1;
-      while (j < n && isIdPart(source[j]!)) j++;
+      while (j < n && isIdentifierPart(source[j]!)) j++;
       context.pushWord(source.slice(i, j));
       i = j;
       continue;
@@ -484,7 +472,7 @@ function tokenize(source: string): Token[] {
       continue;
     }
     // Single punctuation character.
-    context.pushPunct(c);
+    context.pushPunct(c, followsLineBreak(source, i));
     i++;
   }
   return tokens;
@@ -493,10 +481,6 @@ function tokenize(source: string): Token[] {
 function findTemplateSubstitutionEnd(source: string, start: number): number {
   let depth = 1;
   const context = new LexicalContext();
-  const isIdentifierStart = (character: string): boolean =>
-    /[A-Za-z_$]/.test(character);
-  const isIdentifierPart = (character: string): boolean =>
-    /[A-Za-z0-9_$]/.test(character);
   for (let i = start; i < source.length; i++) {
     const c = source[i]!;
     if (/\s/.test(c)) continue;
@@ -527,9 +511,7 @@ function findTemplateSubstitutionEnd(source: string, start: number): number {
       continue;
     }
     if (c === "/" && context.isRegexAllowed()) {
-      i = skipRegularExpression(source, i, (character) =>
-        /[A-Za-z0-9_$]/.test(character),
-      );
+      i = skipRegularExpression(source, i);
       i--;
       context.pushOther();
       continue;
@@ -565,7 +547,7 @@ function findTemplateSubstitutionEnd(source: string, start: number): number {
     }
     if (c === "{") depth++;
     else if (c === "}" && --depth === 0) return i;
-    context.pushPunct(c);
+    context.pushPunct(c, followsLineBreak(source, i));
   }
   return source.length;
 }
@@ -574,8 +556,14 @@ function isRegexAllowedAfter(previous: Token | undefined): boolean {
   if (!previous) return true;
   if (previous.kind === "string" || previous.kind === "other") return false;
   if (previous.kind === "word")
-    return REGEX_PRECEDING_KEYWORDS.has(previous.value);
-  if (previous.value === ")" || previous.value === "}")
+    // `export default /x/` holds a regex, but a function or class after
+    // `default` is a declaration, so the shared set leaves the word out.
+    return (
+      !previous.member &&
+      (previous.value === "default" ||
+        REGEX_PRECEDING_KEYWORDS.has(previous.value))
+    );
+  if (["!", ")", "}"].includes(previous.value))
     return previous.regexAllowedAfter === true;
   return (
     previous.value !== "]" && previous.value !== "++" && previous.value !== "--"
@@ -711,20 +699,35 @@ function isLineTerminator(character: string): boolean {
   );
 }
 
-function skipRegularExpression(
-  source: string,
-  start: number,
-  isIdentifierPart: (character: string) => boolean,
-): number {
+/** Whether only spaces lie between `index` and an earlier line terminator. */
+function followsLineBreak(source: string, index: number): boolean {
+  for (let i = index - 1; i >= 0 && /\s/.test(source[i]!); i--)
+    if (isLineTerminator(source[i]!)) return true;
+  return false;
+}
+
+/** Outside ASCII, every character of code but a space belongs to a name. */
+function isIdentifierStart(character: string): boolean {
+  return (
+    /[A-Za-z_$]/.test(character) ||
+    (character > "\x7f" && !/\s/.test(character))
+  );
+}
+
+function isIdentifierPart(character: string): boolean {
+  return isIdentifierStart(character) || /[0-9]/.test(character);
+}
+
+function skipRegularExpression(source: string, start: number): number {
   let index = start + 1;
   let inClass = false;
   while (index < source.length) {
-    const character = source[index];
+    const character = source[index]!;
     if (character === "\\") {
       index += 2;
       continue;
     }
-    if (character === "\n") break;
+    if (isLineTerminator(character)) break;
     if (character === "[") inClass = true;
     else if (character === "]") inClass = false;
     else if (character === "/" && !inClass) {
