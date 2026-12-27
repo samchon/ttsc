@@ -114,7 +114,7 @@ export class ResidentTransformProcess {
    * thrown values can also execute or fail conversion while being normalized.
    *
    * @evidence contracts/common.md#principled-implementation Each queued request carries its expected operation and resolves only from its own validated FIFO reply; cancellation after enqueueing retires the stream to prevent shifted reply ownership.
-   * @evidence contracts/common.md#clear-and-simple-design Local serialization and pre-abort checks precede shared queue ownership; one settlement helper handles replies, cancellation and write failure with listener cleanup.
+   * @evidence contracts/common.md#clear-and-simple-design The captured signal and the host's first failure are checked again after serialization. A conversion that produces no JSON value owns no queue slot. Settlement removes the listener from that same signal.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Cancellation does not remove a positional reply and continue under a false framing assumption; invalid replies cannot masquerade as missing files or rejected edits.
    * @evidence contracts/common.md#meaningful-documentation The separate lifecycle paragraph explains which failures affect one caller and which retire the shared host, applying the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Requests are JSON data written through the existing native pipe; filenames remain producer-owned values rather than command strings or assumed POSIX paths.
@@ -130,27 +130,34 @@ export class ResidentTransformProcess {
     if (this.requests.failure !== undefined) {
       return Promise.reject(this.requests.failure);
     }
-    if (options.signal?.aborted) {
-      return Promise.reject(cancelledError(options.signal));
-    }
+    const { signal } = options;
+    if (signal?.aborted) return Promise.reject(cancelledError(signal));
     const stdin = this.child.stdin!;
     if (stdin.destroyed)
       this.end(new Error("ttsc: resident transform host stdin is closed"));
     let line: string;
     try {
-      line = `${JSON.stringify(payload)}\n`;
+      const json = JSON.stringify(payload);
+      if (json === undefined)
+        throw new Error("ttsc: resident transform request has no JSON value");
+      line = `${json}\n`;
     } catch (error) {
       return Promise.reject(asError(error));
     }
+    // Conversion can cancel this call or retire the stream before this
+    // request owns a reply. Neither outcome can leave a queue slot (#3501).
+    if (this.requests.failure !== undefined)
+      return Promise.reject(this.requests.failure);
+    if (signal?.aborted) return Promise.reject(cancelledError(signal));
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       const pending = this.requests.add(
         kind,
         resolve,
         reject,
-        options.signal,
-        (request) => this.cancel(request, options.signal!),
+        signal,
+        (request) => this.cancel(request, signal!),
       );
-      if (options.signal?.aborted) {
+      if (signal?.aborted) {
         pending.abort!();
         return;
       }

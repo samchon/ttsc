@@ -3,6 +3,7 @@ package linthost
 import (
   "bufio"
   "bytes"
+  "encoding/binary"
   "encoding/json"
   "fmt"
   "io"
@@ -25,7 +26,7 @@ import (
 type serveCheckRequest struct {
   // Project is the `check` argv, without its subcommand, of the project this
   // request checks. Each distinct argv names one project with its own
-  // resident state. Absent names the project of RunCheckServe's argv.
+  // resident state. An absent or empty vector names the startup project.
   Project []string `json:"project,omitempty"`
   // Release drops the project's resident state instead of checking it.
   Release    bool     `json:"release,omitempty"`
@@ -274,7 +275,7 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Supported incremental compiler updates implement compatible edits and a real program reload handles topology changes instead of layered retries over stale source. Shared files are proven by their text, not by the project that parsed them.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the project selection, shared parsing, per-project working directory, serial stream ownership, Program release and exit-versus-response failures; tags are separated.
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; the working directory changes through os.Chdir to each project's native cwd; no shell command or guessed platform separator implements watch transitions.
-// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure-AST walks and directive parsing via exact SourceFile pointer caching, and unaffected files outside the reverse-reference closure also skip type-scoped rule walks while external-state, uncacheable contributor and project rules still evaluate current state. Reached sibling workspace packages lint in-process on the same Program and reuse whole-sibling results when unaffected. In-place updates preserve file order and skip listing and comparing names. A reconstruction visits every file. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
+// @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes, frames each argument once with its byte length in one key buffer and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure-AST walks and directive parsing via exact SourceFile pointer caching, and unaffected files outside the reverse-reference closure also skip type-scoped rule walks while external-state, uncacheable contributor and project rules still evaluate current state. Reached sibling workspace packages lint in-process on the same Program and reuse whole-sibling results when unaffected. In-place updates preserve file order and skip listing and comparing names. A reconstruction visits every file. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
 // @evidence contracts/performance.md#reuse-equivalent-work The last ordered list serves compatible edits even when a client loses its copy (#3260). One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result, and the first rule of a generation that needs the standalone checker builds it. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure-AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd, and type-scoped findings are reused whenever no global-scope, module-augmentation, ambient-module or transitive dependency changed. A source whose physical path moved, or whose config directory did, keeps neither. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Each project retains the last reported list of file names until replacement or close. Retirement closes the standalone checker and mapper hosts immediately. The next load borrows the files and incremental diagnostics until construction finishes or config validation fails. A compatible Program stays warm across a lint config error. That error clears the engine and file cache, retaining only a successfully validated rule resolver. A recovered panic or loop exit closes the Program and releases its loan. The parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
@@ -384,19 +385,35 @@ func (s *checkServeProjects) close() {
   }
 }
 
-// project returns the project args names, creating its state on first use. A
-// nil args names the base project. Relative --cwd uses the startup directory
-// as its base even after that directory disappears.
-func (s *checkServeProjects) project(args []string) (*checkServeProject, error) {
-  if len(args) == 0 {
-    args = nil
+// checkServeProjectKey keeps argument boundaries even for empty strings and
+// embedded NULs in the JSON request. Only a vector with no arguments names
+// the startup project. Lookup and release use the same framing.
+func checkServeProjectKey(args []string) string {
+  var length [8]byte
+  size := len(args) * len(length)
+  for _, arg := range args {
+    size += len(arg)
   }
-  key := strings.Join(args, "\x00")
+  var key strings.Builder
+  key.Grow(size)
+  for _, arg := range args {
+    binary.LittleEndian.PutUint64(length[:], uint64(len(arg)))
+    key.Write(length[:])
+    key.WriteString(arg)
+  }
+  return key.String()
+}
+
+// project returns the project args names, creating its state on first use.
+// Relative --cwd uses the startup directory as its base even after that
+// directory disappears.
+func (s *checkServeProjects) project(args []string) (*checkServeProject, error) {
+  key := checkServeProjectKey(args)
   if project, ok := s.projects[key]; ok {
     return project, nil
   }
   opts, directory := s.base, s.directory
-  if args != nil {
+  if len(args) != 0 {
     parsed, err := parseSubcommandFlagsWithDirectory("check-serve", args, io.Discard, io.Discard, s.resolveDirectory)
     if err != nil {
       return nil, err
@@ -467,7 +484,7 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     return
   }
   if req.Release {
-    key := strings.Join(req.Project, "\x00")
+    key := checkServeProjectKey(req.Project)
     if project, ok := s.projects[key]; ok {
       project.state.close()
       delete(s.projects, key)

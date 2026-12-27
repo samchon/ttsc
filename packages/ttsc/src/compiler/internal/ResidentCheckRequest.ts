@@ -64,8 +64,8 @@ export interface ResidentCheckRequest {
   /**
    * The `check` argv, without its subcommand, of the project this request
    * checks, sent only to a host that declares `residentCheckProjects`. Each
-   * distinct argv names one project with its own resident state; absent names
-   * the project of the process argv.
+   * nonempty argv has its own resident state. Omit the field or send an empty
+   * array for the startup project.
    */
   project?: readonly string[];
 

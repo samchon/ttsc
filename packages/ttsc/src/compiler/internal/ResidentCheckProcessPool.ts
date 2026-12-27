@@ -153,7 +153,7 @@ export class ResidentCheckProcessPool {
    * @evidence contracts/common.md#clear-and-simple-design One lookup selects or starts the process and one lease object carries the project.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A duplicate project is refused rather than merged into another session's change stream.
    * @evidence contracts/common.md#meaningful-documentation Prose states the start, reuse and refusal cases.
-   * @evidence contracts/portability.md#os-neutral-implementation The project name is the JSON of its argv; spawning stays in the injected starter.
+   * @evidence contracts/portability.md#os-neutral-implementation The lease sends the same argv snapshot that identified its project. Spawning stays in the injected starter.
    * @evidence contracts/performance.md#efficient-algorithms One map lookup, one set lookup and insertion, and one argv serialization.
    * @evidence contracts/performance.md#reuse-equivalent-work A later project with the same key reuses the running process.
    * @evidence contracts/performance.md#bound-retention-and-release-resources An entry exists only while a lease holds it; the lease's release removes the project and the last one removes the entry.
@@ -164,7 +164,8 @@ export class ResidentCheckProcessPool {
     project: readonly string[],
   ): ResidentCheckProcessPool.Process | undefined {
     if (key === undefined) return undefined;
-    const name = JSON.stringify(project);
+    const args = [...project];
+    const name = JSON.stringify(args);
     let entry = this.entries.get(key);
     if (entry?.projects.has(name) === true) return undefined;
     if (entry === undefined) {
@@ -172,7 +173,7 @@ export class ResidentCheckProcessPool {
       this.entries.set(key, entry);
     }
     entry.projects.add(name);
-    return new Lease(this.entries, key, entry, name, [...project]);
+    return new Lease(this.entries, key, entry, name, args);
   }
 
   /**

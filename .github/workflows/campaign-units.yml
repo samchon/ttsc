@@ -4385,7 +4385,56 @@ jobs:
             git restore --source=HEAD --worktree -- $scan
             if ($LASTEXITCODE) { throw 'Cannot restore TypeScript scan invalidation' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers + $rootInputs + $scans)
+          $admission = @(
+            [pscustomobject]@{
+              issue = '3500'
+              unit = 'lint/linthost'
+              name = 'TestCheckServeKeepsDistinctProjectArguments'
+              reason = 'project argument collision'
+            }
+            [pscustomobject]@{
+              issue = '3500'
+              unit = 'test-ttsc'
+              name = 'resident_check_process_keeps_the_last_file_list_of_its_host'
+              reason = 'empty argv split the startup list'
+            }
+            [pscustomobject]@{
+              issue = '3500'
+              unit = 'test-ttsc'
+              name = 'resident_check_process_pool_shares_one_process_among_projects'
+              reason = 'the lease sent a different project'
+            }
+            [pscustomobject]@{
+              issue = '3501'
+              unit = 'test-ttsc'
+              name = 'resident_check_process_rejects_retirement_during_conversion'
+              reason = 'check request followed retirement'
+            }
+            [pscustomobject]@{
+              issue = '3501'
+              unit = 'test-ttsc'
+              name = 'resident_transform_process_checks_admission_after_conversion'
+              reason = 'conversion cancelled the earlier request'
+            }
+          )
+          # The parsed-file sharing case locates projects by their native key.
+          # Restore that observer with its producer while replaying the new case.
+          $admissionOwners = @(
+            'packages/lint/linthost/check_serve.go'
+            'packages/lint/linthost/check_serve_shares_parsed_files_across_projects_test.go'
+            'packages/ttsc/src/compiler/internal/ResidentCheckProcess.ts'
+            'packages/ttsc/src/compiler/internal/ResidentCheckProcessPool.ts'
+            'packages/ttsc/src/compiler/internal/ResidentTransformProcess.ts'
+          )
+          try {
+            git restore --source=6fb7a91ccc80d9b5daa889de439f59c06ae10696 --worktree -- @admissionOwners
+            if ($LASTEXITCODE) { throw 'Cannot restore resident request admission' }
+            Invoke-AuditedUnits '6fb7a91cc' $admission
+          } finally {
+            git restore --source=HEAD --worktree -- @admissionOwners
+            if ($LASTEXITCODE) { throw 'Cannot restore resident project and queue checks' }
+          }
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced + $integration + $treesCase + $reclaimCase + $storeChecks + $delivery + $eviction + $compilerEnvironment + $listingRequest + $responseReads + $launchEnvironment + $positional + $queuedEdits + $markers + $rootInputs + $scans + $admission)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'

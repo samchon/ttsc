@@ -157,9 +157,13 @@ export class ResidentCheckProcess {
    * Serialize one cycle before admission and pair its reply with this caller.
    * Serialization failure rejects only this call when its thrown value can be
    * normalized to an Error; normalization itself can throw synchronously. A
-   * retired transport rejects all admitted calls and every later request.
+   * retired transport rejects all admitted calls and every later request,
+   * including a call whose own conversion retired the transport.
    *
-   * @evidence contracts/common.md#principled-implementation Serialization precedes worker admission; identifiers pair results with their admitted callers while the host preserves FIFO check execution.
+   * One project snapshot identifies the command, file list and release.
+   * Acknowledgements come only from lists held by this client (#3500).
+   *
+   * @evidence contracts/common.md#principled-implementation The wire request and worker metadata use one project and release decision. Retirement during serialization prevents admission. Identifiers pair results with callers in FIFO execution.
    * @evidence contracts/common.md#clear-and-simple-design Caller serialization stays in the client, and the host alone validates native replies and retires a failed transport.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed conversion adds no request slot; worker failure rejects rather than fabricating a check result.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes serialization rejection and synchronous normalization failure from terminal transport failure.
@@ -172,20 +176,30 @@ export class ResidentCheckProcess {
     if (this.failure !== undefined) return Promise.reject(this.failure);
     let line: string;
     let project: string;
+    let release: boolean;
     try {
-      project =
-        payload.project === undefined ? "" : JSON.stringify(payload.project);
-      line = `${JSON.stringify(
-        this.programFiles.has(project)
-          ? { ...payload, programFilesHeld: true }
-          : payload,
-      )}\n`;
+      const args = payload.project;
+      const argv = args === undefined ? undefined : [...args];
+      project = argv?.length ? JSON.stringify(argv) : "";
+      release = payload.release === true;
+      const request: ResidentCheckRequest = {
+        changed: payload.changed,
+        external: payload.external,
+        complete: payload.complete,
+        invalidate: payload.invalidate,
+        candidates: payload.candidates,
+        lookups: payload.lookups,
+        project: argv,
+        release: release || undefined,
+        programFilesHeld: this.programFiles.has(project) || undefined,
+      };
+      line = `${JSON.stringify(request)}\n`;
     } catch (error) {
       return Promise.reject(asError(error));
     }
+    if (this.failure !== undefined) return Promise.reject(this.failure);
     return new Promise<ResidentCheckResult>((resolve, reject) => {
       const id = ++this.ordinal;
-      const release = payload.release === true;
       this.pending.set(id, { project, release, resolve, reject });
       this.post({ kind: "request", id, line, project, release });
     });
