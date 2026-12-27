@@ -261,7 +261,7 @@ func (store *artifactStore) intactBody(relative string, value mapping) (bool, er
   }
   defer file.Close()
   err = store.verifyBody(file, value)
-  if errors.Is(err, errBodyDigest) {
+  if errors.Is(err, errBodyDamaged) {
     return false, nil
   }
   return err == nil, err

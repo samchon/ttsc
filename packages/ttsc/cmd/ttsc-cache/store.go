@@ -325,33 +325,55 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
     return "", errors.New("Go cache body differs from its OutputID")
   }
   destination := filepath.ToSlash(filepath.Join("overlay", "bodies", outputID))
+  linked := staged
   if err := store.root.Link(staging, destination); err != nil {
     if !errors.Is(err, os.ErrExist) {
       return "", err
     }
     // The incoming bytes prove only the file we wrote, never a peer's file.
-    staged = nil
+    linked = nil
   }
   value := mapping{OutputID: outputID, Size: size}
   previous := store.pins[destination].file
-  location, err := store.pinBody("overlay", value, staged, nil)
+  location, err := store.pinBody("overlay", value, linked, nil)
+  if errors.Is(err, errBodyDamaged) {
+    // Go sends this output again after each lookup that the damaged body
+    // fails. The body would refuse it every time (#3636).
+    if err = store.replaceBody(staging, destination); err == nil {
+      location, err = store.pinBody("overlay", value, staged, nil)
+    }
+  }
   if err != nil {
     return "", err
   }
   if err = store.publishMapping(actionID, value); err == nil {
     // Writing and syncing the index can outlive the path checked by pinBody.
-    err = checkDiskPath(location, store.pins[destination].info)
+    // Another process that repaired the same body owns the file there now,
+    // and that file needs a check of its own.
+    _, err = store.pinBody("overlay", value, nil, nil)
   }
   if err != nil {
     // A previous answer still needs its pin. A failed publication owns
     // only the file it just opened, never the shared immutable body.
-    if pin := store.pins[destination]; pin.file != previous {
+    if pin, held := store.pins[destination]; held && pin.file != previous {
       delete(store.pins, destination)
       err = errors.Join(err, pin.file.Close())
     }
     return "", err
   }
   return location, nil
+}
+
+// replaceBody puts a verified staging file in the place of a damaged body. Other
+// processes keep the file they opened. A rename replaces a file but no folder,
+// and following a link would write outside the bodies.
+func (store *artifactStore) replaceBody(staging, destination string) error {
+  if info, err := store.root.Lstat(destination); err == nil && !info.Mode().IsRegular() {
+    if err := store.root.RemoveAll(destination); err != nil {
+      return err
+    }
+  }
+  return store.root.Rename(staging, destination)
 }
 
 func (store *artifactStore) publishMapping(actionID string, value mapping) error {
@@ -375,19 +397,20 @@ func (store *artifactStore) publishMapping(actionID string, value mapping) error
 
 // bodyInfo checks the directory entry before either reader opens a body.
 // Both a cache hit and a publisher archive require a regular file of the
-// recorded length. Each reader checks the bytes as it consumes them.
+// recorded length, and anything else is damage. Each reader checks the bytes as
+// it consumes them.
 func (store *artifactStore) bodyInfo(relative string, value mapping) (os.FileInfo, error) {
   info, err := store.root.Lstat(relative)
   if err != nil {
     return nil, err
   }
   if !info.Mode().IsRegular() || info.Size() != value.Size {
-    return nil, fmt.Errorf("invalid artifact body %s", relative)
+    return nil, fmt.Errorf("invalid artifact body %s: %w", relative, errBodyDamaged)
   }
   return info, nil
 }
 
-var errBodyDigest = errors.New("artifact body differs from its recorded digest")
+var errBodyDamaged = errors.New("artifact body differs from its record")
 
 func verifyBody(body io.Reader, value mapping) error {
   hash := sha256.New()
@@ -396,7 +419,7 @@ func verifyBody(body io.Reader, value mapping) error {
     return err
   }
   if count != value.Size || hex.EncodeToString(hash.Sum(nil)) != value.OutputID {
-    return errBodyDigest
+    return errBodyDamaged
   }
   return nil
 }
@@ -430,7 +453,8 @@ func checkFileIdentity(name string, before, after os.FileInfo, err error) error 
 }
 
 // pinBody verifies an output once. A successful link can supply the file
-// already digested by put. A base lookup checks admission before each hit.
+// already digested by put. A base lookup checks admission before each hit. The
+// error is errBodyDamaged only for a body that stood still while it was read.
 func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileInfo, checkAdmission func() error) (string, error) {
   relative := filepath.ToSlash(filepath.Join(owner, "bodies", value.OutputID))
   info, err := store.bodyInfo(relative, value)
@@ -467,12 +491,15 @@ func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileI
   }
   after, statErr := file.Stat()
   stable := statErr == nil && sameBodyFile(info, after)
-  if err != nil || !stable {
-    if name, base := strings.CutPrefix(owner, "base/packs/"); base && stable && errors.Is(err, errBodyDigest) {
+  if !stable {
+    err = errors.Join(statErr, errors.New("file changed during verification"))
+  }
+  if err != nil {
+    if name, base := strings.CutPrefix(owner, "base/packs/"); base && errors.Is(err, errBodyDamaged) {
       store.retireDamagedPack(name, relative, after)
     }
     file.Close()
-    return "", fmt.Errorf("artifact body failed validation: %s", relative)
+    return "", fmt.Errorf("artifact body failed validation: %s: %w", relative, err)
   }
   // Go opens the returned path. A repair can withdraw admission or replace
   // that path while the original descriptor still verifies (#3266).
