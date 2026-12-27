@@ -3579,6 +3579,7 @@ jobs:
           3463|packages/lint/linthost/check_loaded_program_keeps_current_config_evidence_test.go|TestCheckLoadedProgramKeepsCurrentConfigEvidence|stale borrowed configuration proof
           3464|packages/lint/linthost/check_reports_typescript_errors_beside_a_sibling_config_error_test.go|TestCheckReportsTypeScriptErrorsBesideASiblingConfigError|missing sibling repair input
           3465|packages/lint/linthost/project_inputs_follow_linked_declarations_test.go|TestProjectInputsFollowLinkedDeclarations|missing linked dependency
+          3465|packages/ttsc/internal/lspserver/lsp_project_inputs_retain_linked_lookups_test.go|TestLSPProjectInputsRetainLinkedLookups|missing watcher for the directory link
           3466|packages/lint/linthost/workspace_sibling_keeps_declaring_path_test.go|TestWorkspaceSiblingKeepsDeclaringPath|sibling preset selected another parent
           3467|tests/test-lint/src/features/config/test_plain_json_config_keeps_its_discovery_bytes.ts||lost the contributor between discovery and selection
           3468|tests/test-ttsc/src/features/ttsx-runtime/test_dependency_lock_corpus_preserves_dead_owner_and_successor_fencing.ts||a predecessor cannot authorize recovery
