@@ -28,9 +28,9 @@ import type {
  * verified load or write serves the next second of writes (#2999). A pack
  * removed within that second can still cost one transform.
  *
- * Every edit of a module leaves a fact that no later result names. The process
- * therefore releases a pack that none of the last 4,096 results used
- * (samchon/ttsc#2675). The pack stays in the store: an entry that names it
+ * Every edit of a module leaves a fact that no later result names. Each
+ * instance therefore releases a pack that none of its last 4,096 results used
+ * (samchon/ttsc#2675). The pack stays in the store. An entry that names it
  * loads it again, and a result that needs one of its facts writes that fact
  * into another pack. Only a transform writes, so the store grows by at most the
  * facts of the entries it takes in at the same time.
@@ -41,8 +41,8 @@ import type {
  * @evidence contracts/common.md#meaningful-documentation The comment states the layout, the write order and what an unusable pack means.
  * @evidence contracts/portability.md#os-neutral-implementation Facts are carried as JSON without reading their paths.
  * @evidence contracts/performance.md#efficient-algorithms Each write encodes its facts once. Only new and cold facts need an immutable snapshot. A read resolves one position per fact and copies its module's environment.
- * @evidence contracts/performance.md#reuse-equivalent-work A fact is stored once per store and process unless its pack was removed or released. It is shared by reference between the results that name it, and writes within one second share the proof of a pack.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The process keeps the packs that the last 4,096 results used, with their facts and proofs. A clear releases this index and invalidates sibling indexes until their next use.
+ * @evidence contracts/performance.md#reuse-equivalent-work Each instance shares its retained facts by reference and reuses a pack's proof for one second. Copies of the adapter share the clear epoch for the same backing store.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each instance keeps packs used by its last 4,096 results. A clear releases this index and invalidates sibling indexes until their next use. The shared epoch map holds store keys weakly.
  */
 export class TransformFactStore {
   private readonly locations = new Map<string, IFactLocation>();
@@ -347,7 +347,10 @@ export class TransformFactStore {
     retain = false,
   ): Promise<{ facts: FactPack; texts: string[] } | undefined> {
     try {
-      const value = await this.store.get(Buffer.from(digest, "hex"));
+      // The next get may overwrite a synchronous answer before we resume.
+      let value = this.store.get(Buffer.from(digest, "hex"));
+      if (typeof (value as PromiseLike<unknown> | null)?.then === "function")
+        value = await value;
       if (!isRecord(value)) return undefined;
       const facts = value[TRANSFORM_FACTS_KEY];
       if (!Array.isArray(facts)) return undefined;
@@ -364,9 +367,12 @@ export class TransformFactStore {
   }
 }
 
-// Independent wrappers must check cold packs for themselves. Only a clear
-// belongs to the underlying store, across every wrapper of it (#3029).
-const epochs = new WeakMap<MetroCacheStore, number>();
+// Each wrapper verifies its own cold packs. A clear applies to every wrapper
+// of the raw store, even across adapter copies in the same realm (#3567).
+const EPOCHS = Symbol.for("@ttsc/metro/cache-store-epochs/v1");
+const epochs: WeakMap<MetroCacheStore, number> = ((
+  globalThis as { [EPOCHS]?: WeakMap<MetroCacheStore, number> }
+)[EPOCHS] ??= new WeakMap());
 
 /** Field of a stored pack that holds its facts. */
 const TRANSFORM_FACTS_KEY = "unstable_ttscMetroFacts";
