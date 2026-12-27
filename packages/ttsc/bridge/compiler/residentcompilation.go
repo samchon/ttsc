@@ -639,10 +639,7 @@ func (c *ResidentCompilation) Rest() {
     return
   }
   c.rested = true
-  if fresh := withoutCheckers(c.program); fresh != nil {
-    c.state.replaceProgram(c.program, fresh)
-    c.program = fresh
-  }
+  c.program = c.state.Rest(c.program)
 }
 
 // withoutCheckers returns a Program over program's files that has made no

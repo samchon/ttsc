@@ -597,6 +597,33 @@ func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program)
   })
 }
 
+// Rest returns a Program over program's files that has made no checker yet, and
+// has the state answer from it. An owner of several projects calls it for one
+// that no request reads, since a checker holds every type it resolved. The
+// parsed files, the resolutions and the stored results stay, so a later
+// generation is checked as it would have been. The owner must continue from the
+// returned Program and drop its own references to program, because either one
+// keeps the checkers.
+//
+// It returns program itself when upstream does not reuse it.
+//
+// @evidence contracts/common.md#principled-implementation A checker belongs to one Program generation, so upstream's own reuse of a Program over the same files yields the same generation without them.
+// @evidence contracts/common.md#clear-and-simple-design One call replaces the Program and moves the state to it. When to rest is the owner's decision.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No checker is emptied in place, and a refused reuse is not replaced by a new load.
+// @evidence contracts/common.md#meaningful-documentation The prose states what is released, what stays and what the owner must drop.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Nothing is read from the disk.
+// @evidence contracts/performance.md#efficient-algorithms A successful replacement copies the file list and path index once. No file is parsed, bound or checked.
+// @evidence contracts/performance.md#reuse-equivalent-work Every stored diagnostic and signature stands, because the files and resolutions are the same objects.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps no reference to program or its checkers after a successful reuse. A refusal keeps that one Program.
+func (s *ResidentDiagnostics) Rest(program *Program) *Program {
+  fresh := withoutCheckers(program)
+  if fresh == nil {
+    return program
+  }
+  s.replaceProgram(program, fresh)
+  return fresh
+}
+
 // replaceProgram has the current generation answer from next in place of program.
 // Both hold the same files and resolutions, so every stored result stands. It
 // does nothing when program is not the current generation.
