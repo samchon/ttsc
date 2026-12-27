@@ -12,7 +12,7 @@ import (
 //
 // A loader on another volume cannot import the config by a relative path
 // (#305). A test machine with one volume cannot show that, so the selectors
-// take the volume of a path from their caller, and this fixture declares some
+// read volumes from a machine value, and this fixture's machine declares some
 // of its folders to lie on another volume. Two of them lie below a folder of
 // the config's volume, as a mounted volume does. A selector that forgets to
 // compare the volumes would then see one folder inside the other.
@@ -26,7 +26,7 @@ import (
 //  4. Take an installation that a link leads to on another volume for private
 //     state only.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls the volume-taking form of each selector on authored directories and links and compares the selected base or the refusal. The exported selectors pass filepath.VolumeName to the same functions.
+// @evidence contracts/testing.md#behavioral-verification Calls the selectors of a declared machine on authored directories and links and compares the selected base or the refusal. The exported selectors call the same methods on thisMachine, whose volumes TestTempBasesReadTheVolumeOfThePath covers.
 // @evidence contracts/testing.md#independent-expectations The fixture declares which folders lie on another volume, and the rule that a loader shares the volume its config is named on gives each expected base.
 // @evidence contracts/testing.md#distinguishing-cases Each kind of base is offered on the config's volume and on another. A config and a TEMP on another volume lie lexically inside the folder they are compared with, so only the comparison of volumes separates them.
 // @evidence contracts/testing.md#execution-ownership This Go unit runs in-process on every platform and writes only below its own temporary tree.
@@ -51,14 +51,14 @@ func TestTempBasesCompareVolumes(t *testing.T) {
   foreignStore := folder("foreign-store")
   folder("foreign-store", "identities")
   foreignModules := folder("foreign-installation", "node_modules")
-  volumeOf := func(path string) string {
+  machine := tempMachine{home: accountHome(), volumeOf: func(path string) string {
     for _, foreign := range []string{foreignConfig, foreignTemp, foreignStore, filepath.Dir(foreignModules)} {
       if path == foreign || strings.HasPrefix(path, foreign+string(filepath.Separator)) {
         return "other"
       }
     }
     return "own"
-  }
+  }}
   link := func(name, target string) string {
     path := filepath.Join(root, name)
     linkDirectory(t, target, path)
@@ -76,7 +76,7 @@ func TestTempBasesCompareVolumes(t *testing.T) {
     {"a store on another volume", config, foreignTemp, foreignStore, ""},
     {"a store that a link leads to", config, foreignTemp, linkedStore, ""},
   } {
-    if got := identityTempBase(row.config, row.temp, row.store, volumeOf); got != row.want {
+    if got := machine.identityTempBase(row.config, row.temp, row.store); got != row.want {
       t.Errorf("identities, %s: selected %q, want %q", row.name, got, row.want)
     }
   }
@@ -85,10 +85,10 @@ func TestTempBasesCompareVolumes(t *testing.T) {
     {"the config's volume", temp, temp, temp},
     {"another volume", foreignTemp, foreignTemp, ""},
   } {
-    if got := privateTempBase(config, row.temp, accountHome(), volumeOf); got != row.private {
+    if got := machine.privateTempBase(config, row.temp); got != row.private {
       t.Errorf("private state in a TEMP on %s: selected %q, want %q", row.name, got, row.private)
     }
-    if got := systemTempBase(config, row.temp, accountHome(), volumeOf); got != row.loader {
+    if got := machine.systemTempBase(config, row.temp); got != row.loader {
       t.Errorf("a loader in a TEMP on %s: selected %q, want %q", row.name, got, row.loader)
     }
   }
@@ -99,7 +99,7 @@ func TestTempBasesCompareVolumes(t *testing.T) {
   if got := InstallationTemp(crossed); got != want {
     t.Errorf("private state in an installation on another volume: selected %q, want %q", got, want)
   }
-  if got := sameVolumeInstallationTemp(crossed, volumeOf); got != "" {
+  if got := machine.sameVolumeInstallationTemp(crossed); got != "" {
     t.Errorf("a loader in an installation on another volume: selected %q", got)
   }
 }
