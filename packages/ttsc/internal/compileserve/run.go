@@ -13,7 +13,6 @@ import (
   "runtime/metrics"
   "strings"
   "sync"
-  "sync/atomic"
 
   "github.com/microsoft/TypeScript/tsc/shim/compiler/command"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -109,7 +108,7 @@ type state struct {
 // @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
 // @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
 // @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle. On a reload the compiler compares acknowledged file names in order before constructing or sending another list.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. A compilation gives up its checkers and is collected once the answer of a later load is written, or that of an edit in place after enough garbage, and again when it idles. A replacement of every checked source is parsed only after the former generation is collected, and any other reload is checked only after that.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. Reloads and accumulated edits request collection after the answer. One worker handles those requests and releases idle memory. A replacement of every checked source is parsed only after the former generation is collected, and any other reload is checked only after that.
 func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
   if len(args) < 4 {
     fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
@@ -220,32 +219,29 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
 // and slows a check it meets. Up to a quarter of garbage leaves room for a
 // check of many files, and a small edit still does not collect each time.
 type garbage struct {
-  // since is what the process had allocated when the last collection began, and
-  // kept is what that one left alive. An idle release sets both beside the loop.
-  since, kept atomic.Uint64
+  // The Releaser orders every read and write of the threshold (#3475).
+  limit uint64
 }
 
-// afterEdit gives up the checkers before the next request and schedules
-// collection once the host has written the answer.
+// afterEdit drops the checkers before the next request when a collection
+// can start. A release already does both. While either runs there is no
+// completed sample to compare with this edit.
 func (g *garbage) afterEdit(memory *residentmemory.Releaser, reloaded bool, rest, collect func()) {
-  if reloaded || g.due() {
+  memory.AfterAnswerWithCollection(func() func() {
+    if !reloaded && heapBytes("/gc/heap/allocs:bytes") <= g.limit {
+      return nil
+    }
     rest()
-    go g.collect(collect)
-  }
-  memory.AfterAnswer()
+    return func() { g.collect(collect) }
+  })
 }
 
-// due reports whether more than a quarter of what the last collection kept was
-// allocated since.
-func (g *garbage) due() bool {
-  return heapBytes("/gc/heap/allocs:bytes") > g.since.Load()+g.kept.Load()/4
-}
-
-// collect counts anew from here and lets run collect.
+// collect counts allocations from the start of the collection. An edit
+// during it may have allocated after the collector passed its garbage.
 func (g *garbage) collect(run func()) {
-  g.since.Store(heapBytes("/gc/heap/allocs:bytes"))
+  since := heapBytes("/gc/heap/allocs:bytes")
   run()
-  g.kept.Store(heapBytes("/gc/heap/live:bytes"))
+  g.limit = since + heapBytes("/gc/heap/live:bytes")/4
 }
 
 // heapBytes reads one size the runtime keeps about its heap.

@@ -48,14 +48,18 @@ const busyGrowth = 256 << 20
 // release also runs without idleness, once the memory the heap holds has grown
 // by half since the last release. It runs beside the next request.
 //
+// A host that can discard work between answers may ask for an earlier
+// collection with AfterAnswerWithCollection. It shares the release worker
+// because returning pages already includes a collection (#3475).
+//
 // @evidence contracts/common.md#principled-implementation A release follows a written answer, when every answer's garbage is unreachable: after the idle period, or without one once the held heap outgrew what the last release left; the live Program is kept.
 // @evidence contracts/common.md#clear-and-simple-design One type owns the release function, its idle timer, its cancellation and its join, shared by every resident host.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The runtime's own collection and scavenger return memory; no heap limit or collection percentage is guessed for unknown Programs.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why idle hosts keep garbage, why a release waits for idleness, what it keeps and the issue.
 // @evidence contracts/portability.md#os-neutral-implementation debug.FreeOSMemory returns pages through each platform's runtime allocator; the timer is the runtime's.
-// @evidence contracts/performance.md#efficient-algorithms One full collection and scavenge per idle period after a burst of answers; the answering goroutine only resets a timer. A busy host collects at most once per several answers and only after real growth.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work A release is a runtime effect with no result to share; the answers of one burst share one release.
-// @evidence contracts/performance.md#bound-retention-and-release-resources At most one release is scheduled per Releaser, a request cancels it before it starts, and Wait joins one that fired.
+// @evidence contracts/performance.md#efficient-algorithms Each idle period can trigger one collection and scavenge. A busy host returns pages only after several answers and measured growth. The caller controls the cost of preparing earlier collections.
+// @evidence contracts/performance.md#reuse-equivalent-work Answers share one idle release. An active collection or a due release subsumes a request for early collection.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One worker collects or returns pages. One idle deadline can be pending. Wait joins both.
 type Releaser struct {
   release func()
   idle    time.Duration
@@ -69,7 +73,7 @@ type Releaser struct {
   // held reads the heap memory the process holds, live or not.
   held func() uint64
   // answers counts answers since the last release started. baseline is what
-  // the last completed release left. releasing marks one that runs now.
+  // the last completed release left. releasing covers both kinds of work.
   answers   int
   baseline  uint64
   releasing bool
@@ -126,18 +130,43 @@ func heldHeap() uint64 {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A release is an effect, not a reusable result.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One timer is live at a time and is tracked for Wait.
 func (r *Releaser) AfterAnswer() {
+  r.AfterAnswerWithCollection(nil)
+}
+
+// AfterAnswerWithCollection acts like AfterAnswer and also accepts an
+// optional early collection. When no collection or release is in progress
+// or due, prepare runs synchronously under the scheduling lock. It can
+// drop references and return a collector to run in the background, or
+// return nil. It must not call back into the Releaser.
+//
+// An early collection leaves the count toward the next busy release
+// and the idle deadline of this answer intact.
+//
+// @evidence contracts/common.md#principled-implementation The worker is claimed before launch and retired under the same lock. Preparation sees the previous worker's completed observations. A due release already collects.
+// @evidence contracts/common.md#clear-and-simple-design The caller decides what to drop and when a collection is useful. The Releaser orders both effects with its own releases.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts All answers follow the same scheduling and cancellation rules.
+// @evidence contracts/common.md#meaningful-documentation The comment describes the lock, callback order, optional result and effect on deadlines.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The caller supplies the collector.
+// @evidence contracts/performance.md#efficient-algorithms Scheduling takes constant work plus preparation. The caller never joins the background worker.
+// @evidence contracts/performance.md#reuse-equivalent-work No preparation or second collection runs alongside a collection or release. A later idle deadline still returns pages.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Wait counts the worker and the cancellable idle timer separately. An expired deadline passes to the worker without a queue.
+func (r *Releaser) AfterAnswerWithCollection(prepare func() func()) {
   r.mutex.Lock()
   defer r.mutex.Unlock()
   r.cancelLocked()
   r.answers++
-  if r.answers >= busyAnswers && !r.releasing && r.outgrownLocked() {
-    r.beginLocked()
-    r.done.Add(1)
-    go func() {
-      defer r.done.Done()
-      r.run()
-    }()
-    return
+  if !r.releasing {
+    if r.answers >= busyAnswers && r.outgrownLocked() {
+      r.beginLocked()
+      r.done.Go(func() { r.run(nil) })
+      return
+    }
+    if prepare != nil {
+      if collect := prepare(); collect != nil {
+        r.releasing = true
+        r.done.Go(func() { r.run(collect) })
+      }
+    }
   }
   generation := r.generation
   r.done.Add(1)
@@ -158,15 +187,23 @@ func (r *Releaser) beginLocked() {
   r.timer, r.answers, r.releasing = nil, 0, true
 }
 
-// run records what each release left. An answer during a release can leave
-// more garbage. Once its idle period expires the running worker owns that
-// turn too, unless a request or another answer cancels it first (#3214).
-func (r *Releaser) run() {
+// run returns pages unless the caller supplied a collection alone. Only
+// returning pages renews the held heap baseline. If the idle period expired
+// during either operation, the same worker returns pages unless a request
+// or another answer cancelled the deadline (#3214, #3475).
+func (r *Releaser) run(collect func()) {
   for {
-    r.release()
-    held := r.held()
+    var held uint64
+    if collect == nil {
+      r.release()
+      held = r.held()
+    } else {
+      collect()
+    }
     r.mutex.Lock()
-    r.baseline = held
+    if collect == nil {
+      r.baseline = held
+    }
     if !r.expired {
       r.releasing = false
       r.mutex.Unlock()
@@ -175,6 +212,7 @@ func (r *Releaser) run() {
     r.expired = false
     r.beginLocked()
     r.mutex.Unlock()
+    collect = nil
   }
 }
 
@@ -222,22 +260,22 @@ func (r *Releaser) fire(generation uint64) {
   }
   r.beginLocked()
   r.mutex.Unlock()
-  r.run()
+  r.run(nil)
 }
 
-// Wait blocks until every release that fired returns and no release is
+// Wait blocks until every collection and release returns and no release is
 // scheduled. A host does not call it on exit, where exit returns the memory
 // anyway; an owner that must observe a release's completion, such as a test,
 // does.
 //
 // @evidence contracts/common.md#principled-implementation Joining is offered to an owner that needs completion, while a host's exit is never held by a release whose memory the exit returns anyway.
-// @evidence contracts/common.md#clear-and-simple-design The wait group counts each scheduled timer until it is stopped or has run.
+// @evidence contracts/common.md#clear-and-simple-design The wait group counts each worker and each timer until it is stopped or has run.
 // @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts Joining decides nothing.
 // @evidence contracts/common.md#meaningful-documentation The blocking contract is stated.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Joining performs no native operation.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Waiting adds no work.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Nothing is computed.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Returning means no timer or release of this Releaser is live.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Returning means no timer or worker of this Releaser is live.
 func (r *Releaser) Wait() {
   r.done.Wait()
 }
