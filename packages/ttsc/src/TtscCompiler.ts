@@ -151,18 +151,21 @@ export class TtscCompiler {
    * Remove compiled cache artifacts for this compiler instance.
    *
    * Selects an explicit `cacheDir` as a whole. Otherwise removes the plugin
-   * binary subdirectory, the descriptor, capability, and orphan-lowering
-   * caches, the runtime directories of `ttsx` and `ttsc/register` runs whose
-   * owners are provably gone (a run that may still be in progress keeps its
-   * own), a safely identified ttsc-owned Go build cache (including an external
-   * `TTSC_GO_CACHE_DIR`), and the two legacy project-local caches. Both modes
-   * also remove the project's `@ttsc/metro` snapshots, its `@ttsc/unplugin`
-   * records and the stored compiles a restarted bundler session would adopt. A
-   * user-provided `GOCACHE` is protected in both modes: overlapping or
-   * uncertain deletion candidates are preserved. Every resolved deletion target
-   * is validated before the first removal. The cache location comes from this
-   * instance's `cacheDir` and environment (`TTSC_CACHE_DIR` /
-   * `TTSC_GO_CACHE_DIR`), defaulting to
+   * binary subdirectory, the descriptor, capability, identity, load-answer and
+   * orphan-lowering caches, the stored project emits of `ttsx` with their kept
+   * compiler configs, the runtime directories of `ttsx` and `ttsc/register`
+   * runs whose owners are provably gone (a run that may still be in progress
+   * keeps its own), a safely identified ttsc-owned Go build cache (including an
+   * external `TTSC_GO_CACHE_DIR`) with the publisher package artifacts beside
+   * it, and the two legacy project-local caches. Both modes also remove the
+   * compiler configs kept below the project's config, the recorded answers in
+   * the private directory of the installation, the project's `@ttsc/metro`
+   * snapshots, its `@ttsc/unplugin` records and the stored compiles a restarted
+   * bundler session would adopt. A user-provided `GOCACHE` is protected in both
+   * modes: overlapping or uncertain deletion candidates are preserved. Every
+   * resolved deletion target is validated before the first removal. The cache
+   * location comes from this instance's `cacheDir` and environment
+   * (`TTSC_CACHE_DIR` / `TTSC_GO_CACHE_DIR`), defaulting to
    * `<workspaceRoot>/node_modules/.cache/ttsc`. Any resolved cache target that
    * equals or contains the project, names a filesystem root, or in which a
    * process of this machine is building a plugin, is rejected before any
