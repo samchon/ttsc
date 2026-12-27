@@ -1913,15 +1913,12 @@ export namespace BuildExecution {
         emitDir === undefined
           ? undefined
           : path.join(emitDir, runtimeState().BUILD_INFO_FILENAME);
-      const writtenOutputs = new Set<string>();
       for (const [name, text] of Object.entries(compiled.output)) {
         const output = path.resolve(execution.projectRoot, name);
         fs.mkdirSync(path.dirname(output), { recursive: true });
         fs.writeFileSync(output, text);
         if (buildInfoFile !== undefined && output === buildInfoFile) continue;
         emittedFiles.push(output);
-        if (/\.(?:js|jsx|mjs|cjs|json)$/i.test(output))
-          writtenOutputs.add(output);
       }
       let emittedSources = rendered.emittedSources;
       if (activeSeed !== undefined && emitDir !== undefined) {
@@ -1944,7 +1941,7 @@ export namespace BuildExecution {
           emitDir,
           seed: activeSeed,
           listed,
-          written: writtenOutputs,
+          written: new Set(emittedFiles),
           predictOutputs: externalEmit().predictCompiledOutputs(
             {
               compilerOptions: {

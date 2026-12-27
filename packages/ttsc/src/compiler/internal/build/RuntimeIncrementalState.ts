@@ -24,7 +24,7 @@ import { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
  *   build that already contains `.ttsc.tsbuildinfo`. Carried-over outputs from
  *   the seed are admitted only after the emitting run writes a fresh valid
  *   `.ttsc.tsbuildinfo` proving every retained source is current and not
- *   pending emit, and stale outputs for removed sources are deleted.
+ *   pending emit. The verifier removes stale outputs and superseded maps.
  *
  * @evidence contracts/common.md#principled-implementation Check-only state stays isolated in per-run temporary directories published atomically, while emit seeding pairs verified outputs with the exact build-info written alongside them and admits carried-over outputs only under fresh upstream build-info proof.
  * @evidence contracts/common.md#clear-and-simple-design One internal namespace owns build-info path relocation, atomic check-state persistence, emit seeding and carried-output verification for both direct compiler and snapshot emit lanes.
@@ -576,19 +576,21 @@ export namespace RuntimeIncrementalState {
    * Verify carried-over seeded outputs against the fresh `.ttsc.tsbuildinfo`
    * written by the emitting run and the current Program's listed sources.
    *
+   * - A rewritten script keeps an external map only if the compiler wrote it.
    * - Stale seeded outputs whose owning source left the Program are deleted.
+   *   A removal error stops verification before cache admission.
    * - Unwritten seeded outputs whose owning source is still unique, retains its
    *   physical identity and is marked up-to-date (not pending emit and not in
    *   `changeFileSet`) by the fresh build info are admitted with proof.
    * - Any unproven retained output returns `{ ok: false }` so the caller falls
    *   back to a clean unseeded emit rather than combining two generations.
    *
-   * @evidence contracts/common.md#principled-implementation Admits each carried output only when fresh build-info lists its unique physical owner up-to-date; stale outputs for removed sources are deleted.
+   * @evidence contracts/common.md#principled-implementation Fresh build information must prove the unique physical owner of each carried script. Only those scripts carry maps. All other seeded files except build information need their own write.
    * @evidence contracts/common.md#clear-and-simple-design One pass indexes predicted output owners, reads up-to-date build-info sources and returns carried ownership or a failure reason.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unproven, ambiguous, missing or nonordinary outputs return ok false or are removed; generations are never combined without proof.
    * @evidence contracts/common.md#meaningful-documentation The doc comment states stale deletion, admission proof and clean fallback.
    * @evidence contracts/portability.md#os-neutral-implementation node:path and cached native realpath plus device and inode comparisons exclude blocked aliases without OS-specific case assumptions.
-   * @evidence contracts/performance.md#efficient-algorithms One realpath per parent spelling and one lstat per physical candidate serve both lists. Links and conflicting spellings need an additional native resolution.
+   * @evidence contracts/performance.md#efficient-algorithms One realpath per parent spelling and one lstat per physical candidate serve both lists. Links and conflicting spellings need an additional native resolution. One pass over seeded paths checks the caller's write set and the retained files.
    * @evidence contracts/performance.md#reuse-equivalent-work Enables carried-over output reuse only under fresh upstream build-info proof.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Returns only the carried path map. Resolved parents, source hits and misses live for one verification.
    */
@@ -596,6 +598,7 @@ export namespace RuntimeIncrementalState {
     emitDir: string;
     seed: EmitSeed;
     listed: readonly string[];
+    /** Absolute output paths written in this emit, including source maps. */
     written: ReadonlySet<string>;
     predictOutputs: (source: string) => string[];
     status: number;
@@ -639,24 +642,13 @@ export namespace RuntimeIncrementalState {
     const carriedSources: Record<string, readonly string[]> =
       Object.create(null);
     const keepFiles = new Set<string>([path.resolve(props.seed.buildInfoFile)]);
-    for (const file of props.written) {
-      const resolved = path.resolve(file);
-      keepFiles.add(resolved);
-      keepFiles.add(resolved + ".map");
-    }
-
     for (const [output, seededOwners] of Object.entries(
       props.seed.emittedSources,
     )) {
       const resolvedOutput = path.resolve(output);
       if (props.written.has(resolvedOutput)) continue;
       const currentOwners = predictedOwners.get(resolvedOutput);
-      if (currentOwners === undefined || currentOwners.size === 0) {
-        // Owning source was removed or no longer emits here: delete stale output.
-        unlinkIfPresent(resolvedOutput);
-        unlinkIfPresent(resolvedOutput + ".map");
-        continue;
-      }
+      if (currentOwners === undefined) continue;
       if (currentOwners.size !== 1 || seededOwners.length !== 1)
         return {
           ok: false,
@@ -692,11 +684,12 @@ export namespace RuntimeIncrementalState {
       keepFiles.add(resolvedOutput + ".map");
     }
 
-    // Remove any remaining seeded file (such as stale .map or .d.ts) not kept.
+    // An inline rewrite leaves the old external map in the seed. Only a
+    // carried script keeps its map without a separate write (#3539).
     for (const rel of props.seed.seededFiles) {
       const full = path.resolve(props.emitDir, rel);
-      if (keepFiles.has(full)) continue;
-      unlinkIfPresent(full);
+      if (props.written.has(full) || keepFiles.has(full)) continue;
+      fs.rmSync(full, { force: true });
     }
     return { ok: true, carriedSources };
   }
