@@ -30,7 +30,7 @@ import path from "node:path";
 export function resolveFilesystemPath(
   location: string,
   platform: NodeJS.Platform = process.platform,
-  native: Record<"posix" | "win32", Pick<path.PlatformPath, "resolve">> = path,
+  native: Record<"posix" | "win32", Pick<typeof path, "resolve">> = path,
 ): string {
   if (platform !== "win32")
     return location.startsWith("/") && !UNRESOLVED_POSIX.test(location)
