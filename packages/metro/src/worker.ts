@@ -35,11 +35,17 @@ function loadOriginalTransformer(
       ? createRequire(path.join(path.resolve(projectRoot), "package.json"))
       : undefined;
   if (project !== undefined) {
+    let resolved: string | undefined;
     try {
-      return project(project.resolve(specifier)) as OriginalWorkerTransformer;
-    } catch {
-      // Fall through to the adapter's own resolution below.
+      resolved = project.resolve(specifier);
+    } catch (error) {
+      // Only a project that lacks the worker takes the adapter's own.
+      if ((error as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND")
+        throw error;
     }
+    // A worker that is there and fails to start says so itself.
+    if (resolved !== undefined)
+      return project(resolved) as OriginalWorkerTransformer;
   }
   return nodeRequire(specifier) as OriginalWorkerTransformer;
 }
