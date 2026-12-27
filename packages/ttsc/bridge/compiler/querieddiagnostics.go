@@ -32,10 +32,10 @@ import (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A query has side effects on the checker and cannot be replaced by an earlier one.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Both copies expire on return except for the findings handed to the caller.
 func (s *ResidentDiagnostics) Queried(program *Program, checker *checker.Checker, query func()) []*innerast.Diagnostic {
-  held := heldDiagnostics(checker)
+  held := checkerFindings(checker)
   query()
   // The collection only grows and repeats the pointer of an equal finding.
-  found := heldDiagnostics(checker)
+  found := checkerFindings(checker)
   if len(found) == len(held) {
     return nil
   }
@@ -66,15 +66,15 @@ func reportable(program *Program, diagnostic *innerast.Diagnostic) bool {
   return slices.Contains(mapperDirectives(file, kept), diagnostic)
 }
 
-// heldDiagnostics copies every finding checker holds.
-func heldDiagnostics(checker *checker.Checker) []*innerast.Diagnostic {
+// checkerFindings copies every finding checker holds.
+func checkerFindings(checker *checker.Checker) []*innerast.Diagnostic {
   // This also completes the findings upstream had put off.
   checker.GetGlobalDiagnostics()
-  return (*innerast.DiagnosticsCollection)(unsafe.Add(unsafe.Pointer(checker), checkerDiagnostics())).GetDiagnostics()
+  return (*innerast.DiagnosticsCollection)(unsafe.Add(unsafe.Pointer(checker), checkerFindingsOffset())).GetDiagnostics()
 }
 
-// checkerDiagnostics is the offset of the checker's unexported collection.
-var checkerDiagnostics = sync.OnceValue(func() uintptr {
+// checkerFindingsOffset is the offset of the checker's unexported collection.
+var checkerFindingsOffset = sync.OnceValue(func() uintptr {
   field, ok := reflect.TypeFor[checker.Checker]().FieldByName("diagnostics")
   if !ok || field.Type != reflect.TypeFor[innerast.DiagnosticsCollection]() {
     panic(fmt.Sprintf("ttsc: checker.Checker.diagnostics has type %v, which querieddiagnostics.go does not read", field.Type))
