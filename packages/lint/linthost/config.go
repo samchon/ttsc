@@ -2467,7 +2467,7 @@ func (e *configEvaluations) keep(config, key string, cached cachedConfigEvaluati
 }
 
 // directory is shared by this Go sidecar and the JS plugin factory
-// (packages/lint/src/index.ts) for cached lint configs. Evaluating a .ts/.js
+// (packages/lint/src/createTtscPlugin.ts) for cached lint configs. Evaluating a .ts/.js
 // config means spawning a ttsx/node subprocess; the cache keeps every `ttsc`
 // invocation after the first from re-paying it.
 func (e *configEvaluations) directory(location string) string {
@@ -3413,7 +3413,7 @@ func uncFileURL(pathname string) string {
 // from both the JS and Go sides.
 func typeScriptConfigLoaderTsconfig(loader, location, outDir string) string {
   // Mirror the JS-factory loader's lenient settings (see the matching
-  // tsconfig synthesis in `packages/lint/src/index.ts::readTtsxConfigPlugins`).
+  // tsconfig synthesis in `packages/lint/src/createTtscPlugin.ts::evaluateConfigWithTtsx`).
   // Both sides evaluate the SAME user-authored lint config; without
   // matching strictness, a config that loads fine through the JS
   // factory could be rejected by the Go sidecar (or vice versa) on
@@ -3537,7 +3537,7 @@ func resolveDirLink(dir string) string {
 // No automated check holds the three Go copies identical: a change lands in
 // all three by hand, and each package's own config-loader tests exercise it.
 // The JS original — `resolveConfigTsgo` / `resolveTtsxLauncher` in
-// packages/lint/src/index.ts — is a fourth copy in another language; the two
+// packages/lint/src/createTtscPlugin.ts — is a fourth copy in another language; the two
 // evaluators must keep one policy, because it was a divergence between them
 // that made a TypeScript lint config unevaluable outside a `ttsx`-launched
 // host.
