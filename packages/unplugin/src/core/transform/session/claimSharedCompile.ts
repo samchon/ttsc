@@ -131,9 +131,9 @@ const MARKING = new Map<string, Promise<boolean>>();
  * worker's publication, or the lock to compile it here (samchon/ttsc#1390).
  *
  * `identity` encodes reported compile configuration and `state` a supplied
- * project-input projection. Neither key alone certifies a publication. The
- * first worker to need a pair takes its lock by creating a directory, which the
- * filesystem makes atomic. The others wait without blocking the event loop, and
+ * project-input projection. Neither key alone certifies a publication.
+ * A worker takes the lock by creating a directory and opening its owner file
+ * for exclusive creation. The others wait without blocking the event loop and
  * adopt the publication the holder leaves behind. When the holder releases the
  * lock without publishing, the next waiter takes the lock instead. A holder
  * whose process has died, or whose heartbeat a waiter missed for 15 seconds of
@@ -194,8 +194,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  * @param options.now A steady clock in milliseconds, which measures how long a
  *   held lock stayed silent.
  * @evidence contracts/common.md#principled-implementation
- *   Filesystem directory creation coordinates independent workers, and owned
- *   tokens distinguish a claim from another holder at the same pathname.
+ *   Exclusive owner creation preserves a successor's token even if another
+ *   worker resumes after its unnamed directory was reclaimed.
  *   Adoption checks graph, membership, diagnostic and host evidence before any
  *   consumer receives it. Damaged evidence leaves the compile path open.
  *
@@ -217,7 +217,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   documentation.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
- *   Node native paths and filesystem operations own store publication. The
+ *   Node's exclusive write flag guards owner creation on each platform.
+ *   Native paths and filesystem operations own store publication. The
  *   manifest leaves a private path inside the lock. Reclamation moves that
  *   path away. A refused replacement can move its destination only into a
  *   directory reserved under the same lock. Eviction uses the same move
@@ -225,6 +226,7 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   check ownership separately from touching or removing the lock.
  *
  * @evidence contracts/performance.md#efficient-algorithms
+ *   A successful acquisition needs one mkdir and one exclusive owner write.
  *   Each waiting iteration may reread and parse all manifest bytes, inspect
  *   envelope lists, path maps and nested predicates, check both lock and
  *   owner kinds, read the token, probe the process and reclaim a subtree.
@@ -281,10 +283,12 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   bound live locks, partial-write bytes, waiting claims or concurrent IO.
  *   A compile claim transfers its unref'd heartbeat and lock to the caller,
  *   whose release clears the timer and best-effort removes an owned lock;
- *   publishing alone does not release it. Later prunes reclaim abandoned locks
- *   and departed-writer partial files. A complete prune forgets refused
- *   digests outside the surviving inventory. Until then each distinct
- *   failed digest costs one entry. Owner checks followed by pathname IO
+ *   publishing alone does not release it. Failed owner writes can leave a
+ *   lock with a missing or partial token for the ordinary silence check.
+ *   Later prunes reclaim abandoned locks and departed-writer partial files.
+ *   A complete prune forgets refused digests outside the surviving inventory.
+ *   Until then each distinct failed digest costs one entry.
+ *   Owner checks followed by pathname IO
  *   remain non-atomic, including asynchronous heartbeat touches.
  */
 export async function claimSharedCompile(
@@ -422,8 +426,10 @@ function environmentHolds(
 
 /**
  * Take the lock and return this claim's owner token, or `undefined` when
- * another worker holds it. The token lets a release tell its own lock from one
- * a waiter took over after this holder's heartbeat went stale.
+ * another worker holds it. A waiter can reclaim the directory before the
+ * creator writes its token (#3569). Create the owner exclusively and leave
+ * failed writes to abandonment recovery. Deleting by path on failure could
+ * remove the successor's lock.
  */
 async function acquire(
   lock: string,
@@ -431,18 +437,13 @@ async function acquire(
 ): Promise<string | undefined> {
   try {
     await fs.promises.mkdir(lock);
+    const token = `${ProcessOwner.name()}:${crypto.randomUUID()}`;
+    await io.writeFile(path.join(lock, "owner"), token, { flag: "wx" });
+    return token;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") return undefined;
     throw error;
   }
-  const token = `${ProcessOwner.name()}:${crypto.randomUUID()}`;
-  try {
-    await io.writeFile(path.join(lock, "owner"), token);
-  } catch (error) {
-    fs.rmSync(lock, { force: true, recursive: true });
-    throw error;
-  }
-  return token;
 }
 
 /** What a held lock shows: its last heartbeat and its owner's token. */

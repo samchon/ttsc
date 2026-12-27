@@ -264,7 +264,9 @@ The compiler's inputs never reach a host's own channels. Each host observes them
 
 ## Session
 
-After a publication miss, a worker compiles locally without publishing if the store refuses lock inspection or retirement (samchon/ttsc#3388). A link or file at the lock path also blocks acquisition. A competing release lets the worker retry. A lock directory can briefly lack an owner file while its holder starts.
+After a publication miss, a worker compiles locally without publishing if the store refuses lock inspection or retirement (samchon/ttsc#3388). A link or file at the lock path also blocks acquisition. A competing release lets the worker retry.
+
+A waiter can reclaim a silent directory before its creator writes the owner file (samchon/ttsc#3569). The creator opens that file exclusively to preserve a successor's token. A failed write leaves any incomplete lock for abandonment recovery because deleting the directory could remove the successor.
 
 If moving an abandoned lock fails with `EBUSY` or `EPERM`, another waiter may still be reading the owner file. The worker pauses once and checks again for a publication, a new owner or a heartbeat. A second such failure for the same owner sends the worker to local compilation. A waiter that moved a successor's lock tries to put it back (samchon/ttsc#1515).
 
