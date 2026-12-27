@@ -35,7 +35,18 @@ export class TtscPassVerdictError extends TtscTerminalGenerationError {
   /** The delivery pass this verdict belongs to. */
   public readonly epoch: number;
 
-  /** Check the plugin inputs without repeating the pass's project walk. */
+  /**
+   * Check recorded plugin reads against this delivery after matching the pass.
+   *
+   * @evidence contracts/common.md#principled-implementation A compiler failure requires matching recorded variables and a matching digest for undeclared reads. Exceptions have no recorded environment.
+   * @evidence contracts/common.md#clear-and-simple-design The predicate delegates to generationEnvironmentMatches, shared with successful generations.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing digest cannot certify an undeclared read.
+   * @evidence contracts/common.md#meaningful-documentation The caller supplies the delivery environment and owns the epoch check.
+   * @evidence contracts/portability.md#os-neutral-implementation The shared compiler comparison folds variable names on Windows only.
+   * @evidence contracts/performance.md#efficient-algorithms Compare declared reads first. Undeclared reads additionally sort and hash eligible variables. Each comparison indexes Windows names when needed.
+   * @evidence contracts/performance.md#reuse-equivalent-work Reuse the failure's input records and original digest within the pass. The delivery environment can change between calls.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The closure retains the recorded reads and digest for the verdict's lifetime. It releases each delivery environment after comparing it.
+   */
   public readonly matchesEnvironment: (current: NodeJS.ProcessEnv) => boolean;
 
   /**
