@@ -665,7 +665,7 @@ Source: [`@vitest/eslint-plugin`](https://github.com/vitest-dev/eslint-plugin-vi
 
 ### Testing Library
 
-Testing Library test source rules for TS/TSX test files. AST-only; rules report only after a Testing Library import is present in the file.
+Testing Library test source rules for TS/TSX test files. AST-only. The rules report only in a file that imports a Testing Library package, except `testing-library/consistent-data-testid`, which reads every file with JSX.
 
 Source: [`eslint-plugin-testing-library`](https://github.com/testing-library/eslint-plugin-testing-library).
 
