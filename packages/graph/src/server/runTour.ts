@@ -363,7 +363,7 @@ function tourSeedsOf(
     const mentioned = mention.node ?? mention.candidates?.[0];
     add(mentioned === undefined ? undefined : graph.node(mentioned.id));
   }
-  if (hasExplicitSymbolHandle(query)) {
+  if (hasExplicitSymbolHandle(graph, query)) {
     for (const hit of entry.hits) add(graph.node(hit.id));
   }
   // The symbols the caller named get seats, and the graph's own centre keeps the
@@ -525,7 +525,7 @@ function queryTermsOf(
   const project = graph.project.toLowerCase();
   const out: string[] = [];
   for (const name of names) {
-    for (const term of identifierWords(name)) {
+    for (const term of searchTerms(graph, name)) {
       if (SHORT_TERM.test(term) || project.includes(term)) continue;
       if (!out.includes(term)) out.push(term);
     }
@@ -1145,8 +1145,13 @@ function isPrivateLike(node: ITtscGraphNode): boolean {
   return name.startsWith("_") || name.includes("._");
 }
 
-function hasExplicitSymbolHandle(query: string): boolean {
-  return /`[^`]+`/.test(query) || SymbolNotation.dotted(query).length !== 0;
+function hasExplicitSymbolHandle(
+  graph: TtscGraphMemory,
+  query: string,
+): boolean {
+  return (
+    /`[^`]+`/.test(query) || SymbolNotation.dotted(graph, query).length !== 0
+  );
 }
 
 /** How many leading path segments two files share. */

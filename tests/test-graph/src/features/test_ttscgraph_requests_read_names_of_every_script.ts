@@ -8,11 +8,12 @@ import { createSceneGraph } from "../internal/resolverGraph";
 
 /**
  * Verifies lookup, entrypoints and tour find a declaration whose name is not
- * written in ASCII, as they find any other.
+ * written in ASCII, and any name that touches the next word of the sentence.
  *
  * The word splitter and the name patterns knew ASCII letters only. A lookup of
  * an exact Korean name answered that the query had no searchable term
- * (samchon/ttsc#3579).
+ * (samchon/ttsc#3579). Korean, Japanese and Chinese write particles and other
+ * words directly beside a name, so characters alone do not end one there.
  *
  * 1. Split names of several scripts into words, with a change of script, an
  *    accent, a mark of its own and a digit.
@@ -21,17 +22,21 @@ import { createSceneGraph } from "../internal/resolverGraph";
  * 3. Read a quoted and a dotted mention from a question.
  * 4. Guess a word of two characters: the tour opens on the name that holds it. Two
  *    Latin letters say too little, and open nothing.
+ * 5. Ask with a word directly behind or before an ASCII name and one of another
+ *    script: every request answers as for the name alone. A sentence without a
+ *    space after its period mentions nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The real splitter and the three real requests answer over the real memory index; words, hits, scores, mentions and the leading flow are compared.
  * @evidence contracts/testing.md#independent-expectations Words and names are authored by hand, and both scores are those the ASCII names of the lookup unit have.
- * @evidence contracts/testing.md#distinguishing-cases Korean, Japanese, accented and mixed names stand beside ASCII ones that must not answer, and a guess of two characters without case opens a flow that two Latin letters do not.
+ * @evidence contracts/testing.md#distinguishing-cases Korean, Japanese, accented and mixed names stand beside ASCII ones that must not answer, and a guess of two characters without case opens a flow that two Latin letters do not. The same names stand alone, with a particle behind them and with a verb before them.
  * @evidence contracts/testing.md#execution-ownership An exported unit entry over in-process graph memory; it starts no compiler, producer, server or process.
  */
 export function test_ttscgraph_requests_read_names_of_every_script(): void {
   // 1.
   for (const [name, words] of [
     ["가격계산", ["가격계산"]],
-    ["가격2차", ["가격2차"]],
+    ["가격2차", ["가격", "2", "차"]],
+    ["save2를", ["save2", "를"]],
     ["get가격Map", ["get", "가격", "map"]],
     ["エラー_ID", ["エラー", "id"]],
     ["caféCrème", ["café", "crème"]],
@@ -100,4 +105,71 @@ export function test_ttscgraph_requests_read_names_of_every_script(): void {
       .result.primaryFlow[0]?.steps;
   assert.deepEqual(opened("주문"), ["주문Handler -[calls]-> 결제"]);
   assert.equal(opened("ab"), undefined);
+
+  // 5.
+  const sale = createSceneGraph({
+    nodes: [
+      "src/sale.ts#Order:class",
+      "src/sale.ts#Order.cancel:method",
+      "src/sale.ts#refund:function",
+      "src/shop.ts#订单:class",
+      "src/shop.ts#订单.取消:method",
+      "src/shop.ts#退款:function",
+    ],
+    edges: ["Order.cancel calls refund", "订单.取消 calls 退款"],
+  });
+  const ascii = ["Order", "Order.cancel", "refund"] as const;
+  const other = ["订单", "订单.取消", "退款"] as const;
+  for (const [query, [owner, member, called]] of [
+    ["Order.cancel을 찾아줘", ascii],
+    ["Order.cancelの呼び出し元", ascii],
+    ["调用Order.cancel的地方", ascii],
+    ["订单.取消를 찾아줘", other],
+    ["请看订单.取消的实现", other],
+  ] as const) {
+    const { hits } = runLookup(sale, { type: "lookup", query }).result;
+    // 85 and 110 for the name, 30 for its two words, 2 for the one call.
+    assert.deepEqual(
+      hits.map(({ name, score }) => [name, score]),
+      [
+        [member, 227],
+        [owner, 16],
+      ],
+      query,
+    );
+    const { mentions } = runEntrypoints(sale, {
+      type: "entrypoints",
+      query,
+    }).result;
+    assert.deepEqual(
+      mentions.map(({ handle, node }) => [handle, node?.name]),
+      [[member, member]],
+      query,
+    );
+    assert.deepEqual(
+      runTour(sale, { type: "tour", reinterpretations: [] }, query).result
+        .primaryFlow[0]?.steps,
+      [`${member} -[calls]-> ${called}`],
+      query,
+    );
+  }
+  for (const [query, name] of [
+    ["refund는 어디서 불려?", "refund"],
+    ["退款를 보여줘", "退款"],
+    ["调用取消 method", "订单.取消"],
+  ] as const)
+    assert.deepEqual(
+      runLookup(sale, { type: "lookup", query }).result.hits.map(
+        (hit) => hit.name,
+      ),
+      [name],
+      query,
+    );
+  assert.deepEqual(
+    runEntrypoints(sale, {
+      type: "entrypoints",
+      query: "주문이 끝났다.그리고 환불한다",
+    }).result.mentions,
+    [],
+  );
 }

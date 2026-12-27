@@ -60,7 +60,7 @@ export function runEntrypoints(
     ...hit,
   }));
 
-  const mentions = directMentions(query).map((handle) => {
+  const mentions = directMentions(graph, query).map((handle) => {
     const resolved = resolveGraphHandle(graph, handle, 6);
     const mention: ITtscGraphEntrypoints.IMention = { handle };
     if (resolved.node !== undefined)
@@ -184,7 +184,7 @@ function refs(
   return { items: ranked.slice(0, limit), truncated: ranked.length > limit };
 }
 
-function directMentions(query: string): string[] {
+function directMentions(graph: TtscGraphMemory, query: string): string[] {
   const handles = new Set<string>();
   // An id holds a file name and often a dotted symbol. It is one mention, also
   // when its file is out of date, so neither part is read as a name of its own.
@@ -195,7 +195,7 @@ function directMentions(query: string): string[] {
     return "#";
   });
   for (const handle of SymbolNotation.quoted(rest)) handles.add(handle);
-  for (const handle of SymbolNotation.dotted(rest)) handles.add(handle);
+  for (const handle of SymbolNotation.dotted(graph, rest)) handles.add(handle);
   return [...handles];
 }
 

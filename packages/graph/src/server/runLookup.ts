@@ -9,6 +9,7 @@ import { identifierWords } from "./identifierWords";
 import { isExternalNode, isSupportPath, isTestPath } from "./pathPolicy";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, docTagsOf, signatureOf } from "./runDetails";
+import { searchTerms } from "./searchTerms";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
@@ -51,8 +52,11 @@ export function runLookup(
   graph: TtscGraphMemory,
   props: ITtscGraphLookup.IRequest,
 ): IRunnerOutput<ITtscGraphLookup> {
-  const terms = identifierWords(props.query);
-  const codeTerms = exactCodeTerms(props.query);
+  // Words no name holds find nothing. They stay when there are no others, so
+  // that the answer is a query without a match, not one without a word.
+  const known = searchTerms(graph, props.query);
+  const terms = known.length !== 0 ? known : identifierWords(props.query);
+  const codeTerms = exactCodeTerms(graph, props.query);
   const requestedKinds = requestedSymbolKinds(props.query);
   const queryLc = props.query.trim().toLowerCase();
   const wantsInternal = wantsInternalSymbol(queryLc, codeTerms);
@@ -334,11 +338,11 @@ function isInternalish(node: ITtscGraphNode): boolean {
   );
 }
 
-function exactCodeTerms(query: string): string[] {
+function exactCodeTerms(graph: TtscGraphMemory, query: string): string[] {
   const names = [
     ...SymbolNotation.quoted(query),
-    ...SymbolNotation.introduced(query),
-    ...SymbolNotation.dotted(query),
+    ...SymbolNotation.introduced(graph, query),
+    ...SymbolNotation.dotted(graph, query),
   ];
   return [...new Set(names.map((name) => name.toLowerCase()))];
 }
