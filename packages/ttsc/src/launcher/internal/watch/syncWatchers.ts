@@ -28,7 +28,8 @@ import { visitWatchGroup } from "./visitWatchGroup";
  *
  * The opener can accept synchronous notifications through `current`. Once setup
  * ends, only its published handle can deliver them. A later error carries
- * `ended`, even if a different handle fails in the same pass (#3397).
+ * `ended` and the retired handle, even during another open (#3397). The
+ * owner can then look up that registration's observations by handle (#3528).
  *
  * @param covers Whether the watcher under the first key also hears the place of
  *   the second; none does by default.
@@ -41,7 +42,7 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * @evidence contracts/portability.md#os-neutral-implementation Native watcher construction is injected through one supported boundary while the shared reconciler preserves its error and close semantics.
  * @evidence contracts/performance.md#efficient-algorithms One desired-map pass and one live-map pass inspect D desired and L live entries, and at most one more live-map pass follows an exhausted limit. Each obsolete watcher is compared with the failed keys, of which there are normally none. Indexed key text, shouldContinue, create, error subscription and close callbacks contribute their own costs, including delegated native observation/lifecycle work. D/L and key text are uncapped here.
  * @evidence contracts/performance.md#reuse-equivalent-work A still-live watcher under the same desired key is reused. The limit report queries the desired and live maps directly without copying or scanning their remaining keys.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the live map and handles. After an uninterrupted pass it holds desired watchers and those that cover a failed place, and shutdown releases them. Backend close/callback failures can propagate; map ownership does not certify native release or uninterrupted event coverage.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A subscription holds its own key, location, handle, error reporter and the live registry. The setup predicate expires after subscription. The desired map, creator and failed keys stay with the pass. Shutdown attempts every live close and can propagate backend failures.
  */
 export function syncWatchers<T extends SynchronizedWatcher>(
   watchers: Map<string, T>,
@@ -52,54 +53,15 @@ export function syncWatchers<T extends SynchronizedWatcher>(
     error: unknown,
     missing?: (key: string) => boolean,
     ended?: true,
+    watcher?: T,
   ) => void,
   shouldContinue: () => boolean = () => true,
   covers: (watcher: string, place: string) => boolean = () => false,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   const failed: string[] = [];
-  const open = (key: string, location: string): boolean => {
-    let watcher: T | undefined;
-    let subscribing = true;
-    const current = (): boolean =>
-      subscribing
-        ? shouldContinue()
-        : watcher !== undefined && watchers.get(key) === watcher;
-    let failure: Error | undefined;
-    try {
-      const handle = create(location, key, current);
-      watcher = handle;
-      if (shouldContinue()) {
-        handle.on("error", (error) => {
-          if (subscribing) {
-            failure ??= error;
-            return;
-          }
-          if (!current()) return;
-          watchers.delete(key);
-          visitWatchGroup(
-            [onError],
-            (report) => report(location, error, undefined, true),
-            () => handle.close(),
-          );
-        });
-        subscribing = false;
-        if (failure !== undefined) throw failure;
-        if (shouldContinue()) {
-          watchers.set(key, handle);
-          return true;
-        }
-      }
-    } catch (error) {
-      subscribing = false;
-      if (watcher === undefined) throw error;
-      const handle = watcher;
-      abortWatch(error, () => handle.close());
-    }
-    subscribing = false;
-    watcher.close();
-    return false;
-  };
+  const open = (key: string, location: string): boolean =>
+    openWatcher(watchers, key, location, create, onError, shouldContinue);
   const retire = (kept: (key: string) => boolean): boolean => {
     let closed = false;
     visitWatchGroup(watchers, ([key, watcher]) => {
@@ -143,6 +105,60 @@ export function syncWatchers<T extends SynchronizedWatcher>(
   if (!shouldContinue()) return false;
   retire((key) => failed.some((place) => covers(key, place)));
   return failed.length === 0 && shouldContinue();
+}
+
+/**
+ * Create both listeners outside the reconciliation frame. A surviving
+ * registration must not keep the desired map or the opener's work (#3528).
+ */
+function openWatcher<T extends SynchronizedWatcher>(
+  watchers: Map<string, T>,
+  key: string,
+  location: string,
+  create: Parameters<typeof syncWatchers<T>>[2],
+  onError: Parameters<typeof syncWatchers<T>>[3],
+  shouldContinue: () => boolean,
+): boolean {
+  let watcher: T | undefined;
+  let subscribing: (() => boolean) | undefined = shouldContinue;
+  const current = (): boolean =>
+    subscribing !== undefined
+      ? subscribing()
+      : watcher !== undefined && watchers.get(key) === watcher;
+  let failure: Error | undefined;
+  try {
+    const handle = create(location, key, current);
+    watcher = handle;
+    if (shouldContinue()) {
+      handle.on("error", (error) => {
+        if (subscribing) {
+          failure ??= error;
+          return;
+        }
+        if (!current()) return;
+        watchers.delete(key);
+        visitWatchGroup(
+          [onError],
+          (report) => report(location, error, undefined, true, handle),
+          () => handle.close(),
+        );
+      });
+      subscribing = undefined;
+      if (failure !== undefined) throw failure;
+      if (shouldContinue()) {
+        watchers.set(key, handle);
+        return true;
+      }
+    }
+  } catch (error) {
+    subscribing = undefined;
+    if (watcher === undefined) throw error;
+    const handle = watcher;
+    abortWatch(error, () => handle.close());
+  }
+  subscribing = undefined;
+  watcher.close();
+  return false;
 }
 
 type SynchronizedWatcher = {

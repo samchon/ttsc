@@ -27,7 +27,7 @@ import type { DirectoryReadings } from "./DirectoryReadings";
  * @evidence contracts/portability.md#os-neutral-implementation Node's path functions and native physical paths serve every platform.
  * @evidence contracts/performance.md#efficient-algorithms Each directory is listed once, and once more only when it changed since the first listing.
  * @evidence contracts/performance.md#reuse-equivalent-work One instance serves a config as long as it stands; patterns of a project with one base share its walk, and the caller's readings list a directory it read already no second time.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Path strings alone are kept, until the caller drops the instance.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Registration keeps visited paths and the latest batch with its descent rules. The first empty answer releases both. Only bases, named paths and type roots serve later events.
  */
 export class IncludedDirectories {
   /** The present directories the patterns start from. */
@@ -104,7 +104,7 @@ export class IncludedDirectories {
    * @evidence contracts/portability.md#os-neutral-implementation `changedBeforeRead` allows for each filesystem's time granularity.
    * @evidence contracts/performance.md#efficient-algorithms One comparison of a time per directory of the last answer, which the readings remember.
    * @evidence contracts/performance.md#reuse-equivalent-work A directory walked before is not entered again.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Only the last answer waits for the next call.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One entry per visited directory prevents duplicates across batches. The first empty answer ends that registration and clears the history.
    */
   public next(
     readings: DirectoryReadings,
@@ -126,6 +126,8 @@ export class IncludedDirectories {
       }
     }
     this.answered = true;
+    // No parent remains to settle after an empty batch (#3527).
+    if (this.found.length === 0) this.walked.clear();
     return this.found;
   }
 

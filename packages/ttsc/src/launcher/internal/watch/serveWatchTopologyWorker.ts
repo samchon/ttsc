@@ -26,8 +26,8 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The supplied core is the production owner, and serialization retains actual operation failures without fabricating completion.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains ordered mutation, yielding idle barriers and close ordering.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation MessagePort supplies portable FIFO transport; the core owns native work.
- * @evidence contracts/performance.md#efficient-algorithms Dispatch and correlation use constant structural work per message plus cloned reply bytes; delegated topology work retains its original costs. Shutdown visits outstanding promises once.
- * @evidence contracts/performance.md#reuse-equivalent-work A matching membership revision allows the core to reuse a build's reported list, with the time the revision began as a bound on the build's reads; an intervening notification supersedes that report before any listing or reconciliation.
+ * @evidence contracts/performance.md#efficient-algorithms Message cloning scales with payload size. Each transferred list is frozen once. A reuse marker forwards the saved reference. Shutdown visits outstanding promises once.
+ * @evidence contracts/performance.md#reuse-equivalent-work A matching revision admits a build's report with the revision's start as a bound on its reads. Only the core can tell whether that frozen list still describes its applied membership.
  * @evidence contracts/performance.md#bound-retention-and-release-resources In-flight answers occupy an uncapped set and leave it on completion. One reported list survives until replacement, withdrawal or disconnect. Close releases the port after all accepted answers settle and the caller owns worker termination on failure.
  */
 export function serveWatchTopologyWorker(
@@ -64,7 +64,9 @@ export function serveWatchTopologyWorker(
     if (request.method === "refresh") {
       if (request.programFiles === "withdrawn") reported = undefined;
       else if (typeof request.programFiles === "object")
-        reported = request.programFiles;
+        // The port cloned this list. Its identity can now stand for the same
+        // ordered spellings on every reuse, including after a discard (#3529).
+        reported = Object.freeze(request.programFiles);
     }
     const answering = (
       closing
