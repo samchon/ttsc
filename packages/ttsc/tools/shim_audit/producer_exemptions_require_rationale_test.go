@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+  "slices"
+  "testing"
+)
 
 // Verifies producer exemptions require a non-empty rationale.
 //
@@ -10,6 +13,7 @@ import "testing"
 //  1. Evaluate the same producer gap with no exemption and an empty exemption.
 //  2. Supply a reasoned public-root exemption and accept the unrelated function gap.
 //  3. Confirm only the deliberate classification passes both gate classes.
+//  4. Report only unused exemptions in stable order.
 //
 // @evidence contracts/testing.md#behavioral-verification A producer gap passes the gate only with a non-empty rationale; an absent or empty exemption leaves it failing.
 // @evidence contracts/testing.md#independent-expectations The expected gap and new-gap counts are literal numbers for the absent, empty and reasoned exemptions.
@@ -49,5 +53,11 @@ func TestProducerExemptionsRequireRationale(t *testing.T) {
   gone := evaluateProducerSurface(surface, map[string]string{"fixture.Gone": "Caller-owned configuration object."})
   if len(gone.gaps) != 1 || len(gone.usedRoots) != 0 {
     t.Fatalf("an exemption of an absent type evaluation = %+v", gone)
+  }
+  reasonedBaseline.ProducerExemptions["fixture.Z"] = "Former host root."
+  reasonedBaseline.ProducerExemptions["fixture.A"] = "Former input."
+  report := evaluateBaseline(nil, reasonedBaseline, reasonedProducer.usedRoots)
+  if !slices.Equal(report.staleProducers, []string{"fixture.A", "fixture.Z"}) {
+    t.Errorf("unused producer exemptions = %v", report.staleProducers)
   }
 }

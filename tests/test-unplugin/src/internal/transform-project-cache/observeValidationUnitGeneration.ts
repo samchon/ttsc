@@ -23,6 +23,7 @@ export function observeValidationUnitGeneration(
   result:
     | ITtscCompilerTransformation.ISuccess
     | ITtscCompilerTransformation.IFailure,
+  compilerEnvironment: NodeJS.ProcessEnv = {},
 ): TtscCachedProjectTransform {
   const tsconfig = path.join(root, "tsconfig.json");
   const cached: TtscCachedProjectTransform = {
@@ -66,7 +67,7 @@ export function observeValidationUnitGeneration(
   const universal = captureUniversalHostInputValidation(
     cached,
     path.join(root, "src", "mod0.ts"),
-    {},
+    compilerEnvironment,
   );
   if (universal.validation === undefined) {
     throw new Error(

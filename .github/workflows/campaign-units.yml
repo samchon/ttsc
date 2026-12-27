@@ -3552,6 +3552,7 @@ jobs:
           $introduced = @'
           issue|unit|name
           3455|test-ttsc|go_units_find_nested_bridge_modules
+          3474|ttsc/tools/shim_audit|TestProducerExemptionsRequireRationale
           3475|ttsc/driver/residentmemory|TestReleaserCoordinatesCollections
           '@ | ConvertFrom-Csv -Delimiter '|'
           $batch = @'
@@ -3969,6 +3970,7 @@ jobs:
             $batchFiles = @($batch.file | Sort-Object -Unique)
             $batchFiles += 'tests/test-ttsc/src/internal/CapabilityProject.ts'
             $batchFiles += 'tests/test-ttsc/src/internal/resident-transform-pool-caller.ts'
+            $batchFiles += 'tests/test-unplugin/src/internal/transform-project-cache/observeValidationUnitGeneration.ts'
             git restore --source=$env:GITHUB_SHA --staged --worktree -- @batchFiles
             if ($LASTEXITCODE) { throw 'Cannot install the integrated regression units' }
             # Separate pack marker lookup from opening the observed entry.
@@ -3988,6 +3990,20 @@ jobs:
             if ($LASTEXITCODE) { throw 'Cannot restore the control checkout' }
             git switch --detach $env:GITHUB_SHA
             if ($LASTEXITCODE) { throw 'Cannot select the pushed commit' }
+          }
+          $sourceImports = 'packages/ttsc/src/compiler/internal/input/SourceImports.ts'
+          try {
+            git restore --source=273c64a0f0281bc43a06b2478321f2ca7f5a302f --worktree -- $sourceImports
+            if ($LASTEXITCODE) { throw 'Cannot restore the package lookup control' }
+            Invoke-AuditedUnits '273c64a0f' @([pscustomobject]@{
+              issue = '3483'
+              unit = 'test-ttsc'
+              name = 'source_imports_defer_shadowed_members'
+              reason = 'JavaScript hid a declaration'
+            })
+          } finally {
+            git restore --source=HEAD --worktree -- $sourceImports
+            if ($LASTEXITCODE) { throw 'Cannot restore package lookups on the push' }
           }
           Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations + $restoreMarks + $batch + $introduced)
           if ($errorsFound.Count) {
@@ -4361,7 +4377,7 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'facades.log'
           pnpm --filter ttsc shim:facade 2>&1 | Tee-Object -FilePath $log -Append
           $env:GOWORK = 'off'
-          foreach ($module in 'checker', 'core', 'scanner', 'tsoptions') {
+          foreach ($module in 'checker', 'core', 'diagnosticwriter', 'scanner', 'tsoptions') {
             $directory = "packages/ttsc/shim/$module"
             go -C $directory mod tidy 2>&1 | Tee-Object -FilePath $log -Append
             git hash-object "$directory/go.mod"

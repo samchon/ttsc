@@ -79,6 +79,10 @@ Useful shim sub-packages:
 
 Do not import `github.com/microsoft/typescript-go/internal/...` directly. The shim is the plugin boundary.
 
+When you write a helper around a scanner or config parser, use the types from `shim/core` in its signature. For example, scanner positions use `shimcore.UTF16Offset`, and `ParseBuildOptions` fills a `*shimcore.BuildOptions`. The same package provides `LanguageVariant`, `ScriptTarget`, `ProjectReference` and `TypeAcquisition`.
+
+The checker owns each `shimchecker.NodeBuilderContext`. Use the builder only inside the callback to `shimchecker.WithNodeBuilderContext`. For expandable hover text, pass a fresh `shimchecker.VerbosityContext` to `TypeToStringEx` and read `CanIncreaseVerbosity` after the call.
+
 ## Compiler Targets
 
 TypeScript 7.1 is the minimum version. Keep importing the existing `github.com/microsoft/typescript-go/shim/...` packages. They alias the types of the pinned `github.com/microsoft/TypeScript/tsc` compiler.
@@ -598,6 +602,8 @@ Use `shimprinter.EmitResolver.GetTypeReferenceSerializationKind` to classify a t
 Structural mutations, filtering `Statements.Nodes`, swapping children, round-trip cleanly through `shimprinter.EmitSourceFile` because the printer iterates statement lists directly without reading source spans. **Leaf-text mutations** (identifier, string-literal, or numeric-literal `.Text`) need the synthesize-flag + reset-Loc invariant; see [Recipes → Mutating leaf-text nodes](/docs/development/authoring/recipes#mutating-leaf-text-nodes).
 
 ## Building Diagnostics
+
+When a diagnostic has a source, its `File()` method returns a `FileLike` from `shim/diagnosticwriter`. Check for `nil` before reading the name, text or line map. A project-wide diagnostic can have no source.
 
 For lint-style diagnostics through the driver, the path is three lines:
 

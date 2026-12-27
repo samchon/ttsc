@@ -131,9 +131,16 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
     assert.equal(replaysTerminalGeneration(verdict, 2, props), false);
     assert.equal(replaysTerminalGeneration(verdict, undefined, props), false);
 
-    const observe = (result = fixture.good.result) => {
+    const observe = (
+      result = fixture.good.result,
+      compilerEnvironment?: NodeJS.ProcessEnv,
+    ) => {
       TRANSFORM_RESULT_FILESYSTEM.set(result, filesystem);
-      const cached = observeValidationUnitGeneration(root, result);
+      const cached = observeValidationUnitGeneration(
+        root,
+        result,
+        compilerEnvironment,
+      );
       cached.deliveryEpoch = 1;
       const identities = envelopeDerivation(cached).identityContext;
       const snapshot = collectProjectInputSnapshot(
@@ -158,10 +165,13 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
         ),
       });
     };
-    const recorded = observe({
-      ...fixture.good.result,
-      environmentInputs: { MODE: "development", UNSET: null },
-    });
+    const recorded = observe(
+      {
+        ...fixture.good.result,
+        environmentInputs: { MODE: "development", UNSET: null },
+      },
+      { MODE: "development" },
+    );
     const replay = (compilerEnvironment: NodeJS.ProcessEnv) =>
       replaysTerminalGeneration(recorded, 1, { ...props, compilerEnvironment });
     assert.equal(replay({ MODE: "development" }), true);

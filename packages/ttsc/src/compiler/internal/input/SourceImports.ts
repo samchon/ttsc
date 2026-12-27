@@ -333,7 +333,8 @@ type Answers = {
   readings?: {
     entries: Map<ReadonlySet<string>, Map<string, boolean>>;
     present: Map<string, boolean>;
-    competing: Map<string, boolean>;
+    roots: Map<string, boolean>;
+    subpaths: Map<string, boolean>;
     texts: ParsedTexts;
   };
   /** The members' native paths. */
@@ -387,7 +388,8 @@ function readings(answers: Answers): NonNullable<Answers["readings"]> {
   return (answers.readings ??= {
     entries: new Map(),
     present: new Map(),
-    competing: new Map(),
+    roots: new Map(),
+    subpaths: new Map(),
     texts: new ParsedTexts(),
   });
 }
@@ -402,22 +404,30 @@ function present(answers: Answers, file: string): boolean {
 }
 
 /**
- * A package outside the index can supply any of its entries. An empty directory
- * left by an uninstall cannot, nor can an absent package (#3483).
+ * A manifest or typed entry can precede a declaration at the package root. The
+ * resolver tries JavaScript later (#3483). A nonempty directory could still
+ * supply a subpath, so keep the two answers separate.
  */
-function competing(answers: Answers, folder: string): boolean {
-  const seen = readings(answers).competing;
+function competing(answers: Answers, folder: string, root: boolean): boolean {
+  const scan = readings(answers);
+  const seen = root ? scan.roots : scan.subpaths;
   const known = seen.get(folder);
   if (known !== undefined) return known;
-  let possible = SCRIPT_ENDINGS.some((suffix) =>
-    present(answers, folder + suffix),
-  );
+  const endings = root ? TYPED_ENDINGS : SCRIPT_ENDINGS;
+  let possible = endings.some((suffix) => present(answers, folder + suffix));
   if (!possible && present(answers, folder)) {
-    const directory = fs.opendirSync(folder, { bufferSize: 1 });
-    try {
-      possible = directory.readSync() !== null;
-    } finally {
-      directory.closeSync();
+    if (root) {
+      const index = path.join(folder, "index");
+      possible =
+        present(answers, path.join(folder, "package.json")) ||
+        endings.some((suffix) => present(answers, index + suffix));
+    } else {
+      const directory = fs.opendirSync(folder, { bufferSize: 1 });
+      try {
+        possible = directory.readSync() !== null;
+      } finally {
+        directory.closeSync();
+      }
     }
   }
   seen.set(folder, possible);
@@ -429,8 +439,9 @@ function competing(answers: Answers, folder: string): boolean {
  *
  * Only look on disk when an ancestor has a member. Per scan, a missing
  * node_modules costs one stat shared by all names. At a nearer installation
- * node_modules and @types cost one each, then at most six per package and six
- * for its declarations (five file endings and one directory). At the indexed
+ * node_modules and @types cost one each. Each package root costs at most eight
+ * probes (three file endings, directory, manifest and three index endings).
+ * Subpaths cost at most six stats and one directory entry. At the indexed
  * package a plain index.d.ts needs at most seven additional stats (five beside
  * the package, two before the declaration).
  */
@@ -455,13 +466,14 @@ function entryStands(
   // TypeScript-Go's loadModuleFromImmediateNodeModulesDirectory checks the
   // package before @types at each level, including unindexed installations.
   const typed = name!.replace(/^@([^/]+)\//, "$1__");
+  const root = subpath === undefined;
   for (let base = start; base !== directory; base = path.dirname(base)) {
     const modules = path.join(base, "node_modules");
     if (!present(answers, modules)) continue;
     if (
-      competing(answers, path.join(modules, name!)) ||
+      competing(answers, path.join(modules, name!), root) ||
       (present(answers, path.join(modules, "@types")) &&
-        competing(answers, path.join(modules, "@types", typed)))
+        competing(answers, path.join(modules, "@types", typed), root))
     )
       return false;
   }
@@ -475,7 +487,7 @@ function entryStands(
   const installed = folders.has(direct);
   const folder = installed ? direct : path.join(modules, "@types", typed);
   const answer =
-    (installed || !competing(answers, direct)) &&
+    (installed || !competing(answers, direct, root)) &&
     folders.has(folder) &&
     entryAnswered(answers, folder, `.${subpath ?? ""}`, texts);
   known.set(specifier, answer);
@@ -597,7 +609,8 @@ function firstMember(
   return index;
 }
 
-const SCRIPT_ENDINGS = [".ts", ".tsx", ".d.ts", ".js", ".jsx"];
+const TYPED_ENDINGS = [".ts", ".tsx", ".d.ts"];
+const SCRIPT_ENDINGS = [...TYPED_ENDINGS, ".js", ".jsx"];
 const FAMILIES = new Map([
   [".js", SCRIPT_ENDINGS],
   [".jsx", [".tsx", ".ts", ".d.ts", ".jsx", ".js"]],

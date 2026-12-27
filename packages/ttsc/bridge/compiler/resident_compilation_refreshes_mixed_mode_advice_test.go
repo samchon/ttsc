@@ -24,6 +24,8 @@ func TestResidentCompilationRefreshesMixedModeAdvice(t *testing.T) {
   const anchor = "/project/state.tsbuildinfo"
   project := newResidentProject(t, []string{"--module", "node16", "--moduleResolution", "node16"})
   project.configure(`"noEmit":true,"declaration":false,"allowJs":false,"noImplicitAny":true`)
+  // The noLib fixture needs the global type for the resolution-mode attribute.
+  project.disk.write("/project/src/library.d.ts", residentLibrary+"interface ImportAttributes { [key: string]: string; }\n")
   project.edit("src/other.ts", 0)
   project.disk.write(folder+"package.json", "{"+exports+"}")
   project.disk.write(folder+"typed.d.ts", "export type X = number;\n")

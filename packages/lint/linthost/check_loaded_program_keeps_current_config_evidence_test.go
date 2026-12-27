@@ -21,6 +21,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A byte edit and an inheritance change leave findings equal but need different proofs. The final policy change must invalidate findings.
 // @evidence contracts/testing.md#execution-ownership One in-process fixture owns the temporary project and closes the borrowed Program after the final check.
 func TestCheckLoadedProgramKeepsCurrentConfigEvidence(t *testing.T) {
+  runAlone(t)
   t.Setenv(pluginConfigDirEnv, "")
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   root := realProjectPath(seedLintProject(t, "export var value = 1;\n"))

@@ -1945,7 +1945,7 @@ type baselineEvaluation struct {
   producerGaps   []finding
   invalidReasons []string
   staleAccepted  int
-  staleProducers int
+  staleProducers []string
 }
 
 func evaluateBaseline(findings []finding, baseline baselineFile, usedProducerRoots map[string]bool) baselineEvaluation {
@@ -1981,10 +1981,11 @@ func evaluateBaseline(findings []finding, baseline baselineFile, usedProducerRoo
       evaluation.invalidReasons = append(evaluation.invalidReasons, key)
     }
     if !usedProducerRoots[key] {
-      evaluation.staleProducers++
+      evaluation.staleProducers = append(evaluation.staleProducers, key)
     }
   }
   sort.Strings(evaluation.invalidReasons)
+  sort.Strings(evaluation.staleProducers)
   return evaluation
 }
 
@@ -2173,8 +2174,8 @@ func runCheck(findings []finding, surface producerSurface, path string) {
   if evaluation.staleAccepted > 0 {
     fmt.Fprintf(os.Stderr, "shim_audit: note: %d baseline entr(y/ies) no longer match a gap; prune with -write-baseline\n", evaluation.staleAccepted)
   }
-  if evaluation.staleProducers > 0 {
-    fmt.Fprintf(os.Stderr, "shim_audit: note: %d producer exemption(s) no longer match a gap; remove them\n", evaluation.staleProducers)
+  if len(evaluation.staleProducers) > 0 {
+    fmt.Fprintf(os.Stderr, "shim_audit: note: unused producer exemptions: %s\n", strings.Join(evaluation.staleProducers, ", "))
   }
 
   if len(evaluation.enumGaps) == 0 && len(evaluation.enumRemovals) == 0 && len(evaluation.newGaps) == 0 &&

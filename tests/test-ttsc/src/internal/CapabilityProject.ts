@@ -99,7 +99,9 @@ export class CapabilityProject {
     };
   }
 
-  public load(onWatchInputs: (inputs: readonly string[]) => void) {
+  public load(
+    onWatchInputs: (inputs: readonly string[]) => void,
+  ): ReturnType<typeof loadProjectPlugins> {
     return this.go.run(() =>
       loadProjectPlugins({
         binary: "helper",

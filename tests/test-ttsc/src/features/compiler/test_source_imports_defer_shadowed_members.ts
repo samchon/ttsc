@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { JoiningSourceScan } from "../../../../../packages/ttsc/src/compiler/internal/build/JoiningSourceScan";
+import { SourceImports } from "../../../../../packages/ttsc/src/compiler/internal/input/SourceImports";
 import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/internal/watch/SilentImportScan";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -34,6 +35,7 @@ export function test_source_imports_defer_shadowed_members(): void {
     members: string[],
     ask: boolean,
     source = main,
+    reason = ask ? "a shadowed member answered the import" : specifier,
   ): void => {
     fs.writeFileSync(source, `import "${specifier}";\n`);
     const files = [source, ...members];
@@ -52,7 +54,7 @@ export function test_source_imports_defer_shadowed_members(): void {
     assert.deepEqual(
       { silent, joins },
       { silent: ask ? name : "", joins: ask },
-      ask ? "a shadowed member answered the import" : specifier,
+      reason,
     );
   };
 
@@ -76,6 +78,23 @@ export function test_source_imports_defer_shadowed_members(): void {
     check(name, [shared], true);
     const js = write(`app/node_modules/${name}/index.js`);
     check(name, [js], true);
+    check(name, [declaration], false, main, "JavaScript hid a declaration");
+    const manifest = write(`app/node_modules/${name}/package.json`);
+    fs.writeFileSync(manifest, '{"types":"./custom.d.ts"}');
+    const custom = write(`app/node_modules/${name}/custom.d.ts`);
+    check(name, [declaration], true);
+    fs.unlinkSync(manifest);
+    check(name, [declaration], false);
+    const subpath = write(`app/node_modules/@types/${typed}/custom.d.ts`);
+    for (const first of [true, false]) {
+      const index = SourceImports.index([main, declaration, subpath]);
+      for (const root of [first, !first]) {
+        const specifier = root ? name : `${name}/custom`;
+        assert.equal(SourceImports.answered(index, specifier, main), root);
+      }
+    }
+    fs.unlinkSync(subpath);
+    fs.unlinkSync(custom);
     fs.unlinkSync(declaration);
     check(name, [js], true);
     fs.unlinkSync(js);
