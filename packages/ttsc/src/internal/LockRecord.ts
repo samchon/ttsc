@@ -70,9 +70,9 @@ export namespace LockRecord {
   }
 
   /**
-   * Confirm the current generation before retiring a lock (#3387, #3468).
-   * A read can straddle a replacement. Retry immediately, then allow the
-   * plugin lock's contention window. Return null only for a missing directory.
+   * Confirm the current generation before retiring a lock (#3387, #3468). A
+   * read can straddle a replacement. Retry immediately, then allow the plugin
+   * lock's contention window. Return null only for a missing directory.
    *
    * @evidence contracts/common.md#principled-implementation Only a missing path or a usable id settles the question. Persistent uncertainty throws before any rename.
    * @evidence contracts/common.md#clear-and-simple-design Both lock protocols use the same confirmation and choose their own diagnostic label.

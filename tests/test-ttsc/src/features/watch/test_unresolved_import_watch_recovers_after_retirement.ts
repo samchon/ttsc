@@ -13,9 +13,9 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * 1. Wait for a file in each of two directories and replace both directories.
  * 2. Make the first close fail during the next answer. Require both replacement
  *    watches, the original error and no pending question.
- * 3. Fail an observation during registration, then repeat the same report.
- *    Deliver a file creation through the replacement and require one build,
- *    even when closing its obsolete watch fails too.
+ * 3. Fail an observation during registration, then repeat the same report. Deliver
+ *    a file creation through the replacement and require one build, even when
+ *    closing its obsolete watch fails too.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner follows compiler answers over real directories through recorded subscriptions.
  * @evidence contracts/testing.md#independent-expectations Renaming both parents changes their identities. Only the two replacements can report the new file.

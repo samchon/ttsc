@@ -39,9 +39,9 @@ export namespace TtscTransformPredecessors {
   const SESSIONS = new WeakMap<TtscTransformCache, AbortController>();
 
   /**
-   * The end of this session, including for calls that join a pending capture.
-   * A reset can reuse the cache and start counting passes from one again.
-   * Neither a pass number nor a missing generation identifies that reset.
+   * The end of this session, including for calls that join a pending capture. A
+   * reset can reuse the cache and start counting passes from one again. Neither
+   * a pass number nor a missing generation identifies that reset.
    *
    * @evidence contracts/common.md#principled-implementation Only release aborts the current signal. A later session receives a different signal even on the same cache.
    * @evidence contracts/common.md#clear-and-simple-design One signal covers all projects and attempts in the session.

@@ -18,10 +18,10 @@ import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structure
  *
  * 1. Build fresh, publish, and require a record and no park request left.
  * 2. Build fresh without publishing. Replay the saved request after the move.
- * 3. Adopt that build. An occupied address must leave it with the worker.
- *    Publish it and require a later request to restore without building.
- * 4. Occupy the next destination with a different job. Only freeing it lets
- *    the launcher transfer the fresh outputs.
+ * 3. Adopt that build. An occupied address must leave it with the worker. Publish
+ *    it and require a later request to restore without building.
+ * 4. Occupy the next destination with a different job. Only freeing it lets the
+ *    launcher transfer the fresh outputs.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store runs a real producer over an owned tree; build counts, park request files, records and parked directories show which path each request took.
  * @evidence contracts/testing.md#independent-expectations The scenario decides which requests build, publish or park, so the expected files and counts follow from it rather than from the store's code.

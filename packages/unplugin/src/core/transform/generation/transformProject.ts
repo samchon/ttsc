@@ -55,8 +55,8 @@ import { selectTransformAttemptDisposition } from "./selectTransformAttemptDispo
  * under the retry too, the retry's own failure is returned. A publication
  * refuted here cannot supply that failure, even on the last attempt (#3476).
  *
- * If the session ends while a capture is finishing, dispose its result here
- * and stop before another attempt can dispatch with the old lease (#3462).
+ * If the session ends while a capture is finishing, dispose its result here and
+ * stop before another attempt can dispatch with the old lease (#3462).
  *
  * A plugin-reported dependency path is certified only against a witness read
  * before the compile (samchon/ttsc#1541), and a compile learns such paths only

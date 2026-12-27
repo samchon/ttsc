@@ -63,9 +63,9 @@ const PENDING_CAPTURES = new WeakSet<Promise<TtscCachedProjectTransform>>();
  * watching lifecycles cannot observe the missing input closure safely.
  *
  * Returns `undefined` when no transform is needed (declaration files, virtual
- * modules, disabled plugins, or source unchanged after transform).
- * Resetting the cache during capture ends pending deliveries with AbortError.
- * A later request can use the same cache in a new session.
+ * modules, disabled plugins, or source unchanged after transform). Resetting
+ * the cache during capture ends pending deliveries with AbortError. A later
+ * request can use the same cache in a new session.
  *
  * Its place in the adapter's invalidation model, and the units beside it, are
  * mapped in the maintainer page

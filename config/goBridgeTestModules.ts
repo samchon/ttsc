@@ -1,9 +1,9 @@
 import { posix } from "node:path";
 
 /**
- * Find each tested bridge module once (#3455). Git lists repository paths
- * with forward slashes on every platform. A Go package pattern stops at the
- * next go.mod, so each test belongs to its nearest enclosing module.
+ * Find each tested bridge module once (#3455). Git lists repository paths with
+ * forward slashes on every platform. A Go package pattern stops at the next
+ * go.mod, so each test belongs to its nearest enclosing module.
  *
  * @param files Tracked paths including bridge manifests and unit tests.
  * @returns Directories for independent Go invocations outside go.work.

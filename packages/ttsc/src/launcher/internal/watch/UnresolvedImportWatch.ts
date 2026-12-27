@@ -120,9 +120,9 @@ export class UnresolvedImportWatch {
    * Take an event of a directory the topology hears itself.
    *
    * @param location The entry it names, or none when the names were lost.
-   * @returns Whether the entry exactly names a file or manifest waited for
-   *   and the topology has no member there. Only then can this watch take
-   *   sole responsibility for the event (#3480).
+   * @returns Whether the entry exactly names a file or manifest waited for and
+   *   the topology has no member there. Only then can this watch take sole
+   *   responsibility for the event (#3480).
    * @evidence contracts/common.md#principled-implementation The event only asks the question the place's present state answers.
    * @evidence contracts/common.md#clear-and-simple-design `PlaceWatch` decides as for its own watchers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over; that search names the files that appeared.

@@ -584,6 +584,8 @@ func ValueToString(p0 any) string {
   return tscchecker.ValueToString(p0)
 }
 
+type VerbosityContext = tscchecker.VerbosityContext
+
 func WithNodeBuilderContext(p0 *tscchecker.Checker, p1 *tscprinter.EmitContext, p2 *tscast.Node, p3 func(*tscchecker.NodeBuilderImpl) (*tscast.Node, error)) (*tscast.Node, error) {
   return tscchecker.WithNodeBuilderContext(p0, p1, p2, p3)
 }

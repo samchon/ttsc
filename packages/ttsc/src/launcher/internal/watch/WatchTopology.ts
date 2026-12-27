@@ -119,7 +119,8 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
  * A project rule watches the inputs it declared. A compiler watch stays open
  * beside it for sources that can still join the Program (#3448). After opening
  * watches on an incoming tree, the topology checks the tree once more. A
- * directory found only then gets its watch before its entries are read (#3449).
+ * directory found only then gets its watch before its entries are read
+ * (#3449).
  *
  * `TTSC_WATCH_DEBUG_INPUTS` reports the named event, observed population
  * deltas, reload decision and every compiler listing it starts. These
@@ -4275,11 +4276,11 @@ export class WatchTopology {
   }
 
   /**
-   * Open all known watches together. A second walk from each root covers
-   * every child once, including children that appeared before registration.
-   * Repeating the subtree walk per child was quadratic on a chain (#3448).
-   * The host needs to hear about a changed answer. A listing starts after
-   * registration and already sees the new entries (#3449).
+   * Open all known watches together. A second walk from each root covers every
+   * child once, including children that appeared before registration. Repeating
+   * the subtree walk per child was quadratic on a chain (#3448). The host needs
+   * to hear about a changed answer. A listing starts after registration and
+   * already sees the new entries (#3449).
    */
   private watchArrivals(
     arrivals: readonly CreatedDirectory[],

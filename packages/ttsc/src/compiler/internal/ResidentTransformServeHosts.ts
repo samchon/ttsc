@@ -241,7 +241,8 @@ export namespace ResidentTransformServeHosts {
         }
       }
       const holder = current();
-      const prepared = holder === undefined ? prepare(call) : hold(call, holder);
+      const prepared =
+        holder === undefined ? prepare(call) : hold(call, holder);
       return runLocal(call, start, prepared);
     }
     if (owner !== undefined) requests.set(owner, send);
@@ -359,9 +360,9 @@ export namespace ResidentTransformServeHosts {
 
   /**
    * End the lease `owner` holds and revoke earlier dispatches. A foreign host
-   * loses this owner when the serving registry observes the socket close.
-   * A host without a remaining owner returns to the unleased population.
-   * Busy hosts finish their answer before retirement.
+   * loses this owner when the serving registry observes the socket close. A
+   * host without a remaining owner returns to the unleased population. Busy
+   * hosts finish their answer before retirement.
    *
    * @param owner The holder given to {@link lease}.
    * @evidence contracts/common.md#principled-implementation Only the owner's own lease ends.

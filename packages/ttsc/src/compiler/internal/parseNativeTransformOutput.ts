@@ -34,8 +34,8 @@ import { parseHostWitnesses } from "./parseHostWitnesses";
  * strict too: dropping a malformed entry would hide an input, so a malformed
  * `environmentInputs` section fails the response.
  *
- * A conflict between spellings of one host input withdraws the disputed
- * witness and any unavailable exemption. The input stays declared (#3461).
+ * A conflict between spellings of one host input withdraws the disputed witness
+ * and any unavailable exemption. The input stays declared (#3461).
  *
  * @evidence contracts/common.md#principled-implementation Required source output is a record of strings. Advisory members retain literal source keys. Host witnesses require agreement after normalization and conflicts withdraw observation authority.
  * @evidence contracts/common.md#clear-and-simple-design This decoder owns the wire shape independently of process execution and proof revalidation; private helpers validate the distinct optional sections.

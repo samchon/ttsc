@@ -13,11 +13,11 @@ import { environmentInputMismatch } from "../validation/environmentInputMismatch
  * from, so re-walking the project once per module would spend exactly the cost
  * this gate exists to remove.
  *
- * An unstable generation must still match every variable the plugin read.
- * Each delivery supplies its own compiler environment, even when the disk
- * comparison shares one project walk per event-loop turn (#3478).
- * Inside a pass, only a verdict captured in that pass is replayed;
- * one captured in an earlier pass grants a fresh attempt.
+ * An unstable generation must still match every variable the plugin read. Each
+ * delivery supplies its own compiler environment, even when the disk comparison
+ * shares one project walk per event-loop turn (#3478). Inside a pass, only a
+ * verdict captured in that pass is replayed; one captured in an earlier pass
+ * grants a fresh attempt.
  *
  * Across passes the two kinds part company. A pass verdict is not replayed,
  * because a new pass is the first boundary at which the host itself claims

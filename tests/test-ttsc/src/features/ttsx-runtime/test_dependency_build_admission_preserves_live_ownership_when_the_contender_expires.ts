@@ -368,13 +368,16 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
   let generation: string | undefined;
   let stops = 0;
   assert.deepEqual(
-    left.run(() => {
-      const own = inspectDependencyBuildLock(left.lock, Date.now());
-      assert.ok(own.state === "active");
-      generation = own.fence.generation;
-      LockHolder.sustain(left.lock, generation, () => () => ++stops);
-      return left.publish();
-    }, allowing(left.lock, 1)),
+    left.run(
+      () => {
+        const own = inspectDependencyBuildLock(left.lock, Date.now());
+        assert.ok(own.state === "active");
+        generation = own.fence.generation;
+        LockHolder.sustain(left.lock, generation, () => () => ++stops);
+        return left.publish();
+      },
+      allowing(left.lock, 1),
+    ),
     left.built,
   );
   assert.ok(generation);

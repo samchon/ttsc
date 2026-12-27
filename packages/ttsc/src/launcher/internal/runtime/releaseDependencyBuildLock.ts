@@ -4,9 +4,9 @@ import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
 
 /**
  * Retire a generation after its holder finishes. Returns false when the
- * caller's boundary refuses mutation or the rename did not happen.
- * A thrown boundary check or retirement error propagates. In all cases the
- * local renewal ends, even when the holder file must stay for recovery.
+ * caller's boundary refuses mutation or the rename did not happen. A thrown
+ * boundary check or retirement error propagates. In all cases the local renewal
+ * ends, even when the holder file must stay for recovery.
  *
  * A lease is released once. After a successful retirement its fence is spent,
  * so release collects the lock's tombstones that no holder or observer can use

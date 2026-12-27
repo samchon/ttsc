@@ -123,8 +123,8 @@ export namespace PluginBinaryUse {
   }
 
   /**
-   * Whether this reader's token still contains the owner that named it.
-   * Asking is a use, so it renews a record older than a day.
+   * Whether this reader's token still contains the owner that named it. Asking
+   * is a use, so it renews a record older than a day.
    *
    * @param cacheDir Cache entry whose binary is about to be used.
    * @param held Reservations of this module instance.
@@ -146,7 +146,8 @@ export namespace PluginBinaryUse {
   ): boolean {
     const key = createFilesystemPathIdentityContext().resolve(cacheDir).key;
     const reservation = held.get(key);
-    if (reservation === undefined || !ownsToken(reservation.token)) return false;
+    if (reservation === undefined || !ownsToken(reservation.token))
+      return false;
     if (now - reservation.renewedAt > RENEWAL_MS) {
       reservation.renewedAt = now;
       renew(reservation.token, now);

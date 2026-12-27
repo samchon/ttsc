@@ -17,8 +17,8 @@ import { literalName } from "./literalName";
  * A watch asks this only to decide whether the compiler has to be asked. An
  * import counts as unanswered unless a member stands at its own path or at the
  * entry of a package on the importing file's ancestor chain. An earlier
- * candidate outside the Program leaves the import unanswered (#3483). Text
- * that merely looks like an import costs one question to the compiler.
+ * candidate outside the Program leaves the import unanswered (#3483). Text that
+ * merely looks like an import costs one question to the compiler.
  *
  * @evidence contracts/common.md#principled-implementation An import counts as answered only by a member at its own path or at the entry its package's manifest names; everything else is left to the compiler's resolution.
  * @evidence contracts/common.md#clear-and-simple-design Reading a text, indexing the members and comparing the two are one function each, for every watch question about imports.
@@ -402,8 +402,8 @@ function present(answers: Answers, file: string): boolean {
 }
 
 /**
- * A package outside the index can supply any of its entries. An empty
- * directory left by an uninstall cannot, nor can an absent package (#3483).
+ * A package outside the index can supply any of its entries. An empty directory
+ * left by an uninstall cannot, nor can an absent package (#3483).
  */
 function competing(answers: Answers, folder: string): boolean {
   const seen = readings(answers).competing;
@@ -429,10 +429,10 @@ function competing(answers: Answers, folder: string): boolean {
  *
  * Only look on disk when an ancestor has a member. Per scan, a missing
  * node_modules costs one stat shared by all names. At a nearer installation
- * node_modules and @types cost one each, then at most six per package and
- * six for its declarations (five file endings and one directory). At the
- * indexed package a plain index.d.ts needs at most seven additional stats
- * (five beside the package, two before the declaration).
+ * node_modules and @types cost one each, then at most six per package and six
+ * for its declarations (five file endings and one directory). At the indexed
+ * package a plain index.d.ts needs at most seven additional stats (five beside
+ * the package, two before the declaration).
  */
 function entryStands(
   answers: Answers,
@@ -541,11 +541,7 @@ function entryAnswered(
   while (pending.length) {
     const target = pending.pop();
     if (typeof target === "string") {
-      if (
-        !target.startsWith("./") ||
-        target.includes("*") ||
-        !supplied(target)
-      )
+      if (!target.startsWith("./") || target.includes("*") || !supplied(target))
         return false;
     } else {
       if (typeof target !== "object" || target === null) return false;

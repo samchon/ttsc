@@ -10,13 +10,14 @@ import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/lau
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that a failed retirement leaves the holder's evidence intact (#3468).
+ * Verifies that a failed retirement leaves the holder's evidence intact
+ * (#3468).
  *
  * 1. Retire a generation, collect its tombstone and take the lock again.
  * 2. Hide the new id. Neither a late release nor a recovery can move the
  *    successor. Only its own release ends its renewal.
- * 3. Block the destination of a known generation. Check its file, the stop
- *    count and a later successful retirement once the obstruction is gone.
+ * 3. Block the destination of a known generation. Check its file, the stop count
+ *    and a later successful retirement once the obstruction is gone.
  *
  * @evidence contracts/testing.md#behavioral-verification Real leases meet a missing generation file and an occupied tombstone. The supplied renewal reports when the owner ends it.
  * @evidence contracts/testing.md#independent-expectations The test holds the current lease. A former holder has no claim on it. An unsuccessful rename must leave both generation and evidence in place.

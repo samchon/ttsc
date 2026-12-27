@@ -5,8 +5,8 @@ import { withdrawTtscTransformGenerations } from "../../../../../packages/unplug
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
 /**
- * Verifies that a pending delivery cannot start work in the next cache
- * session (samchon/ttsc#3462).
+ * Verifies that a pending delivery cannot start work in the next cache session
+ * (samchon/ttsc#3462).
  *
  * 1. Reset during a compile with two deliveries waiting for its answer.
  * 2. Reset before dispatch, then request the same source in a fresh session.

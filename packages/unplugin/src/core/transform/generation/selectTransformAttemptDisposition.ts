@@ -9,14 +9,14 @@ import { onlyLearnedCompileFacts } from "./onlyLearnedCompileFacts";
  *
  * Refutation rules out the entire publication, including its diagnostics
  * (#3476). Otherwise coherent results, including current compiler snapshots,
- * return first. Snapshot delivery spends no retries and grants no future
- * reuse. A local, lossless host-observation refusal can transfer an
- * incomplete local success. TtscGenerationProof owns any sharing of its first
- * module deliveries inside an explicit nonwatching pass; this policy grants no
- * independent native or persistent proof. Rejected attempts spend movement only
- * when they neither refute a publication nor solely learn facts. Two movements
- * or four captures stop retrying. Only a diagnostic whose configuration and
- * publication still hold can answer at that point.
+ * return first. Snapshot delivery spends no retries and grants no future reuse.
+ * A local, lossless host-observation refusal can transfer an incomplete local
+ * success. TtscGenerationProof owns any sharing of its first module deliveries
+ * inside an explicit nonwatching pass; this policy grants no independent native
+ * or persistent proof. Rejected attempts spend movement only when they neither
+ * refute a publication nor solely learn facts. Two movements or four captures
+ * stop retrying. Only a diagnostic whose configuration and publication still
+ * hold can answer at that point.
  *
  * The caller owns learned dependency/case carry, terminal validation, capture
  * disposal and result transfer. Selecting terminal does not certify a baseline

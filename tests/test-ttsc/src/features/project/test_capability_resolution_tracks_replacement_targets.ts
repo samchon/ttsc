@@ -5,8 +5,8 @@ import path from "node:path";
 import { CapabilityProject } from "../../internal/CapabilityProject";
 
 /**
- * Verifies that the declared local replacement and the source it selected
- * both qualify an executable, even across a watch handoff.
+ * Verifies that the declared local replacement and the source it selected both
+ * qualify an executable, even across a watch handoff.
  *
  * 1. Reuse an unchanged link, remove it and restore it on another module.
  * 2. Move the link during discovery and inspect the actual build inputs.

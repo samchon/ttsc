@@ -13,8 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * A field that was let through with a wrong shape would crash a later observer,
  * or prove a module that nobody observed.
  *
- * 1. Round-trip a complete record. Reject live workspace metadata and attempts
- *    to supply the observer's root codec from disk.
+ * 1. Round-trip a complete record. Reject live workspace metadata and attempts to
+ *    supply the observer's root codec from disk.
  * 2. Remove each optional field, and require the record without it.
  * 3. Remove each required field and give every field each wrong shape, one at a
  *    time, and require no record.

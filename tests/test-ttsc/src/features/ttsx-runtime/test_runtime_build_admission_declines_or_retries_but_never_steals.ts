@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    twice around a successor.
  * 2. Wait for a producer that finishes, is replaced, ended or outlasts the limit,
  *    and read the answer and what lies in the lock afterwards.
- * 3. Refuse each lock coordinate, including after admission. Require renewal
- *    to end even when the generation must stay. Try a file in the lock's place.
+ * 3. Refuse each lock coordinate, including after admission. Require renewal to
+ *    end even when the generation must stay. Try a file in the lock's place.
  *
  * @evidence contracts/testing.md#behavioral-verification The production admission works on real lock directories; only the limit and what happens between two looks are supplied.
  * @evidence contracts/testing.md#independent-expectations The documented outcome of each ending is written out, and the generation left in the lock is the test's own.

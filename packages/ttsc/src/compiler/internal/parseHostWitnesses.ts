@@ -2,8 +2,8 @@ import path from "node:path";
 
 /**
  * Keep a host observation only when every valid spelling of its path agrees.
- * Null records absence. A disagreement leaves the input without proof for
- * the rest of this reply, even if a third spelling repeats the first (#3461).
+ * Null records absence. A disagreement leaves the input without proof for the
+ * rest of this reply, even if a third spelling repeats the first (#3461).
  *
  * The resident check rejects malformed entries. The transform keeps valid
  * neighbors and needs the conflicting paths to withdraw any exemptions.

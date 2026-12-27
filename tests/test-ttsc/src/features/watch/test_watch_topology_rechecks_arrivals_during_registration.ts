@@ -16,8 +16,8 @@ import { crowdDirectory } from "../../internal/crowdDirectory";
  * Verifies the end of registration covers the tree that stands there when a
  * membership answer is used, including an equal-sized replacement (#3449).
  *
- * 1. Replace an empty child while the host answers or add one as the watch
- *    opens. Check coverage before listing and even if the host fails.
+ * 1. Replace an empty child while the host answers or add one as the watch opens.
+ *    Check coverage before listing and even if the host fails.
  * 2. Deliver the first source under the replacement through its own watch.
  * 3. Change a candidate in place or remove one before the host answers. Its
  *    original question cannot stand. A failed or oversized reading needs one

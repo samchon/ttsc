@@ -46,7 +46,10 @@ export function test_plugin_build_keys_effective_batch_flags(): void {
     );
   const state = (flags: NodeJS.ProcessEnv) =>
     fixture.go.run(() =>
-      pluginSourceState(fixture.source, { env: flags, projectRoot: fixture.root }),
+      pluginSourceState(fixture.source, {
+        env: flags,
+        projectRoot: fixture.root,
+      }),
     );
   const initial = read();
   const original = state(env);

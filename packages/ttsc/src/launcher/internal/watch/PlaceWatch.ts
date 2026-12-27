@@ -101,8 +101,8 @@ export class PlaceWatch<
   /**
    * Report the places that moved, and watch the nearest directory of the
    * others. A directory is looked at again once its watch is open, since what
-   * appeared before announced nothing. Report a failed retirement to the
-   * owner without interrupting the remaining registrations (#3481).
+   * appeared before announced nothing. Report a failed retirement to the owner
+   * without interrupting the remaining registrations (#3481).
    *
    * @evidence contracts/common.md#principled-implementation The loop ends only when no watch was opened and no place came since the places were last asked, so nothing falls between the question and the watch.
    * @evidence contracts/common.md#clear-and-simple-design One loop asks, reports, renews and opens.
@@ -215,8 +215,8 @@ export class PlaceWatch<
    * below it, so its name asks too (samchon/ttsc#2516).
    *
    * @param location The entry it names, or none when the names were lost.
-   * @returns Whether the entry names a place exactly. A folded match asks
-   *   again without taking the event from its other owners.
+   * @returns Whether the entry names a place exactly. A folded match asks again
+   *   without taking the event from its other owners.
    * @evidence contracts/common.md#principled-implementation The event only asks the question `settle` answers from the filesystem.
    * @evidence contracts/common.md#clear-and-simple-design The same index records possible steps and exact places.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask every place.

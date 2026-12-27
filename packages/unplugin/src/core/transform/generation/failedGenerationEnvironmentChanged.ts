@@ -24,8 +24,8 @@ import { failedGenerationInputState } from "./failedGenerationInputState";
 import { projectWalkFailureFingerprint } from "./projectWalkFailureFingerprint";
 
 /**
- * Whether current filesystem observations refute a terminal proof failure.
- * The caller checks recorded environment variables on each delivery before
+ * Whether current filesystem observations refute a terminal proof failure. The
+ * caller checks recorded environment variables on each delivery before
  * consulting this turn's shared disk verdict (#3478).
  *
  * This is deliberately a confirmation test. Escaping probe exceptions retain

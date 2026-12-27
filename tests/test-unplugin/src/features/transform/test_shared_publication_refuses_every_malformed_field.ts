@@ -15,8 +15,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * adopted result replaces a compile, so a damaged field must lead to a compile
  * instead of a crash or a wrong module.
  *
- * 1. Adopt a complete graph and host witnesses, then omit each optional
- *    section. Check global diagnostics and projection of supported fields.
+ * 1. Adopt a complete graph and host witnesses, then omit each optional section.
+ *    Check global diagnostics and projection of supported fields.
  * 2. Remove each required field, give every field each wrong shape and add each
  *    marker that forbids sharing. Require a compile for every row.
  * 3. Adopt manifests whose source map payload has each wrong shape. Require the

@@ -15,12 +15,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies a new directory tree needs one registration walk, even when an
  * output inside it must stay unwatched (#3448).
  *
- * 1. Move in an empty tree with an output and a chain of source directories.
- *    Stop a repeated output walk by refusing the fourth read.
- * 2. Require at most one discovery and one registration read per directory.
- *    Only an output without compiler inputs can go unwatched.
- * 3. Deliver the first source at the bottom of the tree. Repeat with the
- *    output at the source root and at the project root.
+ * 1. Move in an empty tree with an output and a chain of source directories. Stop
+ *    a repeated output walk by refusing the fourth read.
+ * 2. Require at most one discovery and one registration read per directory. Only
+ *    an output without compiler inputs can go unwatched.
+ * 3. Deliver the first source at the bottom of the tree. Repeat with the output at
+ *    the source root and at the project root.
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology consumes a rename and a later source event through recorded watches. Its directory reader counts visits and bounds a faulty loop.
  * @evidence contracts/testing.md#independent-expectations One read discovers the children and one observes the registration window. The supplied membership locates the source independently of the output layout.

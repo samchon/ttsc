@@ -10,11 +10,11 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  * Verifies contributor discovery uses the bytes its descriptor identifies. A
  * second read could hide a plugin while a save replaced the config (#3467).
  *
- * 1. Replace or remove the selected file after reading it. Restore the original
- *    in the evaluator and require the contributor and the original digest.
+ * 1. Replace or remove the selected file after reading it. Restore the original in
+ *    the evaluator and require the contributor and the original digest.
  * 2. Load again unchanged. The original bytes must find the cached evaluation.
- * 3. Count discovery reads for unchanged and replaced plain JSON. Neither needs
- *    an evaluation. A missing explicit config needs no read.
+ * 3. Count discovery reads for unchanged and replaced plain JSON. Neither needs an
+ *    evaluation. A missing explicit config needs no read.
  * 4. Keep a change through evaluation. It must not supply evidence or a cached
  *    answer for the original config.
  *

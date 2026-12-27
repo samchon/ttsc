@@ -13,8 +13,8 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * (samchon/ttsc#3441).
  *
  * 1. Wait at one place of every kind. Name each one, what lies above, beside and
- *    below it, and another spelling of its case. A folded match asks about
- *    the place but leaves a tracked member's event to the topology.
+ *    below it, and another spelling of its case. A folded match asks about the
+ *    place but leaves a tracked member's event to the topology.
  * 2. Wait at 200 files and hear 100 unrelated edits: the places are read at most
  *    once. Hear 100 more after a build that left the same imports unresolved:
  *    they are not read again.

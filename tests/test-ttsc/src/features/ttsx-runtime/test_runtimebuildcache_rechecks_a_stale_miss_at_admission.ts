@@ -9,10 +9,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies a rejected record cannot hide a finished peer build (#3470).
  *
  * 1. Store an old build. In two cases damage another variant's registration.
- * 2. Publish a replacement after the reader refuses the old input and before
- *    it takes admission. Include a park whose job arrived before its outputs.
- * 3. Check the bytes and the producers. A refused replacement still needs a
- *    build. An unchanged miss needs only one proof of the old input.
+ * 2. Publish a replacement after the reader refuses the old input and before it
+ *    takes admission. Include a park whose job arrived before its outputs.
+ * 3. Check the bytes and the producers. A refused replacement still needs a build.
+ *    An unchanged miss needs only one proof of the old input.
  *
  * @evidence contracts/testing.md#behavioral-verification The decision callback orders two real store requests at the stale lookup. One row completes the last rename of a parked build there.
  * @evidence contracts/testing.md#independent-expectations Each producer writes its own name. The reader accepts only the peer's current version, so the expected bytes and build counts follow from the inputs.

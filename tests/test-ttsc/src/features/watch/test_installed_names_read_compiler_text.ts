@@ -6,13 +6,13 @@ import { InstalledNames } from "../../../../../packages/ttsc/src/launcher/intern
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies the watch keeps the package an encoded declaration can resolve
- * while its files are still arriving (#3479).
+ * Verifies the watch keeps the package an encoded declaration can resolve while
+ * its files are still arriving (#3479).
  *
  * 1. Write imports with escaped letters, separators and a line continuation.
  *    Resolve a mapped import through an escaped JSON value.
- * 2. Ask about the decoded packages and their near misses under UTF-8 and
- *    both byte orders of UTF-16.
+ * 2. Ask about the decoded packages and their near misses under UTF-8 and both
+ *    byte orders of UTF-16.
  * 3. Change only the mapping and ask again with the same declaration stamp.
  *
  * @evidence contracts/testing.md#behavioral-verification InstalledNames reads a temporary declaration and manifest through its production entry.
