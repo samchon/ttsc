@@ -74,16 +74,18 @@ function discoveryInputs(root, patterns) {
       try {
         entries[parent] = packageDirectoryObservation(parent, directories);
       } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        entries[parent] = "missing";
+        if (!isAbsence(error)) throw error;
+        // A regular file has no members either. The next observation of this
+        // path answers the same kind.
+        const stat = existing(parent);
+        if (stat && !stat.isFile()) return null;
+        entries[parent] = stat ? "file" : "missing";
       }
     }
     for (const directory of directories) {
       const candidate = {};
       for (const name of manifestNames) {
-        const stat = fs.statSync(path.join(directory, name), {
-          throwIfNoEntry: false,
-        });
+        const stat = existing(path.join(directory, name));
         if (!stat) continue;
         if (!stat.isFile()) return null;
         candidate.manifest = name;
@@ -96,6 +98,20 @@ function discoveryInputs(root, patterns) {
   } catch {
     // Inaccessible entries cannot justify reuse.
     return null;
+  }
+}
+
+// Below a regular file POSIX says ENOTDIR, where Windows says ENOENT.
+function isAbsence(error) {
+  return error.code === "ENOENT" || error.code === "ENOTDIR";
+}
+
+function existing(file) {
+  try {
+    return fs.statSync(file, { throwIfNoEntry: false });
+  } catch (error) {
+    if (!isAbsence(error)) throw error;
+    return undefined;
   }
 }
 

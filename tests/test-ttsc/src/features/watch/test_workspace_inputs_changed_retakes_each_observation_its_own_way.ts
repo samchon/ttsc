@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { joinWorkspaceInput } from "../../../../../packages/ttsc/src/compiler/internal/build/joinWorkspaceInput";
+import { observeWorkspaceInput } from "../../../../../packages/ttsc/src/compiler/internal/build/observeWorkspaceInput";
 import { workspaceInputsChanged } from "../../../../../packages/ttsc/src/compiler/internal/build/workspaceInputsChanged";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -18,12 +19,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Record a manifest digest, a file, a directory and a missing path.
  * 2. Require no change while each still matches.
  * 3. Change each one alone and require a change.
- * 4. Join the observations of two readers in both orders: the side that tells more
+ * 4. Cross a regular file: a path below it stays missing, and a listing whose
+ *    directory became a file answers `file` (samchon/ttsc#3600).
+ * 5. Join the observations of two readers in both orders: the side that tells more
  *    stays, and two that disagree never match again (samchon/ttsc#2506).
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production predicate against real files and compares its verdict after each authored transition.
  * @evidence contracts/testing.md#independent-expectations The digest comes from node:crypto over the authored bytes and the kinds from what the test created, not from the predicate.
- * @evidence contracts/testing.md#distinguishing-cases Same-size content changes, file-kind changes, a new file, a recovered path, and a directory link pointing to a different target each invalidate. Unchanged inputs do not.
+ * @evidence contracts/testing.md#distinguishing-cases Same-size content changes, file-kind changes, a new file, a recovered path, and a directory link pointing to a different target each invalidate. Unchanged inputs do not, and neither does a path that a regular file blocks.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner calls this named export over a TestProject allocation; no watcher or host starts.
  */
 export function test_workspace_inputs_changed_retakes_each_observation_its_own_way(): void {
@@ -86,6 +89,33 @@ export function test_workspace_inputs_changed_retakes_each_observation_its_own_w
       [path.join(root, "absent")]: "missing",
     }),
     false,
+  );
+
+  const blocked = path.join(root, "blocked");
+  const below = path.join(blocked, "package.json");
+  fs.writeFileSync(blocked, "a file where a directory could stand");
+  assert.equal(
+    workspaceInputsChanged({ [below]: "missing" }),
+    false,
+    "a path below a regular file was not missing",
+  );
+  for (const [file, expected] of [
+    [blocked, "file"],
+    [below, "missing"],
+    [path.join(root, "absent"), "missing"],
+  ] as const)
+    assert.equal(
+      observeWorkspaceInput(file, "entries:0"),
+      expected,
+      `the listing of ${path.basename(file)}`,
+    );
+  fs.rmSync(blocked);
+  fs.mkdirSync(blocked);
+  fs.writeFileSync(below, "{}");
+  assert.equal(
+    workspaceInputsChanged({ [below]: "missing" }),
+    true,
+    "a path that nothing blocks any more must be found",
   );
 
   // What two readers of one build saw is joined in either order.

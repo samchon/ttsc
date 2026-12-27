@@ -14,7 +14,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies that the CLI prepares one native host for the current workspace
  * owners even when its entry has no transforms.
  *
- * 1. Plan the emitted files of an entry with and without its own registration.
+ * 1. Plan the emitted files of an entry with and without its own registration,
+ *    while a regular file stands where an owner's dependency would be installed
+ *    (samchon/ttsc#3600).
  * 2. Change an owner's config, add a nearer one and change workspace membership.
  * 3. Check exact registration order, host counts, skipped work and watch inputs.
  * 4. Remove and restore the workspace. Reject a second owner and retry.
@@ -39,6 +41,7 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
       "packages/engine/package.json": "{}",
       "packages/engine/tsconfig.json": config("first", "second"),
       "packages/engine/src/index.ts": "export {};",
+      "packages/engine/node_modules/dep": "not a package",
       "src/index.ts": "export {};",
     }),
   );
@@ -51,6 +54,14 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
   const entry = path.join(root, "src", "index.ts");
   const engine = path.join(root, "packages", "engine", "src", "index.ts");
   const tsconfig = path.join(root, "packages", "engine", "tsconfig.json");
+  const dependency = path.join(
+    root,
+    "packages",
+    "engine",
+    "node_modules",
+    "dep",
+    "package.json",
+  );
   const manifest = path.join(root, "pnpm-workspace.yaml");
   const binary = process.execPath;
   const linked: ITtscLoadedNativePlugin = {
@@ -132,11 +143,13 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
             const project = readProjectConfig({ tsconfig });
             return {
               project,
-              hostInputs: [tsconfig],
+              hostInputs: [tsconfig, dependency],
               hostInputHashes: {
                 [tsconfig]: createHash("sha256")
                   .update(fs.readFileSync(tsconfig))
                   .digest("hex"),
+                // A host reports a path it found absent without a digest.
+                [dependency]: null,
               },
               hostInputRealpaths: { [tsconfig]: tsconfig },
               descriptorReadsDeclared: true,
@@ -182,8 +195,13 @@ export async function test_cli_emits_workspace_sources_with_their_project_chain(
     sources: [engine],
   });
   assert.ok(observed[tsconfig]?.startsWith("sha256:"));
+  assert.equal(observed[dependency], "missing");
   await run([], [entry, engine]);
-  assert.deepEqual(calls, { loads: 1, links: 1, emits: 2, listings: 1 });
+  assert.deepEqual(
+    calls,
+    { loads: 1, links: 1, emits: 2, listings: 1 },
+    "the plan of an unchanged workspace was made again",
+  );
   await run([linked], [entry, engine]);
   assert.deepEqual(labels, ["app", "first", "second"]);
   assert.deepEqual(plan?.registrations, [0, 0, 0]);

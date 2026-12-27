@@ -14,7 +14,8 @@ import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launch
  *    run and for an emit, and the root from one of its packages.
  * 3. Compare the selected packages with the corresponding pnpm list results.
  * 4. Read the whole answer the lint host receives for a member list, a list that
- *    leaves the root, an empty one and three it cannot use.
+ *    leaves the root, an empty one, one that a regular file blocks and three it
+ *    cannot use.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the runtime ownership predicate over real temporary paths, workspace manifests and compiler configs.
  * @evidence contracts/testing.md#independent-expectations pnpm 10.6.4 lists the authored alternative manifest and glob cases. A package needs its own config to change the runtime selection.
@@ -214,6 +215,25 @@ function assertNativeAnswers(root: string): void {
     inputs: { entries: {}, candidates: {} },
     packages: [],
   });
+  // A regular file blocks both wildcards and the literal, and proves that
+  // neither has a member (samchon/ttsc#3600).
+  fs.writeFileSync(at("blocked"), "not a directory");
+  assert.deepEqual(
+    received("packages: [blocked/*, blocked/deeper/*, blocked/member]\n"),
+    {
+      manifestNames,
+      leavesRoot: false,
+      inputs: {
+        entries: {
+          [at("blocked")]: "file",
+          [at("blocked", "deeper")]: "missing",
+        },
+        candidates: { [at("blocked", "member")]: {} },
+      },
+      packages: [],
+    },
+    "a regular file in the way withdrew the proof",
+  );
   for (const unusable of [
     "packages: [unclosed\n",
     "packages: one\n",

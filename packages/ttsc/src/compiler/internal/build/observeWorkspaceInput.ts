@@ -6,12 +6,17 @@ import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
 /**
  * Take one workspace input observation of the same kind as `expected`.
  *
+ * Nothing stands at a path below a regular file, for which POSIX says `ENOTDIR`
+ * and Windows `ENOENT`. Both are `missing`, as the recorders of the inputs
+ * spell them. A directory listing whose path holds no directory answers the
+ * kind of that path.
+ *
  * @evidence contracts/common.md#principled-implementation Each kind is re-taken by the operation the native host used for it.
  * @evidence contracts/common.md#clear-and-simple-design The change test and the launcher's own publications share this observer.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing and unreadable inputs stay distinct observations rather than equal successes.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the two errors that prove absence answer missing. Missing and unreadable inputs stay distinct observations rather than equal successes.
  * @evidence contracts/common.md#meaningful-documentation The prose names the kind selection.
- * @evidence contracts/portability.md#os-neutral-implementation Native realpath, stat and file reads keep platform identity.
- * @evidence contracts/performance.md#efficient-algorithms Directory witnesses sort immediate names in UTF-8 order. Other inputs require one native query or one file read.
+ * @evidence contracts/portability.md#os-neutral-implementation Native realpath, stat and file reads keep platform identity, and the errors of both systems for an absent path agree.
+ * @evidence contracts/performance.md#efficient-algorithms Directory witnesses sort immediate names in UTF-8 order. Other inputs require one native query or one file read, and a listing without a directory one query more.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes the current filesystem.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returns one string and retains nothing.
  */
@@ -29,8 +34,10 @@ export function observeWorkspaceInput(file: string, expected: string): string {
     const stat = fs.statSync(file);
     return stat.isDirectory() ? "directory" : stat.isFile() ? "file" : "other";
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT"
-      ? "missing"
-      : "unavailable";
+    const { code } = error as NodeJS.ErrnoException;
+    if (code !== "ENOENT" && code !== "ENOTDIR") return "unavailable";
+    return expected.startsWith("entries:")
+      ? observeWorkspaceInput(file, "")
+      : "missing";
   }
 }
