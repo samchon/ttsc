@@ -64,8 +64,12 @@ const MAX_INLINE_SIZE: number = 1024 * 1024;
  * operation into another.
  *
  * Siblings of a `$ref` are kept and override what it names, as OpenAPI 3.1
- * says. An undeclared or malformed reference stays as written. Example,
- * default, const, enum and extension values are data and are copied.
+ * says. A reference back to that target stays below such a key, but a component
+ * outside of the target's group keeps its own text there. So the result does
+ * not depend on the order of the operations.
+ *
+ * An undeclared or malformed reference stays as written. Example, default,
+ * const, enum and extension values are data and are copied.
  *
  * A reference to a target that is being written out around it stays, so targets
  * that refer to each other have one text for each of them. That text holds

@@ -35,6 +35,13 @@
     "failures": ["schemas beyond the size are digested as one group"]
   },
   {
+    "issue": 3588,
+    "tests": [
+      "tests/test-evidence/src/features/test_swagger_operation_digest_ignores_the_order_of_operations.ts"
+    ],
+    "failures": ["the order of the operations moved a digest"]
+  },
+  {
     "issue": 3587,
     "tests": [
       "packages/evidence/native/resident_caches_answer_beyond_their_limit_test.go"
