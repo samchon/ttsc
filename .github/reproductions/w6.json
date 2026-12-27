@@ -134,5 +134,13 @@
       "declaration import data",
       "instantiated query"
     ]
+  },
+  {
+    "issue": 3671,
+    "tests": [
+      "tests/test-playground/src/features/test_npm_installer_counts_each_package_of_its_progress_once.ts"
+    ],
+    "with": ["tests/test-playground/src/internal/npmFixture.ts"],
+    "failures": ["progress events", "last progress event"]
   }
 ]

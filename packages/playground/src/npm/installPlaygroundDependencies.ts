@@ -199,7 +199,8 @@ export async function installPlaygroundDependencies(
       packageName: item?.name,
       version,
       completed: done.size,
-      total: Math.max(queue.length, done.size + (item ? 1 : 0)),
+      // A retried package stands in the queue twice.
+      total: queued.size,
       message,
     });
   };
