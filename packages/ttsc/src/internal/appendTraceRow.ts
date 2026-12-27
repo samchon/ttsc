@@ -8,7 +8,6 @@ import fs from "node:fs";
  * @param file Absolute JSONL path in the coordinator's scratch directory.
  * @param first Whether this writer has yet to publish a row.
  * @param write Write the complete row or throw. The descriptor is borrowed.
- *
  * @evidence contracts/common.md#principled-implementation A writer becomes visible by rename after its first complete write and close. Later appends require that stream.
  * @evidence contracts/common.md#clear-and-simple-design The writer accounts for bytes. This operation owns the descriptor and first publication.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Open, write, close and rename failures reach the integrity handler. A torn later append remains visible to the reader.
