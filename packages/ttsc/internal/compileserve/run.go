@@ -212,19 +212,20 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
   }
 }
 
-// garbage tells when finished checks left enough behind to collect again. A
-// small edit does not pay for a collection, and no check starts with much more
-// than one and a half times what the last collection kept.
+// garbage tells when finished checks left enough behind to collect again. The
+// runtime collects by itself at about 1.7 times what the last collection kept,
+// and slows a check it meets. Up to a quarter of garbage leaves room for a
+// check of many files, and a small edit still does not collect each time.
 type garbage struct {
   // since is what the process had allocated when the last collection began, and
   // kept is what that one left alive. An idle release sets both beside the loop.
   since, kept atomic.Uint64
 }
 
-// due reports whether more than half of what the last collection kept was
+// due reports whether more than a quarter of what the last collection kept was
 // allocated since.
 func (g *garbage) due() bool {
-  return heapBytes("/gc/heap/allocs:bytes") > g.since.Load()+g.kept.Load()/2
+  return heapBytes("/gc/heap/allocs:bytes") > g.since.Load()+g.kept.Load()/4
 }
 
 // collect counts anew from here and lets run collect.

@@ -214,8 +214,8 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
       t.Fatal(err)
     }
   }
-  // Two small edits stay far below half of this, so only idleness rests them.
-  ballast := make([]byte, 64<<20)
+  // Two small edits stay far below a quarter of this, so only idleness rests them.
+  ballast := make([]byte, 128<<20)
   defer runtime.KeepAlive(ballast)
   synctest.Test(t, func(t *testing.T) {
     held := &state{options: shimcompiler.ResidentCompilationOptions{

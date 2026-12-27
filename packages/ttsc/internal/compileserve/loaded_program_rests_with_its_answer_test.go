@@ -25,9 +25,9 @@ import (
 //     rested and collected once.
 //  2. Edit its source in place, repeat without an edit and ask for lookups:
 //     none of them collects, and the edit keeps its checkers.
-//  3. Hold 64 MiB, so that half of the live heap lies between 32 and 48 MiB,
-//     and allocate 24 MiB before each of two more edits: only the second one
-//     rests and collects. A small edit after them does not.
+//  3. Hold 128 MiB, so that a quarter of the live heap lies between 32 and
+//     48 MiB, and allocate 24 MiB before each of two more edits: only the
+//     second one rests and collects. A small edit after them does not.
 //  4. Load again over the held Program: one collection comes from the
 //     comparison and one from the answer. A declined line collects nothing.
 //
@@ -51,7 +51,7 @@ func TestLoadedProgramRestsWithItsAnswer(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  ballast := make([]byte, 64<<20)
+  ballast := make([]byte, 128<<20)
   defer runtime.KeepAlive(ballast)
   forced := func() uint32 {
     var stats runtime.MemStats
