@@ -1,6 +1,8 @@
+import { TestProject } from "@ttsc/testing";
 import { createRequire } from "node:module";
 
 import { isProcessRunning } from "../../../../../../utils/src/isProcessRunning";
+import { reportMissingCapability } from "../../../../internal/reportMissingCapability";
 import {
   assert,
   commonJsProject,
@@ -35,27 +37,31 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  *    take it away and edit the other file: the refused output must be there.
  *    Require one host for every save, which names the installed version, loads
  *    no Program again and is gone after close.
+ * 5. Do the same for a project that the user names through a directory link, and
+ *    on Windows for one on a network share (#2901).
  *
- * @evidence contracts/testing.md#behavioral-verification Two real watches must each name a distinct existing private directory holding upstream build info outside the project, start no listing per cycle, report the reintroduced error identically to a cold check, and remove the directories on close; a shared, leaked or project-local state, a per-cycle listing or a changed diagnostic each fails an assertion. The emitting watch must keep the backdated output of the unedited file and the last good output of the edited one, while its resident host answers every save from the Program it loaded at startup.
+ * @evidence contracts/testing.md#behavioral-verification Two real watches must each name a distinct existing private directory holding upstream build info outside the project, start no listing per cycle, report the reintroduced error identically to a cold check, and remove the directories on close; a shared, leaked or project-local state, a per-cycle listing or a changed diagnostic each fails an assertion. Each emitting watch must keep the backdated output of the unedited file and the last good output of the edited one, while its resident host answers every save from the Program it loaded at startup.
  * @evidence contracts/testing.md#independent-expectations The expected diagnostic is the cold one-shot compiler's own line for the same source, the expected version is the installed manifest's, and the expected project contents are the files the test wrote. The launcher idle receipt separates startup reconciliation from the two saves, neither of which may list the project again.
- * @evidence contracts/testing.md#distinguishing-cases Owns the plugin-free analysis lane with concurrent sessions, a failing, passing and failing-again sequence, and the plugin-free emit of a changed, broken, fixed and refused file; test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin owns the plugin lanes.
- * @evidence contracts/testing.md#execution-ownership The watch-compiler-incremental-state receipt calls this export; all three WatchSessions are joined before the final assertions.
+ * @evidence contracts/testing.md#distinguishing-cases Owns the plugin-free analysis lane with concurrent sessions, a failing, passing and failing-again sequence, and the plugin-free emit of a changed, broken, fixed and refused file, whose root is named directly, through a link and by a share; test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin owns the plugin lanes.
+ * @evidence contracts/testing.md#execution-ownership The watch-compiler-incremental-state receipt calls this export; every WatchSession is joined before the final assertions.
  * @evidence contracts/e2e.md#necessary-boundary Incremental state, membership reporting and temporary-directory ownership cross the real launcher, the installed tsgo and the topology worker; a unit cannot show two processes keeping separate state. Only the built helper beside the installed package can show that both hold one compiler commit.
- * @evidence contracts/e2e.md#shared-execution Two sessions share one temporary project for the concurrency case and one cold control run; the emitting session runs at the same time over its own project. No plugin cache is involved.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Both temporary projects belong to this test; each session's state directory is asserted removed after close.
- * @evidence contracts/e2e.md#preserved-coverage The idle boundary isolates the original per-save listing assertion. Both sessions, all diagnostics and private-state cleanup remain covered.
+ * @evidence contracts/e2e.md#shared-execution Two sessions share one temporary project for the concurrency case and one cold control run; each emitting session runs at the same time over its own project. No plugin cache is involved.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Every temporary project belongs to this test, and so does the folder of the link; each session's state directory is asserted removed after close.
+ * @evidence contracts/e2e.md#preserved-coverage The idle boundary isolates the original per-save listing assertion. Both sessions, all diagnostics and private-state cleanup remain covered. The directly named project keeps all its assertions beside the two other names.
  */
 export async function test_ttsc_watch_plugin_free_check_keeps_private_incremental_state(): Promise<void> {
   const results = await Promise.allSettled([
     checksKeepPrivateState(),
-    emitsStayIncremental(),
+    emitsStayIncremental((root) => root),
+    emitsStayIncremental(linkedName),
+    process.platform === "win32" ? emitsStayIncremental(sharedName) : undefined,
   ]);
   const failures = results.flatMap((result) =>
     result.status === "rejected" ? [result.reason] : [],
   );
   if (failures.length === 1) throw failures[0];
   if (failures.length !== 0)
-    throw new AggregateError(failures, "Both plugin-free watches failed");
+    throw new AggregateError(failures, "Several plugin-free watches failed");
 }
 
 async function checksKeepPrivateState(): Promise<void> {
@@ -139,7 +145,32 @@ async function checksKeepPrivateState(): Promise<void> {
   assert.deepEqual(listProject(root), before);
 }
 
-async function emitsStayIncremental(): Promise<void> {
+/** Another name of a project, through a link outside of it. */
+function linkedName(root: string): string {
+  const link = path.join(TestProject.tmpdir("ttsc-watch-link-"), "project");
+  fs.symlinkSync(root, link, "junction");
+  return link;
+}
+
+/**
+ * The name of a project on the administrative share of its own drive, or
+ * undefined when this host does not serve that share.
+ */
+function sharedName(root: string): string | undefined {
+  const drive = path.parse(root).root;
+  const share = path.join(
+    `\\\\localhost\\${drive[0]}$\\`,
+    path.relative(drive, root),
+  );
+  if (fs.existsSync(share)) return share;
+  reportMissingCapability("watch-on-a-network-share");
+  return undefined;
+}
+
+/** @param name What the user calls the project at the given physical root. */
+async function emitsStayIncremental(
+  name: (root: string) => string | undefined,
+): Promise<void> {
   const root = commonJsProject({
     "src/main.ts": "export const value: number = 1;\n",
     "src/other.ts": "export const other = 1;\n",
@@ -159,8 +190,11 @@ async function emitsStayIncremental(): Promise<void> {
   const source = path.join(root, "src", "main.ts");
   const edited = path.join(root, "dist", "main.js");
   const untouched = path.join(root, "dist", "other.js");
-  const session = new WatchSession(root, {
+  const named = name(root);
+  if (named === undefined) return;
+  const session = new WatchSession(named, {
     env: { TTSC_WATCH_DEBUG_INPUTS: "1" },
+    ownershipRoot: root,
   });
   let startup: CompilerReply[] = [];
   const save = async (text: string, builds: number): Promise<string> => {
