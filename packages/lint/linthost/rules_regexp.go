@@ -13,11 +13,9 @@ import (
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
-// regexpSourceRule implements the high-confidence, source-text subset of
-// eslint-plugin-regexp. The first wave intentionally targets regex literals
-// only: TypeScript-Go has already parsed those successfully, so these checks can
-// stay AST-only and avoid pretending to evaluate arbitrary `RegExp(...)`
-// constructor strings.
+// regexpSourceRule implements the rules of eslint-plugin-regexp that the source
+// text decides. It reads regex literals only. The pattern of a `RegExp(...)`
+// call can be any expression, whose value the file need not show.
 type regexpSourceRule struct {
   name  string
   check func(regexpLiteralParts) bool

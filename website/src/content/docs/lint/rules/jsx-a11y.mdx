@@ -4,7 +4,7 @@ JSX accessibility rules from `eslint-plugin-jsx-a11y`, applied to TSX (and JSX-i
 
 Checks the static structure of JSX elements against WAI-ARIA authoring guidance: interactive controls should be focusable, labels should reference a control, ARIA properties should match the element role, and so on.
 
-Runtime accessibility issues require live audits; this family catches the statically-decidable subset.
+Runtime accessibility issues require live audits; this family catches the statically-decidable subset. The rules take no options, so a component such as `<Link>` cannot be registered as an anchor. They offer no fix, because the file does not show which text or role is right.
 
 A JSX spread attribute (`<Comp {...props} />`) makes the element's prop set unknown at lint time. Rules that report on the _absence_ of an attribute (a missing `alt`, `lang`, `title`, required ARIA prop, keyboard handler, …) stay quiet on elements that carry a spread, because the spread may provide it. Rules that report on an attribute _explicitly present_ next to the spread (a literal `href="#"`, a redundant `alt`, a `role` on an unsupported element) still fire.
 

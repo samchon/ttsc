@@ -74,7 +74,7 @@ export function handle(name: string): string {
 
 Validate `@access` values against the closed set `public`, `protected`, `private`, `package`.
 
-(Upstream extends to `@version`/`@since`/`@license`/`@kind`/`@import` value checks; those shapes are not yet implemented in the native engine.)
+The rule reads no other tag. Upstream also checks the values of `@version`, `@since`, `@license`, `@kind` and `@import`.
 
 Catches typos and stale enum members that slip past doc tooling.
 
@@ -308,7 +308,7 @@ export function compute(): number {
 
 Detect structural TSDoc problems in documentation comments: malformed top-level block tags (`@` followed by non-letter) and malformed or unclosed inline tags (`{@link ...}`). Code and escaped braces are skipped.
 
-The broader TSDoc grammar (closed-set tag names, checks of escape sequences and code fences, `{Type}`-annotation rejection) is not yet implemented.
+The rule checks no escape sequence and no code fence. Unknown tag names belong to [`jsdoc/check-tag-names`](#rule-jsdoc-check-tag-names), and `{Type}` annotations to [`jsdoc/no-types`](#rule-jsdoc-no-types).
 
 TSDoc is Microsoft's curated dialect that powers API Extractor and the rest of the Microsoft TypeScript documentation pipeline.
 
