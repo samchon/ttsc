@@ -84,7 +84,7 @@ export function notifyWatchInputs(
       () => generationWatchInputs(cached),
       routedInputs,
       cached.result.type === "success"
-        ? groupedWatchMatcher(cached, cached.result, state).group
+        ? groupedWatchMatcher(cached, cached.result, state)
         : undefined,
     )
   ) {
@@ -125,7 +125,7 @@ export function notifyWatchInputs(
             cached.scratchDirectory,
             inputs,
             local,
-            matcher.forFile(file),
+            matcher.current.bind(undefined, file),
           );
     if (joined) return;
   }
@@ -172,10 +172,7 @@ const sharedInputs = new WeakMap<
   Map<string, TtscWatchInput>
 >();
 
-type WatchMatcher = {
-  group: (file: string, changed: ReadonlySet<string>) => boolean;
-  forFile: (file: string) => (changed: ReadonlySet<string>) => boolean;
-};
+type WatchMatcher = NonNullable<Parameters<typeof notifyProjectRecord>[5]>;
 
 const GROUPED_MATCHERS = new WeakMap<
   TtscCachedProjectTransform,
@@ -266,16 +263,15 @@ function makeWatchMatcher(
       }
       return match(file);
     },
-    forFile(file) {
-      return (changed) =>
-        deriveWatchInputsFromIndexes(
-          state,
-          graph,
-          { ...options, file },
-          dependencies,
-          pluginSources,
-          derivationIdentity(state, file),
-        ).some((input) => changed.has(path.resolve(input)));
+    current(file, changed) {
+      return deriveWatchInputsFromIndexes(
+        state,
+        graph,
+        { ...options, file },
+        dependencies,
+        pluginSources,
+        derivationIdentity(state, file),
+      ).some((input) => changed.has(path.resolve(input)));
     },
   };
 }

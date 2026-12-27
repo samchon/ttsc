@@ -1,6 +1,7 @@
 import fs from "node:fs";
 
 import { MANAGED_PROJECT_RECORDS } from "../../bridge/MANAGED_PROJECT_RECORDS";
+import { PROJECT_BATCH_MATCHERS } from "../../bridge/PROJECT_BATCH_MATCHERS";
 import type { TtscProjectRecord } from "../../bridge/TtscProjectRecord";
 import { membershipRecordDigest } from "../../bridge/membershipRecordDigest";
 import { privateProjectRecordAvailable } from "../../bridge/privateProjectRecordAvailable";
@@ -40,6 +41,9 @@ const HANDED = new WeakMap<
     /** Watching snapshot, replaced only when a routing input is new or moved. */
     inputs: readonly TtscWatchInput[];
 
+    /** The successful generation's public and immutable-batch predicates. */
+    matchers?: ReturnType<typeof projectMatchers>;
+
     /** Incremented only when `routed` changes. */
     revision: number;
 
@@ -75,7 +79,9 @@ const HANDED = new WeakMap<
  * from them until a write lands. Configs consulted while routing a module are
  * kept beside them, and a new pass replaces the state of one that moved
  * (`observeRouting`). Only such a change replaces the watching snapshot and
- * requires another write at each host.
+ * requires another write at each host. Observing or inheriting a routing
+ * change also clears the per-batch routing answers used by the bridge and
+ * restored modules. A public host can edit its set between calls.
  *
  * A new generation takes over the routing configs of the record it replaces, as
  * far as they still hold (`restoredModules.inherit`). The modules they routed
@@ -135,8 +141,8 @@ const HANDED = new WeakMap<
  * @param inputs The generation's inputs, derived on first call.
  * @param additionalInputs This delivery's config-selection inputs, which can
  *   differ between modules served from the same generation.
- * @param matcher Which modules of a successful generation a changed input
- *   reaches (`TtscProjectRegistration.affected`).
+ * @param matcher Which modules a change reaches in this successful generation.
+ *   Only the bridge and restoration pass immutable batches to `group`.
  * @returns Whether the host was handed the record.
  * @throws {TtscProjectRecordUnwritableError} When a watching session's
  *   successful delivery can be handed no record.
@@ -145,9 +151,9 @@ const HANDED = new WeakMap<
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A fresh-only result cannot manufacture persistent proof from current bytes or an older record; an unavailable accepted record loses persistence acceptance and is recovered by the existing writer rather than forcing a new compile. Fallback remains an explicit host capability, and unavailable records preserve the supported volatility or watching error path.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain snapshot expansion, host roots, write-before-registration, fallback and watching failure; parameters and separated tags follow documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation Record paths come from host-owned directories and actual write/existence outcomes; observation identities use the shared native filesystem context without OS-wide permission or case assumptions.
- * @evidence contracts/performance.md#efficient-algorithms First handoff scans/maps generation inputs and observes current host bytes/native identities for entries lacking state. Every delivery scans selection spellings, with key-text cost; expansion copies the growing union and derives membership. An accepted revision pays one native path stat, without serialization or byte reads, and one read of the record after somebody else wrote it. New/unaccepted or unavailable host revisions build records, scan membership, sort/encode nested dictionary keys, hash/compare persisted bytes and perform native path/parent/write work. Input/policy/text/query populations determine temporary storage and bytes, while registration callback work remains a delivery effect even for accepted revisions.
- * @evidence contracts/performance.md#reuse-equivalent-work Retained generation evidence and accepted per-host snapshot digests are shared while input-set revision agrees and the path resolves to a regular file, under fixed generation/root/policy and caller nonmutation. Selection expansion or lost availability invalidates the host's persistence acceptance without suppressing registration effects or discarding generation evidence. An available accepted version skips persistence here, so this memo does not prove current on-disk bytes; record readers and host digest/snapshot comparison own that proof.
- * @evidence contracts/performance.md#bound-retention-and-release-resources WeakMap state retains unique lexical inputs/evidence, spelling keys and one digest/revision per reached host record path without a capacity or byte cap. Expansion replaces arrays, but registration closures and borrowers can retain earlier snapshots after replacement or generation release. Native record files also outlive the generation and this operation supplies no historical on-disk reclamation policy; no live watcher handle is owned here.
+ * @evidence contracts/performance.md#efficient-algorithms First handoff reads the generation and observes inputs without evidence. Each delivery scans selection spellings. Expansion copies the union and derives membership. An accepted revision costs a stat and a read if another writer touched it. Other revisions sort, encode, compare and write the record. Matching checks at most the smaller of the routed and changed sets before dependency selection. Internal modules share that check and the reverse graph walk.
+ * @evidence contracts/performance.md#reuse-equivalent-work Generation evidence and per-host digests are shared while the input revision agrees and the path resolves to a regular file, under fixed generation, root and policy. Observed and inherited routing changes invalidate the shared intersection and every host's prior revision. A lost path invalidates that host's acceptance. Each delivery still registers. Readers and digest comparisons establish on-disk agreement.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources WeakMap state holds lexical inputs, evidence and one digest per host record without a byte cap. Registrations can retain earlier snapshots and graph indexes. Each live immutable batch keeps at most one routing answer per generation until routing changes. Records outlive the generation. This operation holds no watcher and does not reclaim old records.
  */
 export function notifyProjectRecord(
   project: NonNullable<TtscTransformHooks["project"]>,
@@ -155,7 +161,10 @@ export function notifyProjectRecord(
   failed: boolean,
   inputs: () => readonly TtscWatchInput[],
   additionalInputs: readonly TtscWatchInput[] = [],
-  matcher?: TtscProjectRegistration["affected"],
+  matcher?: {
+    current: NonNullable<TtscProjectRegistration["affected"]>;
+    group: NonNullable<TtscProjectRegistration["affected"]>;
+  },
 ): boolean {
   // A fresh-only result has no complete dependency closure to persist. A
   // current read cannot manufacture the evaluation-time facts it lacks.
@@ -181,18 +190,12 @@ export function notifyProjectRecord(
     HANDED.set(cached, handed);
   }
   const { evidenced, routed } = handed;
-  if (observeRouting(handed, cached.deliveryEpoch, additionalInputs)) {
-    handed.inputs = watchingSnapshot(cached, evidenced, routed);
-    ++handed.revision;
-  }
-  // The compiler never read a config that only routed modules, so its graph
-  // names no module for one, while its edit can route any of them elsewhere.
-  const affected: TtscProjectRegistration["affected"] =
-    matcher &&
-    ((file, changed) => {
-      for (const input of changed) if (routed.has(input)) return true;
-      return matcher(file, changed);
-    });
+  if (observeRouting(handed, cached.deliveryEpoch, additionalInputs))
+    refreshRouting(cached, handed);
+  const matchers =
+    matcher === undefined
+      ? undefined
+      : (handed.matchers ??= projectMatchers(routed, matcher));
   const records = projectRecordDirectories(project).map(
     ({ directory, privateStorage }) => ({
       file: projectRecordFile(directory, cached.tsconfig),
@@ -238,10 +241,10 @@ export function notifyProjectRecord(
             file,
             routes: true,
           });
-        handed.inputs = watchingSnapshot(cached, evidenced, routed);
+        refreshRouting(cached, handed);
       }
       if (project.signalsModules !== true)
-        restoredModules.tell(file, previous, next, affected);
+        restoredModules.tell(file, previous, next, matchers?.group);
       handed.written.set(file, {
         digest: writeProjectRecordFile(file, next),
         privateStorage,
@@ -272,7 +275,7 @@ export function notifyProjectRecord(
       : undefined;
   project.register({
     ...(digest === undefined ? {} : { digest }),
-    ...(affected === undefined ? {} : { affected }),
+    ...(matchers === undefined ? {} : { affected: matchers.current }),
     ...(record.privateStorage
       ? { [MANAGED_PROJECT_RECORDS]: true as const }
       : {}),
@@ -281,6 +284,54 @@ export function notifyProjectRecord(
     record: record.file,
   });
   return true;
+}
+
+/** All consumers of the routing state advance to the same revision. */
+function refreshRouting(
+  cached: TtscCachedProjectTransform,
+  handed: NonNullable<ReturnType<typeof HANDED.get>>,
+): void {
+  handed.inputs = watchingSnapshot(cached, handed.evidenced, handed.routed);
+  handed.matchers?.reset();
+  ++handed.revision;
+}
+
+/**
+ * A config that only routed modules can reroute any of them. The compiler's
+ * graph cannot answer for it. Share the check within one immutable batch
+ * until a delivery observes or inherits new routing evidence (#3519).
+ */
+function projectMatchers(
+  routed: ReadonlyMap<string, TtscWatchInput>,
+  matcher: NonNullable<Parameters<typeof notifyProjectRecord>[5]>,
+) {
+  const reroutes = (changed: ReadonlySet<string>): boolean => {
+    if (routed.size < changed.size) {
+      for (const file of routed.keys()) if (changed.has(file)) return true;
+    } else {
+      for (const file of changed) if (routed.has(file)) return true;
+    }
+    return false;
+  };
+  let batches = new WeakMap<ReadonlySet<string>, boolean>();
+  const current = (file: string, changed: ReadonlySet<string>): boolean =>
+    reroutes(changed) || matcher.current(file, changed);
+  const group = (file: string, changed: ReadonlySet<string>): boolean => {
+    let all = batches.get(changed);
+    if (all === undefined) {
+      all = reroutes(changed);
+      batches.set(changed, all);
+    }
+    return all || matcher.group(file, changed);
+  };
+  PROJECT_BATCH_MATCHERS.set(current, group);
+  return {
+    current,
+    group,
+    reset: () => {
+      batches = new WeakMap();
+    },
+  };
 }
 
 /** All that a watching host observes for a generation, as one new array. */
