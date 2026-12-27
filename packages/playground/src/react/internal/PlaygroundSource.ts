@@ -15,26 +15,12 @@ export class PlaygroundSource {
   /** @param latest The text shown first. */
   public constructor(private latest: string) {}
 
-  /**
-   * Text of the last change, or the first text.
-   *
-   * @evidence contracts/common.md#principled-implementation The text of the last accepted update.
-   * @evidence contracts/common.md#clear-and-simple-design A getter keeps the field private to update.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The text is returned as it was given.
-   * @evidence contracts/common.md#meaningful-documentation The class comment defines the value.
-   */
+  /** Text of the last change, or the first text. */
   public get text(): string {
     return this.latest;
   }
 
-  /**
-   * Number of changes so far.
-   *
-   * @evidence contracts/common.md#principled-implementation The count grows with each change and never returns to an earlier value.
-   * @evidence contracts/common.md#clear-and-simple-design A getter keeps the field private to update.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Versions are compared for identity only.
-   * @evidence contracts/common.md#meaningful-documentation The class comment defines the value.
-   */
+  /** Number of changes so far. A version never returns to an earlier value. */
   public get version(): number {
     return this.changes;
   }
