@@ -2490,6 +2490,8 @@ jobs:
           trap 'git restore --source=HEAD --worktree -- packages/ttsc/bridge/compiler' EXIT
           git restore --source="$BATCH_BASE" --worktree -- packages/ttsc/bridge/compiler
           git restore --source=73fa111e2cdc311922e82424bb5333e99659eff5 --worktree -- "$file" "${observations[@]}"
+          # Exercise the same allocation comparison on the unrepaired compiler.
+          git restore --source="$GITHUB_SHA" --worktree -- packages/ttsc/bridge/compiler/resident_compilation_bounds_batch_copies_test.go
           log="$RUNNER_TEMP/copies_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationBoundsBatchCopies$' . >"$log" 2>&1; then
             cat "$log"
@@ -2497,6 +2499,7 @@ jobs:
           fi
           cat "$log"
           grep -F 'repeated edit loaded=false parsed=64' "$log"
+          grep -F 'expected a reload for 1024 changed bodies' "$log"
           grep -F 'batch allocated' "$log"
       - name: Reproduce a redirected package hiding a deletion
         id: redirect_before
