@@ -24,8 +24,9 @@ import { failedGenerationInputState } from "./failedGenerationInputState";
 import { projectWalkFailureFingerprint } from "./projectWalkFailureFingerprint";
 
 /**
- * Whether current observations refute a terminal proof failure's recorded
- * environment.
+ * Whether current filesystem observations refute a terminal proof failure.
+ * The caller checks recorded environment variables on each delivery before
+ * consulting this turn's shared disk verdict (#3478).
  *
  * This is deliberately a confirmation test. Escaping probe exceptions retain
  * the old verdict; represented unavailable fingerprints can differ from prior
@@ -33,7 +34,7 @@ import { projectWalkFailureFingerprint } from "./projectWalkFailureFingerprint";
  * Cache lifecycle reset remains the unconditional recovery boundary.
  *
  * The delivered module's own text is checked on every delivery. The rest of the
- * environment, the project walk and every recorded input outside it, is
+ * disk state, the project walk and every recorded input outside it, is
  * confirmed once per event-loop turn and shared by that turn's deliveries, and
  * it is proven by metadata first, as live validation does: a file or input
  * whose separable signature still matches carries its recorded state and is not

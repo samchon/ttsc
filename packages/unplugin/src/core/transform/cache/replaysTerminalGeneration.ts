@@ -3,6 +3,7 @@ import type { TtscTerminalGenerationError } from "../errors/TtscTerminalGenerati
 import { TtscUnstableGenerationError } from "../errors/TtscUnstableGenerationError";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { failedGenerationEnvironmentChanged } from "../generation/failedGenerationEnvironmentChanged";
+import { environmentInputMismatch } from "../validation/environmentInputMismatch";
 
 /**
  * Whether a terminal verdict still answers for this delivery.
@@ -12,10 +13,10 @@ import { failedGenerationEnvironmentChanged } from "../generation/failedGenerati
  * from, so re-walking the project once per module would spend exactly the cost
  * this gate exists to remove.
  *
- * An unstable generation has a recorded environment, and it is confirmed
- * against the disk on every delivery (`failedGenerationEnvironmentChanged`,
- * which shares one project walk per event-loop turn). The pass does not cache
- * that answer. Inside a pass, only a verdict captured in that pass is replayed;
+ * An unstable generation must still match every variable the plugin read.
+ * Each delivery supplies its own compiler environment, even when the disk
+ * comparison shares one project walk per event-loop turn (#3478).
+ * Inside a pass, only a verdict captured in that pass is replayed;
  * one captured in an earlier pass grants a fresh attempt.
  *
  * Across passes the two kinds part company. A pass verdict is not replayed,
@@ -31,14 +32,16 @@ import { failedGenerationEnvironmentChanged } from "../generation/failedGenerati
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown error kinds are not authorized for replay, and epoch equality cannot replace an unstable generation's environment proof.
  * @evidence contracts/common.md#meaningful-documentation The paragraphs and branch comments explain why pass failures and recorded instability have different replay boundaries.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing; the verdict objects belong to the cache entry.
- * @evidence contracts/performance.md#efficient-algorithms Error-kind and epoch guards avoid unnecessary re-probing; unstable verdicts delegate delivered-text hashing and a turn-shared project/exact-input comparison whose work follows text bytes, project population and changed input states.
+ * @evidence contracts/performance.md#efficient-algorithms Error-kind and epoch guards precede one lookup per recorded variable, with one Windows name index for nonempty reads. Only matching environments need source hashing and the turn-shared project walk.
  * @evidence contracts/performance.md#reuse-equivalent-work It decides whether a failed verdict is replayed instead of repeating a whole-project compile: a pass verdict by its epoch, an unstable one by its recorded environment.
- * @evidence contracts/portability.md#os-neutral-implementation Unstable replay uses the supplied native source path and filesystem operations through the captured identity and environment comparator; pass-only replay requires no filesystem observation.
+ * @evidence contracts/portability.md#os-neutral-implementation The common comparator folds environment names on Windows. Disk confirmation uses the supplied native source path, filesystem operations and captured identity.
  */
 export function replaysTerminalGeneration(
   terminal: TtscTerminalGenerationError,
   epoch: number | undefined,
   props: {
+    /** The environment a new compile of this delivery would receive. */
+    compilerEnvironment: NodeJS.ProcessEnv;
     currentFile: string;
     currentSource: string;
     filesystem: TtscTransformFilesystemOperations;
@@ -62,5 +65,13 @@ export function replaysTerminalGeneration(
   ) {
     return false;
   }
-  return !failedGenerationEnvironmentChanged(terminal.validation, props);
+  const { result } = terminal.validation.cached;
+  return (
+    (result.type === "exception" ||
+      environmentInputMismatch(
+        result.environmentInputs,
+        props.compilerEnvironment,
+      ) === undefined) &&
+    !failedGenerationEnvironmentChanged(terminal.validation, props)
+  );
 }
