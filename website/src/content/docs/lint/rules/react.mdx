@@ -95,6 +95,8 @@ Detect high-confidence missing identifiers in React Hook dependency arrays (`use
 
 Only names the component declares count, also when a nested callback reads them. Refs, state setters, primitive constants and functions that read nothing changing need no entry.
 
+An entry covers a value and its members: `[props.a]` covers `props.a.b`, but not `props.b`.
+
 Example:
 
 ```tsx

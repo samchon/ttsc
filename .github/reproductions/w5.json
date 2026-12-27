@@ -87,5 +87,12 @@
       "packages/lint/linthost/format_trailing_comma_follows_the_mode_for_every_list_test.go"
     ],
     "failures": ["object pattern"]
+  },
+  {
+    "issue": 3645,
+    "tests": [
+      "packages/lint/linthost/hook_rules_follow_the_scope_and_the_path_of_a_call_test.go"
+    ],
+    "failures": ["react/exhaustive-deps on"]
   }
 ]

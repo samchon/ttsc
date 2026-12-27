@@ -85,7 +85,7 @@ func checkReactExhaustiveDepsCall(ctx *Context, node *shimast.Node) {
   if !isReactFunctionLike(callback) || depsNode == nil || depsNode.Kind != shimast.KindArrayLiteralExpression {
     return
   }
-  missing := missingReactHookDependencies(ctx, callback, collectReactHookDependencyNames(depsNode))
+  missing := missingReactHookDependencies(ctx, callback, reactDependencyPaths(depsNode))
   if len(missing) == 0 {
     return
   }
@@ -733,13 +733,14 @@ func functionBlockHasOwnReturn(fnNode *shimast.Node, body *shimast.Node) bool {
   return found
 }
 
-// missingReactHookDependencies returns the sorted names callback reads from its
-// component that a render can change and deps does not list.
+// missingReactHookDependencies returns the sorted values callback reads from its
+// component that a render can change and deps does not cover: a name, or a member
+// such as `props.a`. An object that is missing stands for its members.
 //
 // Only the bindings of the function around callback belong to a render. Of them
 // the value stays for a ref, a setter, a constant of a primitive and a function
 // that itself reads nothing a render can change.
-func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps map[string]bool) []string {
+func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps [][]string) []string {
   component := nearestFunction(callback)
   if component == nil {
     return nil
@@ -747,7 +748,7 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps map
   // A function that reaches itself is as stable as the rest of what it reads.
   stable := map[*shadowBinding]bool{}
   depth := 0
-  var reactive func(fn *shimast.Node) []string
+  var reactive func(fn *shimast.Node) bool
   isStable := func(binding *shadowBinding) bool {
     known, visited := stable[binding]
     if visited {
@@ -757,7 +758,7 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps map
     stable[binding] = true
     result := false
     if binding.declaration.Kind == shimast.KindFunctionDeclaration {
-      result = len(reactive(binding.declaration)) == 0
+      result = !reactive(binding.declaration)
     } else if binding.declaration.Kind == shimast.KindVariableDeclaration {
       value := unwrapReferenceExpression(binding.declaration.Initializer())
       constant := binding.declaration.Parent.Flags&shimast.NodeFlagsConst != 0 &&
@@ -765,7 +766,7 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps map
       switch {
       case value == nil:
       case isReactFunctionLike(value):
-        result = constant && len(reactive(value)) == 0
+        result = constant && !reactive(value)
       case value.Kind == shimast.KindCallExpression:
         result = isStableReactHookResult(value, binding)
       default:
@@ -779,25 +780,31 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps map
     }
     return result
   }
-  reactive = func(fn *shimast.Node) []string {
-    var names []string
-    for _, read := range capturedReads(ctx, fn) {
-      declaration := read.binding.declaration
-      // `const run = useCallback(() => run())` does not depend on itself.
-      if nearestFunction(declaration) == component && !nodeHolds(declaration, fn) && !isStable(read.binding) {
-        names = append(names, identifierText(read.binding.name))
+  changes := func(read capturedRead, fn *shimast.Node) bool {
+    declaration := read.binding.declaration
+    // `const run = useCallback(() => run())` does not depend on itself.
+    return nearestFunction(declaration) == component && !nodeHolds(declaration, fn) && !isStable(read.binding)
+  }
+  reactive = func(fn *shimast.Node) bool {
+    return slices.ContainsFunc(capturedReads(ctx, fn), func(read capturedRead) bool { return changes(read, fn) })
+  }
+  var missing [][]string
+  for _, read := range allCapturedReads(ctx, callback) {
+    for _, path := range reactReadPaths(read.reference) {
+      if !reactPathCovered(deps, path.parts) && !reactPathCovered(missing, path.parts[:path.named]) && changes(read, callback) {
+        missing = append(missing, path.parts[:path.named])
       }
     }
-    return names
   }
-  var missing []string
-  for _, name := range reactive(callback) {
-    if !deps[name] {
-      missing = append(missing, name)
+  var names []string
+  for i, path := range missing {
+    // A later read may have named an object of this path.
+    if !reactPathCovered(missing[i+1:], path) {
+      names = append(names, strings.Join(path, "."))
     }
   }
-  sort.Strings(missing)
-  return missing
+  sort.Strings(names)
+  return names
 }
 
 // isStableReactHookResult reports whether binding holds the part of a hook's
@@ -829,26 +836,105 @@ func arrayBindingElement(name *shimast.Node, index int) *shimast.Node {
   return element.Name()
 }
 
-func collectReactHookDependencyNames(depsNode *shimast.Node) map[string]bool {
-  deps := map[string]bool{}
-  arr := depsNode.AsArrayLiteralExpression()
-  if arr == nil || arr.Elements == nil {
-    return deps
-  }
-  for _, element := range arr.Elements.Nodes {
-    name := identifierText(stripParens(element))
-    if name == "" {
-      name = memberAccessRootName(element)
+// reactDependencyPaths returns what the entries of a dependency array list, each
+// as a name with the members taken from it.
+func reactDependencyPaths(depsNode *shimast.Node) [][]string {
+  var paths [][]string
+  var list func(node *shimast.Node)
+  // pathOf reports false for a member whose key only the running code knows. Its
+  // path stands for every member of the object, and the key is listed as well.
+  var pathOf func(node *shimast.Node) ([]string, bool)
+  pathOf = func(node *shimast.Node) ([]string, bool) {
+    node = unwrapReferenceExpression(node)
+    if node == nil {
+      return nil, false
     }
-    if name != "" {
-      deps[name] = true
+    if name := identifierText(node); name != "" {
+      return []string{name}, true
+    }
+    member, ok := referenceMemberParts(node)
+    if !ok {
+      return nil, false
+    }
+    path, known := pathOf(member.object)
+    switch {
+    case member.staticKey == nil:
+      list(member.dynamicKey)
+      return path, false
+    case !known || *member.staticKey == "current":
+      return path, known
+    }
+    return append(path, *member.staticKey), true
+  }
+  list = func(node *shimast.Node) {
+    if path, _ := pathOf(node); len(path) != 0 {
+      paths = append(paths, path)
     }
   }
-  return deps
+  if elements := depsNode.AsArrayLiteralExpression().Elements; elements != nil {
+    for _, element := range elements.Nodes {
+      list(element)
+    }
+  }
+  return paths
 }
 
-func memberAccessRootName(node *shimast.Node) string {
-  return identifierText(memberAccessRoot(node))
+// reactReadPath is the value that a callback reads: a name with the members taken
+// from it. The first named parts are what the callback depends on. A method call
+// passes its object, so it depends on the object, but an entry that lists the
+// method covers the call too.
+type reactReadPath struct {
+  parts []string
+  named int
+}
+
+// reactReadPaths returns the values that the read of a name takes. A pattern that
+// takes the name apart reads each member it lists. React keeps what `current`
+// belongs to, so a path ends before it.
+func reactReadPaths(reference *shimast.Node) []reactReadPath {
+  parts := []string{identifierText(reference)}
+  node, parent := outsideWrappers(reference)
+  for parent != nil {
+    member, ok := referenceMemberParts(parent)
+    if !ok || member.object != node || member.staticKey == nil || *member.staticKey == "current" {
+      break
+    }
+    parts = append(parts, *member.staticKey)
+    node, parent = outsideWrappers(parent)
+    if parent != nil && parent.Kind == shimast.KindCallExpression && parent.Expression() == node {
+      return []reactReadPath{{parts, len(parts) - 1}}
+    }
+  }
+  whole := []reactReadPath{{parts, len(parts)}}
+  if parent == nil || parent.Kind != shimast.KindVariableDeclaration || parent.Initializer() != node ||
+    parent.Name().Kind != shimast.KindObjectBindingPattern {
+    return whole
+  }
+  var members []reactReadPath
+  for _, element := range parent.Name().AsBindingPattern().Elements.Nodes {
+    binding := element.AsBindingElement()
+    key := binding.PropertyName
+    if key == nil {
+      key = element.Name()
+    }
+    name, ok := staticPropertyName(key)
+    if !ok || binding.DotDotDotToken != nil {
+      return whole
+    }
+    members = append(members, reactReadPath{append(slices.Clone(parts), name), len(parts) + 1})
+  }
+  if len(members) == 0 {
+    return whole
+  }
+  return members
+}
+
+// reactPathCovered reports whether one of paths is path or an object that path
+// goes through.
+func reactPathCovered(paths [][]string, path []string) bool {
+  return slices.ContainsFunc(paths, func(listed []string) bool {
+    return len(listed) <= len(path) && slices.Equal(listed, path[:len(listed)])
+  })
 }
 
 // memberAccessRoot returns the identifier a chain of members starts at, or nil.

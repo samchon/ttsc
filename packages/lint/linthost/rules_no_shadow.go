@@ -180,30 +180,36 @@ func writesTo(ctx *Context, binding *shadowBinding) []*shimast.Node {
   return writes[binding]
 }
 
-// capturedRead is the first read in a function of a binding that a function
-// around it declares.
+// capturedRead is a read in a function of a binding that a function around it
+// declares.
 type capturedRead struct {
   reference *shimast.Node
   binding   *shadowBinding
 }
 
 // capturedReads returns what fn, with the functions inside it, takes from the
-// functions around it, in source order. Globals, imports and other bindings of
-// the module are not captured: no call gives them a new value.
+// functions around it: the first read of each binding, in source order. Globals,
+// imports and other bindings of the module are not captured: no call gives them
+// a new value.
 func capturedReads(ctx *Context, fn *shimast.Node) []capturedRead {
-  scopes := lexicalScopesOf(ctx, fn)
   seen := map[*shadowBinding]bool{}
+  return slices.DeleteFunc(allCapturedReads(ctx, fn), func(read capturedRead) bool {
+    repeated := seen[read.binding]
+    seen[read.binding] = true
+    return repeated
+  })
+}
+
+// allCapturedReads returns every read that capturedReads takes the first of.
+func allCapturedReads(ctx *Context, fn *shimast.Node) []capturedRead {
+  scopes := lexicalScopesOf(ctx, fn)
   var reads []capturedRead
   walkDescendants(fn, func(node *shimast.Node) {
     if !isValueReference(node) {
       return
     }
     binding := scopes.bindingOf(node)
-    if binding == nil || seen[binding] {
-      return
-    }
-    seen[binding] = true
-    if !nodeHolds(fn, binding.declaration) && nearestFunction(binding.declaration) != nil {
+    if binding != nil && !nodeHolds(fn, binding.declaration) && nearestFunction(binding.declaration) != nil {
       reads = append(reads, capturedRead{reference: node, binding: binding})
     }
   })

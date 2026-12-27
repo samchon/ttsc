@@ -52,6 +52,19 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"function C() { let n = 1; const x = /a/; useEffect(() => { n; x; }, []); }", `"n", "x"`},
     {"function C(p) { const T = p.t; const div = p.d; return useMemo(() => <T><div /></T>, []); }", `"T"`},
     {"useEffect(() => { a; }, []);", ""},
+    // An entry covers its own member and what lies below it.
+    {"function C(p) { useEffect(() => { p.a; p.b; }, [p.a]); }", `"p.b"`},
+    {"function C(p) { useEffect(() => { p.a.b; p?.c!.d; p['e']; p.r.current; }, [p.a, p.c.d, p.e, p.r]); }", ""},
+    {"function C(p) { useEffect(() => { p.a; }, [p.a.b]); }", `"p.a"`},
+    {"function C(p) { useEffect(() => { p.b; f(p); p.c; }, [p.a]); }", `"p"`},
+    {"function C(p) { useEffect(() => { p.b.c; p.b; p.ab; }, [p.a]); }", `"p.ab", "p.b"`},
+    {"function C(p) { useEffect(() => { p.run(); }, [p.run]); useEffect(() => { p.run(); }, [p]); }", ""},
+    {"function C(p) { useEffect(() => { p.run(); }, [p.a]); }", `"p"`},
+    {"function C(p) { useEffect(() => { const { a, b: c } = p; }, [p.a, p.b]); }", ""},
+    {"function C(p) { useEffect(() => { const { a, b: c } = p; }, [p.a]); }", `"p.b"`},
+    {"function C(p) { useEffect(() => { const { a, ...c } = p; }, [p.a]); }", `"p"`},
+    {"function C(p, i) { useEffect(() => { p[i]; p.a; }, [p[i]]); }", ""},
+    {"function C(p, i) { useEffect(() => { p[i]; }, [p.a, i]); }", `"p"`},
   } {
     var got, want []string
     for _, finding := range run("react/exhaustive-deps", row.source) {
