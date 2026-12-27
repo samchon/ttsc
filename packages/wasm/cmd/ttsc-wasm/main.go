@@ -12,6 +12,7 @@ import (
   "fmt"
   "io"
   "os"
+  "path/filepath"
   "runtime"
 
   "github.com/samchon/ttsc/packages/wasm/host"
@@ -105,7 +106,8 @@ func runTransform(args []string) int {
 
 // parseProject extracts --cwd and --tsconfig from args, defaulting to the
 // process working directory and "tsconfig.json" respectively. Both the
-// `--flag value` and `--flag=value` forms are accepted.
+// `--flag value` and `--flag=value` forms are accepted. The host takes absolute
+// directories only, so a relative one is resolved here.
 func parseProject(args []string) (string, string) {
   cwd, _ := os.Getwd()
   tsconfig := "tsconfig.json"
@@ -125,6 +127,9 @@ func parseProject(args []string) (string, string) {
     case len(arg) > len(tsconfigPrefix) && arg[:len(tsconfigPrefix)] == tsconfigPrefix:
       tsconfig = arg[len(tsconfigPrefix):]
     }
+  }
+  if absolute, err := filepath.Abs(cwd); err == nil {
+    cwd = absolute
   }
   return cwd, tsconfig
 }
