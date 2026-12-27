@@ -302,11 +302,14 @@ When a project extends several presets, keep the directory that declared each ef
 
 Tool hosts that cache a transform's output prove its `pluginSources` through the `ttsc/plugin-source` subpath, with the rule the plugin build itself applies. `@ttsc/unplugin` and `@ttsc/metro` prove each plugin's Go source this way, so a plugin edited in place, or built under another environment, invalidates what it produced.
 
+Pass the consuming project's root as `options.projectRoot` to `pluginSourceState` and `pluginSourceStateHolds`. When the compiler adds its batch tag and `GOFLAGS` is empty or unset, Go reads stored flags from that working directory. Omitting the root selects the plugin directory. Projects sharing one plugin can therefore select different tags through a relative `GOENV`.
+
 ```ts
 import { pluginSourceStateHolds } from "ttsc/plugin-source";
 
 const stale = Object.entries(t.pluginSources ?? {}).some(
-  ([directory, state]) => !pluginSourceStateHolds(directory, state),
+  ([directory, state]) =>
+    !pluginSourceStateHolds(directory, state, { projectRoot }),
 );
 ```
 
@@ -319,7 +322,11 @@ const stale = Object.entries(t.pluginSources ?? {}).some(
   Changed witness metadata triggers a fresh reading at the next call. This requires edits to alter the captured identity or timestamps; reproducing the entire metadata signature falls outside that proof. `options.env` requests a fresh reading under the supplied environment. An unreadable listed file throws, as it would during a build.
 
 - `pluginSourceStateHolds(directory, state, options?)` tells whether a state still holds. It compares under the process's reading of the environment, which follows a changed toolchain as `pluginSourceState` describes, and when the state still does not match it reads the environment again before it refutes the state, so a consumer never keeps refuting output its own compiler just built from a fresh read. Prove a reported state with this rather than by comparing `pluginSourceState`. `options.sourceDigest` hands over the sources' digest from a reading the host can vouch for, which the proof then does not read again.
-- `processPluginBuildEnvironment(directory, refresh?)` returns this process's reading of the environment a build in the directory is keyed on, the one `pluginSourceState` combines with the sources. A host that skips re-proving a plugin source while its watcher stays silent compares this reading too, since a watcher over the sources never sees the toolchain outside them; `@ttsc/unplugin` records it beside each source directory it proved. `refresh` reads it again rather than reusing the kept reading.
+- `processPluginBuildEnvironment(directory, refresh?, projectRoot?)`
+
+  This returns the environment digest used by `pluginSourceState`. Compare the digest even when source watchers report no change. They cannot detect toolchain changes outside the source directory. Set `refresh` to read the environment again. If the stored flags query fails, the next call retries automatically.
+
+  Hosts using `PluginBuildEnvironmentReadings.prepare` pass the same project root as the third argument to `cached` and `cachedAll`. Pass `undefined` as the second argument to use the process environment.
 - `pluginBuildVersions(projectRoot)` returns `build`, the label of the running ttsc, `tsgo`, the version of the `typescript` package the project resolves, and `ttsc`, the plain ttsc version. Every plugin build is keyed on `build` and `tsgo`. `build` equals the ttsc version, followed by a digest of the edited files when the installed JavaScript of ttsc was patched. A host that keeps output beyond the process that produced it names the output by these labels, as `@ttsc/unplugin`'s shared compile store does.
 - `collectPluginSourceFiles(directory)` returns the files the state's sources part reads, as absolute paths in sorted order, and `pluginSourceDigest(directory)` their digest. A host that proves a source on every delivery may keep a digest while the metadata of exactly these files holds still, provided each stamp had provably left its clock tick before the read, and hand it to `pluginSourceStateHolds`. `pluginSourceFilesSignature(directory, evidence)` takes that metadata: it signs exactly these files, each by its relative path and the signature `evidence` gives it, and tells whether every stamp is separable, which only the host can judge, since the host owns the clock reference. A host that can also state a directory's stamps passes `{ directory, known }` as a third argument: `directory` returns a directory's metadata signature, or `undefined` when its stamps cannot vouch for its entries, and the call then returns the walk's `listing`. Handed back as `known`, a listing is replayed while every listed directory keeps its signature, so the population is signed from the listed files' metadata without listing any directory. `@ttsc/unplugin` keeps a digest this way, so a source its watch cannot vouch for costs a metadata pass rather than a read of every file, and so does `resolveCapabilityPlugins`' cache across processes. That cache records each descriptor input with the proof the plugin load took while the descriptors evaluated, not a later reading, and records no answer with an input the load could not prove, so the next call walks again.
 - `prunesPluginSourceDirectory(name)` tells whether the state passes over a directory of that name. A host watching a plugin source as a subtree skips such a directory, rather than watching a nested package tree or a repository's object store.

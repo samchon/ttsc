@@ -13,8 +13,8 @@ export class CapabilityProject {
   public readonly root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-capability-source-"),
   );
-  private readonly go = new AuthoredGoTool(path.join(this.root, "sdk"));
-  private readonly env: NodeJS.ProcessEnv;
+  public readonly go = new AuthoredGoTool(path.join(this.root, "sdk"));
+  public readonly env: NodeJS.ProcessEnv;
 
   public constructor(files: Record<string, string> = {}) {
     TestProject.writeFiles(this.root, {

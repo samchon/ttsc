@@ -2,6 +2,7 @@ import { PluginBuildEnvironmentWitness } from "ttsc/plugin-source";
 
 import { refreshProcessClockReference } from "../clock/refreshProcessClockReference";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
+import { selectPluginSourceInputs } from "../envelope/selectPluginSourceInputs";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { InputStateHash } from "../inputs/InputStateHash";
@@ -155,33 +156,31 @@ function environmentChanged(
   ) {
     return true;
   }
+  const { result, projectRoot } = validation.cached;
+  const environments = usesPreparedPluginBuildEnvironments(result)
+    ? pluginBuildEnvironments(filesystem).cachedAll(
+        selectPluginSourceInputs(result).keys(),
+        undefined,
+        projectRoot,
+      )
+    : undefined;
   for (const [input, recorded] of validation.inputStates) {
     if (recorded.tree) {
       // A plugin source that could not be read then moved once it can be.
       // The async delivery owner prepares native authority before confirmation.
-      const prepared = usesPreparedPluginBuildEnvironments(
-        validation.cached.result,
-      )
-        ? {
-            environment: pluginBuildEnvironments(filesystem)
-              .cachedAll([input])
-              .get(input),
-          }
-        : undefined;
+      const prepared =
+        environments === undefined
+          ? undefined
+          : { environment: environments.get(input) };
       if (
         recorded.state === MISSING_INPUT_STATE
-          ? pluginSourceState(
-              input,
-              prepared,
-              validation.cached.projectRoot,
-              filesystem,
-            ) !== null
+          ? pluginSourceState(input, prepared, projectRoot, filesystem) !== null
           : !pluginSourceHolds(
               input,
               recorded.state,
               filesystem,
               prepared,
-              validation.cached.projectRoot,
+              projectRoot,
             )
       )
         return true;

@@ -586,7 +586,7 @@ export namespace GoEnvironmentReading {
    *   empty when Go ran.
    * @param beforeGo Runs right before Go is started, and not at all when the
    *   record answers; a caller refuses a moved toolchain here.
-   * @returns The parsed object, or `undefined` when Go could not answer.
+   * @returns The parsed object when every requested key has a string value.
    * @evidence contracts/common.md#principled-implementation A recorded answer is served only under every variable the tool receives and the metadata of every file that selects its toolchain or environment; Go answers whenever either moved.
    * @evidence contracts/common.md#clear-and-simple-design The shared witnessed-answer owner carries the proof; this member only names what Go reads.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No handwritten Go value or path is assumed: the values and the environment-file location still come from Go.
@@ -616,12 +616,18 @@ export namespace GoEnvironmentReading {
       keys,
       goToolVariables(env),
     ];
+    const answered = (values: Record<string, unknown>) =>
+      keys.every((key) => typeof values[key] === "string");
+    const complete = (value: unknown): value is Record<string, unknown> =>
+      typeof value === "object" &&
+      value !== null &&
+      !Array.isArray(value) &&
+      answered(value as Record<string, unknown>);
     const kept = WitnessedLoadAnswers.read(
       identities,
       RECORDED_READING,
       identity,
-      (value): value is Record<string, unknown> =>
-        typeof value === "object" && value !== null && !Array.isArray(value),
+      complete,
       currentReadings,
     );
     if (kept !== undefined) {
@@ -644,7 +650,7 @@ export namespace GoEnvironmentReading {
       projectRoot,
       additionalProjectRoots,
     );
-    if (reading === undefined) return undefined;
+    if (reading === undefined || !answered(reading.values)) return undefined;
     const { values } = reading;
     if (typeof values.GOROOT === "string" && path.isAbsolute(values.GOROOT))
       PluginBuildEnvironmentWitness.add(

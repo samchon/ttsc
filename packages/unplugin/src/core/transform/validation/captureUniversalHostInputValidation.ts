@@ -346,7 +346,7 @@ export function captureUniversalHostInputValidation(
   // must stay inside this call: an await or later delivery needs fresh native
   // authority, even when source watchers heard no change (#1712, #1516).
   const environments = prepared
-    ? readings.cachedAll(sources.keys())
+    ? readings.cachedAll(sources.keys(), undefined, cached.projectRoot)
     : undefined;
   for (const [directory, digest] of sources) {
     // The environment is recorded as read before the proof, so it is never a

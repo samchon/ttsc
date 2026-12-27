@@ -2,9 +2,9 @@ import { PluginBuildEnvironmentReadings } from "./PluginBuildEnvironmentReadings
 
 /**
  * The environment a plugin build in `directory` is keyed on under this
- * process's variables (`pluginBuildEnvironment`), read once per process and
- * directory while what it depended on holds, unless `refresh` asks for it
- * again.
+ * process's variables (`pluginBuildEnvironment`). When the compiler merges a
+ * batch tag with stored Go flags, the project supplying those flags also
+ * identifies the reading (#3565).
  *
  * Reading it probes `go env` for the selected Go version and build settings. A
  * changed launcher signature reads the binary again. An installed SDK uses its
@@ -28,14 +28,14 @@ import { PluginBuildEnvironmentReadings } from "./PluginBuildEnvironmentReadings
  *
  * @param directory The directory a build runs `go` in.
  * @param refresh Whether to read the environment again rather than reuse it.
- * @param projectRoot Project whose plugin cache root holds the records.
+ * @param projectRoot Project supplying the stored flags and plugin records.
  * @evidence contracts/common.md#principled-implementation Variable serialization is sorted and length-delimited. Reuse requires unchanged metadata for the observed dependencies, including the packaged SDK identity files or the contributing external GOROOT directories and files, under the witness's metadata-distinguishability premise.
  * @evidence contracts/common.md#clear-and-simple-design One process-local map owns environment memoization; fresh construction and witness validation remain separate operations shared with build verification.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Refresh performs the real environment read rather than assuming that a stable compiler path or quiet source tree implies a stable toolchain.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain why environment probing is retained, its variable/path invalidation, and why builds still read fresh; descriptive prose and tags are separated.
  * @evidence contracts/portability.md#os-neutral-implementation Native environment and filesystem identity are delegated to the shared platform-aware probe and metadata witness rather than inferred from an OS name.
  * @evidence contracts/performance.md#efficient-algorithms The delegated owner serializes/hashes variable names/values after text-sensitive sorting and validates witnessed native paths. A qualified hit avoids cold tool/content preparation but not native lookup/path/link/text costs. Misses/refresh delegate actual Go/toolchain/SDK readings; V/P counts alone do not bound all bytes or native work.
- * @evidence contracts/performance.md#reuse-equivalent-work Directory and all effective variables identify a candidate reading; the complete external-path witness must hold, otherwise the environment is read and its record replaced. A miss naming a project proves the SDK and executables from that project's record store across processes.
+ * @evidence contracts/performance.md#reuse-equivalent-work The source directory, variables and working directory of any stored flag query identify a candidate. A hit requires proved selection and unchanged external witnesses. The project store shares SDK and executable records across processes.
  * @evidence contracts/performance.md#bound-retention-and-release-resources PluginBuildEnvironmentReadings owns the worker and the 64 most recently used variable sets. Each set can retain all directories prepared under it.
  */
 export function processPluginBuildEnvironment(

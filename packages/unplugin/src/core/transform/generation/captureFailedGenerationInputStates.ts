@@ -56,6 +56,13 @@ export function captureFailedGenerationInputStates(
     if (failure.path !== undefined) inputs.add(path.resolve(failure.path));
   }
   const trees = selectPluginSourceInputs(cached.result);
+  const environments = usesPreparedPluginBuildEnvironments(cached.result)
+    ? pluginBuildEnvironments(filesystem).cachedAll(
+        trees.keys(),
+        undefined,
+        cached.projectRoot,
+      )
+    : undefined;
   return new Map<string, TtscFailedGenerationInputState>(
     [...new Set([...inputs, ...trees.keys()])].sort().map((input) => {
       if (trees.has(input)) {
@@ -65,13 +72,9 @@ export function captureFailedGenerationInputStates(
             state:
               pluginSourceState(
                 input,
-                usesPreparedPluginBuildEnvironments(cached.result)
-                  ? {
-                      environment: pluginBuildEnvironments(filesystem)
-                        .cachedAll([input])
-                        .get(input),
-                    }
-                  : undefined,
+                environments === undefined
+                  ? undefined
+                  : { environment: environments.get(input) },
                 cached.projectRoot,
                 filesystem,
               ) ?? MISSING_INPUT_STATE,

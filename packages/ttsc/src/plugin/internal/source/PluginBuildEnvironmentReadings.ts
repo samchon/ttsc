@@ -5,6 +5,7 @@ import { SHARE_ENV, Worker } from "node:worker_threads";
 import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
+import { CompilerTarget } from "./CompilerTarget";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import { createGoToolMemo } from "./createGoToolMemo";
@@ -14,7 +15,8 @@ import type { projectClockReferences } from "./projectClockReferences";
 /**
  * Share native build-environment observations between synchronous clients and
  * asynchronous hosts. Variables and pre-read external metadata qualify every
- * reading. A reading without proof of toolchain selection serves only the
+ * reading. When the compiler needs stored flags, the directory Go reads them
+ * from also qualifies the reading. An unproved selection serves only the
  * current request and takes no space in the cache.
  *
  * Cold asynchronous reads run in an exclusively owned worker. Its complete
@@ -33,7 +35,7 @@ import type { projectClockReferences } from "./projectClockReferences";
  * @evidence contracts/portability.md#os-neutral-implementation Complete environment snapshots use the shared native-name merger; metadata witnesses preserve actual native filesystem and link identity. A supported module URL requires the CommonJS source or emitted worker entry while Node retains inherited execution options and preload hooks.
  * @evidenceExclude contracts/performance.md#efficient-algorithms Individual members own variable indexing, witness validation and native preparation.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The members specify the invalidation and sharing boundaries.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The 64 most recently used variable sets retain their directory readings. Directory counts and witness sizes within a set have no fixed bound. One idle worker stays unreferenced. Active work holds a reference and removes its listeners at settlement. Distinct requests can queue without a bound or timeout. A stalled request can delay successors. Failed worker termination starts without joining its promise.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The 64 most recently used variable sets retain their readings. Directory counts, project counts and witness sizes within a set have no fixed bound. One idle worker stays unreferenced. Active work holds a reference and removes its listeners at settlement. Distinct requests can queue without a bound or timeout. A stalled request can delay successors. Failed worker termination starts without joining its promise.
  */
 export namespace PluginBuildEnvironmentReadings {
   /**
@@ -85,7 +87,8 @@ export namespace PluginBuildEnvironmentReadings {
    * Return a qualified reading without starting a native subprocess or cold
    * content/environment preparation. Witness validation still queries native
    * filesystem/link/ambient-variable state. Undefined requires preparation or
-   * invalidation, rather than a cold fallback.
+   * invalidation. Omit `projectRoot` only when the plugin directory supplies
+   * any stored flags.
    *
    * @evidence contracts/common.md#principled-implementation Both current full variables and every external-path witness must match before cached authority is returned.
    * @evidence contracts/common.md#clear-and-simple-design One optional digest boundary distinguishes usable proof from unavailable proof.
@@ -93,21 +96,25 @@ export namespace PluginBuildEnvironmentReadings {
    * @evidence contracts/common.md#meaningful-documentation The prose explicitly excludes native subprocess and cold-content preparation.
    * @evidence contracts/portability.md#os-neutral-implementation Native metadata and canonical environment names determine equality without OS-wide casing guesses.
    * @evidence contracts/performance.md#efficient-algorithms Variable indexing reads all names and values. Validation checks native metadata, links and variables. Unsettled SDK files require hashing their bytes. Unproved directories require sorting and hashing their entries. No Go command or clock probe runs.
-   * @evidence contracts/performance.md#reuse-equivalent-work Only a still-qualified directory/environment reading is shared.
+   * @evidence contracts/performance.md#reuse-equivalent-work Only a qualified reading with the same variables, plugin directory and any stored flag query directory can answer.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The operation borrows a process-owned record and retains no request history.
    */
   export function cached(
     directory: string,
     scope: Scope = process,
+    projectRoot?: string,
   ): string | undefined {
     directory = anchorDirectory(directory, scope);
-    return lookup(readings.get(key(scope.env))?.get(directory));
+    if (projectRoot !== undefined)
+      projectRoot = anchorDirectory(projectRoot, scope);
+    return lookup(readings.get(key(scope.env)), directory, projectRoot);
   }
 
   /**
    * Qualify a batch in one synchronous observation transaction. Shared SDK
    * paths and the complete variable identity are read once, even when several
-   * plugin directories use them. Missing readings remain explicitly missing.
+   * plugin directories use them. Pass the same `projectRoot` as the original
+   * preparation to select its stored flags. Missing readings remain missing.
    *
    * WARNING (#1712): this map belongs only to the following synchronous proof.
    * Never retain it across an await, delivery, build boundary or publication. A
@@ -127,6 +134,7 @@ export namespace PluginBuildEnvironmentReadings {
   export function cachedAll(
     directories: Iterable<string>,
     scope: Scope = process,
+    projectRoot?: string,
   ): ReadonlyMap<string, string | undefined> {
     let batch: Map<string, Reading> | undefined;
     const current = new Map<string, string>();
@@ -134,8 +142,12 @@ export namespace PluginBuildEnvironmentReadings {
     for (const directory of directories) {
       if (result.has(directory)) continue;
       const anchored = anchorDirectory(directory, scope);
-      if (result.size === 0) batch = readings.get(key(scope.env));
-      result.set(directory, lookup(batch?.get(anchored), current));
+      if (result.size === 0) {
+        batch = readings.get(key(scope.env));
+        if (projectRoot !== undefined)
+          projectRoot = anchorDirectory(projectRoot, scope);
+      }
+      result.set(directory, lookup(batch, anchored, projectRoot, current));
     }
     return result;
   }
@@ -154,7 +166,7 @@ export namespace PluginBuildEnvironmentReadings {
    *
    * @param directory Plugin source directory whose build environment is read.
    * @param refresh Bypass a cached reading.
-   * @param projectRoot Project whose plugin cache root holds the records.
+   * @param projectRoot Project supplying the stored flags and plugin records.
    * @param scope Variables and working directory of the request.
    * @param clock Mints device evidence when the project has no store. Bare
    *   references prove files only.
@@ -175,15 +187,18 @@ export namespace PluginBuildEnvironmentReadings {
     clock: typeof projectClockReferences | typeof mintClock = mintClock,
   ): string {
     directory = anchorDirectory(directory, scope);
+    if (projectRoot !== undefined)
+      projectRoot = anchorDirectory(projectRoot, scope);
     const env = SidecarEnvironment.merge(scope.env);
     const variables = snapshotKey(env);
     const batch = readings.get(variables);
-    const known = refresh ? undefined : lookup(batch?.get(directory));
+    const known = refresh ? undefined : lookup(batch, directory, projectRoot);
     if (known !== undefined) return known;
     batch?.delete(directory);
+    const scoped = projectKey(directory, projectRoot);
+    batch?.delete(scoped);
     pending.delete(`${directory}\0${variables}`);
-    if (projectRoot !== undefined)
-      projectRoot = anchorDirectory(projectRoot, scope);
+    pending.delete(`${scoped}\0${variables}`);
     const identities =
       projectRoot === undefined
         ? undefined
@@ -194,6 +209,7 @@ export namespace PluginBuildEnvironmentReadings {
           });
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const witness: PluginBuildEnvironmentWitness.Record = new Map();
+      const flags = CompilerTarget.batchFlags(env, witness);
       const environment = pluginBuildEnvironment(
         directory,
         env,
@@ -201,10 +217,16 @@ export namespace PluginBuildEnvironmentReadings {
         identities,
         undefined,
         projectRoot,
+        flags,
       );
       const proof = promote(witness, directory, projectRoot, env, scope, clock);
       if (PluginBuildEnvironmentWitness.hasChanged(witness)) continue;
-      publish(variables, directory, { environment, witness }, proof);
+      publish(
+        variables,
+        flags === "" ? scoped : directory,
+        { environment, witness },
+        proof,
+      );
       return environment;
     }
     throw new Error(
@@ -229,7 +251,7 @@ export namespace PluginBuildEnvironmentReadings {
    *
    * @param directory Plugin source directory whose build environment is read.
    * @param refresh Bypass a cached reading.
-   * @param projectRoot Project whose plugin cache root holds the records.
+   * @param projectRoot Project supplying the stored flags and plugin records.
    * @param scope Variables and working directory of the request.
    * @param start Starts the worker when none is alive.
    * @param clock Mints device evidence when the project has no store. Bare
@@ -240,7 +262,7 @@ export namespace PluginBuildEnvironmentReadings {
    * @evidence contracts/common.md#meaningful-documentation Native prose explains equivalent sharing, freshness refusal and failed-worker recovery.
    * @evidence contracts/portability.md#os-neutral-implementation Explicit complete environment snapshots and native worker paths preserve host identity and avoid shell commands.
    * @evidence contracts/performance.md#efficient-algorithms Hits index variables and validate the witness. Misses transfer the environment to one serial worker. Equivalent requests share the worker reading and any fresh device probes. Each scope rechecks variables and witnesses, including fallback bytes and sorted entries. Settled listings need one final stat apiece.
-   * @evidence contracts/performance.md#reuse-equivalent-work Pending identity is directory plus complete variables; the warm worker shares native toolchain memos while published authority still requires fresh witness validation.
+   * @evidence contracts/performance.md#reuse-equivalent-work Pending work shares the directory and complete variables. The project joins this key only for a stored flag query. The worker receives that selection and publication validates the compiler directory alongside the worker's observations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Pending identity entries are removed in finally at settlement and per-request worker listeners are removed by the terminal path. Idle worker remains unreferenced with lifetime retirement listeners; worker failure initiates termination without awaiting completion. Distinct queued contexts retain environment/witness/promise data without a population bound or timeout, and a stalled producer blocks later queued work.
    */
   export async function prepare(
@@ -252,29 +274,37 @@ export namespace PluginBuildEnvironmentReadings {
     clock: typeof projectClockReferences | typeof mintClock = mintClock,
   ): Promise<string> {
     directory = anchorDirectory(directory, scope);
+    if (projectRoot !== undefined)
+      projectRoot = anchorDirectory(projectRoot, scope);
     const env = SidecarEnvironment.merge(scope.env);
     const variables = snapshotKey(env);
     const batch = readings.get(variables);
-    const known = refresh ? undefined : lookup(batch?.get(directory));
+    const known = refresh ? undefined : lookup(batch, directory, projectRoot);
     if (known !== undefined) return known;
-    const identity = `${directory}\0${variables}`;
+    const selection: PluginBuildEnvironmentWitness.Record = new Map();
+    const flags = CompilerTarget.batchFlags(env, selection);
+    const scoped = projectKey(directory, projectRoot);
+    const address = flags === "" ? scoped : directory;
+    const identity = `${address}\0${variables}`;
     let work = pending.get(identity);
     if (work === undefined) {
       batch?.delete(directory);
-      if (projectRoot !== undefined)
-        projectRoot = anchorDirectory(projectRoot, scope);
-      const request = observe(directory, env, projectRoot, start);
-      const reading = request.then((value) => ({
-        value,
-        proof: promote(
-          value.witness,
-          directory,
-          projectRoot,
-          env,
-          scope,
-          clock,
-        ),
-      }));
+      batch?.delete(scoped);
+      const request = observe(directory, env, projectRoot, flags, start);
+      const reading = request.then((value) => {
+        PluginBuildEnvironmentWitness.join(value.witness, selection);
+        return {
+          value,
+          proof: promote(
+            value.witness,
+            directory,
+            projectRoot,
+            env,
+            scope,
+            clock,
+          ),
+        };
+      });
       work = { reading, results: new Map() };
       pending.set(identity, work);
     }
@@ -291,7 +321,7 @@ export namespace PluginBuildEnvironmentReadings {
         throw new Error(
           `ttsc: plugin build environment could not be qualified for ${directory}`,
         );
-      publish(variables, directory, reading, proof);
+      publish(variables, address, reading, proof);
       return reading.environment;
     });
     work.results.set(scope, result);
@@ -368,7 +398,7 @@ export namespace PluginBuildEnvironmentReadings {
 
   function publish(
     variables: string,
-    directory: string,
+    address: string,
     reading: Reading,
     listings: ReturnType<typeof promote>,
   ): void {
@@ -387,16 +417,36 @@ export namespace PluginBuildEnvironmentReadings {
       batch = new Map();
       readings.set(variables, batch);
     }
-    batch.set(directory, reading);
+    batch.set(address, reading);
+  }
+
+  // With no project, the plugin directory itself supplies the stored flags.
+  function projectKey(
+    directory: string,
+    projectRoot: string | undefined,
+  ): string {
+    return `${directory}\0${projectRoot ?? directory}`;
   }
 
   function lookup(
-    known: Reading | undefined,
+    batch: Map<string, Reading> | undefined,
+    directory: string,
+    projectRoot: string | undefined,
     current?: Map<string, string>,
   ): string | undefined {
-    return known !== undefined &&
-      PluginBuildEnvironmentWitness.reusable(known.witness, current)
-      ? known.environment
+    // The compiler directory observation proves whether the original
+    // selection needed a project, including when the hook was absent.
+    if (batch === undefined) return undefined;
+    const shared = batch.get(directory);
+    if (
+      shared !== undefined &&
+      PluginBuildEnvironmentWitness.reusable(shared.witness, current)
+    )
+      return shared.environment;
+    const scoped = batch.get(projectKey(directory, projectRoot));
+    return scoped !== undefined &&
+      PluginBuildEnvironmentWitness.reusable(scoped.witness, current)
+      ? scoped.environment
       : undefined;
   }
 
@@ -419,6 +469,7 @@ export namespace PluginBuildEnvironmentReadings {
     directory: string,
     env: NodeJS.ProcessEnv,
     projectRoot: string | undefined,
+    batchFlags: string | null,
     start: () => Worker,
   ): Promise<Reading> {
     const request = queue.then(
@@ -460,7 +511,7 @@ export namespace PluginBuildEnvironmentReadings {
           current.on("error", onError);
           current.on("exit", onExit);
           try {
-            current.postMessage({ directory, env, projectRoot });
+            current.postMessage({ directory, env, projectRoot, batchFlags });
           } catch (error) {
             release(false);
             reject(error);

@@ -19,6 +19,7 @@ parentPort?.on(
     directory: string;
     env: NodeJS.ProcessEnv;
     projectRoot?: string;
+    batchFlags: string | null;
   }) => {
     try {
       const witness: PluginBuildEnvironmentWitness.Record = new Map();
@@ -38,6 +39,7 @@ parentPort?.on(
           identities,
           undefined,
           request.projectRoot,
+          request.batchFlags,
         ),
         witness,
       });

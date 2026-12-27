@@ -37,7 +37,7 @@ import { provenPluginSourceDigest } from "./provenPluginSourceDigest";
  *   caller already read it.
  * @param options.environment The directory's `pluginBuildEnvironment`, when the
  *   caller already read it, as a plugin build's key does.
- * @param options.projectRoot Project whose plugin cache root holds the records.
+ * @param options.projectRoot Project supplying stored flags and plugin records.
  * @returns The state, as lowercase hex.
  * @throws When a listed source file cannot be read, as the build itself would.
  * @evidence contracts/common.md#principled-implementation The state combines source and environment digests because both affect compiled plugin behavior; supplied readings preserve the exact inputs a build already keyed on.

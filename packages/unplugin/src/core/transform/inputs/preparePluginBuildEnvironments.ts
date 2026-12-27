@@ -55,7 +55,7 @@ export async function preparePluginBuildEnvironments(
   // in the source witness below. Observe the batch after this yield, never
   // carry a positive environment observation across it (#1712).
   await Promise.resolve();
-  const current = readings.cachedAll(sources.keys());
+  const current = readings.cachedAll(sources.keys(), undefined, projectRoot);
   let awaited = false;
   for (const directory of sources.keys()) {
     if (current.get(directory) !== undefined) continue;
@@ -66,7 +66,9 @@ export async function preparePluginBuildEnvironments(
       // Keep unavailable authority for admission rather than cold fallback.
     }
   }
-  const environments = awaited ? readings.cachedAll(sources.keys()) : current;
+  const environments = awaited
+    ? readings.cachedAll(sources.keys(), undefined, projectRoot)
+    : current;
   const refresh: string[] = [];
   for (const [directory, state] of sources) {
     try {

@@ -1426,7 +1426,7 @@ export namespace loadProjectPlugins {
     const workspacesQualified =
       sourcesQualified &&
       (compilerWitness.size === 0 ||
-        PluginBuildEnvironmentWitness.holds(compilerWitness)) &&
+        PluginBuildEnvironmentWitness.reusable(compilerWitness)) &&
       workspaceWitnesses.every((witness) =>
         PluginBuildEnvironmentWitness.holds(
           witness,

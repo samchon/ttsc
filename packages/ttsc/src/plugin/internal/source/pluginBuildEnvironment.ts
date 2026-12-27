@@ -36,6 +36,7 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  *   witness observations across one synchronous batch of recorded-answer
  *   checks.
  * @param projectRoot Where compiler tag selection reads stored Go flags.
+ * @param batchFlags Selection already witnessed by the request owner.
  * @evidence contracts/common.md#principled-implementation The digest uses the same resolved compiler and environment serializer as the binary key, so reported toolchain state denotes the inputs actually used by the build.
  * @evidence contracts/common.md#clear-and-simple-design Compiler selection, executable resolution and hashing each stay with their owning helper; this function only composes one environment reading.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The result comes from real Go/environment inputs, not a fixed compiler version or a caller-specific substitute.
@@ -53,6 +54,7 @@ export function pluginBuildEnvironment(
   identities?: PluginContentIdentities.Store,
   currentReadings?: Map<string, string>,
   projectRoot?: string,
+  batchFlags?: string | null,
 ): string {
   // Replay the same tag selection that precedes package and build admission.
   env = CompilerTarget.buildEnv(
@@ -62,6 +64,7 @@ export function pluginBuildEnvironment(
     identities,
     undefined,
     witness,
+    batchFlags,
   );
   const goBinary = GoToolResolution.resolveGoToolForBuild(
     resolveGoCompiler(env).binary,
