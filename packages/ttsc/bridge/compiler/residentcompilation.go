@@ -261,6 +261,9 @@ type ResidentCompilation struct {
   broken bool
   // rested is true while the held Program has made no checker since Rest.
   rested bool
+  // globalsClear records an empty global stage before semantic checking.
+  // Rest preserves the same files, resolutions and options.
+  globalsClear bool
   // In-place updates preserve check eligibility. Count only until no
   // in-place batch can replace every checked source (#3424).
   checkedSources int
@@ -293,9 +296,9 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing and counts checked sources and matches resolution aliases through the cached disk while listing names. Small edits copy the index once per changed text up to a fixed limit. Only those edits need inspection for complete replacement. Larger batches resolve the graph once and can detach old trees in two linear passes. A fixed check counts replaced texts while collecting pending signatures. Above the replacement limit it scans current files and prior edges at most once if any signature remains. It queues each pending module at most once to skip old emits with no surviving reader. Leaving a fixed check materializes deferred outputs in one pass unless upstream supplied a fresh or restored snapshot.
-// @evidence contracts/performance.md#reuse-equivalent-work Equal text shares its held parse across the replacement limit. A reload compares an acknowledged list in order and copies its prefix only at the first mismatch. In-place edits preserve membership, script kinds and check directives. A fixed check can keep the loaded graph and start fresh when no checked text survives or a full semantic restart is already known. Partial updates compare declarations only while results can survive. Fixed checks skip the extra script walk.
-// @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement, and tells its owner at that point. Every other load tells it after the comparison, before new checkers exist. Its reading table holds at most one entry per prior source until construction finishes. A fixed check keeps the pending queue only while declaration checks can still need it.
+// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing and counts checked sources and matches resolution aliases through the cached disk while listing names. Small edits copy the index once per changed text up to a fixed limit. Only those edits need inspection for complete replacement. Larger batches resolve the graph once and can detach old trees in two linear passes. A fixed check records other replaced modules while collecting pending signatures on a possible large reload. Above the replacement limit it scans current files and prior edges at most once if any signature remains. It queues each replaced module at most once to skip old emits with no surviving reader. Leaving a fixed check materializes deferred outputs in one pass unless upstream supplied a fresh or restored snapshot.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal text shares its held parse across the replacement limit. Only the unchanged generation can reuse a clear global stage. The command still reports and emits on each request. A reload compares an acknowledged list in order and copies its prefix only at the first mismatch. In-place edits preserve membership, script kinds and check directives. A fixed check can keep the loaded graph and start fresh when no checked text survives or a full semantic restart is already known. Partial updates compare declarations only while results can survive. Fixed checks skip the extra script walk.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement, and tells its owner at that point. Every other load tells it after the comparison. Its reading table holds at most one entry per prior source until construction finishes. The reader index and traversal queue expire after filtering and each has at most one entry per replaced module. A fixed check keeps the pending output queue only while declaration checks can still need it.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   wasFixed := c.state.fixedCheckOnly
@@ -365,6 +368,9 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     c.state.restore(nil)
   }
   read := since()
+  if program != c.program {
+    c.globalsClear = false
+  }
   c.program = program
   c.rested = false
   started = process.Now()
@@ -392,9 +398,10 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     c.options.Retired()
   }
 
-  view := &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state}
+  view := &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state, globalsClear: c.globalsClear}
   emit.Program, emit.View, emit.Command, emit.Config = program, view, c.command, c.config
   status, output := process.Emit(ctx, emit)
+  c.globalsClear = view.globalsClear
   // Only Diagnostics clients ask for paths and moved declarations. Here
   // recovery and script scheduling have already taken what they need (#3263).
   c.state.checkedPaths, c.state.moved = nil, nil
@@ -1018,11 +1025,24 @@ type incrementalProgram = incremental.Program
 // residentProgram serves the command from its held incremental state.
 type residentProgram struct {
   *incrementalProgram
-  state *ResidentDiagnostics
+  state        *ResidentDiagnostics
+  globalsClear bool
   // refused says that the emit left out an output that could not be written.
   refused bool
   // declarationsChecked records a full pass even when it found errors.
   declarationsChecked bool
+}
+
+// Checking can add globals to the pool after this stage. Upstream caches
+// them with the file that raised them. Asking the pool again would stop
+// the command before it reads those file results (#3523).
+func (p *residentProgram) GetGlobalDiagnostics(ctx context.Context) []*innerast.Diagnostic {
+  if p.globalsClear {
+    return nil
+  }
+  found := p.incrementalProgram.GetGlobalDiagnostics(ctx)
+  p.globalsClear = len(found) == 0 && ctx.Err() == nil
+  return found
 }
 
 func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {

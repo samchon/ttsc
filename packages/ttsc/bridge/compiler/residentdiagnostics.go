@@ -626,6 +626,11 @@ func (s *ResidentDiagnostics) begin(ctx context.Context, program *Program, repla
 // every file when file is nil.
 func (s *ResidentDiagnostics) semantic(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
   s.compare(ctx)
+  // An unchanged report needs no checker, even when the previous check
+  // raised a global. Recovery below can still withdraw cached files (#3523).
+  if s.checked == 0 && len(s.unlocated) == 0 {
+    return s.wrapper.GetSemanticDiagnostics(ctx, file)
+  }
   program := s.wrapper.GetProgram()
   checking := checkingProgram(ctx, program)
   s.checkThrough(ctx, checking)
@@ -637,13 +642,10 @@ func (s *ResidentDiagnostics) semantic(ctx context.Context, file *innerast.Sourc
   return answer
 }
 
-// checkingProgram returns the Program whose checkers must check program's
-// files. That is program itself unless comparing declarations made its checkers
-// raise a report without a location. They raise it once, so the check that
-// follows would neither store it with the file that needs it nor tell whether
-// one does. A Program over the same files with checkers of its own is returned
-// then. The semantic stage starts only without such a report, so any there is
-// now comes from the comparison.
+// checkingProgram shares the files with fresh checkers if comparing
+// declarations or an earlier check already raised a global diagnostic.
+// Checkers raise it once. Reusing them would lose the diagnostic from
+// the file that needs it when rebuilding a discarded result.
 func checkingProgram(ctx context.Context, program *Program) *Program {
   if len(program.GetGlobalDiagnostics(ctx)) == 0 {
     return program
@@ -875,33 +877,43 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
   var unsettled map[tspath.PathKey]struct{}
   settled := s.globals == nil && !s.restart
   var pending []pendingSignature
+  // Only a reload can exceed the in-place limit. Keep its changed modules
+  // separate from the subset that needs an old declaration (#3524).
+  trace := s.fixedCheckOnly && len(edits) == 0 && len(program.GetSourceFiles()) > maxFileReplacements
+  var otherModules []tspath.PathKey
   replacements := 0
   for replaced := range replacedSources(program, prior, edits) {
     replacements++
-    if !usesDeclarationSignature(replaced) {
+    implementation := usesDeclarationSignature(replaced)
+    if !implementation && !trace {
       continue
     }
     info, ok := old.fileInfos.Load(replaced.PathKey())
-    if !ok || info.Signature() != info.Version() {
+    if !ok {
       continue
     }
-    if !settled {
-      return
+    if implementation && info.Signature() == info.Version() {
+      if !settled {
+        return
+      }
+      if unsettled == nil {
+        // No query has compared these changes yet.
+        unsettled = old.dependentsOf(old.changedFiles.Range)
+      }
+      if _, skip := unsettled[replaced.PathKey()]; !skip {
+        pending = append(pending, pendingSignature{replaced, info})
+        continue
+      }
     }
-    if unsettled == nil {
-      // No query has compared these changes yet.
-      unsettled = old.dependentsOf(old.changedFiles.Range)
+    if trace && !info.AffectsGlobalScope() {
+      otherModules = append(otherModules, replaced.PathKey())
     }
-    if _, skip := unsettled[replaced.PathKey()]; skip {
-      continue
-    }
-    pending = append(pending, pendingSignature{replaced, info})
   }
   // The reload boundary counts changed texts. Declaration files and
   // already computed signatures can leave just one old emit that would
   // wake the previous checkers for the entire batch (#3434).
-  if s.fixedCheckOnly && replacements > maxFileReplacements && len(pending) != 0 {
-    pending = old.withReaders(program, pending)
+  if trace && replacements > maxFileReplacements && len(pending) != 0 {
+    pending = old.withReaders(program, pending, otherModules)
   }
   storeDeclarationSignatures(ctx, prior, old, pending)
 }
@@ -911,14 +923,21 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
 // (#3428). A cycle of changed modules alone has no such reader (#3430).
 //
 // Start at current files outside the batch and at global declarations.
-// Follow the old forward edges through the batch once. This avoids building
-// a reverse index on the outgoing generation and keeps emit order intact.
-func (s incrementalSnapshot) withReaders(program *Program, pending []pendingSignature) []pendingSignature {
-  unread := make(map[tspath.PathKey]bool, len(pending))
+// Follow the old forward edges through all replaced modules, including
+// declaration files and implementations with stored signatures. A false
+// entry stays in unread so the root scan cannot visit it again (#3524).
+func (s incrementalSnapshot) withReaders(program *Program, pending []pendingSignature, otherModules []tspath.PathKey) []pendingSignature {
+  unread := make(map[tspath.PathKey]bool, len(pending)+len(otherModules))
   for _, entry := range pending {
     if !entry.info.AffectsGlobalScope() {
       unread[entry.file.PathKey()] = true
     }
+  }
+  if len(unread) == 0 {
+    return pending
+  }
+  for _, path := range otherModules {
+    unread[path] = true
   }
   references := s.references()
   var queue []tspath.PathKey
