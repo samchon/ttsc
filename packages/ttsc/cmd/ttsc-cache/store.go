@@ -170,6 +170,11 @@ func (store *artifactStore) readPackMarker(owner string, pack packageartifacts.P
   if err != nil {
     return nil, err
   }
+  return store.openPackMarker(name, pack, info)
+}
+
+// openPackMarker binds a pack's receipt to the entry observed by Lstat.
+func (store *artifactStore) openPackMarker(name string, pack packageartifacts.Pack, info os.FileInfo) (os.FileInfo, error) {
   expected := pack.SHA256 + "\n"
   if !info.Mode().IsRegular() || info.Size() != int64(len(expected)) {
     return nil, fmt.Errorf("invalid admission marker for pack %s", pack.Name)
