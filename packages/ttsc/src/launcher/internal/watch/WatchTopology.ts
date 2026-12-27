@@ -950,7 +950,7 @@ export class WatchTopology {
       if (hears(base)) continue;
       if (WatchPaths.isDirectory(base)) {
         level.push(base);
-        if (!recursive) flat.add(base);
+        if (!recursive || declared?.flatRoots?.has(base)) flat.add(base);
       } else awaited.push(base);
     }
     this.pendingRoots.expect(
