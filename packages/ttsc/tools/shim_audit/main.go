@@ -42,8 +42,8 @@
 //  go run . -fix    -anchor ../../shim/ast -shim ../../shim   # regenerate enum closure
 //  go run . -check  -anchor ../../shim/ast -shim ../../shim   # CI gate
 //
-// Selectors and link targets establish references. Function and enum coverage
-// additionally require evidence from the declaration that exports the symbol.
+// Only public declarations establish which compiler types and operations a
+// plugin can name. Private references do not contribute to the surface.
 package main
 
 import (
@@ -216,34 +216,34 @@ func newLinknameRe(prefix string) *regexp.Regexp {
     `([A-Za-z0-9_/]+)\.(?:\(\*?[A-Za-z0-9_]+\)\.)?([A-Za-z0-9_]+)`)
 }
 
-// shimSurface separates the symbols mentioned in bridge source from functions
-// a caller can actually name. A private call does not publish its callee.
+// shimSurface keeps candidate exports until the compiler packages are loaded.
+// The linked functions have a separate signature check in checkLinknameSignatures.
 type shimSurface struct {
   reachable
   functions  reachable
-  forwarders map[forwarder]bool
+  candidates map[*ast.Ident]flowType
+  files      map[string][]*ast.File
+  fset       *token.FileSet
   producers  *producerSurface
 }
 
-// A wrapper must preserve all arguments and results, even when Go permits a
-// call to discard a result or omit variadic arguments (samchon/ttsc#3339).
-type forwarder struct {
-  pkg, name       string
-  params, results int
-  variadic        bool
+func (s shimSurface) has(pkg, name string) bool {
+  return s.reachable.has(pkg, name) || s.functions.has(pkg, name)
 }
 
-// scanShimReachable collects references and exports in one parse per file.
+// scanShimReachable collects export candidates in one parse per file.
 func scanShimReachable(shimRoot string) (shimSurface, error) {
-  r := shimSurface{reachable: reachable{}, functions: reachable{}, forwarders: map[forwarder]bool{}}
-  fset := token.NewFileSet()
+  r := shimSurface{
+    functions: reachable{}, candidates: map[*ast.Ident]flowType{},
+    files: map[string][]*ast.File{}, fset: token.NewFileSet(),
+  }
   scanDir := func(dir, owner string) error {
     paths, err := shimSourceFiles(filepath.Join(shimRoot, dir))
     if err != nil {
       return err
     }
     for _, p := range paths {
-      f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution|parser.ParseComments)
+      f, err := parser.ParseFile(r.fset, p, nil, parser.SkipObjectResolution|parser.ParseComments)
       if err != nil {
         return fmt.Errorf("%s: %w", p, err)
       }
@@ -262,20 +262,7 @@ func scanShimReachable(shimRoot string) (shimSurface, error) {
         alias[name] = suffix
       }
       r.collectFunctions(f, owner, alias)
-      ast.Inspect(f, func(n ast.Node) bool {
-        sel, ok := n.(*ast.SelectorExpr)
-        if !ok {
-          return true
-        }
-        id, ok := sel.X.(*ast.Ident)
-        if !ok {
-          return true
-        }
-        if suffix, ok := alias[id.Name]; ok {
-          r.add(suffix, sel.Sel.Name)
-        }
-        return true
-      })
+      r.files[owner] = append(r.files[owner], f)
     }
     return nil
   }
@@ -320,8 +307,8 @@ func (s shimSurface) collectFunctions(file *ast.File, owner string, imports map[
           if !ok {
             continue
           }
-          if id, ok := sel.X.(*ast.Ident); ok && imports[id.Name] != "" {
-            s.functions.add(imports[id.Name], sel.Sel.Name)
+          if id, ok := ast.Unparen(sel.X).(*ast.Ident); ok && imports[id.Name] != "" {
+            s.candidates[name] = flowType{pkg: imports[id.Name], name: sel.Sel.Name}
           }
         }
       }
@@ -333,7 +320,6 @@ func (s shimSurface) collectFunctions(file *ast.File, owner string, imports map[
         continue
       }
       if match := linknameRe.FindStringSubmatch(comment.Text); match != nil {
-        s.add(match[1], match[2])
         fields := strings.Fields(comment.Text)
         if linked[fields[1]] && !strings.Contains(fields[2], ".(") {
           s.functions.add(match[1], match[2])
@@ -401,7 +387,108 @@ func (s shimSurface) collectForwarder(fn *ast.FuncDecl, owner string, imports ma
       }
     }
   }
-  s.forwarders[forwarder{owner, fn.Name.Name, i, fn.Type.Results.NumFields(), variadic}] = true
+  s.candidates[fn.Name] = flowType{pkg: owner, name: fn.Name.Name}
+}
+
+// bridgeImports reuses the exact packages that supplied the compiler
+// signatures. Loading another copy would give named types different identities.
+type bridgeImports map[string]*types.Package
+
+func (imports bridgeImports) include(pkg *types.Package) {
+  if imports[pkg.Path()] != nil {
+    return
+  }
+  imports[pkg.Path()] = pkg
+  for _, imported := range pkg.Imports() {
+    imports.include(imported)
+  }
+}
+
+func (imports bridgeImports) Import(path string) (*types.Package, error) {
+  if pkg := imports[path]; pkg != nil {
+    return pkg, nil
+  }
+  return nil, fmt.Errorf("package %q is outside the compiler graph", path)
+}
+
+// resolveExports checks the declarations of all target files together. Go
+// permits widening a result to any and assigning a function to an interface.
+// Neither preserves the signature a plugin can call (#3474).
+func (s *shimSurface) resolveExports(inner map[string]*packages.Package) {
+  if len(s.files) == 0 {
+    return
+  }
+  imports := bridgeImports{"unsafe": types.Unsafe}
+  for _, pkg := range inner {
+    imports.include(pkg.Types)
+  }
+  // The native module check diagnoses build errors. Here a missing import
+  // or a declaration for another platform must not stop independent exports
+  // from being checked. Only a resolved, identical signature proves coverage.
+  config := types.Config{
+    Importer: imports, IgnoreFuncBodies: true, DisableUnusedImportCheck: true,
+    Error: func(error) {},
+  }
+  s.reachable = reachable{}
+  functions := reachable{}
+  for pkg, names := range s.functions {
+    functions[pkg] = maps.Clone(names)
+  }
+  s.functions = functions
+  for owner, files := range s.files {
+    info := types.Info{Defs: map[*ast.Ident]types.Object{}}
+    bridge, _ := config.Check("bridge/"+owner, s.fset, files, &info)
+    for id, obj := range info.Defs {
+      if obj == nil || !obj.Exported() || obj.Parent() != bridge.Scope() {
+        continue
+      }
+      if name, ok := obj.(*types.TypeName); ok {
+        if alias, ok := name.Type().(*types.Alias); ok {
+          s.collectAlias(alias)
+        }
+        continue
+      }
+      target, ok := s.candidates[id]
+      if !ok || inner[target.pkg] == nil {
+        continue
+      }
+      fn, ok := inner[target.pkg].Types.Scope().Lookup(target.name).(*types.Func)
+      if ok && types.Identical(obj.Type().Underlying(), fn.Signature()) {
+        functions.add(target.pkg, target.name)
+      }
+    }
+  }
+}
+
+// Follow public aliases through private names as gen_facade.newAliasIndex
+// does. A specialization only names one instance of a generic type.
+func (s shimSurface) collectAlias(export *types.Alias) {
+  params := export.TypeParams()
+  for t := export.Rhs(); ; {
+    var args *types.TypeList
+    switch value := t.(type) {
+    case *types.Alias:
+      args = value.TypeArgs()
+    case *types.Named:
+      args = value.TypeArgs()
+    default:
+      return
+    }
+    if pkg, name, internal := namedInfo(t); internal && args.Len() == params.Len() {
+      same := true
+      for i := range params.Len() {
+        same = same && types.Identical(params.At(i), args.At(i))
+      }
+      if same {
+        s.add(pkg, name)
+      }
+    }
+    alias, ok := t.(*types.Alias)
+    if !ok {
+      return
+    }
+    t = alias.Rhs()
+  }
 }
 
 // scanShimEnumExports records constants that an owning shim actually publishes.
@@ -1503,6 +1590,7 @@ func collectGoTypeFlowSeen(typ types.Type, direction flowDirection, pointerLike 
 // analyze runs the upstream closure checks plus the unexported demand-pool scan and
 // returns the deduped findings and pool.
 func analyze(surface shimSurface, inner map[string]*packages.Package, enumExports, familyExports reachable) (findings, unexportedPool []finding) {
+  surface.resolveExports(inner)
   r := surface.reachable
   findings, unexportedPool = addExposedMethodFlow(r, inner, surface.producers)
   for suffix, pkg := range inner {
@@ -1573,9 +1661,6 @@ func analyze(surface shimSurface, inner map[string]*packages.Package, enumExport
     }
     for key, names := range constsByType {
       tk := typeKey[key]
-      if !r.has(tk[0], tk[1]) {
-        continue // the enum type itself isn't exposed; not a closure gap
-      }
       // Tier by partial exposure: an enum with SOME members already
       // re-exported but not all is the near-certain bug class
       // (e.g. SignatureKindCall present, SignatureKindConstruct absent).
@@ -1597,6 +1682,11 @@ func analyze(surface shimSurface, inner map[string]*packages.Package, enumExport
           previouslyExposed = true
           break
         }
+      }
+      // A bridge can expose members without publishing the type itself.
+      // Generation must still preserve every sibling of that family.
+      if !r.has(tk[0], tk[1]) && exposed == 0 && !previouslyExposed {
+        continue
       }
       if exposed == 0 && !previouslyExposed {
         kind = "ENUM?"
@@ -1622,21 +1712,14 @@ func analyze(surface shimSurface, inner map[string]*packages.Package, enumExport
       if sig.Recv() != nil || sig.TypeParams() != nil {
         continue
       }
-      if surface.functions.has(suffix, name) ||
-        surface.forwarders[forwarder{suffix, name, sig.Params().Len(), sig.Results().Len(), sig.Variadic()}] {
-        continue
-      }
-      // ESCAPE: an exported type in this func's signature that isn't aliased —
-      // a plugin could obtain/pass the value but cannot name its type. This must
-      // cover free functions, not just methods: `func GetFoo() *UnexposedType`
-      // is invisible to the FUNC check (its result isn't reachable) yet leaks an
-      // unnameable type.
+      // An inferred function variable can return a value whose type no
+      // bridge names. Check the signature even for covered functions (#3474).
       for _, esc := range escapingTypes(sig, r) {
         findings = append(findings, finding{"ESCAPE", esc[0], esc[1],
           "appears in exported func " + name + " but is not aliased"})
       }
       // FUNC: every param/result already reachable — usable but not exposed.
-      if tupleReachable(sig.Params(), r) && tupleReachable(sig.Results(), r) {
+      if !surface.has(suffix, name) && tupleReachable(sig.Params(), r) && tupleReachable(sig.Results(), r) {
         findings = append(findings, finding{"FUNC", suffix, name,
           "all params/results already reachable — usable but not exposed"})
       }

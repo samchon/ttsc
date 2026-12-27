@@ -13,16 +13,16 @@ import (
   "golang.org/x/tools/go/packages"
 )
 
-// TestFunctionCoverageRequiresForwarding verifies that a public name cannot
-// combine with an unrelated reference to hide a missing function (#3339).
+// Verifies that a bridge preserves the complete callable signature and
+// forwards each argument to the matching operation (#3339, #3474).
 //
 //  1. Declare compiler operations and reference every one from a bridge.
 //  2. Mix direct forwarders with unrelated or partial implementations.
 //  3. Require the audit to report each missing operation and hidden result.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs the bridge scanner and closure analysis on a temporary bridge and typed compiler declarations.
-// @evidence contracts/testing.md#independent-expectations Only Pair, Print and Save pass every argument in order and preserve all results. New returns a type that the bridge cannot name.
-// @evidence contracts/testing.md#distinguishing-cases Separates same-name collisions, shadowing and partial calls from direct grouped, variadic and void forwarding. TestFunctionCoverageRequiresPublicExports covers aliases and links.
+// @evidence contracts/testing.md#independent-expectations Pair, Print and Save preserve the signatures and arguments. Narrow excludes valid callers and Widen loses the result type. New returns a type that the bridge cannot name.
+// @evidence contracts/testing.md#distinguishing-cases Equal arity catches a count-only check. Aliases and parameter names preserve identity. Other declarations exercise shadowing, partial calls and grouped, variadic and void forwarding.
 // @evidence contracts/testing.md#execution-ownership This Go unit uses the parser and type checker in process with no compiler command or installed host.
 func TestFunctionCoverageRequiresForwarding(t *testing.T) {
   const upstream = `package core
@@ -35,6 +35,8 @@ func Result() int
 func Changed(int) int
 func Reordered(int, int) int
 func Dropped() int
+func Narrow(any) int
+func Widen(int) int
 func Omitted(...int)
 func Pair(int, int) (int, int)
 func Print(...int)
@@ -69,8 +71,11 @@ func Result() (original Local) { return original.Result() }
 func Changed(x int) int { return original.Changed(x + 1) }
 func Reordered(x, y int) int { return original.Reordered(y, x) }
 func Dropped() { original.Dropped() }
+func Narrow(x int) int { return original.Narrow(x) }
+func Widen(x int) any { return original.Widen(x) }
 func Omitted() { original.Omitted() }
-func Pair(x, y int) (int, int) { return (original.Pair)(x, y) }
+type Number = int
+func Pair(x, y Number) (Number, int) { return (original.Pair)(x, y) }
 func Print(xs ...int) { original.Print(xs...) }
 func Save() { original.Save() }
 `
@@ -88,7 +93,8 @@ func Save() { original.Save() }
   }
   want := []string{
     "ESCAPE|core|Hidden", "FUNC|core|Changed", "FUNC|core|Dropped", "FUNC|core|Foreign",
-    "FUNC|core|Omitted", "FUNC|core|Private", "FUNC|core|Reordered", "FUNC|core|Result", "FUNC|core|Shadow",
+    "FUNC|core|Narrow", "FUNC|core|Omitted", "FUNC|core|Private", "FUNC|core|Reordered", "FUNC|core|Result",
+    "FUNC|core|Shadow", "FUNC|core|Widen",
   }
   if !slices.Equal(got, want) {
     t.Fatalf("missing forwarding gaps = %v, want %v", got, want)
