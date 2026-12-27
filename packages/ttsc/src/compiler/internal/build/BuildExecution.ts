@@ -831,18 +831,24 @@ export namespace BuildExecution {
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
     const answer: { reply?: ResidentCompileReply } = {};
-    if (residentCompileServes(execution, reportedOptions))
+    let environment = compilerEnvReader(reportedOptions.env);
+    if (residentCompileServes(execution, reportedOptions, environment)) {
       yield reportedOptions.residentCompile!(
-        compilerCommand(execution, reportedOptions, args),
+        compilerCommand(execution, environment, args),
         execution,
       ).then((reply) => {
         answer.reply = reply;
       });
+      // A declined request can resume after the caller's overrides change.
+      if (answer.reply === undefined)
+        environment = compilerEnvReader(reportedOptions.env);
+    }
     const emitted = runTsgoBuild(
       execution,
       reportedOptions,
       args,
       answer.reply,
+      environment,
     );
     // A source joined that the transform plan did not know. If it belongs to
     // another package, that package's transforms write its output again. After
@@ -1478,7 +1484,7 @@ export namespace BuildExecution {
    * @evidence contracts/portability.md#os-neutral-implementation spawnNative uses the selected executable, separate argv and project cwd; environment composition handles native variable aliases and output text decoding is explicit UTF-8.
    * @evidence contracts/performance.md#efficient-algorithms One argv composition includes delegated option-presence classification, threading/isolation text and argument copies. Environment composition only layers variables; the compiler reads no Node selection, so no runtime capability probe precedes the launch (#1726). Complete capture/decoding and diagnostic normalization follow. Work/storage depend on argument/env/path/report bytes and native child work, without an asserted measured cost ranking.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work This executes the requested compiler pass; equivalence with other phases must be established by orchestration rather than caching a result here.
+   * @evidence contracts/performance.md#reuse-equivalent-work A watch check supplies the environment reader it used to report options. Independent commands take their own snapshot.
    *
    * @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous compiler call has no timeout or output-byte ceiling supplied here. Output/diagnostic records transfer to the caller; delegated file capture attempts cleanup with suppressed errors, so native release and inherited descendants are not certified by returning.
    */
@@ -1487,6 +1493,7 @@ export namespace BuildExecution {
     extraArgs: readonly string[],
     options: RunBuildOptions,
     programFiles?: "displayed" | "hidden",
+    environment?: () => NodeJS.ProcessEnv,
   ): TtscBuildResult {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
     const res = (options.edges?.spawn ?? spawnNative)(
@@ -1498,7 +1505,7 @@ export namespace BuildExecution {
           execution.projectRoot,
           path.dirname(execution.tsconfig),
         ],
-        env: compilerEnv(options.env),
+        env: environment?.() ?? compilerEnv(options.env),
         encoding: "utf8",
         pipe: execution.tsgo.packageJson !== "",
       },
@@ -1562,14 +1569,14 @@ export namespace BuildExecution {
   /** One compiler run as a process starts it, for a host that answers it. */
   function compilerCommand(
     execution: ReturnType<typeof resolveExecutionContext>,
-    options: RunBuildOptions,
+    environment: () => NodeJS.ProcessEnv,
     args: readonly string[],
   ): Parameters<NonNullable<RunBuildOptions["residentCompile"]>>[0] {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
     return {
       args,
       cwd: execution.compilerSelection.compilerArgsCwd,
-      env: compilerEnv(options.env),
+      env: environment(),
     };
   }
 
@@ -1585,6 +1592,7 @@ export namespace BuildExecution {
   function residentCompileServes(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
+    environment: () => NodeJS.ProcessEnv,
   ): boolean {
     if (
       options.residentCompile === undefined ||
@@ -1596,7 +1604,7 @@ export namespace BuildExecution {
       PassthroughFlags.forwardsTerminalTsgoFlag(options)
     )
       return false;
-    const effective = effectiveOptions(execution, options);
+    const effective = effectiveOptions(execution, options, environment);
     return effective !== null && effective("listEmittedFiles") !== true;
   }
 
@@ -1629,18 +1637,20 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#meaningful-documentation The result states when nothing is answered and who runs instead.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The paths are those of the selected execution and cross unchanged.
    * @evidence contracts/performance.md#efficient-algorithms One request; the host updates its Program for the changed files.
-   * @evidence contracts/performance.md#reuse-equivalent-work The host's Program and file list stand for a new load and a listing.
+   * @evidence contracts/performance.md#reuse-equivalent-work The option query and host request share one environment. The host's Program and file list stand for a new load and a listing.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The session owns the host, and the result transfers to the caller.
    */
   export async function residentWatchTypeCheck(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
   ): Promise<TtscBuildResult | undefined> {
-    if (!residentCompileServes(execution, options)) return undefined;
+    const environment = compilerEnvReader(options.env);
+    if (!residentCompileServes(execution, options, environment))
+      return undefined;
     const reply = await options.residentCompile!(
       compilerCommand(
         execution,
-        options,
+        environment,
         checkArgs(execution, ["--noEmit"], options),
       ),
       execution,
@@ -1742,7 +1752,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#meaningful-documentation Native prose states both flags' purpose, the user-option precedence and where the state lives.
    * @evidence contracts/portability.md#os-neutral-implementation The build-info path is a native absolute path passed as one argv element; listed paths are resolved with path.resolve.
    * @evidence contracts/performance.md#efficient-algorithms One effective-option read (a compiler query only for response files) and one compiler run; list separation is linear in stdout lines.
-   * @evidence contracts/performance.md#reuse-equivalent-work The upstream build info carries per-file check results across cycles of one session, and the reported list replaces the topology's own listing.
+   * @evidence contracts/performance.md#reuse-equivalent-work The option query and check share one environment. Upstream build info carries check results across cycles, and the reported list replaces the topology's own listing.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The build-info file belongs to the session that supplied it; the returned list transfers to the caller.
    */
   export function runWatchTypeCheck(
@@ -1750,7 +1760,8 @@ export namespace BuildExecution {
     options: RunBuildOptions,
     buildInfoFile: string | undefined,
   ): TtscBuildResult {
-    const effective = effectiveOptions(execution, options);
+    const environment = compilerEnvReader(options.env);
+    const effective = effectiveOptions(execution, options, environment);
     const incremental = WatchIncrementalArgs.select(
       options,
       effective,
@@ -1759,12 +1770,19 @@ export namespace BuildExecution {
     // The compiler prints `--explainFiles` in place of its file list, so that
     // run reports no membership and the watch lists.
     if (effective?.("explainFiles") === true)
-      return runTsgo(execution, ["--noEmit", ...incremental], options);
+      return runTsgo(
+        execution,
+        ["--noEmit", ...incremental],
+        options,
+        undefined,
+        environment,
+      );
     return runTsgo(
       execution,
       ["--noEmit", "--listFiles", "true", ...incremental],
       options,
       effective?.("listFiles") === true ? "displayed" : "hidden",
+      environment,
     );
   }
 
@@ -1779,7 +1797,7 @@ export namespace BuildExecution {
   function effectiveOptions(
     execution: ReturnType<typeof resolveExecutionContext>,
     options: RunBuildOptions,
-    environment = compilerEnvReader(options.env),
+    environment: () => NodeJS.ProcessEnv,
   ): ReturnType<typeof readEffectiveCompilerOptions> {
     const { compilerArgsCwd } = execution.compilerSelection;
     const question = JSON.stringify(options.passthrough ?? []);
@@ -1977,8 +1995,8 @@ export namespace BuildExecution {
     options: RunBuildOptions,
     args: readonly string[],
     answered?: ResidentCompileReply,
+    environment = compilerEnvReader(options.env),
   ): TtscBuildResult {
-    const environment = compilerEnvReader(options.env);
     const userOptions = effectiveOptions(execution, options, environment);
     const userListedEmitted = userOptions?.("listEmittedFiles") === true;
     const traced = options.onResolutionTrace;

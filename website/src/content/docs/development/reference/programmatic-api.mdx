@@ -223,7 +223,7 @@ The service is resident within one process. It does not share a host across sepa
 
 Construction copies `env` overrides; each operation merges them over its current `process.env`. The resulting environment governs executable selection, compiler option and project-reference inspection, Go source builds for plugins and the native compiler host, child processes, and cleanup. An unrelated override preserves inherited `TTSC_TSGO_BINARY` and `TTSC_BINARY`. The explicit `binary` option takes precedence over `TTSC_TSGO_BINARY`.
 
-For a direct compiler build, a response file can require a separate `--showConfig` command. That command and the build use the same environment snapshot. Reusing the reported options on a later build still gives the new command a fresh environment.
+A response file can require a separate `--showConfig` command. The direct build, watch check or resident compiler request that asks for that report uses the same environment snapshot. A later command gets a fresh environment even when it reuses reported options. If the resident compiler declines a request, the fallback process also reads the current environment.
 
 On Windows, environment names are case-insensitive, so a constructor `ttsc_cache_dir` overrides inherited `TTSC_CACHE_DIR`; within one supplied environment object, the lexicographically first spelling wins. On POSIX, differently cased names remain distinct.
 

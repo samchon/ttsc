@@ -15,6 +15,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 2. Accept a resident reply and then decline one to require a fresh spawn.
  * 3. Show a response file and emit with the same environment. Emit again
  *    after the caller changes its value.
+ * 4. Change the value after reporting options for direct and resident checks
+ *    and a resident emit. Each command must see its report's value.
  *
  * @evidence contracts/testing.md#behavioral-verification BuildExecution selects and runs each command. A getter on the supplied overrides counts copies and the launch owners record the values they receive.
  * @evidence contracts/testing.md#independent-expectations Selecting an explicit compiler needs no environment. Each command needs one snapshot. The option report and emit of one request must agree.
@@ -138,4 +140,52 @@ export async function test_compiler_environment_is_prepared_only_for_a_command()
     "spawn shown",
     "spawn later",
   ]);
+  const resident: RunBuildOptions = {
+    ...response,
+    residentCompile: async (command) => {
+      received.push(`resident ${command.env.TTSC_TEST_PROJECTION}`);
+      return checked;
+    },
+  };
+  for (const mode of ["check", "resident check", "resident emit"]) {
+    const before = reads;
+    received.length = 0;
+    value = "original";
+    const result = await answerCommands(
+      (command) => {
+        assert.ok(command.args.includes("--showConfig"));
+        received.push(`show ${command.env.TTSC_TEST_PROJECTION}`);
+        value = "changed";
+        return { stdout: '{"compilerOptions":{"strict":true}}' };
+      },
+      () => {
+        if (mode === "check")
+          return BuildExecution.runWatchTypeCheck(
+            select(response),
+            response,
+            undefined,
+          );
+        if (mode === "resident check")
+          return BuildExecution.residentWatchTypeCheck(
+            select(resident),
+            resident,
+          );
+        return WatchInputPublication.runAsync(
+          BuildExecution.runPreparedEmitSteps(
+            resident,
+            select(resident),
+            checked,
+            [],
+            timing,
+          ),
+        );
+      },
+    );
+    assert.equal(result?.status, 0, mode);
+    assert.equal(reads - before, 1, `duplicate environment for ${mode}`);
+    assert.deepEqual(received, [
+      "show original",
+      mode === "check" ? "spawn original" : "resident original",
+    ]);
+  }
 }

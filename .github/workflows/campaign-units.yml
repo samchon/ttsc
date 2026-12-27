@@ -4144,6 +4144,14 @@ jobs:
             git restore --source=d4c8496264ec7b3e19bdf82f8656e97ffb4c9597 --worktree -- @environmentOwners
             if ($LASTEXITCODE) { throw 'Cannot restore the former environment preparation' }
             Invoke-AuditedUnits 'd4c849626' @($compilerEnvironment)
+            git restore --source=ce5cd66db5005274cf797563920927b658098619 --worktree -- @environmentOwners
+            if ($LASTEXITCODE) { throw 'Cannot restore the direct build correction' }
+            Invoke-AuditedUnits 'ce5cd66db' @([pscustomobject]@{
+              issue = '3491'
+              unit = 'test-ttsc'
+              name = $compilerEnvironment.name
+              reason = 'duplicate environment for check'
+            })
           } finally {
             git restore --source=HEAD --worktree -- @environmentOwners
             if ($LASTEXITCODE) { throw 'Cannot restore compiler environment sharing' }
