@@ -8,6 +8,7 @@ import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
 import type { StartHostProcess } from "./StartHostProcess";
+import { parseHostWitnesses } from "./parseHostWitnesses";
 import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
 /**
@@ -41,7 +42,7 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * the replies exactly as the client's lists do. A release ends that list even
  * if the host includes file names in its final reply for the project.
  *
- * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle; invalid framing or shape retires the stream so a delayed reply cannot answer a different cycle.
+ * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle. Invalid framing or shape retires the stream. Conflicting hashes leave their input declared without reusable evidence.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Protocol validation uses the declared reply fields, and transport failure is rejection rather than a fabricated successful check or a consumer-specific recovery.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain FIFO ownership, retirement, caller disposal and the absence of request bounds, following the documentation skill.
@@ -668,18 +669,14 @@ function parseHostInputs(
   if (files === undefined && hashes === undefined) return {};
   if (
     !Array.isArray(files) ||
-    !files.every((file) => typeof file === "string" && path.isAbsolute(file)) ||
-    (hashes !== undefined && !isRecord(hashes))
+    !files.every((file) => typeof file === "string" && path.isAbsolute(file))
   )
     return undefined;
-  const hostInputHashes: Record<string, string | null> = {};
-  for (const [file, hash] of Object.entries(hashes ?? {})) {
-    if (hash !== null && typeof hash !== "string") return undefined;
-    hostInputHashes[path.resolve(file)] = hash;
-  }
+  const witnesses = parseHostWitnesses(hashes, "hash");
+  if (witnesses.malformed) return undefined;
   return {
     hostInputs: (files as string[]).map((file) => path.resolve(file)),
-    hostInputHashes,
+    hostInputHashes: witnesses.values ?? {},
   };
 }
 

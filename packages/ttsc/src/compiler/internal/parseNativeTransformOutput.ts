@@ -4,6 +4,7 @@ import type { ITtscCompilerDiagnostic } from "../../structures/ITtscCompilerDiag
 import type { ITtscCompilerTransformation } from "../../structures/ITtscCompilerTransformation";
 import type { ResidentTransformDelta } from "./ResidentTransformDelta";
 import { parseEnvironmentInputs } from "./parseEnvironmentInputs";
+import { parseHostWitnesses } from "./parseHostWitnesses";
 
 /**
  * Parse the JSON envelope written by the native transform host to stdout.
@@ -33,7 +34,10 @@ import { parseEnvironmentInputs } from "./parseEnvironmentInputs";
  * strict too: dropping a malformed entry would hide an input, so a malformed
  * `environmentInputs` section fails the response.
  *
- * @evidence contracts/common.md#principled-implementation Required source output is decoded as an object of strings; advisory members are retained only by their declared shape with literal source keys stored as own data properties, while malformed observation exemptions fail rather than authorize reuse.
+ * A conflict between spellings of one host input withdraws the disputed
+ * witness and any unavailable exemption. The input stays declared (#3461).
+ *
+ * @evidence contracts/common.md#principled-implementation Required source output is a record of strings. Advisory members retain literal source keys. Host witnesses require agreement after normalization and conflicts withdraw observation authority.
  * @evidence contracts/common.md#clear-and-simple-design This decoder owns the wire shape independently of process execution and proof revalidation; private helpers validate the distinct optional sections.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing or malformed source output is never synthesized; omission of optional metadata cannot create observation authority.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish source-shape errors from JSON error context and explain advisory filtering, literal source-key retention and stricter observation limits; returned fields distinguish source text from producer claims.
@@ -112,8 +116,12 @@ export function parseNativeTransformOutput(
     ) {
       throw new Error("ttsc: invalid native observation-completeness marker");
     }
+    const hashes = parseHostWitnesses(parsed.hostInputHashes, "hash");
+    const targets = parseHostWitnesses(parsed.hostInputRealpaths, "realpath");
     const hostInputProofFailures = parseObservationUnavailable(
       parsed.hostInputProofFailures,
+      hashes.conflicts,
+      targets.conflicts,
     );
     const delta = parseDelta(parsed.delta);
     const dependencies = parseDependencyLists(
@@ -125,10 +133,6 @@ export function parseNativeTransformOutput(
       : parseFileList(parsed.dependenciesComplete);
     const graphReport = parseReferenceGraph(parsed.graph);
     const environmentInputs = parseEnvironmentInputs(parsed.environmentInputs);
-    const hostInputHashes = parseHostInputHashes(parsed.hostInputHashes);
-    const hostInputRealpaths = parseHostInputRealpaths(
-      parsed.hostInputRealpaths,
-    );
     const hostInputs = parseFileList(parsed.hostInputs);
     const sourceMaps = parseSourceMaps(parsed.sourceMaps, parsed.typescript);
     const volatile = parseFileList(parsed.volatile);
@@ -138,12 +142,18 @@ export function parseNativeTransformOutput(
       ...(dependenciesComplete === undefined ? {} : { dependenciesComplete }),
       ...(environmentInputs === undefined ? {} : { environmentInputs }),
       ...graphReport,
-      ...(hostInputHashes === undefined ? {} : { hostInputHashes }),
-      ...(hostInputRealpaths === undefined ? {} : { hostInputRealpaths }),
+      ...(hashes.values === undefined
+        ? {}
+        : { hostInputHashes: hashes.values }),
+      ...(targets.values === undefined
+        ? {}
+        : { hostInputRealpaths: targets.values }),
       ...(hostInputProofFailures === undefined
         ? {}
         : { hostInputProofFailures }),
-      ...(parsed.observationsComplete === false
+      ...(parsed.observationsComplete === false ||
+      hashes.conflicts !== undefined ||
+      targets.conflicts !== undefined
         ? { observationsComplete: false as const }
         : {}),
       ...(hostInputs === undefined ? {} : { hostInputs }),
@@ -204,6 +214,8 @@ function parseDelta(value: unknown): ResidentTransformDelta | undefined {
  */
 function parseObservationUnavailable(
   value: unknown,
+  hashConflicts: ReadonlySet<string> | undefined,
+  targetConflicts: ReadonlySet<string> | undefined,
 ): Record<string, "observation-unavailable"> | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -214,7 +226,9 @@ function parseObservationUnavailable(
     if (!path.isAbsolute(file) || reason !== "observation-unavailable") {
       throw new Error("ttsc: invalid native host-observation failure entry");
     }
-    output[path.resolve(file)] = reason;
+    const key = path.resolve(file);
+    if (!hashConflicts?.has(key) && !targetConflicts?.has(key))
+      output[key] = reason;
   }
   return Object.keys(output).length === 0 ? undefined : output;
 }
@@ -269,49 +283,6 @@ function parseSourceMaps(
       file,
       candidate as unknown as ITtscCompilerTransformation.ISourceMap,
     );
-  }
-  return Object.keys(output).length === 0 ? undefined : output;
-}
-
-/** Parse native evaluation-time SHA-256/null host-input fingerprints. */
-function parseHostInputHashes(
-  value: unknown,
-): Record<string, string | null> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const output: Record<string, string | null> = {};
-  for (const [file, hash] of Object.entries(value)) {
-    if (
-      !path.isAbsolute(file) ||
-      (hash !== null &&
-        (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)))
-    ) {
-      continue;
-    }
-    output[path.resolve(file)] = hash;
-  }
-  return Object.keys(output).length === 0 ? undefined : output;
-}
-
-/** Parse native evaluation-time realpath/null host-input identities. */
-function parseHostInputRealpaths(
-  value: unknown,
-): Record<string, string | null> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return undefined;
-  }
-  const output: Record<string, string | null> = {};
-  for (const [file, realpath] of Object.entries(value)) {
-    if (
-      !path.isAbsolute(file) ||
-      (realpath !== null &&
-        (typeof realpath !== "string" || !path.isAbsolute(realpath)))
-    ) {
-      continue;
-    }
-    output[path.resolve(file)] =
-      realpath === null ? null : path.resolve(realpath as string);
   }
   return Object.keys(output).length === 0 ? undefined : output;
 }
