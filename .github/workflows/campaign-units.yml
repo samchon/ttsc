@@ -130,6 +130,30 @@ jobs:
           require "managed recovery copies took priority over completed archives"
           require "A rewritten inline script retained its seeded external map"
           require "single-file watch accepted a cut list after config reload" "single-file emit borrowed the previous selection's last path"
+
+          before=5b5340cee2221538ee7a92b8cd474c4216d564d8
+          through=2ec5a94f63bd2f40e471383af1912a4ae1e8d0ac
+          git merge-base --is-ancestor "$through" HEAD
+          added=$(git diff --name-only --diff-filter=A "$before" "$through" -- tests/test-ttsc/src/features)
+          mapfile -t files <<< "$added"
+          baseline "$before" "${files[@]}" \
+            packages/ttsc/driver/{declaration_emit_keeps_augmentation_imports,emit_callbacks_keep_parsed_dependencies}_test.go \
+            packages/ttsc/bridge/compiler/resident_compilation_keeps_a_rested_program_test.go
+          reproduce go test -count=1 -v -run '^Test(EmitCallbacksKeepParsedDependencies|DeclarationEmitKeepsAugmentationImports)$' ./packages/ttsc/driver
+          require "callback graph lost parsed dependency" "callback build information lost parsed dependency"
+          require "second load borrowed rewritten import" "declaration lost augmentation import"
+          reproduce env GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationKeepsARestedProgram$' .
+          require "rest replaced a Program that only replayed cached diagnostics"
+          build_ttsc
+          units=$(sed -n 's|^.*/\(test_.*\.ts\)$|\1|p' <<< "$added" | paste -sd,)
+          reproduce pnpm --filter @ttsc/test-ttsc start --include="$units"
+          require "the last mode reused the previous import answer" "the declaration hid the first source candidate"
+          require "a bare builtin hid an installation" "the warm watch kept an answer from a different selection"
+          require "the failed report omitted the implicit helper" "empty reports lost implicit imports"
+          require "the writer ran before checking the implicit helper" "shown root resolved from project cwd"
+          require "runtime layout lost the carried script owner" "retry inherited the rejected attempt's writes"
+          require "managed recovery repeated input recording" "seed reread malformed bytes"
+          require "failed restoration replayed the same record at admission"
           exit "$failed"
       - name: Restore the pushed revision
         id: candidate
@@ -147,12 +171,19 @@ jobs:
           cases+='|InputReplay|HostInputReplay|SourceInputReplay|SessionAdvance|SessionApplyAll|SessionParses|SessionReuses'
           cases+='|.*(AcknowledgedFiles|ProgramFiles|FileList)'
           cases+='|IncrementalEmit|EmitIncremental|TransformGraph'
+          cases+='|SessionDiagnostics|DiagnosticsPreserveNativeOrderAndPhase|EmitConfinesOutputsToTheConfiguredDirectories'
+          cases+='|DriverProgramSourcesAndRawEmit|EmitCallbacks|DeclarationEmit|Lend'
           go test -count=1 -v -run "^Test($cases)" \
             ./packages/ttsc/driver ./packages/ttsc/test/driver ./packages/ttsc/internal/compileserve \
             ./packages/ttsc/utility ./packages/lint/linthost ./packages/ttsc/tools/gen_facade
       - name: Verify retirement, diagnostic reuse and emission
         if: always() && steps.candidate.outcome == 'success'
-        run: GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(RepeatsLateGlobals|TracesReplacedReaders|AnnouncesRetirement|ReportsFollow|Retires|Refreshes|ReusesStableImportDiagnostics|RestartsSemanticDiagnostics|Releases|WritesARefusedOutputAgain)' .
+        run: |
+          cases='RepeatsLateGlobals|TracesReplacedReaders|AnnouncesRetirement|ReportsFollow|Retires|Refreshes'
+          cases+='|ReusesStableImportDiagnostics|RestartsSemanticDiagnostics|Releases|WritesARefusedOutputAgain'
+          cases+='|KeepsARestedProgram|SkipsIsolatedSignatures|SkipsUnreadMixedReloads|SkipsUnreadSignatures'
+          cases+='|SkipsSpentComparisons|DecidesRestartBeforeSignatures|BoundsSignatureWork'
+          GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run "^TestResidentCompilation($cases)" .
       - name: Verify the transform types and runtime owners
         if: always() && steps.candidate.outcome == 'success'
         run: |
@@ -167,7 +198,8 @@ jobs:
           include+=,watch_session_,watch_emit_,watch_asks_a_resident_,compiler_environment_,watch_build_info_,watch_incremental_args_,watch_type_check_,single_file_emit_
           include+=,workspace_transform_,joining_source_,source_imports_,watch_import_answers_,watch_topology_,async_watch_topology_,unresolved_import_watch_
           include+=,place_watch_,sync_watchers_,benchmark_memory_,readprojectconfig_
-          include+=,runtime_incremental_,watch_loop_rechecks_single_file_membership
+          include+=,runtime_incremental_,watch_loop_,silent_import_scan_,watch_import_names_,watch_listing_,imports_lost_
+          include+=,external_emit_provenance_,external_response_refusal_,snapshot_emit_,single_root_,runtimeemitbundle_
           pnpm --filter @ttsc/test-ttsc start --include="$include" || failed=1
           exit "$failed"
       - name: Check generated Go exports
