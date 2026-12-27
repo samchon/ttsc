@@ -3,7 +3,7 @@ import path from "node:path";
 import type {
   ITtscCompilerContext,
   ITtscCompilerTransformation,
-  TtscCompiler,
+  TtscCompilerTransformRequest,
 } from "ttsc";
 import { compilerInputTextHash } from "ttsc/internal/compiler-input";
 
@@ -34,7 +34,7 @@ export function createSuppliedCompilerProject() {
     /** The text of the tsconfig that the request names. */
     config: string;
     context: ITtscCompilerContext;
-    reuse: Parameters<TtscCompiler["transformAsync"]>[0];
+    reuse: TtscCompilerTransformRequest | undefined;
     /** Whether the scratch directory exists while the project compiles. */
     scratch: boolean;
   }[] = [];

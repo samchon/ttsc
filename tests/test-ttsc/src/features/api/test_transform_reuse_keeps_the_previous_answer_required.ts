@@ -5,11 +5,11 @@ import { TtscCompiler } from "../../../../../packages/ttsc/src/TtscCompiler";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that a first lease needs no certificate while a reuse record
- * always names a previous answer for strict consumers (samchon/ttsc#3509).
+ * Verifies that a first lease needs no certificate while a reuse record always
+ * names a previous answer for strict consumers (samchon/ttsc#3509).
  *
  * 1. Start with a lease that rejects a read of the change certificate.
- * 2. Read the public record's previous answer and certify one changed file.
+ * 2. Read the previous answer through the record and the method parameter.
  * 3. Inspect both requests received by the supplied compiler operation.
  *
  * @evidence contracts/testing.md#behavioral-verification The source compiler prepares both requests. The strict test project checks the package type.
@@ -36,11 +36,14 @@ export async function test_transform_reuse_keeps_the_previous_answer_required():
   const previous = await compiler.transformAsync({
     lease,
     get changed(): never {
-      assert.fail("No certificate exists on the first request");
+      return assert.fail("No certificate exists on the first request");
     },
   });
   assert.equal(previous.type, "success", "initial lease read a certificate");
   const kind = (reuse: ITtscCompilerTransformReuse) => reuse.previous.type;
+  type Published = import("ttsc").TtscCompiler;
+  type Argument = NonNullable<Parameters<Published["transformAsync"]>[0]>;
+  const previousKind = (request: Argument) => request.previous.type;
   const reuse: ITtscCompilerTransformReuse = {
     changed: ["a.ts"],
     complete: true,
@@ -48,6 +51,7 @@ export async function test_transform_reuse_keeps_the_previous_answer_required():
     previous,
   };
   assert.equal(kind(reuse), "success");
+  assert.equal(previousKind(reuse), "success");
   assert.equal((await compiler.transformAsync(reuse)).type, "success");
   assert.deepEqual(requests, [
     { lease },

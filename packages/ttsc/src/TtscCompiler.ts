@@ -23,6 +23,7 @@ import type { ITtscCompilerContext } from "./structures/ITtscCompilerContext";
 import type { ITtscCompilerResult } from "./structures/ITtscCompilerResult";
 import type { ITtscCompilerTransformReuse } from "./structures/ITtscCompilerTransformReuse";
 import type { ITtscCompilerTransformation } from "./structures/ITtscCompilerTransformation";
+import type { TtscCompilerTransformRequest } from "./structures/TtscCompilerTransformRequest";
 
 /**
  * The sections of each result a resident host named, which its next answer of
@@ -278,15 +279,15 @@ export class TtscCompiler {
    * the `transform` command's own; a busy or failed host runs the command
    * instead.
    *
-   * With `reuse.previous`, the caller names a result a compiler returned and the
-   * files changed since. A resident host that still holds that result and can
-   * follow the certificate updates its Program by those files and answers with
-   * what differs; the returned result is joined to the named one and equals the
-   * whole answer. Any compiler can name a result another one returned: a host
-   * that does not hold it answers in full. With `reuse.lease`, the owner's
-   * latest request can hold a host past its idle time until
-   * {@link TtscCompiler.release}. Pass just `{ lease }` on the first call
-   * to hold its host without supplying a change certificate.
+   * With `reuse.previous`, the caller names a result a compiler returned and
+   * the files changed since. A resident host that still holds that result and
+   * can follow the certificate updates its Program by those files and answers
+   * with what differs; the returned result is joined to the named one and
+   * equals the whole answer. Any compiler can name a result another one
+   * returned: a host that does not hold it answers in full. With `reuse.lease`,
+   * the owner's latest request can hold a host past its idle time until
+   * {@link TtscCompiler.release}. Pass just `{ lease }` on the first call to
+   * hold its host without supplying a change certificate.
    *
    * @param reuse A held result with its change certificate or an initial lease.
    * @returns Transformation result containing TypeScript text or diagnostics.
@@ -299,17 +300,15 @@ export class TtscCompiler {
    * @evidence contracts/performance.md#reuse-equivalent-work Warm workers retain validated loader caches and the constructor's captured JSON is reused; every invocation adopts its own environment, and a named previous result lets the resident host update its Program by the certified files and send only what differs.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The worker owner releases exclusive listeners on terminal settlement, retires failed/excess workers and bounds idle retention by CPU budget; active requests and their data scale with concurrency and have no implicit deadline. Joined sections are held in a weak map per returned result, and leases last until release.
    */
+  public transformAsync(
+    reuse?: TtscCompilerTransformRequest,
+  ): Promise<ITtscCompilerTransformation>;
+  // Parameters reads the last overload. Keep the v0.41.2 signature there.
+  public transformAsync(
+    reuse?: ITtscCompilerTransformReuse,
+  ): Promise<ITtscCompilerTransformation>;
   public async transformAsync(
-    reuse?:
-      | ITtscCompilerTransformReuse
-      | {
-          lease: object;
-          previous?: never;
-          programGeneration?: never;
-          changed?: never;
-          complete?: never;
-          invalidate?: never;
-        },
+    reuse?: TtscCompilerTransformRequest,
   ): Promise<ITtscCompilerTransformation> {
     try {
       const previous = reuse?.previous;

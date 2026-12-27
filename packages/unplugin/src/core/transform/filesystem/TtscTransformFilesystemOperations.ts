@@ -2,7 +2,7 @@ import type fs from "node:fs";
 import type {
   ITtscCompilerContext,
   ITtscCompilerTransformation,
-  TtscCompiler,
+  TtscCompilerTransformRequest,
 } from "ttsc";
 import type { FilesystemPathIdentityOperations } from "ttsc/path-identity";
 import type { PluginBuildEnvironmentReadings } from "ttsc/plugin-source";
@@ -227,7 +227,7 @@ export interface TtscTransformFilesystemOperations {
    */
   compile?: (
     context: ITtscCompilerContext,
-    reuse: Parameters<TtscCompiler["transformAsync"]>[0],
+    reuse: TtscCompilerTransformRequest | undefined,
   ) => Promise<ITtscCompilerTransformation>;
 
   /**

@@ -8,4 +8,5 @@ export * from "./ITtscPluginCapabilities";
 export * from "./ITtscPluginContributor";
 export * from "./ITtscPluginFactoryContext";
 export * from "./ITtscProjectPluginConfig";
+export * from "./TtscCompilerTransformRequest";
 export * from "./TtscPluginStage";

@@ -134,6 +134,8 @@ const t = await compiler.transformAsync();
 
 For a watch session, pass `{ lease: owner }` on the first call. Pass an `ITtscCompilerTransformReuse` with the required `previous` result and the same lease on later calls. Mark `complete` only when `changed` covers every edit and the file list and configuration stayed fixed. Call `TtscCompiler.release(owner)` when the session ends.
 
+Use `TtscCompilerTransformRequest` to forward either form. For compatibility with 0.41.2, `Parameters<TtscCompiler["transformAsync"]>[0]` still describes an optional reuse record. When that record is present, you can read `previous` directly.
+
 A host that serves other work while it compiles uses this one; `@ttsc/unplugin` does, so a dev server keeps answering requests during a compile. Plugin loading and the native compile both run on the worker, and the worker adopts `process.env` as it is at the call. A host that points `TEMP` at a scratch directory around the call therefore covers the whole transform, and nothing that changes the environment afterward reaches it. Idle workers are kept for the next call, so plugin loading's in-process caches stay warm, and they never keep the process alive.
 
 ### `prepare()`

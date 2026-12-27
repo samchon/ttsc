@@ -3,8 +3,8 @@ import path from "node:path";
 
 import { TtscCompiler } from "../../../../../packages/ttsc/src/TtscCompiler";
 import type { ITtscCompilerContext } from "../../../../../packages/ttsc/src/structures/ITtscCompilerContext";
-import type { ITtscCompilerTransformReuse } from "../../../../../packages/ttsc/src/structures/ITtscCompilerTransformReuse";
 import type { ITtscCompilerTransformation } from "../../../../../packages/ttsc/src/structures/ITtscCompilerTransformation";
+import type { TtscCompilerTransformRequest } from "../../../../../packages/ttsc/src/structures/TtscCompilerTransformRequest";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -319,7 +319,7 @@ export async function test_ttsccompiler_hands_each_operation_its_own_context_and
   const requests: unknown[] = [];
   const ask = async (
     answer: Partial<Answer>,
-    reuse?: ITtscCompilerTransformReuse,
+    reuse?: TtscCompilerTransformRequest,
   ): Promise<ITtscCompilerTransformation> =>
     // Any compiler can go on from a result another one returned.
     new TtscCompiler(
