@@ -72,7 +72,7 @@ func TestInputReplayAsksTheEditedFilesFirst(t *testing.T) {
     for index := range edits {
       edits[index] = string(name(step.edited))
     }
-    if kept := program.InputsAreCurrent(counted, edits...); kept != step.kept {
+    if kept := program.InputsAreCurrentAfter(counted, edits...); kept != step.kept {
       t.Errorf("%s: the Program is kept=%t, want %t", step.name, kept, step.kept)
     }
     if reads := counted.asked[name("a.ts")]; reads != 1 {

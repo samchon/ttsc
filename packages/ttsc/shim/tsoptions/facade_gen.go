@@ -177,9 +177,7 @@ func NewParseConfigHost(p0 tscvfs.FS, p1 tsctspath.RootedDirectoryPath) tsctsopt
   return tsctsoptions.NewParseConfigHost(p0, p1)
 }
 
-func NewParsedCommandLine(p0 *tsccore.CompilerOptions, p1 []tsctspath.RootedFilePath, p2 []*tsccore.ProjectReference, p3 tsctspath.RootedDirectoryPath, p4 tsctspath.CaseSensitivity) *tsctsoptions.ParsedCommandLine {
-  return tsctsoptions.NewParsedCommandLine(p0, p1, p2, p3, p4)
-}
+var NewParsedCommandLine func(*tsccore.CompilerOptions, []tsctspath.RootedFilePath, []*tsccore.ProjectReference, tsctspath.RootedDirectoryPath, tsctspath.CaseSensitivity) *tsctsoptions.ParsedCommandLine = tsctsoptions.NewParsedCommandLine
 
 func NewTsconfigSourceFileFromFilePath(p0 tsctspath.RootedFilePath, p1 tsctspath.PathKey, p2 string) *tsctsoptions.TsConfigSourceFile {
   return tsctsoptions.NewTsconfigSourceFileFromFilePath(p0, p1, p2)
@@ -193,9 +191,7 @@ func ParseBuildCommandLine(p0 []string, p1 tscvfs.FS, p2 tsctspath.RootedDirecto
   return tsctsoptions.ParseBuildCommandLine(p0, p1, p2)
 }
 
-func ParseBuildOptions(p0 string, p1 any, p2 *tsccore.BuildOptions) {
-  tsctsoptions.ParseBuildOptions(p0, p1, p2)
-}
+var ParseBuildOptions func(string, any, *tsccore.BuildOptions) = tsctsoptions.ParseBuildOptions
 
 func ParseCommandLine(p0 []string, p1 tscvfs.FS, p2 tsctspath.RootedDirectoryPath) *tsctsoptions.ParsedCommandLine {
   return tsctsoptions.ParseCommandLine(p0, p1, p2)
@@ -245,9 +241,7 @@ func ParseTristate(p0 any) tsccore.Tristate {
   return tsctsoptions.ParseTristate(p0)
 }
 
-func ParseTypeAcquisition(p0 string, p1 any, p2 *tsccore.TypeAcquisition) {
-  tsctsoptions.ParseTypeAcquisition(p0, p1, p2)
-}
+var ParseTypeAcquisition func(string, any, *tsccore.TypeAcquisition) = tsctsoptions.ParseTypeAcquisition
 
 type ParsedBuildCommandLine = tsctsoptions.ParsedBuildCommandLine
 
@@ -269,9 +263,7 @@ type SourceOutputAndProjectReference = tsctsoptions.SourceOutputAndProjectRefere
 
 type TSConfig = tsctsoptions.TSConfig
 
-func TargetToLibMap() map[tsccore.ScriptTarget]string {
-  return tsctsoptions.TargetToLibMap()
-}
+var TargetToLibMap func() map[tsccore.ScriptTarget]string = tsctsoptions.TargetToLibMap
 
 type TsConfigSourceFile = tsctsoptions.TsConfigSourceFile
 

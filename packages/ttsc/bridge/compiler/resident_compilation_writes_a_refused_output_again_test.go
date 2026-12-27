@@ -156,7 +156,7 @@ func TestResidentCompilationWritesARefusedOutputAgain(t *testing.T) {
     project := openResidentProject(t, nil, `"strict":true,"incremental":true`)
     project.compile("first", ResidentChange{})
     project.disk.refused = []string{script}
-    result := EmitFreshWithBuildInfo(context.Background(), project.program(), EmitOptions{}, nil)
+    result := EmitFreshWithBuildInfo(context.Background(), project.program(), EmitOptions{})
     if len(result.Diagnostics) != 1 || result.Diagnostics[0].Code() != 5033 {
       t.Errorf("a fresh emit reports %v", result.Diagnostics)
     }
@@ -192,7 +192,7 @@ func TestResidentCompilationWritesARefusedOutputAgain(t *testing.T) {
       return incremental.NewProgram(program, nil, incremental.CreateHost(program.Host()), time.Now, false).Emit(context.Background(), EmitOptions{})
     }
     own := func(program *Program) *EmitResult {
-      return EmitFreshWithBuildInfo(context.Background(), program, EmitOptions{}, nil)
+      return EmitFreshWithBuildInfo(context.Background(), program, EmitOptions{})
     }
     for _, options := range []string{
       `"strict":true,"incremental":true`,

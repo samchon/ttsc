@@ -106,6 +106,16 @@ When the compiler source supplies the batch hook, ttsc adds it to the last `-tag
 
 When that directory is present, the build uses the `ttsc_compiler_batch` Go tag and connects `shim/compiler.BeginBatch` to `<compiler module>/internal/batch.Begin`. Without the tag, `BeginBatch` supplies callable no-ops. Native hosts receive `TTSC_BATCH=1` for one-shot commands. `driver.LoadProgram` and `@ttsc/lint check` request a callback from `BeginBatchOnceForProgram` before creating a Program. When that callback exists, they bind the Program and run the callback before checking. Resident hosts keep the ordinary binding schedule.
 
+### Updating a Go plugin from ttsc 0.41.2
+
+Keep your existing calls to `Program.InputsAreCurrent`. If you know which absolute paths changed, pass them to `InputsAreCurrentAfter` to check those inputs first. A successful check still covers all recorded inputs.
+
+Pass current source files to `Program.DiagnosticsForFiles` to check them individually. A nil slice requests the whole project, including linked checks. An empty slice returns only recorded driver failures.
+
+The `shim/compiler` functions `EmitFreshWithBuildInfo` and `EmitFromBuildInfo` keep their original signatures. If your host filters semantic diagnostics, use `EmitFreshWithBuildInfoFiltered` or `EmitFromBuildInfoFiltered` to apply that policy to `noEmitOnError`.
+
+The scanner and options parser keep their function variables. You can now name their parameter and result types through `shim/core`, including `LanguageVariant`, `UTF16Offset`, `ProjectReference` and `ScriptTarget`.
+
 ### Migrating a plugin from TypeScript 7.0
 
 Remove the `ttsc_typescript_7_1` build constraint from your 7.1 implementation and retire the 7.0 variant. The build no longer sets that tag.

@@ -42,7 +42,22 @@ import (
   "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
 )
 
-// EmitFreshWithBuildInfo emits through a new upstream incremental wrapper
+// EmitFreshWithBuildInfo emits without a prior snapshot. All semantic findings
+// count toward noEmitOnError, as in the 0.41.2 plugin API (#3503).
+//
+// @evidence contracts/common.md#principled-implementation A nil filter keeps the compiler's full diagnostic gate.
+// @evidence contracts/common.md#clear-and-simple-design EmitFreshWithBuildInfoFiltered owns fresh emission.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The same emitter handles write failures for both entry points.
+// @evidence contracts/common.md#meaningful-documentation The comment states the snapshot and error policy.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Program.Host and the supplied writer own output paths.
+// @evidence contracts/performance.md#efficient-algorithms One fresh snapshot processes sources, diagnostics and emitted bytes.
+// @evidence contracts/performance.md#reuse-equivalent-work The emitter uses the supplied Program without trusting a previous plugin run.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Snapshot state is local to the call. The caller owns the result.
+func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitOptions) *EmitResult {
+  return EmitFreshWithBuildInfoFiltered(ctx, program, options, nil)
+}
+
+// EmitFreshWithBuildInfoFiltered emits through a new upstream incremental wrapper
 // around the supplied checked Program, with no previous wrapper/snapshot.
 // Its build-information format and candidate location come from upstream
 // snapshot serialization and outputpaths.GetBuildInfoFileName.
@@ -53,7 +68,7 @@ import (
 // emitting through it) never reaches that CLI path, so without this the build
 // information is silently dropped even though the options parsed cleanly.
 //
-// "Fresh" in EmitFreshWithBuildInfo means no previous snapshot is supplied.
+// "Fresh" means no previous snapshot is supplied.
 // When upstream incremental-state tracking is enabled, initial construction
 // tracks loaded files and makes their applicable output pending rather than
 // reusing prior emit signatures or diagnostics. TargetSourceFile still selects
@@ -68,6 +83,9 @@ import (
 // output. Using a record to skip plugin effects requires a reuse identity that
 // covers every relevant input and effect, not source text alone.
 //
+// A non-nil report selects the findings that close the noEmitOnError gate,
+// as for EmitFromBuildInfoFiltered.
+//
 // @evidence contracts/common.md#principled-implementation A nil previous wrapper prevents reuse of old snapshot emit signatures/diagnostics and initializes applicable pending output under upstream emit controls; source-only prior state cannot establish plugin-effect equivalence.
 // @evidence contracts/common.md#clear-and-simple-design One upstream incremental-program construction owns full emit and build-info output, avoiding a separate record serializer or a partially reused emit path.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Fresh emission is grounded in absent plugin identity in the snapshot key, not a blanket retry masking stale output; no fake build-info or consumer-specific cache key is introduced.
@@ -76,10 +94,7 @@ import (
 // @evidence contracts/performance.md#efficient-algorithms The fresh wrapper reuses the checked Program but builds snapshot file hashes, references and semantic metadata; eligible output then incurs emission and additional build-info table traversal/JSON serialization. File, reference, source/output-byte and diagnostic populations drive this work. Delegating the actual engine avoids a separate record implementation, not those traversals; prior snapshot skipping is unsafe without plugin-equivalent inputs/effects.
 // @evidence contracts/performance.md#reuse-equivalent-work The supplied checked Program is reused, while no previous incremental wrapper is admitted. Skipping effectful emission requires identity and invalidation covering all plugin/runtime/configuration/contributor dependencies and effects; quiet source text alone cannot authorize it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The invocation acquires an incremental snapshot with file/reference/pending/diagnostic state plus temporary emission and build-info serialization storage. It retains the supplied Program while upstream work runs; returned results and WriteFile callback data may retain output or semantic references afterward. This adapter keeps no historical snapshot registry or independent running-task owner, and caller/host/upstream own result, callback and Program lifetimes on success, error or cancellation.
-//
-// report, when not nil, selects the findings that close the noEmitOnError gate,
-// as for EmitFromBuildInfo.
-func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) *EmitResult {
+func EmitFreshWithBuildInfoFiltered(ctx context.Context, program *Program, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) *EmitResult {
   incrementalProgram := incremental.NewProgram(
     program,
     nil,
@@ -275,7 +290,23 @@ func readableDiagnostics(stored []*incremental.BuildInfoDiagnostic, emit bool) b
   return true
 }
 
-// EmitFromBuildInfo runs upstream's incremental diagnostic and emit pipeline
+// EmitFromBuildInfo checks and emits using the supplied build information.
+// It returns the emit result, all diagnostics and the semantic check count.
+// All semantic findings count toward noEmitOnError (#3503).
+//
+// @evidence contracts/common.md#principled-implementation A nil filter preserves the released unfiltered check and emit policy.
+// @evidence contracts/common.md#clear-and-simple-design EmitFromBuildInfoFiltered owns restoration, checking and emission.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The shared path validates the supplied snapshot before reuse.
+// @evidence contracts/common.md#meaningful-documentation The comment explains the results and diagnostic policy.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Parsed options and the compiler host own file identity.
+// @evidence contracts/performance.md#efficient-algorithms The shared operation validates the record and checks affected files without an additional pass.
+// @evidence contracts/performance.md#reuse-equivalent-work One incremental wrapper serves checking and emission.
+// @evidence contracts/performance.md#bound-retention-and-release-resources No snapshot survives here. The caller owns returned diagnostics and output.
+func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions) (*EmitResult, []*innerast.Diagnostic, int) {
+  return EmitFromBuildInfoFiltered(ctx, program, parsed, buildInfoBytes, options, nil)
+}
+
+// EmitFromBuildInfoFiltered runs upstream's incremental diagnostic and emit pipeline
 // over program seeded with buildInfoBytes (previously serialized for parsed's
 // TsBuildInfoFile). Corrupt, empty, foreign-version or option-mismatched build
 // info falls back to a complete check and emit cleanly. ResidentDiagnostics
@@ -301,7 +332,7 @@ func readableDiagnostics(stored []*incremental.BuildInfoDiagnostic, emit bool) b
 // @evidence contracts/performance.md#efficient-algorithms Validates stored diagnostic trees and hashes loaded sources. Only an emitted record orders ambiguous bindings and the resulting proof digests. Matching evidence limits checking and emission to the files a change reaches.
 // @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream's per-file semantic diagnostics and emit state across processes under upstream's version, reference, signature and option proof and the state's own.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state and its snapshot live only for this call; emitted files transfer through options.WriteFile and returned results belong to the caller.
-func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) (*EmitResult, []*innerast.Diagnostic, int) {
+func EmitFromBuildInfoFiltered(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) (*EmitResult, []*innerast.Diagnostic, int) {
   state := ResidentDiagnostics{Report: report}
   if parsed != nil && len(buildInfoBytes) > 0 && parsed.CompilerOptions() != nil && parsed.CompilerOptions().TsBuildInfoFile != "" {
     reader := &bytesBuildInfoReader{data: buildInfoBytes}

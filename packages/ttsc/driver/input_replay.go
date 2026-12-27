@@ -10,7 +10,23 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
-// InputsAreCurrent reports whether everything this Program was built from still
+// InputsAreCurrent checks every recorded input against fs. A false result
+// requires a fresh load. The one-argument method satisfies plugin interfaces
+// published against 0.41.2 (#3503).
+//
+// @evidence contracts/common.md#principled-implementation With no hints every input still needs proof.
+// @evidence contracts/common.md#clear-and-simple-design InputsAreCurrentAfter owns replay with and without hints.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Both callers require the same compiler and plugin observations.
+// @evidence contracts/common.md#meaningful-documentation The result tells a plugin when to reload.
+// @evidence contracts/portability.md#os-neutral-implementation Replay uses the supplied filesystem and native plugin paths.
+// @evidence contracts/performance.md#efficient-algorithms Replay visits at most all recorded predicates, plugin bytes and environment inputs.
+// @evidence contracts/performance.md#reuse-equivalent-work No preliminary replay precedes the shared check.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The replay observer expires on return.
+func (p *Program) InputsAreCurrent(fs vfs.FS) bool {
+  return p.InputsAreCurrentAfter(fs)
+}
+
+// InputsAreCurrentAfter reports whether everything this Program was built from still
 // answers as it did: each filesystem predicate the compiler asked, each input a
 // plugin reported with its digest, and each environment variable a plugin read.
 // The compiler predicates are asked of fs, the filesystem a new load would use.
@@ -31,7 +47,7 @@ import (
 // @evidence contracts/performance.md#efficient-algorithms A moved edited path costs its own predicates. Full replay is linear in the edit names, recorded predicates, plugin inputs and their bytes.
 // @evidence contracts/performance.md#reuse-equivalent-work Each normalized edit is asked once, before the remaining predicates. Physical aliases keep their own lexical proofs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The fresh observer and the set of proven edit spellings live only for this replay.
-func (p *Program) InputsAreCurrent(fs vfs.FS, edited ...string) bool {
+func (p *Program) InputsAreCurrentAfter(fs vfs.FS, edited ...string) bool {
   if p == nil || p.mapped || p.inputObserver == nil || p.PluginObservationsIncomplete() {
     return false
   }

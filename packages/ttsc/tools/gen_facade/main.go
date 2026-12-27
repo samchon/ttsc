@@ -602,7 +602,8 @@ func (p *printer) signature(sig *types.Signature, names *[]string) (string, erro
 
 // renderFacade writes the facade of one bridge: an alias of every exported
 // type, a constant or variable of every exported value, and a forwarding
-// function of every exported function. A function whose signature names an
+// function of every exported function except released variables (#3504).
+// A function whose signature names an
 // internal type no bridge aliases becomes a variable holding the bridge
 // function, which a facade can declare without spelling that type; such a
 // generic function cannot be expressed and fails generation.
@@ -640,7 +641,7 @@ func renderFacade(b bridge, index aliasIndex) ([]byte, []string, error) {
       fmt.Fprintf(&body, "var %s = %s\n\n", name, target)
     case *types.Func:
       saved := p.imports.clone()
-      forward, err := p.forward(name, target, obj.Signature())
+      forward, err := p.forward(b.rel, name, target, obj.Signature())
       var unnameable errUnnameable
       switch {
       case err == nil:
@@ -740,8 +741,56 @@ func facadeManifest(path string, rel string, bridgeRoot string, bridges []string
   return modfile.Format(file.Syntax), nil
 }
 
-// forward spells a function that calls the bridge function target.
-func (p *printer) forward(name string, target string, sig *types.Signature) (string, error) {
+// releasedFunctionVariable identifies bridge functions published as variables
+// in v0.41.2. Exposing a type in their signatures must preserve their addresses
+// and assignability (#3504). The list comes from the "holds the bridge function"
+// declarations in that tag's shim/*/facade_gen.go files.
+func releasedFunctionVariable(rel, name string) bool {
+  switch rel + "." + name {
+  case
+    "compiler.GetOutputPathsFor",
+    "compiler.NewCachedFSCompilerHost",
+    "compiler.NewCompilerHost",
+    "compiler.OutputPathsFor",
+    "compiler.ResolveModuleName",
+    "compiler.SourceFileForResolvedModule",
+    "scanner.ComputePositionOfLineAndUTF16Character",
+    "scanner.GetECMALineAndUTF16CharacterOfPosition",
+    "scanner.GetECMAPositionOfLineAndUTF16Character",
+    "scanner.IsIdentifierPartEx",
+    "scanner.IsIdentifierText",
+    "tsoptions.CommandLineRawOptions",
+    "tsoptions.CreateDiagnosticAtReferenceSyntax",
+    "tsoptions.CreateDiagnosticForNodeInSourceFile",
+    "tsoptions.CreateDiagnosticForNodeInSourceFileOrCompilerDiagnostic",
+    "tsoptions.GetContentMapperDiagnosticLocation",
+    "tsoptions.GetContentMapperOptionDiagnosticLocation",
+    "tsoptions.GetParsedCommandLineOfConfigFile",
+    "tsoptions.GetParsedCommandLineOfConfigFilePath",
+    "tsoptions.NewParsedCommandLine",
+    "tsoptions.ParseBuildOptions",
+    "tsoptions.ParseJsonSourceFileConfigFileContent",
+    "tsoptions.ParseTypeAcquisition",
+    "tsoptions.TargetToLibMap",
+    "tsoptions.UnmarshalRawCompilerOptions":
+    return true
+  }
+  return false
+}
+
+// forward spells the public signature once, either on the released variable
+// or on a function calling target. Both forms can encounter a private type.
+func (p *printer) forward(rel, name, target string, sig *types.Signature) (string, error) {
+  if releasedFunctionVariable(rel, name) {
+    if sig.TypeParams().Len() != 0 {
+      return "", errors.New("a released function variable cannot be generic")
+    }
+    spelled, err := p.signature(sig, nil)
+    if err != nil {
+      return "", err
+    }
+    return fmt.Sprintf("var %s func%s = %s\n\n", name, spelled, target), nil
+  }
   decl, use, err := p.typeParams(sig.TypeParams())
   if err != nil {
     return "", err

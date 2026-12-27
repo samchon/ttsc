@@ -221,7 +221,7 @@ func (s *serveState) update(edits []serveFileEdit) serveUpdateResponse {
   checked := 0
   // Both the comparison and the load must meet the disk as it is now.
   s.overlay.Renew()
-  updated := s.lender != nil && s.lender.InputsAreCurrent(s.overlay, paths...)
+  updated := s.lender != nil && s.lender.InputsAreCurrentAfter(s.overlay, paths...)
   if !updated {
     if updated = s.build(); updated {
       checked = s.lender.CheckedFiles()

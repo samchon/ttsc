@@ -1842,6 +1842,24 @@ func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (ma
 // @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics also require unchanged external rule inputs.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers expire on generation changes or Close. External input changes also release the linked answer. The incremental wrapper keeps its per-file state until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
 func (p *Program) Diagnostics() []Diagnostic {
+  return p.DiagnosticsForFiles(nil)
+}
+
+// DiagnosticsForFiles queries each distinct source of the current Program
+// separately, preserving the compiler's diagnostic stages for each file.
+// Queries can include project findings and inspect dependencies. A nil slice
+// requests the full report including linked checks. An empty non-nil slice
+// returns only driver failures already recorded (#3503).
+//
+// @evidence contracts/common.md#principled-implementation Each selected file reaches its own syntax, bind and filtered semantic stages before results are combined.
+// @evidence contracts/common.md#clear-and-simple-design The two scopes share failure reporting, diagnostic ordering and source location conversion.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A selection cannot certify whole-program diagnostics or import resolution.
+// @evidence contracts/common.md#meaningful-documentation The caller can distinguish nil, empty and specific selections.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The selection contains resident source pointers.
+// @evidence contracts/performance.md#efficient-algorithms A linear selection scan precedes one compiler query per distinct file and a combined diagnostic sort. Each query can inspect dependencies and global findings.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal file pointers share a query. Only the full report uses the generation cache and linked checks.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The selection set and combined slice live for this call. Returned diagnostics can retain source references.
+func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
   if p == nil || p.TSProgram == nil {
     return []Diagnostic{{Message: "driver: nil program"}}
   }
@@ -1883,7 +1901,19 @@ func (p *Program) Diagnostics() []Diagnostic {
   }
   ctx := context.Background()
   var raw []*ast.Diagnostic
-  if p.wholeDiagnosticsOf == p.TSProgram {
+  if files != nil {
+    seen := make(map[*ast.SourceFile]struct{})
+    semantics := reportedSemantics(p.TSProgram)
+    for _, file := range files {
+      if _, duplicate := seen[file]; duplicate {
+        continue
+      }
+      seen[file] = struct{}{}
+      raw = append(raw, shimcompiler.GetDiagnosticsOfAnyProgram(
+        ctx, p.TSProgram, []*ast.SourceFile{file}, false, p.TSProgram.GetBindDiagnostics, semantics,
+      )...)
+    }
+  } else if p.wholeDiagnosticsOf == p.TSProgram {
     // Asking upstream again would skip the semantic stage once its checking
     // found a global diagnostic; the generation's answer has not moved.
     raw = p.wholeDiagnostics
@@ -1910,7 +1940,7 @@ func (p *Program) Diagnostics() []Diagnostic {
       },
     )
   }
-  if p.wholeDiagnosticsOf != p.TSProgram {
+  if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
     if p.sourceInputs != nil {
       p.inputObserver.mergeFrom(p.sourceInputs)
     }
@@ -1922,7 +1952,7 @@ func (p *Program) Diagnostics() []Diagnostic {
     }
   }
   out = append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
-  if !p.linkedAnalysisActive {
+  if files == nil && !p.linkedAnalysisActive {
     if !p.linkedDiagnosticsCurrent {
       p.linkedDiagnostics = p.plugins.diagnostics(p)
       p.reportedChanges = reportedChanges{}

@@ -457,9 +457,8 @@ func (p *Program) EmitWithPluginTransformers(transforms []PluginTransform, write
   // come from this native declaration pass; they are not a separate certificate
   // of arbitrary plugin reads or of the hand-assembled JavaScript output.
   //
-  // ttsc itself never reads build information back (see
-  // `shimcompiler.EmitFreshWithBuildInfo`), so this asymmetry costs a ttsc
-  // rebuild nothing.
+  // This plugin path starts each incremental emit with no prior snapshot
+  // (see shimcompiler.EmitFreshWithBuildInfoFiltered).
   var wfMu sync.Mutex
   result := p.emitProgram(shimcompiler.EmitOptions{
     EmitOnly: shimcompiler.EmitOnlyDts,

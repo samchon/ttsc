@@ -217,7 +217,7 @@ func (p *Program) EmitAllRaw(writeFile shimcompiler.WriteFile) (*shimcompiler.Em
 // call (0 when NoCheck is enabled). A Program whose linked plugins mutated ASTs
 // cannot reuse text-keyed build information and runs with empty buildInfoBytes.
 //
-// @evidence contracts/common.md#principled-implementation Delegates incremental affected-file calculation, semantic checking, emit and build-info serialization to upstream via shimcompiler.EmitFromBuildInfo while retaining serialized writeFile and outDir containment.
+// @evidence contracts/common.md#principled-implementation Delegates incremental affected-file calculation, semantic checking, emit and build-info serialization via shimcompiler.EmitFromBuildInfoFiltered while retaining the driver's diagnostic policy, serialized writeFile and outDir containment.
 // @evidence contracts/common.md#clear-and-simple-design One method coordinates incremental check and emit for plugin-free snapshot hosts alongside EmitAllRaw without duplicating emit serialization.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts AST-mutating plugins discard buildInfoBytes rather than trusting source text over mutated trees, and invalid build info falls back to full compilation.
 // @evidence contracts/common.md#meaningful-documentation Native prose states affected-file scope, fallback cases, checked-file count semantics and the clean-AST guard.
@@ -250,7 +250,7 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
     }
     return DefaultWriteFile(string(fileName), text)
   }
-  result, rawDiags, checked := shimcompiler.EmitFromBuildInfo(
+  result, rawDiags, checked := shimcompiler.EmitFromBuildInfoFiltered(
     context.Background(),
     p.TSProgram,
     p.ParsedConfig,
@@ -353,7 +353,7 @@ func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcom
 func (p *Program) emitProgram(emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
   ctx := context.Background()
   if shimcompiler.EmitsWholeProgram(emit) && p.emitsBuildInfo() {
-    return shimcompiler.EmitFreshWithBuildInfo(ctx, p.TSProgram, emit, filterDiagnostics)
+    return shimcompiler.EmitFreshWithBuildInfoFiltered(ctx, p.TSProgram, emit, filterDiagnostics)
   }
   result := p.TSProgram.Emit(ctx, emit)
   options := p.TSProgram.Options()
