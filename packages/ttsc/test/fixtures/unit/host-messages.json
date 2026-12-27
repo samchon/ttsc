@@ -30,6 +30,7 @@
       "inputObservations": {
         "src": {
           "accessibleEntries": { "directories": ["nested"], "files": ["main.ts"] },
+          "directoryLinks": ["nested"],
           "directoryExists": true,
           "fileExists": false,
           "stat": "directory"
@@ -130,6 +131,7 @@
     "compilerObservations": {
       "/project/src": {
         "accessibleEntries": { "directories": ["nested"], "files": ["main.ts"] },
+        "directoryLinks": ["nested"],
         "stat": "directory"
       },
       "/project/src/main.ts": {
@@ -173,6 +175,7 @@
     "observations": {
       "/project/src": {
         "accessibleEntries": { "directories": ["nested"], "files": ["main.ts"] },
+        "directoryLinks": ["nested"],
         "stat": "directory"
       },
       "/project/src/main.ts": {
