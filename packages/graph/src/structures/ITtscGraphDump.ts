@@ -109,8 +109,10 @@ export namespace ITtscGraphDump {
     producer: IProducer;
 
     /**
-     * The second producer behind the artifact nodes, absent when the dump
-     * carries none.
+     * The second producer behind the artifact nodes. A dump without artifact
+     * nodes has none. Neither has the dump of a resident session, because its
+     * transactions name the native producer only. There the `artifactNodes`
+     * capability tells that the plugins were asked.
      *
      * Every other fact in this dump came from one Program. These did not: a
      * plugin parsed documents that Program never read, in a process of its own.

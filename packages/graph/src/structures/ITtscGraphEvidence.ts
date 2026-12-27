@@ -24,7 +24,7 @@ export interface ITtscGraphEvidence {
   /** 1-based column where the span starts, when known. */
   startCol?: number;
 
-  /** 1-based line where the span ends, when it differs from `startLine`. */
+  /** 1-based line where the span ends, when known. */
   endLine?: number;
 
   /** 1-based column where the span ends, when known. */
