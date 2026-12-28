@@ -19,13 +19,13 @@ import { authorResidentCompiler } from "../../internal/authorResidentCompiler";
  *
  * 1. Watch a project. The first build reads the compiler once.
  * 2. Save: the host answers and the compiler is not read.
- * 3. Move the change time of the compiler alone, then save: the same host
- *    answers, and the compiler is read once. The next save reads nothing.
+ * 3. Move the change time of the compiler alone, then save: the same host answers,
+ *    and the compiler is read once. The next save reads nothing.
  * 4. Do that once more, so the state kept after a comparison is compared too.
  * 5. Write another compiler with an equal size and modification time, and save:
  *    another host starts. The next save asks that one and reads nothing.
- * 6. Move the change time in the first build, after the compiler was selected
- *    and before it is read: the first save keeps the host too.
+ * 6. Move the change time in the first build, after the compiler was selected and
+ *    before it is read: the first save keeps the host too.
  * 7. Compare records themselves: a content nobody read, or read only after more
  *    than the change time had moved, never counts as the same. A change time
  *    that moves before the read or during it leaves the content known.
@@ -82,33 +82,36 @@ export async function test_a_watch_keeps_its_host_while_the_compiler_is_the_same
     }
   });
 
-  await ledger.rowAsync("a compiler that moves in the first build", async () => {
-    const watch = authorResidentCompiler();
-    const { compiler, contents } = watch;
-    const save = () => watch.steps({ changed: [watch.index] });
-    try {
-      write(compiler, "one compiler");
-      const readBefore: number[] = [];
-      await watch.run(
-        {},
-        {
-          // The build reports these files once it has selected the compiler.
-          onDescriptorInputs: () => {
-            readBefore.push(contents.length);
-            moveChangeTime(compiler);
+  await ledger.rowAsync(
+    "a compiler that moves in the first build",
+    async () => {
+      const watch = authorResidentCompiler();
+      const { compiler, contents } = watch;
+      const save = () => watch.steps({ changed: [watch.index] });
+      try {
+        write(compiler, "one compiler");
+        const readBefore: number[] = [];
+        await watch.run(
+          {},
+          {
+            // The build reports these files once it has selected the compiler.
+            onDescriptorInputs: () => {
+              readBefore.push(contents.length);
+              moveChangeTime(compiler);
+            },
           },
-        },
-      );
-      assert.deepEqual(readBefore, [0], "it moves before the read");
-      assert.equal(contents.length, 1, "the first build");
-      assert.deepEqual(await save(), kept, "the first save");
-      assert.equal(contents.length, 1, "the first save compares");
-      assert.deepEqual(await save(), kept, "the second save");
-      assert.equal(contents.length, 0, "the second save reads nothing");
-    } finally {
-      await watch.close();
-    }
-  });
+        );
+        assert.deepEqual(readBefore, [0], "it moves before the read");
+        assert.equal(contents.length, 1, "the first build");
+        assert.deepEqual(await save(), kept, "the first save");
+        assert.equal(contents.length, 1, "the first save compares");
+        assert.deepEqual(await save(), kept, "the second save");
+        assert.equal(contents.length, 0, "the second save reads nothing");
+      } finally {
+        await watch.close();
+      }
+    },
+  );
 
   ledger.row("a content that is not known", () => {
     const file = path.join(TestProject.tmpdir("ttsc-compiler-content-"), "tsc");

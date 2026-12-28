@@ -16,9 +16,9 @@ import { countCalls } from "../../internal/countCalls";
  * Verifies that a stored root list rests on the folders its patterns reach, and
  * on no other one.
  *
- * `src/*.ts` selects files of `src` alone. Its list still rested on every folder
- * below `src`, so each run listed them all, and a new file there started the
- * compiler again (samchon/ttsc#4049).
+ * `src/*.ts` selects files of `src` alone. Its list still rested on every
+ * folder below `src`, so each run listed them all, and a new file there started
+ * the compiler again (samchon/ttsc#4049).
  *
  * 1. Keep the list of `src/*.ts` and ask again: one folder is listed. Add a
  *    recursive pattern from the same folder, or from the one above: the folders

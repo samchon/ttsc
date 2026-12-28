@@ -33,12 +33,12 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * the limit (samchon/ttsc#2794). A build killed between its publication and
  * this call leaves its binary uncounted until the daily pass.
  *
- * An entry is deleted under the lock that a builder takes (`pluginBuildLock`). A
- * former holder that lost the lock while it still ran keeps its entry until it
- * is done or its process ended. Returned binaries have independent reservations
- * of their readers. Deletion inspects them under the lock and preserves live or
- * unknown consumers, including after a producer has completed and released its
- * build.
+ * An entry is deleted under the lock that a builder takes (`pluginBuildLock`).
+ * A former holder that lost the lock while it still ran keeps its entry until
+ * it is done or its process ended. Returned binaries have independent
+ * reservations of their readers. Deletion inspects them under the lock and
+ * preserves live or unknown consumers, including after a producer has completed
+ * and released its build.
  *
  * The lock itself goes after its entry, once nobody can act on it any more
  * (`DirectoryLock.remove`), so a superseded key leaves nothing behind.
