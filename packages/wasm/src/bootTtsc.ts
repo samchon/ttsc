@@ -9,6 +9,7 @@
 // downstream consumers pick their own (e.g. "ttscPlayground", "ttscTypia").
 import { BootTtscWorkerTerminationError } from "./BootTtscWorkerTerminationError";
 import { createMemFS } from "./createMemFS";
+import { createProcessShim } from "./createProcessShim";
 import type { IBootResult } from "./structures/IBootResult";
 import type { IBootTtscOptions } from "./structures/IBootTtscOptions";
 import type { ITtscApi } from "./structures/ITtscApi";
@@ -181,7 +182,7 @@ export function bootTtsc(options: IBootTtscOptions): Promise<IBootResult> {
   }
   const controller = new AbortController();
   const host = options.host ?? createMemFS();
-  const bootOptions = { ...options, host, wasmUrl, wasmExecUrl };
+  const attempt: IBootAttempt = { host, wasmUrl, wasmExecUrl };
   const prior = bootChainByApiName.get(apiName) ?? Promise.resolve();
   const queuedCancellation = createBootCancellationPromise(
     controller.signal,
@@ -200,7 +201,7 @@ export function bootTtsc(options: IBootTtscOptions): Promise<IBootResult> {
         "waiting for an earlier boot",
       );
       queuedCancellation.dispose();
-      return bootTtscOnce(bootOptions, apiName, controller.signal);
+      return bootTtscOnce(attempt, apiName, controller.signal);
     });
   let entry!: BootInFlight;
   const promise = Promise.race([queued, queuedCancellation.promise])
@@ -223,13 +224,16 @@ export function bootTtsc(options: IBootTtscOptions): Promise<IBootResult> {
   return promise;
 }
 
+/** Options of one attempt after `bootTtsc` resolved every default. */
+type IBootAttempt = Required<
+  Pick<IBootTtscOptions, "host" | "wasmUrl" | "wasmExecUrl">
+>;
+
 async function bootTtscOnce(
-  options: IBootTtscOptions,
+  { host, wasmUrl, wasmExecUrl }: IBootAttempt,
   apiName: string,
   signal: AbortSignal,
 ): Promise<IBootResult> {
-  const wasmUrl = options.wasmUrl;
-  const wasmExecUrl = options.wasmExecUrl ?? defaultWasmExecUrl(wasmUrl);
   let phase = "preparing the wasm host";
   const cancellation = createBootCancellationPromise(
     signal,
@@ -240,7 +244,6 @@ async function bootTtscOnce(
   let failedCb: ((err: unknown) => void) | undefined;
   let runtimeStarted = false;
 
-  const host = options.host ?? createMemFS();
   const globalAny = globalThis as Record<string, unknown>;
   // Install fs / process only if they aren't already in place, and remember
   // whether THIS attempt installed them. The Go runtime this boot starts reads
@@ -395,12 +398,15 @@ function throwIfBootWorkerTerminated(apiName: string): void {
   if (failure) throw failure;
 }
 
+/**
+ * Record why no later boot of `apiName` may run. Boots of one name take turns
+ * and none starts after a recorded failure, so the first record is the only
+ * one.
+ */
 function poisonBootWorker(
   apiName: string,
   cause: unknown,
 ): BootTtscWorkerTerminationError {
-  const existing = terminalBootFailuresByApiName.get(apiName);
-  if (existing) return existing;
   const failure = new BootTtscWorkerTerminationError(apiName, cause);
   terminalBootFailuresByApiName.set(apiName, failure);
   return failure;
@@ -436,6 +442,7 @@ function attachBootCancellation(
   void entry.promise.then(cleanup, cleanup);
 }
 
+/** Reject once `signal` aborts. Callers pass a signal that is still live. */
 function createBootCancellationPromise(
   signal: AbortSignal,
   apiName: string,
@@ -452,7 +459,6 @@ function createBootCancellationPromise(
     rejectCancellation(bootCancellationError(signal, apiName, getPhase()));
   };
   signal.addEventListener("abort", onAbort, { once: true });
-  if (signal.aborted) onAbort();
   return {
     promise,
     dispose: () => signal.removeEventListener("abort", onAbort),
@@ -510,33 +516,4 @@ function defaultWasmExecUrl(wasmUrl: string): string {
 interface IGoInstance {
   importObject: WebAssembly.Imports;
   run(instance: WebAssembly.Instance): Promise<void>;
-}
-
-/**
- * Minimal `process` shim required by `wasm_exec.js` in non-Node environments.
- *
- * Go's js/wasm bridge reads `process.pid`, `process.ppid`, and calls
- * `process.cwd()`. `getuid`/`getgid` and friends return `-1` (root-less).
- * `umask` and `getgroups` are never exercised by the compiler but are included
- * for completeness so unexpected calls surface as clear errors.
- */
-function createProcessShim(): Record<string, unknown> {
-  return {
-    getuid: () => -1,
-    getgid: () => -1,
-    geteuid: () => -1,
-    getegid: () => -1,
-    getgroups: () => {
-      throw new Error("not implemented");
-    },
-    pid: -1,
-    ppid: -1,
-    umask: () => {
-      throw new Error("not implemented");
-    },
-    cwd: () => "/",
-    chdir: () => {
-      /* no-op; the workspace lives inside the MemFS */
-    },
-  };
 }
