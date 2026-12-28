@@ -343,7 +343,7 @@
       "packages/lint/linthost/unicorn_prefer_json_parse_buffer_agrees_with_upstream_test.go"
     ],
     "failures": [
-      "`utf8`)));\" reports []",
+      "`utf8`))); }\" reports []",
       "reports [\"JSON.parse(a.toString())\"], want []"
     ]
   },
