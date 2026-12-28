@@ -41,6 +41,17 @@ func TestRulesGoOnWithOptionsTheyCannotUse(t *testing.T) {
       unusable: []string{`{"methods":"foo"}`},
     },
     {
+      rule: "default-case", source: "switch (a) {\n  case 1:\n    f();\n    // skip\n}\n",
+      usable: `{"commentPattern":"^skip$"}`, used: 0, defaults: 1,
+      unusable: []string{`[]`},
+    },
+    {
+      rule: "format/sort-exports", source: "export * from \"./a\";\nexport * from \"b\";\n",
+      usable: `{"order":["^[.]","<THIRD_PARTY_MODULES>"]}`, used: 0, defaults: 1,
+      unusable: []string{`{"order":"^[.]"}`},
+      partly:   []string{`{"order":["[","^[.]","<THIRD_PARTY_MODULES>"]}`},
+    },
+    {
       rule: "grouped-accessor-pairs", source: `class A { set a(v) {} get a() { return 1; } }`,
       usable: `"getBeforeSet"`, used: 1, defaults: 0,
       unusable: []string{`"getFirst"`, `true`},
@@ -106,12 +117,12 @@ func TestRulesGoOnWithOptionsTheyCannotUse(t *testing.T) {
     {
       rule: "no-unused-expressions", source: `a ? f() : g();`,
       usable: `{"allowTernary":true}`, used: 0, defaults: 1,
-      unusable: []string{`{"allowTernary":"yes"}`},
+      unusable: []string{`{"allowTernary":"yes"}`, `{"allowTernary":null}`},
     },
     {
       rule: "prefer-const", source: `let [a, b] = [1, 2]; b = 3;`,
       usable: `{"destructuring":"all"}`, used: 0, defaults: 1,
-      unusable: []string{`{"destructuring":"foo"}`, `{"destructuring":true}`, `{"ignoreReadBeforeAssign":"a"}`},
+      unusable: []string{`{"destructuring":"foo"}`, `{"destructuring":true}`, `{"destructuring":null}`, `{"ignoreReadBeforeAssign":"a"}`},
     },
     {
       rule: "react-perf/jsx-no-new-object-as-prop", source: `const a = <div style={{}} />;`,
