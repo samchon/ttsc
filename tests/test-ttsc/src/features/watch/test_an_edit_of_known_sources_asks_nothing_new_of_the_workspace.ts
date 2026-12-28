@@ -17,7 +17,8 @@ import { authorWorkspacePlans } from "../../internal/authorWorkspacePlans";
  *    owners and the inputs of the watch stay.
  * 2. Report a change that is not vouched for, another path, a member that is no
  *    file, or let a source join: each finds the nearer config. Without it, the
- *    package owns its source again.
+ *    package owns its source again. A source that leaves meanwhile is named by
+ *    one more plan and by none after it.
  * 3. Add a package beside a project whose root reaches none, with and without a
  *    chain: only a change that is not vouched for finds it. Files that a check
  *    names are asked about wherever they lie.
@@ -54,8 +55,17 @@ export async function test_an_edit_of_known_sources_asks_nothing_new_of_the_work
   ] as const)
     await ledger.rowAsync(name, async () => {
       const workspace = authorWorkspacePlans();
-      const { at, config, engine, entry, library, linked, named, root } =
-        workspace;
+      const {
+        at,
+        config,
+        engine,
+        entry,
+        helper,
+        library,
+        linked,
+        named,
+        root,
+      } = workspace;
       const nearer = at("packages", "engine", "src", "tsconfig.json");
       const both = named([entry, "entry"], [engine, "engine"]);
       const watch = workspace.open([linked]);
@@ -78,11 +88,22 @@ export async function test_an_edit_of_known_sources_asks_nothing_new_of_the_work
         "the nearer config was not found",
       );
 
+      // The plan is written from the Program of the last answer, so it names a
+      // source that has just left once more. The driver passes over such a name.
+      const left = watch.state.program.includes(helper)
+        ? named([helper, "engine"])
+        : {};
       fs.rmSync(nearer);
       watch.state.edited = undefined;
       watch.state.program = [entry, engine, library];
       await watch.save();
-      assert.deepEqual(watch.written(), both, "the removed config still owns");
+      assert.deepEqual(
+        watch.written(),
+        { ...both, ...left },
+        "the removed config still owns",
+      );
+      await watch.save();
+      assert.deepEqual(watch.written(), both, "a source that left is named");
     });
 
   // A project whose root reaches no package lists none for an edit.
