@@ -357,17 +357,12 @@ func brokenDeclarationHeader(
   isClass bool,
 ) (string, bool) {
   hasTypeParams := len(paramTexts) > 0
+  breaksClauses := len(clauses) >= 2 || len(clauses) == 1 && len(clauses[0].types) >= 2
   switch {
-  case len(clauses) >= 2:
-    if hasTypeParams {
-      return "", false
-    }
-    return multiClauseHeader(prefix, clauses, layout, base, brace), true
-  case len(clauses) == 1 && len(clauses[0].types) >= 2:
-    if hasTypeParams {
-      return "", false
-    }
-    return multiTypeHeader(prefix, clauses[0], layout, base, brace, emptyBody), true
+  case hasTypeParams && breaksClauses:
+    return "", false
+  case breaksClauses:
+    return clausesHeader(prefix, clauses, layout, base, brace, emptyBody), true
   case hasTypeParams:
     return typeParamExplodeHeader(src, base, prefix, typeParams, clauses, layout, isClass), true
   }
@@ -394,84 +389,38 @@ func interfaceHeritageOnOwnLine(isClass bool, clauses []heritageClauseText) bool
   return strings.Contains(c.types[0], ".") && !strings.Contains(c.types[0], "<")
 }
 
-// multiClauseHeader: break before each keyword. Per clause, the types stay
-// inline (`implements A, B`) when they fit, and break onto their own line(s) at
-// the next indent level when the inline clause overflows. A single-type clause
-// is no exception inside a multi-clause header: Prettier breaks after the
-// keyword and drops the lone type to the next line when `keyword Type<…>` would
-// overflow (`implements\n    ITreeRenderer<…>`), generic or not. (A lone
-// single-clause header behaves differently and never reaches here, a single
-// generic type breaks its argument list, a single bare name stays inline.) Only
-// a class carries multiple clauses (`extends` + `implements`), so `brace` is the
-// class brace placement decided by the caller; when it is glued (` {`, an empty
-// class body) it shares the final clause's line and is charged against that
-// clause's fit check.
-func multiClauseHeader(prefix string, clauses []heritageClauseText, layout declarationHeaderLayout, base, brace string) string {
+// clausesHeader breaks before each keyword. The types of a clause stay behind it
+// (`implements A, B`) when they fit, and otherwise stand each on a line of its
+// own, two levels below the declaration. Beside another clause a single type is
+// no exception: Prettier drops it to the next line when `keyword Type<…>` would
+// overflow, generic or not. (A header with one clause of one type never reaches
+// here: a generic type breaks its argument list, and a bare name stays inline.)
+//
+// A brace on the line of the last clause counts against the width of that
+// clause, and so does the `}` that follows it when the body is empty.
+func clausesHeader(prefix string, clauses []heritageClauseText, layout declarationHeaderLayout, base, brace string, emptyBody bool) string {
   var b strings.Builder
   b.WriteString(prefix)
-  indent1 := layout.indent(base, 1)
   for ci, c := range clauses {
+    line := layout.indent(base, 1) + c.keyword
     b.WriteString(layout.eol)
-    b.WriteString(indent1)
-    b.WriteString(c.keyword)
-    inlineWidth := visualWidth(indent1+c.keyword+" "+strings.Join(c.types, ", "), layout.tabWidth)
+    b.WriteString(line)
+    inline := " " + strings.Join(c.types, ", ")
+    width := visualWidth(line+inline, layout.tabWidth)
     if ci == len(clauses)-1 && !strings.HasPrefix(brace, layout.eol) {
-      // A class glues its brace only above an empty body, whose `}` follows.
-      inlineWidth += visualWidth(brace, layout.tabWidth) + 1
+      width += visualWidth(brace, layout.tabWidth)
+      if emptyBody {
+        width++
+      }
     }
-    if inlineWidth <= layout.printWidth {
-      b.WriteString(" ")
-      b.WriteString(strings.Join(c.types, ", "))
+    if width <= layout.printWidth {
+      b.WriteString(inline)
       continue
     }
-    writeTypesOnOwnLines(&b, c.types, layout, base)
+    separator := layout.eol + layout.indent(base, 2)
+    b.WriteString(separator)
+    b.WriteString(strings.Join(c.types, ","+separator))
   }
-  b.WriteString(brace)
-  return b.String()
-}
-
-// writeTypesOnOwnLines puts each type of a clause on a line of its own, two
-// levels below the declaration.
-func writeTypesOnOwnLines(b *strings.Builder, types []string, layout declarationHeaderLayout, base string) {
-  for i, t := range types {
-    if i > 0 {
-      b.WriteString(",")
-    }
-    b.WriteString(layout.eol)
-    b.WriteString(layout.indent(base, 2))
-    b.WriteString(t)
-  }
-}
-
-// multiTypeHeader renders a single heritage clause with two or more types.
-// Prettier breaks before the keyword and first tries to keep the types
-// inline on that continuation line (`extends A, B, C`); it only explodes
-// them one-per-line when the inline line itself still overflows. `brace`
-// carries the caller's brace placement; when glued it shares the final
-// line, so it is charged against the width budget for the tier decision.
-func multiTypeHeader(prefix string, clause heritageClauseText, layout declarationHeaderLayout, base, brace string, emptyBody bool) string {
-  indent1 := layout.indent(base, 1)
-  inline := indent1 + clause.keyword + " " + strings.Join(clause.types, ", ")
-  inlineWidth := visualWidth(inline, layout.tabWidth)
-  if !strings.HasPrefix(brace, layout.eol) {
-    inlineWidth += visualWidth(brace, layout.tabWidth)
-  }
-  if emptyBody {
-    // An empty body renders its `}` on the inline line (`… {}`), one column
-    // past the `{` in `brace`; charge it so the fit check matches Prettier at
-    // the width boundary instead of keeping a 1-over header inline.
-    inlineWidth++
-  }
-  if inlineWidth <= layout.printWidth {
-    return prefix + layout.eol + inline + brace
-  }
-
-  var b strings.Builder
-  b.WriteString(prefix)
-  b.WriteString(layout.eol)
-  b.WriteString(indent1)
-  b.WriteString(clause.keyword)
-  writeTypesOnOwnLines(&b, clause.types, layout, base)
   b.WriteString(brace)
   return b.String()
 }
@@ -538,25 +487,14 @@ func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.N
     return "", false
   }
 
-  var b strings.Builder
-  b.WriteString(prefix)
-  b.WriteString(" ")
-  b.WriteString(shimscanner.TokenToString(clause.Token))
-  b.WriteString(" ")
-  b.WriteString(typeName)
-  b.WriteString("<")
-  b.WriteString(layout.eol)
-  for i, a := range args {
-    b.WriteString(layout.indent(base, 1))
-    b.WriteString(a)
-    if i < len(args)-1 {
-      b.WriteString(",")
-    }
-    b.WriteString(layout.eol)
-  }
-  b.WriteString(base)
-  b.WriteString("> {")
-  return b.String(), true
+  indent := layout.indent(base, 1)
+  list := indent + strings.Join(args, ","+layout.eol+indent)
+  return prefix + " " + shimscanner.TokenToString(clause.Token) + " " + typeName + anglesAround(list, base, layout.eol) + " {", true
+}
+
+// anglesAround puts the complete lines of a broken list between `<` and `>`.
+func anglesAround(lines, base, eol string) string {
+  return "<" + eol + lines + eol + base + ">"
 }
 
 // headerBrace returns the opening-brace fragment that closes a broken
@@ -599,38 +537,25 @@ func typeParamExplodeHeader(
   layout declarationHeaderLayout,
   isClass bool,
 ) string {
-  var b strings.Builder
-  b.WriteString(prefix)
-  b.WriteString("<")
-  b.WriteString(layout.eol)
-  paramIndent := layout.indent(base, 1)
+  indent := layout.indent(base, 1)
+  params := make([]string, len(typeParams.Nodes))
   for i, p := range typeParams.Nodes {
     comma := ""
     if layout.typeParamComma || i < len(typeParams.Nodes)-1 {
       comma = ","
     }
-    b.WriteString(renderExplodedTypeParam(src, p, layout, paramIndent, comma))
-    b.WriteString(layout.eol)
+    params[i] = renderExplodedTypeParam(src, p, layout, indent, comma)
   }
-  b.WriteString(base)
-  b.WriteString(">")
+  clausesText := flatHeritage(clauses)
   if interfaceHeritageOnOwnLine(isClass, clauses) {
     // Interface with a qualified heritage type: Prettier breaks before the
     // `extends`, indented one level past the `>`:
     //
     //   >
     //     extends IPage.IRequest {
-    c := clauses[0]
-    b.WriteString(layout.eol)
-    b.WriteString(layout.indent(base, 1))
-    b.WriteString(c.keyword)
-    b.WriteString(" ")
-    b.WriteString(c.types[0])
-  } else {
-    b.WriteString(flatHeritage(clauses))
+    clausesText = layout.eol + indent + strings.TrimPrefix(clausesText, " ")
   }
-  b.WriteString(" {")
-  return b.String()
+  return prefix + anglesAround(strings.Join(params, layout.eol), base, layout.eol) + clausesText + " {"
 }
 
 // renderExplodedTypeParam renders one type parameter and the comma behind it on
