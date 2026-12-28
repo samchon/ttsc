@@ -15,7 +15,8 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * each one replaced the generation and compiled the whole project again.
  *
  * 1. Exclude a folder by `exclude` and by `outDir`, compile a pass by a program
- *    module, and deliver two modules of the folder without a compile or a walk.
+ *    module, and deliver two modules of the folder without a compile or a
+ *    walk.
  * 2. Open the next pass by an excluded module: it walks the project once for the
  *    modules after it.
  * 3. List a file of the excluded folder in `files`, let the compiler return no

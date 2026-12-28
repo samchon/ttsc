@@ -20,8 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Author one answer with an input of every class, a cycle of imports, a module
  *    that declares its inputs complete, one that is volatile as well, and one
  *    that imports nothing.
- * 2. For each input, write out the modules that depend on it, and assert that
- *    both selections give them.
+ * 2. For each input, write out the modules that depend on it, and assert that both
+ *    selections give them.
  * 3. Change each pair of inputs at once, and assert the modules of either.
  *
  * @evidence contracts/testing.md#behavioral-verification Both selections run whole over the same indexes of one authored answer.

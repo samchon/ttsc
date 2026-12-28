@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * A real project of two sources whose compiler is supplied. The compiler marks
  * each source it reads, and the project records every request for it.
- * `observed` replaces operations through which the project is read, and `config`
- * names the file that configures it.
+ * `observed` replaces operations through which the project is read, and
+ * `config` names the file that configures it.
  */
 export function createSuppliedCompilerProject(
   observed: Partial<TtscTransformFilesystemOperations> = {},

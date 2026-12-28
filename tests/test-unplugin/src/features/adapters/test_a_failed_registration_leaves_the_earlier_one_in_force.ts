@@ -16,10 +16,10 @@ import { observerWaves } from "../../internal/observerWaves";
  *
  * 1. Register one input, then make the watch refuse the second input of the next
  *    registration, and assert that the error reaches the caller.
- * 2. Change the input that only the failed registration named, and assert
- *    silence. Change the earlier input, and assert its report.
- * 3. Fail the first registration of another module, forget it, and assert that
- *    its input reports nobody.
+ * 2. Change the input that only the failed registration named, and assert silence.
+ *    Change the earlier input, and assert its report.
+ * 3. Fail the first registration of another module, forget it, and assert that its
+ *    input reports nobody.
  *
  * @evidence contracts/testing.md#behavioral-verification The observer runs over real files. The supplied watch hears what the observer tracks and carries the events that the case authors.
  * @evidence contracts/testing.md#independent-expectations The caller was told that the registration failed, so only the one before it can answer. A forgotten module has no input.

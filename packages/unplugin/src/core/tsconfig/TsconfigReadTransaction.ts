@@ -246,13 +246,13 @@ export class TsconfigReadTransaction {
    * visit all bases forward. The caller's physical ancestor set is copied once
    * and never mutated. A selector also receives the lexical path of the config,
    * for an option whose default depends on the file name. Selectors must
-   * preserve the parsed inputs and give the same declaration for the same source
-   * and path; query reuse does not repeat their incidental effects.
+   * preserve the parsed inputs and give the same declaration for the same
+   * source and path; query reuse does not repeat their incidental effects.
    *
    * A first query merges options. There a null that a base itself declares also
    * masks the bases before it, and one that the base only inherited masks
-   * nothing, as in TypeScript-Go's mergeCompilerOptions (#3862). A last
-   * query selects a file list, and ignores a base without a valid one.
+   * nothing, as in TypeScript-Go's mergeCompilerOptions (#3862). A last query
+   * selects a file list, and ignores a base without a valid one.
    *
    * @evidence contracts/common.md#principled-implementation A completed answer is reusable only when its encountered physical identities have the same intersection with current ancestry. That preserves every observed cycle decision, including cuts; own declarations and first/last traversal retain lexical origins and key-specific precedence.
    * @evidence contracts/common.md#clear-and-simple-design A query-local visitor owns selection and contextual completed answers; transaction nodes separately share lexical source, identity and edge observations across keys.

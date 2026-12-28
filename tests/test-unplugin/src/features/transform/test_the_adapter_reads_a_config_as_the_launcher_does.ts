@@ -143,8 +143,9 @@ function readByAdapter(tsconfig: string): Record<keyof IDeclared, unknown> {
   const policy = readProjectMembershipPolicy(tsconfig);
   const folders = policy.directoryExclusionOrigins!;
   const options = policy.extensionOptionOrigins!;
-  const paths = readEffectiveTsconfigTemplateCompilerOptions(tsconfig)
-    .paths as Record<string, string[]> | undefined;
+  const paths = readEffectiveTsconfigTemplateCompilerOptions(tsconfig).paths as
+    | Record<string, string[]>
+    | undefined;
   const list = (key: "files" | "include" | "exclude") => {
     const declared = findDeclaredFileSpecs(tsconfig, key);
     return declared?.specs.map((spec) =>

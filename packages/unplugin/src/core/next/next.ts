@@ -109,11 +109,11 @@ export function next(
  * supplies this process's own system, which its signature does not mention.
  *
  * A stale record that cannot be moved, in the project's own directory or in the
- * user's fallback, leaves Turbopack's cache valid. This runs for `next start` as
- * well, which reads no such cache and may run where nothing can be written, so
- * it does not fail here. The loader's options change instead, and Turbopack runs
- * every module whose rule this wrapper wrote. The webpack plugin proves the
- * records of both places again and stops its own build.
+ * user's fallback, leaves Turbopack's cache valid. This runs for `next start`
+ * as well, which reads no such cache and may run where nothing can be written,
+ * so it does not fail here. The loader's options change instead, and Turbopack
+ * runs every module whose rule this wrapper wrote. The webpack plugin proves
+ * the records of both places again and stops its own build.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The caller names the three effects outside the project: the workers' session,

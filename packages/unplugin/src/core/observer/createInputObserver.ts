@@ -602,8 +602,8 @@ export function createInputObserver(
    * conditions. What was found before an error is told as well, since nothing
    * finds it again.
    *
-   * @param renews Whether an entry whose last component became an alias gets new
-   *   coverage first.
+   * @param renews Whether an entry whose last component became an alias gets
+   *   new coverage first.
    */
   const check = (
     selected: Iterable<InputEntry>,

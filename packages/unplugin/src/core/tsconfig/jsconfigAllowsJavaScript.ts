@@ -8,8 +8,8 @@ import { extendsSpecifiers } from "./extendsSpecifiers";
  * TypeScript-Go starts the options of every config named `jsconfig.json` with
  * `allowJs: true`, also of a base and of one that extends another config, so a
  * file that does not declare the option overrides what it inherits. A declared
- * null resets the option only where options are merged. The project's own config
- * without `extends` merges nothing and keeps the default.
+ * null resets the option only where options are merged. The project's own
+ * config without `extends` merges nothing and keeps the default.
  *
  * @param file The config's lexical path.
  * @param parsed The config's decoded content.

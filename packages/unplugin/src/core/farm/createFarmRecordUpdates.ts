@@ -52,8 +52,8 @@
  */
 export function createFarmRecordUpdates(
   /**
-   * Runs a recheck after a delay; if omitted, a Node timer that keeps no process
-   * alive.
+   * Runs a recheck after a delay; if omitted, a Node timer that keeps no
+   * process alive.
    */
   timer: (callback: () => void, delay: number) => unknown = (callback, delay) =>
     setTimeout(callback, delay).unref(),
