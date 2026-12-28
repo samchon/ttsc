@@ -2,6 +2,7 @@ package linthost
 
 import (
   "path/filepath"
+  "reflect"
   "testing"
 
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
@@ -36,6 +37,11 @@ func TestInputObservationsKeepEveryContradiction(t *testing.T) {
     return answer{AccessibleEntries: &transformInputEntriesObservation{Directories: directories, Files: files}}
   }
   a, b := []string{"a"}, []string{"b"}
+  linked := func(links []string) answer {
+    listing := entries(a, nil)
+    listing.DirectoryLinks = links
+    return listing
+  }
   listed, empty := entries(nil, a), entries(nil, nil)
 
   path := filepath.Join(t.TempDir(), "input")
@@ -55,6 +61,8 @@ func TestInputObservationsKeepEveryContradiction(t *testing.T) {
     {"another file in the listing", listed, entries(nil, b), inputProofAccessibleEntriesChanged},
     {"another directory in the listing", entries(a, nil), entries(b, nil), inputProofAccessibleEntriesChanged},
     {"a file listed as a directory", listed, entries(a, nil), inputProofAccessibleEntriesChanged},
+    {"a directory that became a link", linked([]string{}), linked(a), inputProofAccessibleEntriesChanged},
+    {"unknown links and none", linked(nil), linked([]string{}), inputProofAccessibleEntriesChanged},
 
     // Two questions whose answers exclude each other.
     {"a file that is a directory", file(true), directory(true), inputProofPredicateConflict},
@@ -91,6 +99,8 @@ func TestInputObservationsKeepEveryContradiction(t *testing.T) {
     {name: "a text and a file kind", first: text("one"), second: stat("file")},
     {name: "a failed read and a directory", first: unread, second: directory(true)},
     {name: "entries and a directory", first: listed, second: directory(true)},
+    {name: "a linked entry and a directory", first: linked(a), second: directory(true)},
+    {name: "no linked entry and a directory", first: linked([]string{}), second: directory(true)},
     {name: "entries and a directory kind", first: listed, second: stat("directory")},
     {name: "entries and no file", first: listed, second: file(false)},
     {name: "entries and a failed read", first: listed, second: unread},
@@ -108,8 +118,18 @@ func TestInputObservationsKeepEveryContradiction(t *testing.T) {
       merged.mergeFrom(other)
       for _, ledger := range []*inputObservationFS{single, merged} {
         for _, moment := range []string{"at once", "after both answers came again"} {
-          if _, failure := ledger.predicateProof(path); failure != row.want {
+          proof, failure := ledger.predicateProof(path)
+          if failure != row.want {
             t.Errorf("%s: %s the path is refused for %q, want %q", row.name, moment, failure, row.want)
+          }
+          // Two answers that hold together both stand in the proof.
+          for _, given := range order {
+            answered, published := reflect.ValueOf(given), reflect.ValueOf(proof)
+            for index := range answered.NumField() {
+              if row.want == "" && !answered.Field(index).IsZero() && !reflect.DeepEqual(answered.Field(index).Interface(), published.Field(index).Interface()) {
+                t.Errorf("%s: %s the proof lost %s", row.name, moment, answered.Type().Field(index).Name)
+              }
+            }
           }
           ledger.observe(path, observedInput{proof: order[0]})
           ledger.observe(path, observedInput{proof: order[1]})

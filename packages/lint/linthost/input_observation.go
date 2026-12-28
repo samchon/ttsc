@@ -130,14 +130,31 @@ func (fs *inputObservationFS) DirectoryExists(path shimtspath.RootedDirectoryPat
 
 // GetAccessibleEntries copies the returned lists before retaining them so the
 // caller cannot mutate the witness. It does not add an unconsumed traversal.
+//
+// Beside the names it records which directories are links, as the driver does:
+// the compiler walks into a real directory and stops at a link to one it has
+// seen, so the same names can lead to other files. The links stay nil when the
+// adapter told nothing about them, and are empty when it knows there is none.
 func (fs *inputObservationFS) GetAccessibleEntries(path shimtspath.RootedDirectoryPath) vfs.Entries {
   entries := fs.FS.GetAccessibleEntries(path)
+  var links []string
+  if entries.Symlinks != nil {
+    links = []string{}
+    if len(entries.Symlinks) != 0 {
+      for _, name := range entries.Directories {
+        if _, linked := entries.Symlinks[name]; linked {
+          links = append(links, name)
+        }
+      }
+    }
+  }
   fs.observe(string(path), observedInput{
     proof: transformInputObservation{
       AccessibleEntries: &transformInputEntriesObservation{
         Directories: append([]string{}, entries.Directories...),
         Files:       append([]string{}, entries.Files...),
       },
+      DirectoryLinks: links,
     },
   })
   return entries
@@ -280,12 +297,13 @@ func (fs *inputObservationFS) mergeObservation(key string, next observedInput) {
     fs.failObservation(key, previous, inputProofRealpathChanged)
     return
   }
-  if previous.proof.AccessibleEntries != nil && next.proof.AccessibleEntries != nil && !sameEntriesObservation(previous.proof.AccessibleEntries, next.proof.AccessibleEntries) {
+  if previous.proof.AccessibleEntries != nil && next.proof.AccessibleEntries != nil && !sameListingObservation(previous.proof, next.proof) {
     fs.failObservation(key, previous, inputProofAccessibleEntriesChanged)
     return
   }
   if previous.proof.AccessibleEntries == nil {
     previous.proof.AccessibleEntries = next.proof.AccessibleEntries
+    previous.proof.DirectoryLinks = next.proof.DirectoryLinks
   }
   if previous.proof.FileExists == nil {
     previous.proof.FileExists = next.proof.FileExists
@@ -309,10 +327,14 @@ func (fs *inputObservationFS) mergeObservation(key string, next observedInput) {
   fs.observations[key] = previous
 }
 
-// sameEntriesObservation compares both ordered native lists without flattening
-// file and directory names into an indistinguishable set.
-func sameEntriesObservation(left, right *transformInputEntriesObservation) bool {
-  return slices.Equal(left.Directories, right.Directories) && slices.Equal(left.Files, right.Files)
+// sameListingObservation compares two observed listings: both ordered native
+// lists, without flattening file and directory names into an indistinguishable
+// set, and the links among them. Unknown links differ from none.
+func sameListingObservation(left, right transformInputObservation) bool {
+  return slices.Equal(left.AccessibleEntries.Directories, right.AccessibleEntries.Directories) &&
+    slices.Equal(left.AccessibleEntries.Files, right.AccessibleEntries.Files) &&
+    (left.DirectoryLinks == nil) == (right.DirectoryLinks == nil) &&
+    slices.Equal(left.DirectoryLinks, right.DirectoryLinks)
 }
 
 // observedPaths returns the exact lexical spellings on which this wrapper
