@@ -125,5 +125,14 @@
       "commonjs: an error with a list",
       "module: an error with a list"
     ]
+  },
+  {
+    "issue": 4022,
+    "os": ["linux", "darwin"],
+    "tests": [
+      "tests/test-ttsc/src/features/source-plugin/test_go_mod_reader_reuses_a_recorded_parse_until_its_inputs_change.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/AuthoredGoTool.ts"],
+    "failures": ["a settings file below a regular file is absent"]
   }
 ]
