@@ -28,6 +28,7 @@ import { FactPackFixture } from "../../internal/FactPackFixture";
  *    it.
  * 3. Open the entries in a new store, and search them for the value of the
  *    variable.
+ * 4. Store a result whose predicates are no list, and require a miss.
  *
  * @evidence contracts/testing.md#behavioral-verification The real stores encode, pack and validate each result over real files.
  * @evidence contracts/testing.md#independent-expectations Digests are computed here from the documented framing of each kind and authored bytes, never taken from the code that captures them. Which results miss follows from the path each one names.
@@ -165,4 +166,25 @@ export async function test_evidence_cache_follows_native_predicates(): Promise<v
     false,
     "a record names a variable and holds only a digest of its value",
   );
+
+  const damaged = Buffer.from("damaged");
+  const [intact] = results.file!;
+  await store.set(damaged, {
+    [WORKER_TRANSFORM_EVIDENCE_KEY]: buildTransformEvidence(
+      [
+        {
+          file,
+          evidence: {
+            ...intact!.evidence!,
+            state: {
+              codec: "predicates",
+              observation: { nativePredicates: {} },
+            },
+          },
+        } as unknown as TtscWatchInput,
+      ],
+      undefined,
+    ),
+  });
+  assert.equal(await store.get(damaged), null, "a comparison that fails");
 }

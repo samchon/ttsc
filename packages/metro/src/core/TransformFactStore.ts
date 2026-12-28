@@ -352,8 +352,7 @@ export class TransformFactStore {
       if (typeof (value as PromiseLike<unknown> | null)?.then === "function")
         value = await value;
       if (!isRecord(value)) return undefined;
-      const facts = value[TRANSFORM_FACTS_KEY];
-      if (!Array.isArray(facts)) return undefined;
+      const facts = value[TRANSFORM_FACTS_KEY] as TransformEvidenceInput[];
       const texts = facts.map((fact) => JSON.stringify(fact));
       if (packDigest(texts) !== digest) return undefined;
       return {
