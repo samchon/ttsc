@@ -161,6 +161,16 @@
     "failures": ["a Next command must load its config"]
   },
   {
+    "issue": 3830,
+    "tests": [
+      "tests/test-unplugin/src/features/adapters/test_a_farm_update_does_not_wait_for_a_failed_compile.ts"
+    ],
+    "failures": [
+      "a wait that ends is reported",
+      "the wait keeps no process alive"
+    ]
+  },
+  {
     "issue": 3840,
     "tests": [
       "tests/test-unplugin/src/features/transform/test_a_jsconfig_project_compiles_once_on_a_cold_start.ts"
