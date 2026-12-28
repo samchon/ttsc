@@ -14,9 +14,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies a sole project needs no ownership search on its first edit (#3113).
  *
- * 1. Report two members of one project. Let registration settle before counting
- *    traversals of the report and its slices.
- * 2. Change each member. Require its notification without another traversal.
+ * 1. Report two members of one project. Count the elements read from the report
+ *    and its slices, and require that the registration reads each.
+ * 2. Change each member. Require its notification without another read.
  * 3. Replace a member with an empty directory. Its absence alone requires a fresh
  *    program, even when the host reports no new members (#3112).
  *
@@ -31,11 +31,17 @@ export async function test_watch_topology_invalidates_one_project_without_copyin
   );
   const config = path.join(root, "tsconfig.json");
   fs.writeFileSync(config, JSON.stringify({ include: ["*.ts"] }));
-  let walks = 0;
+  let reads = 0;
+  // Every way to an element passes here. Slices and maps are reports too.
   class Report extends Array<string> {
-    override [Symbol.iterator]() {
-      ++walks;
-      return super[Symbol.iterator]();
+    public constructor(...items: string[]) {
+      super(...items);
+      return new Proxy(this, {
+        get: (target, key, receiver) => {
+          if (typeof key === "string" && /^\d+$/.test(key)) ++reads;
+          return Reflect.get(target, key, receiver);
+        },
+      });
     }
   }
   const files = [path.join(root, "a.ts"), path.join(root, "b.ts")];
@@ -65,14 +71,15 @@ export async function test_watch_topology_invalidates_one_project_without_copyin
   try {
     topology.refresh(false, report);
     await topology.whenIdle();
+    assert.ok(reads >= files.length, "the first report is read as a whole");
     for (const file of files) {
       changes.length = 0;
-      walks = 0;
+      reads = 0;
       fs.writeFileSync(file, "export const x = 2;\n");
       deliverWatchEvent(recorder.watchers, file, "change");
       await topology.whenIdle();
       assert.deepEqual(changes, [{ kind: "compiler", path: file }]);
-      assert.equal(walks, 0, "searched the sole project for an owner");
+      assert.equal(reads, 0, "searched the sole project for an owner");
     }
     changes.length = 0;
     const former = files[0]!;

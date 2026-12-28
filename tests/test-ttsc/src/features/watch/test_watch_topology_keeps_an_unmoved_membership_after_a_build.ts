@@ -20,8 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * case policy of every program directory, and listed each referenced project
  * with a compiler process.
  *
- * 1. Report the same member with compiler separators. Expect no new probes or
- *    repeated project root publication.
+ * 1. List one member, which probes its directory. Report it again with compiler
+ *    separators. Expect no new probes or repeated project root publication.
  * 2. Extend the same report array and check that the new member is watched. This
  *    report lists no plugin source: they are watched, also a directory created
  *    between their first listing and their watch (samchon/ttsc#2702).
@@ -31,7 +31,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects; compiler and directory listings, root publications and case probes counted through its supplied operations, and reported input changes, are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which membership moved, so the listing counts, the absent probes and the heard edits are authored from it.
- * @evidence contracts/testing.md#distinguishing-cases An equal report, a report with one member more, an edited referenced source and a changed selection are separate rows.
+ * @evidence contracts/testing.md#distinguishing-cases The first listing has to probe, and an equal report must not. A report with one member more, an edited referenced source and a changed selection are separate rows.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_keeps_an_unmoved_membership_after_a_build(): Promise<void> {
@@ -125,6 +125,10 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
   try {
     topology.refresh(false, [main]);
     await topology.whenIdle();
+    assert.ok(
+      probes.includes(path.dirname(main)),
+      "the first listing probes the directory of its source",
+    );
     topology.setProjectInputs({
       root,
       files: [write("data.txt", "data")],

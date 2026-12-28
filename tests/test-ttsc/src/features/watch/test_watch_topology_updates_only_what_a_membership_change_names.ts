@@ -26,13 +26,15 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 1. With Programs of 20 and of 400 files, ten to a directory, report one file
  *    more in a held directory, one less, and one in a new directory outside the
  *    project; then replace a member by a rename. The directories asked and the
- *    tracked files whose metadata is read are equal at both sizes.
+ *    tracked files whose metadata is read are equal at both sizes, and the
+ *    replacement reads that of its member alone. No step lists the Program.
  * 2. Afterwards edit the added member, a member that was there all along and one
  *    in the new directory: each is reported once. The dropped one is not.
+ * 3. Create a file that the host cannot place: the Program is listed.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology applies reports and decides recorded notifications over real files; its case queries and metadata reads are observed through supplied operations that forward to the native ones.
  * @evidence contracts/testing.md#independent-expectations The test moves one file at a time, so the cost of a step may not depend on the files it leaves alone, and the edited file alone is to be reported.
- * @evidence contracts/testing.md#distinguishing-cases The two Programs differ only in size; an addition to a held directory, a removal, an addition in a new directory and an atomic save are separate steps.
+ * @evidence contracts/testing.md#distinguishing-cases The two Programs differ only in size; an addition to a held directory, a removal, an addition in a new directory and an atomic save are separate steps. Each of the three counters has a step in which it must move.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_updates_only_what_a_membership_change_names(): Promise<void> {
@@ -41,6 +43,7 @@ export async function test_watch_topology_updates_only_what_a_membership_change_
   for (const step of ["add to a held directory", "drop"])
     assert.deepEqual(large[step]!.directories, [], `${step} asks no directory`);
   assert.deepEqual(large["add in a new directory"]!.directories, ["lib"]);
+  assert.deepEqual(large["atomic save"]!.metadata, ["app/src/part0/file3.ts"]);
 }
 
 type Cost = { directories: string[]; metadata: string[] };
@@ -66,6 +69,7 @@ async function measure(size: number): Promise<Record<string, Cost>> {
   );
 
   let listings = 0;
+  let answer: "same" | "unknown" = "same";
   const asked = new Set<string>();
   const examined = new Set<string>();
   const name = (location: string): string =>
@@ -79,7 +83,7 @@ async function measure(size: number): Promise<Record<string, Cost>> {
         throw error;
       },
       onInputChange: (change) => changes.push(change),
-      onMembershipCandidates: async () => "same",
+      onMembershipCandidates: async () => answer,
       onTopologyChange: () => undefined,
     },
     recorder.openDirectoryWatch,
@@ -169,6 +173,15 @@ async function measure(size: number): Promise<Record<string, Cost>> {
         `${name(file)} is ${reported === 0 ? "no" : "a"} member`,
       );
     }
+
+    // 3. A file that the host cannot place.
+    answer = "unknown";
+    listings = 0;
+    const unplaced = write("app", "src", "part0", "unplaced.ts");
+    members = [...members, unplaced];
+    deliverWatchEvent(recorder.watchers, unplaced, "rename");
+    await topology.whenIdle();
+    assert.notEqual(listings, 0, "only a listing can place it");
   } finally {
     topology.close();
   }

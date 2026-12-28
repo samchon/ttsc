@@ -23,9 +23,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    which is the pair the rule turns on.
  * 4. Keep a missing glob root admissible and contrast previous members beneath a
  *    missing child with previous members beneath its sibling.
- * 5. Declare one directory whose entries are read. A file directly in it is
- *    admitted, also by the name of a link to it. A deeper one is admitted only
- *    while the directory was absent before.
+ * 5. Declare one directory whose entries are read. It is admitted, and so is a
+ *    file directly in it, also by the name of a link to it. A deeper one is
+ *    admitted only while the directory was absent before.
  *
  * @evidence contracts/testing.md#behavioral-verification projectInputTopologyMayAffect preserves the seven original admission decisions and admits a missing non-anchoring glob child only when the previous population contains a member beneath that child.
  * @evidence contracts/testing.md#independent-expectations An atomic replacement can move a declared ancestor while unrelated dependency descendants cannot move any declaration. Removing api/removed can affect the authored previous api/removed/x.json member, but cannot affect the sibling api/other/x.json member; these true/false expectations do not come from the predicate's result.
@@ -120,6 +120,7 @@ export function test_project_input_topology_admits_only_anchoring_directories():
     [createProjectInputPathIdentityContext().resolve(read).key, read],
   ]);
   for (const [location, previous, expected] of [
+    [read, known, true],
     [path.join(read, "direct.js"), known, true],
     [path.join(link, "direct.js"), known, true],
     [path.join(read, "inner", "deep.js"), known, false],
