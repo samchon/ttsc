@@ -371,7 +371,7 @@ async function wait(owner: "app" | "sibling"): Promise<void> {
     }
   };
 
-  // 5 and 6.
+  // 3, while a build runs.
   for (const name of ["dep", "@scope"]) remove(path.join(nearer, name));
   const empty = path.join(nearer, "@scope", "scoped");
   await race(
