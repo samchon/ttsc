@@ -10,8 +10,9 @@ import (
 // the selector language selects.
 //
 // Selectors inside :has saw the parents of its node, and `!A + B` missed an A
-// whose preceding sibling was no A (#2612). Most other forms had no case that a
-// near miss of the matcher would fail.
+// whose preceding sibling was no A (#2612). An empty list had no length (#3728),
+// and a text with two signs passed for a BigInt (#3729). Most other forms had no
+// case that a near miss of the matcher would fail.
 //
 //  1. Parse sources that hold both a target and its nearest non-target. A long
 //     list and one with holes test the search for the place of a node (#2954).
@@ -91,7 +92,18 @@ func TestASTSelectorsSelectByTheEsqueryGrammar(t *testing.T) {
       {"BigIntLiteral[value<=2]", "1n", "2n"},
       {"BigIntLiteral[value>2]", "3n"},
       {"BigIntLiteral[value>=2]", "2n", "3n"},
+      {"BigIntLiteral[value>'-5']", "1n", "2n", "3n"},
+      {"BigIntLiteral[value>'--5']"},
+      {"BigIntLiteral[value>'0x-5']"},
       {"CallExpression > *[value!=type(string)]", "f", "1", "2", "3", "g", "h", "1n", "2n", "3n"},
+    }},
+    {source: "f();\nf(1);\nnew A;\nnew A(1);\n[];\n[1];\nfunction g() {}\nfunction h(a) {\n  a;\n}\n", rows: [][]string{
+      {"CallExpression[arguments.length=0]", "f()"},
+      {"CallExpression[arguments]", "f()", "f(1)"},
+      {"NewExpression[arguments.length=0]", "new A"},
+      {"ArrayExpression[elements.length=0]", "[]"},
+      {"FunctionDeclaration[params.length=0]", "function g() {}"},
+      {"Block[body.length=0]", "{}"},
     }},
     {source: "f(1e21, 1e20, 1e-6, 1e-7);\n", rows: [][]string{
       {"NumericLiteral[value='1e+21']", "1e21"},

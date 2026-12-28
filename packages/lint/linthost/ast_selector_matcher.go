@@ -527,6 +527,10 @@ func astSelectorParseBigIntString(value string) (*big.Int, bool) {
   case strings.HasPrefix(lower, "0b"):
     base, value = 2, value[2:]
   }
+  if strings.HasPrefix(value, "+") || strings.HasPrefix(value, "-") {
+    // SetString accepts a sign, but the text already gave its sign or prefix.
+    return nil, false
+  }
   integer, ok := new(big.Int).SetString(value, base)
   if !ok {
     return nil, false
@@ -896,7 +900,11 @@ func astSelectorNodeProperty(node *shimast.Node, field string) astSelectorRuntim
       }
     }
     if node.Kind == shimast.KindNewExpression {
-      if expression := node.AsNewExpression(); expression != nil && expression.Arguments != nil {
+      if expression := node.AsNewExpression(); expression != nil {
+        if expression.Arguments == nil {
+          // `new A` has an empty list in ESTree too.
+          return astSelectorNodes(nil)
+        }
         return astSelectorNodes(expression.Arguments.Nodes)
       }
     }
@@ -1111,10 +1119,9 @@ func astSelectorNode(node *shimast.Node) astSelectorRuntimeValue {
   return astSelectorRuntimeValue{kind: astSelectorRuntimeNode, node: node}
 }
 
+// astSelectorNodes returns a node list. The parser keeps an empty list as a nil
+// slice, so nil is a list of length 0 and no missing value.
 func astSelectorNodes(nodes []*shimast.Node) astSelectorRuntimeValue {
-  if nodes == nil {
-    return astSelectorRuntimeValue{kind: astSelectorRuntimeNull}
-  }
   return astSelectorRuntimeValue{kind: astSelectorRuntimeNodes, nodes: nodes}
 }
 

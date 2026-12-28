@@ -47,5 +47,19 @@
       "tests/test-ttsc/src/features/source-plugin/test_go_build_cache_heartbeat_starts_and_ends_with_its_task.ts"
     ],
     "failures": ["a child that never started was signalled"]
+  },
+  {
+    "issue": 3728,
+    "tests": [
+      "packages/lint/linthost/ast_selectors_select_by_the_esquery_grammar_test.go"
+    ],
+    "failures": ["CallExpression[arguments.length=0] in "]
+  },
+  {
+    "issue": 3729,
+    "tests": [
+      "packages/lint/linthost/ast_selectors_select_by_the_esquery_grammar_test.go"
+    ],
+    "failures": ["BigIntLiteral[value>'--5'] in "]
   }
 ]
