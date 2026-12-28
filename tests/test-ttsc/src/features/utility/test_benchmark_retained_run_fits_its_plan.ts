@@ -15,8 +15,11 @@ import type { ITtscEvidenceBenchmarkTokenUsage } from "../../../../../benchmarks
  * a later process accepts here decides which cost and which time a report
  * publishes.
  *
- * 1. Resume runs of both arms at every cursor, and complete them.
- * 2. Change the plan, the cursor and the Goals, one member at a time.
+ * 1. Resume runs of both arms at every cursor, and complete them. Do the same with
+ *    a run from a checkpoint, whose thread is a fork or a new one, and with a
+ *    Goal that an operator warning replaced.
+ * 2. Change the plan, the cursor and the Goals, one member at a time. A Goal whose
+ *    tokens do not add up ends neither a prefix nor a run.
  * 3. Change the pauses and verdicts of a Plain run, one member at a time.
  *
  * @evidence contracts/testing.md#behavioral-verification The case asks the two questions that the runner asks before it starts a process and before it calls a run completed.
@@ -167,6 +170,38 @@ function run(
   };
 }
 
+/** Moves the counters of a Goal and of all Goals behind it. */
+function shift(state: State, from: number, by: number): State {
+  for (const goal of state.goals.slice(from)) {
+    goal.tokenUsageStart = usage(goal.index + by);
+    goal.tokenUsageEnd = usage(goal.index + by + 1);
+  }
+  state.threadTokenUsage = usage(state.goals.length + by);
+  return state;
+}
+
+/** Gives the first Goal to the source of the checkpoint that a run began at. */
+function derive(state: State): State {
+  state.nativeThreadStartInstructionIndex = 1;
+  state.checkpoints = [{ name: "backend-start" }] as State["checkpoints"];
+  state.goals[0]!.goal!.threadId = "source";
+  return state;
+}
+
+/** Retains the operator warning that replaced a Goal. */
+function warn(state: State, index: number): State {
+  state.operatorWarnings = [
+    {
+      instructionIndex: index,
+      instructionName: state.instructionPlan![index]!.name,
+      feedback: "Keep the schema.",
+      warnedAt: "2026-01-01T00:03:00.000Z",
+      verdictRelativePath: "supervision/00-warning.json",
+    },
+  ];
+  return state;
+}
+
 const resume = (state: State): void =>
   InstructionPlan.assertResumable(state, state.instructionPlan!);
 const complete = (state: State): void =>
@@ -187,6 +222,22 @@ function accepts(failures: TestFailureLedger): void {
       complete(run(arm, names)),
     );
   }
+  const others: [string, (state: State) => State][] = [
+    ["a fork of the checkpoint", (state) => derive(state)],
+    ["a new thread at the checkpoint", (state) => shift(derive(state), 1, -1)],
+    ["a warned Goal", (state) => shift(warn(state, 2), 2, 1)],
+    ["a warned first Goal", (state) => shift(warn(state, 0), 0, 1)],
+    ["a warned Goal that had spent nothing", (state) => warn(state, 2)],
+    [
+      "a warned Goal at the start of a fork",
+      (state) => shift(warn(derive(state), 1), 1, 1),
+    ],
+  ];
+  for (const [name, change] of others)
+    failures.row(`accepted: ${name}`, () => {
+      resume(change(run("evidence", EVIDENCE, 3)));
+      complete(change(run("evidence", EVIDENCE)));
+    });
   failures.row("accepted: the last supplement failed", () => {
     const state = run("plain", reminded(4));
     state.supervisionPauses![4]!.verdict!.decision = "fail";
@@ -299,8 +350,9 @@ function refusesGoals(failures: TestFailureLedger): void {
       assert.throws(() => resume(state), { message });
     });
 
-  // A Goal that is not settled ends neither a prefix nor a run.
-  const unsettled: [string, (goal: Goal) => void][] = [
+  // A Goal that is not sealed ends neither a prefix nor a run.
+  const goal = "Codex retained an invalid completed Goal.";
+  const unsealed: [string, (goal: Goal, state: State) => unknown][] = [
     ["status", (goal) => (goal.goal!.status = "active")],
     ["no native Goal", (goal) => (goal.goal = null)],
     [
@@ -311,23 +363,96 @@ function refusesGoals(failures: TestFailureLedger): void {
     ["thread not idle", (goal) => (goal.threadIdle = false)],
     ["tokens of another turn", (goal) => (goal.tokenUsageTurnId = "other")],
     ["no end of the tokens", (goal) => (goal.tokenUsageEnd = null)],
+    [
+      "a cost that is no difference",
+      (goal) => (goal.tokenUsage = { ...usage(1), outputTokens: 3 }),
+    ],
+    [
+      "a counter that did not rise",
+      (goal) =>
+        Object.assign(goal, {
+          tokenUsageEnd: goal.tokenUsageStart,
+          tokenUsage: usage(0),
+        }),
+    ],
+    [
+      "a counter that fell",
+      (goal) => {
+        goal.tokenUsageStart.outputTokens = 5;
+        goal.tokenUsage.outputTokens = -1;
+      },
+    ],
+    [
+      "a start before the end of the last Goal",
+      (goal) =>
+        Object.assign(goal, {
+          tokenUsageStart: usage(0),
+          tokenUsage: usage(2),
+        }),
+    ],
+    [
+      "a start after the end of the last Goal",
+      (_, state) => shift(state, 1, 1),
+    ],
+    [
+      "a first Goal that starts late",
+      (_, { goals }) =>
+        Object.assign(goals[0]!, {
+          tokenUsageStart: { ...usage(0), inputTokens: 1 },
+          tokenUsage: { ...usage(1), inputTokens: 7 },
+        }),
+    ],
+    ["a warning of another Goal", (_, state) => shift(warn(state, 2), 1, 1)],
+    [
+      "a warned Goal that starts too early",
+      (goal, state) => {
+        warn(state, 1);
+        Object.assign(goal, {
+          tokenUsageStart: { ...usage(1), inputTokens: 7 },
+          tokenUsage: { ...usage(1), inputTokens: 9 },
+        });
+      },
+    ],
+    [
+      "a thread that starts at other counters",
+      (_, state) => shift(derive(state), 1, 1),
+    ],
   ];
-  for (const [name, change] of unsettled)
+  for (const [name, change] of unsealed)
     failures.row(`Goals: ${name}`, () => {
       const prefix = run("evidence", EVIDENCE, 3);
-      change(prefix.goals[1]!);
+      change(prefix.goals[1]!, prefix);
       assert.throws(() => resume(prefix), {
         message: "Retained completed Goal prefix is invalid.",
       });
       const whole = run("evidence", EVIDENCE);
-      change(whole.goals[1]!);
-      assert.throws(() => complete(whole), {
-        message: "Codex retained an invalid completed Goal.",
-      });
+      change(whole.goals[1]!, whole);
+      assert.throws(() => complete(whole), { message: goal });
     });
 
-  const goal = "Codex retained an invalid completed Goal.";
   const thread = "Codex retained an invalid native thread boundary.";
+  const threads: [string, (state: State) => unknown][] = [
+    [
+      "a thread start without a checkpoint",
+      (state) => (state.nativeThreadStartInstructionIndex = 1),
+    ],
+    [
+      "a later thread start",
+      (state) => (derive(state).nativeThreadStartInstructionIndex = 2),
+    ],
+  ];
+  for (const [name, change] of threads)
+    failures.row(`Goals: ${name}`, () => {
+      for (const [ask, cursor] of [
+        [resume, 3],
+        [complete, EVIDENCE.length],
+      ] as const) {
+        const state = run("evidence", EVIDENCE, cursor);
+        change(state);
+        assert.throws(() => ask(state), { message: thread });
+      }
+    });
+
   const completions: [string, string, (state: State) => unknown][] = [
     [
       "a cursor before the end",
@@ -350,51 +475,9 @@ function refusesGoals(failures: TestFailureLedger): void {
       ({ goals }) => (goals[3]!.goal!.threadId = "other"),
     ],
     [
-      "a cost that is no difference",
-      goal,
-      ({ goals }) => (goals[3]!.tokenUsage = usage(2)),
-    ],
-    [
-      "a counter that did not rise",
-      goal,
-      ({ goals }) =>
-        Object.assign(goals[3]!, {
-          tokenUsageEnd: usage(3),
-          tokenUsage: usage(0),
-        }),
-    ],
-    [
-      "a Goal that starts before the end of the last",
-      goal,
-      ({ goals }) =>
-        Object.assign(goals[3]!, {
-          tokenUsageStart: usage(2),
-          tokenUsage: usage(2),
-        }),
-    ],
-    [
-      "a first Goal that starts late",
-      goal,
-      ({ goals }) =>
-        Object.assign(goals[0]!, {
-          tokenUsageStart: { ...usage(0), inputTokens: 1 },
-          tokenUsage: { ...usage(1), inputTokens: 7 },
-        }),
-    ],
-    [
       "another total",
       "Codex retained invalid total measurements.",
       (state) => (state.threadTokenUsage = usage(8)),
-    ],
-    [
-      "a thread start without a checkpoint",
-      thread,
-      (state) => (state.nativeThreadStartInstructionIndex = 1),
-    ],
-    [
-      "a later thread start",
-      thread,
-      (state) => (state.nativeThreadStartInstructionIndex = 2),
     ],
     [
       "a failed process",

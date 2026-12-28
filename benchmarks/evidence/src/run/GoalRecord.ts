@@ -6,6 +6,71 @@ import { TokenUsage } from "./TokenUsage";
 
 /** Rules of one retained Goal: how it opens, what it is, what it cost. */
 export namespace GoalRecord {
+  /** A Goal whose last turn ended and whose cost is written down. */
+  export type Sealed = ITtscEvidenceBenchmarkGoalRecord & {
+    goal: Record<string, unknown>;
+    terminalTurnId: string;
+    tokenUsageEnd: ITtscEvidenceBenchmarkTokenUsage;
+  };
+
+  /**
+   * Whether a Goal is complete and its record proves what it cost: the counters
+   * were read at its last turn, they rose, and the cost is their rise.
+   */
+  export function isSealed(
+    record: ITtscEvidenceBenchmarkGoalRecord | undefined,
+  ): record is Sealed {
+    if (
+      record?.goal?.status !== "complete" ||
+      record.terminalTurnId === null ||
+      !record.terminalTurnCompleted ||
+      !record.threadIdle ||
+      record.tokenUsageTurnId !== record.terminalTurnId ||
+      record.tokenUsageEnd === null
+    )
+      return false;
+    const spent: ITtscEvidenceBenchmarkTokenUsage | undefined =
+      TokenUsage.subtract(record.tokenUsageEnd, record.tokenUsageStart);
+    return (
+      spent !== undefined &&
+      spent.totalTokens > 0 &&
+      TokenUsage.same(record.tokenUsage, spent)
+    );
+  }
+
+  /**
+   * Whether the counters of a Goal go on from where they stood before it.
+   *
+   * That is the end of the Goal before it. The first Goal of a thread starts at
+   * zero, or at the counters of the thread that it was forked from. A Goal that
+   * an operator warning replaced had spent tokens already, so the Goal in its
+   * place starts at or above that point.
+   */
+  export function follows(
+    state: ITtscEvidenceBenchmarkRunState,
+    record: ITtscEvidenceBenchmarkGoalRecord,
+  ): boolean {
+    const nativeStart: number = state.nativeThreadStartInstructionIndex ?? 0;
+    // Another thread measured this one, and its run judged it.
+    if (record.index < nativeStart) return true;
+    const starts: ITtscEvidenceBenchmarkTokenUsage[] = [];
+    if (record.index === nativeStart) starts.push(TokenUsage.zero());
+    const previous: ITtscEvidenceBenchmarkTokenUsage | null | undefined =
+      state.goals.find(
+        (candidate) => candidate.index === record.index - 1,
+      )?.tokenUsageEnd;
+    if (previous !== null && previous !== undefined) starts.push(previous);
+    const warned: boolean =
+      state.operatorWarnings?.some(
+        (warning) => warning.instructionIndex === record.index,
+      ) === true;
+    return starts.some((start) =>
+      warned
+        ? TokenUsage.subtract(record.tokenUsageStart, start) !== undefined
+        : TokenUsage.same(record.tokenUsageStart, start),
+    );
+  }
+
   /** Creates the record of an objective that the thread has not received. */
   export function open(props: {
     index: number;

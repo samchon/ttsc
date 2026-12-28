@@ -168,14 +168,7 @@ export namespace EvidenceBenchmarkRunner {
         await props.onState?.(structuredClone(state));
         return state;
       }
-      try {
-        InstructionPlan.assertCompleted(state, entries);
-        if (recoverableCleanup) delete state.interruption;
-        state.status = "completed";
-      } catch (error) {
-        state.status = "interrupted";
-        state.interruption = normalizeInterruption(error);
-      }
+      complete(state, entries);
       await props.onState?.(structuredClone(state));
       return state;
     }
@@ -739,12 +732,7 @@ export namespace EvidenceBenchmarkRunner {
               TokenUsage.same(usage, state.threadTokenUsage) &&
               retained.tokenUsageTurnId === params.turnId &&
               (currentHasCheckpoint ||
-                (retained.goal?.status === "complete" &&
-                  retained.terminalTurnId !== null &&
-                  retained.terminalTurnCompleted &&
-                  retained.threadIdle &&
-                  retained.tokenUsageTurnId === retained.terminalTurnId &&
-                  retained.tokenUsageEnd !== null &&
+                (GoalRecord.isSealed(retained) &&
                   TokenUsage.same(
                     retained.tokenUsageEnd,
                     state.threadTokenUsage,
@@ -886,23 +874,7 @@ export namespace EvidenceBenchmarkRunner {
           const previousBoundaryComplete: boolean =
             record.index === 0
               ? previous === undefined
-              : previous?.goal?.status === "complete" &&
-                previous.terminalTurnId !== null &&
-                previous.terminalTurnCompleted &&
-                previous.threadIdle &&
-                previous.tokenUsageTurnId === previous.terminalTurnId &&
-                previous.tokenUsageEnd !== null &&
-                TokenUsage.advanced(
-                  previous.tokenUsageEnd,
-                  previous.tokenUsageStart,
-                ) &&
-                TokenUsage.same(
-                  previous.tokenUsage,
-                  TokenUsage.subtract(
-                    previous.tokenUsageEnd,
-                    previous.tokenUsageStart,
-                  )!,
-                ) &&
+              : GoalRecord.isSealed(previous) &&
                 TokenUsage.same(previous.tokenUsageEnd, state.threadTokenUsage);
           const undispatched: boolean =
             record.goal === null &&
@@ -1322,18 +1294,7 @@ export namespace EvidenceBenchmarkRunner {
                 (candidate) => candidate.index === record.index - 1,
               );
             if (
-              previous === undefined ||
-              previous.goal === null ||
-              previous.goal.status !== "complete" ||
-              previous.terminalTurnId === null ||
-              !previous.terminalTurnCompleted ||
-              !previous.threadIdle ||
-              previous.tokenUsageTurnId !== previous.terminalTurnId ||
-              previous.tokenUsageEnd === null ||
-              !TokenUsage.advanced(
-                previous.tokenUsageEnd,
-                previous.tokenUsageStart,
-              ) ||
+              !GoalRecord.isSealed(previous) ||
               !TokenUsage.same(
                 previous.tokenUsageEnd,
                 state.threadTokenUsage,
@@ -1444,12 +1405,7 @@ export namespace EvidenceBenchmarkRunner {
             );
       const previousOwnsCheckpoint: boolean =
         record.tokenUsageTurnId === null &&
-        previous?.goal?.status === "complete" &&
-        previous.terminalTurnId !== null &&
-        previous.terminalTurnCompleted &&
-        previous.threadIdle &&
-        previous.tokenUsageTurnId === previous.terminalTurnId &&
-        previous.tokenUsageEnd !== null &&
+        GoalRecord.isSealed(previous) &&
         TokenUsage.same(previous.tokenUsageEnd, state.threadTokenUsage);
       const retainedTurnId: string | null =
         record.tokenUsageTurnId ??
@@ -1599,6 +1555,7 @@ export namespace EvidenceBenchmarkRunner {
             ? "completed"
             : "interrupted"
       : "interrupted";
+    if (state.status === "completed") complete(state, entries);
     // Inspection happens only after the measured app-server has exited. That
     // process record counts wall time from spawn to exit, so judging while it
     // was still alive would put the inspector's minutes inside the cell's
@@ -1812,6 +1769,21 @@ export namespace EvidenceBenchmarkRunner {
         relativePath: props.relativePath,
       },
     });
+  }
+
+  /** Completes a run, or retains why its record does not prove that it ended. */
+  function complete(
+    state: ITtscEvidenceBenchmarkRunState,
+    entries: readonly ITtscEvidenceBenchmarkInstructionPlanEntry[],
+  ): void {
+    try {
+      InstructionPlan.assertCompleted(state, entries);
+      delete state.interruption;
+      state.status = "completed";
+    } catch (error) {
+      state.status = "interrupted";
+      state.interruption = normalizeInterruption(error);
+    }
   }
 
   function isRecoverableCompletedCleanup(

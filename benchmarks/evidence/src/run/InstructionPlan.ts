@@ -105,16 +105,10 @@ export namespace InstructionPlan {
       new Set(state.goals.map((goal) => goal.index)).size !== state.goals.length
     )
       throw new Error("Retained Goals do not match the instruction plan.");
+    assertThread(state, entries);
     for (let index = 0; index < state.nextInstructionIndex; ++index) {
       const goal = state.goals.find((candidate) => candidate.index === index);
-      if (
-        goal?.goal?.status !== "complete" ||
-        goal.terminalTurnId === null ||
-        !goal.terminalTurnCompleted ||
-        !goal.threadIdle ||
-        goal.tokenUsageTurnId !== goal.terminalTurnId ||
-        goal.tokenUsageEnd === null
-      )
+      if (!GoalRecord.isSealed(goal) || !GoalRecord.follows(state, goal))
         throw new Error("Retained completed Goal prefix is invalid.");
     }
     if (state.goals.some((goal) => goal.index > state.nextInstructionIndex))
@@ -132,54 +126,21 @@ export namespace InstructionPlan {
       state.goals.length !== entries.length
     )
       throw new Error("Codex retained an invalid completed cursor.");
-    const nativeStart: number = state.nativeThreadStartInstructionIndex ?? 0;
-    if (
-      !Number.isSafeInteger(nativeStart) ||
-      nativeStart < 0 ||
-      nativeStart >= entries.length ||
-      (nativeStart !== 0 &&
-        (nativeStart !== 1 ||
-          state.checkpoints?.some(
-            (checkpoint) => checkpoint.name === "backend-start",
-          ) !== true))
-    )
-      throw new Error("Codex retained an invalid native thread boundary.");
+    const nativeStart: number = assertThread(state, entries);
     entries.forEach((entry, index) => {
       const record: ITtscEvidenceBenchmarkGoalRecord | undefined =
         state.goals.find((candidate) => candidate.index === index);
-      const previous: ITtscEvidenceBenchmarkGoalRecord | undefined =
-        index === 0
-          ? undefined
-          : state.goals.find((candidate) => candidate.index === index - 1);
       if (
-        record === undefined ||
+        !GoalRecord.isSealed(record) ||
+        !GoalRecord.follows(state, record) ||
         record.name !== entry.name ||
         record.relativePath !== entry.relativePath ||
         record.objectiveText !==
           `${record.prescribedText}\n\n${record.continuationText}` ||
         (index >= nativeStart
-          ? record.goal?.threadId !== state.sessionId
-          : typeof record.goal?.threadId !== "string") ||
-        !GoalRecord.sameObjective(
-          record.goal?.objective,
-          record.objectiveText,
-        ) ||
-        record.goal?.status !== "complete" ||
-        record.terminalTurnId === null ||
-        !record.terminalTurnCompleted ||
-        !record.threadIdle ||
-        record.tokenUsageTurnId !== record.terminalTurnId ||
-        record.tokenUsageEnd === null ||
-        !TokenUsage.advanced(record.tokenUsageEnd, record.tokenUsageStart) ||
-        !TokenUsage.same(
-          record.tokenUsage,
-          TokenUsage.subtract(record.tokenUsageEnd, record.tokenUsageStart)!,
-        ) ||
-        (index === 0 || index === nativeStart
-          ? !TokenUsage.same(record.tokenUsageStart, TokenUsage.zero())
-          : previous?.tokenUsageEnd === null ||
-            previous?.tokenUsageEnd === undefined ||
-            !TokenUsage.same(record.tokenUsageStart, previous.tokenUsageEnd))
+          ? record.goal.threadId !== state.sessionId
+          : typeof record.goal.threadId !== "string") ||
+        !GoalRecord.sameObjective(record.goal.objective, record.objectiveText)
       )
         throw new Error("Codex retained an invalid completed Goal.");
     });
@@ -200,6 +161,29 @@ export namespace InstructionPlan {
         terminal.shutdownForced !== true)
     )
       throw new Error("Codex retained an invalid terminal process.");
+  }
+
+  /**
+   * Proves where the thread of the run begins, and returns that index.
+   *
+   * It is the first Goal, or the second one in a run that began at the
+   * checkpoint after the first.
+   */
+  function assertThread(
+    state: ITtscEvidenceBenchmarkRunState,
+    entries: readonly ITtscEvidenceBenchmarkInstructionPlanEntry[],
+  ): number {
+    const nativeStart: number = state.nativeThreadStartInstructionIndex ?? 0;
+    if (
+      nativeStart !== 0 &&
+      (nativeStart !== 1 ||
+        nativeStart >= entries.length ||
+        state.checkpoints?.some(
+          (checkpoint) => checkpoint.name === "backend-start",
+        ) !== true)
+    )
+      throw new Error("Codex retained an invalid native thread boundary.");
+    return nativeStart;
   }
 
   /** Proves that every completed review went on as its verdict decided. */
@@ -241,10 +225,8 @@ export namespace InstructionPlan {
         pause.attempt !== completed.boundary.attempt ||
         pause.goalIndex !== completed.goalIndex ||
         pause.afterGoal !== entries[completed.goalIndex]?.name ||
-        goal?.name !== pause.afterGoal ||
-        goal.terminalTurnId === null ||
-        !goal.terminalTurnCompleted ||
-        !goal.threadIdle
+        !GoalRecord.isSealed(goal) ||
+        goal.name !== pause.afterGoal
       )
         throw new Error("Plain review pause does not match its completed Goal.");
       if (verdict === undefined) {

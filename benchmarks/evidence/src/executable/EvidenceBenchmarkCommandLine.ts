@@ -13,6 +13,7 @@ import { EvidenceBenchmarkRuntime } from "../EvidenceBenchmarkRuntime";
 import { EvidenceBenchmarkStageLog } from "../EvidenceBenchmarkStageLog";
 import { EvidenceBenchmarkToolchain } from "../EvidenceBenchmarkToolchain";
 import { EvidenceBenchmarkWorkspace } from "../EvidenceBenchmarkWorkspace";
+import { GoalRecord } from "../run/GoalRecord";
 import { TokenUsage } from "../run/TokenUsage";
 import { sanitizeBenchmarkEnvironment } from "../sanitizeBenchmarkEnvironment";
 import type { ITtscEvidenceBenchmarkCheckpoint } from "../structures/ITtscEvidenceBenchmarkCheckpoint";
@@ -382,15 +383,10 @@ const runFromBackendStartCheckpoint = async (props: {
   const start = props.source.state.goals.find((goal) => goal.index === 0);
   if (
     checkpoint === undefined ||
-    start === undefined ||
+    !GoalRecord.isSealed(start) ||
     start.name !== "backend-start" ||
-    start.goal?.status !== "complete" ||
     start.goal.threadId !== checkpoint.sourceSessionId ||
     start.terminalTurnId !== checkpoint.terminalTurnId ||
-    !start.terminalTurnCompleted ||
-    !start.threadIdle ||
-    start.tokenUsageTurnId !== start.terminalTurnId ||
-    start.tokenUsageEnd === null ||
     props.source.state.sessionId !== checkpoint.sourceSessionId ||
     checkpoint.cliVersion !== props.source.state.cliVersion
   )
