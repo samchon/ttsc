@@ -346,7 +346,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if options.recordEditorDocuments {
     fs, editorModules = recordEditorDocuments(fs, false)
   }
-  hosts := shimcompiler.NewProjectHosts(parsed)
+  hosts := options.process.openProjectHosts(parsed)
   // Until construction transfers ownership, even a panic must stop any
   // mappers started while binding or checking the Program (#3219).
   defer func() {
