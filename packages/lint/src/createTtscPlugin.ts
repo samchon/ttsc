@@ -266,8 +266,8 @@ type LintConfigEvaluatorResult = {
 };
 
 /**
- * Where the answers for a descriptor come from. The declarations of this package
- * show it, so its types need no Node types in consumer projects.
+ * Where the answers for a descriptor come from. The declarations of this
+ * package show it, so its types need no Node types in consumer projects.
  */
 type LintConfigEvaluator = {
   /**
