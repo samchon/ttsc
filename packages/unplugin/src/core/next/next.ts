@@ -395,10 +395,7 @@ function addUnconditionalTtscLoader(
 }
 
 /** Read the direct loader list from one Turbopack rule configuration item. */
-function selectTurbopackConfigLoaders(rule: unknown): unknown[] {
-  if (typeof rule !== "object" || rule === null || Array.isArray(rule)) {
-    return [];
-  }
+function selectTurbopackConfigLoaders(rule: object): unknown[] {
   const loaders = (rule as { loaders?: unknown }).loaders;
   return Array.isArray(loaders) ? loaders : [];
 }

@@ -358,6 +358,21 @@ export async function test_next_adapter_preserves_turbopack_config(): Promise<vo
     );
   }
 
+  // A sibling of the loader belongs to the package but is not its loader, and
+  // a URL that names no path belongs to nothing.
+  const sibling = path.join(identityRoot, "lib", "index.js");
+  fs.writeFileSync(sibling, "", "utf8");
+  for (const foreign of [sibling, "file://%"]) {
+    const loaders = loadersOf(
+      next({
+        turbopack: { rules: { "*.ts": [foreign] } },
+      }).turbopack?.rules?.["*.ts"],
+    );
+    assert.equal(loaders.length, 2, foreign);
+    assert.equal(loaders[0], foreign);
+    assert.ok(isTtscLoader(loaders[1]), `${foreign} is not the ttsc loader`);
+  }
+
   // A package manifest cannot own a loader path that does not name a regular
   // file. Both controls would be false positives if ownership were inferred
   // only from the lexical `lib/turbopack.js` suffix and neighboring manifest.
