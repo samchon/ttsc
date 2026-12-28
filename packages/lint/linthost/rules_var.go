@@ -756,10 +756,7 @@ type preferConstCandidate struct {
 
 var preferConstOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (preferConstOptions, error) {
   options := preferConstOptions{Destructuring: "any"}
-  if len(raw) == 0 {
-    return options, nil
-  }
-  if err := json.Unmarshal(raw, &options); err != nil {
+  if err := decodeRuleOptions(raw, &options); err != nil {
     return options, err
   }
   return options, validateOptionChoice("destructuring", options.Destructuring, "any", "all")

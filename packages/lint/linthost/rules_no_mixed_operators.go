@@ -52,11 +52,8 @@ var noMixedOperatorsOptionsCache = newRuleOptionsCache(func(raw json.RawMessage)
     groups:              noMixedOperatorsDefaultGroups,
     allowSamePrecedence: true,
   }
-  if len(raw) == 0 {
-    return resolved, nil
-  }
   var opts noMixedOperatorsOptions
-  if err := json.Unmarshal(raw, &opts); err != nil {
+  if err := decodeRuleOptions(raw, &opts); err != nil {
     return resolved, err
   }
   operators := []any{"??", noMixedOperatorsTernarySymbol}

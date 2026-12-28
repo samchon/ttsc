@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -81,29 +80,13 @@ func resolveNoInnerDeclarationsOptions(ctx *Context) noInnerDeclarationsOptions 
 
 func parseNoInnerDeclarationsOptions(rawPayload json.RawMessage) (noInnerDeclarationsOptions, error) {
   resolved := noInnerDeclarationsOptions{allowBlockScopedFunc: true}
-  if len(rawPayload) == 0 {
-    return resolved, nil
+  slots, err := positionalRuleOptions(rawPayload)
+  if err != nil {
+    return resolved, err
   }
-
-  raw := bytes.TrimSpace(rawPayload)
-  if len(raw) == 0 {
-    return resolved, nil
-  }
-  var slots []json.RawMessage
-  if raw[0] == '[' {
-    // Decode into a zero-value slice. Seeding it with raw would let the first
-    // RawMessage reuse and overwrite Context.Options' backing bytes, changing
-    // the option seen by every later declaration in the same file.
-    if err := json.Unmarshal(raw, &slots); err != nil {
-      return resolved, err
-    }
-  } else {
-    slots = []json.RawMessage{raw}
-  }
-
   if len(slots) > 0 {
     var mode *string
-    if err := json.Unmarshal(slots[0], &mode); err != nil {
+    if err := decodeRuleOptions(slots[0], &mode); err != nil {
       return resolved, err
     }
     if err := validateOptionChoice("mode", mode, "functions", "both"); err != nil {
@@ -113,7 +96,7 @@ func parseNoInnerDeclarationsOptions(rawPayload json.RawMessage) (noInnerDeclara
   }
   if len(slots) > 1 {
     var options noInnerDeclarationsBlockOptions
-    if err := json.Unmarshal(slots[1], &options); err != nil {
+    if err := decodeRuleOptions(slots[1], &options); err != nil {
       return resolved, err
     }
     if err := validateOptionChoice("blockScopedFunctions", options.BlockScopedFunctions, "allow", "disallow"); err != nil {

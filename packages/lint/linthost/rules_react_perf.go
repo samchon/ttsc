@@ -104,24 +104,21 @@ func reactPerfLoadNativeAllowList(ctx *Context) reactPerfNativeAllowList {
 }
 
 func parseReactPerfNativeAllowList(rawPayload json.RawMessage) (reactPerfNativeAllowList, error) {
-  if len(rawPayload) == 0 {
-    return reactPerfNativeAllowList{}, nil
-  }
   var raw reactPerfRuleOptions
-  if err := json.Unmarshal(rawPayload, &raw); err != nil {
+  if err := decodeRuleOptions(rawPayload, &raw); err != nil {
     return reactPerfNativeAllowList{}, err
   }
-  if len(raw.NativeAllowList) == 0 {
+  if len(raw.NativeAllowList) == 0 || string(raw.NativeAllowList) == "null" {
     return reactPerfNativeAllowList{}, nil
   }
 
-  var mode *string
-  if json.Unmarshal(raw.NativeAllowList, &mode) == nil {
-    return reactPerfNativeAllowList{all: mode != nil && *mode == "all"}, validateOptionChoice("nativeAllowList", mode, "all")
+  var mode string
+  if textOption(&mode)(raw.NativeAllowList) == nil {
+    return reactPerfNativeAllowList{all: mode == "all"}, validateOptionChoice("nativeAllowList", mode, "all")
   }
 
   var names []string
-  if json.Unmarshal(raw.NativeAllowList, &names) != nil {
+  if textListOption(&names)(raw.NativeAllowList) != nil {
     return reactPerfNativeAllowList{}, errors.New(`option "nativeAllowList" must be "all" or an array of strings`)
   }
   out := reactPerfNativeAllowList{names: make(map[string]struct{}, len(names))}

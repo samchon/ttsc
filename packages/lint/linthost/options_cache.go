@@ -1,10 +1,7 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
-  "fmt"
-  "io"
   "sync"
 )
 
@@ -98,23 +95,26 @@ func newRuleOptionsCache[T any](parse func(json.RawMessage) (T, error)) *ruleOpt
 }
 
 func newJSONOptionsCache[T any](defaults func() T) *ruleOptionsCache[T] {
+  if defaults == nil {
+    defaults = func() (zero T) { return zero }
+  }
   return newRuleOptionsCache(func(raw json.RawMessage) (T, error) {
-    var out T
-    if defaults != nil {
-      out = defaults()
-    }
-    if len(raw) == 0 {
-      return out, nil
-    }
-    if err := json.Unmarshal(raw, &out); err != nil {
-      var fallback T
-      if defaults != nil {
-        fallback = defaults()
-      }
-      return fallback, err
+    out := defaults()
+    if err := decodeRuleOptions(raw, &out); err != nil {
+      return defaults(), err
     }
     return out, nil
   })
+}
+
+// decodeRuleOptions writes a payload over the defaults that out holds. An empty
+// payload leaves them. As encoding/json does, it ignores a member that out does
+// not have and takes a null for an absent value; readRuleObject refuses both.
+func decodeRuleOptions(raw json.RawMessage, out any) error {
+  if len(raw) == 0 {
+    return nil
+  }
+  return json.Unmarshal(raw, out)
 }
 
 func (c *ruleOptionsCache[T]) get(raw json.RawMessage) (T, error) {
@@ -139,23 +139,6 @@ func (c *ruleOptionsCache[T]) get(raw json.RawMessage) (T, error) {
   c.entries[string(raw)] = ruleOptionsCacheEntry[T]{value: value, err: err}
   c.mu.Unlock()
   return value, err
-}
-
-// decodeStrictJSON decodes the one JSON value of raw into out. It refuses a field
-// that out does not have and a second value.
-func decodeStrictJSON(raw json.RawMessage, out any) error {
-  decoder := json.NewDecoder(bytes.NewReader(raw))
-  decoder.DisallowUnknownFields()
-  if err := decoder.Decode(out); err != nil {
-    return err
-  }
-  if err := decoder.Decode(&struct{}{}); err != io.EOF {
-    if err == nil {
-      return fmt.Errorf("multiple JSON values")
-    }
-    return err
-  }
-  return nil
 }
 
 // decodedRuleOptions is what a Context keeps of its decoded payload. The owner

@@ -3,7 +3,7 @@ package linthost
 import (
   "cmp"
   "encoding/json"
-  "errors"
+  "fmt"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -17,17 +17,18 @@ type functionalPatternRule struct{ optionsRule }
 // ignoreCodePattern may also be code to match exactly, such as `count++`, which
 // is no regular expression.
 func (functionalPatternRule) validate(raw json.RawMessage, decoded error) error {
-  if err := cmp.Or(validatePatternOptions(raw, "ignoreIdentifierPattern"), decoded); err != nil || len(raw) == 0 {
+  if err := cmp.Or(validatePatternOptions(raw, "ignoreIdentifierPattern"), decoded); err != nil {
     return err
   }
   var options struct {
     IgnoreCodePattern json.RawMessage `json:"ignoreCodePattern"`
   }
-  var text string
+  if decodeRuleOptions(raw, &options) != nil || len(options.IgnoreCodePattern) == 0 {
+    return nil
+  }
   var texts []string
-  if json.Unmarshal(raw, &options) == nil && len(options.IgnoreCodePattern) != 0 &&
-    json.Unmarshal(options.IgnoreCodePattern, &text) != nil && json.Unmarshal(options.IgnoreCodePattern, &texts) != nil {
-    return errors.New(`option "ignoreCodePattern" must be a string or an array of strings`)
+  if err := textOrListOption(&texts)(options.IgnoreCodePattern); err != nil {
+    return fmt.Errorf(`option "ignoreCodePattern" must be %w`, err)
   }
   return nil
 }
@@ -110,7 +111,7 @@ func (r functionalTypeDeclarationImmutability) ValidateOptions(raw json.RawMessa
   var options struct {
     Rules []json.RawMessage `json:"rules"`
   }
-  if json.Unmarshal(raw, &options) != nil {
+  if decodeRuleOptions(raw, &options) != nil {
     return nil
   }
   for _, rule := range options.Rules {

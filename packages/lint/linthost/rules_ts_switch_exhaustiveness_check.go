@@ -60,10 +60,8 @@ func (switchExhaustivenessCheck) Visits() []shimast.Kind {
 
 var switchExhaustivenessCheckOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedSwitchExhaustivenessCheckOptions, error) {
   var rawOptions switchExhaustivenessCheckOptions
-  if len(rawPayload) > 0 {
-    if err := json.Unmarshal(rawPayload, &rawOptions); err != nil {
-      return resolvedSwitchExhaustivenessCheckOptions{}, err
-    }
+  if err := decodeRuleOptions(rawPayload, &rawOptions); err != nil {
+    return resolvedSwitchExhaustivenessCheckOptions{}, err
   }
   return resolveSwitchExhaustivenessCheckOptions(rawOptions)
 })

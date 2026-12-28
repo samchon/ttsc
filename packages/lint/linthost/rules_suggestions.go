@@ -815,21 +815,12 @@ func standsInParentheses(expr *shimast.Node) bool {
 }
 
 var noReturnAssignAlwaysCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (bool, error) {
-  if len(rawPayload) == 0 {
-    return false, nil
-  }
-  if raw := bytes.TrimSpace(rawPayload); len(raw) != 0 && raw[0] == '[' {
-    var slots []json.RawMessage
-    if err := json.Unmarshal(raw, &slots); err != nil {
-      return false, err
-    }
-    if len(slots) == 0 {
-      return false, nil
-    }
-    rawPayload = slots[0]
+  slots, err := positionalRuleOptions(rawPayload)
+  if err != nil || len(slots) == 0 {
+    return false, err
   }
   mode := "except-parens"
-  if err := json.Unmarshal(rawPayload, &mode); err != nil {
+  if err := decodeRuleOptions(slots[0], &mode); err != nil {
     return false, err
   }
   switch mode {

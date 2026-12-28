@@ -3,7 +3,7 @@ package linthost
 import (
   "cmp"
   "encoding/json"
-  "errors"
+  "fmt"
   "path"
   "regexp"
   "slices"
@@ -879,24 +879,27 @@ type decodedTestingLibraryConsistentDataTestIDOptions struct {
 
 var testingLibraryConsistentDataTestIDOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (decodedTestingLibraryConsistentDataTestIDOptions, error) {
   var opts testingLibraryConsistentDataTestIDOptions
-  if len(raw) > 0 {
-    if err := json.Unmarshal(raw, &opts); err != nil {
-      return decodedTestingLibraryConsistentDataTestIDOptions{}, err
+  if err := decodeRuleOptions(raw, &opts); err != nil {
+    return decodedTestingLibraryConsistentDataTestIDOptions{}, err
+  }
+  var names []string
+  if len(opts.TestIDAttribute) != 0 {
+    if err := textOrListOption(&names)(opts.TestIDAttribute); err != nil {
+      return decodedTestingLibraryConsistentDataTestIDOptions{}, fmt.Errorf(`option "testIdAttribute" must be %w`, err)
     }
   }
-  if attribute := opts.TestIDAttribute; len(attribute) != 0 {
-    var one string
-    var several []string
-    if json.Unmarshal(attribute, &one) != nil && json.Unmarshal(attribute, &several) != nil {
-      return decodedTestingLibraryConsistentDataTestIDOptions{}, errors.New(`option "testIdAttribute" must be a string or an array of strings`)
+  attrs := make(map[string]bool, len(names))
+  for _, name := range names {
+    if name != "" {
+      attrs[name] = true
     }
   }
-  if opts.TestIDPattern == "" {
-    return decodedTestingLibraryConsistentDataTestIDOptions{}, nil
+  if len(attrs) == 0 {
+    attrs["data-testid"] = true
   }
   return decodedTestingLibraryConsistentDataTestIDOptions{
     testIDPattern: opts.TestIDPattern,
-    attrs:         opts.testIDAttributes(),
+    attrs:         attrs,
     customMessage: opts.CustomMessage,
   }, nil
 })
@@ -938,29 +941,6 @@ type testingLibraryConsistentDataTestIDOptions struct {
   TestIDPattern   string          `json:"testIdPattern"`
   TestIDAttribute json.RawMessage `json:"testIdAttribute"`
   CustomMessage   string          `json:"customMessage"`
-}
-
-func (o testingLibraryConsistentDataTestIDOptions) testIDAttributes() map[string]bool {
-  if len(o.TestIDAttribute) == 0 {
-    return map[string]bool{"data-testid": true}
-  }
-  var single string
-  if json.Unmarshal(o.TestIDAttribute, &single) == nil && single != "" {
-    return map[string]bool{single: true}
-  }
-  var list []string
-  attrs := map[string]bool{}
-  if json.Unmarshal(o.TestIDAttribute, &list) == nil {
-    for _, attr := range list {
-      if attr != "" {
-        attrs[attr] = true
-      }
-    }
-  }
-  if len(attrs) == 0 {
-    attrs["data-testid"] = true
-  }
-  return attrs
 }
 
 // forEachWaitFor visits the callback body of each waitFor with the name that is

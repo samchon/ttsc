@@ -12,10 +12,10 @@ package linthost
 import (
   "bytes"
   "encoding/json"
+  "errors"
   "fmt"
   "regexp"
   "slices"
-  "sort"
   "strings"
   "unicode"
 
@@ -29,15 +29,13 @@ type noRestrictedImportsOptions struct {
   patterns []noRestrictedImportsPattern
 }
 
+// noRestrictedImportsNameControl holds the options on imported names. An absent
+// one is nil, while an empty list still restricts.
 type noRestrictedImportsNameControl struct {
   importNames            []string
-  hasImportNames         bool
   allowImportNames       []string
-  hasAllowImportNames    bool
   importNamePattern      *regexp.Regexp
-  importNamePatternText  string
   allowImportNamePattern *regexp.Regexp
-  allowImportNameText    string
 }
 
 type noRestrictedImportsPath struct {
@@ -113,91 +111,65 @@ func parseNoRestrictedImportsOptions(raw json.RawMessage) (noRestrictedImportsOp
     return options, nil
   }
 
+  var paths, patterns []json.RawMessage
   switch raw[0] {
   case '"':
-    name, err := noRestrictedImportsDecodeString(raw, "path")
-    if err != nil {
-      return options, err
+    var name string
+    if err := textOption(&name)(raw); err != nil {
+      return options, fmt.Errorf(`option "path" must be %w`, err)
     }
     options.paths = append(options.paths, noRestrictedImportsPath{name: name})
     return options, nil
   case '{':
-    object, err := noRestrictedImportsDecodeObject(raw, "options")
+    members, err := ruleOptionMembers(raw)
     if err != nil {
       return options, err
     }
-    _, hasPaths := object["paths"]
-    _, hasPatterns := object["patterns"]
-    if len(object) == 0 || hasPaths || hasPatterns {
-      return parseNoRestrictedImportsObjectOptions(object)
+    if len(members) != 0 && members["paths"] == nil && members["patterns"] == nil {
+      path, err := parseNoRestrictedImportsPathObject(raw)
+      if err != nil {
+        return options, err
+      }
+      options.paths = append(options.paths, path)
+      return options, nil
     }
-    path, err := parseNoRestrictedImportsPathObject(object)
-    if err != nil {
+    if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+      "paths":    ruleOptionValue(&paths, "an array"),
+      "patterns": ruleOptionValue(&patterns, "an array"),
+    }); err != nil {
       return options, err
     }
-    options.paths = append(options.paths, path)
-    return options, nil
   case '[':
-    entries, err := noRestrictedImportsDecodeArray(raw, "paths")
-    if err != nil {
-      return options, err
+    if err := ruleOptionValue(&paths, "an array")(raw); err != nil {
+      return options, fmt.Errorf(`option "paths" must be %w`, err)
     }
-    if err := noRestrictedImportsRequireUnique(entries, "paths"); err != nil {
-      return options, err
-    }
-    options.paths, err = parseNoRestrictedImportsPaths(entries)
-    return options, err
   default:
-    return options, fmt.Errorf("options must be path entries or an object with %q and/or %q", "paths", "patterns")
+    return options, errors.New(`options must be path entries or an object with "paths" and/or "patterns"`)
   }
-}
 
-func parseNoRestrictedImportsObjectOptions(object map[string]json.RawMessage) (noRestrictedImportsOptions, error) {
-  var options noRestrictedImportsOptions
-  if err := noRestrictedImportsRejectUnknown(object, "paths", "patterns"); err != nil {
+  var err error
+  if options.paths, err = parseNoRestrictedImportsPaths(paths); err != nil {
     return options, err
   }
-  if raw, present := object["paths"]; present {
-    entries, err := noRestrictedImportsDecodeArray(raw, "paths")
-    if err != nil {
-      return options, err
-    }
-    if err := noRestrictedImportsRequireUnique(entries, "paths"); err != nil {
-      return options, err
-    }
-    options.paths, err = parseNoRestrictedImportsPaths(entries)
-    if err != nil {
-      return options, err
-    }
-  }
-  if raw, present := object["patterns"]; present {
-    entries, err := noRestrictedImportsDecodeArray(raw, "patterns")
-    if err != nil {
-      return options, err
-    }
-    if err := noRestrictedImportsRequireUnique(entries, "patterns"); err != nil {
-      return options, err
-    }
-    options.patterns, err = parseNoRestrictedImportsPatterns(entries)
-    if err != nil {
-      return options, err
-    }
-  }
-  return options, nil
+  options.patterns, err = parseNoRestrictedImportsPatterns(patterns)
+  return options, err
 }
 
 func parseNoRestrictedImportsPaths(entries []json.RawMessage) ([]noRestrictedImportsPath, error) {
+  if err := noRestrictedImportsRequireUnique(entries, "paths"); err != nil {
+    return nil, err
+  }
   paths := make([]noRestrictedImportsPath, 0, len(entries))
   for index, raw := range entries {
-    if name, err := noRestrictedImportsDecodeString(raw, "name"); err == nil {
+    var name string
+    if textOption(&name)(raw) == nil {
       paths = append(paths, noRestrictedImportsPath{name: name})
       continue
     }
-    object, err := noRestrictedImportsDecodeObject(raw, "")
-    if err != nil {
+    if raw[0] != '{' {
       return nil, fmt.Errorf("paths[%d] must be a string or object", index)
     }
-    path, err := parseNoRestrictedImportsPathObject(object)
+    path, err := parseNoRestrictedImportsPathObject(raw)
     if err != nil {
       return nil, fmt.Errorf("paths[%d]: %w", index, err)
     }
@@ -206,84 +178,52 @@ func parseNoRestrictedImportsPaths(entries []json.RawMessage) ([]noRestrictedImp
   return paths, nil
 }
 
-func parseNoRestrictedImportsPathObject(object map[string]json.RawMessage) (noRestrictedImportsPath, error) {
+func parseNoRestrictedImportsPathObject(raw json.RawMessage) (noRestrictedImportsPath, error) {
   var path noRestrictedImportsPath
-  if err := noRestrictedImportsRejectUnknown(
-    object,
-    "name",
-    "message",
-    "importNames",
-    "allowImportNames",
-    "allowTypeImports",
-  ); err != nil {
+  var name, message *string
+  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "name":             ruleOptionValue(&name, "a string"),
+    "message":          ruleOptionValue(&message, "a string"),
+    "importNames":      textListOption(&path.names.importNames),
+    "allowImportNames": textListOption(&path.names.allowImportNames),
+    "allowTypeImports": booleanOption(&path.allowTypeImports),
+  }); err != nil {
     return path, err
   }
-  rawName, present := object["name"]
-  if !present {
-    return path, fmt.Errorf("path object requires %q", "name")
+  if name == nil {
+    return path, errors.New(`path object requires "name"`)
   }
+  path.name = *name
   var err error
-  if path.name, err = noRestrictedImportsDecodeString(rawName, "name"); err != nil {
+  if path.message, err = noRestrictedImportsMessageOf(message); err != nil {
     return path, err
   }
-  if raw, present := object["message"]; present {
-    path.message, err = noRestrictedImportsDecodeString(raw, "message")
-    if err != nil {
-      return path, err
-    }
-    if path.message == "" {
-      return path, fmt.Errorf("option %q must not be empty", "message")
-    }
-  }
-  if raw, present := object["allowTypeImports"]; present {
-    path.allowTypeImports, err = noRestrictedImportsDecodeBool(raw, "allowTypeImports")
-    if err != nil {
-      return path, err
-    }
-  }
-  if raw, present := object["importNames"]; present {
-    path.names.importNames, err = noRestrictedImportsStringList(raw, "importNames", false, false)
-    if err != nil {
-      return path, err
-    }
-    path.names.hasImportNames = true
-  }
-  if raw, present := object["allowImportNames"]; present {
-    path.names.allowImportNames, err = noRestrictedImportsStringList(raw, "allowImportNames", false, false)
-    if err != nil {
-      return path, err
-    }
-    path.names.hasAllowImportNames = true
-  }
-  if path.names.hasImportNames && path.names.hasAllowImportNames {
-    return path, fmt.Errorf("options %q and %q cannot be combined", "importNames", "allowImportNames")
-  }
-  return path, nil
+  return path, path.names.validateCombinations()
 }
 
 func parseNoRestrictedImportsPatterns(entries []json.RawMessage) ([]noRestrictedImportsPattern, error) {
   if len(entries) == 0 {
     return nil, nil
   }
+  if err := noRestrictedImportsRequireUnique(entries, "patterns"); err != nil {
+    return nil, err
+  }
   if entries[0][0] == '"' {
-    group := make([]string, 0, len(entries))
+    group := make([]string, len(entries))
     for index, raw := range entries {
-      text, err := noRestrictedImportsDecodeString(raw, fmt.Sprintf("patterns[%d]", index))
-      if err != nil {
-        return nil, fmt.Errorf("patterns must contain only strings or only objects: %w", err)
+      if err := textOption(&group[index])(raw); err != nil {
+        return nil, fmt.Errorf(`patterns must contain only strings or only objects: option "patterns[%d]" must be %w`, index, err)
       }
-      group = append(group, text)
     }
     return []noRestrictedImportsPattern{{group: noRestrictedImportsCompileGlobGroup(group, false)}}, nil
   }
 
   patterns := make([]noRestrictedImportsPattern, 0, len(entries))
   for index, raw := range entries {
-    object, err := noRestrictedImportsDecodeObject(raw, fmt.Sprintf("patterns[%d]", index))
-    if err != nil {
-      return nil, fmt.Errorf("patterns must contain only strings or only objects: %w", err)
+    if raw[0] != '{' {
+      return nil, fmt.Errorf("patterns must contain only strings or only objects: patterns[%d] must be an object", index)
     }
-    pattern, err := parseNoRestrictedImportsPatternObject(object)
+    pattern, err := parseNoRestrictedImportsPatternObject(raw)
     if err != nil {
       return nil, fmt.Errorf("patterns[%d]: %w", index, err)
     }
@@ -292,207 +232,94 @@ func parseNoRestrictedImportsPatterns(entries []json.RawMessage) ([]noRestricted
   return patterns, nil
 }
 
-func parseNoRestrictedImportsPatternObject(object map[string]json.RawMessage) (noRestrictedImportsPattern, error) {
+func parseNoRestrictedImportsPatternObject(raw json.RawMessage) (noRestrictedImportsPattern, error) {
   var pattern noRestrictedImportsPattern
-  if err := noRestrictedImportsRejectUnknown(
-    object,
-    "group",
-    "regex",
-    "message",
-    "caseSensitive",
-    "importNames",
-    "allowImportNames",
-    "importNamePattern",
-    "allowImportNamePattern",
-    "allowTypeImports",
-  ); err != nil {
-    return pattern, err
-  }
-  rawGroup, hasGroup := object["group"]
-  rawRegex, hasRegex := object["regex"]
-  if hasGroup == hasRegex {
-    return pattern, fmt.Errorf("pattern object must contain exactly one of %q or %q", "group", "regex")
-  }
-
-  var err error
+  var group []string
+  var expression, message, importNamePattern, allowImportNamePattern *string
   caseSensitive := false
-  if raw, present := object["caseSensitive"]; present {
-    caseSensitive, err = noRestrictedImportsDecodeBool(raw, "caseSensitive")
-    if err != nil {
-      return pattern, err
-    }
-  }
-  if raw, present := object["allowTypeImports"]; present {
-    pattern.allowTypeImports, err = noRestrictedImportsDecodeBool(raw, "allowTypeImports")
-    if err != nil {
-      return pattern, err
-    }
-  }
-
-  if hasGroup {
-    group, err := noRestrictedImportsStringList(rawGroup, "group", true, true)
-    if err != nil {
-      return pattern, err
-    }
-    pattern.group = noRestrictedImportsCompileGlobGroup(group, caseSensitive)
-  } else {
-    expression, err := noRestrictedImportsDecodeString(rawRegex, "regex")
-    if err != nil {
-      return pattern, err
-    }
-    pattern.expression, err = noRestrictedImportsCompileRegexp(expression, caseSensitive)
-    if err != nil {
-      return pattern, fmt.Errorf("option %q must be a valid regular expression: %w", "regex", err)
-    }
-  }
-  if raw, present := object["message"]; present {
-    pattern.message, err = noRestrictedImportsDecodeString(raw, "message")
-    if err != nil {
-      return pattern, err
-    }
-    if pattern.message == "" {
-      return pattern, fmt.Errorf("option %q must not be empty", "message")
-    }
-  }
-  if raw, present := object["importNames"]; present {
-    pattern.names.importNames, err = noRestrictedImportsStringList(raw, "importNames", true, true)
-    if err != nil {
-      return pattern, err
-    }
-    pattern.names.hasImportNames = true
-  }
-  if raw, present := object["allowImportNames"]; present {
-    pattern.names.allowImportNames, err = noRestrictedImportsStringList(raw, "allowImportNames", true, true)
-    if err != nil {
-      return pattern, err
-    }
-    pattern.names.hasAllowImportNames = true
-  }
-  if raw, present := object["importNamePattern"]; present {
-    pattern.names.importNamePatternText, err = noRestrictedImportsDecodeString(raw, "importNamePattern")
-    if err != nil {
-      return pattern, err
-    }
-    pattern.names.importNamePattern, err = noRestrictedImportsCompileRegexp(pattern.names.importNamePatternText, true)
-    if err != nil {
-      return pattern, fmt.Errorf("option %q must be a valid regular expression: %w", "importNamePattern", err)
-    }
-  }
-  if raw, present := object["allowImportNamePattern"]; present {
-    pattern.names.allowImportNameText, err = noRestrictedImportsDecodeString(raw, "allowImportNamePattern")
-    if err != nil {
-      return pattern, err
-    }
-    pattern.names.allowImportNamePattern, err = noRestrictedImportsCompileRegexp(pattern.names.allowImportNameText, true)
-    if err != nil {
-      return pattern, fmt.Errorf("option %q must be a valid regular expression: %w", "allowImportNamePattern", err)
-    }
-  }
-  if err := pattern.names.validatePatternCombinations(); err != nil {
+  if err := readRuleObject(raw, map[string]func(json.RawMessage) error{
+    "group":                  uniqueTextListOption(&group),
+    "regex":                  ruleOptionValue(&expression, "a string"),
+    "message":                ruleOptionValue(&message, "a string"),
+    "caseSensitive":          booleanOption(&caseSensitive),
+    "importNames":            uniqueTextListOption(&pattern.names.importNames),
+    "allowImportNames":       uniqueTextListOption(&pattern.names.allowImportNames),
+    "importNamePattern":      ruleOptionValue(&importNamePattern, "a string"),
+    "allowImportNamePattern": ruleOptionValue(&allowImportNamePattern, "a string"),
+    "allowTypeImports":       booleanOption(&pattern.allowTypeImports),
+  }); err != nil {
     return pattern, err
   }
-  return pattern, nil
+  if (group != nil) == (expression != nil) {
+    return pattern, errors.New(`pattern object must contain exactly one of "group" or "regex"`)
+  }
+  for _, list := range []struct {
+    name   string
+    values []string
+  }{
+    {"group", group},
+    {"importNames", pattern.names.importNames},
+    {"allowImportNames", pattern.names.allowImportNames},
+  } {
+    if list.values != nil && len(list.values) == 0 {
+      return pattern, fmt.Errorf("option %q must contain at least one string", list.name)
+    }
+  }
+  pattern.group = noRestrictedImportsCompileGlobGroup(group, caseSensitive)
+  var err error
+  if pattern.message, err = noRestrictedImportsMessageOf(message); err != nil {
+    return pattern, err
+  }
+  for _, option := range []struct {
+    name          string
+    expression    *string
+    caseSensitive bool
+    out           **regexp.Regexp
+  }{
+    {"regex", expression, caseSensitive, &pattern.expression},
+    {"importNamePattern", importNamePattern, true, &pattern.names.importNamePattern},
+    {"allowImportNamePattern", allowImportNamePattern, true, &pattern.names.allowImportNamePattern},
+  } {
+    if option.expression == nil {
+      continue
+    }
+    if *option.out, err = noRestrictedImportsCompileRegexp(*option.expression, option.caseSensitive); err != nil {
+      return pattern, fmt.Errorf("option %q must be a valid regular expression: %w", option.name, err)
+    }
+  }
+  return pattern, pattern.names.validateCombinations()
 }
 
-func (control noRestrictedImportsNameControl) validatePatternCombinations() error {
-  if control.hasImportNames && control.hasAllowImportNames {
-    return fmt.Errorf("options %q and %q cannot be combined", "importNames", "allowImportNames")
+// noRestrictedImportsMessageOf returns the message of an entry, which may be
+// absent but not empty.
+func noRestrictedImportsMessageOf(message *string) (string, error) {
+  if message == nil {
+    return "", nil
   }
-  if control.importNamePattern != nil && control.allowImportNamePattern != nil {
-    return fmt.Errorf("options %q and %q cannot be combined", "importNamePattern", "allowImportNamePattern")
+  if *message == "" {
+    return "", errors.New(`option "message" must not be empty`)
   }
-  if control.hasImportNames && control.allowImportNamePattern != nil {
-    return fmt.Errorf("options %q and %q cannot be combined", "importNames", "allowImportNamePattern")
-  }
-  if control.importNamePattern != nil && control.hasAllowImportNames {
-    return fmt.Errorf("options %q and %q cannot be combined", "importNamePattern", "allowImportNames")
-  }
-  if control.hasAllowImportNames && control.allowImportNamePattern != nil {
-    return fmt.Errorf("options %q and %q cannot be combined", "allowImportNames", "allowImportNamePattern")
+  return *message, nil
+}
+
+func (control noRestrictedImportsNameControl) validateCombinations() error {
+  importNames, allowImportNames := control.importNames != nil, control.allowImportNames != nil
+  importNamePattern, allowImportNamePattern := control.importNamePattern != nil, control.allowImportNamePattern != nil
+  for _, pair := range []struct {
+    left, right string
+    both        bool
+  }{
+    {"importNames", "allowImportNames", importNames && allowImportNames},
+    {"importNamePattern", "allowImportNamePattern", importNamePattern && allowImportNamePattern},
+    {"importNames", "allowImportNamePattern", importNames && allowImportNamePattern},
+    {"importNamePattern", "allowImportNames", importNamePattern && allowImportNames},
+    {"allowImportNames", "allowImportNamePattern", allowImportNames && allowImportNamePattern},
+  } {
+    if pair.both {
+      return fmt.Errorf("options %q and %q cannot be combined", pair.left, pair.right)
+    }
   }
   return nil
-}
-
-func noRestrictedImportsDecodeObject(raw json.RawMessage, name string) (map[string]json.RawMessage, error) {
-  var object map[string]json.RawMessage
-  if err := json.Unmarshal(raw, &object); err != nil || object == nil {
-    return nil, fmt.Errorf("%s must be an object", name)
-  }
-  return object, nil
-}
-
-func noRestrictedImportsDecodeArray(raw json.RawMessage, name string) ([]json.RawMessage, error) {
-  var entries []json.RawMessage
-  if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
-    return nil, fmt.Errorf("option %q must be an array", name)
-  }
-  return entries, nil
-}
-
-func noRestrictedImportsDecodeString(raw json.RawMessage, name string) (string, error) {
-  // A null leaves the other types as they are, and no option may be null.
-  var decoded any
-  _ = json.Unmarshal(raw, &decoded)
-  value, ok := decoded.(string)
-  if !ok {
-    return "", fmt.Errorf("option %q must be a string", name)
-  }
-  return value, nil
-}
-
-func noRestrictedImportsDecodeBool(raw json.RawMessage, name string) (bool, error) {
-  // A null leaves the other types as they are, and no option may be null.
-  var decoded any
-  _ = json.Unmarshal(raw, &decoded)
-  value, ok := decoded.(bool)
-  if !ok {
-    return false, fmt.Errorf("option %q must be a boolean", name)
-  }
-  return value, nil
-}
-
-func noRestrictedImportsStringList(raw json.RawMessage, name string, nonEmpty, unique bool) ([]string, error) {
-  entries, err := noRestrictedImportsDecodeArray(raw, name)
-  if err != nil {
-    return nil, err
-  }
-  if nonEmpty && len(entries) == 0 {
-    return nil, fmt.Errorf("option %q must contain at least one string", name)
-  }
-  values := make([]string, 0, len(entries))
-  seen := make(map[string]struct{}, len(entries))
-  for index, rawEntry := range entries {
-    value, err := noRestrictedImportsDecodeString(rawEntry, fmt.Sprintf("%s[%d]", name, index))
-    if err != nil {
-      return nil, err
-    }
-    if unique {
-      if _, duplicate := seen[value]; duplicate {
-        return nil, fmt.Errorf("option %q contains duplicate value %q", name, value)
-      }
-      seen[value] = struct{}{}
-    }
-    values = append(values, value)
-  }
-  return values, nil
-}
-
-func noRestrictedImportsRejectUnknown(object map[string]json.RawMessage, allowed ...string) error {
-  known := make(map[string]struct{}, len(allowed))
-  for _, name := range allowed {
-    known[name] = struct{}{}
-  }
-  unknown := make([]string, 0)
-  for name := range object {
-    if _, ok := known[name]; !ok {
-      unknown = append(unknown, name)
-    }
-  }
-  if len(unknown) == 0 {
-    return nil
-  }
-  sort.Strings(unknown)
-  return fmt.Errorf("unknown option %q", unknown[0])
 }
 
 func noRestrictedImportsRequireUnique(entries []json.RawMessage, name string) error {
@@ -726,7 +553,7 @@ func reportNoRestrictedImportsPattern(ctx *Context, reference noRestrictedImport
 }
 
 func (control noRestrictedImportsNameControl) hasRestrictions() bool {
-  return control.hasImportNames || control.hasAllowImportNames ||
+  return control.importNames != nil || control.allowImportNames != nil ||
     control.importNamePattern != nil || control.allowImportNamePattern != nil
 }
 
@@ -747,7 +574,7 @@ func reportNoRestrictedImportsNames(
       imported.report(ctx, noRestrictedImportsCustomMessage(message, customMessage))
       continue
     }
-    restricted := control.hasImportNames && slices.Contains(control.importNames, imported.name)
+    restricted := slices.Contains(control.importNames, imported.name)
     restricted = restricted || (control.importNamePattern != nil && control.importNamePattern.MatchString(imported.name))
     if restricted {
       message := fmt.Sprintf("'%s' import from '%s' is restricted.", imported.name, reference.source)
@@ -756,7 +583,7 @@ func reportNoRestrictedImportsNames(
       }
       imported.report(ctx, noRestrictedImportsCustomMessage(message, customMessage))
     }
-    if control.hasAllowImportNames && !slices.Contains(control.allowImportNames, imported.name) {
+    if control.allowImportNames != nil && !slices.Contains(control.allowImportNames, imported.name) {
       message := fmt.Sprintf(
         "'%s' import from '%s' is restricted because only %s %s allowed.",
         imported.name,
@@ -770,7 +597,7 @@ func reportNoRestrictedImportsNames(
         "'%s' import from '%s' is restricted because only imports that match the pattern '%s' are allowed from '%s'.",
         imported.name,
         reference.source,
-        control.allowImportNameText,
+        control.allowImportNamePattern,
         reference.source,
       )
       imported.report(ctx, noRestrictedImportsCustomMessage(message, customMessage))
@@ -779,7 +606,7 @@ func reportNoRestrictedImportsNames(
 }
 
 func noRestrictedImportsNamespaceMessage(source string, control noRestrictedImportsNameControl, pattern bool) string {
-  if control.hasImportNames {
+  if control.importNames != nil {
     suffix := "restricted"
     if pattern {
       suffix = "restricted from being used by a pattern"
@@ -792,7 +619,7 @@ func noRestrictedImportsNamespaceMessage(source string, control noRestrictedImpo
       suffix,
     )
   }
-  if control.hasAllowImportNames {
+  if control.allowImportNames != nil {
     return fmt.Sprintf(
       "* import is invalid because only %s from '%s' %s allowed.",
       noRestrictedImportsFormatNames(control.allowImportNames),
@@ -803,13 +630,13 @@ func noRestrictedImportsNamespaceMessage(source string, control noRestrictedImpo
   if control.allowImportNamePattern != nil {
     return fmt.Sprintf(
       "* import is invalid because only imports that match the pattern '%s' from '%s' are allowed.",
-      control.allowImportNameText,
+      control.allowImportNamePattern,
       source,
     )
   }
   return fmt.Sprintf(
     "* import is invalid because import name matching '%s' pattern from '%s' is restricted from being used.",
-    control.importNamePatternText,
+    control.importNamePattern,
     source,
   )
 }

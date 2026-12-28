@@ -23,7 +23,6 @@
 package linthost
 
 import (
-  "bytes"
   "encoding/json"
   "fmt"
   "regexp"
@@ -125,21 +124,21 @@ func resolveBanTsCommentOptions(raw banTsCommentOptions) (resolvedBanTsCommentOp
 // policy. Like the JSON schema of the original, it refuses a value outside the
 // documented union, and a format that is no regular expression.
 func normalizeTsDirectiveConfig(option string, raw json.RawMessage, def tsDirectivePolicy) (tsDirectivePolicy, error) {
-  if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+  if len(raw) == 0 || string(raw) == "null" {
     return def, nil
   }
   var flag bool
-  if json.Unmarshal(raw, &flag) == nil {
+  if booleanOption(&flag)(raw) == nil {
     return tsDirectivePolicy{ban: flag}, nil
   }
   var literal string
-  if json.Unmarshal(raw, &literal) == nil && literal == "allow-with-description" {
+  if textOption(&literal)(raw) == nil && literal == "allow-with-description" {
     return tsDirectivePolicy{requireDescription: true}, nil
   }
   var object struct {
     DescriptionFormat *string `json:"descriptionFormat"`
   }
-  if json.Unmarshal(raw, &object) != nil {
+  if decodeRuleOptions(raw, &object) != nil {
     return def, fmt.Errorf(`option %q must be a boolean, "allow-with-description" or an object with a "descriptionFormat" string`, option)
   }
   // Upstream treats an object without a truthy descriptionFormat as
@@ -166,10 +165,8 @@ func (banTsComment) Visits() []shimast.Kind { return []shimast.Kind{shimast.Kind
 
 var banTsCommentOptionsCache = newRuleOptionsCache(func(rawPayload json.RawMessage) (resolvedBanTsCommentOptions, error) {
   var raw banTsCommentOptions
-  if len(rawPayload) > 0 {
-    if err := json.Unmarshal(rawPayload, &raw); err != nil {
-      return resolvedBanTsCommentOptions{}, err
-    }
+  if err := decodeRuleOptions(rawPayload, &raw); err != nil {
+    return resolvedBanTsCommentOptions{}, err
   }
   return resolveBanTsCommentOptions(raw)
 })

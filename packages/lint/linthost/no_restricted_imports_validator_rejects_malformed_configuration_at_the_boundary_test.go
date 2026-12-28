@@ -42,7 +42,7 @@ func TestNoRestrictedImportsValidatorRejectsMalformedConfigurationAtTheBoundary(
     {options: json.RawMessage(`{"patterns":[{}]}`), want: "exactly one"},
     {options: json.RawMessage(`{"patterns":[{"group":["pkg/*"],"regex":"pkg"}]}`), want: "exactly one"},
     {options: json.RawMessage(`{"patterns":[{"group":[]}]}`), want: "at least one string"},
-    {options: json.RawMessage(`{"patterns":[{"group":["pkg/*","pkg/*"]}]}`), want: "duplicate value"},
+    {options: json.RawMessage(`{"patterns":[{"group":["pkg/*","pkg/*"]}]}`), want: `option "group" must be an array of unique strings and must not contain duplicate "pkg/*"`},
     {options: json.RawMessage(`{"patterns":[{"regex":"["}]}`), want: "valid regular expression"},
     {options: json.RawMessage(`{"patterns":[{"regex":"pkg","importNames":[]}]}`), want: "at least one string"},
     {options: json.RawMessage(`{"patterns":[{"regex":"pkg","allowImportNames":["safe"],"allowImportNamePattern":"^safe"}]}`), want: "cannot be combined"},
@@ -58,7 +58,7 @@ func TestNoRestrictedImportsValidatorRejectsMalformedConfigurationAtTheBoundary(
     {options: json.RawMessage(`{"paths":["fs",{"name":"pkg","group":"pkg"}]}`), want: `paths[1]: unknown option "group"`},
     {options: json.RawMessage(`{"name":"pkg","message":1}`), want: `option "message" must be a string`},
     {options: json.RawMessage(`{"name":"pkg","importNames":"a"}`), want: `option "importNames" must be an array`},
-    {options: json.RawMessage(`{"name":"pkg","allowImportNames":["a",1]}`), want: `option "allowImportNames[1]" must be a string`},
+    {options: json.RawMessage(`{"name":"pkg","allowImportNames":["a",1]}`), want: `option "allowImportNames" must be an array of strings`},
     {options: json.RawMessage(`{"patterns":"pkg/*"}`), want: `option "patterns" must be an array`},
     {options: json.RawMessage(`{"patterns":[1]}`), want: "only strings or only objects"},
     {options: json.RawMessage(`{"patterns":[{"group":"pkg/*"}]}`), want: `option "group" must be an array`},
@@ -79,10 +79,10 @@ func TestNoRestrictedImportsValidatorRejectsMalformedConfigurationAtTheBoundary(
     engine := noRestrictedImportsValidationEngine(tc.options)
     err := engine.ConfigError()
     if err == nil || !strings.Contains(err.Error(), tc.want) {
-      t.Fatalf("invalid options %s mismatch: want=%q got=%v", tc.options, tc.want, err)
+      t.Errorf("invalid options %s mismatch: want=%q got=%v", tc.options, tc.want, err)
     }
     if _, active := engine.enabled["no-restricted-imports"]; active {
-      t.Fatalf("invalid options entered the dispatch table: %v", engine.enabled)
+      t.Errorf("invalid options %s entered the dispatch table: %v", tc.options, engine.enabled)
     }
   }
 }

@@ -152,11 +152,8 @@ func parseNoMisusedPromisesOptions(rawPayload json.RawMessage) (noMisusedPromise
     returns:            true,
     variables:          true,
   }
-  if len(rawPayload) == 0 {
-    return resolved, nil
-  }
   var raw noMisusedPromisesRawOptions
-  if err := json.Unmarshal(rawPayload, &raw); err != nil {
+  if err := decodeRuleOptions(rawPayload, &raw); err != nil {
     return resolved, err
   }
   if raw.ChecksConditionals != nil {
@@ -180,7 +177,7 @@ func parseNoMisusedPromisesOptions(rawPayload json.RawMessage) (noMisusedPromise
   }
   // A `null` leaves every position at its default.
   var positions noMisusedPromisesVoidOptions
-  if err := json.Unmarshal(raw.ChecksVoidReturn, &positions); err != nil {
+  if decodeRuleOptions(raw.ChecksVoidReturn, &positions) != nil {
     return resolved, errors.New(`option "checksVoidReturn" must be a boolean or an object of booleans`)
   }
   noMisusedPromisesSetOption(&resolved.arguments, positions.Arguments)

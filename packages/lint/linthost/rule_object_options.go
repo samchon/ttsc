@@ -18,9 +18,9 @@ func readRuleObject(raw json.RawMessage, readers map[string]func(json.RawMessage
   if len(raw) == 0 {
     return nil
   }
-  var members map[string]json.RawMessage
-  if json.Unmarshal(raw, &members) != nil || members == nil {
-    return fmt.Errorf("options must be an object")
+  members, err := ruleOptionMembers(raw)
+  if err != nil {
+    return err
   }
   for _, name := range slices.Sorted(maps.Keys(members)) {
     read := readers[name]
@@ -32,6 +32,32 @@ func readRuleObject(raw json.RawMessage, readers map[string]func(json.RawMessage
     }
   }
   return nil
+}
+
+// ruleOptionMembers reads the members of an option object. A null is no object.
+func ruleOptionMembers(raw json.RawMessage) (map[string]json.RawMessage, error) {
+  var members map[string]json.RawMessage
+  if json.Unmarshal(raw, &members) != nil || members == nil {
+    return nil, errors.New("options must be an object")
+  }
+  return members, nil
+}
+
+// positionalRuleOptions reads the options behind the severity of a rule. The
+// configuration hands over one option as it is and several as an array.
+func positionalRuleOptions(raw json.RawMessage) ([]json.RawMessage, error) {
+  raw = bytes.TrimSpace(raw)
+  if len(raw) == 0 {
+    return nil, nil
+  }
+  if raw[0] != '[' {
+    return []json.RawMessage{raw}, nil
+  }
+  // A slice that already held raw would let the first element write over the
+  // bytes of Context.Options, which every later node of the file reads.
+  var slots []json.RawMessage
+  err := json.Unmarshal(raw, &slots)
+  return slots, err
 }
 
 // ruleOptionValue reads a value of one JSON type into out. An element of a list
@@ -70,16 +96,37 @@ func integerOption(out *int, least int) func(json.RawMessage) error {
 
 func textListOption(out *[]string) func(json.RawMessage) error {
   return func(raw json.RawMessage) error {
+    const expected = "an array of strings"
     var elements []*string
-    if err := ruleOptionValue(&elements, "a list of strings")(raw); err != nil {
+    if err := ruleOptionValue(&elements, expected)(raw); err != nil {
       return err
     }
     *out = make([]string, len(elements))
     for i, element := range elements {
       if element == nil {
-        return fmt.Errorf("a list of strings")
+        return errors.New(expected)
       }
       (*out)[i] = *element
+    }
+    return nil
+  }
+}
+
+// textOrListOption reads one string or an array of strings. A null is an absent
+// value and gives no list.
+func textOrListOption(out *[]string) func(json.RawMessage) error {
+  return func(raw json.RawMessage) error {
+    if string(raw) == "null" {
+      *out = nil
+      return nil
+    }
+    var text string
+    if textOption(&text)(raw) == nil {
+      *out = []string{text}
+      return nil
+    }
+    if textListOption(out)(raw) != nil {
+      return errors.New("a string or an array of strings")
     }
     return nil
   }
