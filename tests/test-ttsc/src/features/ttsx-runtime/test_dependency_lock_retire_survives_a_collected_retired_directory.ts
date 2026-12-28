@@ -20,11 +20,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    and leaves the generation held.
  * 3. Remove it after the first creation alone: the second one lets the retirement
  *    succeed and leaves `current` free. A later retirement of that generation
- *    fails.
+ *    fails, and so does an observer of it.
+ * 4. Refuse a name that is no generation. Let the lock go during a retirement, and
+ *    let the system refuse the directory: only the second one is an error.
  *
  * @evidence contracts/testing.md#behavioral-verification The real retirement runs against a real lock; the interference is the same rmdir the collector performs, at the one point it can hurt.
  * @evidence contracts/testing.md#independent-expectations A released generation leaves no `current`, and a generation that does not hold cannot retire, independently of the retry. The documented bound gives the three creations.
- * @evidence contracts/testing.md#distinguishing-cases A directory collected every time, one collected once and a generation that no longer holds separate the bound, the retry and the authority.
+ * @evidence contracts/testing.md#distinguishing-cases A directory collected every time, one collected once and a generation that no longer holds separate the bound, the retry and the authority. A lock that is gone frees nothing, while a refused directory would leave the generation held without a word.
  * @evidence contracts/testing.md#execution-ownership A unit test in its own temporary folder; it supplies the directory operation of its own calls and replaces no global.
  */
 export const test_dependency_lock_retire_survives_a_collected_retired_directory =
@@ -49,6 +51,26 @@ export const test_dependency_lock_retire_survives_a_collected_retired_directory 
     };
     assert.deepEqual(retire(Infinity), { created: 3, done: false });
     assert.equal(fs.existsSync(current), true, "the generation is still held");
+    assert.equal(
+      DependencyBuildLockProtocol.retireDependencyBuildLock(lock, "../x"),
+      false,
+    );
+    for (const [code, refused] of [
+      ["ENOENT", false],
+      ["EACCES", true],
+    ] as const) {
+      const retireInto = (): boolean =>
+        DependencyBuildLockProtocol.retireDependencyBuildLock(
+          lock,
+          lease.generation,
+          () => {
+            throw Object.assign(new Error(code), { code });
+          },
+        );
+      if (refused) assert.throws(retireInto, { code });
+      else assert.equal(retireInto(), false);
+      assert.equal(fs.existsSync(current), true, code);
+    }
     assert.deepEqual(retire(1), { created: 2, done: true });
     assert.equal(fs.existsSync(current), false);
     assert.equal(
@@ -59,4 +81,10 @@ export const test_dependency_lock_retire_survives_a_collected_retired_directory 
       false,
       "a generation that no longer holds cannot retire",
     );
+    assert.equal(
+      DependencyBuildLockProtocol.registerObserver(lock, lease.generation),
+      false,
+      "nobody observes a generation that no longer holds",
+    );
+    assert.equal(fs.existsSync(current), false);
   };

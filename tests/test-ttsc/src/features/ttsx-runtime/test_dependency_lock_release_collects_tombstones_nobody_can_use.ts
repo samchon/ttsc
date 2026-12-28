@@ -31,7 +31,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Actual acquire, inspect, reclaim, release and retire operations produce and collect the tombstones; the verdict is read from the native directory listing.
  * @evidence contracts/testing.md#independent-expectations The ESRCH of a pid no system gives establishes absence and this process establishes liveness independently of the collector; each expected verdict follows from those records, not from the collector's code.
- * @evidence contracts/testing.md#distinguishing-cases Gone and live holders, gone, live and unreadable observers, a remote host and a live holder on both sides of a month, emptied and malformed holder records, a holder record naming another generation, a released lease with and without a live observer, an alias to an outside directory, a leftover collected entry and an unknown name each take a different branch of the proof.
+ * @evidence contracts/testing.md#distinguishing-cases Gone and live holders, gone, live and unreadable observers, a file where an observer or all of them belong, a remote host and a live holder on both sides of a month, emptied and malformed holder records, a holder record naming another generation, a released lease with and without a live observer, an alias to an outside directory, a leftover collected entry and an unknown name each take a different branch of the proof.
  * @evidence contracts/testing.md#execution-ownership This source unit drives authored lock owners on a private TestProject root and starts no process.
  */
 export function test_dependency_lock_release_collects_tombstones_nobody_can_use(): void {
@@ -100,12 +100,23 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
     ["emptied holder", tombstone("\0\0", []), false],
     ["emptied holder and live observer", tombstone("", [live]), true],
     ["malformed holder", tombstone("{", []), true],
+    ["holder without a process", tombstone('{"hostname":"x"}', []), true],
     [
       "holder record of another generation",
       tombstone(dead, [], "0".repeat(32)),
       true,
     ],
   ];
+
+  // Another writer's file says nothing about who still observes.
+  for (const [name, observers, file] of [
+    ["file for all observers", [], "observers"],
+    ["file for one observer", [dead], path.join("observers", "note")],
+  ] as const) {
+    const generation = tombstone(dead, observers);
+    fs.writeFileSync(path.join(retired, generation, file), "note\n");
+    cases.push([name, generation, true]);
+  }
 
   // A process killed during its release leaves its signs of life, too.
   const signs = path.join(lock, `holder-${cases[0]![1]}`);
