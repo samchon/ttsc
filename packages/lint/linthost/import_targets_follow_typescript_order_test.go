@@ -8,14 +8,14 @@ import (
 )
 
 // TestImportTargetsFollowTypeScriptOrder verifies the file an import path names
-// among several candidates (#2417).
+// among several candidates (#2417, #4041).
 //
 //  1. Put a file of every source extension beside a folder with an index file of
 //     each. Resolve the name, remove the answer and repeat until none is left.
 //  2. Resolve names that end in something like an extension.
 //
 // @evidence contracts/testing.md#behavioral-verification The index resolves over real directories.
-// @evidence contracts/testing.md#independent-expectations The authored order is TypeScript's: sources before scripts and a file before a folder, and a script name stands for its source.
+// @evidence contracts/testing.md#independent-expectations The authored order is TypeScript's: sources before scripts and a file before a folder, and a script name stands for its source and then for the script with or without JSX.
 // @evidence contracts/testing.md#distinguishing-cases Removing one winner at a time gives every extension a turn, and an exact file, its source, a dotted name and a dotted folder each compete.
 // @evidence contracts/testing.md#execution-ownership One temporary directory per table, without a Program.
 func TestImportTargetsFollowTypeScriptOrder(t *testing.T) {
@@ -29,16 +29,21 @@ func TestImportTargetsFollowTypeScriptOrder(t *testing.T) {
       writeFile(t, stem+extension, "")
     }
   }
+  // The file that was found leaves, wanted or not, so that each has its turn.
   for _, want := range candidates {
-    if got := newImportTargets().resolve(target); !got.ok || got.path != want {
-      t.Fatalf("the target is %q, want %q", got.path, want)
+    got := newImportTargets().resolve(target)
+    if got.path != want {
+      t.Errorf("the target is %q, want %q", got.path, want)
     }
-    if err := os.Remove(want); err != nil {
+    if !got.ok {
+      break
+    }
+    if err := os.Remove(got.path); err != nil {
       t.Fatal(err)
     }
   }
   if got := newImportTargets().resolve(target); got.ok {
-    t.Fatalf("an empty folder names %q", got.path)
+    t.Errorf("an empty folder names %q", got.path)
   }
 
   for i, row := range []struct {
@@ -52,7 +57,10 @@ func TestImportTargetsFollowTypeScriptOrder(t *testing.T) {
     {asked: "main.js", want: "main.ts", files: []string{"main.ts", "main.tsx", "main.d.ts", "main.js"}},
     {asked: "main.js", want: "main.tsx", files: []string{"main.tsx", "main.d.ts", "main.js"}},
     {asked: "main.js", want: "main.d.ts", files: []string{"main.d.ts", "main.js"}},
-    {asked: "main.js", want: "main.js", files: []string{"main.js", "main.mts"}},
+    {asked: "main.js", want: "main.js", files: []string{"main.js", "main.jsx", "main.mts"}},
+    {asked: "main.js", want: "main.jsx", files: []string{"main.jsx", "main.js.ts", "main.js/index.ts"}},
+    {asked: "main.jsx", want: "main.jsx", files: []string{"main.js", "main.jsx"}},
+    {asked: "main.jsx", want: "main.js", files: []string{"main.js", "main.jsx.ts"}},
     {asked: "main.jsx", want: "main.tsx", files: []string{"main.ts", "main.tsx", "main.jsx"}},
     {asked: "main.jsx", want: "main.ts", files: []string{"main.ts", "main.d.ts", "main.jsx"}},
     {asked: "main.jsx", want: "main.d.ts", files: []string{"main.d.ts", "main.jsx"}},
@@ -60,7 +68,7 @@ func TestImportTargetsFollowTypeScriptOrder(t *testing.T) {
     {asked: "main.mjs", want: "main.d.mts", files: []string{"main.d.mts", "main.mjs"}},
     {asked: "main.cjs", want: "main.cts", files: []string{"main.cts", "main.d.cts", "main.cjs"}},
     {asked: "main.cjs", want: "main.d.cts", files: []string{"main.d.cts", "main.cjs"}},
-    {asked: "main.mjs", files: []string{"main.ts", "main.js"}},
+    {asked: "main.mjs", files: []string{"main.ts", "main.js", "main.jsx", "main.cjs"}},
     {asked: "absent.js", files: []string{"main.ts"}},
   } {
     directory := filepath.Join(root, strconv.Itoa(i))

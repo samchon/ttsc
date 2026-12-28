@@ -25,6 +25,15 @@ var emittedFrom = map[string][]string{
   ".cjs": {".cts", ".d.cts"},
 }
 
+// writtenAs names the JavaScript files that a JavaScript extension stands for,
+// in the order TypeScript tries them.
+var writtenAs = map[string][]string{
+  ".js":  {".js", ".jsx"},
+  ".jsx": {".jsx", ".js"},
+  ".mjs": {".mjs"},
+  ".cjs": {".cjs"},
+}
+
 // TypeScriptSources returns the TypeScript files that a path with a JavaScript
 // extension stands for, in the order in which they are tried. The path itself is
 // not among them, and one with another ending stands for nothing else. Slashes
@@ -43,8 +52,28 @@ var emittedFrom = map[string][]string{
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller keeps the file it found, not the names.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing outlives the answer.
 func TypeScriptSources(file string) []string {
+  return replaceExtension(file, emittedFrom)
+}
+
+// JavaScriptSources returns the JavaScript files that a path with a JavaScript
+// extension stands for, the path itself first. TypeScript tries them after
+// TypeScriptSources in a project that takes JavaScript.
+//
+// @evidence contracts/common.md#principled-implementation The compiler's resolver tries `.js` and `.jsx` for each other, and `.mjs` and `.cjs` alone.
+// @evidence contracts/common.md#clear-and-simple-design The name is replaced as in TypeScriptSources, by another table.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Whether a project takes JavaScript stays a decision of the caller.
+// @evidence contracts/common.md#meaningful-documentation The comment states the place of these names in the search.
+// @evidence contracts/portability.md#os-neutral-implementation The ending is what follows the last dot, so a native and a compiler path answer alike.
+// @evidence contracts/performance.md#efficient-algorithms One lookup by the extension and at most two short strings.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller keeps the file it found, not the names.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing outlives the answer.
+func JavaScriptSources(file string) []string {
+  return replaceExtension(file, writtenAs)
+}
+
+func replaceExtension(file string, extensions map[string][]string) []string {
   extension := path.Ext(file)
-  sources := emittedFrom[extension]
+  sources := extensions[extension]
   if len(sources) == 0 {
     return nil
   }

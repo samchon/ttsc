@@ -449,5 +449,15 @@
       "ttsc.format.document on the copy, a rule that breaks the document: code=",
       "ttsc.format.document on the copy, a rule that panics: code="
     ]
+  },
+  {
+    "issue": 4041,
+    "tests": [
+      "packages/lint/linthost/import_targets_follow_typescript_order_test.go"
+    ],
+    "failures": [
+      "main.js among [main.jsx main.js.ts main.js/index.ts] is",
+      "main.jsx among [main.js main.jsx.ts] is"
+    ]
   }
 ]

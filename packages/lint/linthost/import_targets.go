@@ -342,8 +342,9 @@ func (t *importTargets) currentTarget(target string) *importTarget {
 
 // probe returns the file the import path target names, with the directories it
 // read. As TypeScript does, it tries the sources a JavaScript name stands for,
-// the exact path, each appended extension and each index file. A path can end in
-// a dotted name such as `user.service`, so no ending excludes a candidate.
+// the exact path, the `.jsx` file of a `.js` name or the reverse, each appended
+// extension and each index file. A path can end in a dotted name such as
+// `user.service`, so no ending excludes a candidate.
 func (t *importTargets) probe(target string) (*importTarget, []string) {
   answer := &importTarget{query: target}
   kindOf := func(listing *directoryListing, path, name string) entryKind {
@@ -382,6 +383,11 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
   itself := kindOf(entries, target, base)
   if itself == entryFile {
     return found(target), read
+  }
+  for _, source := range importnames.JavaScriptSources(target) {
+    if source != target && kindOf(entries, source, filepath.Base(source)) == entryFile {
+      return found(source), read
+    }
   }
   for _, extension := range importExtensions {
     if kindOf(entries, target+extension, base+extension) == entryFile {
