@@ -6,6 +6,7 @@ import { ITtscGraphDocTag } from "../structures/ITtscGraphDocTag";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
+import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
 import { edgeRoles } from "./edgeRoles";
 import { isExternalNode } from "./pathPolicy";
 import { compareReferences } from "./referenceOrder";
@@ -18,6 +19,9 @@ type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 const MAX_SIGNATURE_LINES = 4;
 // A doc summary is one sentence; the rest of the comment is the file's to keep.
 const MAX_DOC_CHARS = 200;
+// Stands where the documentation would, for a dump whose producer did not look.
+const UNTOLD_DOC =
+  "(This saved dump holds no documentation. Dump the project again to see it.)";
 // A symbol's fan-out — what it calls, what names it in a type, what depends on
 // it — scales with how popular it is, not with the symbol: a central type is
 // named in a thousand places, and returning all of them is a hundred thousand
@@ -115,7 +119,7 @@ export function runDetails(
     if (node.evidence?.startLine) detail.line = node.evidence.startLine;
     const sig = signatureOf(graph, node);
     if (sig !== undefined) detail.signature = sig;
-    const doc = docOf(node);
+    const doc = docOf(graph, node);
     if (doc !== undefined) detail.doc = doc;
     const decorators = decoratorsOf(node);
     if (decorators !== undefined) detail.decorators = decorators;
@@ -550,6 +554,9 @@ function evidenceCoordinatesOf(
  * declaration's documentation, not the body of the work: an index that lists a
  * symbol with what it is for is doing an index's job.
  *
+ * A model of a saved dump that holds no documentation says so for each
+ * declaration, because leaving the field out would say that there is none.
+ *
  * @evidence contracts/common.md#principled-implementation The compiler decides which comment documents the declaration and where its tags begin; a period ends the sentence only before whitespace or the end.
  * @evidence contracts/common.md#clear-and-simple-design The producer owns the text and this helper owns its display length, as with signatures.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A declaration without prose yields absence rather than an inferred purpose from names or implementation text.
@@ -559,7 +566,16 @@ function evidenceCoordinatesOf(
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned text transfers to its caller and no history or handle is retained.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation cuts in-memory text; no file, path or process.
  */
-export function docOf(node: ITtscGraphNode): string | undefined {
+export function docOf(
+  graph: TtscGraphMemory,
+  node: ITtscGraphNode,
+): string | undefined {
+  if (
+    !graph.documented &&
+    node.kind !== "file" &&
+    !isArtifactNodeKind(node.kind)
+  )
+    return UNTOLD_DOC;
   const prose = node.doc;
   if (prose === undefined || prose === "") return undefined;
   const stop = prose.search(/\.(\s|$)/);

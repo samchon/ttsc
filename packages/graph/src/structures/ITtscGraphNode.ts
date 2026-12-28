@@ -156,7 +156,8 @@ export interface ITtscGraphNode {
    * in one line and whole. The producer takes the comment that the compiler
    * attached, so its place and layout in the source do not matter.
    *
-   * Absent when the declaration has no such prose, and on an artifact.
+   * Absent when the declaration has no such prose, and on an artifact. A saved
+   * dump of schema 8 has it nowhere, because its producer never looked.
    */
   doc?: string;
 

@@ -7,9 +7,16 @@ import { TtscGraphProjection } from "./TtscGraphProjection";
 import { type TtscGraphReadonly } from "./TtscGraphReadonly";
 import { TtscGraphRows } from "./TtscGraphRows";
 import type { TtscGraphShardStore } from "./TtscGraphShardStore";
+import { TtscGraphSourceReader } from "./TtscGraphSourceReader";
 
 type SnapshotNode = TtscGraphReadonly<ITtscGraphNode>;
 type SnapshotEdge = TtscGraphReadonly<ITtscGraphEdge>;
+
+/**
+ * The schema of a saved dump that is read although its producer did not look
+ * for the `doc` of a node. The next schema only added that field.
+ */
+export const UNDOCUMENTED_SCHEMA_VERSION = 8;
 
 /**
  * The in-memory resident graph the MCP tools answer from.
@@ -34,7 +41,7 @@ type SnapshotEdge = TtscGraphReadonly<ITtscGraphEdge>;
  * @evidenceExclude contracts/performance.md#efficient-algorithms from and fromResident own projection/index construction through their private helpers; this class declaration describes the resulting representation.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work from and fromResident establish each shared generation; the declaration does not independently coordinate requests.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources from and fromResident transfer generation storage to their caller; session/caller release owns its duration rather than this declaration.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation an in-memory index over parsed facts; no file, path or process.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation an in-memory index over parsed facts; the source reader it owns is the only file reader.
  */
 export class TtscGraphMemory {
   private readonly nodeRows: TtscGraphRows<SnapshotNode>;
@@ -50,17 +57,33 @@ export class TtscGraphMemory {
   /** The absolute project root the dump was built for. */
   readonly project: string;
 
+  /**
+   * The lines of the sources of this exact snapshot, for a caller that shows
+   * them. A source that changed since has none.
+   */
+  readonly source: TtscGraphSourceReader;
+
+  /**
+   * Whether the producer looked for the `doc` of a node. An absent `doc` says
+   * nothing about the source otherwise.
+   */
+  readonly documented: boolean;
+
   private constructor(
     project: string,
+    schemaVersion: number,
     nodes: TtscGraphRows<SnapshotNode>,
     edges: TtscGraphRows<SnapshotEdge>,
+    source: TtscGraphSourceReader,
     private readonly projection?: TtscGraphProjection.State,
     previous?: TtscGraphMemory,
     advance?: ReturnType<typeof TtscGraphProjection.advance>,
   ) {
     this.project = project;
+    this.documented = schemaVersion !== UNDOCUMENTED_SCHEMA_VERSION;
     this.nodeRows = nodes;
     this.edgeRows = edges;
+    this.source = source;
     if (previous !== undefined && advance !== undefined) {
       const { removed, added } = advance;
       const identities = new Map<string, SnapshotNode | undefined>();
@@ -143,15 +166,17 @@ export class TtscGraphMemory {
    * @evidence contracts/common.md#meaningful-documentation Native prose states the valid-generation precondition and caller-dump preservation.
    * @evidence contracts/performance.md#efficient-algorithms Synthesis indexes nodes by file and handle, scanning only colliding owner buckets once per member; owned snapshot copying and index construction scan nodes, edges and facets; per-node target sets make citation deduplication linear in tag population without repeatedly scanning carrier buckets.
    * @evidence contracts/performance.md#reuse-equivalent-work One model builds all indexes once over owned frozen facts and buckets, so external mutation cannot invalidate shared generation identity.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The model retains node/edge arrays and lookup indexes proportional to its generation; the session or direct caller releases the whole model when no longer needed.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation builds indexes from a parsed dump object and reads no file.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The model retains node/edge arrays, lookup indexes and source cache proportional to its generation; the session or direct caller releases the whole model when no longer needed.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation builds indexes from a parsed dump object and reads no file; source text goes through TtscGraphSourceReader.
    */
   static from(dump: ITtscGraphDump): TtscGraphMemory {
     const { nodes, edges } = TtscGraphProjection.full(dump);
     return new TtscGraphMemory(
       dump.project,
+      dump.provenance.schemaVersion,
       TtscGraphRows.of(nodes, TtscGraphProjection.compareNodes),
       TtscGraphRows.of(edges, TtscGraphProjection.compareEdges),
+      new TtscGraphSourceReader(dump.project, dump.provenance),
     );
   }
 
@@ -161,7 +186,10 @@ export class TtscGraphMemory {
    * The shard store invokes this before committing its staged generation. The
    * dump must be frozen all the way down, because the model shares its nested
    * facts. Unchanged facts, ordered index buckets and the layers of the index
-   * maps may be shared with the previous immutable model.
+   * maps may be shared with the previous immutable model. Each model owns a new
+   * source reader: adjudication belongs to a generation even when its facts
+   * remain equivalent, so cached lines and cached absence are never
+   * transferred.
    *
    * With the store's delta from the generation previous was built from, only
    * the facts of the touched files and the index buckets they belong to are
@@ -169,13 +197,13 @@ export class TtscGraphMemory {
    * generation, every fact is compared.
    *
    * @evidence contracts/common.md#principled-implementation Validated frozen fact identity and complete projection dependencies qualify component reuse; construction never mutates the preceding model.
-   * @evidence contracts/common.md#clear-and-simple-design The projection owner handles synthesis components and this model owns ordered query indexes.
+   * @evidence contracts/common.md#clear-and-simple-design The projection owner handles synthesis components and this model owns ordered query indexes and source authority.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts This internal path requires the store's complete validation; public from still detaches caller DTOs and no graph facts or validation are omitted.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the validated-input premise, the staged commit and what a delta saves.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states the validated-input premise, the staged commit, what a delta saves and the per-generation source-reader boundary.
    * @evidence contracts/performance.md#efficient-algorithms A delta synthesizes its own files and advances the rows and the buckets their facts belong to; the rest of the generation is neither visited nor copied. Without a delta, projection and index scans compare every reference.
-   * @evidence contracts/performance.md#reuse-equivalent-work Same-file owner/module dependencies qualify immutable components; a bucket no touched fact belongs to is the previous one, and exact ordered reference equality retains the others.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each model retains only its current components, facts and indexes; unchanged values may also belong to retained old models, without a link retaining prior model generations.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Processes only frozen in-memory facts.
+   * @evidence contracts/performance.md#reuse-equivalent-work Same-file owner/module dependencies qualify immutable components; a bucket no touched fact belongs to is the previous one, and exact ordered reference equality retains the others. New source adjudication is intentionally independent.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each model retains only its current components, facts, indexes and source reader; unchanged values may also belong to retained old models, without a link retaining prior model generations.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Processes only frozen in-memory facts; source IO remains with the per-generation reader.
    */
   static fromResident(
     dump: TtscGraphReadonly<ITtscGraphDump>,
@@ -188,10 +216,21 @@ export class TtscGraphMemory {
         : undefined;
     const projection =
       advance?.state ?? TtscGraphProjection.create(dump, previous?.projection);
+    const source =
+      (delta !== undefined && advance !== undefined
+        ? previous?.source.advance(
+            dump.provenance.capabilities,
+            delta.removed.flatMap(sourceOf),
+            delta.added.flatMap(sourceOf),
+          )
+        : undefined) ??
+      new TtscGraphSourceReader(dump.project, dump.provenance);
     return new TtscGraphMemory(
       dump.project,
+      dump.provenance.schemaVersion,
       projection.nodes,
       projection.edges,
+      source,
       projection,
       previous,
       advance,
@@ -343,6 +382,10 @@ type Index<T extends object> = TtscGraphLayeredMap<
 function bucketOf<T extends object>(index: Index<T>, key: string) {
   const bucket = index.get(key);
   return bucket instanceof TtscGraphRows ? bucket.all : (bucket ?? []);
+}
+
+function sourceOf(shard: TtscGraphShardStore.IDelta["added"][number]) {
+  return shard.source === undefined ? [] : [shard.source];
 }
 
 /** The key or keys a fact is found under; most facts have one. */

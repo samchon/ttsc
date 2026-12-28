@@ -4,7 +4,10 @@ import type { IGraphHost } from "../internal/IGraphHost";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { resolveGraphBinary } from "../resolveGraphBinary";
 import { ITtscGraphDump } from "../structures/ITtscGraphDump";
-import { TtscGraphMemory } from "./TtscGraphMemory";
+import {
+  TtscGraphMemory,
+  UNDOCUMENTED_SCHEMA_VERSION,
+} from "./TtscGraphMemory";
 import { runNativeDump } from "./runNativeDump";
 
 /**
@@ -96,7 +99,8 @@ export function loadGraph(
  * complaint about a contract that producer never agreed to. A dump also
  * outlives the process that wrote it — this is the one-shot path, and the JSON
  * on disk may be from any build — so the version is the first question to ask
- * of it.
+ * of it. A saved dump of schema 8 is read too; its model tells that the dump
+ * holds no documentation.
  *
  * @evidence contracts/common.md#principled-implementation Parsing to unknown, reading schema version first and then asserting the full wire type reject mismatched producers before interpreting their shape.
  * @evidence contracts/common.md#clear-and-simple-design This boundary owns dump decoding and validation for direct loads; model construction remains separate.
@@ -119,7 +123,10 @@ export function parseDump(json: string): ITtscGraphDump {
     );
   }
   const version: number | undefined = GraphWireGuard.schemaVersion(value);
-  if (version !== DUMP_SCHEMA_VERSION) {
+  if (
+    version !== DUMP_SCHEMA_VERSION &&
+    version !== UNDOCUMENTED_SCHEMA_VERSION
+  ) {
     throw new Error(
       `@ttsc/graph: ttscgraph dump is schema ${
         version === undefined ? "unknown" : `v${String(version)}`
@@ -132,7 +139,7 @@ export function parseDump(json: string): ITtscGraphDump {
   } catch (error) {
     throw new Error(
       `@ttsc/graph: dump output does not match schema v${String(
-        DUMP_SCHEMA_VERSION,
+        version,
       )}: ${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );

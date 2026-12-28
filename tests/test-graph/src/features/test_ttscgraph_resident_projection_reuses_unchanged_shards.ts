@@ -123,6 +123,7 @@ export function test_ttscgraph_resident_projection_reuses_unchanged_shards(): vo
   assert.ok(third.nodes.every((node, index) => node === second.nodes[index]));
   assert.ok(third.edges.every((edge, index) => edge === second.edges[index]));
   assert.equal(third.node(left.nodes[0]!.id)!.signature, "(): number");
+  assert.notEqual(third.source, second.source);
 
   advancesLikeColdConstruction();
   defersReadingEveryGeneration();
