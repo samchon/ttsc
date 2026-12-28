@@ -459,5 +459,14 @@
       "main.js among [main.jsx main.js.ts main.js/index.ts] is",
       "main.jsx among [main.js main.jsx.ts] is"
     ]
+  },
+  {
+    "issue": 4037,
+    "tests": [
+      "packages/lint/linthost/a_project_in_another_letter_case_holds_its_files_test.go"
+    ],
+    "failures": [
+      "a link to the project: \"\", false; want \"src/unsaved.ts\""
+    ]
   }
 ]

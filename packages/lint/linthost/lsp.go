@@ -1270,25 +1270,28 @@ func lspProjectTargetOutsideCwd(opts *lspCommandOptions) bool {
   return !ok
 }
 
+// projectRelativePath returns what file adds to cwd, or false for cwd itself and
+// for a file that lies elsewhere.
+//
+// Each folder decides about the letter case of its names, and one policy for the
+// whole path could take a sibling for the project. So a prefix in another letter
+// case counts only if the disk names one folder by both spellings. The file
+// itself need not exist, because an editor may not have saved it yet.
 func projectRelativePath(cwd string, file string) (string, bool) {
-  rel, err := filepath.Rel(cwd, file)
-  if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+  rel, inside := pathidentity.Relative(cwd, file, false)
+  if !inside || rel == "." {
     return "", false
   }
-  if filepath.Clean(filepath.Join(cwd, rel)) != filepath.Clean(file) {
-    // Windows filepath.Rel folds case regardless of a directory's actual
-    // case-sensitivity. Confirm a differently spelled prefix names this root,
-    // rather than accepting a distinct case-sensitive sibling as its child.
-    // Only the root must exist; an editor target may not have been saved yet.
-    candidateRoot := filepath.Clean(file)
-    for range strings.Split(rel, string(filepath.Separator)) {
-      candidateRoot = filepath.Dir(candidateRoot)
-    }
-    rootInfo, rootErr := os.Stat(cwd)
-    candidateInfo, candidateErr := os.Stat(candidateRoot)
-    if rootErr != nil || candidateErr != nil || !os.SameFile(rootInfo, candidateInfo) {
-      return "", false
-    }
+  if pathidentity.Inside(cwd, file, true) {
+    return rel, true
+  }
+  spelled, err := os.Stat(strings.TrimSuffix(filepath.Clean(file), rel))
+  if err != nil {
+    return "", false
+  }
+  root, err := os.Stat(cwd)
+  if err != nil || !os.SameFile(root, spelled) {
+    return "", false
   }
   return rel, true
 }
