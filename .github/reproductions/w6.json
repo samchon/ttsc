@@ -226,5 +226,16 @@
       "/virtual/Button/index.stories.tsx with",
       "/virtual/Button/[id].tsx with"
     ]
+  },
+  {
+    "issue": 3743,
+    "tests": [
+      "tests/test-playground/src/features/test_npm_installer_decides_which_edge_claims_a_package.ts"
+    ],
+    "failures": [
+      "a mounted package keeps its name while its optional edge waits",
+      "an optional edge takes the name of a package that was left out",
+      "a later optional range that has a version is installed"
+    ]
   }
 ]
