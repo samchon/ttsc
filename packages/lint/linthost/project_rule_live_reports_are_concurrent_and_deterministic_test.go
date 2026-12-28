@@ -24,7 +24,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Actual AST-only worker dispatch visits all 32 files, deduplicates shared and parity reports into exactly three detached error findings sorted even/odd/shared, and excludes recovered execution failures.
 // @evidence contracts/testing.md#independent-expectations Literal 32 callback arrivals and the authored three-message sequence independently define full population, deduplication and deterministic order. Explicit nonserial configuration prevents a serial fixture from certifying the concurrency lane.
-// @evidence contracts/testing.md#distinguishing-cases Two earliest callbacks synchronize overlapping lifetimes when the native worker budget exceeds one CPU; one-CPU hosts retain all original messages/counts. The project fixture explicitly declines a checker so a conservative project default cannot silently force serial dispatch.
+// @evidence contracts/testing.md#distinguishing-cases Two earliest callbacks synchronize overlapping lifetimes when the engine has more than one worker, which GOMAXPROCS decides and not the number of CPUs. A run with one worker retains all original messages/counts. The project fixture explicitly declines a checker so a conservative project default cannot silently force serial dispatch.
 // @evidence contracts/testing.md#execution-ownership Real Engine workers and shared project reporter run in-process over parsed files and a registry of the case; an atomic counter/channel provides synchronization without sleeps, native producer builds, installation or external hosts.
 func TestProjectRuleLiveReportsAreConcurrentAndDeterministic(t *testing.T) {
   const (
@@ -37,7 +37,7 @@ func TestProjectRuleLiveReportsAreConcurrentAndDeterministic(t *testing.T) {
   registry := contributedRegistry(t, []publicrule.Rule{projectResultFileRuleTestDouble{
     name: fileRuleName,
     check: func(ctx *publicrule.Context) {
-      if arrival := arrivals.Add(1); runtime.NumCPU() > 1 && arrival <= 2 {
+      if arrival := arrivals.Add(1); runtime.GOMAXPROCS(0) > 1 && arrival <= 2 {
         if arrival == 2 {
           close(release)
         }
