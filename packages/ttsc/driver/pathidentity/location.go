@@ -76,6 +76,33 @@ func Follow(path string, visit func(string)) (place string, exists bool) {
   return terminal, terminal != ""
 }
 
+// Location returns the place of path: the physical path of an existing file or
+// folder, and for a missing one the path that it would be made at. A link
+// without a target therefore gives the place of its target, where Real keeps the
+// link as a name. A path without a place, such as one through links that lead to
+// each other, gives the answer of Real.
+//
+// @evidence contracts/common.md#principled-implementation Existing files take the system's answer. Missing ones take the place behind every link, whose existing folder then gets its physical spelling.
+// @evidence contracts/common.md#clear-and-simple-design Physical, Follow and Real answer in this order, and no link is read by a rule of its own.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The answer from the middle of a circle would depend on where the walk gave up, so such a path keeps its names.
+// @evidence contracts/common.md#meaningful-documentation The comment states the answer for each state and the difference from Real.
+// @evidence contracts/portability.md#os-neutral-implementation Physical expands short names on Windows, also those of the folders above a missing file.
+// @evidence contracts/performance.md#efficient-algorithms An existing path costs one resolution. A missing one adds the walk over its links and one resolution for each name below the nearest folder.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work Links and folders change, so each call asks anew. A caller with many paths keeps the answers for its own batch.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+func Location(path string) string {
+  plain := Plain(path)
+  if absolute, err := filepath.Abs(plain); err == nil {
+    if physical, err := Physical(absolute); err == nil {
+      return filepath.Clean(physical)
+    }
+  }
+  if place, _ := Follow(plain, nil); place != "" {
+    return Real(place)
+  }
+  return Real(plain)
+}
+
 // followLink substitutes the outermost link. Keep the target verbatim until the
 // next component walk. Joining pivot/../data would discard pivot before the
 // filesystem can follow it to another directory (#3238).
