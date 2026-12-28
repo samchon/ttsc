@@ -20,7 +20,8 @@ export namespace TtscBenchmarkGraphTraceAuditor {
    *
    * An audit of older rules is not compared. It is made anew from the reports
    * that it names. Version 2 leaves failed runs out of the medians, knows a tour,
-   * and no longer judges source texts, which the server does not send.
+   * counts a complete trace as broad, and no longer judges source and evidence
+   * texts, which the server does not send. No audit was published in between.
    */
   const SCHEMA_VERSION = 2;
 
