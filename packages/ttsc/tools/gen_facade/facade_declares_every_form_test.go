@@ -4,6 +4,8 @@ import (
   "go/types"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/tools/bridgetypes/authoredtypes"
 )
 
 // TestFacadeDeclaresEveryForm verifies a facade declares each exported identity
@@ -24,10 +26,10 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Each form appears once with nameable parts and, where it holds others, once with a part no bridge exposes.
 // @evidence contracts/testing.md#execution-ownership The Go unit checks sources in memory and runs no command.
 func TestFacadeDeclaresEveryForm(t *testing.T) {
-  imports := facadeImports{}
-  imports.check(t, "io", "package io\ntype Writer interface{ Write(p []byte) (n int, err error) }\n")
-  imports.check(t, "example.com/io", "package io\ntype Pipe struct{}\n")
-  imports.check(t, internalPrefix+"core", `package core
+  imports := authoredtypes.Packages{}
+  imports.Check(t, "io", "package io\ntype Writer interface{ Write(p []byte) (n int, err error) }\n")
+  imports.Check(t, "example.com/io", "package io\ntype Pipe struct{}\n")
+  imports.Check(t, internalPrefix+"core", `package core
 type Kept struct{}
 type Hidden struct{}
 type Secretive interface{ Tell() }
@@ -38,7 +40,7 @@ type Pair[A, B any] struct{ First A; Second B }
     return string(source), err
   }
 
-  core := bridge{rel: "core", pkg: imports.check(t, bridgePrefix+"core", `package core
+  core := bridge{rel: "core", pkg: imports.Check(t, bridgePrefix+"core", `package core
 import (
   other "example.com/io"
   original "github.com/microsoft/TypeScript/tsc/internal/core"
@@ -70,7 +72,7 @@ func SecretArgument(v List[original.Hidden])
 func SecretLocal(v *local)
 func SecretOrder(v original.Pair[int, string])
 `)}
-  compiler := bridge{rel: "compiler", pkg: imports.check(t, bridgePrefix+"compiler", `package compiler
+  compiler := bridge{rel: "compiler", pkg: imports.Check(t, bridgePrefix+"compiler", `package compiler
 import original "github.com/microsoft/TypeScript/tsc/internal/core"
 func OutputPathsFor(name string) (string, error)
 func NewCompilerHost(v original.Hidden)
@@ -110,7 +112,7 @@ func OtherPathsFor(name string) (string, error)
     for _, name := range item.variables {
       variables[name] = true
     }
-    facade := imports.check(t, facadePrefix+item.bridge.rel, source).Scope()
+    facade := imports.Check(t, facadePrefix+item.bridge.rel, source).Scope()
     scope := item.bridge.pkg.Scope()
     for _, name := range scope.Names() {
       want, got := scope.Lookup(name), facade.Lookup(name)
@@ -132,14 +134,14 @@ func OtherPathsFor(name string) (string, error)
     }
   }
 
-  imports.check(t, internalPrefix+"ast", "package ast\ntype Node struct{}\n")
-  syntax := bridge{rel: "ast", pkg: imports.check(t, bridgePrefix+"ast", `package ast
+  imports.Check(t, internalPrefix+"ast", "package ast\ntype Node struct{}\n")
+  syntax := bridge{rel: "ast", pkg: imports.Check(t, bridgePrefix+"ast", `package ast
 import original "github.com/microsoft/TypeScript/tsc/internal/ast"
 type Elem = original.Node
 type Node = original.Node
 func Own() *original.Node
 `)}
-  user := bridge{rel: "checker", pkg: imports.check(t, bridgePrefix+"checker", `package checker
+  user := bridge{rel: "checker", pkg: imports.Check(t, bridgePrefix+"checker", `package checker
 import original "github.com/microsoft/TypeScript/tsc/internal/ast"
 type Node = original.Node
 func Read() *original.Node
@@ -165,7 +167,7 @@ func Read() *original.Node
     "func Pick[T original.Hidden | int](v T) {}":        "compiler.Pick: cannot name " + internalPrefix + "core.Hidden",
     "func ResolveModuleName[T any](v T) {}":             "compiler.ResolveModuleName: a released function variable cannot be generic",
   } {
-    pkg := facadeImports{internalPrefix + "core": imports[internalPrefix+"core"]}.check(t, bridgePrefix+"compiler", header+declaration)
+    pkg := authoredtypes.Packages{internalPrefix + "core": imports[internalPrefix+"core"]}.Check(t, bridgePrefix+"compiler", header+declaration)
     if source, err := render(bridge{rel: "compiler", pkg: pkg}); err == nil || !strings.Contains(err.Error(), want) {
       t.Errorf("%s: %v, want %q\n%s", declaration, err, want, source)
     }

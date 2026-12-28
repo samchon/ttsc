@@ -9,6 +9,8 @@ import (
   "slices"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/tools/bridgetypes/authoredtypes"
 )
 
 // TestShimDeclaresWhatItsPackageOffers verifies a generated shim declares what
@@ -32,9 +34,9 @@ import (
 // @evidence contracts/testing.md#execution-ownership The Go unit checks sources in memory and writes in its own temporary folder. It loads no module and runs no command.
 func TestShimDeclaresWhatItsPackageOffers(t *testing.T) {
   const ast, checker = defaultInternalPrefix + "ast", defaultInternalPrefix + "checker"
-  imports := shimImports{}
-  imports.check(t, ast, "package ast\ntype Node struct{}\nfunc Visit(node *Node)\n")
-  upstream := imports.check(t, checker, `package checker
+  imports := authoredtypes.Packages{}
+  imports.Check(t, ast, "package ast\ntype Node struct{}\nfunc Visit(node *Node)\n")
+  upstream := imports.Check(t, checker, `package checker
 import "`+ast+`"
 const Limit = 3
 var Shared = "shared"
@@ -135,11 +137,11 @@ func unasked()
   }; !slices.Equal(got, want) {
     t.Errorf("the shim is\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
   }
-  support := imports.check(t, "fixture/support", string(outputs[0].source))
+  support := imports.Check(t, "fixture/support", string(outputs[0].source))
   if getter := support.Scope().Lookup("builder_impl"); getter == nil {
     t.Errorf("the support file has no accessor:\n%s", outputs[0].source)
   }
-  imports.check(t, "fixture/shim", string(outputs[1].source))
+  imports.Check(t, "fixture/shim", string(outputs[1].source))
 
   absent := path.Join(root, "ast")
   linked, err := renderShim(imports[ast], absent)

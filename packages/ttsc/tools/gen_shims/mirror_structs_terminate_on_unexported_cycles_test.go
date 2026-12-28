@@ -1,13 +1,12 @@
 package main
 
 import (
-  "go/ast"
-  "go/parser"
-  "go/token"
   "go/types"
   "runtime"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/tools/bridgetypes/authoredtypes"
 )
 
 // Verifies mirror generation terminates on a cycle of unexported structs and
@@ -27,8 +26,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A two-struct cycle, a struct reached through two fields, an exported pointer that must stay unmirrored, and a scalar field each require a different spelling.
 // @evidence contracts/testing.md#execution-ownership This tools/gen_shims source unit parses and type-checks in memory in one Go process; it loads no module, writes no file and starts no process.
 func TestMirrorStructsTerminateOnUnexportedCycles(t *testing.T) {
-  fset := token.NewFileSet()
-  upstreamFile, err := parser.ParseFile(fset, "upstream.go", `package checker
+  packages := authoredtypes.Packages{}
+  upstream := packages.Check(t, tsgoInternalPrefix+"checker", `package checker
 type Program struct{ files []string }
 type node struct {
   next  *node
@@ -45,14 +44,7 @@ type Checker struct {
   spare   *node
   count   int
 }
-`, 0)
-  if err != nil {
-    t.Fatal(err)
-  }
-  upstream, err := (&types.Config{}).Check(tsgoInternalPrefix+"checker", fset, []*ast.File{upstreamFile}, nil)
-  if err != nil {
-    t.Fatal(err)
-  }
+`)
   checker := upstream.Scope().Lookup("Checker").Type().Underlying().(*types.Struct)
 
   var out strings.Builder
@@ -71,14 +63,7 @@ type Checker struct {
 
   // The exported Program stays spelled by name, so the mirror file declares
   // the same layout under that name.
-  mirrorFile, err := parser.ParseFile(fset, "mirror.go", "package mirror\ntype Program struct{ files []string }\n"+generated, 0)
-  if err != nil {
-    t.Fatalf("%v:\n%s", err, generated)
-  }
-  mirrors, err := (&types.Config{}).Check("fixture/mirror", fset, []*ast.File{mirrorFile}, nil)
-  if err != nil {
-    t.Fatalf("%v:\n%s", err, generated)
-  }
+  mirrors := packages.Check(t, "fixture/mirror", "package mirror\ntype Program struct{ files []string }\n"+generated)
   sizes := types.SizesFor("gc", runtime.GOARCH)
   for _, name := range []string{"Checker", "node", "edge"} {
     original := upstream.Scope().Lookup(name).Type().Underlying().(*types.Struct)

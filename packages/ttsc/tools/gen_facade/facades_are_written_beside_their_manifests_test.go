@@ -7,6 +7,8 @@ import (
   "strings"
   "sync/atomic"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/tools/bridgetypes/authoredtypes"
 )
 
 // TestFacadesAreWrittenBesideTheirManifests verifies the generator finds each
@@ -62,10 +64,10 @@ func TestFacadesAreWrittenBesideTheirManifests(t *testing.T) {
     }
   }
 
-  imports := facadeImports{}
+  imports := authoredtypes.Packages{}
   bridges := []bridge{
-    {rel: "vfs", pkg: imports.check(t, bridgePrefix+"vfs", "package vfs\nfunc Open()\n")},
-    {rel: "vfs/cachedvfs", pkg: imports.check(t, bridgePrefix+"vfs/cachedvfs", "package cachedvfs\nfunc From()\n")},
+    {rel: "vfs", pkg: imports.Check(t, bridgePrefix+"vfs", "package vfs\nfunc Open()\n")},
+    {rel: "vfs/cachedvfs", pkg: imports.Check(t, bridgePrefix+"vfs/cachedvfs", "package cachedvfs\nfunc From()\n")},
   }
   write("shim/vfs/go.mod", "module "+facadePrefix+"vfs\n\ngo 1.27\n")
   nested := write("shim/vfs/cachedvfs/go.mod", "module "+facadePrefix+"vfs/cachedvfs\n\ngo 1.27\n")
@@ -111,7 +113,7 @@ func TestFacadesAreWrittenBesideTheirManifests(t *testing.T) {
       t.Errorf("%s: %d outputs (%v), want 2 and %q", spoil.name, len(outputs), err, spoil.want)
     }
   }
-  generic := imports.check(t, bridgePrefix+"compiler", "package compiler\nfunc ResolveModuleName[T any](v T) {}\n")
+  generic := imports.Check(t, bridgePrefix+"compiler", "package compiler\nfunc ResolveModuleName[T any](v T) {}\n")
   if outputs, err := renderFacades([]bridge{{rel: "compiler", pkg: generic}}, bridgeRoot, facadeRoot); err == nil || len(outputs) != 0 {
     t.Errorf("a bridge that cannot be spelled has %d outputs (%v)", len(outputs), err)
   }

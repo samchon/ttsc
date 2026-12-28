@@ -2,16 +2,10 @@ package main
 
 import (
   "bytes"
-  "go/ast"
-  "go/parser"
-  "go/token"
-  "go/types"
   "os"
   "path/filepath"
   "slices"
   "testing"
-
-  "golang.org/x/tools/go/packages"
 )
 
 // Verifies enum generation preserves a family's existing members on every run.
@@ -33,32 +27,22 @@ import (
 // @evidence contracts/testing.md#execution-ownership This direct source unit runs in the tools/shim_audit module through go test (the shim:audit:test package script); Go's parser, type checker and filesystem APIs execute in the owning process over temporary shim files without a native compiler producer or subprocess.
 func TestEnumGenerationPreservesExistingFamilyMembers(t *testing.T) {
   root := t.TempDir()
-  write := func(relative, text string) {
-    t.Helper()
-    filename := filepath.Join(root, relative)
-    if err := os.MkdirAll(filepath.Dir(filename), 0o755); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(filename, []byte(text), 0o644); err != nil {
-      t.Fatal(err)
-    }
-  }
-  write("ast/shim.go", `package ast
+  writeSource(t, root, "ast/shim.go", `package ast
 import innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
 type Mode = innerast.Mode
 const Alpha = innerast.Alpha
 const privateDelta = innerast.Delta
 func privateReference() { _ = innerast.Beta }
 `)
-  write("checker/shim.go", `package checker
+  writeSource(t, root, "checker/shim.go", `package checker
 import innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
 const ForeignBeta = innerast.Beta
 `)
-  write("ast/aaa_test.go", `package ast_test
+  writeSource(t, root, "ast/aaa_test.go", `package ast_test
 import innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
 const TestBeta = innerast.Beta
 `)
-  upstream := func(expanded bool) map[string]*packages.Package {
+  upstream := func(expanded bool) upstreamPackages {
     t.Helper()
     source := `package ast
 type Mode int
@@ -67,16 +51,9 @@ const ( Alpha Mode = iota; Beta; Delta )
     if expanded {
       source += "const Gamma Mode = 3\n"
     }
-    fset := token.NewFileSet()
-    file, err := parser.ParseFile(fset, "upstream.go", source, 0)
-    if err != nil {
-      t.Fatal(err)
-    }
-    pkg, err := (&types.Config{}).Check(internalPrefix+"ast", fset, []*ast.File{file}, nil)
-    if err != nil {
-      t.Fatal(err)
-    }
-    return map[string]*packages.Package{"ast": {Types: pkg}}
+    checked := upstreamPackages{}
+    checked.check(t, "ast", source)
+    return checked
   }
   generate := func(expanded bool) []byte {
     t.Helper()
@@ -130,7 +107,7 @@ const ( Alpha Mode = iota; Beta; Delta )
     t.Fatal("second generation changed the complete family")
   }
   assertMembers(false, []string{"Alpha", "Beta", "Delta"})
-  write("ast/shim.go", `package ast
+  writeSource(t, root, "ast/shim.go", `package ast
 import innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
 type Mode = innerast.Mode
 const privateAlpha = innerast.Alpha
@@ -148,7 +125,7 @@ const privateAlpha = innerast.Alpha
   if !bytes.Equal(expanded, generate(true)) {
     t.Fatal("repeated expanded generation changed earlier members")
   }
-  write("ast/shim.go", `package ast
+  writeSource(t, root, "ast/shim.go", `package ast
 import innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
 type Mode = innerast.Mode
 const (
