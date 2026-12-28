@@ -873,6 +873,9 @@ importers:
       '@wrtnlabs/evidence':
         specifier: catalog:samchon
         version: 0.5.1(ttsc@packages+ttsc)(typescript@7.1.2)
+      prettier:
+        specifier: ^3.8.3
+        version: 3.8.3
       ttsc:
         specifier: workspace:*
         version: link:../../packages/ttsc

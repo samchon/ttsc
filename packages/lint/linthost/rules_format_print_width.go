@@ -11,7 +11,8 @@ import (
 // within a `printWidth`-column budget, mirroring Prettier's headline
 // formatting feature.
 //
-// Signatures, binary chains and control flow only break token gaps.
+// Signatures, patterns, import attributes, binary chains and control flow only
+// break token gaps.
 // The following rendering steps apply to complete printer-owned nodes.
 //
 // Per-node decision flow:
@@ -85,6 +86,7 @@ func (formatPrintWidth) Visits() []shimast.Kind {
     shimast.KindConstructorType, shimast.KindBinaryExpression, shimast.KindIfStatement,
     shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement,
     shimast.KindWhileStatement,
+    shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern, shimast.KindImportAttributes,
   }
 }
 
@@ -101,7 +103,12 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // that the applier rejects and would waste cascade passes. Asked first,
   // because every other question below reads the node's bytes or its subtree,
   // and nested nodes would have the same bytes read once per level.
-  if isReflowKind(node.Kind) && hasReflowAncestor(node) {
+  // The names of an import with attributes are laid out alone, because the
+  // attributes break by themselves.
+  if node.Kind == shimast.KindImportDeclaration && node.AsImportDeclaration().Attributes != nil {
+    return
+  }
+  if isReflowKind(node.Kind) && hasReflowAncestor(node) && !isNamedImportWithAttributes(node) {
     return
   }
   opts, _ := formatPrintWidthOptionsCache.getForContext(ctx)
@@ -142,7 +149,11 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // replaces only [start, end) and cannot move them, so both the fast
   // path and the layout budget must reserve those columns; otherwise
   // the rule emits a line that overflows by exactly the suffix.
-  trailingWidth := columns.at(columns.textEnd(end)) - columns.at(end)
+  tail := columns.textEnd(end)
+  if brace := attributesBrace(src, node); brace > 0 {
+    tail = brace
+  }
+  trailingWidth := columns.at(tail) - columns.at(end)
 
   // Fast path: if the node's existing single-line bytes already fit
   // the printWidth budget, prefix column, node width and trailing
@@ -198,6 +209,10 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // its width decision on the next pass. A line break between the declarations
   // makes their widths independent because it lies outside both edit ranges.
   if hasSharedVariableDeclarationLine(node, src) {
+    return
+  }
+
+  if waitsForBrackets(ctx, node, printOpts) {
     return
   }
 
@@ -669,6 +684,10 @@ func (g *commentGaps) commentAround(node *shimast.Node) bool {
 func isSingleSpecifierNamedClause(node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindNamedImports:
+    // With a default binding even a lone name breaks, as below.
+    if node.Parent.Name() != nil {
+      return false
+    }
     ni := node.AsNamedImports()
     return ni != nil && ni.Elements != nil && len(ni.Elements.Nodes) == 1
   case shimast.KindNamedExports:
@@ -694,6 +713,16 @@ func isSingleSpecifierNamedClause(node *shimast.Node) bool {
     return ni != nil && ni.Elements != nil && len(ni.Elements.Nodes) == 1
   }
   return false
+}
+
+// isNamedImportWithAttributes reports the names of an import that ends with
+// attributes.
+func isNamedImportWithAttributes(node *shimast.Node) bool {
+  if node.Kind != shimast.KindNamedImports {
+    return false
+  }
+  declaration := node.Parent.Parent
+  return declaration.Kind == shimast.KindImportDeclaration && declaration.AsImportDeclaration().Attributes != nil
 }
 
 func init() {

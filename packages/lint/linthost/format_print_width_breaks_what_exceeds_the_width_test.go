@@ -323,8 +323,8 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       src: "for (const somewhatLongItem of collectionOfItems) run();\n" +
         "for (const somewhatLongKey in collectionOfItems) run();\n" +
         "while (firstCondition && secondCondition) run();\n",
-      want: "for (\n  const somewhatLongItem of\n  collectionOfItems\n)\n  run();\n" +
-        "for (\n  const somewhatLongKey in\n  collectionOfItems\n)\n  run();\n" +
+      want: "for (const somewhatLongItem of collectionOfItems)\n  run();\n" +
+        "for (const somewhatLongKey in collectionOfItems)\n  run();\n" +
         "while (\n  firstCondition &&\n  secondCondition\n)\n  run();\n",
     },
     {

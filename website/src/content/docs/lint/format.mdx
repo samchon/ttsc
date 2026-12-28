@@ -124,7 +124,7 @@ Quoting of object keys, class method names, and interface or type-literal member
 
 ### `trailingComma`
 
-Normalize trailing commas in object and array literals, destructuring patterns, function parameter lists, function call arguments, import/export specifier lists, tuple types, type-parameter declarations, and enum members. The formatter adds a comma only to multiline lists. It removes an existing governed comma under `"none"`, and under `"es5"` from call, `new`, and parameter lists. Driven by `format.trailingComma`.
+Normalize trailing commas in object and array literals, destructuring patterns, function parameter lists, function call arguments, import/export specifier lists, import attributes, tuple types, type-parameter declarations, and enum members. The formatter adds a comma only to multiline lists. It removes an existing governed comma under `"none"`, and under `"es5"` from call, `new`, and parameter lists. Driven by `format.trailingComma`.
 
 A trailing comma is never inserted after a rest element (`...rest`), where the grammar forbids one: rest parameters, and destructuring patterns and assignment targets that end in a rest, such as `const { a, ...rest } = obj` or `[a, ...rest] = arr`. A real value literal with a trailing spread (`{ a, ...o }`, `[a, ...rest]`) and a non-rest assignment target (`{ a, b } = obj`) still receive one. The `printWidth` reflow honors the same rule.
 
@@ -248,7 +248,19 @@ A ternary (conditional expression) is reflowed too: Prettier's indented staircas
 
 Width is measured in **display columns** (Prettier's `getStringWidth`), not UTF-8 bytes: a wide East Asian or emoji code point counts as two columns, so a Hangul or CJK identifier is charged its true width.
 
-Long signatures break at parameter boundaries. Long binary chains can break after operators. An overlong loop header can split across clauses. The formatter can move an unbraced body to the next line even when its header fits.
+Long signatures give each parameter a line. A single parameter that is a destructuring pattern or has an object type keeps its braces beside the parentheses instead:
+
+```ts
+function Card({
+  title,
+  description,
+  children,
+}: CardProps): ReactNode {}
+```
+
+An object pattern of a variable breaks past the width, and also when one of its properties holds another object pattern with content (`const { user: { name } } = props`), as in Prettier. The attributes of an import or export give each entry a line. A lone `type` attribute stays on the line.
+
+Long binary chains can break after operators. A long header of a `for` loop with semicolons can split across its clauses, and one with `of` or `in` breaks only inside its pattern or its expression. The formatter can move an unbraced body to the next line even when its header fits.
 
 These breaks preserve existing tokens. Nested calls inside binary expressions and unbraced statements keep their internal layout to prevent competing width decisions. A long literal or a fragment with no available break can still exceed `printWidth`.
 
@@ -257,18 +269,16 @@ These breaks preserve existing tokens. Nested calls inside binary expressions an
 This list is the reflow's own, scoped to node shapes. The boundary that applies to the whole format set is [Scope](#scope).
 
 - JSX elements and fragments.
-- Binding destructuring patterns.
 - Decorators (their call arguments still hug per the rules above).
 - Multi-line string and template literals.
-- Lists with comments interleaved between members (the rule detects this and abstains).
+- Literals and argument lists with comments between their members (the rule detects this and abstains).
 - `import * as ns from "x"` namespace declarations.
-- Import-attribute clauses (`with {}` / `assert {}` payloads).
 
 For every uncovered shape the rule produces zero findings and zero edits.
 
 #### Limitations
 
-- A covered list with comments between its members keeps its layout.
+- A list that stands on several lines keeps them, also where Prettier would join it.
 - No Prettier magic-trailing-comma hint. Object-wrap preservation, same-kind arrays of arrays or objects, function composition, and non-empty blocks can force a break even when the flat form fits.
 - Long chained call sites like `someLong.chained.call(a, b)` only reflow the argument list. The callee chain is not split, unlike in Prettier.
 - A callback body that contains an uncovered multi-line statement makes the enclosing call abstain. The call is left byte-identical rather than half-reflowed.

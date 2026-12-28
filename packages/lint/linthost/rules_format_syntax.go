@@ -137,38 +137,12 @@ func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
 // from their bodies so a long body cannot force a short header to split.
 func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOptions) {
   src := ctx.File.Text()
-  line := lineStartOffset(ctx.File, start)
-  columns := lineColumnsOf(ctx, opts.TabWidth)
-  overflow := func(end int) bool {
-    return end > start && end <= len(src) && lineStartOffset(ctx.File, end) == line &&
-      columns.at(end) > opts.PrintWidth
-  }
-  var edits []TextEdit
-  var newline, continuation string
-  split := func(pos int, indent bool) {
-    if pos < start || pos >= node.End() {
-      return
-    }
-    end := pos
-    for end < node.End() && (src[end] == ' ' || src[end] == '\t') {
-      end++
-    }
-    if end == node.End() || shimscanner.SkipTrivia(src, end) != end {
-      return
-    }
-    if newline == "" {
-      layout := loadFormatLayout(ctx)
-      depth := lineLeadingIndent(ctx.File, start, layout.tabWidth) / layout.tabWidth
-      newline = layout.eol + layout.indent(depth)
-      continuation = newline + layout.indent(1)
-    }
-    text := newline
-    if indent {
-      text = continuation
-    }
-    edits = append(edits, TextEdit{Pos: pos, End: end, Text: text})
-  }
+  line := newLineSplitter(ctx, start, node.End(), opts)
   switch node.Kind {
+  case shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern:
+    line.splitBrackets(patternBreaks(ctx, node, opts))
+  case shimast.KindImportAttributes:
+    line.splitAttributes(node)
   case shimast.KindBinaryExpression:
     // Charge a condition for its closing parenthesis, never for its body.
     // Measure loop clauses and unbraced statements after their header splits.
@@ -177,16 +151,16 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     if parent != nil && parent.Kind == shimast.KindExpressionStatement {
       parent = parent.Parent
     }
-    if parent != nil && shimscanner.SkipTrivia(src, parent.Pos()) >= line &&
+    if parent != nil && shimscanner.SkipTrivia(src, parent.Pos()) >= lineStartOffset(ctx.File, start) &&
       (parent.Kind == shimast.KindForStatement || parent.Kind == shimast.KindIfStatement || parent.Kind == shimast.KindWhileStatement) {
       if parent.Kind == shimast.KindForStatement || parent.Expression() != node {
         return
       }
       end = shimscanner.SkipTrivia(src, end) + 1
     } else {
-      end = columns.textEnd(end)
+      end = line.columns.textEnd(end)
     }
-    if !overflow(end) || hasReflowAncestor(node) {
+    if !line.overflows(end) || hasReflowAncestor(node) || waitsForBrackets(ctx, node, opts) {
       return
     }
     root := node.AsBinaryExpression()
@@ -201,7 +175,7 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
       if b.OperatorToken.Kind != root.OperatorToken.Kind {
         break
       }
-      split(b.OperatorToken.End(), true)
+      line.split(b.OperatorToken.End(), true)
       current = b.Left
     }
   case shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement:
@@ -209,87 +183,41 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     if node.Kind == shimast.KindIfStatement {
       branch := node.AsIfStatement()
       body = branch.ThenStatement
-      if other := branch.ElseStatement; other != nil && other.Kind != shimast.KindBlock && other.Kind != shimast.KindIfStatement && overflow(other.End()) {
-        split(other.Pos(), true)
+      if other := branch.ElseStatement; other != nil && other.Kind != shimast.KindBlock && other.Kind != shimast.KindIfStatement && line.overflows(other.End()) {
+        line.split(other.Pos(), true)
       }
     }
     if body == nil || body.Pos() <= start || body.Pos() > len(src) || src[body.Pos()-1] != ')' {
       return
     }
-    if body.Kind != shimast.KindBlock && body.Kind != shimast.KindEmptyStatement && overflow(body.End()) {
-      split(body.Pos(), true)
+    if body.Kind != shimast.KindBlock && body.Kind != shimast.KindEmptyStatement && line.overflows(body.End()) {
+      line.split(body.Pos(), true)
     }
-    if overflow(body.Pos()) {
-      if node.Kind == shimast.KindForStatement {
+    if line.overflows(body.Pos()) {
+      switch node.Kind {
+      case shimast.KindForInStatement, shimast.KindForOfStatement:
+        // Prettier keeps this head on one line. The pattern in front of the
+        // keyword and the value behind it break by themselves.
+      case shimast.KindForStatement:
         loop := node.AsForStatement()
         for _, clause := range []*shimast.Node{loop.Initializer, loop.Condition, loop.Incrementor} {
           if clause != nil {
-            split(clause.Pos(), true)
+            line.split(clause.Pos(), true)
           }
         }
-      } else if node.Kind == shimast.KindForInStatement || node.Kind == shimast.KindForOfStatement {
-        loop := node.AsForInOrOfStatement()
-        if loop.Initializer != nil {
-          split(loop.Initializer.Pos(), true)
-        }
-        if loop.Expression != nil {
-          split(loop.Expression.Pos(), true)
-        }
-      } else if expr := node.Expression(); expr != nil {
-        split(expr.Pos(), true)
+        line.splitClosingParen(body.Pos() - 1)
+      default:
+        line.split(node.Expression().Pos(), true)
+        line.splitClosingParen(body.Pos() - 1)
       }
-      close := body.Pos() - 1
-      for close > start && (src[close-1] == ' ' || src[close-1] == '\t') {
-        close--
-      }
-      split(close, false)
     }
   case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction,
     shimast.KindMethodDeclaration, shimast.KindMethodSignature, shimast.KindConstructor,
     shimast.KindCallSignature, shimast.KindConstructSignature, shimast.KindFunctionType, shimast.KindConstructorType:
-    if isTestCall(node.Parent) {
+    line.splitSignature(node)
+    if len(line.edits) > 0 && waitsForBrackets(ctx, node, opts) {
       return
     }
-    list := node.ParameterList()
-    if list == nil {
-      return
-    }
-    params := authoredNodes(list.Nodes)
-    if len(params) == 0 || list.Pos() <= start || list.End() >= len(src) || src[list.Pos()-1] != '(' {
-      return
-    }
-    close := shimscanner.SkipTrivia(src, list.End())
-    if close >= len(src) || src[close] != ')' {
-      return
-    }
-    end := close + 1
-    if typ := node.Type(); typ != nil {
-      end = typ.End()
-    }
-    if body := node.Body(); body != nil && body.Kind == shimast.KindBlock {
-      end = shimscanner.SkipTrivia(src, body.Pos()) + 1
-    } else if node.Kind == shimast.KindArrowFunction && node.AsArrowFunction().EqualsGreaterThanToken != nil {
-      end = node.AsArrowFunction().EqualsGreaterThanToken.End()
-    } else if end < len(src) && src[end] == ';' {
-      end++
-    }
-    if !overflow(end) {
-      return
-    }
-    // A parameter's type can itself contain signatures. Its original
-    // column includes all preceding parameters until the outer list breaks.
-    for parent := node.Parent; parent != nil && parent.Kind != shimast.KindBlock; parent = parent.Parent {
-      if parent.Kind == shimast.KindParameter && parent.Parent != nil &&
-        shimscanner.SkipTrivia(src, parent.Parent.Pos()) >= line {
-        return
-      }
-    }
-    for _, param := range params {
-      split(param.Pos(), true)
-    }
-    split(list.End(), false)
   }
-  if len(edits) > 0 && !hasJsxExpressionAncestor(node) && !hasTemplateSubstitutionAncestor(node) {
-    ctx.ReportRangeFix(start, start, "Break long lines at token boundaries.", edits...)
-  }
+  line.report(node)
 }

@@ -19,6 +19,7 @@ import (
 //   - ObjectLiteralExpression          `{ a: 1 }`
 //   - CallExpression / NewExpression   `foo(a, b)` / `new Foo(a, b)`
 //   - NamedImports / NamedExports      `import { a, b } from "x"`
+//   - ImportAttributes                 `with { a: "1", b: "2" }`
 //   - TupleType                        `[A, B]` at the type level
 //   - EnumDeclaration                  `enum E { A, B }`
 //   - Destructuring binding patterns   `const { a, b } = x`
@@ -78,6 +79,7 @@ func (formatTrailingComma) Visits() []shimast.Kind {
     shimast.KindNewExpression,
     shimast.KindNamedImports,
     shimast.KindNamedExports,
+    shimast.KindImportAttributes,
     shimast.KindTupleType,
     shimast.KindEnumDeclaration,
     shimast.KindFunctionDeclaration,
@@ -168,6 +170,12 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
       return
     }
     normalizeTrailingComma(ctx, named.Elements, node.End()-1, mode != "none")
+  case shimast.KindImportAttributes:
+    // Prettier keeps a lone `type` attribute on one line, without a comma.
+    if !endsDeclaration(node) {
+      return
+    }
+    normalizeTrailingComma(ctx, node.AsImportAttributes().Attributes, node.End()-1, mode != "none" && !isLoneTypeAttribute(node))
   case shimast.KindTupleType:
     tup := node.AsTupleTypeNode()
     if tup == nil {

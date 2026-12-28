@@ -126,5 +126,30 @@
       "packages/lint/linthost/resident_hosts_follow_a_changed_letter_case_test.go"
     ],
     "failures": ["renamed to src/api.ts: the resident check answers"]
+  },
+  {
+    "issue": 3730,
+    "tests": ["packages/lint/linthost/format_prettier_conformance_test.go"],
+    "with": ["packages/lint/test/testdata/prettier-conformance.json"],
+    "failures": [
+      "--- FAIL: TestFormatPrettierConformance/format/print-width/patterns (",
+      "--- FAIL: TestFormatPrettierConformance/format/print-width/import-attributes (",
+      "--- FAIL: TestFormatPrettierConformance/format/trailing-comma/all-governed-list-kinds (",
+      "--- FAIL: TestFormatPrettierConformance/hugged_object_pattern (",
+      "--- FAIL: TestFormatPrettierConformance/nested_patterns (",
+      "--- FAIL: TestFormatPrettierConformance/object_type_past_the_width (",
+      "--- FAIL: TestFormatPrettierConformance/returned_object_type_breaks_alone (",
+      "--- FAIL: TestFormatPrettierConformance/import_attributes (",
+      "--- FAIL: TestFormatPrettierConformance/pattern_in_a_loop_head ("
+    ]
+  },
+  {
+    "issue": 3730,
+    "tests": [
+      "packages/lint/linthost/format_print_width_breaks_what_exceeds_the_width_test.go"
+    ],
+    "failures": [
+      "--- FAIL: TestFormatPrintWidthBreaksWhatExceedsTheWidth/loop_heads ("
+    ]
   }
 ]
