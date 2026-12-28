@@ -109,6 +109,10 @@ func TestProjectDiagnosticsJudgeEveryAnswer(t *testing.T) {
     t.Errorf("the plugin that was left out is not named in %q", log.String())
   }
 
+  if uri := source.clientProjectURI("untitled:tsconfig"); uri != "untitled:tsconfig" {
+    t.Errorf("a URI without a file became %s", uri)
+  }
+
   source.projectDiagnosticsSnapshot().Diagnostics[0].Code = "changed"
   published("a changed copy", source.projectDiagnosticsSnapshot(), "second")
 }

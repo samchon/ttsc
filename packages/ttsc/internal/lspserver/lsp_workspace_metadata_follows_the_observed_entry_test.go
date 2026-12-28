@@ -110,6 +110,14 @@ func TestLSPWorkspaceMetadataFollowsTheObservedEntry(t *testing.T) {
     }
   }
 
+  if runtime.GOOS != "windows" {
+    owned := selection.workspaceFiles[2]
+    owned.Owner = "another"
+    if owned.current() {
+      t.Error("a directory of another owner passed the previous proof")
+    }
+  }
+
   info, err := os.Stat(file)
   must(err)
   must(os.Rename(file, filepath.Join(root, "previous")))

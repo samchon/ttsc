@@ -135,8 +135,10 @@ func TestNativeReplyPolicies(t *testing.T) {
         t.Errorf("documentChanges rejection = %v", err)
       }
     }
-    if _, err := decodeNativeLSPWorkspaceEdit(plugin, []byte(`{"changes":`)); err == nil {
-      t.Error("malformed edit JSON accepted")
+    for _, body := range []string{`{"changes":`, `{"changes":5}`} {
+      if _, err := decodeNativeLSPWorkspaceEdit(plugin, []byte(body)); err == nil {
+        t.Errorf("malformed edit %s accepted", body)
+      }
     }
   })
   t.Run("action_admission_order", func(t *testing.T) {

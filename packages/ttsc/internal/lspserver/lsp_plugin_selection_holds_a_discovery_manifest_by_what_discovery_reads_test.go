@@ -24,8 +24,9 @@ import (
 //     the discovery members, and a leading UTF-8 byte order mark, keep it.
 //  2. Edit `dependencies`, add `devDependencies`, duplicate `exports`, add a
 //     `Main` member, break the JSON, append a second value and write invalid
-//     UTF-8: each ends the selection, also when only a folder above it is
-//     reported; restoring the bytes makes it current.
+//     UTF-8, cut the object short and remove the file: each ends the selection,
+//     also when only a folder above it is reported; restoring the bytes makes it
+//     current.
 //  3. Edit the descriptor that is not a discovery manifest outside any member,
 //     and construct from a manifest whose bytes moved after the launcher's
 //     digest: each keeps its whole digest, so the edit ends the selection.
@@ -112,12 +113,21 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
     {"a case variant of main", strings.Replace(original, `"name": "app",`, `"name": "app", "Main": "x.js",`, 1)},
     {"invalid JSON", strings.Replace(original, `"name": "app",`, `"name": "app"`, 1)},
     {"a second value", original + "{}\n"},
+    {"an array", `[]`},
+    {"a member without a value", `{"name":`},
+    {"an object without an end", `{"name":"app"`},
     {"invalid UTF-8", strings.Replace(original, `"ttsc"`, "\"\xff\"", 1)},
   } {
     write(manifest, edit.text)
     if inputs.current() || !inputs.matchesChange(newProjectInputProbes(), manifest) {
       t.Fatalf("an edit of %s ends the selection", edit.name)
     }
+  }
+  if err := os.Remove(manifest); err != nil {
+    t.Fatal(err)
+  }
+  if inputs.current() || !inputs.matchesChange(newProjectInputProbes(), manifest) {
+    t.Fatal("removing the manifest ends the selection")
   }
   // A client may report a whole tree as one change, and one elsewhere says
   // nothing about the manifest.
@@ -160,6 +170,15 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
     t.Fatal("a manifest moved before construction keeps its whole digest")
   }
   write(manifest, original)
+  // A discovery manifest that the launcher recorded no digest for adds nothing.
+  unrecorded, err := newPluginSelectionInputs(NativePluginSelectionInputs{
+    DescriptorFiles:          map[string]map[string]string{root: {"ttsc.config.json": projectInputReloadFileDigest(descriptor)}},
+    DiscoveryManifests:       []string{manifest},
+    DiscoveryManifestMembers: members,
+  })
+  if err != nil || !unrecorded.current() {
+    t.Fatalf("an unrecorded manifest: %v", err)
+  }
 
   // 4. Manifests without members are refused.
   if _, err := construct(nil, projectInputReloadFileDigest(manifest)); err == nil {

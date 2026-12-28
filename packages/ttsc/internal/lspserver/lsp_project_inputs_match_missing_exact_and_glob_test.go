@@ -59,6 +59,7 @@ func TestProjectInputsMatchMissingExactAndGlob(t *testing.T) {
     {"docs/**/a.md", "docs/nested/deep/a.md", true},
     {"docs/**/a.md", "docs/nested/b.md", false},
     {"**/a.md", "a.md", true},
+    {"**/a/**/b.md", "a/a/a/c.md", false},
     {"docs/A.md", "docs/a.md", false},
   } {
     if got := matchProjectInputGlob(strings.Split(row.pattern, "/"), strings.Split(row.path, "/"), nil); got != row.want {

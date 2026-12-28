@@ -88,6 +88,8 @@ func TestPluginSelectionInputsJudgeEveryEntry(t *testing.T) {
     {"workspace path in base64 with a line break", workspace(NativePluginWorkspaceFile{Path: file + "\n", Kind: "stat"}), false},
     {"target in base64 with a line break", workspace(NativePluginWorkspaceFile{Path: file, Kind: "link", Mode: &mode, Target: encode("target") + "\n"}), false},
     {"physical path in base64 with a line break", workspace(NativePluginWorkspaceFile{Path: file, Kind: "directory", Mode: &mode, Physical: file + "\n"}), false},
+    {"compiler file", NativePluginSelectionInputs{CompilerFiles: []NativePluginWorkspaceFile{{Path: file, Kind: "stat"}}}, true},
+    {"relative compiler file", NativePluginSelectionInputs{CompilerFiles: []NativePluginWorkspaceFile{{Path: encode("file"), Kind: "stat"}}}, false},
     {"unknown kind", workspace(NativePluginWorkspaceFile{Path: file, Kind: "file"}), false},
     {"link", workspace(NativePluginWorkspaceFile{Path: file, Kind: "link", Mode: &mode, Target: encode("target")}), true},
     {"missing link", workspace(NativePluginWorkspaceFile{Path: file, Kind: "link"}), true},

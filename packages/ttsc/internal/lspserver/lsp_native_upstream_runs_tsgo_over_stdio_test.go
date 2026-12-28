@@ -82,6 +82,11 @@ func TestNativeUpstreamRunsTsgoOverStdio(t *testing.T) {
     t.Fatalf("a cancelled runner returned %v", err)
   }
 
+  runner = nativeUpstreamRunner(func(*exec.Cmd) error { return nil })
+  if err := runner(t.Context(), nil, nil, LSPServerOptions{TsgoBinary: binary}); err != nil {
+    t.Fatalf("a runner that ended well returned %v", err)
+  }
+
   goodbye := strings.NewReader(frame(`{"jsonrpc":"2.0","id":8,"method":"shutdown"}`) + frame(`{"jsonrpc":"2.0","method":"exit"}`))
   if _, _, err := serve(t.Context(), goodbye, func(cmd *exec.Cmd) error {
     _, _ = io.Copy(io.Discard, cmd.Stdin)
