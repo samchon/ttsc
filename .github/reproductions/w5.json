@@ -223,5 +223,15 @@
       "packages/lint/linthost/no_floating_promises_matches_specifiers_by_name_and_type_test.go"
     ],
     "failures": ["typescript/no-floating-promises: invalid snapshot findings"]
+  },
+  {
+    "issue": 3787,
+    "tests": [
+      "packages/lint/linthost/use_unknown_in_catch_callback_variable_reads_a_thenable_test.go"
+    ],
+    "failures": [
+      "catch of { then(): void; catch(h: Handler): void }: reported true, want false",
+      "catch of { then(done: string): void; catch(h: Handler): void }: reported true, want false"
+    ]
   }
 ]

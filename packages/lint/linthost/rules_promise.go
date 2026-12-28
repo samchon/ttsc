@@ -2134,19 +2134,7 @@ func isPromiseTypedExpression(checker *shimchecker.Checker, t *shimchecker.Type)
       return isPromiseTypedExpression(checker, part)
     })
   }
-  if checker.GetPromisedTypeOfPromise(t) != nil {
-    return true
-  }
-  return isThenableType(checker, t)
-}
-
-// isThenableType reports whether t has a callable `then` property.
-func isThenableType(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  prop := checker.GetPropertyOfType(t, "then")
-  if prop == nil {
-    return false
-  }
-  return len(checker.GetSignaturesOfType(checker.GetTypeOfSymbol(prop), shimchecker.SignatureKindCall)) > 0
+  return checker.GetPromisedTypeOfPromise(t) != nil
 }
 
 // returnAwait: a promise that leaves an async function without an `await`
