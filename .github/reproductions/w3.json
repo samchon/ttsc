@@ -67,6 +67,9 @@
     "tests": [
       "tests/test-graph/src/features/test_ttscgraph_artifacts_grow_by_sources_on_a_mapped_drive.ts"
     ],
+    "moved": {
+      "packages/graph/src/model/ArtifactFreshness.ts": "import { artifactsMayGrow } from \"./publishedArtifacts\";\nexport const ArtifactFreshness = { mayGrow: artifactsMayGrow };"
+    },
     "failures": ["a source behind a link was not matched"]
   },
   {

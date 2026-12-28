@@ -5,6 +5,9 @@
       "tests/test-ttsc/src/features/ttsx-runtime/test_ttsx_signals_no_child_the_system_refused_to_start.ts"
     ],
     "with": ["tests/test-ttsc/src/internal/RefusedHostProcess.ts"],
+    "moved": {
+      "packages/ttsc/src/system/process/ProcessTree.ts": "export * from \"../../launcher/internal/runtime/ProcessTree\";"
+    },
     "failures": ["a child that never started was signalled"]
   },
   {

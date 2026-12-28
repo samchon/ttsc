@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import platformPackage from "../../packages/ttsc/build/platform-package.cjs";
 
 const BASE = "8561f94cc73da76c7d34a676c58d0732873f2be1";
-const KEYS = ["failures", "issue", "os", "revert", "tests", "with"];
+const KEYS = ["failures", "issue", "moved", "os", "revert", "tests", "with"];
 const TREE = ["benchmarks", "config", "packages", "tests", "website"];
 const folder = path.dirname(fileURLToPath(import.meta.url));
 const WORKERS = fs
@@ -59,6 +59,15 @@ function admit(entry) {
       problem(`${key} must name at least one item`);
   for (const file of [...entry.tests, ...(entry.with ?? [])])
     if (!fs.existsSync(path.join(root, file))) problem(`${file} is missing`);
+  if (entry.moved !== undefined && entry.revert !== undefined)
+    problem("moved serves the base tree, and revert runs on this one");
+  // Only a path of HEAD below TREE gets its own text back after an attempt.
+  for (const file of Object.keys(entry.moved ?? {}))
+    if (
+      !TREE.includes(file.split("/")[0]) ||
+      !fs.existsSync(path.join(root, file))
+    )
+      problem(`moved names ${file}, which this branch does not have`);
   for (const file of entry.tests) namesOf(file);
   return entry;
 }
@@ -78,13 +87,21 @@ function attempt(selected) {
         selected.flatMap((entry) => [...entry.tests, ...(entry.with ?? [])]),
       ),
     ]);
+    for (const { moved } of selected)
+      for (const [file, text] of Object.entries(moved ?? {})) {
+        const target = path.join(root, file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, `${text}\n`);
+      }
   }
   const files = [...new Set(selected.flatMap((entry) => entry.tests))];
   const outputs = new Map([
     ...runGo(files.filter((file) => file.endsWith(".go"))),
     ...runUnits(
       files.filter((file) => file.endsWith(".ts")),
-      JSON.stringify(revert ?? selected.map((entry) => entry.with ?? [])),
+      JSON.stringify(
+        revert ?? selected.map((entry) => [entry.with ?? [], entry.moved]),
+      ),
     ),
   ]);
   // A case may revert a file outside TREE.
