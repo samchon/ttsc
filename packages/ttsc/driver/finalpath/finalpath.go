@@ -24,7 +24,8 @@ func lookup(path string, native func(string) (string, error)) (string, error) {
 // first folder from the root of the drive downward whose own answer is a part
 // of the share that holds physical. Links stay resolved, so two spellings of
 // one file still have one physical path. A location that names the share itself
-// keeps the answer.
+// keeps the answer. The launcher has the same rule, and both are held to
+// test/fixtures/unit/kept-drives.json (samchon/ttsc#4031).
 func keepDrive(location, physical string, native func(string) (string, error)) string {
   if !isNetworkPath(physical) {
     return physical
@@ -42,8 +43,9 @@ func keepDrive(location, physical string, native func(string) (string, error)) s
         return joinComponents(folder, rest...)
       }
     }
-    if index == len(components) {
-      return folder
+    // Native has answered for the location itself already.
+    if index+1 >= len(components) {
+      return joinComponents(folder, components[index:]...)
     }
     folder = joinComponents(folder, components[index])
   }

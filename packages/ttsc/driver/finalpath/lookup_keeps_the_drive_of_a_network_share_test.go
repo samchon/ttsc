@@ -1,7 +1,10 @@
 package finalpath
 
 import (
+  "encoding/json"
   "errors"
+  "os"
+  "path/filepath"
   "slices"
   "strings"
   "testing"
@@ -13,78 +16,51 @@ import (
 //
 // Windows answers for such a file by its server. TypeScript opens no path that
 // names one, and a loader's temporary directory was refused because its volume
-// differed from the volume of the config.
+// differed from the volume of the config. The launcher has the same rule, and
+// test_a_file_on_a_mapped_drive_is_named_by_its_drive holds it to the same table.
 //
-//  1. Declare a machine: a drive mapped to a folder of a share, links on it, a
-//     local link to a share and a local link to a drive.
-//  2. Look up paths by each kind of name and compare the answer and the folders
-//     the system was asked about.
+//  1. Read the machine and the lookups that the table records.
+//  2. Look up each path, and compare the answer and the folders that the system
+//     was asked about.
 //  3. Look up a missing path and expect its error.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls the lookup that Of runs, with a declared table in place of the native call, and compares its answers.
+// @evidence contracts/testing.md#behavioral-verification Calls the lookup that Of runs, with a recorded table in place of the native call, and compares its answers and its questions.
 // @evidence contracts/testing.md#independent-expectations The table states which share each name stands for, and each expected path is authored from it. Opening the expected path on that machine reaches the same file.
 // @evidence contracts/testing.md#distinguishing-cases The mapped folder has a sibling with its name as a prefix, a link leaves the mapped folder, a share answers in another letter case, a folder is closed, and a local path must cost one question.
-// @evidence contracts/testing.md#execution-ownership This Go unit runs in-process on every platform and opens nothing. No unit maps a real drive, since that crosses the network; watch-compiler-incremental-state does.
+// @evidence contracts/testing.md#execution-ownership This Go unit reads one recorded file, runs in-process on every platform and opens no path of the table. No unit maps a real drive, since that crosses the network; watch-compiler-incremental-state does.
 func TestLookupKeepsTheDriveOfANetworkShare(t *testing.T) {
   t.Parallel()
-  machine := map[string]string{
-    `C:\`:                      `C:\`,
-    `C:\project`:               `C:\project`,
-    `C:\links`:                 `C:\links`,
-    `C:\links\share`:           `\\server\team\work`,
-    `C:\links\share\a.ts`:      `\\server\team\work\a.ts`,
-    `C:\links\drive`:           `D:\project`,
-    `Z:\`:                      `\\server\team\work`,
-    `Z:\project`:               `\\server\team\work\project`,
-    `z:\PROJECT`:               `\\server\team\work\project`,
-    `Z:\project\linked`:        `\\server\team\work\store\item`,
-    `Z:\project\linked\a.ts`:   `\\server\team\work\store\item\a.ts`,
-    `Z:\project\outside`:       `\\server\team\workshop`,
-    `Z:\project\outside\a.ts`:  `\\server\team\workshop\a.ts`,
-    `Z:\project\local`:         `D:\project`,
-    `Y:\`:                      `\\SERVER\Team\`,
-    `Y:\work\a.ts`:             `\\server\team\work\a.ts`,
-    `X:\closed\a.ts`:           `\\server\team\closed\a.ts`,
-    `\\server\team\work\a.ts`:  `\\server\team\work\a.ts`,
-    `\\?\UNC\server\team\work`: `\\server\team\work`,
-    `\\?\Z:\project`:           `\\server\team\work\project`,
-    `Z:/project/linked`:        `\\server\team\work\store\item`,
+  text, err := os.ReadFile(filepath.Join("..", "..", "test", "fixtures", "unit", "kept-drives.json"))
+  if err != nil {
+    t.Fatal(err)
+  }
+  var table struct {
+    Answers map[string]string `json:"answers"`
+    Cases   []struct {
+      Name     string   `json:"name"`
+      Path     string   `json:"path"`
+      Expected string   `json:"expected"`
+      Asked    []string `json:"asked"`
+    } `json:"cases"`
+  }
+  if err := json.Unmarshal(text, &table); err != nil || len(table.Cases) == 0 {
+    t.Fatalf("the table has %d cases: %v", len(table.Cases), err)
   }
   missing := errors.New("missing")
-  for _, row := range []struct {
-    name, path, want string
-    asked            []string
-  }{
-    {"a local folder", `C:\project`, `C:\project`, []string{`C:\project`}},
-    {"a link to another drive", `C:\links\drive`, `D:\project`, []string{`C:\links\drive`}},
-    {"a mapped drive", `Z:\`, `Z:\`, nil},
-    {"a folder on it", `Z:\project`, `Z:\project`, []string{`Z:\project`, `Z:\`}},
-    {"another letter case", `z:\PROJECT`, `Z:\project`, nil},
-    {"a link within the drive", `Z:\project\linked`, `Z:\store\item`, nil},
-    {"a file below that link", `Z:\project\linked\a.ts`, `Z:\store\item\a.ts`, nil},
-    {"slashes", `Z:/project/linked`, `Z:\store\item`, nil},
-    {"a link that leaves the drive", `Z:\project\outside\a.ts`, `Z:\project\outside\a.ts`, nil},
-    {"a link to a local folder", `Z:\project\local`, `D:\project`, []string{`Z:\project\local`}},
-    {"a share answered in another case", `Y:\work\a.ts`, `Y:\work\a.ts`, nil},
-    {"folders closed to the user", `X:\closed\a.ts`, `X:\closed\a.ts`, nil},
-    {"a local link to a share", `C:\links\share\a.ts`, `C:\links\share\a.ts`, nil},
-    {"an extended path", `\\?\Z:\project`, `Z:\project`, nil},
-    {"the share itself", `\\server\team\work\a.ts`, `\\server\team\work\a.ts`, []string{`\\server\team\work\a.ts`}},
-    {"the extended share", `\\?\UNC\server\team\work`, `\\server\team\work`, []string{`\\?\UNC\server\team\work`}},
-  } {
+  for _, row := range table.Cases {
     var asked []string
-    got, err := lookup(row.path, func(path string) (string, error) {
+    got, err := lookup(row.Path, func(path string) (string, error) {
       asked = append(asked, path)
-      if answer, found := machine[path]; found {
+      if answer, found := table.Answers[path]; found {
         return answer, nil
       }
       return "", missing
     })
-    if err != nil || got != row.want {
-      t.Errorf("%s: %q lies at %q, want %q: %v", row.name, row.path, got, row.want, err)
+    if err != nil || got != row.Expected {
+      t.Errorf("%s: %q lies at %q, want %q: %v", row.Name, row.Path, got, row.Expected, err)
     }
-    if row.asked != nil && !slices.Equal(asked, row.asked) {
-      t.Errorf("%s: asked about %s, want %s", row.name, strings.Join(asked, ", "), strings.Join(row.asked, ", "))
+    if !slices.Equal(asked, row.Asked) {
+      t.Errorf("%s: asked about %s, want %s", row.Name, strings.Join(asked, ", "), strings.Join(row.Asked, ", "))
     }
   }
   if got, err := lookup(`Z:\absent`, func(string) (string, error) { return "", missing }); got != "" || !errors.Is(err, missing) {
