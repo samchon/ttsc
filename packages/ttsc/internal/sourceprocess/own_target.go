@@ -74,8 +74,9 @@ type targetSystem struct {
   // join enters the named job.
   join func(job string) error
 
-  // start creates the target suspended.
-  start func(req request, input *os.File) (*suspendedTarget, error)
+  // start creates the target of req suspended, with the given environment. The
+  // request that the helper read has none.
+  start func(req request, environment []string, input *os.File) (*suspendedTarget, error)
 }
 
 type suspendedTarget struct {
@@ -89,11 +90,21 @@ type suspendedTarget struct {
   close    func() error
 }
 
+// writeRequest leaves req in dir for the helper, without its environment. The
+// file outlives a killed owner and an unproved boundary, and an environment holds
+// tokens. The owner starts the helper with that environment instead.
+func writeRequest(dir string, req request) error {
+  req.Env = nil
+  data, _ := json.Marshal(req)
+  return os.WriteFile(filepath.Join(dir, "request.json"), data, 0600)
+}
+
 // ownTarget is the helper inside the job. It enters the job before it reads
 // START, publishes the suspended target before it reads RUN, and only then
 // resumes it. Its result is available before the owner joins the tree. A
 // cancellation before RUN can lack a PID only when the suspended identity was not
-// published; no target code then ran.
+// published; no target code then ran. The target gets the environment of the
+// helper, which is the one of the request; see writeRequest.
 func ownTarget(args []string, in io.Reader, errOut io.Writer, system targetSystem) int {
   if len(args) != 2 {
     return 2
@@ -126,7 +137,7 @@ func ownTarget(args []string, in io.Reader, errOut io.Writer, system targetSyste
   // Descendants may retain this file without FILE_SHARE_DELETE. The outer
   // removes it after joining the job, instead of it being deleted here.
   defer input.Close()
-  target, err := system.start(req, input)
+  target, err := system.start(req, os.Environ(), input)
   if err != nil {
     _ = writeResult(location, commandResult(0, nil, err))
     return 0

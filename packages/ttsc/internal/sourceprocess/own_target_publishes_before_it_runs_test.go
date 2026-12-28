@@ -30,7 +30,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership In-package Go unit for every system; it starts no process.
 func TestOwnTargetPublishesBeforeItRuns(t *testing.T) {
   refused := errors.New("refused")
-  body := `{"version":1,"command":"tool","args":["a"],"cwd":"/","env":{},"inputBase64":"AP8K"}`
+  body := `{"version":1,"command":"tool","args":["a"],"cwd":"/","env":null,"inputBase64":"AP8K"}`
   failed := func(message string) string {
     return `{"version":1,"pid":9,"status":null,"signal":null,"error":{"code":"EPROCESS","message":"` + message + `"},"cancelled":false,"cleanup":{"directChildJoined":false,"boundaryEmpty":false,"orphanReaping":""}}`
   }
@@ -116,7 +116,7 @@ func TestOwnTargetPublishesBeforeItRuns(t *testing.T) {
           }
           return row.join
         },
-        start: func(req request, input *os.File) (*suspendedTarget, error) {
+        start: func(req request, _ []string, input *os.File) (*suspendedTarget, error) {
           step("start")
           if data, err := io.ReadAll(input); err != nil || string(data) != "\x00\xff\n" || req.Command != "tool" {
             t.Errorf("started %q with %q, %v", req.Command, data, err)

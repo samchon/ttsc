@@ -85,7 +85,7 @@ func TestCommandInputIsAFileOfItsOwn(t *testing.T) {
   }
   exit := ownTarget([]string{"job", target}, strings.NewReader(string([]byte{jobStart, jobRun})), io.Discard, targetSystem{
     join: func(string) error { return nil },
-    start: func(_ request, input *os.File) (*suspendedTarget, error) {
+    start: func(_ request, _ []string, input *os.File) (*suspendedTarget, error) {
       _ = input.Close()
       return &suspendedTarget{
         pid:      9,
