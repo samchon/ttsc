@@ -45,7 +45,7 @@ export function test_witnessed_load_answers_hold_no_value_of_a_variable(): void 
     ["an empty text", "linux", { TOKEN: "" }],
     ["an unset variable", "linux", { TOKEN: undefined }],
     ["a tool search", "win32", { PATH: folder, [toggle]: token }],
-    ["a search without switch","win32", { PATH: folder, [toggle]: undefined }],
+    ["a search without switch", "win32", { PATH: folder, [toggle]: undefined }],
     ["a search without a path", "win32", { PATH: undefined, [toggle]: token }],
   ] as [string, NodeJS.Platform, Record<string, string | undefined>][])
     ledger.row(name, () => {
