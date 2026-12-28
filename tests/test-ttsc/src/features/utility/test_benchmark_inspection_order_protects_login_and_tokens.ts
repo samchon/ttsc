@@ -84,7 +84,11 @@ export async function test_benchmark_inspection_order_protects_login_and_tokens(
   assert.equal(accepted.record.threadId, "thread");
 
   const kept = await judge({ measured: "EBUSY" }, { submitted: verdict });
-  assert.deepEqual(kept.steps, ["release cell"], "a judge could read a login");
+  assert.deepEqual(
+    kept.steps,
+    ["release cell", "release retry"],
+    "a judge could read a login",
+  );
   assert.equal(kept.record.failure, "EBUSY");
   assert.deepEqual(kept.record.tokenUsage, usage(0));
 

@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { ProcessTree } from "ttsc/internal/process";
 
 import { EvidenceBenchmarkSpawn } from "./EvidenceBenchmarkSpawn";
 import { EvidenceBenchmarkToolchain } from "./EvidenceBenchmarkToolchain";
@@ -1376,20 +1377,16 @@ export namespace EvidenceBenchmarkReviewLedger {
       let watchClean = false;
       let watchErrors = false;
       let watchOutput = "";
-      let cleanup: Promise<void> = Promise.resolve();
-      let stopping = false;
-      const stop = (): Promise<void> => {
-        if (stopping) return cleanup;
-        stopping = true;
+      const stop = (): void => {
+        if (cleanupForced) return;
         cleanupForced = true;
-        cleanup = terminateProcessTree(processId);
-        return cleanup;
+        // The agent reads the output of the command, and this line with it.
+        const refusal: Error | undefined = ProcessTree.end(child);
+        if (refusal !== undefined)
+          stderr.push(Buffer.from(`\n${refusal.message}\n`, "utf8"));
       };
-      const abort = (): void => {
-        void stop();
-      };
-      signal?.addEventListener("abort", abort, { once: true });
-      if (signal?.aborted === true) abort();
+      signal?.addEventListener("abort", stop, { once: true });
+      if (signal?.aborted === true) stop();
       const append = (target: Buffer[], chunk: Buffer | string): void => {
         const value: Buffer = Buffer.isBuffer(chunk)
           ? chunk
@@ -1406,38 +1403,35 @@ export namespace EvidenceBenchmarkReviewLedger {
             )
           ) {
             watchClean = true;
-            void stop();
+            stop();
           } else if (
             /(?:^|\r?\n)(?:\d{1,2}:\d{2}:\d{2}(?:\s+[AP]M)?\s+-\s+)?Found\s+[1-9][0-9]*\s+errors?\.\s+Watching for file changes\.(?:\r?\n|$)/iu.test(
               watchOutput,
             )
           ) {
             watchErrors = true;
-            void stop();
+            stop();
           }
         }
         if (outputBytes > outputLimit) {
           outputLimited = true;
-          void stop();
+          stop();
         }
       };
-      child.stdout!.on("data", (chunk: Buffer) => append(stdout, chunk));
-      child.stderr!.on("data", (chunk: Buffer) => append(stderr, chunk));
-      child.once("error", reject);
-      void Promise.resolve(onStarted(processId)).catch(
-        async (error: unknown) => {
-          await stop();
-          reject(error);
-        },
-      );
+      child.stdout.on("data", (chunk: Buffer) => append(stdout, chunk));
+      child.stderr.on("data", (chunk: Buffer) => append(stderr, chunk));
+      child.process!.once("error", reject);
+      void Promise.resolve(onStarted(processId)).catch((error: unknown) => {
+        stop();
+        reject(error);
+      });
       const timer: NodeJS.Timeout = setTimeout(() => {
         timedOut = true;
-        void stop();
+        stop();
       }, timeoutMs);
-      child.once("close", async (exitCode, exitSignal) => {
+      child.process!.once("close", (exitCode, exitSignal) => {
         clearTimeout(timer);
-        signal?.removeEventListener("abort", abort);
-        await cleanup;
+        signal?.removeEventListener("abort", stop);
         resolve({
           exitCode,
           signal: exitSignal,
@@ -1450,34 +1444,6 @@ export namespace EvidenceBenchmarkReviewLedger {
           watchErrors,
         });
       });
-    });
-  };
-
-  const terminateProcessTree = async (processId: number): Promise<void> => {
-    if (process.platform !== "win32") {
-      try {
-        process.kill(-processId, "SIGKILL");
-      } catch {
-        try {
-          process.kill(processId, "SIGKILL");
-        } catch {
-          // The bounded command exited between observation and cleanup.
-        }
-      }
-      return;
-    }
-    await new Promise<void>((resolve) => {
-      const cleanup = spawn(
-        "taskkill.exe",
-        ["/pid", String(processId), "/T", "/F"],
-        {
-          shell: false,
-          stdio: "ignore",
-          windowsHide: true,
-        },
-      );
-      cleanup.once("error", () => resolve());
-      cleanup.once("close", () => resolve());
     });
   };
 

@@ -5,10 +5,17 @@
  * before it could, for example after an interrupt (#3667). It is plain
  * JavaScript because the monitor that runs it outlives the runner and starts
  * without a loader.
+ *
+ * Nobody hears the watch any more once the runner ended. So a refused end or
+ * removal is tried again at the next look, for a limited number of looks
+ * (#3904).
  */
 export class EvidenceBenchmarkProcessWatch {
+  static LOOKS = 60;
+
   #copies;
   #host;
+  #looks = 0;
   #targetEnded = false;
 
   constructor(copies, host) {
@@ -19,10 +26,20 @@ export class EvidenceBenchmarkProcessWatch {
   check() {
     // The system can give the id of an ended process to another one.
     this.#targetEnded ||= !this.#host.targetRuns();
-    if (this.#host.ownerRuns())
+    if (this.#looks === 0 && this.#host.ownerRuns())
       return this.#targetEnded && !this.#copies.some(this.#host.exists);
     if (!this.#targetEnded) this.#host.endTarget();
-    for (const copy of this.#copies) this.#host.remove(copy);
-    return true;
+    let left = false;
+    for (const copy of this.#copies)
+      try {
+        this.#host.remove(copy);
+      } catch {
+        left = true;
+      }
+    // A target that still runs could write the login again.
+    return (
+      (this.#targetEnded && !left) ||
+      ++this.#looks === EvidenceBenchmarkProcessWatch.LOOKS
+    );
   }
 }

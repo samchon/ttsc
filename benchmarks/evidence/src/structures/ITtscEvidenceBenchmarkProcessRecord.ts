@@ -28,4 +28,7 @@ export interface ITtscEvidenceBenchmarkProcessRecord {
 
   /** True when exact work completed but app-server required forced cleanup. */
   shutdownForced?: boolean;
+
+  /** Why the system refused the forced cleanup, so descendants may still run. */
+  shutdownRefusal?: string;
 }

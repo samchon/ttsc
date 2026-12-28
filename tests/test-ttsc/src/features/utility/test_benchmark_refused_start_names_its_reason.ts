@@ -8,18 +8,17 @@ import { EvidenceBenchmarkSpawn } from "../../../../../benchmarks/evidence/src/E
  * Verifies a refused process start reaches the runner as an error (#3701).
  *
  * 1. Return a child without a process ID, and report the refusal afterwards.
- * 2. Refuse with an exception.
+ * 2. Refuse with an exception of the system, and with one of a wrong call.
  * 3. Return a child that the system accepted.
  *
  * @evidence contracts/testing.md#behavioral-verification The runner starts the app-server and each judge through this function and records its error.
- * @evidence contracts/testing.md#independent-expectations Node.js leaves the process ID undefined and emits `error` later. An `error` event without a listener throws.
- * @evidence contracts/testing.md#distinguishing-cases The reason arrives after the child is returned, so a check of the process ID alone would lose it. The accepted child gets no listener.
+ * @evidence contracts/testing.md#independent-expectations Node.js leaves the process ID undefined and emits `error` later, or throws the error of the system. An `error` event without a listener throws.
+ * @evidence contracts/testing.md#distinguishing-cases The reason arrives after the child is returned, so a check of the process ID alone would lose it. The accepted child is handed on as it is.
  * @evidence contracts/testing.md#execution-ownership An event emitter stands for the child, and no process starts.
  */
 export async function test_benchmark_refused_start_names_its_reason(): Promise<void> {
-  type Child = EventEmitter & Pick<ChildProcess, "once" | "pid">;
-  const child = (pid?: number): Child =>
-    Object.assign(new EventEmitter(), { pid }) as Child;
+  const child = (pid?: number) =>
+    Object.assign(new EventEmitter(), { pid }) as unknown as ChildProcess;
 
   const refusal = new Error("spawn codex ENOENT");
   await assert.rejects(
@@ -31,15 +30,22 @@ export async function test_benchmark_refused_start_names_its_reason(): Promise<v
     (error) => error === refusal,
   );
 
-  const exception = new Error("spawn EINVAL");
-  await assert.rejects(
-    EvidenceBenchmarkSpawn.start((): Child => {
-      throw exception;
+  for (const exception of [
+    Object.assign(new Error("spawn EMFILE"), {
+      errno: -24,
+      syscall: "spawn codex",
     }),
-    (error) => error === exception,
-  );
+    new TypeError("The options are wrong."),
+  ])
+    await assert.rejects(
+      EvidenceBenchmarkSpawn.start(() => {
+        throw exception;
+      }),
+      (error) => error === exception,
+    );
 
   const accepted = child(7);
-  assert.equal(await EvidenceBenchmarkSpawn.start(() => accepted), accepted);
-  assert.equal(accepted.listenerCount("error"), 0);
+  const started = await EvidenceBenchmarkSpawn.start(() => accepted);
+  assert.equal(started.process, accepted);
+  assert.equal(started.pid, 7);
 }

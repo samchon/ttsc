@@ -6,18 +6,24 @@ export interface IEvidenceBenchmarkProcessWatchHost {
   /** Whether the process with the target's id still runs. */
   targetRuns(): boolean;
 
-  /** Ends the target with its descendants. */
+  /** Ends the target with its descendants. The next look tells a refusal. */
   endTarget(): void;
 
   /** Whether a path exists. */
   exists(path: string): boolean;
 
-  /** Removes a file or directory. A missing one is no error. */
+  /**
+   * Removes a file or directory, or throws while it cannot. A missing one is no
+   * error.
+   */
   remove(path: string): void;
 }
 
 /** Decides when a benchmark process and its copied login must end. */
 export class EvidenceBenchmarkProcessWatch {
+  /** Looks after the end of the runner until the watch gives up. */
+  static readonly LOOKS: number;
+
   /**
    * @param copies Absolute paths that hold the copied login, removed in order.
    * @param host System that answers and acts.
@@ -30,7 +36,10 @@ export class EvidenceBenchmarkProcessWatch {
   /**
    * Looks once at both processes and acts if the runner ended.
    *
-   * @returns Whether nothing is left to watch.
+   * Once the runner ended, every look ends a target that still runs and removes
+   * every copy, so a refusal is tried again.
+   *
+   * @returns Whether nothing is left to watch, or the watch gives up.
    */
   check(): boolean;
 }

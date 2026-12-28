@@ -1,5 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import path from "node:path";
+import { ProcessTree } from "ttsc/internal/process";
 import typia from "typia";
 
 import { EvidenceBenchmarkInspection } from "./EvidenceBenchmarkInspection";
@@ -79,23 +80,9 @@ export namespace EvidenceBenchmarkRunner {
     props: ITtscEvidenceBenchmarkRunProps,
   ): Promise<ITtscEvidenceBenchmarkRunState> {
     const homes: ITtscEvidenceBenchmarkCodexHome[] = [];
-    try {
-      return await execute(props, homes);
-    } finally {
-      releaseHomes(homes);
-    }
-  }
-
-  /** Releases every home, then reports the first refusal. */
-  function releaseHomes(homes: ITtscEvidenceBenchmarkCodexHome[]): void {
-    const refusals: unknown[] = [];
-    for (const home of homes)
-      try {
-        home.release();
-      } catch (error) {
-        refusals.push(error);
-      }
-    if (refusals.length !== 0) throw refusals[0];
+    return EvidenceBenchmarkRuntime.releaseAfter(homes, () =>
+      execute(props, homes),
+    );
   }
 
   async function execute(
@@ -1096,12 +1083,13 @@ export namespace EvidenceBenchmarkRunner {
     const closed = new Promise<void>((resolve) => {
       resolveClosed = resolve;
     });
-    child.once("error", (error) => {
+    const server = child.process!;
+    server.once("error", (error) => {
       finish("interrupted", error);
       resolveExited();
       resolveClosed();
     });
-    child.once("exit", (exitCode, signal) => {
+    server.once("exit", (exitCode, signal) => {
       processRecord.elapsedMs = elapsed(started);
       processRecord.exitCode = exitCode;
       processRecord.signal = signal;
@@ -1116,7 +1104,7 @@ export namespace EvidenceBenchmarkRunner {
       publish();
       resolveExited();
     });
-    child.once("close", () => {
+    server.once("close", () => {
       if (stdout.trim().length !== 0) {
         try {
           receive(typia.assert<Record<string, unknown>>(JSON.parse(stdout)));
@@ -1521,7 +1509,9 @@ export namespace EvidenceBenchmarkRunner {
     child.stdin.end();
     if (!(await waitFor(exited, SHUTDOWN_GRACE_MS))) {
       processRecord.shutdownForced = true;
-      await terminateProcessTree(processId);
+      const refusal: Error | undefined = ProcessTree.end(child);
+      if (refusal !== undefined)
+        processRecord.shutdownRefusal = refusal.message;
       if (
         !(await waitFor(exited, SHUTDOWN_GRACE_MS)) &&
         isProcessAlive(processId)
@@ -1536,11 +1526,7 @@ export namespace EvidenceBenchmarkRunner {
     } catch (error) {
       finish("interrupted", error);
     }
-    if (!(await waitFor(closed, SHUTDOWN_GRACE_MS))) {
-      child.stdout.destroy();
-      child.stderr.destroy();
-      child.unref();
-    }
+    if (!(await waitFor(closed, SHUTDOWN_GRACE_MS))) child.abandon();
     await notifications;
     await outputPublication;
     await publication;
@@ -1677,10 +1663,9 @@ export namespace EvidenceBenchmarkRunner {
       let exitCode: number | null = null;
       let signal: NodeJS.Signals | null = null;
       let failure: string | undefined;
-      if (inspector.pid !== undefined)
-        monitorProcess(process.pid, inspector.pid, home.copies, (error) => {
-          failure ??= error.message;
-        });
+      monitorProcess(process.pid, inspector.pid!, home.copies, (error) => {
+        failure ??= error.message;
+      });
       inspector.stdout.setEncoding("utf8");
       inspector.stderr.setEncoding("utf8");
       inspector.stdout.on("data", (text: string) => {
@@ -1693,11 +1678,11 @@ export namespace EvidenceBenchmarkRunner {
       const closed = new Promise<void>((resolve) => {
         resolveClosed = resolve;
       });
-      inspector.once("error", (error) => {
+      inspector.process!.once("error", (error) => {
         failure ??= error.message;
         resolveClosed();
       });
-      inspector.once("close", (code, terminated) => {
+      inspector.process!.once("close", (code, terminated) => {
         exitCode = code;
         signal = terminated;
         resolveClosed();
@@ -1711,9 +1696,9 @@ export namespace EvidenceBenchmarkRunner {
       inspector.stdin.end(request.prompt, "utf8");
       if (!(await waitFor(closed, INSPECTION_TIMEOUT_MS))) {
         failure = `Review inspection exceeded ${INSPECTION_TIMEOUT_MS} ms.`;
-        if (inspector.pid !== undefined)
-          await terminateProcessTree(inspector.pid);
-        await waitFor(closed, 5_000);
+        const refusal: Error | undefined = ProcessTree.end(inspector);
+        if (refusal !== undefined) failure += ` ${refusal.message}`;
+        if (!(await waitFor(closed, SHUTDOWN_GRACE_MS))) inspector.abandon();
       }
       return {
         stdout,
@@ -1950,34 +1935,6 @@ export namespace EvidenceBenchmarkRunner {
     );
     monitor.once("error", onError);
     monitor.unref();
-  }
-
-  async function terminateProcessTree(targetPid: number): Promise<void> {
-    if (process.platform !== "win32") {
-      try {
-        process.kill(-targetPid, "SIGKILL");
-      } catch {
-        try {
-          process.kill(targetPid, "SIGKILL");
-        } catch {
-          // The app-server exited between the timeout and cleanup.
-        }
-      }
-      return;
-    }
-    await new Promise<void>((resolve) => {
-      const cleanup = spawn(
-        "taskkill.exe",
-        ["/pid", String(targetPid), "/T", "/F"],
-        {
-          shell: false,
-          stdio: "ignore",
-          windowsHide: true,
-        },
-      );
-      cleanup.once("error", () => resolve());
-      cleanup.once("close", () => resolve());
-    });
   }
 
   async function waitFor(

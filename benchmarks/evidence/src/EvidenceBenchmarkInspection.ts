@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { attemptEach } from "ttsc/internal/process";
 
+import { EvidenceBenchmarkRuntime } from "./EvidenceBenchmarkRuntime";
 import { EvidenceBenchmarkStageLog } from "./EvidenceBenchmarkStageLog";
 import { TokenUsage } from "./run/TokenUsage";
 import type { ITtscEvidenceBenchmarkCodexHome } from "./structures/ITtscEvidenceBenchmarkCodexHome";
@@ -135,18 +137,20 @@ export namespace EvidenceBenchmarkInspection {
   export async function judge(steps: ISteps): Promise<void> {
     const { record } = steps;
     try {
-      for (const home of steps.measured) home.release();
+      attemptEach(steps.measured, (home) => home.release());
       const home: ITtscEvidenceBenchmarkCodexHome = steps.prepare();
-      let result: IResult;
-      try {
-        const process: IProcess = await steps.run(home);
-        record.elapsedMs = steps.elapsedMs();
-        result = steps.complete(process);
-        record.tokenUsage = result.tokenUsage;
-        if (result.threadId !== undefined) record.threadId = result.threadId;
-      } finally {
-        home.release();
-      }
+      const result: IResult = await EvidenceBenchmarkRuntime.releaseAfter(
+        [home],
+        async () => {
+          const process: IProcess = await steps.run(home);
+          record.elapsedMs = steps.elapsedMs();
+          const completed: IResult = steps.complete(process);
+          record.tokenUsage = completed.tokenUsage;
+          if (completed.threadId !== undefined)
+            record.threadId = completed.threadId;
+          return completed;
+        },
+      );
       if (result.submitted === undefined) throw new Error(result.failure);
       steps.apply(result.submitted);
     } catch (error) {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import { attemptEach } from "ttsc/internal/process";
 
 import type { ITtscEvidenceBenchmarkCodexHome } from "./structures/ITtscEvidenceBenchmarkCodexHome";
 import type { EvidenceBenchmarkArm } from "./typings/EvidenceBenchmarkArm";
@@ -132,6 +133,32 @@ export namespace EvidenceBenchmarkRuntime {
     return createTemporaryHome(requireLogin(operatorHome), "");
   }
 
+  /**
+   * Does work, then releases every home that is in the list by that time.
+   *
+   * Each home has its turn, whatever failed. The error of the work comes first,
+   * and what could not be released is told beside it.
+   *
+   * @param homes Homes of the work, which can add to them.
+   * @param work Uses the homes.
+   */
+  export async function releaseAfter<T>(
+    homes: readonly Pick<ITtscEvidenceBenchmarkCodexHome, "release">[],
+    work: () => Promise<T>,
+  ): Promise<T> {
+    let outcome: () => T;
+    try {
+      const value: T = await work();
+      outcome = () => value;
+    } catch (error) {
+      outcome = () => {
+        throw error;
+      };
+    }
+    attemptEach(homes, (home) => home.release(), outcome);
+    return outcome();
+  }
+
   const BROWSER_CONFIG: string = [
     "[mcp_servers.playwright]",
     `command = "npx"`,
@@ -167,18 +194,23 @@ export namespace EvidenceBenchmarkRuntime {
     home: string,
     copies: string[],
   ): ITtscEvidenceBenchmarkCodexHome {
-    const release = (): void => {
-      for (const copy of copies)
-        fs.rmSync(copy, { force: true, maxRetries: 10, recursive: true });
-    };
+    // A file that is still open must not keep the copies after it.
+    const release = (first?: () => void): void =>
+      attemptEach(
+        copies,
+        (copy) =>
+          fs.rmSync(copy, { force: true, maxRetries: 10, recursive: true }),
+        first,
+      );
     try {
       fs.writeFileSync(path.join(home, "config.toml"), config, "utf8");
       fs.copyFileSync(login, path.join(home, "auth.json"));
     } catch (error) {
-      release();
-      throw error;
+      release(() => {
+        throw error;
+      });
     }
-    return { path: home, copies, release };
+    return { path: home, copies, release: () => release() };
   }
 
   /** Network endpoints reserved for one subject and arm. */

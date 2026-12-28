@@ -11,14 +11,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Prepare the home of a cell, release it twice and prepare it for a resume.
  * 2. Adopt the operator's home for a thread that began there.
  * 3. Prepare the home of a judge and one without a run directory.
- * 4. Prepare a home for an operator who is not logged in.
+ * 4. Prepare a home for an operator who is not logged in, and one whose login
+ *    cannot be copied.
+ * 5. Release homes after work that succeeds or fails, while one of them refuses
+ *    (#3904).
  *
  * @evidence contracts/testing.md#behavioral-verification The runner prepares and releases these homes around every process, and the case reads the real folders.
  * @evidence contracts/testing.md#independent-expectations A resume needs the thread stores and no login. A judge must see neither the operator's instructions nor a server.
- * @evidence contracts/testing.md#distinguishing-cases Only the cell's home survives a release, without its login. The adopted home is the operator's own and must keep it.
+ * @evidence contracts/testing.md#distinguishing-cases Only the cell's home survives a release, without its login. The adopted home is the operator's own and must keep it. The error of the work and the refusal of a home are told together, and the home after the refusal is released.
  * @evidence contracts/testing.md#execution-ownership The case supplies an operator home with an invented login and starts no agent.
  */
-export function test_benchmark_codex_home_releases_its_login(): void {
+export async function test_benchmark_codex_home_releases_its_login(): Promise<void> {
   const operator = TestProject.tmpdir("operator-");
   const login = path.join(operator, "auth.json");
   fs.writeFileSync(login, "login");
@@ -90,4 +93,42 @@ export function test_benchmark_codex_home_releases_its_login(): void {
   ])
     assert.throws(prepare, /Codex is not logged in/);
   assert.deepEqual(fs.readdirSync(empty), []);
+  // A folder in the place of the login cannot be copied as a file.
+  fs.mkdirSync(path.join(nobody, "auth.json"));
+  assert.throws(
+    () => EvidenceBenchmarkRuntime.prepareCodexHome(empty, undefined, nobody),
+    (error: NodeJS.ErrnoException) => error.syscall === "copyfile",
+  );
+  assert.deepEqual(fs.readdirSync(path.join(empty, "codex-home")), [
+    "config.toml",
+  ]);
+
+  for (const [work, refused, message] of [
+    ["done", undefined, undefined],
+    ["done", "EBUSY", "EBUSY"],
+    ["failed", undefined, "failed"],
+    ["failed", "EBUSY", "ttsc: 2 failures: failed; EBUSY"],
+  ] as const) {
+    const released: string[] = [];
+    const homes: { release(): void }[] = [];
+    const result = await EvidenceBenchmarkRuntime.releaseAfter(
+      homes,
+      async () => {
+        // The work prepares its homes itself.
+        homes.push(
+          {
+            release: () => {
+              released.push("first");
+              if (refused !== undefined) throw new Error(refused);
+            },
+          },
+          { release: () => void released.push("second") },
+        );
+        if (work === "failed") throw new Error(work);
+        return work;
+      },
+    ).catch((error: Error) => error.message);
+    assert.equal(result, message ?? work, `${work}, ${refused}`);
+    assert.deepEqual(released, ["first", "second"], `${work}, ${refused}`);
+  }
 }
