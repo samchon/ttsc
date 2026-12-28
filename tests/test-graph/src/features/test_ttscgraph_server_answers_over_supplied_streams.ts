@@ -23,7 +23,8 @@ import {
  *
  * 1. Shake hands, list the tool and send an escape over supplied streams. Ask
  *    about a declaration of the shared contract twice. End the input: the
- *    native session is asked to end and joined.
+ *    native session is asked to end and joined, once. An input that fails
+ *    instead has the same effect.
  * 2. Repeat with a session that ends by a signal, one whose process dies under
  *    every other question or every one, one that refuses the project and an
  *    installation without a producer.
@@ -161,6 +162,17 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
     assert.deepEqual(
       [supplied.released.resolvers, supplied.statuses, supplied.written],
       [1, [], { stdout: "", stderr: "" }],
+    );
+
+    // An input that fails closes without an end, and ends the session as well.
+    const lost = serve([initial]);
+    await lost.call("details", model);
+    lost.input.destroy(new Error("read EIO"));
+    await settle();
+    assert.deepEqual(
+      [lost.supplied.released.resolvers, lost.supplied.statuses],
+      [1, []],
+      "the failed input left the session open",
     );
 
     // 2. A session that fails.
