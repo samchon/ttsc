@@ -58,6 +58,12 @@ export function test_repeated_reports_are_hidden_only_when_read_whole(): void {
     ["another last line", long("z"), long("y"), long("y")],
     ["a report of a plugin behind it", pretty, pretty + foreign, foreign],
     [
+      "a new report before the summary",
+      pretty,
+      `${pretty}${foreign}\nFound 2 errors.\n`,
+      `${foreign}\nFound 1 error.\n`,
+    ],
+    [
       "a summary that counts reports of others",
       pretty,
       `${pretty}\nFound 5 errors.\n`,
