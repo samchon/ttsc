@@ -46,8 +46,8 @@ const picked = exported.key, indexed = exported["key"];
 
   class := file.Statements.Nodes[6]
   base := at(innerast.KindExpressionWithTypeArguments, "Base<string>")
-  first := at(innerast.KindExpressionWithTypeArguments, "One")
-  second := at(innerast.KindExpressionWithTypeArguments, "Two")
+  first := at(innerast.KindTypeReference, "One")
+  second := at(innerast.KindTypeReference, "Two")
   for label, lists := range map[string][2][]*Node{
     "implemented by keyword": {GetHeritageElements(class, innerast.KindImplementsKeyword), {first, second}},
     "extended":               {GetExtendsHeritageClauseElements(class), {base}},
