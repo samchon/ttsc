@@ -14,9 +14,7 @@
  * Projects run sequentially: a large fixture such as VS Code already consumes
  * enough memory while its graph is built.
  */
-import cp from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
@@ -26,6 +24,9 @@ import { TtscBenchmarkGraphAgentModel } from "./TtscBenchmarkGraphAgentModel.ts"
 import { TtscBenchmarkGraphAgentReport } from "./TtscBenchmarkGraphAgentReport.ts";
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
+import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
+import { TtscBenchmarkGraphStep } from "./TtscBenchmarkGraphStep.ts";
+import { TtscBenchmarkGraphToolCommand } from "./TtscBenchmarkGraphToolCommand.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { TtscBenchmarkGraphWebsiteReport } from "./TtscBenchmarkGraphWebsiteReport.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
@@ -46,6 +47,14 @@ import type { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenc
  */
 export namespace TtscBenchmarkGraphRunner {
   const { median } = TtscBenchmarkNumber;
+  const { ignore, removeInside } = TtscBenchmarkGraphFixture;
+  const {
+    SERENA_ANSWERS,
+    codebaseMemory,
+    codebaseMemoryBinary,
+    codegraph,
+    serena,
+  } = TtscBenchmarkGraphToolCommand;
 
   /**
    * Parses the current process arguments and executes one graph benchmark
@@ -63,7 +72,6 @@ export namespace TtscBenchmarkGraphRunner {
       | "codebase-memory"
       | "serena";
     type PromptFamily = "dedicated" | "common";
-    type Command = [command: string, arguments_: string[]];
 
     interface IArmSummary {
       failedSamples: number;
@@ -136,14 +144,6 @@ export namespace TtscBenchmarkGraphRunner {
       websiteCell: ITtscBenchmarkGraphWebsiteAgentCell.IMeasured;
     }
 
-    interface IRunOptions {
-      cwd?: string;
-      env?: Readonly<Record<string, string | undefined>>;
-      input?: string;
-      label: string;
-      logBase: string;
-    }
-
     const here = entrypointDirectory;
     const repoRoot = TtscBenchmarkConstant.REPOSITORY_ROOT;
     // Outside the repo on purpose: the measured agent's cwd is the fixture clone,
@@ -161,10 +161,8 @@ export namespace TtscBenchmarkGraphRunner {
     const TOOL_CODEGRAPH = "codegraph";
     const TOOL_CODEBASE_MEMORY = "codebase-memory";
     const TOOL_SERENA = "serena";
-
-    /** Every language serena's project interview offers, declined. */
-    const SERENA_DECLINE_ALL = "n\n".repeat(80);
     const TOOL_BASELINE = "baseline";
+    const step = new TtscBenchmarkGraphStep("graph");
 
     // Each fixture is the `graph` branch of its benchmark repo, cloned and installed
     // by this runner alone. The graph benchmark used to measure the `ttsc` branch the
@@ -243,7 +241,17 @@ export namespace TtscBenchmarkGraphRunner {
     fs.mkdirSync(outDir, { recursive: true });
 
     if (!parsed.flags.has("--no-setup")) {
-      ensureFixtures(selected);
+      for (const name of selected) {
+        const project = projectSpec(name);
+        TtscBenchmarkGraphFixture.prepare({
+          name,
+          project,
+          directory: TtscBenchmarkGraph.projectDir(workDir, project),
+          logDirectory: outDir,
+          install: !parsed.flags.has("--no-install"),
+          step,
+        });
+      }
     }
 
     if (parsed.flags.has("--setup-only")) {
@@ -373,7 +381,7 @@ export namespace TtscBenchmarkGraphRunner {
         return null;
       }
       const auditPath = path.join(outDir, "codex-trace-audit.json");
-      runChecked(
+      step.run(
         process.execPath,
         TtscBenchmarkConstant.nodeTypeScriptArguments(
           path.join(graphHarnessDir, "audit-codex-traces.ts"),
@@ -436,7 +444,7 @@ export namespace TtscBenchmarkGraphRunner {
       if (tool === TOOL_CODEGRAPH) args.push("--cg=1");
       if (tool === TOOL_CODEBASE_MEMORY) {
         args.push("--cbm=1");
-        args.push(`--cbm-binary=${codebaseMemoryBinaryForChild()}`);
+        args.push(`--cbm-binary=${codebaseMemoryBinary(parsed.values)}`);
         if (codebaseMemoryCacheDir)
           args.push(`--cbm-cache-dir=${codebaseMemoryCacheDir}`);
       }
@@ -449,7 +457,7 @@ export namespace TtscBenchmarkGraphRunner {
       }
 
       try {
-        runChecked(
+        step.run(
           process.execPath,
           TtscBenchmarkConstant.nodeTypeScriptArguments(
             codex ? codexHarness : claudeHarness,
@@ -526,44 +534,17 @@ export namespace TtscBenchmarkGraphRunner {
       repoDir: string,
     ): number | null {
       if (parsed.flags.has("--no-codegraph-index")) return null;
-      ensureCodegraphIgnored(repoDir);
+      ignore(repoDir, ".codegraph/");
       cleanupCodegraphIndex(repoDir);
-      const start = process.hrtime.bigint();
-      const logStem = `codegraph-index-${project}`;
-      runChecked(...codegraphCommand(["init", repoDir]), {
+      return step.time(...codegraph(["init", repoDir]), {
         label: `codegraph index ${project}`,
-        logBase: path.join(outDir, logStem),
-        cwd: repoRoot,
+        logBase: path.join(outDir, `codegraph-index-${project}`),
       });
-      return Number(process.hrtime.bigint() - start) / 1e6;
-    }
-
-    function ensureCodegraphIgnored(repoDir: string): void {
-      const exclude = path.join(repoDir, ".git", "info", "exclude");
-      if (!fs.existsSync(exclude)) return;
-      const text = fs.readFileSync(exclude, "utf8");
-      if (/^\.codegraph\/$/m.test(text)) return;
-      fs.appendFileSync(
-        exclude,
-        `${text.endsWith("\n") ? "" : "\n"}# generated by graph benchmark\n.codegraph/\n`,
-      );
     }
 
     function cleanupCodegraphIndex(repoDir: string): void {
       if (parsed.flags.has("--keep-codegraph-index")) return;
-      const root = path.resolve(repoDir);
-      const target = path.resolve(repoDir, ".codegraph");
-      const relative = path.relative(root, target);
-      if (
-        relative === "" ||
-        relative.startsWith("..") ||
-        path.isAbsolute(relative)
-      ) {
-        throw new Error(
-          `refusing to remove codegraph index outside fixture: ${target}`,
-        );
-      }
-      fs.rmSync(target, { recursive: true, force: true });
+      removeInside(repoDir, ".codegraph");
     }
 
     function ensureCodebaseMemoryIndex(
@@ -576,14 +557,12 @@ export namespace TtscBenchmarkGraphRunner {
           cacheDir: codebaseMemoryCacheDir(project),
         };
       }
-      ensureCodebaseMemoryIgnored(repoDir);
+      ignore(repoDir, ".codebase-memory/");
       const cacheDir = codebaseMemoryCacheDir(project);
       cleanupCodebaseMemoryIndex(repoDir, cacheDir);
       fs.mkdirSync(cacheDir, { recursive: true });
-      const start = process.hrtime.bigint();
-      const logStem = `codebase-memory-index-${project}`;
-      runChecked(
-        ...codebaseMemoryCommand([
+      const ms = step.time(
+        ...codebaseMemory(parsed.values, [
           "cli",
           "index_repository",
           JSON.stringify({
@@ -599,30 +578,15 @@ export namespace TtscBenchmarkGraphRunner {
         ]),
         {
           label: `codebase-memory index ${project}`,
-          logBase: path.join(outDir, logStem),
-          cwd: repoRoot,
+          logBase: path.join(outDir, `codebase-memory-index-${project}`),
           env: codebaseMemoryEnv(cacheDir),
         },
       );
-      return {
-        ms: Number(process.hrtime.bigint() - start) / 1e6,
-        cacheDir,
-      };
+      return { ms, cacheDir };
     }
 
     function codebaseMemoryCacheDir(project: string): string {
       return path.join(outDir, "codebase-memory-cache", filenamePart(project));
-    }
-
-    function ensureCodebaseMemoryIgnored(repoDir: string): void {
-      const exclude = path.join(repoDir, ".git", "info", "exclude");
-      if (!fs.existsSync(exclude)) return;
-      const text = fs.readFileSync(exclude, "utf8");
-      if (/^\.codebase-memory\/$/m.test(text)) return;
-      fs.appendFileSync(
-        exclude,
-        `${text.endsWith("\n") ? "" : "\n"}# generated by graph benchmark\n.codebase-memory/\n`,
-      );
     }
 
     function cleanupCodebaseMemoryIndex(
@@ -630,8 +594,8 @@ export namespace TtscBenchmarkGraphRunner {
       cacheDir: string | null,
     ): void {
       if (parsed.flags.has("--keep-codebase-memory-index")) return;
-      safeRemoveInside(repoDir, path.join(repoDir, ".codebase-memory"));
-      if (cacheDir) safeRemoveInside(outDir, cacheDir);
+      removeInside(repoDir, ".codebase-memory");
+      if (cacheDir) removeInside(outDir, cacheDir);
     }
 
     /**
@@ -653,7 +617,7 @@ export namespace TtscBenchmarkGraphRunner {
       project: string,
       repoDir: string,
     ): number | null {
-      ensureSerenaIgnored(repoDir);
+      ignore(repoDir, ".serena/");
       if (parsed.flags.has("--no-serena-index")) return null;
 
       // An index already on disk is reused. serena's cache is keyed by a content
@@ -666,78 +630,28 @@ export namespace TtscBenchmarkGraphRunner {
         parsed.flags.has("--keep-serena-project") &&
         fs.existsSync(path.join(repoDir, ".serena", "cache"))
       ) {
-        process.stdout.write(`[graph] serena index ${project}: reused\n`);
+        step.say(`serena index ${project}: reused`);
         return null;
       }
 
       cleanupSerenaProject(repoDir);
-      runChecked(...serenaCommand(["project", "create", repoDir]), {
+      step.run(...serena(parsed.values, ["project", "create", repoDir]), {
         label: `serena project create ${project}`,
         logBase: path.join(outDir, `serena-create-${project}`),
         cwd: repoDir,
-        input: SERENA_DECLINE_ALL,
+        input: SERENA_ANSWERS,
       });
-      const start = process.hrtime.bigint();
-      runChecked(...serenaCommand(["project", "index"]), {
+      return step.time(...serena(parsed.values, ["project", "index"]), {
         label: `serena project index ${project}`,
         logBase: path.join(outDir, `serena-index-${project}`),
         cwd: repoDir,
-        input: SERENA_DECLINE_ALL,
+        input: SERENA_ANSWERS,
       });
-      return Number(process.hrtime.bigint() - start) / 1e6;
-    }
-
-    /**
-     * Serena is launched through `uvx` from its git source, as the agent cells
-     * do.
-     */
-    function serenaCommand(args: string[]): Command {
-      const binary =
-        parsed.values["serena-command"] ??
-        process.env.SERENA_MCP_COMMAND ??
-        "uvx";
-      const full = [
-        "--from",
-        parsed.values["serena-source"] ??
-          process.env.SERENA_SOURCE ??
-          "git+https://github.com/oraios/serena",
-        "serena",
-        ...args,
-      ];
-      if (process.platform !== "win32") return [binary, full];
-      return ["cmd.exe", ["/d", "/s", "/c", binary, ...full]];
-    }
-
-    function ensureSerenaIgnored(repoDir: string): void {
-      const exclude = path.join(repoDir, ".git", "info", "exclude");
-      if (!fs.existsSync(exclude)) return;
-      const text = fs.readFileSync(exclude, "utf8");
-      if (/^\.serena\/$/m.test(text)) return;
-      fs.appendFileSync(
-        exclude,
-        `${text.endsWith("\n") ? "" : "\n"}# generated by graph benchmark\n.serena/\n`,
-      );
     }
 
     function cleanupSerenaProject(repoDir: string): void {
       if (parsed.flags.has("--keep-serena-project")) return;
-      safeRemoveInside(repoDir, path.join(repoDir, ".serena"));
-    }
-
-    function safeRemoveInside(root: string, target: string): void {
-      const resolvedRoot = path.resolve(root);
-      const resolvedTarget = path.resolve(target);
-      const relative = path.relative(resolvedRoot, resolvedTarget);
-      if (
-        relative === "" ||
-        relative.startsWith("..") ||
-        path.isAbsolute(relative)
-      ) {
-        throw new Error(
-          `refusing to remove path outside ${resolvedRoot}: ${target}`,
-        );
-      }
-      fs.rmSync(resolvedTarget, { recursive: true, force: true });
+      removeInside(repoDir, ".serena");
     }
 
     function selectArm(value: string): BenchmarkArm {
@@ -817,33 +731,6 @@ export namespace TtscBenchmarkGraphRunner {
       return null;
     }
 
-    function codegraphCommand(args: string[]): Command {
-      if (process.platform !== "win32") return ["codegraph", args];
-      return ["cmd.exe", ["/d", "/s", "/c", "codegraph", ...args]];
-    }
-
-    function codebaseMemoryCommand(args: string[]): Command {
-      const binary = codebaseMemoryBinaryForChild();
-      if (process.platform !== "win32") return [binary, args];
-      return ["cmd.exe", ["/d", "/s", "/c", binary, ...args]];
-    }
-
-    function codebaseMemoryBinary(): string {
-      return (
-        parsed.values["codebase-memory-binary"] ??
-        parsed.values["cbm-binary"] ??
-        process.env.CODEBASE_MEMORY_MCP_BINARY ??
-        "codebase-memory-mcp"
-      );
-    }
-
-    function codebaseMemoryBinaryForChild(): string {
-      const binary = codebaseMemoryBinary();
-      return path.isAbsolute(binary) || /[\\/]/.test(binary)
-        ? path.resolve(binary)
-        : binary;
-    }
-
     function codebaseMemoryEnv(
       cacheDir: string,
     ): Readonly<Record<string, string | undefined>> {
@@ -920,140 +807,6 @@ export namespace TtscBenchmarkGraphRunner {
         `${prefix}baseline ${Math.round(summary.baseline.tokens)} tok, ` +
           `graph ${Math.round(summary.graph.tokens)} tok (${summary.graphSavedPct}%)\n`,
       );
-    }
-
-    function runChecked(
-      command: string,
-      args: readonly string[],
-      { label, logBase, cwd = repoRoot, env = {}, input }: IRunOptions,
-    ): void {
-      process.stdout.write(`[graph] ${label}\n`);
-      const result = cp.spawnSync(command, args, {
-        cwd,
-        encoding: "utf8",
-        // A tool that interviews the operator (serena, on every language it detects)
-        // would otherwise hit EOF and abort in a headless run.
-        ...(input === undefined ? {} : { input }),
-        env: { ...process.env, ...env },
-        windowsHide: true,
-        maxBuffer: 512 * 1024 * 1024,
-        timeout: Number(process.env.TTSC_GRAPH_BENCH_TIMEOUT_MS ?? 1_800_000),
-      });
-      fs.writeFileSync(`${logBase}.out.log`, result.stdout ?? "");
-      fs.writeFileSync(`${logBase}.err.log`, result.stderr ?? "");
-      if (result.error) throw result.error;
-      if (result.status !== 0) {
-        throw new Error(
-          `${label} failed (${result.status}); see ${path.relative(repoRoot, `${logBase}.err.log`)}`,
-        );
-      }
-    }
-
-    function ensureFixtures(projects: readonly string[]): void {
-      for (const project of projects) {
-        const spec = projectSpec(project);
-        const repoDir = TtscBenchmarkGraph.projectDir(workDir, spec);
-        if (fs.existsSync(repoDir)) {
-          if (!fs.existsSync(path.join(repoDir, ".git")))
-            throw new Error(`${repoDir} exists but is not a git checkout`);
-          process.stdout.write(`[graph] reusing fixture ${project}\n`);
-          refreshFixture(project, spec, repoDir);
-        } else {
-          fs.mkdirSync(path.dirname(repoDir), { recursive: true });
-          const cloneArgs = [
-            "clone",
-            "--depth",
-            "1",
-            "--branch",
-            spec.sourceBranch,
-            spec.sourceRepo,
-            repoDir,
-          ];
-          runChecked("git", cloneArgs, {
-            label: `clone graph fixture ${project}`,
-            logBase: path.join(outDir, `setup-${project}-source`),
-          });
-        }
-        ensureFixtureInstalled(project, repoDir);
-      }
-    }
-
-    function refreshFixture(
-      project: string,
-      spec: ITtscBenchmarkGraphProject,
-      repoDir: string,
-    ): void {
-      runChecked("git", ["fetch", "--depth=1", "origin", spec.sourceBranch], {
-        label: `refresh graph fixture ${project}`,
-        logBase: path.join(outDir, `setup-${project}-fetch`),
-        cwd: repoDir,
-      });
-      runChecked("git", ["reset", "--hard", "FETCH_HEAD"], {
-        label: `reset graph fixture ${project}`,
-        logBase: path.join(outDir, `setup-${project}-reset`),
-        cwd: repoDir,
-      });
-      runChecked(
-        "git",
-        ["clean", "-fdx", "-e", "node_modules", "-e", "**/node_modules"],
-        {
-          label: `clean graph fixture ${project}`,
-          logBase: path.join(outDir, `setup-${project}-clean`),
-          cwd: repoDir,
-        },
-      );
-    }
-
-    function ensureFixtureInstalled(project: string, repoDir: string): void {
-      if (parsed.flags.has("--no-install")) return;
-      const plan = fixtureInstallPlan(repoDir);
-      if (plan === null) return;
-      runChecked(plan.command, plan.args, {
-        label: `install graph fixture ${project} (${plan.label})`,
-        logBase: path.join(outDir, `setup-${project}-install`),
-        cwd: repoDir,
-      });
-    }
-
-    function fixtureInstallPlan(
-      repoDir: string,
-    ): { args: string[]; command: string; label: string } | null {
-      if (fs.existsSync(path.join(repoDir, "pnpm-lock.yaml")))
-        return packageCommand("pnpm", [
-          "install",
-          "--frozen-lockfile",
-          "--ignore-scripts",
-        ]);
-      if (fs.existsSync(path.join(repoDir, "package-lock.json")))
-        return packageCommand("npm", ["ci", "--ignore-scripts"]);
-      if (fs.existsSync(path.join(repoDir, "yarn.lock")))
-        return packageCommand("yarn", [
-          "install",
-          "--frozen-lockfile",
-          "--ignore-scripts",
-        ]);
-      if (fs.existsSync(path.join(repoDir, "package.json")))
-        return packageCommand("npm", ["install", "--ignore-scripts"]);
-      return null;
-    }
-
-    function packageCommand(
-      command: string,
-      args: string[],
-    ): { args: string[]; command: string; label: string } {
-      return process.platform === "win32"
-        ? {
-            label: command,
-            command: "cmd.exe",
-            args: [
-              "/d",
-              "/s",
-              "/c",
-              ...(command === "yarn" ? ["corepack", "yarn"] : [command]),
-              ...args,
-            ],
-          }
-        : { label: command, command, args };
     }
 
     function selectProjects({

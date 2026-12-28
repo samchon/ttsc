@@ -45,13 +45,14 @@ import { TtscBenchmarkGraphAgentLimit } from "./TtscBenchmarkGraphAgentLimit.ts"
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphCodexStream } from "./TtscBenchmarkGraphCodexStream.ts";
+import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
 import { TtscBenchmarkGraphSerenaArgument } from "./TtscBenchmarkGraphSerenaArgument.ts";
+import { TtscBenchmarkGraphToolCommand } from "./TtscBenchmarkGraphToolCommand.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
 import type { ITtscBenchmarkGraphPrompt } from "./structures/ITtscBenchmarkGraphPrompt.ts";
 import type { ITtscBenchmarkGraphRepository } from "./structures/ITtscBenchmarkGraphRepository.ts";
-import type { TtscBenchmarkProcess } from "./structures/TtscBenchmarkProcess.ts";
 
 /**
  * OpenAI Codex A/B harness for graph-assisted repository exploration.
@@ -338,14 +339,10 @@ export namespace TtscBenchmarkGraphCodexAgent {
     if ([cg, cbm, serena].filter(Boolean).length > 1) {
       throw new Error("--cg, --cbm, and --serena cannot be combined");
     }
-    const cbmBinary =
-      args["cbm-binary"] ??
-      process.env.CODEBASE_MEMORY_MCP_BINARY ??
-      "codebase-memory-mcp";
-    const cbmCommand = commandPath(cbmBinary);
+    const cbmCommand = TtscBenchmarkGraphToolCommand.codebaseMemoryBinary(args);
     const cbmCacheDir = args["cbm-cache-dir"];
-    const serenaCommand = commandPath(
-      args["serena-command"] ?? process.env.SERENA_MCP_COMMAND ?? "uvx",
+    const serenaCommand = TtscBenchmarkGraphToolCommand.resolve(
+      TtscBenchmarkGraphToolCommand.serenaLauncher(args),
     );
     const mcpStartupTimeoutSec = optionalNonNegativeInteger(
       args["mcp-startup-timeout-sec"] ??
@@ -644,9 +641,14 @@ export namespace TtscBenchmarkGraphCodexAgent {
       let toml = `model = '${model}'\nmodel_reasoning_effort = '${effort}'\nweb_search = 'disabled'\n`;
       if (serverArgs) {
         if (cg) {
-          const command =
-            process.platform === "win32" ? "cmd.exe" : "codegraph";
-          const a = codegraphServerArgs(repoDir)
+          const [command, commandArgs] =
+            TtscBenchmarkGraphToolCommand.codegraph([
+              "serve",
+              "--mcp",
+              "--path",
+              repoDir,
+            ]);
+          const a = commandArgs
             .map((value: string) => `'${value}'`)
             .join(", ");
           toml += `\n[mcp_servers.codegraph]\ncommand = '${command}'\nargs = [${a}]\nenv = { CODEGRAPH_NO_DAEMON = "1" }\nrequired = true\n${mcpTimeoutConfigToml()}`;
@@ -695,12 +697,6 @@ export namespace TtscBenchmarkGraphCodexAgent {
       return "ttsc-graph";
     }
 
-    function commandPath(command: string): string {
-      return path.isAbsolute(command) || /[\\/]/.test(command)
-        ? path.resolve(command)
-        : command;
-    }
-
     function mcpTimeoutConfigToml(): string {
       return [
         mcpStartupTimeoutSec === undefined
@@ -712,13 +708,6 @@ export namespace TtscBenchmarkGraphCodexAgent {
       ]
         .filter(Boolean)
         .join("\n");
-    }
-
-    function codegraphServerArgs(targetRepoDir: string): string[] {
-      const args = ["serve", "--mcp", "--path", targetRepoDir];
-      return process.platform === "win32"
-        ? ["/d", "/s", "/c", "codegraph", ...args]
-        : args;
     }
 
     function serenaServerArgs(targetRepoDir: string): string[] {
@@ -772,57 +761,12 @@ export namespace TtscBenchmarkGraphCodexAgent {
 
     function ensureInstalled(targetRepoDir: string): void {
       if (truthy(args["no-install"])) return;
-      const plan = installPlan(targetRepoDir);
+      const plan = TtscBenchmarkGraphFixture.installPlan(targetRepoDir);
       if (!plan) return;
       console.log(
         `Installing dependencies in ${targetRepoDir} (${plan.label})...`,
       );
       runOrThrow(plan.command, plan.args, targetRepoDir, process.env);
-    }
-
-    function installPlan(
-      targetRepoDir: string,
-    ): TtscBenchmarkProcess.ICommand | null {
-      if (fs.existsSync(path.join(targetRepoDir, "pnpm-lock.yaml"))) {
-        return packageCommand("pnpm", [
-          "install",
-          "--frozen-lockfile",
-          "--ignore-scripts",
-        ]);
-      }
-      if (fs.existsSync(path.join(targetRepoDir, "package-lock.json"))) {
-        return packageCommand("npm", ["ci", "--ignore-scripts"]);
-      }
-      if (fs.existsSync(path.join(targetRepoDir, "yarn.lock"))) {
-        return packageCommand("yarn", [
-          "install",
-          "--frozen-lockfile",
-          "--ignore-scripts",
-        ]);
-      }
-      if (fs.existsSync(path.join(targetRepoDir, "package.json"))) {
-        return packageCommand("npm", ["install", "--ignore-scripts"]);
-      }
-      return null;
-    }
-
-    function packageCommand(
-      command: string,
-      args: string[],
-    ): TtscBenchmarkProcess.ICommand {
-      return process.platform === "win32"
-        ? {
-            label: command,
-            command: "cmd.exe",
-            args: [
-              "/d",
-              "/s",
-              "/c",
-              ...(command === "yarn" ? ["corepack", "yarn"] : [command]),
-              ...args,
-            ],
-          }
-        : { label: command, command, args };
     }
 
     function truthy(value: string | undefined): boolean {

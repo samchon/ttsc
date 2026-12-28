@@ -41,7 +41,9 @@ import { TtscBenchmarkGraphAgentLimit } from "./TtscBenchmarkGraphAgentLimit.ts"
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphClaudeStream } from "./TtscBenchmarkGraphClaudeStream.ts";
+import { TtscBenchmarkGraphFixture } from "./TtscBenchmarkGraphFixture.ts";
 import { TtscBenchmarkGraphSerenaArgument } from "./TtscBenchmarkGraphSerenaArgument.ts";
+import { TtscBenchmarkGraphToolCommand } from "./TtscBenchmarkGraphToolCommand.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
 import type { ITtscBenchmarkGraphPrompt } from "./structures/ITtscBenchmarkGraphPrompt.ts";
@@ -335,14 +337,10 @@ export namespace TtscBenchmarkGraphClaudeAgent {
     if ([cg, cbm, serena].filter(Boolean).length > 1) {
       throw new Error("--cg, --cbm, and --serena cannot be combined");
     }
-    const cbmBinary =
-      args["cbm-binary"] ??
-      process.env.CODEBASE_MEMORY_MCP_BINARY ??
-      "codebase-memory-mcp";
-    const cbmCommand = commandPath(cbmBinary);
+    const cbmCommand = TtscBenchmarkGraphToolCommand.codebaseMemoryBinary(args);
     const cbmCacheDir = args["cbm-cache-dir"];
-    const serenaCommand = commandPath(
-      args["serena-command"] ?? process.env.SERENA_MCP_COMMAND ?? "uvx",
+    const serenaCommand = TtscBenchmarkGraphToolCommand.resolve(
+      TtscBenchmarkGraphToolCommand.serenaLauncher(args),
     );
     // --arm selects which arms to run: `baseline` and `graph` can be measured
     // separately so a fixed baseline is cached once and later graph iterations only
@@ -798,18 +796,13 @@ export namespace TtscBenchmarkGraphClaudeAgent {
     function codegraphServerConfig(
       targetRepoDir: string,
     ): TtscBenchmarkProcess.IMcpServer {
-      const args = ["serve", "--mcp", "--path", targetRepoDir];
-      return process.platform === "win32"
-        ? {
-            command: "cmd.exe",
-            args: ["/d", "/s", "/c", "codegraph", ...args],
-            env: { CODEGRAPH_NO_DAEMON: "1" },
-          }
-        : {
-            command: "codegraph",
-            args,
-            env: { CODEGRAPH_NO_DAEMON: "1" },
-          };
+      const [command, args] = TtscBenchmarkGraphToolCommand.codegraph([
+        "serve",
+        "--mcp",
+        "--path",
+        targetRepoDir,
+      ]);
+      return { command, args, env: { CODEGRAPH_NO_DAEMON: "1" } };
     }
 
     function validateMcpServerConfig(
@@ -878,12 +871,6 @@ export namespace TtscBenchmarkGraphClaudeAgent {
       ];
     }
 
-    function commandPath(command: string): string {
-      return path.isAbsolute(command) || /[\\/]/.test(command)
-        ? path.resolve(command)
-        : command;
-    }
-
     function graphToolName(): string {
       if (cg) return "codegraph";
       if (cbm) return "codebase-memory";
@@ -893,57 +880,12 @@ export namespace TtscBenchmarkGraphClaudeAgent {
 
     function ensureInstalled(targetRepoDir: string): void {
       if (truthy(args["no-install"])) return;
-      const plan = installPlan(targetRepoDir);
+      const plan = TtscBenchmarkGraphFixture.installPlan(targetRepoDir);
       if (!plan) return;
       console.log(
         `Installing dependencies in ${targetRepoDir} (${plan.label})...`,
       );
       runOrThrow(plan.command, plan.args, targetRepoDir, process.env);
-    }
-
-    function installPlan(
-      targetRepoDir: string,
-    ): TtscBenchmarkProcess.ICommand | null {
-      if (fs.existsSync(path.join(targetRepoDir, "pnpm-lock.yaml"))) {
-        return packageCommand("pnpm", [
-          "install",
-          "--frozen-lockfile",
-          "--ignore-scripts",
-        ]);
-      }
-      if (fs.existsSync(path.join(targetRepoDir, "package-lock.json"))) {
-        return packageCommand("npm", ["ci", "--ignore-scripts"]);
-      }
-      if (fs.existsSync(path.join(targetRepoDir, "yarn.lock"))) {
-        return packageCommand("yarn", [
-          "install",
-          "--frozen-lockfile",
-          "--ignore-scripts",
-        ]);
-      }
-      if (fs.existsSync(path.join(targetRepoDir, "package.json"))) {
-        return packageCommand("npm", ["install", "--ignore-scripts"]);
-      }
-      return null;
-    }
-
-    function packageCommand(
-      command: string,
-      args: string[],
-    ): TtscBenchmarkProcess.ICommand {
-      return process.platform === "win32"
-        ? {
-            label: command,
-            command: "cmd.exe",
-            args: [
-              "/d",
-              "/s",
-              "/c",
-              ...(command === "yarn" ? ["corepack", "yarn"] : [command]),
-              ...args,
-            ],
-          }
-        : { label: command, command, args };
     }
 
     function truthy(value: string | undefined): boolean {
