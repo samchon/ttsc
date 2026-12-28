@@ -31,6 +31,9 @@ export const unitPopulation: {
     // Only Windows has junctions.
     TestReloadFingerprintsReadAJunctionAsALink: ["linux", "darwin"],
 
+    // Windows has no folder that can be listed and not entered.
+    TestLSPReloadDirectoryThatCannotBeEnteredKeepsItsListing: ["win32"],
+
     // These need a folder where two spellings of a name are one file.
     TestCheckIncrementalReachesImportersOfARenamedSource: ["linux"],
     TestOverrideGlobMatchesAFileNamedThroughAMiscasedImport: ["linux"],
