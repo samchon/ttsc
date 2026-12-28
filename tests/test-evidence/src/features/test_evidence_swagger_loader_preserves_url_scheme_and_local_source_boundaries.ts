@@ -21,7 +21,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 3. Exercise malformed, unsupported, HTTP, TLS and missing-file failures and
  *    recovery.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the authored source loadSwaggerOperations API with lower, upper and mixed HTTP schemes; checks literal POST:/Members, exact source spelling, empty remote digest, independent local SHA256, HTTP503 then recovery and real TLS/connection failure. Local relative, ancestor and native absolute paths remain readable while file/FTP URLs and malformed URLs remain problems.
+ * @evidence contracts/testing.md#behavioral-verification Calls the authored source loadSwaggerOperations API with lower, upper and mixed HTTP schemes; checks literal POST:/Members, exact source spelling, empty remote digest, independent local SHA256, HTTP503 then recovery and a real TLS failure and a connection that the server ends without a response. Local relative, ancestor and native absolute paths remain readable while file/FTP URLs and malformed URLs remain problems.
  * @evidence contracts/testing.md#independent-expectations Literal operation/path and server request paths derive from the authored OpenAPI document; local SHA256 covers the authored raw bytes independently of loader output. Scheme equivalence follows URL protocol semantics, while unchanged source identity and error ownership are checked directly. This case exercises source API transport, not native address-cache residency or installed packaging.
  * @evidence contracts/testing.md#distinguishing-cases Three scheme spellings preserve case-sensitive path/query bytes; an HTTPS request to the HTTP-only server must fail without downgrade. Local aliases contrast with unsupported protocols, malformed URLs, directories, missing files and invalid JSON; repaired bytes and a recovered HTTP response succeed after actual failures.
  * @evidence contracts/testing.md#execution-ownership The matching features export is discovered by test-evidence src/index.ts and selected by tests/test-evidence/evidence.config.json. It imports the owning source API and exercises Node HTTP/fetch/filesystem connections without installing a consumer, building Go or starting a compiler host.
@@ -69,8 +69,13 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
   const outside = path.join(root, "Contract.JSON");
   const requests: string[] = [];
   let status = 200;
+  let cut = false;
   const server = http.createServer((request, response) => {
     requests.push(request.url ?? "");
+    if (cut) {
+      request.socket.destroy();
+      return;
+    }
     response.writeHead(status, {
       "content-type": "application/json",
       connection: "close",
@@ -79,7 +84,6 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
   });
   // Invalid TLS bytes are an actual transport failure, not an HTTP request.
   server.on("clientError", (_error, socket) => socket.destroy());
-  let port: number | undefined;
   const inspect = async (
     sources: string[],
     expected: "remote" | "local" | "problem",
@@ -141,8 +145,7 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
     });
     const address = server.address();
     assert.ok(address && typeof address !== "string");
-    port = address.port;
-    const suffix = "://127.0.0.1:" + port + "/OpenAPI.JSON?Revision=1";
+    const suffix = "://127.0.0.1:" + address.port + "/OpenAPI.JSON?Revision=1";
     await inspect(
       ["http", "HTTP", "hTtP"].map((scheme) => scheme + suffix),
       "remote",
@@ -210,6 +213,15 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
       );
       check(() => assert.equal(problem.digest, ""));
     }
+    cut = true;
+    const ended = await inspect(["HTTP" + suffix], "problem");
+    check(() =>
+      assert.equal(
+        ended.problems[0]?.message,
+        "fetch failed",
+        "A connection that ends without a response must remain a network failure attributed to its original URL.",
+      ),
+    );
   } catch (error) {
     failures.push(error);
   } finally {
@@ -229,19 +241,6 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
     } catch (error) {
       failures.push(error);
     }
-  }
-  if (port !== undefined) {
-    const stopped = await inspect(
-      ["HTTP://127.0.0.1:" + port + "/OpenAPI.JSON"],
-      "problem",
-    );
-    check(() =>
-      assert.equal(
-        stopped.problems[0]?.message,
-        "fetch failed",
-        "A closed listener must remain a network failure attributed to its original URL.",
-      ),
-    );
   }
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1)
