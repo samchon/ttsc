@@ -48,8 +48,8 @@ export async function test_ttscgraph_peer_owns_its_program_to_the_end(): Promise
       { cwd: "/work", env: { A: "1" } },
     ],
   ])
-    ledger.row(`start with ${JSON.stringify(options)}`, () => {
-      const { supplied } = open(new SuppliedChild(), options);
+    await ledger.rowAsync(`start with ${JSON.stringify(options)}`, async () => {
+      const { child, peer, supplied } = open(new SuppliedChild(), options);
       assert.deepEqual(supplied.started, [
         {
           binary: "/producer",
@@ -61,6 +61,9 @@ export async function test_ttscgraph_peer_owns_its_program_to_the_end(): Promise
           },
         },
       ]);
+      const closing = peer.close();
+      child.close(0);
+      await closing;
     });
 
   // 2. What it prints and is asked.
@@ -95,6 +98,9 @@ export async function test_ttscgraph_peer_owns_its_program_to_the_end(): Promise
     await settle();
     assert.equal(peer.stderr, "");
     assert.equal(child.stderr.readableLength, 0, "diagnostics blocked it");
+    const closing = peer.close();
+    child.close(0);
+    await closing;
   });
 
   // 3. How it is lost.
@@ -114,6 +120,7 @@ export async function test_ttscgraph_peer_owns_its_program_to_the_end(): Promise
       "answered in time",
       "failed: producer exited (code null, signal SIGSEGV)",
     ]);
+    await assert.rejects(peer.close(), { message: "write EPIPE" });
   });
   await ledger.rowAsync("a broken pipe of a living program", async () => {
     const { child, peer, events } = open();
@@ -130,13 +137,16 @@ export async function test_ttscgraph_peer_owns_its_program_to_the_end(): Promise
   });
   await ledger.rowAsync("a closed output of a living program", async () => {
     // Nobody would answer the request that waits (samchon/ttsc#4047).
-    const { child, events } = open();
+    const { child, peer, events } = open();
     child.stdout.end();
     await settle();
     assert.deepEqual(events, []);
     await expireTimer(GRACE);
     await settle();
     assert.deepEqual(events, ["failed: producer closed its output"]);
+    const closing = peer.close();
+    child.close(0);
+    await closing;
   });
   await ledger.rowAsync("an error of the program", async () => {
     const { child, peer, events } = open();
@@ -145,6 +155,9 @@ export async function test_ttscgraph_peer_owns_its_program_to_the_end(): Promise
     await settle();
     assert.deepEqual(events, ["failed: write EINVAL"]);
     assert.equal(peer.exit, undefined);
+    const closing = peer.close();
+    child.close(1);
+    await assert.rejects(closing, { message: "write EPIPE" });
   });
 
   // 4. How it is ended.
@@ -366,7 +379,10 @@ export async function test_ttscgraph_peer_owns_its_program_to_the_end(): Promise
   ledger.throwIfFailed("a peer lost its program or an end of it");
 }
 
-/** Open a peer over a supplied program, recording its events. */
+/**
+ * Open a peer over a supplied program, recording its events. The row closes it,
+ * because `expireTimer` ends the oldest period, also one of an earlier row.
+ */
 function open(
   child: SuppliedChild = new SuppliedChild(),
   options: Partial<TtscGraphPeer.Program> = {},
