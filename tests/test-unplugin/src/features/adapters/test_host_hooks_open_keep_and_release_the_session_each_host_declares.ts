@@ -38,6 +38,7 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *    cannot be proven, and then can.
  * 4. Build one project in two workers and outside a pool. Hold a watching host's
  *    manifest write through delivery and restart after it finishes.
+ * 5. Refuse a bridge its close, a build its file channel and a record its write.
  *
  * @evidence contracts/testing.md#behavioral-verification Real plugin hooks use a supplied compiler, bridge and serve observer. The store waits at the native manifest move until all module deliveries finish. Restart checks compilation counts after the move.
  * @evidence contracts/testing.md#independent-expectations Every call list and compile count is written from the host's documented lifecycle, not read from the plugin.
@@ -52,6 +53,9 @@ export async function test_host_hooks_open_keep_and_release_the_session_each_hos
   await assertServers(ledger);
   await assertCompilers(ledger);
   await ledger.rowAsync("refused records", assertRefusedRecords);
+  await assertRefusedClose(ledger);
+  await ledger.rowAsync("an ended build", assertEndedBuild);
+  await ledger.rowAsync("a record that keeps its bytes", assertKeptRecord);
   await assertFarm(ledger);
   await assertVolatile(ledger);
   await assertBuildWorkers(ledger);
@@ -70,7 +74,7 @@ function createSession(
   const project = createSuppliedCompilerProject();
   const calls: string[] = [];
   const qualified: string[] = [];
-  const state = { owed: false };
+  const state = { owed: false, stuck: false };
   let sequence = 0;
   const begin = (owner: string) => (): number => {
     sequence += 1;
@@ -84,7 +88,10 @@ function createSession(
   const bridge: HostWatchBridge = {
     begin: begin("bridge"),
     changed: (file) => void calls.push(`bridge changed ${path.basename(file)}`),
-    close: async () => void calls.push("bridge close"),
+    close: async () => {
+      calls.push("bridge close");
+      if (state.stuck) throw new Error("supplied refusal");
+    },
     compiled: (depends, completed) =>
       void calls.push(
         depends === undefined
@@ -650,6 +657,93 @@ async function assertRefusedRecords(): Promise<void> {
   } finally {
     session.project.release();
     fs.rmSync(toolDirectory, { force: true, recursive: true });
+  }
+}
+
+/**
+ * Neither compiler hook can await the bridge. A refused close must not end the
+ * process as an unhandled rejection, nor stay with the next session.
+ */
+async function assertRefusedClose(ledger: TestFailureLedger): Promise<void> {
+  for (const framework of ["webpack", "rspack"] as const)
+    for (const end of ["watchClose", "shutdown"])
+      await ledger.rowAsync(`${framework}, a refused ${end}`, async () => {
+        const session = createSession(framework);
+        try {
+          const hooks: Record<string, () => void> = {};
+          const names = ["done", "shutdown", "watchClose", "watchRun"];
+          run(session.raw[framework], undefined, {
+            hooks: Object.fromEntries(
+              names.map((name) => [
+                name,
+                {
+                  tap: (_plugin: string, callback: () => void) => {
+                    hooks[name] = callback;
+                  },
+                },
+              ]),
+            ),
+            options: { module: { rules: [] } },
+            watchMode: true,
+          });
+          session.state.stuck = true;
+          for (const pass of [1, 2]) {
+            hooks.watchRun!();
+            hooks[end]!();
+            assert.deepEqual(session.calls(), [
+              "bridge open",
+              `bridge begin ${pass}`,
+              "bridge close",
+            ]);
+          }
+        } finally {
+          session.project.release();
+        }
+      });
+}
+
+/** A build that ended refuses files, so the module's own build takes them. */
+async function assertEndedBuild(): Promise<void> {
+  const session = createSession("rollup");
+  try {
+    const meta = { ...ROLLUP, watchMode: false };
+    let refused = 0;
+    await run(session.raw.buildStart, {
+      addWatchFile: () => {
+        refused += 1;
+        throw new Error("the build has ended");
+      },
+      meta,
+    });
+    await session.transform(session.context(meta), "a.ts");
+    assert.equal(refused, 1, "the build in progress is asked first");
+    assert.deepEqual(session.watched(), [session.signals("a.ts")[0]]);
+  } finally {
+    session.project.release();
+  }
+}
+
+/**
+ * A module handed a record that could not take its state proves nothing by it,
+ * so Rollup's cache must not serve the module.
+ */
+async function assertKeptRecord(): Promise<void> {
+  // No permission stops the superuser.
+  if (process.getuid?.() === 0) return;
+  const session = createSession("rollup");
+  try {
+    prepareProjectRecordDirectory(path.dirname(session.record));
+    fs.writeFileSync(session.record, "{}");
+    fs.chmodSync(session.record, 0o444);
+    const context = session.context({ ...ROLLUP, watchMode: false });
+    await run(session.raw.buildStart, context);
+    const delivered = await session.transform(context, "a.ts");
+    assert.equal(fs.readFileSync(session.record, "utf8"), "{}");
+    assert.deepEqual(delivered, { [session.raw.name]: null });
+    assert.deepEqual(session.watched(), [session.signals("a.ts")[0]]);
+  } finally {
+    fs.chmodSync(session.record, 0o600);
+    session.project.release();
   }
 }
 

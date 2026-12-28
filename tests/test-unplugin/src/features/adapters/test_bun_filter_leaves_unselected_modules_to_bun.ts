@@ -23,6 +23,7 @@ import { captureBunLoader } from "../../internal/adapter-bun/captureBunLoader";
  * 3. Capture provider-form loaders and count option resolutions for an in-memory
  *    bundler file, a runtime `node_modules` file, and repeated unselected
  *    modules.
+ * 4. Hand the runtime loader a file outside its registered extensions.
  *
  * @evidence contracts/testing.md#behavioral-verification
  *   Captured loaders reject a selected module that reaches the transform,
@@ -53,6 +54,7 @@ export async function test_bun_filter_leaves_unselected_modules_to_bun(): Promis
     "src/selected.ts": "export const selected: number = 1;\n",
     "src/skipped.ts": source,
     "src/skipped-again.ts": source,
+    "src/plain.js": source,
     "node_modules/dependency/index.ts": source,
   });
   const selected = path.join(root, "src", "selected.ts");
@@ -93,6 +95,11 @@ export async function test_bun_filter_leaves_unselected_modules_to_bun(): Promis
     await runtime.loader({ path: skipped }),
     { contents: source, loader: "ts" },
     "an unselected runtime module must keep its source and TypeScript loader",
+  );
+  await assert.rejects(
+    runtime.loader({ path: path.join(root, "src", "plain.js") }),
+    /unsupported source path: .*plain\.js/,
+    "a path outside the registered extensions has no loader to name",
   );
 
   let bundlerResolutions = 0;
