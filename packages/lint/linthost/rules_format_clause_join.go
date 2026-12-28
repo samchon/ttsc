@@ -98,32 +98,6 @@ type clauseJoinTarget struct {
 // bodies, the `do` body, the `with` body, and a labeled statement's body.
 func clauseControlledBodies(node *shimast.Node) []clauseJoinTarget {
   switch node.Kind {
-  case shimast.KindIfStatement:
-    stmt := node.AsIfStatement()
-    if stmt == nil {
-      return nil
-    }
-    targets := []clauseJoinTarget{{body: stmt.ThenStatement, anchor: ")"}}
-    if stmt.ElseStatement != nil {
-      targets = append(targets, clauseJoinTarget{
-        body:   stmt.ElseStatement,
-        anchor: "else",
-        // Prettier prints an `else if` chain flat, so the alternate being an
-        // `if` joins even when that nested statement spans lines.
-        alwaysJoin: stmt.ElseStatement.Kind == shimast.KindIfStatement,
-      })
-    }
-    return targets
-  case shimast.KindWhileStatement:
-    return []clauseJoinTarget{{body: node.AsWhileStatement().Statement, anchor: ")"}}
-  case shimast.KindForStatement:
-    return []clauseJoinTarget{{body: node.AsForStatement().Statement, anchor: ")"}}
-  case shimast.KindForInStatement, shimast.KindForOfStatement:
-    return []clauseJoinTarget{{body: node.AsForInOrOfStatement().Statement, anchor: ")"}}
-  case shimast.KindDoStatement:
-    return []clauseJoinTarget{{body: node.AsDoStatement().Statement, anchor: "do"}}
-  case shimast.KindWithStatement:
-    return []clauseJoinTarget{{body: node.AsWithStatement().Statement, anchor: ")"}}
   case shimast.KindLabeledStatement:
     // A label carries no group of its own in Prettier: `label: statement` is
     // one line whatever the statement is, so the body may be a block and may
@@ -137,8 +111,19 @@ func clauseControlledBodies(node *shimast.Node) []clauseJoinTarget {
     if block := loneBlock(node.Statements()); block != nil {
       return []clauseJoinTarget{{body: block, anchor: ":", alwaysJoin: true}}
     }
+    return nil
   }
-  return nil
+  body, other := controlledBodies(node)
+  first := clauseJoinTarget{body: body, anchor: ")"}
+  if node.Kind == shimast.KindDoStatement {
+    first.anchor = "do"
+  }
+  if other == nil {
+    return []clauseJoinTarget{first}
+  }
+  // Prettier prints an `else if` chain flat, so the alternate being an `if`
+  // joins even when that nested statement spans lines.
+  return []clauseJoinTarget{first, {body: other, anchor: "else", alwaysJoin: other.Kind == shimast.KindIfStatement}}
 }
 
 func joinClauseBody(
