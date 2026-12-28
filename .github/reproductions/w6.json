@@ -175,5 +175,13 @@
       "packages/lint/linthost/typed_rules_read_the_declaration_behind_a_name_test.go"
     ],
     "failures": ["no-for-in-array on", "prefer-includes on"]
+  },
+  {
+    "issue": 3710,
+    "tests": [
+      "website/compiler/cmd/playground/typia_transform_names_files_by_the_directory_it_is_given_test.go"
+    ],
+    "revert": ["website/compiler/cmd/playground/typia_plugin.go"],
+    "failures": ["relative: status 0"]
   }
 ]

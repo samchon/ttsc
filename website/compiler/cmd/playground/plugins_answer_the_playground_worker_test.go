@@ -1,6 +1,7 @@
 package main
 
 import (
+  "bytes"
   "encoding/json"
   "os"
   "path/filepath"
@@ -193,8 +194,10 @@ func TestLintUsesThePlaygroundRulesUnlessGivenOthers(t *testing.T) {
 
   clean := project(t, "export const value = 1;\n", "")
   finding := project(t, "export var value = 1;\n", "")
-  if _, _, err := ensureLintConfig(nil, filepath.Join(clean, "tsconfig.json")); err == nil {
-    t.Fatal("rules that cannot be written are not reported")
+  var stdout, stderr bytes.Buffer
+  code := runLint(&host.PluginInvocation{Stdout: &stdout, Stderr: &stderr}, filepath.Join(clean, "tsconfig.json"))
+  if code != 2 || stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), "@ttsc/lint: write the playground rules: ") {
+    t.Fatalf("rules that cannot be written: status %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
   }
   own := filepath.Join(finding, "own.json")
   if err := os.WriteFile(own, []byte(`{"rules":{"no-var":"off"}}`), 0o644); err != nil {

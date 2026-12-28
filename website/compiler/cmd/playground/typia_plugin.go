@@ -135,19 +135,16 @@ func runTypiaTransform(files *host.ParsedFiles, args []string, stdout, stderr io
     fmt.Fprintf(stderr, "typia transform: unknown --output value %q\n", *output)
     return 2
   }
-  cwd := *cwdOverride
-  if cwd == "" {
-    var err error
-    cwd, err = os.Getwd()
-    if err != nil {
-      fmt.Fprintf(stderr, "typia transform: cwd: %v\n", err)
-      return 2
-    }
+  // The result names files relative to the directory, so it must be absolute. An
+  // empty one is the directory of the process.
+  var prog *driver.Program
+  var diags []driver.Diagnostic
+  cwd, err := filepath.Abs(*cwdOverride)
+  if err == nil {
+    prog, diags, err = files.LoadProgram(cwd, *tsconfigPath, driver.LoadProgramOptions{
+      ForceEmit: true,
+    })
   }
-
-  prog, diags, err := files.LoadProgram(cwd, *tsconfigPath, driver.LoadProgramOptions{
-    ForceEmit: true,
-  })
   if err != nil {
     fmt.Fprintf(stderr, "typia transform: %v\n", err)
     return 2
@@ -202,9 +199,6 @@ func runTypiaTransformProject(
     })
   }
   for _, sf := range prog.SourceFiles() {
-    if sf.IsDeclarationFile {
-      continue
-    }
     key := typiaSourceFileKey(cwd, filepath.ToSlash(string(sf.FileName())))
     if filepath.IsAbs(key) || key == ".." || strings.HasPrefix(key, "../") {
       continue
