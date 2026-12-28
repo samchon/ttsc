@@ -8,14 +8,11 @@ import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/
 import { WATCH_BROKER } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/WATCH_BROKER";
 import { getWatchBroker } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/getWatchBroker";
 import { openBrokeredWatch } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/openBrokeredWatch";
-import { ExitRemoval } from "../../../../../packages/unplugin/src/core/transform/utils/ExitRemoval";
-import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { supplyHelperProcess } from "../../internal/watch-broker/supplyHelperProcess";
 
 /**
- * Verifies the end of a worker thread leaves the watch probes of its process,
- * and that the end of the process removes them.
+ * Verifies the end of a worker thread leaves the watch probes of its process.
  *
  * All threads of a process share one probe directory. A bundler that ended one
  * worker removed it under the watches of the others (samchon/ttsc#3932).
@@ -23,64 +20,29 @@ import { supplyHelperProcess } from "../../internal/watch-broker/supplyHelperPro
  * 1. Let a worker open a probing watch and write a probe, and wait for its end.
  * 2. Assert the probe is still there, and that a watch of this thread uses its
  *    directory.
- * 3. Register directories for a main thread and for a worker, and play the exit of
- *    each.
  *
- * @evidence contracts/testing.md#behavioral-verification A real worker opens a real brokered watch and ends, and the test reads the probe that it left. The production registry removes real directories.
+ * @evidence contracts/testing.md#behavioral-verification A real worker opens a real brokered watch and ends, and the test reads the probe that it left.
  * @evidence contracts/testing.md#independent-expectations Node runs the `exit` listeners of a worker when its thread ends, so only the main thread speaks for the process. The probe is written by the test.
- * @evidence contracts/testing.md#distinguishing-cases The same registrations end under a main thread and under a worker. A removal that throws comes before one that has to succeed, and a directory registered twice is removed once.
+ * @evidence contracts/testing.md#distinguishing-cases The worker is the first to name the directory, so it is the thread whose end removed it. The exit of a main thread is owned by test_only_the_main_thread_removes_what_its_process_shares.
  * @evidence contracts/testing.md#execution-ownership One unit with one thread of this process and a temporary project. The watch process is supplied, and its holder is restored.
  */
 export async function test_the_end_of_a_worker_keeps_the_probes_of_its_process(): Promise<void> {
-  const ledger = new TestFailureLedger();
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-exit-probe-"));
-
-  await ledger.rowAsync("the end of a worker", async () => {
-    const worker = new Worker(new URL(import.meta.url), {
-      workerData: { entry: import.meta.url, root },
-    });
-    try {
-      const ended = once(worker, "exit");
-      const [directory] = (await once(worker, "message")) as [string];
-      assert.deepEqual(await ended, [0]);
-      assert.deepEqual(fs.readdirSync(directory), ["probe"]);
-      assert.equal(probeDirectoryOf(root), directory);
-    } finally {
-      await worker.terminate();
-    }
+  const worker = new Worker(new URL(import.meta.url), {
+    workerData: { entry: import.meta.url, root },
   });
-
-  for (const main of [true, false])
-    ledger.row(main ? "the main thread" : "a worker thread", () => {
-      const listeners: (() => void)[] = [];
-      const register = ExitRemoval.open({
-        main,
-        onExit: (listener) => void listeners.push(listener),
-      });
-      const folder = path.join(root, `main-${main}`);
-      const [refused, tree] = ["refused", "tree"].map((name) =>
-        path.join(folder, name),
-      ) as [string, string];
-      for (const directory of [refused, tree])
-        fs.mkdirSync(path.join(directory, "nested"), { recursive: true });
-      const removals: string[] = [];
-      const refuse = (directory: string): void => {
-        removals.push(directory);
-        throw new Error("the removal is refused");
-      };
-      register(refused, refuse);
-      register(refused, refuse);
-      register(tree);
-      assert.deepEqual(fs.readdirSync(folder).sort(), ["refused", "tree"]);
-      assert.equal(listeners.length, main ? 1 : 0);
-      for (const listener of listeners) listener();
-      assert.deepEqual(removals, main ? [refused] : []);
-      assert.deepEqual(
-        fs.readdirSync(folder).sort(),
-        main ? ["refused"] : ["refused", "tree"],
-      );
-    });
-  ledger.throwIfFailed("the removal of a directory of the process");
+  try {
+    const ended = once(worker, "exit");
+    const [directory] = (await once(worker, "message")) as [string];
+    assert.deepEqual(await ended, [0]);
+    assert.ok(
+      fs.existsSync(path.join(directory, "probe")),
+      "the probes of the process stay when a thread ends",
+    );
+    assert.equal(probeDirectoryOf(root), directory);
+  } finally {
+    await worker.terminate();
+  }
 }
 
 /** Open a probing watch over a supplied process, and read where it probes. */

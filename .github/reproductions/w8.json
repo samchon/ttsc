@@ -248,6 +248,16 @@
     ]
   },
   {
+    "issue": 3932,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_the_end_of_a_worker_keeps_the_probes_of_its_process.ts"
+    ],
+    "with": [
+      "tests/test-unplugin/src/internal/watch-broker/supplyHelperProcess.ts"
+    ],
+    "failures": ["the probes of the process stay when a thread ends"]
+  },
+  {
     "issue": 3938,
     "tests": [
       "tests/test-metro/src/features/cache/test_evidence_cache_follows_only_the_read_members_of_a_manifest.ts"
