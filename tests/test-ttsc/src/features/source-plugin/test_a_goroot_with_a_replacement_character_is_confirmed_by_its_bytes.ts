@@ -13,14 +13,14 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * Verifies that a GOROOT which JSON may have altered is trusted only when its
  * plain bytes say the same.
  *
- * JSON shows U+FFFD for a byte that is not UTF-8, and for U+FFFD itself. A POSIX
- * path can hold such a byte, so the shown path may name another SDK.
+ * JSON shows U+FFFD for a byte that is not UTF-8, and for U+FFFD itself. A
+ * POSIX path can hold such a byte, so the shown path may name another SDK.
  *
  * 1. Report such a root in JSON and as its own UTF-8 bytes. It is kept.
  * 2. Report it as a byte that is not UTF-8. The root is dropped and nothing of the
  *    reading may be reused.
- * 3. On Windows a path is UTF-16 and cannot hold the byte. The root is kept in both
- *    rows and the bytes are not asked for.
+ * 3. On Windows a path is UTF-16 and cannot hold the byte. The root is kept in
+ *    both rows and the bytes are not asked for.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reading runs over a tool on disk, and its values, its witness and the commands it sends are read.
  * @evidence contracts/testing.md#independent-expectations The bytes of both answers are authored, so the case knows which one the shown path stands for.
@@ -71,7 +71,9 @@ export function test_a_goroot_with_a_replacement_character_is_confirmed_by_its_b
       const kept = windows || confirmed;
       assert.equal(reading?.values.GOROOT, kept ? spelled : undefined);
       assert.equal(PluginBuildEnvironmentWitness.holds(witness), kept);
-      assert.equal(questions, windows ? 0 : 1);
+      // A confirmed root belongs to the toolchain that Go starts instead of this
+      // tool, so the environment is read once more and confirmed again.
+      assert.equal(questions, windows ? 0 : confirmed ? 2 : 1);
     });
   ledger.throwIfFailed("A shown GOROOT was judged wrongly");
 }
