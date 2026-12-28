@@ -4,7 +4,7 @@ import (
   "path/filepath"
   "testing"
 
-  "github.com/samchon/ttsc/packages/ttsc/internal/wirefixture"
+  "github.com/samchon/ttsc/packages/ttsc/driver/wirefixture"
 )
 
 // TestAPIResultsMatchTheLaunchersMessages verifies the native compiler host
