@@ -1,4 +1,3 @@
-import type childProcess from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -15,7 +14,6 @@ import { createProjectTempDirectory } from "../../../internal/createProjectTempD
 import { javascriptRuntimeCapabilities } from "../../../internal/javascriptRuntimeCapabilities";
 import { keepDrive } from "../../../internal/pathIdentity/keepDrive";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
-import { spawnSyncResilient } from "../../../internal/spawnSyncResilient";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import type { ITtscPlugin } from "../../../structures/ITtscPlugin";
 import type { ITtscPluginContributor } from "../../../structures/ITtscPluginContributor";
@@ -24,6 +22,7 @@ import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectP
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import { runSynchronously } from "../../../system/process/runSynchronously";
 import { pluginDescriptorFailureReason } from "../pluginDescriptorFailureReason";
 import { pluginDescriptorProcessFailure } from "../pluginDescriptorProcessFailure";
 import { CompilerLine } from "../source/CompilerLine";
@@ -2116,9 +2115,9 @@ function loadCommonJsDescriptor(
       fs.writeFileSync(bunConfig, "", "utf8");
     }
     const diagnosticsFd = fs.openSync(diagnostics, "w");
-    let result: ReturnType<typeof childProcess.spawnSync>;
+    let result: runSynchronously.Result;
     try {
-      result = spawnSyncResilient(
+      result = runSynchronously(
         runtime,
         [
           ...(runtimeCapabilities.bun
@@ -2162,10 +2161,12 @@ function loadCommonJsDescriptor(
           // Hold direct-evaluator diagnostics until its retry decision is
           // known. A successful ttsx fallback must not inherit the expected
           // loader stack from the discarded first attempt.
-          stdio: ["ignore", diagnosticsFd, diagnosticsFd],
+          output: bothInto(diagnosticsFd, diagnostics),
+          // A descriptor is the project's own program and may take any time.
+          deadlineMs: "none",
+          origin: "plugin-descriptor",
           windowsHide: true,
         },
-        { stderr: diagnostics, stdout: diagnostics },
       );
     } finally {
       fs.closeSync(diagnosticsFd);
@@ -2525,51 +2526,49 @@ function loadDescriptorViaTtsx(
     );
     fs.writeFileSync(shim, PLUGIN_DESCRIPTOR_SHIM_SOURCE);
     const diagnosticsFd = fs.openSync(diagnostics, "w");
-    let result: ReturnType<typeof childProcess.spawnSync>;
+    let result: runSynchronously.Result;
     try {
-      result = spawnSyncResilient(
-        node,
-        [ttsx, "--no-plugins", shim],
-        {
-          additionalProjectRoots,
-          cwd: descriptorCache.projectRoot,
-          env: {
-            ...descriptorRecordEnvironment(
-              effectiveEnv,
-              descriptorCache.identities?.root,
-            ),
-            // Carry ttsc's own node/ttsx locators explicitly so the child
-            // (which may recurse into further descriptor loads) finds them
-            // even when the instance-env snapshot predates
-            // `withPluginLoaderEnv`.
-            TTSC_NODE_BINARY: node,
-            TTSC_TTSX_BINARY: ttsx,
-            TTSC_PLUGIN_CONTEXT: JSON.stringify({
-              binary: context.binary,
-              cwd: context.cwd,
-              dirname: context.dirname,
-              filename: context.filename,
-              plugin: context.plugin,
-              pluginConfigDir: context.pluginConfigDir,
-              projectRoot: context.projectRoot,
-              tsconfig: context.tsconfig,
-            }),
-            TTSC_PLUGIN_DESCRIPTOR_LOAD: "1",
-            TTSC_PLUGIN_DESCRIPTOR_OUT: out,
-            // The generated shim arms its own descriptor observation only
-            // after its bootstrap imports have completed, even under an armed
-            // caller.
-            TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
-            TTSC_PLUGIN_DESCRIPTOR_INPUTS_OUT: inputsOut,
-            TTSC_PLUGIN_ENTRY: request,
-          },
-          // Both child streams are human output. They pass through a file, which
-          // has no output ceiling and shows whether the answer may be kept.
-          stdio: ["ignore", diagnosticsFd, diagnosticsFd],
-          windowsHide: true,
+      result = runSynchronously(node, [ttsx, "--no-plugins", shim], {
+        additionalProjectRoots,
+        cwd: descriptorCache.projectRoot,
+        env: {
+          ...descriptorRecordEnvironment(
+            effectiveEnv,
+            descriptorCache.identities?.root,
+          ),
+          // Carry ttsc's own node/ttsx locators explicitly so the child
+          // (which may recurse into further descriptor loads) finds them
+          // even when the instance-env snapshot predates
+          // `withPluginLoaderEnv`.
+          TTSC_NODE_BINARY: node,
+          TTSC_TTSX_BINARY: ttsx,
+          TTSC_PLUGIN_CONTEXT: JSON.stringify({
+            binary: context.binary,
+            cwd: context.cwd,
+            dirname: context.dirname,
+            filename: context.filename,
+            plugin: context.plugin,
+            pluginConfigDir: context.pluginConfigDir,
+            projectRoot: context.projectRoot,
+            tsconfig: context.tsconfig,
+          }),
+          TTSC_PLUGIN_DESCRIPTOR_LOAD: "1",
+          TTSC_PLUGIN_DESCRIPTOR_OUT: out,
+          // The generated shim arms its own descriptor observation only
+          // after its bootstrap imports have completed, even under an armed
+          // caller.
+          TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
+          TTSC_PLUGIN_DESCRIPTOR_INPUTS_OUT: inputsOut,
+          TTSC_PLUGIN_ENTRY: request,
         },
-        { stderr: diagnostics, stdout: diagnostics },
-      );
+        // Both child streams are human output. They pass through a file, which
+        // has no output ceiling and shows whether the answer may be kept.
+        output: bothInto(diagnosticsFd, diagnostics),
+        // A descriptor is the project's own program and may take any time.
+        deadlineMs: "none",
+        origin: "plugin-descriptor",
+        windowsHide: true,
+      });
     } finally {
       fs.closeSync(diagnosticsFd);
       replayEvaluationDiagnostics(diagnostics, descriptorCache.print);
@@ -2859,6 +2858,11 @@ function pluginDescriptorRuntimeBinary(env: NodeJS.ProcessEnv): string {
   return (
     env.TTSC_NODE_BINARY ?? process.env.TTSC_NODE_BINARY ?? process.execPath
   );
+}
+
+/** One open file for both streams of an evaluation, in the order written. */
+function bothInto(fd: number, file: string): runSynchronously.Files {
+  return { stderrFd: fd, stderrPath: file, stdoutFd: fd, stdoutPath: file };
 }
 
 /** Replay a child's human output without imposing a fixed output ceiling. */

@@ -10,3 +10,4 @@ export * from "./CallbackScope";
 export * from "./LineHost";
 export * from "./LineRequests";
 export * from "./StartedChild";
+export * from "./runSynchronously";

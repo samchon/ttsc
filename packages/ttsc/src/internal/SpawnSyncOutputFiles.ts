@@ -1,7 +1,7 @@
 /**
  * The files a synchronous child's standard output and error are captured into.
  *
- * {@link spawnSyncResilient} needs them to retry a spawn that failed with
+ * {@link runSynchronously} needs them to retry a spawn that failed with
  * `EBADF` in the supported descriptor-limit failure class. The retry runs
  * through a fresh broker that opens these same files itself; numeric descriptor
  * height and retry success are not established by this path pair. The caller

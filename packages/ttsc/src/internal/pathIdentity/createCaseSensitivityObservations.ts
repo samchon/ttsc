@@ -2,10 +2,9 @@ import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { runSynchronously } from "../../system/process/runSynchronously";
 import { CommandDeadlineError } from "../CommandDeadlineError";
-import { E2ETrace } from "../E2ETrace";
 import { parseWindowsDirectoryCaseSensitivity } from "../parseWindowsDirectoryCaseSensitivity";
-import { spawnSyncPiped } from "../spawnSyncPiped";
 import type { FilesystemPathIdentityOperations } from "./FilesystemPathIdentityOperations";
 import { foldAsciiCase } from "./foldAsciiCase";
 import { resolveFilesystemPath } from "./resolveFilesystemPath";
@@ -42,7 +41,7 @@ import { resolveFilesystemPath } from "./resolveFilesystemPath";
  * @evidence contracts/portability.md#os-neutral-implementation Native realpath, lstat and readdir observe alternate names; darwin and win32 select their read-only volume or directory probes, and the platform's path dialect keys the memo.
  * @evidence contracts/performance.md#efficient-algorithms A miss enumerates the directory's immediate entries and stops at the first conclusive alternate, which costs two metadata reads where the filesystem numbers its entries; darwin can walk same-device ancestors and Windows can launch directory and volume fsutil queries. A hit is one map lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work Every context of one unit shares each directory's answer, so a unit asks the filesystem once per directory instead of once per context.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The memo holds one entry per queried directory without eviction for the unit's lifetime; releasing the returned function releases it. Probes hold no handle after returning, and spawnSyncPiped bounds the time of a Windows query.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The memo holds one entry per queried directory without eviction for the unit's lifetime; releasing the returned function releases it. Probes hold no handle after returning, and a Windows query has a deadline.
  */
 export function createCaseSensitivityObservations(
   operations: Partial<
@@ -236,9 +235,13 @@ function runWindowsCommand(
   command: string,
   args: readonly string[],
 ): Pick<SpawnSyncReturns<string | Buffer>, "error" | "status" | "stdout"> {
-  return E2ETrace.synchronous(command, args, {}, "path-case-probe", () =>
-    spawnSyncPiped(command, args, { windowsHide: true }),
-  );
+  return runSynchronously(command, args, {
+    // fsutil reads one flag. A watch waits for the answer.
+    deadlineMs: 120_000,
+    origin: "path-case-probe",
+    output: "pipes",
+    windowsHide: true,
+  });
 }
 
 /**

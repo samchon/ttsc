@@ -307,15 +307,15 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
   reply = hanging;
   assert.throws(() => probe(slow), stopped);
   if (process.platform !== "win32") {
-    // The second way to ask, when the first met a descriptor limit.
+    // Pipes and files both meet the descriptor limit, and a broker asks.
     let asked = 0;
     let retry: typeof reply = hanging;
     reply = (command) =>
-      ++asked === 1
+      ++asked <= 2
         ? { error: Object.assign(new Error("EBADF"), { code: "EBADF" }) }
         : retry(command);
     assert.throws(() => probe(slow), stopped);
-    assert.equal(asked, 2);
+    assert.equal(asked, 3);
     // The broker writes how the runtime ended and what it printed into files.
     const scarce = write("scarce", "a runtime without low descriptors");
     AuthoredGoTool.settle();
@@ -327,7 +327,7 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
       return {};
     };
     assert.deepEqual(probe(scarce).value, { ...node, executable: scarce });
-    assert.equal(asked, 2);
+    assert.equal(asked, 3);
   }
   reply = healthy;
   assert.deepEqual(probe(slow).value, { ...node, executable: slow });
