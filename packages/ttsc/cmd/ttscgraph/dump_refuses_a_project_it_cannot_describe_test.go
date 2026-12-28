@@ -25,9 +25,9 @@ import (
 //  1. Dump a project from its own folder, without naming the folder. Dump one
 //     whose reference is malformed. The compiler reads such a reference as far as
 //     it can and reports it, so require the graph, the report and both configs.
-//  2. Dump under an absent config, a malformed one and one whose reference is
-//     absent, and with malformed artifacts. Require 1, an empty stdout and the
-//     cause.
+//  2. Dump under an absent config, a malformed one, one with an option that the
+//     compiler refuses and one whose reference is absent, and with malformed
+//     artifacts. Require 1, an empty stdout and the cause.
 //  3. Remove the config, and then a source, between the load and the evidence.
 //     The first is an error. The second leaves the source without a disk digest.
 //  4. Refuse the output.
@@ -43,6 +43,7 @@ func TestDumpRefusesAProjectItCannotDescribe(t *testing.T) {
   config := filepath.Join(root, "tsconfig.json")
   writeGraphFile(t, config, `{ `+options+` }`)
   writeGraphFile(t, filepath.Join(root, "malformed.json"), "{ malformed")
+  writeGraphFile(t, filepath.Join(root, "refused.json"), `{ "compilerOptions": { "nope": true }, "include": ["src"] }`)
   writeGraphFile(t, filepath.Join(root, "to-lost.json"), `{ `+options+`, "references": [{ "path": "./lost" }] }`)
   writeGraphFile(t, filepath.Join(root, "to-malformed.json"), `{ `+options+`, "references": [{ "path": "./malformed.json" }] }`)
   writeGraphFile(t, source, "export class Described {}\n")
@@ -80,6 +81,7 @@ func TestDumpRefusesAProjectItCannotDescribe(t *testing.T) {
   }{
     {"an absent config", []string{"--tsconfig", "absent.json"}, "ttscgraph: could not load ", "absent.json"},
     {"a malformed config", []string{"--tsconfig", "malformed.json"}, "ttscgraph: could not load ", "malformed.json"},
+    {"a refused config", []string{"--tsconfig", "refused.json"}, "ttscgraph: could not load ", "Unknown compiler option 'nope'"},
     {"an absent reference", []string{"--tsconfig", "to-lost.json"}, "ttscgraph: ", "lost/tsconfig.json"},
     {"malformed artifacts", []string{"--artifacts", filepath.Join(root, "malformed.json")}, "ttscgraph: could not read the published artifacts: ", ""},
   } {
