@@ -13,16 +13,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * that the build refuses an input it cannot trust.
  *
  * A wrong Go target, a lost executable or a wrong SDK ships a package that
- * cannot start on a platform where nobody built it (samchon/ttsc#2380).
+ * cannot start on a platform where nobody built it (samchon/ttsc#2380). A
+ * helper that links the compiler triples the memory of every watch (#2902).
  *
  * 1. Build the package of each target, with the host's own SDK and with the
  *    official archive, and read the commands, files and manifest.
- * 2. Damage the archive, its metadata and the SDK: each is refused by name.
- * 3. Offer an approved artifact manifest, then one wrong field at a time.
+ * 2. Link the compiler into the helper: the package is refused by its module.
+ * 3. Damage the archive, its metadata and the SDK: each is refused by name.
+ * 4. Offer an approved artifact manifest, then one wrong field at a time.
  *
  * @evidence contracts/testing.md#behavioral-verification The production builder runs over real directories; only the programs it starts and the building machine are answered.
  * @evidence contracts/testing.md#independent-expectations The Go targets, archive names, kept SDK files and executable lists are written out, and the names come from the manifests that ttsc and the graph depend on.
- * @evidence contracts/testing.md#distinguishing-cases Every operating system, architecture and package kind, both SDK sources, both archive kinds, a kept and a replaced download, and each refused input.
+ * @evidence contracts/testing.md#distinguishing-cases Every operating system, architecture and package kind, both SDK sources, both archive kinds, a helper with and without the compiler, a kept and a replaced download, and each refused input.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned directory; it starts no program and reaches no network.
  */
 export function test_platform_packages_ship_what_their_target_runs(): void {
@@ -71,6 +73,18 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
           if (line === "git rev-parse HEAD") return "full-commit\n";
           if (line === "go env GOROOT") return `${sdk}\n`;
           if (line === "go env GOVERSION") return "go1.26.0\n";
+          if (line.startsWith("go version -m "))
+            return [
+              `${args[2]}: go1.26.0`,
+              "\tpath\tgithub.com/samchon/ttsc/packages/ttsc/cmd/platform",
+              "\tmod\tgithub.com/samchon/ttsc/packages/ttsc\t(devel)\t",
+              "\tdep\tgolang.org/x/sys\tv0.43.0\th1:sum=",
+              ...(props.linked ?? []).map(
+                (module) => `\tdep\t${module}\tv0.0.0`,
+              ),
+              "\tbuild\t-trimpath=true",
+              "",
+            ].join("\n");
           if (command === "go" && args[0] === "build")
             write(args[args.indexOf("-o") + 1]!, "program");
           else if (command === "go" && args[0] === "run") {
@@ -192,6 +206,14 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
           if (cpu === "arm") assert.equal(env!.GOARM, "6");
         }
 
+        // Only the helper has to do without the compiler.
+        assert.deepEqual(
+          calls
+            .filter(({ args }) => args[0] === "version")
+            .map(({ args, command }) => [command, ...args]),
+          graph ? [] : [["go", "version", "-m", path.join(bin, `ttsc${exe}`)]],
+        );
+
         // The graph package takes no SDK, and the host's own needs no download.
         assert.deepEqual(
           calls
@@ -267,7 +289,20 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
     );
   ledger.throwIfFailed("an unsupported package was built");
 
-  // 2. A download is kept while its bytes are right, and never trusted before.
+  // 2. Either module of the compiler is one too many.
+  for (const module of [
+    "github.com/microsoft/typescript-go/shim/ast",
+    "github.com/microsoft/TypeScript/tsc",
+  ])
+    ledger.row(module, () => {
+      refused(
+        { linked: [module], name: "@ttsc/linux-x64" },
+        new RegExp(`^the platform helper links the compiler: ${module}$`),
+      );
+    });
+  ledger.throwIfFailed("a helper that links the compiler was packed");
+
+  // 3. A download is kept while its bytes are right, and never trusted before.
   const remote: IBuild = { name: "@ttsc/linux-arm64" };
   const stored = path.join(cache, "go1.26.0.linux-arm64.tar.gz");
   const downloads = (result: IResult): number =>
@@ -297,7 +332,7 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
     });
   ledger.throwIfFailed("an incomplete SDK was bundled");
 
-  // 3. The operator's bytes ship only when they describe this very build.
+  // 4. The operator's bytes ship only when they describe this very build.
   const files = {
     manifest: path.join(root, "manifest"),
     notices: path.join(root, "notices"),
@@ -503,6 +538,7 @@ interface IBuild {
   download?: string;
   env?: NodeJS.ProcessEnv;
   host?: [platform: string, arch: string];
+  linked?: string[];
   missing?: string;
   noGit?: boolean;
   unlisted?: boolean;
