@@ -186,7 +186,8 @@ func (r *projectInputReader) entry(name string, follow bool) (os.FileInfo, error
   physical, info, err := r.settledEntry(name, stat)
   if err != nil {
     if absentInput(err) {
-      r.compiler.Observe(key, inputledger.Observation{Stat: new("missing")})
+      kind := "missing"
+      r.compiler.Observe(key, inputledger.Observation{Stat: &kind})
       if !follow {
         // A new dangling link still has a missing target. Also prove that
         // the entry itself was absent, using this call's answer (#3571).
