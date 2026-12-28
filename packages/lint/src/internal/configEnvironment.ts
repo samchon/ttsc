@@ -100,6 +100,9 @@ export function mergeConfigEnvironments(
  * one, and a listing that reads values adds the value, both closed by another
  * NUL. Names are ordered by their UTF-8 bytes.
  *
+ * The parameters have no Node type, because the declarations of the package
+ * reach this file and a project that imports it may have no Node types.
+ *
  * @evidence contracts/common.md#principled-implementation An absent variable, an empty one and every value give other bytes, and a name that no process shares is left out by the pattern of the question.
  * @evidence contracts/common.md#clear-and-simple-design One function writes the answer for the plugin entries and for the record of the native host.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The environment is hashed as the question asks, and no variable is named here.
@@ -107,8 +110,8 @@ export function mergeConfigEnvironments(
  */
 export function digestConfigEnvironment(
   { listing, reads }: ConfigEnvironment,
-  env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform = process.platform,
+  env: Readonly<Record<string, string | undefined>>,
+  platform: string = process.platform,
 ): string {
   // Windows takes `Path` and `PATH` for one name. A character without a single
   // capital keeps its form, as it does in Go.

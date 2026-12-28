@@ -265,7 +265,10 @@ type LintConfigEvaluatorResult = {
   value?: Record<string, unknown>;
 };
 
-/** Where the answers for a descriptor come from. */
+/**
+ * Where the answers for a descriptor come from. The declarations of this package
+ * show it, so its types need no Node types in consumer projects.
+ */
 type LintConfigEvaluator = {
   /**
    * Whether an answer may come from the config cache and be kept there. The Go
@@ -277,9 +280,9 @@ type LintConfigEvaluator = {
    * The environment that decides whether a kept answer still holds. Without it,
    * that is the one of this process.
    */
-  env?: NodeJS.ProcessEnv;
+  env?: Readonly<Record<string, string | undefined>>;
 
-  /** Read the entry config without requiring Node types in consumer projects. */
+  /** Reads the entry config, by default from the disk. */
   readConfig?: (file: string) => Uint8Array;
 
   /** Evaluates a config whose `extends` chain so far is `chain`, itself last. */
@@ -781,9 +784,9 @@ function configMayDeclareContributor(value: unknown): boolean {
  * that entry, and holds a digest of the environment variables that the
  * evaluation asked for. An entry or helper edit therefore re-evaluates cleanly
  * without treating installed packages as project watch inputs, and a changed
- * variable re-evaluates a config that reads it. The package that asks is
- * no part of the key: the evaluator starts in its own scratch directory, and
- * its resolution root only bounds which directories it records.
+ * variable re-evaluates a config that reads it. The package that asks is no
+ * part of the key: the evaluator starts in its own scratch directory, and its
+ * resolution root only bounds which directories it records.
  */
 function readEvaluatedConfigPlugins(
   selected: SelectedConfig,
