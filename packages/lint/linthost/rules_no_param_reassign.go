@@ -137,24 +137,13 @@ func noParamReassignStringListOption(
 var noParamReassignOptionsCache = newJSONOptionsCache[noParamReassignOptions](nil)
 
 func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.Checker == nil || node == nil {
-    return
-  }
-
-  options, err := noParamReassignOptionsCache.getForContext(ctx)
-  if err != nil {
-    return
-  }
+  options, _ := noParamReassignOptionsCache.getForContext(ctx)
 
   parameters := make(map[*shimast.Symbol]noParamReassignParameter)
   parameterNames := make(map[string]struct{})
   forEachFileNodeOf(ctx, functionLikeKinds, func(child *shimast.Node) {
     for _, parameterNode := range child.Parameters() {
-      parameter := parameterNode.AsParameterDeclaration()
-      if parameter == nil {
-        continue
-      }
-      for _, nameNode := range bindingIdentifierNodes(parameter.Name()) {
+      for _, nameNode := range bindingIdentifierNodes(parameterNode.Name()) {
         name := identifierText(nameNode)
         symbol := noParamReassignParameterSymbol(ctx, parameterNode, nameNode, name)
         if symbol == nil || name == "" {
@@ -170,13 +159,8 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
   }
 
   directTargets := make(map[*shimast.Node]struct{})
+  // A write has its targets to itself, so none comes here twice.
   reportDirectTarget := func(target *shimast.Node) {
-    if target == nil || target.Kind != shimast.KindIdentifier {
-      return
-    }
-    if _, reported := directTargets[target]; reported {
-      return
-    }
     if _, possible := parameterNames[identifierText(target)]; !possible {
       return
     }
@@ -192,9 +176,7 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
     switch child.Kind {
     case shimast.KindBinaryExpression:
       expression := child.AsBinaryExpression()
-      if expression == nil || expression.OperatorToken == nil ||
-        !isAssignmentOperator(expression.OperatorToken.Kind) ||
-        isDestructuringDefaultAssignment(child) {
+      if !isAssignmentOperator(expression.OperatorToken.Kind) || isDestructuringDefaultAssignment(child) {
         return
       }
       for _, target := range assignmentTargetIdentifiers(expression.Left) {
@@ -202,26 +184,19 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
       }
     case shimast.KindPrefixUnaryExpression:
       expression := child.AsPrefixUnaryExpression()
-      if expression == nil ||
-        (expression.Operator != shimast.KindPlusPlusToken && expression.Operator != shimast.KindMinusMinusToken) {
+      if !isUpdateOperator(expression.Operator) {
         return
       }
       for _, target := range assignmentTargetIdentifiers(expression.Operand) {
         reportDirectTarget(target)
       }
     case shimast.KindPostfixUnaryExpression:
-      expression := child.AsPostfixUnaryExpression()
-      if expression == nil ||
-        (expression.Operator != shimast.KindPlusPlusToken && expression.Operator != shimast.KindMinusMinusToken) {
-        return
-      }
-      for _, target := range assignmentTargetIdentifiers(expression.Operand) {
+      for _, target := range assignmentTargetIdentifiers(child.AsPostfixUnaryExpression().Operand) {
         reportDirectTarget(target)
       }
     case shimast.KindForInStatement, shimast.KindForOfStatement:
       statement := child.AsForInOrOfStatement()
-      if statement == nil || statement.Initializer == nil ||
-        statement.Initializer.Kind == shimast.KindVariableDeclarationList {
+      if statement.Initializer.Kind == shimast.KindVariableDeclarationList {
         return
       }
       for _, target := range assignmentTargetIdentifiers(statement.Initializer) {
@@ -239,10 +214,8 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
   }
   ignoredPatterns := make([]*regexp.Regexp, 0, len(options.IgnorePropertyModificationsForRegex))
   for _, pattern := range options.IgnorePropertyModificationsForRegex {
-    compiled, err := ctx.compileUserPattern(pattern)
-    if err != nil {
-      return
-    }
+    // The validator has compiled each of them.
+    compiled, _ := ctx.compileUserPattern(pattern)
     ignoredPatterns = append(ignoredPatterns, compiled)
   }
 
@@ -281,11 +254,7 @@ func noParamReassignParameterSymbol(
   nameNode *shimast.Node,
   name string,
 ) *shimast.Symbol {
-  if ctx == nil || ctx.Checker == nil || parameterNode == nil || nameNode == nil || name == "" {
-    return nil
-  }
-  if parameterNode.Parent != nil && parameterNode.Parent.Kind == shimast.KindConstructor &&
-    isParameterProperty(parameterNode) {
+  if parameterNode.Parent.Kind == shimast.KindConstructor && isParameterProperty(parameterNode) {
     return parameterNode.Parent.Locals().Get(name)
   }
   return ctx.Checker.GetSymbolAtLocation(nameNode)
@@ -310,89 +279,50 @@ func noParamReassignIgnoresProperty(
 // noParamReassignModifiesProperty mirrors ESLint's reference-parent walk. A
 // parameter reference contributes to the value being mutated only through the
 // receiver/callee side of member and call expressions. Computed keys, call
-// arguments, property names, and conditional tests are read-only branches.
+// arguments, property names, and conditional tests are read-only branches. So is
+// a default: the name of a shorthand property is a direct target, and that of a
+// binding element a declaration.
 func noParamReassignModifiesProperty(identifier *shimast.Node) bool {
-  current := identifier
-  for current != nil && current.Parent != nil {
+  for current := identifier; ; current = current.Parent {
     parent := current.Parent
     switch parent.Kind {
     case shimast.KindBinaryExpression:
       expression := parent.AsBinaryExpression()
-      if expression != nil && expression.OperatorToken != nil && isAssignmentOperator(expression.OperatorToken.Kind) {
+      if isAssignmentOperator(expression.OperatorToken.Kind) {
         return expression.Left == current
       }
     case shimast.KindPrefixUnaryExpression:
-      expression := parent.AsPrefixUnaryExpression()
-      if expression != nil &&
-        (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken) {
-        return expression.Operand == current
+      if isUpdateOperator(parent.AsPrefixUnaryExpression().Operator) {
+        return true
       }
-    case shimast.KindPostfixUnaryExpression:
-      expression := parent.AsPostfixUnaryExpression()
-      if expression != nil &&
-        (expression.Operator == shimast.KindPlusPlusToken || expression.Operator == shimast.KindMinusMinusToken) {
-        return expression.Operand == current
-      }
-    case shimast.KindDeleteExpression:
-      expression := parent.AsDeleteExpression()
-      return expression != nil && expression.Expression == current
+    case shimast.KindPostfixUnaryExpression, shimast.KindDeleteExpression:
+      return true
     case shimast.KindForInStatement, shimast.KindForOfStatement:
-      statement := parent.AsForInOrOfStatement()
-      return statement != nil && statement.Initializer == current
-    case shimast.KindCallExpression:
-      expression := parent.AsCallExpression()
-      if expression == nil || expression.Expression != current {
-        return false
-      }
-    case shimast.KindNewExpression:
-      expression := parent.AsNewExpression()
-      if expression == nil || expression.Expression != current {
-        return false
-      }
-    case shimast.KindPropertyAccessExpression:
-      expression := parent.AsPropertyAccessExpression()
-      if expression == nil || expression.Expression != current {
-        return false
-      }
-    case shimast.KindElementAccessExpression:
-      expression := parent.AsElementAccessExpression()
-      if expression == nil || expression.Expression != current {
+      return parent.AsForInOrOfStatement().Initializer == current
+    case shimast.KindCallExpression, shimast.KindNewExpression,
+      shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+      if parent.Expression() != current {
         return false
       }
     case shimast.KindConditionalExpression:
-      expression := parent.AsConditionalExpression()
-      if expression == nil || expression.Condition == current {
+      if parent.AsConditionalExpression().Condition == current {
         return false
       }
     case shimast.KindPropertyAssignment:
-      property := parent.AsPropertyAssignment()
-      if property == nil || property.Name() == current {
+      if parent.Name() == current {
         return false
       }
-    case shimast.KindShorthandPropertyAssignment:
-      property := parent.AsShorthandPropertyAssignment()
-      if property == nil || property.Name() == current {
-        return false
-      }
-    case shimast.KindBindingElement:
-      element := parent.AsBindingElement()
-      if element == nil || element.PropertyName == current || element.Initializer == current {
-        return false
-      }
-    case shimast.KindComputedPropertyName:
+    case shimast.KindShorthandPropertyAssignment, shimast.KindBindingElement, shimast.KindComputedPropertyName:
       return false
     }
-
     if noParamReassignPropertyWalkStopsAt(parent) {
       return false
     }
-    current = parent
   }
-  return false
 }
 
 func noParamReassignPropertyWalkStopsAt(node *shimast.Node) bool {
-  if node == nil || node.Kind == shimast.KindSourceFile || isFunctionLikeKind(node) {
+  if node.Kind == shimast.KindSourceFile || isFunctionLikeKind(node) {
     return true
   }
   if node.Kind >= shimast.KindFirstStatement && node.Kind <= shimast.KindLastStatement {

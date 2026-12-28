@@ -250,5 +250,12 @@
       "packages/lint/linthost/no_restricted_imports_groups_follow_gitignore_syntax_test.go"
     ],
     "failures": ["[\"a[b\"] restricts", "[\"c\\\\\"] restricts"]
+  },
+  {
+    "issue": 3804,
+    "tests": [
+      "packages/lint/linthost/no_param_reassign_props_tell_a_written_property_from_a_read_test.go"
+    ],
+    "failures": ["no-param-reassign finding count mismatch"]
   }
 ]
