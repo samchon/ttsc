@@ -87,15 +87,15 @@ func TestEmitWithPluginTransformerEmitDeclarationOnlyOutputs(t *testing.T) {
   if transformCalled {
     t.Fatal("JavaScript transform ran during emitDeclarationOnly")
   }
-  if got, want := sortedStringKeys(plugin), sortedStringKeys(raw); !reflect.DeepEqual(got, want) {
+  if got, want := sortedKeys(plugin), sortedKeys(raw); !reflect.DeepEqual(got, want) {
     t.Fatalf("plugin emit output set mismatch:\n  got  %v\n  want %v", got, want)
   }
   if _, ok := plugin["index.js"]; ok {
-    t.Fatalf("emitDeclarationOnly unexpectedly emitted JavaScript: %v", sortedStringKeys(plugin))
+    t.Fatalf("emitDeclarationOnly unexpectedly emitted JavaScript: %v", sortedKeys(plugin))
   }
   for _, name := range []string{"index.d.ts", "index.d.ts.map"} {
     if plugin[name] == "" {
-      t.Fatalf("%s was not emitted; got keys %v", name, sortedStringKeys(plugin))
+      t.Fatalf("%s was not emitted; got keys %v", name, sortedKeys(plugin))
     }
   }
 }

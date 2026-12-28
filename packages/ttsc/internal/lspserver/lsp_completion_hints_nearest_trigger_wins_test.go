@@ -1,6 +1,9 @@
 package lspserver
 
-import "testing"
+import (
+  "slices"
+  "testing"
+)
 
 // TestLSPCompletionHintsNearestTriggerWins keeps completion tied to the trigger
 // nearest the cursor, not merely the longest text somewhere earlier on the
@@ -32,7 +35,7 @@ func TestLSPCompletionHintsNearestTriggerWins(t *testing.T) {
     {" * @note draft", []string{"first", "second"}, " draft"},
   } {
     items, filter := matchCompletionHints(hints, entry.line, true)
-    if got := inserts(items); !equalStrings(got, entry.want) {
+    if got := inserts(items); !slices.Equal(got, entry.want) {
       t.Errorf("line %q offered %v, want %v", entry.line, got, entry.want)
     }
     if filter != entry.filter {

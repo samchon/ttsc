@@ -111,12 +111,12 @@ func TestEmitWithPluginTransformerEmitsDeclarationOutputs(t *testing.T) {
     t.Fatalf("plugin emit mismatch: diags=%#v err=%v", emitDiags, err)
   }
 
-  if got, want := sortedStringKeys(plugin), sortedStringKeys(raw); !reflect.DeepEqual(got, want) {
+  if got, want := sortedKeys(plugin), sortedKeys(raw); !reflect.DeepEqual(got, want) {
     t.Fatalf("plugin emit output set mismatch:\n  got  %v\n  want %v", got, want)
   }
   for _, name := range []string{"index.js", "index.js.map", "index.d.ts", "index.d.ts.map"} {
     if plugin[name] == "" {
-      t.Fatalf("%s was not emitted; got keys %v", name, sortedStringKeys(plugin))
+      t.Fatalf("%s was not emitted; got keys %v", name, sortedKeys(plugin))
     }
   }
   if !strings.Contains(plugin["index.js"], "exports.value = 2;") {

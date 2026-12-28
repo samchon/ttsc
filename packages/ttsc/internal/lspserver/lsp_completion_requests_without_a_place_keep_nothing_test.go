@@ -2,6 +2,7 @@ package lspserver
 
 import (
   "encoding/json"
+  "slices"
   "testing"
 )
 
@@ -64,7 +65,7 @@ func TestLSPCompletionRequestsWithoutAPlaceKeepNothing(t *testing.T) {
   if handled, err := proxy.handleCompletionRequest(env); handled || err != nil {
     t.Errorf("a valid request: handled=%v err=%v, want it forwarded", handled, err)
   }
-  if kept := proxy.pendingCompletions[env.IDKey()].items; !equalStrings(inserts(kept), []string{"near"}) {
+  if kept := proxy.pendingCompletions[env.IDKey()].items; !slices.Equal(inserts(kept), []string{"near"}) {
     t.Errorf("a valid request kept %v, want the item of its hint", kept)
   }
 }

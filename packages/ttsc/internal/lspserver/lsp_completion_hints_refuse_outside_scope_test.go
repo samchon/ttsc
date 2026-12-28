@@ -1,6 +1,9 @@
 package lspserver
 
-import "testing"
+import (
+  "slices"
+  "testing"
+)
 
 // TestLSPCompletionHintsRefuseOutsideScope pins the negative twin.
 //
@@ -22,7 +25,7 @@ func TestLSPCompletionHintsRefuseOutsideScope(t *testing.T) {
   hints := []LSPCompletionHint{
     {Scope: "jsdoc", After: "@", Items: []LSPCompletionItem{{Insert: "evidence"}}},
   }
-  if items, _ := matchCompletionHints(hints, "@Inj", true); !equalStrings(inserts(items), []string{"evidence"}) {
+  if items, _ := matchCompletionHints(hints, "@Inj", true); !slices.Equal(inserts(items), []string{"evidence"}) {
     t.Errorf("correct-scope control offered %v, want evidence", inserts(items))
   }
   if items, _ := matchCompletionHints(hints, "@Inj", false); len(items) != 0 {

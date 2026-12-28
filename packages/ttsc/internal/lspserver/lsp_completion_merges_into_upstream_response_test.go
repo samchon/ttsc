@@ -2,6 +2,7 @@ package lspserver
 
 import (
   "encoding/json"
+  "slices"
   "strings"
   "testing"
 )
@@ -67,7 +68,7 @@ func TestLSPCompletionMergesIntoUpstreamResponse(t *testing.T) {
     for _, item := range decoded.Result.Items {
       labels = append(labels, item.Label)
     }
-    if !equalStrings(labels, entry.wantLabels) {
+    if !slices.Equal(labels, entry.wantLabels) {
       t.Errorf("%s: merged labels %v, want %v", entry.name, labels, entry.wantLabels)
     }
     if decoded.Result.IsIncomplete != entry.incomplete {

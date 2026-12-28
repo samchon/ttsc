@@ -1,6 +1,9 @@
 package lspserver
 
-import "testing"
+import (
+  "slices"
+  "testing"
+)
 
 // TestLSPCompletionHintsLongestTriggerWins pins the rule that makes a hint
 // corpus layerable.
@@ -48,7 +51,7 @@ func TestLSPCompletionHintsLongestTriggerWins(t *testing.T) {
   for _, entry := range cases {
     items, filter := matchCompletionHints(hints, entry.line, true)
     got := inserts(items)
-    if !equalStrings(got, entry.want) {
+    if !slices.Equal(got, entry.want) {
       t.Errorf("line %q offered %v, want %v", entry.line, got, entry.want)
     }
     if filter != entry.filter {
