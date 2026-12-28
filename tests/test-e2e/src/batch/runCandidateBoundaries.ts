@@ -534,11 +534,11 @@ export async function runCandidateBoundaries(
           await run("graph.native-lifetimes", async () => {
             const test =
               await import("../boundaries/test_e2e_graph_native_lifetimes");
-            const { TtscGraphLinePeer } = sdk.requireInstalled(
-              path.join(sdk.graph, "lib", "model", "TtscGraphLinePeer.js"),
+            const { TtscGraphPeer } = sdk.requireInstalled(
+              path.join(sdk.graph, "lib", "model", "TtscGraphPeer.js"),
             );
             await test.test_e2e_graph_native_lifetimes(
-              TtscGraphLinePeer.open,
+              TtscGraphPeer.open,
               target,
             );
           });
