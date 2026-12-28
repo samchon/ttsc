@@ -35,7 +35,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification The replay, the snapshot and the evidence run over real files through a view that counts looks and reads.
  * @evidence contracts/testing.md#independent-expectations The test wrote one name and left out the other. The compiler asked for existence, so no read is due, and one recorded read is due once.
  * @evidence contracts/testing.md#distinguishing-cases A present against an absent name, a refused watch, an appearance and its end, and an older proof that conflicts against one that cannot be derived.
- * @evidence contracts/testing.md#execution-ownership One in-process unit over a temporary project. No compiler and no native watch run; the choice of the coordinator is owned by test_cached_delivery_shares_one_owner_and_repeats_watch_handoffs.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit over a temporary project. No compiler and no native watch run; the choice of the coordinator is owned by test_an_absent_candidate_is_replayed_without_a_watch.
  */
 export async function test_a_candidate_is_replayed_by_its_own_predicates(): Promise<void> {
   const root = TestProject.physicalPath(

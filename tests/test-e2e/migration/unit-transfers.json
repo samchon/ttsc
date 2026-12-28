@@ -207,6 +207,7 @@
     "tests/test-unplugin/src/features/test_host_wrapper_queries_are_left_to_the_host.ts",
     "tests/test-unplugin/src/features/test_project_record_proofs_cover_offline_restart_edits.ts",
     "tests/test-unplugin/src/features/test_transformttsc_predicate_proofs_cover_filesystem_kinds_and_transitions.ts",
+    "tests/test-unplugin/src/features/transform/test_a_record_that_cannot_be_written_refuses_a_watching_host.ts",
     "tests/test-unplugin/src/features/transform/test_absent_candidate_costs_one_metadata_probe.ts",
     "tests/test-unplugin/src/features/transform/test_an_adopted_compile_requires_equal_external_inputs.ts",
     "tests/test-unplugin/src/features/transform/test_cached_delivery_filesystem_work_is_bounded_in_a_pnpm_layout.ts",
