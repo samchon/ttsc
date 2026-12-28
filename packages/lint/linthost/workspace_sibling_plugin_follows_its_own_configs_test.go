@@ -14,11 +14,11 @@ import (
 //
 //  1. Write one package per row with a tsconfig and the files it needs.
 //  2. Resolve the entry. Its configFile names the config that declared it.
-//  3. Require an error for a cycle, an unknown key, a broken own manifest, and an
-//     unread plugin before rules that another plugin entry or the manifest names.
-//  4. Require the name of the unread file, and no error, for a package that is
-//     only left unlinted: a broken manifest of a plugin, and paths that no system
-//     looks up. A package that says nothing about lint names no file.
+//  3. Require an error for a cycle, an unknown key and a broken own manifest.
+//  4. Require the name of the unread file, and no error, for a broken manifest of
+//     a plugin and for paths that no system looks up. A later entry or a
+//     dependency on @ttsc/lint still answers beside it. No other package names a
+//     file.
 //
 // @evidence contracts/testing.md#behavioral-verification The resolver reads real files and returns the entry the sibling's rules load from.
 // @evidence contracts/testing.md#independent-expectations Each declaration carries its own configFile, so the answer names the config that won.
@@ -36,7 +36,7 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     // want is the configFile of the entry, "none" without one, and "off" for a
     // package that does not lint.
     want string
-    // unread is a part of the reason an "off" package names, "" without one.
+    // unread begins the reason why a file was passed over, "" without one.
     unread string
     fail   string
   }{
@@ -139,13 +139,13 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
       "tool/package.json": `{`,
       "tool/index.js":     "",
     }},
-    {name: "a broken plugin beside a dependency", fail: "parse ", files: map[string]string{
+    {name: "a broken plugin beside a dependency", want: "none", unread: "parse ", files: map[string]string{
       "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool"}]}}`,
       "package.json":      depends,
       "tool/package.json": `{`,
     }},
-    {name: "a broken plugin before an entry", fail: "parse ", files: map[string]string{
-      "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool"},{"transform":"@ttsc/lint"}]}}`,
+    {name: "a broken plugin before an entry", want: "later", unread: "parse ", files: map[string]string{
+      "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool"},{"transform":"@ttsc/lint","configFile":"later"}]}}`,
       "tool/package.json": `{`,
     }},
     {name: "a path that no system looks up", want: "off", unread: "read ", files: map[string]string{

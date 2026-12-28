@@ -159,7 +159,11 @@ func loadSiblings(
     }
     entry, unread, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
     if unread != nil {
-      prog.unlintedPackages = append(prog.unlintedPackages, fmt.Sprintf("the sources of %s are not linted: %v", config, unread))
+      state := "are not linted"
+      if entry != nil {
+        state = "are linted, but an unread file may name other rules"
+      }
+      prog.workspaceWarnings = append(prog.workspaceWarnings, fmt.Sprintf("the sources of %s %s: %v", config, state, unread))
     }
     if entry == nil {
       // Leave the state for finishLintCycle to release with the other
@@ -523,9 +527,8 @@ func recordConfigWorkspaceDependencies(consulted *consultedWorkspaceInputs, depe
 //  2. Otherwise inspect sibling's nearest package.json (dependencies,
 //     devDependencies, optionalDependencies, peerDependencies) for @ttsc/lint.
 //
-// The entry is nil for a sibling that does not lint. Beside such a nil, unread
-// names a file that could have said otherwise. A file that could have named
-// other rules for a sibling that does lint is an error instead.
+// The entry is nil for a sibling that does not lint. A file that could not be
+// read and could have changed the answer is passed over, and unread names it.
 //
 // Siblings often extend one base, so completed keeps what every config declared.
 func resolveSiblingLintPlugin(
@@ -557,9 +560,6 @@ func resolveSiblingLintPlugin(
     if enabled, ok := item.config["enabled"].(bool); ok && !enabled {
       return nil, unread, nil
     }
-    if unread != nil {
-      return nil, nil, fmt.Errorf("@ttsc/lint: %w", unread)
-    }
     if err := validateSiblingLintPluginEntry(item.config); err != nil {
       return nil, nil, err
     }
@@ -567,7 +567,7 @@ func resolveSiblingLintPlugin(
       Name:   "@ttsc/lint",
       Stage:  "check",
       Config: item.config,
-    }, nil, nil
+    }, unread, nil
   }
 
   // No explicit @ttsc/lint entry in tsconfig.json; check nearest package.json.
@@ -575,20 +575,17 @@ func resolveSiblingLintPlugin(
   if err != nil {
     return nil, nil, err
   }
-  if !hasLintDep {
-    if unread == nil {
-      unread = failed
-    }
-    return nil, unread, nil
+  if unread == nil {
+    unread = failed
   }
-  if unread != nil {
-    return nil, nil, fmt.Errorf("@ttsc/lint: %w", unread)
+  if !hasLintDep {
+    return nil, unread, nil
   }
   return &PluginEntry{
     Name:   "@ttsc/lint",
     Stage:  "check",
     Config: map[string]any{},
-  }, nil, nil
+  }, unread, nil
 }
 
 func validateSiblingLintPluginEntry(entry map[string]any) error {

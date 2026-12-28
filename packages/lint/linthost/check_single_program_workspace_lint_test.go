@@ -29,7 +29,8 @@ import (
 //  4. Verify a sibling declaring an uncompiled Go contributor falls back to
 //     WorkspaceConfigs while an ordinary unknown-rule typo warns in-process.
 //  5. Break the manifest of a sibling's local plugin and require each kind of
-//     check to pass with one line on it, until the manifest is repaired.
+//     check to pass with one line on it, until the manifest is repaired. Beside
+//     a dependency on @ttsc/lint the sibling is linted, with another line.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives real residentCheckState, RunCheckWithIO, and LoadedProgramCheckState.CheckLoadedProgram cycles over temporary pnpm workspaces, verifying single-Program telemetry, per-sibling diagnostics, warm whole-sibling reuse, workspace input observations, lazy checker allocation, and missing-contributor fallback.
 // @evidence contracts/testing.md#independent-expectations Authored var, debugger, console.log, await-number, project-rule, unknown-rule, and contributor configs independently fix every expected diagnostic, reuse counter, observation digest, and fallback config path.
@@ -349,14 +350,24 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     linked := LoadedProgramCheckState{discovery: suppliedPackages()}
     borrowed, err := linked.CheckLoadedProgram(state.program.tsProgram, state.program.parsed, nil, osvfs.FS(), args, LoadedProgramHistory{})
-    if err != nil || len(borrowed.Diagnostics) != 0 || len(borrowed.UnlintedPackages) != 1 || !strings.HasPrefix(borrowed.UnlintedPackages[0], sentence) {
-      t.Fatalf("borrowed check: diagnostics=%d unlinted=%q err=%v", len(borrowed.Diagnostics), borrowed.UnlintedPackages, err)
+    if err != nil || len(borrowed.Diagnostics) != 0 || len(borrowed.WorkspaceWarnings) != 1 || !strings.HasPrefix(borrowed.WorkspaceWarnings[0], sentence) {
+      t.Fatalf("borrowed check: diagnostics=%d warnings=%q err=%v", len(borrowed.Diagnostics), borrowed.WorkspaceWarnings, err)
     }
 
     writeFile(t, manifest, `{"name":"@ttsc/lint"}`)
     repaired := state.run(opts, state.apply(serveCheckRequest{}))
-    if repaired.Status != 2 || strings.Count(repaired.Stderr, "[no-debugger]") != 1 || strings.Contains(repaired.Stderr, "are not linted") {
+    if repaired.Status != 2 || strings.Count(repaired.Stderr, "[no-debugger]") != 1 || strings.Contains(repaired.Stderr, "the sources of ") {
       t.Fatalf("repaired manifest: status=%d\n%s", repaired.Status, repaired.Stderr)
+    }
+
+    // A dependency names the rules where the plugin cannot be read.
+    dependency := filepath.Join(api, "package.json")
+    writeFile(t, manifest, `{`)
+    writeFile(t, dependency, `{"name":"api","devDependencies":{"@ttsc/lint":"workspace:*"}}`)
+    depends := state.run(opts, state.apply(serveCheckRequest{Changed: []string{dependency}}))
+    linted := "@ttsc/lint: the sources of " + filepath.Join(api, "tsconfig.json") + " are linted, but an unread file may name other rules: parse " + manifest + ": "
+    if depends.Status != 2 || strings.Count(depends.Stderr, "[no-debugger]") != 1 || strings.Count(depends.Stderr, linted) != 1 || strings.Contains(depends.Stderr, "are not linted") {
+      t.Fatalf("dependency beside a broken plugin: status=%d\n%s", depends.Status, depends.Stderr)
     }
   })
 }
