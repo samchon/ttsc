@@ -8,6 +8,8 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // extendTypeScriptInventoriesMatched scans only Program files matched by at
@@ -354,25 +356,17 @@ func relativeProjectPath(root string, absolute string) (string, bool) {
   if inside, ok := containedProjectPath(root, absolute); ok {
     return inside, true
   }
-  relative, err := filepath.Rel(root, absolute)
-  if err != nil {
-    return "", false
-  }
-  relative = strings.ReplaceAll(relative, "\\", "/")
-  if relative == ".." || strings.HasPrefix(relative, "../") {
-    return "", false
-  }
-  return strings.TrimPrefix(relative, "./"), true
+  relative, inside := pathidentity.SystemRelative(root, absolute)
+  return strings.ReplaceAll(relative, "\\", "/"), inside
 }
 
 // containedProjectPath answers the ordinary case of one path sitting below
 // another: same spelling, one separator between them, and nothing left to
 // normalize. It declines anything else so the general form still decides.
 //
-// The prefix comparison is exact rather than case-insensitive, because the
-// general form is `filepath.Rel`, which is lexical and case-sensitive on every
-// platform. Folding case here would admit a differently-cased sibling that the
-// path this shortcut stands in for rejects.
+// The prefix comparison is exact, because the general form tells letter case
+// apart everywhere but on Windows. Folding it here would admit a sibling that
+// the general form rejects, while declining leaves the answer to that form.
 func containedProjectPath(root string, absolute string) (string, bool) {
   if len(absolute) <= len(root)+1 ||
     absolute[:len(root)] != root {
