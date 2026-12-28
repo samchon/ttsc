@@ -84,6 +84,12 @@ function checkIndexed<T extends { list: number[] }>(from: T): void {
   from["list"].some(async value => value > 0);
 }
 
+// The checker resolves the access above at once and leaves this type open.
+function checkDeclaredIndexed<T extends { list: number[] }>(list: T["list"]): void {
+  // expect: typescript/no-misused-promises error
+  list.some(async value => value > 0);
+}
+
 type ArrayWithVoidFilter = number[] & {
   filter(predicate: (value: number) => void): number[];
 };
@@ -91,6 +97,6 @@ declare const overlapping: ArrayWithVoidFilter;
 // expect: typescript/no-misused-promises error
 overlapping.filter(async value => { void value; });
 
-void [mutable, readonlyValues, tuple, maybeValues, promiseAware, promiseAwareReadonly, union, intersection, checkConstrained, checkIndexed, overlapping];
+void [mutable, readonlyValues, tuple, maybeValues, promiseAware, promiseAwareReadonly, union, intersection, checkConstrained, checkIndexed, checkDeclaredIndexed, overlapping];
 `, nil)
 }
