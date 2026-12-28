@@ -26,10 +26,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Publish binaries within a day of a pass: the entries are read again only once
  *    the sum passes the limit or its record is damaged, and the binary just
  *    published stays, though it is the oldest (samchon/ttsc#2794). Cut, empty
- *    or link the record, move the marker as another ttsc version does, or name
- *    an entry that is gone: the size is unknown and the entries are read.
- *    Nothing is written through the link. Let another build publish and pass
- *    while a pass runs: the next sum holds its binary, and no binary twice.
+ *    or link the record, or move the marker as another ttsc version does: the
+ *    size is unknown and the entries are read. Nothing is written through the
+ *    link. Name an entry that is gone: the pass begins and ends before any
+ *    lock. Let another build publish and pass while a pass runs: the next sum
+ *    holds its binary, and no binary twice.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped collector runs over real directories; the surviving names and the recorded pass time are compared.
  * @evidence contracts/testing.md#independent-expectations Entry sizes and ages are authored in bytes and milliseconds, and the survivors follow from the documented limit, target and recent window by hand.
@@ -240,9 +241,11 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
     assert.deepEqual(count(cache, seed(cache, "four", 20, 0)), counted, cache);
     if (held !== false) assert.equal(fs.readFileSync(outer, "utf8"), held);
   }
+  // The entry the caller protects has no real path, so the pass ends there. It
+  // deletes nothing and comes to no lock.
   assert.deepEqual(
     count("cut", path.join(root, "cut", "gone")),
-    collected,
+    ["resolve", "snapshot"],
     "an entry that cannot be read",
   );
 
