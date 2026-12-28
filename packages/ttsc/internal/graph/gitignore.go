@@ -38,7 +38,12 @@ type GitCommand func(arguments []string, input string) ([]byte, error)
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller decides when an answer can be kept.
 // @evidence contracts/performance.md#bound-retention-and-release-resources childprocess.Output owns the child, its pipes and its copy goroutines until it returns, a second after the end of the child at the latest.
 func RunGit(arguments []string, input string) ([]byte, error) {
-  cmd := gitProcess(arguments, input, os.Environ())
+  return runGitProcess(gitProcess(arguments, input, os.Environ()))
+}
+
+// runGitProcess runs a prepared Git command. A hook or a daemon that outlives
+// Git and holds its output open is not waited for (samchon/ttsc#3834).
+func runGitProcess(cmd *exec.Cmd) ([]byte, error) {
   observation := e2etrace.BeginCommand(cmd, "Output")
   out, err := childprocess.Output(cmd)
   observation.Result(err)
