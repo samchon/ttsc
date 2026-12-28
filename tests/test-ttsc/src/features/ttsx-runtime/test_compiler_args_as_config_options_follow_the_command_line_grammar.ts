@@ -53,7 +53,9 @@ export function test_compiler_args_as_config_options_follow_the_command_line_gra
       { typeRoots: [path.resolve(cwd, "a"), path.resolve(cwd, "../b")] },
     ],
     [["--types", "--strict"], { types: [], strict: true }],
+    [["--types", " "], { types: [] }],
     [["--paths", "null"], { paths: null }],
+    [["--composite", "false"], { composite: false }],
   ] as const)
     assert.deepEqual(
       compilerArgsAsConfigOptions(args, cwd),
@@ -71,6 +73,8 @@ export function test_compiler_args_as_config_options_follow_the_command_line_gra
     ["-p", "tsconfig.json"],
     ["--generateTrace", "trace"],
     ["--rootDirs", "a,b"],
+    ["--composite"],
+    ["--composite", "true"],
     ["--outDir", "${configDir}/out"],
   ])
     assert.equal(

@@ -21,6 +21,7 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * 1. Select a missing cache under existing private temp without creating it.
  * 2. Redirect each cache and lock component to a visible source directory. Refuse
  *    project-owned and read-only cache children, then claim ordinary storage.
+ *    Refuse the same storage behind a link, and its lock inside a project.
  * 3. Retire an abandoned run and preserve another that gained a project marker.
  *    Keep marked trash and its children while draining ordinary retired output.
  *    Keep a nested project inside a dead run and reclaim a proven emitted
@@ -144,6 +145,26 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
       withRuntimeDirectoryLock(fallback, () => "joined"),
       "joined",
     );
+    const alias = path.join(root, "linked-temp");
+    fs.symlinkSync(temporary, alias, "junction");
+    assert.equal(
+      pinSystemRuntimeCachePath(source, alias, [source]),
+      undefined,
+      "the temp directory is a link",
+    );
+    assert.equal(
+      withRuntimeDirectoryLock(fallback, () => "joined", [source]),
+      "joined",
+    );
+    for (const [location, project] of [
+      [path.join(alias, path.relative(temporary, fallback)), source],
+      [fallback, shared],
+    ] as const)
+      assert.throws(
+        () =>
+          withRuntimeDirectoryLock(location, () => assert.fail(), [project]),
+        /unsafe system runtime cache directory/,
+      );
     const runs = path.join(fallback, "project");
     const abandoned = path.join(runs, "abandoned");
     const foreign = path.join(runs, "foreign");
