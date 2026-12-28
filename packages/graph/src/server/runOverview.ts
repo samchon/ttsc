@@ -2,13 +2,11 @@ import { TtscGraphMemory } from "../model/TtscGraphMemory";
 import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphOverview } from "../structures/ITtscGraphOverview";
+import { edgeRoles } from "./edgeRoles";
 import { isPublicApiNoisePath, isSupportPath } from "./pathPolicy";
 import { IRunnerOutput, resultNext } from "./resultNext";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
-
-/** Edges that express nesting/packaging, not code dependency. */
-const STRUCTURAL_KINDS = new Set<string>(["contains", "exports"]);
 
 /**
  * Project a compact, source-read-free architecture map: counts by kind, folder
@@ -102,7 +100,7 @@ function hotspots(graph: TtscGraphMemory): ITtscGraphOverview.IHotspot[] {
   const real = (id: string, side: "in" | "out"): number => {
     const edges = side === "in" ? graph.incoming(id) : graph.outgoing(id);
     let n = 0;
-    for (const edge of edges) if (!STRUCTURAL_KINDS.has(edge.kind)) n++;
+    for (const edge of edges) if (!edgeRoles[edge.kind].structure) n++;
     return n;
   };
   return graph.nodes
@@ -145,9 +143,9 @@ function publicApi(graph: TtscGraphMemory): ITtscGraphOverview.IPublicApi[] {
   const degree = (id: string): number => {
     let n = 0;
     for (const edge of graph.outgoing(id))
-      if (!STRUCTURAL_KINDS.has(edge.kind)) n++;
+      if (!edgeRoles[edge.kind].structure) n++;
     for (const edge of graph.incoming(id))
-      if (!STRUCTURAL_KINDS.has(edge.kind)) n++;
+      if (!edgeRoles[edge.kind].structure) n++;
     return n;
   };
   return graph

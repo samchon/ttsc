@@ -9,6 +9,7 @@ import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTour } from "../structures/ITtscGraphTour";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
 import { SymbolNotation } from "./SymbolNotation";
+import { edgeRoles } from "./edgeRoles";
 import { exportFanIn } from "./exportSurface";
 import { identifierWords } from "./identifierWords";
 import { isSupportPath, isTestPath } from "./pathPolicy";
@@ -55,13 +56,6 @@ const MAX_READ_NEXT = 14;
 const FLOW_OVERLAP = 0.6;
 const TOUR_TRACE_MAX_DEPTH = 6;
 const TOUR_TRACE_MAX_NODES = 18;
-const STRUCTURAL_KINDS = new Set<string>(["contains", "exports"]);
-const EXECUTION_KINDS = new Set<string>([
-  "calls",
-  "instantiates",
-  "accesses",
-  "renders",
-]);
 const TOUR_SEED_KINDS = new Set<ITtscGraphNode["kind"]>([
   "class",
   "function",
@@ -600,9 +594,6 @@ const REACH_DEPTH = 4;
  * check runs between levels, so one level may add more than this budget.
  */
 const REACH_NODE_BUDGET = 400;
-/** Invocation: the edges that mean "this makes that run". */
-const INVOKE_KINDS = new Set<string>(["calls", "instantiates", "renders"]);
-const DISPATCH_KINDS = new Set<string>(["overrides", "implements"]);
 
 const centralityCache = new WeakMap<TtscGraphMemory, Map<string, number>>();
 
@@ -651,7 +642,7 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
     if (cached !== undefined) return cached;
     const out: string[] = [];
     for (const edge of graph.outgoing(id)) {
-      if (INVOKE_KINDS.has(edge.kind)) out.push(edge.to);
+      if (edgeRoles[edge.kind].invocation) out.push(edge.to);
     }
     // Whether the declaration has a body is a declaration fact, not an edge
     // count. A concrete method that returns a literal, does local arithmetic or
@@ -662,7 +653,7 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
     const node = graph.node(id);
     if (node !== undefined && !hasDeclarationBody(graph, node)) {
       for (const edge of graph.incoming(id)) {
-        if (DISPATCH_KINDS.has(edge.kind)) out.push(edge.from);
+        if (edgeRoles[edge.kind].implementation) out.push(edge.from);
       }
     }
     invokedCache.set(id, out);
@@ -703,7 +694,7 @@ function computeCentrality(graph: TtscGraphMemory): Map<string, number> {
     if (surface <= 0) continue;
     let fanIn = 0;
     for (const edge of graph.incoming(node.id)) {
-      if (!INVOKE_KINDS.has(edge.kind)) continue;
+      if (!edgeRoles[edge.kind].invocation) continue;
       const caller = graph.node(edge.from);
       if (caller !== undefined && production(caller)) fanIn++;
     }
@@ -865,7 +856,6 @@ function isTourHop(graph: TtscGraphMemory, hop: ITtscGraphTrace.IHop): boolean {
     to !== undefined &&
     from.closure !== true &&
     to.closure !== true &&
-    !STRUCTURAL_KINDS.has(hop.kind) &&
     !isNoisePath(from.file) &&
     !isNoisePath(to.file)
   );
@@ -928,10 +918,10 @@ function executionDegree(
   let incoming = 0;
   let outgoing = 0;
   for (const edge of graph.outgoing(id))
-    if (EXECUTION_KINDS.has(edge.kind) && !touchesClosure(graph, edge.to))
+    if (edgeRoles[edge.kind].execution && !touchesClosure(graph, edge.to))
       outgoing++;
   for (const edge of graph.incoming(id))
-    if (EXECUTION_KINDS.has(edge.kind) && !touchesClosure(graph, edge.from))
+    if (edgeRoles[edge.kind].execution && !touchesClosure(graph, edge.from))
       incoming++;
   return { in: incoming, out: outgoing };
 }

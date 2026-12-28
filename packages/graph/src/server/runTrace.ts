@@ -4,6 +4,8 @@ import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
+import type { TtscGraphEdgeKind } from "../structures/TtscGraphEdgeKind";
+import { edgeRoles } from "./edgeRoles";
 import { isDeclarationFile, isExternalNode, isTestPath } from "./pathPolicy";
 import { compareEvidence } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
@@ -19,7 +21,6 @@ const DEFAULT_MAX_NODES = 12;
 const DEFAULT_PATH_DEPTH = 12;
 const MAX_HOPS_PER_NODE = 2;
 const MAX_STEPS = 12;
-const DISPATCH_KINDS = new Set<string>(["overrides", "implements"]);
 // A declaration whose kind is a type surface never carries a body, and an
 // external leaf carries one the graph deliberately does not hold.
 const BODYLESS_KINDS = new Set<string>(["interface", "type"]);
@@ -833,7 +834,7 @@ function dispatchEdges(
   // doing only where there is something to dispatch to.
   let relations: ITtscGraphEdge[] | undefined;
   for (const edge of graph.incoming(id)) {
-    if (DISPATCH_KINDS.has(edge.kind)) (relations ??= []).push(edge);
+    if (edgeRoles[edge.kind].implementation) (relations ??= []).push(edge);
   }
   if (relations === undefined) {
     dispatch.set(id, NO_DISPATCH);
@@ -903,7 +904,7 @@ function reverseDispatchEdges(
   const omitted: ITtscGraphEdge[] = [];
   const bases = new Set<string>();
   for (const edge of graph.outgoing(id)) {
-    if (!DISPATCH_KINDS.has(edge.kind) || bases.has(edge.to)) continue;
+    if (!edgeRoles[edge.kind].implementation || bases.has(edge.to)) continue;
     bases.add(edge.to);
     const fanout = dispatchEdges(graph, edge.to, focus, complete, dispatch);
     const match = fanout.byTarget?.get(id);
@@ -994,30 +995,13 @@ function containerOf(
 
 /** An edge the trace should follow: a real dependency, not a structural edge. */
 function traversable(
-  kind: string,
+  kind: TtscGraphEdgeKind,
   focus: ITtscGraphTrace.IRequest["focus"],
 ): boolean {
-  if (kind === "contains" || kind === "exports") {
-    return false;
-  }
-  if (kind === "dispatches") return focus !== "types";
-  if (focus === "execution") {
-    return (
-      kind === "calls" ||
-      kind === "instantiates" ||
-      kind === "accesses" ||
-      kind === "renders"
-    );
-  }
-  if (focus === "types") {
-    return (
-      kind === "type_ref" ||
-      kind === "extends" ||
-      kind === "implements" ||
-      kind === "overrides"
-    );
-  }
-  return true;
+  const roles = edgeRoles[kind];
+  if (focus === "execution") return roles.execution === true;
+  if (focus === "types") return roles.type === true;
+  return roles.structure !== true;
 }
 
 function edgeKindRank(kind: string): number {

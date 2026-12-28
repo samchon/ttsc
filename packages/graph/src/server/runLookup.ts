@@ -4,6 +4,7 @@ import { ITtscGraphLookup } from "../structures/ITtscGraphLookup";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
 import { SymbolNotation } from "./SymbolNotation";
+import { edgeRoles } from "./edgeRoles";
 import { exportFanIn } from "./exportSurface";
 import { identifierWords } from "./identifierWords";
 import { isExternalNode, isSupportPath, isTestPath } from "./pathPolicy";
@@ -366,13 +367,11 @@ function requestedSymbolKinds(query: string): Set<string> {
 /** Non-structural in+out degree (code dependency, not nesting). */
 function degree(graph: TtscGraphMemory, id: string): number {
   let n = 0;
-  for (const edge of graph.outgoing(id)) if (!isStructural(edge.kind)) n++;
-  for (const edge of graph.incoming(id)) if (!isStructural(edge.kind)) n++;
+  for (const edge of graph.outgoing(id))
+    if (!edgeRoles[edge.kind].structure) n++;
+  for (const edge of graph.incoming(id))
+    if (!edgeRoles[edge.kind].structure) n++;
   return n;
-}
-
-function isStructural(kind: string): boolean {
-  return kind === "contains" || kind === "exports";
 }
 
 function bound(

@@ -6,6 +6,7 @@ import { ITtscGraphDocTag } from "../structures/ITtscGraphDocTag";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
+import { edgeRoles } from "./edgeRoles";
 import { isExternalNode } from "./pathPolicy";
 import { compareReferences } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
@@ -28,8 +29,6 @@ const DEFAULT_NEIGHBORS = 2;
 const MAX_NEIGHBORS = 3;
 const DEFAULT_DEPENDENCIES = 2;
 const MAX_DEPENDENCIES = 4;
-// Structural relationships are navigation, not the dependency picture details is for.
-const STRUCTURAL_KINDS = new Set<string>(["contains", "exports"]);
 // Kinds whose value is their member outline, not implementation text.
 const CONTAINER_KINDS = new Set<ITtscGraphNode["kind"]>([
   "class",
@@ -135,7 +134,7 @@ export function runDetails(
     const calls = dependencyRefs(
       graph,
       node,
-      executionKinds,
+      "execution",
       dependencyLimit,
       includeExternal,
     );
@@ -143,15 +142,14 @@ export function runDetails(
     const types = dependencyRefs(
       graph,
       node,
-      typeKinds,
+      "type",
       dependencyLimit,
       includeExternal,
     );
     if (types.length > 0) detail.types = types;
-    const implementedBy = incomingDependencyRefs(
+    const implementedBy = implementationRefs(
       graph,
       node,
-      implementationKinds,
       dependencyLimit,
       includeExternal,
     );
@@ -299,7 +297,7 @@ function refs(
 ): ITtscGraphDetails.IReference[] {
   const ranked: ITtscGraphDetails.IReference[] = [];
   for (const edge of edges) {
-    if (STRUCTURAL_KINDS.has(edge.kind)) continue;
+    if (edgeRoles[edge.kind].structure) continue;
     const other = graph.node(end === "to" ? edge.to : edge.from)!;
     if (!includeExternal && isExternalNode(other)) continue;
     const ref: ITtscGraphDetails.IReference = {
@@ -317,25 +315,17 @@ function refs(
   return ranked;
 }
 
-const executionKinds = new Set([
-  "calls",
-  "instantiates",
-  "accesses",
-  "renders",
-]);
-const typeKinds = new Set(["type_ref", "extends", "implements", "overrides"]);
-const implementationKinds = new Set(["implements", "overrides"]);
-
+/** What the declaration depends on in one role. */
 function dependencyRefs(
   graph: TtscGraphMemory,
   node: ITtscGraphNode,
-  kinds: ReadonlySet<string>,
+  role: "execution" | "type",
   limit: number,
   includeExternal: boolean,
 ): ITtscGraphDetails.IReference[] {
   const ranked: ITtscGraphDetails.IReference[] = [];
   for (const edge of graph.outgoing(node.id)) {
-    if (!kinds.has(edge.kind)) continue;
+    if (!edgeRoles[edge.kind][role]) continue;
     // No relation but `contains` leads to a file.
     const other = graph.node(edge.to)!;
     if (!includeExternal && isExternalNode(other)) continue;
@@ -355,16 +345,16 @@ function dependencyRefs(
   return ranked;
 }
 
-function incomingDependencyRefs(
+/** The declarations that implement this one. */
+function implementationRefs(
   graph: TtscGraphMemory,
   node: ITtscGraphNode,
-  kinds: ReadonlySet<string>,
   limit: number,
   includeExternal: boolean,
 ): ITtscGraphDetails.IReference[] {
   const ranked: ITtscGraphDetails.IReference[] = [];
   for (const edge of graph.incoming(node.id)) {
-    if (!kinds.has(edge.kind)) continue;
+    if (!edgeRoles[edge.kind].implementation) continue;
     const other = graph.node(edge.from)!;
     if (other.kind === "file") continue;
     if (!includeExternal && isExternalNode(other)) continue;

@@ -4,6 +4,7 @@ import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEntrypoints } from "../structures/ITtscGraphEntrypoints";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { SymbolNotation } from "./SymbolNotation";
+import { edgeRoles } from "./edgeRoles";
 import { compareReferences } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
@@ -17,7 +18,6 @@ const MAX_LIMIT = 6;
 const DEFAULT_NEIGHBORS = 0;
 const MAX_NEIGHBORS = 2;
 const MAX_SEEDS = 3;
-const STRUCTURAL_KINDS = new Set<string>(["contains", "exports"]);
 
 /**
  * Build the first source-free entrypoints list for a code question. The result
@@ -172,7 +172,7 @@ function refs(
   const ranked: ITtscGraphEntrypoints.IReference[] = [];
   const seen = new Set<string>();
   for (const edge of edges) {
-    if (STRUCTURAL_KINDS.has(edge.kind)) continue;
+    if (edgeRoles[edge.kind].structure) continue;
     const other = graph.node(end === "to" ? edge.to : edge.from);
     if (other === undefined || other.kind === "file") continue;
     const key = `${edge.kind}:${other.id}`;
