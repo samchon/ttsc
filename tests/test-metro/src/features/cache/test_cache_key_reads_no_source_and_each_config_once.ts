@@ -31,7 +31,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Separates a source edit, a member and a config edit that land between the observations, a settled new member and its removal.
  * @evidence contracts/testing.md#execution-ownership TestProject owns the project; no transformer, worker or Metro host runs.
  */
-export function test_cache_key_reads_each_source_once_per_observation(): void {
+export function test_cache_key_reads_no_source_and_each_config_once(): void {
   const workspace = fs.realpathSync.native(
     TestProject.tmpdir("metro-key-reads-"),
   );
