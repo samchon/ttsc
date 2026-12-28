@@ -31,10 +31,14 @@ export function test_graph_viewer_releases_every_drawn_object(): void {
     ]),
   ]);
   disposeTtscWebsiteGraphObjects(graph);
-  assert.deepEqual(
-    [...released].sort(),
-    ["class", "dashed", "function", "line", "solid", "sphere"],
-  );
+  assert.deepEqual([...released].sort(), [
+    "class",
+    "dashed",
+    "function",
+    "line",
+    "solid",
+    "sphere",
+  ]);
 }
 
 interface ITree {

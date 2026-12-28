@@ -17,8 +17,8 @@ import {
  *
  * 1. Name one entry file by a plain path, by paths with `..`, and with a
  *    backslash.
- * 2. Compile and lint it while the compiler and the linter report the same
- *    place, and another file beside it.
+ * 2. Compile and lint it while the compiler and the linter report the same place,
+ *    and another file beside it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real service maps the findings and picks the JavaScript for the editor.
  * @evidence contracts/testing.md#independent-expectations The place is counted by hand in the authored source. The compiler reports the resolved path, and the linter one relative to the work directory.

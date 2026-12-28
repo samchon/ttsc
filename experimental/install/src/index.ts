@@ -294,12 +294,8 @@ function verifyTtscBuild() {
   );
   assertConsoleOutput(
     "node dist/main.js",
-    commands.execute(
-      process.execPath,
-      [output],
-      workspace,
-      "node dist/main.js",
-    ).stdout,
+    commands.execute(process.execPath, [output], workspace, "node dist/main.js")
+      .stdout,
     "installed-runner-ok",
   );
 }

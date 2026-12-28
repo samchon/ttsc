@@ -13,8 +13,8 @@ import { experimentHost } from "./experimentHost.ts";
  * reason alone: `console.error` cuts each text of an error after 10,000
  * characters, and the reason stands at the end of a long build.
  *
- * The experiments load this file with the type stripping of Node, which knows no
- * `namespace` and no parameter property.
+ * The experiments load this file with the type stripping of Node, which knows
+ * no `namespace` and no parameter property.
  */
 export class ExperimentCommands {
   /** What a command may write to a stream before it is ended, in bytes. */
