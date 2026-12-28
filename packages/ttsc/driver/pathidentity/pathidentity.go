@@ -153,6 +153,23 @@ func Inside(directory, path string, caseSensitive bool) bool {
   return inside
 }
 
+// SystemRelative returns Relative for a caller that knows no file system, such as
+// one that only spells a key. Names differ by letter case everywhere but on
+// Windows, as filepath.Rel has it. A caller with the policy of a file system
+// asks Relative.
+//
+// @evidence contracts/common.md#principled-implementation The answer is that of Relative under the letter case that filepath.Rel gives the running system.
+// @evidence contracts/common.md#clear-and-simple-design The assumption about the system stands here once and not at each caller.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No caller tests the result for a leading `..`, which takes a folder `..x` for one outside.
+// @evidence contracts/common.md#meaningful-documentation The comment states the assumption and who must not rely on it.
+// @evidence contracts/portability.md#os-neutral-implementation A Mac volume that ignores the letter case is told apart here all the same, which the comment sends to Relative.
+// @evidence contracts/performance.md#efficient-algorithms One walk over the names of directory.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The comparison costs less than a lookup of its answer.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+func SystemRelative(directory, path string) (string, bool) {
+  return Relative(directory, path, filepath.Separator == '/')
+}
+
 // split returns the volume of path and its names below the root, or false for a
 // path that does not begin at a root.
 func split(path string) (volume, names string, rooted bool) {

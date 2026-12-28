@@ -3,10 +3,8 @@
 package configloaderscratch
 
 import (
-  "path/filepath"
-  "strings"
-
   "github.com/samchon/ttsc/packages/ttsc/driver/finalpath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // canonicalDirectory returns the opened directory's final filesystem path,
@@ -18,11 +16,8 @@ func canonicalDirectory(path string) (string, error) {
 }
 
 // containsDirectory compares Windows path spelling after final-path resolution.
+// It opens neither folder, so it has no error to report.
 func containsDirectory(base, child string) (bool, error) {
-  relative, err := filepath.Rel(base, child)
-  if err != nil {
-    return false, err
-  }
-  return relative == "." ||
-    (relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) && !filepath.IsAbs(relative)), nil
+  _, inside := pathidentity.SystemRelative(base, child)
+  return inside, nil
 }

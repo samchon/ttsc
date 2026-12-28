@@ -20,9 +20,10 @@ import (
 //     containment and the relative path.
 //  2. Require the same answer for a folder that ends in a separator.
 //  3. Refuse paths that begin at no root, or at the root of another volume.
+//  4. Ask for each pair without a policy, and require the answer of the system.
 //
-// @evidence contracts/testing.md#behavioral-verification Relative and Inside answer for each pair and policy, and the relative path is compared.
-// @evidence contracts/testing.md#independent-expectations Each answer follows from the names in the row and is written out for both policies.
+// @evidence contracts/testing.md#behavioral-verification Relative, Inside and SystemRelative answer for each pair, and the relative path is compared.
+// @evidence contracts/testing.md#independent-expectations Each answer follows from the names in the row and is written out for both policies. Windows alone folds without one.
 // @evidence contracts/testing.md#distinguishing-cases The folder itself, a child, a sibling with a common beginning, a folder `..x`, another letter case and the dotted capital I differ in one property each.
 // @evidence contracts/testing.md#execution-ownership An in-process Go unit that reads no file, so every system answers for both policies. Volumes exist on Windows alone.
 func TestContainmentFollowsTheGivenLetterCase(t *testing.T) {
@@ -56,6 +57,13 @@ func TestContainmentFollowsTheGivenLetterCase(t *testing.T) {
       if filepath.ToSlash(got) != want || inside != (want != elsewhere) || Inside(row.directory, row.path, caseSensitive) != inside {
         t.Errorf("%s in %s, letter case %t: %q %t, want %q", row.path, row.directory, caseSensitive, got, inside, want)
       }
+    }
+    want := row.sensitive
+    if runtime.GOOS == "windows" {
+      want = row.otherwise
+    }
+    if got, inside := SystemRelative(row.directory, row.path); filepath.ToSlash(got) != want || inside != (want != elsewhere) {
+      t.Errorf("%s in %s without a policy: %q %t, want %q", row.path, row.directory, got, inside, want)
     }
   }
 

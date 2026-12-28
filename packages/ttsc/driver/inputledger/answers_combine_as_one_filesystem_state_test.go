@@ -45,7 +45,7 @@ func TestAnswersCombineAsOneFilesystemState(t *testing.T) {
     {"members", "entries", Observation{AccessibleEntries: entries("a.ts")}, []string{"directory"}},
     {"a member directory", "entries", Observation{AccessibleEntries: folder}, []string{"directory"}},
     {"a linked member", "entries", Observation{AccessibleEntries: folder, DirectoryLinks: []string{"a"}}, []string{"directory"}},
-    {"no members","entries", Observation{AccessibleEntries: entries()}, []string{"file", "directory", "missing"}},
+    {"no members", "entries", Observation{AccessibleEntries: entries()}, []string{"file", "directory", "missing"}},
   }
   for _, left := range answers {
     for _, right := range answers {

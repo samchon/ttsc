@@ -3434,8 +3434,7 @@ func (c *configMatchContext) resolveBase(baseDir string) string {
 // provided glob patterns. If baseDir is non-empty, both paths are made
 // absolute before computing a relative path so that glob patterns rooted at
 // the config file's directory match correctly regardless of the process cwd.
-// Files outside the base directory never match (the relative path would start
-// with "..").
+// Files outside the base directory, or on another volume, never match.
 func matchAnyPattern(baseDir string, patterns []string, fileName string) bool {
   return matchAnyPatternWith(baseDir, patterns, fileName, nil)
 }
@@ -3446,9 +3445,8 @@ func matchAnyPatternWith(baseDir string, patterns []string, fileName string, mat
   if baseDir != "" {
     base = matchCtx.resolveBase(baseDir)
     file := matchCtx.resolveFile(fileName)
-    // No relative path leads to another Windows drive.
-    candidate, err := filepath.Rel(base, file)
-    if err != nil || candidate == ".." || strings.HasPrefix(candidate, ".."+string(filepath.Separator)) {
+    candidate, inside := pathidentity.SystemRelative(base, file)
+    if !inside {
       return false
     }
     rel = filepath.ToSlash(candidate)
