@@ -404,10 +404,7 @@ func (a *storedAnswers) append(step storedStep) {
 // prune removes the files in directory that no server used for a month and what
 // killed writers left. Removing one still in use costs its next server a build.
 func (a *storedAnswers) prune(directory *os.Root, now time.Time) {
-  entries, err := fs.ReadDir(directory.FS(), ".")
-  if err != nil {
-    return
-  }
+  entries, _ := fs.ReadDir(directory.FS(), ".")
   for _, entry := range entries {
     limit := storedAnswersAge
     if strings.HasPrefix(entry.Name(), storedAnswersStaging) {

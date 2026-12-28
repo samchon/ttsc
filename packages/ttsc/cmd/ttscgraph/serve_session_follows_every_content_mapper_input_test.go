@@ -26,10 +26,12 @@ import (
 //  3. Edit the mapped file, the configuration and the mapper's schema, and ask
 //     twice after each. Every reload closes the Program it replaces, and one that
 //     fails closes its own.
+//  4. Let the mapper name its schema by a relative path, which no request could
+//     observe. Require an error instead of a session.
 //
 // @evidence contracts/testing.md#behavioral-verification The real resident session loads the project through TypeScript-Go's content mappers; the published literal types, the reported diagnostics and the requests the mapper received are read.
 // @evidence contracts/testing.md#independent-expectations The mapped number and the schema are authored, so the literal of the type alias follows from them; TS18068 is TypeScript's diagnostic for a mapper without permission.
-// @evidence contracts/testing.md#distinguishing-cases A denied load starts no mapper. A source, a configuration and an external schema change each reach the graph, while an unchanged request after each sends the mapper nothing.
+// @evidence contracts/testing.md#distinguishing-cases A denied load starts no mapper. A source, a configuration and an external schema change each reach the graph, while an unchanged request after each sends the mapper nothing. A relative dependency refuses the session.
 // @evidence contracts/testing.md#execution-ownership The mapper answers its protocol in this process, so nothing is started. Each session is closed and the project is the test's own temporary directory.
 func TestServeSessionFollowsEveryContentMapperInput(t *testing.T) {
   root := t.TempDir()
@@ -50,9 +52,10 @@ func TestServeSessionFollowsEveryContentMapperInput(t *testing.T) {
   "version": "1.0.0",
   "typescript": { "contentMapper": { "exec": ["mapper"], "dynamicConfig": true } }
 }`)
+  watched := schema
   log := contentmapper.Serve(contentmapper.Mapper{
     Open: func(string) map[string]any {
-      return map[string]any{"configIdentity": "schema", "watchedFiles": []string{schema}}
+      return map[string]any{"configIdentity": "schema", "watchedFiles": []string{watched}}
     },
     Transform: func(_, content string) string {
       value := strings.TrimSpace(content)
@@ -165,5 +168,14 @@ func TestServeSessionFollowsEveryContentMapperInput(t *testing.T) {
     if now := log.Methods(); now != asked {
       t.Fatalf("a request after %s asked the mapper again: %s", stage.name, strings.TrimPrefix(now, asked))
     }
+  }
+
+  watched = "schema.txt"
+  refused, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: log.Start})
+  if err == nil {
+    _ = refused.Close()
+  }
+  if err == nil || !strings.HasPrefix(err.Error(), "ttscgraph: content mapper dependencies: ") {
+    t.Errorf("a mapper with an input nobody can find gave %v", err)
   }
 }
