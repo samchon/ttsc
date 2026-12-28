@@ -9,8 +9,8 @@ import { DirectoryLock } from "../../../system/lock/DirectoryLock";
  *
  * A cold build delegates to `go build` for up to minutes. When a program fans
  * out into many processes, each inherits the same cold cache and would build
- * the same key at the same instant. One of them builds, and the others wait
- * for its binary.
+ * the same key at the same instant. One of them builds, and the others wait for
+ * its binary.
  *
  * A Go build may outlive its holder. Besides Go's own cache, which any number
  * of builds share, it writes only into its own temporary folder and the output
@@ -21,8 +21,8 @@ import { DirectoryLock } from "../../../system/lock/DirectoryLock";
  * nothing asks for their directories (samchon/ttsc#3986).
  *
  * @param entry The cache entry of the key; its lock lies beside it.
- * @param prepare Creates the folder of the entry again when `ttsc clean` removed
- *   it. Without it that removal is an error.
+ * @param prepare Creates the folder of the entry again when `ttsc clean`
+ *   removed it. Without it that removal is an error.
  * @param system What the lock does its work with; the running system by
  *   default.
  * @evidence contracts/common.md#principled-implementation Every process that shares the cache builds the lock here, so all of them agree on its place and its kind.
@@ -51,14 +51,14 @@ export function pluginBuildLock(
 /**
  * What the users of this lock agree on besides the lock.
  *
- * @evidence contracts/common.md#principled-implementation A builder, its waiters and the collector are different processes, so all of them read these values here.
- * @evidence contracts/common.md#clear-and-simple-design The values stand beside the lock they belong to.
- * @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The members answer for themselves.
- * @evidence contracts/common.md#meaningful-documentation Each member states its meaning.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation The values mean the same on every system.
- * @evidenceExclude contracts/performance.md#efficient-algorithms Constants run nothing.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Constants run nothing.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Constants hold nothing.
+ * @evidence contracts/common.md#principled-implementation A builder, its waiters and the collector are different processes, so all of them read these values here. Only the end of every command ends the work under the lock (`release`).
+ * @evidence contracts/common.md#clear-and-simple-design The values stand beside the lock they belong to, and `release` asks the one question every user would have to ask before it frees the lock.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts `release` never takes a lost command for a finished one.
+ * @evidence contracts/common.md#meaningful-documentation Each value states its meaning, and `release` why a lock stays and how long.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation The values mean the same on every system, and the lock owns what depends on it.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms Constants run nothing, and a release adds one question.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Constants run nothing, and a release happens once.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources A lock that `release` keeps for a lost command ends with this process.
  */
 export namespace pluginBuildLock {
   /** What the name of a lock adds to that of its entry. */
@@ -85,14 +85,6 @@ export namespace pluginBuildLock {
    *
    * @returns Whether this call freed the lock. False for a lost command, too.
    * @throws What `DirectoryLock.release` throws.
-   * @evidence contracts/common.md#principled-implementation Only the end of every command ends the work under the lock.
-   * @evidence contracts/common.md#clear-and-simple-design One question before the release that every user of the lock would have to ask.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost command is not taken for a finished one.
-   * @evidence contracts/common.md#meaningful-documentation The prose states why the lock stays and how long.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation The lock owns what depends on the system.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms One question besides the release.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A release happens once.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources A kept lock ends with this process.
    */
   export function release(
     lock: DirectoryLock,
