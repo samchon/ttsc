@@ -3,6 +3,7 @@ package configloaderscratch
 import (
   "os"
   "path/filepath"
+  "runtime"
   "strings"
   "testing"
 )
@@ -16,7 +17,8 @@ import (
 //
 //  1. Select from a usable machine once with each kind of base, as the control.
 //  2. Take away one folder at a time, and require no base.
-//  3. Compare a folder with a missing one, in both directions.
+//  3. Compare a folder with a missing one, in both directions. Neither holds the
+//     other, and only a system that opens both folders reports the missing one.
 //  4. Leave the installation as the only base, and require the loader in it.
 //
 // @evidence contracts/testing.md#behavioral-verification The selected paths, or the empty answer, and the folder that the allocator created.
@@ -69,14 +71,17 @@ func TestTempBasesNeedExistingFolders(t *testing.T) {
       t.Errorf("TEMP, %s: selected %q, want %q", row.name, got, row.want)
     }
   }
+  // Windows compares the spelling of two folders. Elsewhere both are opened,
+  // and a missing one cannot be.
+  comparesSpelling := runtime.GOOS == "windows"
   for _, row := range []struct {
     name, base, child string
     inside, known     bool
   }{
     {"a parent", outer, filepath.Dir(config), true, true},
     {"a sibling", temp, outer, false, true},
-    {"a missing base", missing, outer, false, false},
-    {"a missing child", outer, missing, false, false},
+    {"a missing base", missing, outer, false, comparesSpelling},
+    {"a missing child", outer, missing, false, comparesSpelling},
   } {
     if inside, err := containsDirectory(row.base, row.child); inside != row.inside || (err == nil) != row.known {
       t.Errorf("%s holds the folder: %t, %v", row.name, inside, err)
