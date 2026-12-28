@@ -50,7 +50,7 @@ func (inputs circlingInputs) WalkDir(name string, visit fs.WalkDirFunc) error {
  *
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over a tree in memory with links, and each row requires its complete list of messages.
  * @evidence contracts/testing.md#independent-expectations Each cause follows from the tree. A chain of 35 links is longer than the 32 that the rule documents and shorter than the 40 that Linux follows, so the Program's source behind it is `api/value.ts` with unsaved text.
- * @evidence contracts/testing.md#distinguishing-cases An absent root, a file, an endless chain and two folders that resolve to each other fail before a module is read. An entry linked to another folder differs from a re-export behind the chain. The Program's copy exports `far` where the disk has `value`.
+ * @evidence contracts/testing.md#distinguishing-cases An absent root, a file, an endless chain and two folders that resolve to each other fail before a module is read. An entry linked to another folder leaves the root, while the chain of the re-export ends inside it, so each names its own cause. The Program's copy exports `far` where the disk has `value`.
  * @evidence contracts/testing.md#execution-ownership TestARootedReferenceReadsOnlyWhatItsRootHolds is a Go unit entry that creates no link on the disk.
  */
 func TestARootedReferenceReadsOnlyWhatItsRootHolds(t *testing.T) {
@@ -69,7 +69,7 @@ func TestARootedReferenceReadsOnlyWhatItsRootHolds(t *testing.T) {
     {"a chain of links", "../hop34", "value.ts", "found no directory at the end of the typescript root '../hop34'"},
     {"two folders that resolve to each other", "../left", "value.ts", "found no directory at the end of the typescript root '../left'"},
     {"an entry linked to another folder", "../api", "escape.ts", "could not load TypeScript module '../api/escape.ts': the re-export leaves the explicitly configured root"},
-    {"a re-export behind the chain", "../api", "index.ts", "the re-export leaves the explicitly configured root"},
+    {"a re-export behind the chain", "../api", "index.ts", "its path passes through a chain of links longer than this rule follows"},
   } {
     t.Run(c.name, func(t *testing.T) {
       tree := newMemoryProject("", files)

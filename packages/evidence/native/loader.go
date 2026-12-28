@@ -183,8 +183,8 @@ func (loader *typeScriptLoader) programModules() []string {
 // the editor has it, not as the disk last saw it.
 func (loader *typeScriptLoader) inventory(relative string) (result *artifactInventory) {
   relative = loader.projectPath(relative)
-  if !loader.withinBoundary(relative) {
-    loader.failures[relative] = "the re-export leaves the explicitly configured root"
+  if problem := loader.boundaryProblem(relative); problem != "" {
+    loader.failures[relative] = problem
     return nil
   }
   defer func() {
@@ -341,8 +341,8 @@ func (loader *typeScriptLoader) resolveUncached(
     }
     return ""
   }
-  if !loader.withinBoundary(resolved) {
-    loader.failures[failure] = "the re-export leaves the explicitly configured root"
+  if problem := loader.boundaryProblem(resolved); problem != "" {
+    loader.failures[failure] = problem
     return ""
   }
   return resolved

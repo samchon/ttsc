@@ -129,15 +129,21 @@ func insideInstalledPackage(relative string) bool {
   return strings.Contains("/"+relative+"/", "/node_modules/")
 }
 
-func (loader *typeScriptLoader) withinBoundary(module string) bool {
+// boundaryProblem says why a loader confined to a root refuses module, or
+// nothing for a module inside the root.
+func (loader *typeScriptLoader) boundaryProblem(module string) string {
   if loader.boundary == nil {
-    return true
+    return ""
   }
   base, baseOK := loader.moduleIdentity(loader.boundary.Absolute)
   source, sourceOK := loader.moduleIdentity(module)
   if !baseOK || !sourceOK {
-    return false
+    // Where the links end is unknown, so nothing says that it is outside.
+    return "its path passes through a chain of links longer than this rule follows"
   }
   relative, ok := relativeProjectPath(resolveProjectPath(loader.ensureIdentityRoot(), base), resolveProjectPath(loader.ensureIdentityRoot(), source))
-  return ok && !insideInstalledPackage(relative)
+  if !ok || insideInstalledPackage(relative) {
+    return "the re-export leaves the explicitly configured root"
+  }
+  return ""
 }
