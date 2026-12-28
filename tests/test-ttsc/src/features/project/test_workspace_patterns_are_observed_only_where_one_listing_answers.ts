@@ -46,8 +46,10 @@ export function test_workspace_patterns_are_observed_only_where_one_listing_answ
   ] as const)
     ledger.row(name, () => {
       const inputs = PnpmWorkspace.discoveryInputs(root, patterns);
-      if (expected === undefined) assert.equal(inputs, null);
-      else assert.deepEqual(inputs?.entries, expected);
+      if (expected === undefined) return assert.equal(inputs, null);
+      assert.ok(inputs, "the listing is refused");
+      // The reader keys its record by paths, so it has no prototype.
+      assert.deepEqual({ ...inputs.entries }, expected);
     });
   ledger.throwIfFailed("a listing answers for the wrong patterns");
 }
