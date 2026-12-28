@@ -11,13 +11,13 @@ import type { StartedChild } from "./StartedChild";
  * `JSON.stringify` leaves as it is. A line has no limit of length. Text after
  * the last `\n` is no message.
  *
- * The host is lost once, and `failed` is told why. A refused start and a throw of
- * `line` are told at once. A pipe that broke or ended is not the cause yet: a
- * dying child closes its pipes before Node knows its exit code and its last
+ * The host is lost once, and `failed` is told why. A refused start and a throw
+ * of `line` are told at once. A pipe that broke or ended is not the cause yet:
+ * a dying child closes its pipes before Node knows its exit code and its last
  * words. The host then waits until the child has closed, at most for the grace
  * period, because a child can live on and a descendant can keep a pipe. Replies
- * that lay in the pipe still arrive, also when the thread was busy for the whole
- * period. Reading them takes at most one period more.
+ * that lay in the pipe still arrive, also when the thread was busy for the
+ * whole period. Reading them takes at most one period more.
  *
  * The owner of a lost host calls {@link close} or {@link abandon} itself.
  *
@@ -122,9 +122,10 @@ export class LineHost {
   /**
    * Send one line. The host adds its end.
    *
-   * A host that is lost or closed takes nothing. Neither does one that waits for
-   * the cause of its end: `failed` then tells the owner of every request that is
-   * still open. A line that cannot be written loses the host in the same way.
+   * A host that is lost or closed takes nothing. Neither does one that waits
+   * for the cause of its end: `failed` then tells the owner of every request
+   * that is still open. A line that cannot be written loses the host in the
+   * same way.
    *
    * @evidence contracts/common.md#principled-implementation A failed write is one more sign of the child's end, so it waits for the same cause.
    * @evidence contracts/common.md#clear-and-simple-design There is one way to learn of a loss, and the call has no answer of its own.
@@ -189,8 +190,8 @@ export class LineHost {
    * The child gets the end of its input and the grace period to finish. A pipe
    * that nobody reads delays that end, so its delivery has the same limit. Then
    * the child is killed, and its pipes have the period once more to close. The
-   * limits begin after the present call stack, so a caller that keeps the thread
-   * busy takes no time from the child.
+   * limits begin after the present call stack, so a caller that keeps the
+   * thread busy takes no time from the child.
    *
    * Neither `line` nor `failed` is called afterwards. A repeated call returns
    * the same promise.
@@ -212,8 +213,8 @@ export class LineHost {
   }
 
   /**
-   * Destroy the pipes and stop the child by signals, without a proof of its end.
-   * It does nothing for a host that closes already.
+   * Destroy the pipes and stop the child by signals, without a proof of its
+   * end. It does nothing for a host that closes already.
    *
    * @evidence contracts/common.md#principled-implementation The child is asked and then forced by its own owner.
    * @evidence contracts/common.md#clear-and-simple-design It is the end for an owner that cannot wait, and `close` the one for an owner that starts a successor.
@@ -260,8 +261,8 @@ export class LineHost {
   /**
    * Wait for the child's close and tell its cause.
    *
-   * @param broken The error of a pipe. It stays the cause unless the child turns
-   *   out to have died of something else.
+   * @param broken The error of a pipe. It stays the cause unless the child
+   *   turns out to have died of something else.
    */
   private expectEnd(broken?: Error): void {
     if (this.over || this.ending) return;

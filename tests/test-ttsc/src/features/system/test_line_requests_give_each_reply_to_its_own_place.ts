@@ -5,8 +5,8 @@ import { LineRequests } from "../../../../../packages/ttsc/src/system/process/Li
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies each reply reaches the request that was asked at its place, also when
- * a caller left, and that the end of the queue leaves nobody waiting.
+ * Verifies each reply reaches the request that was asked at its place, also
+ * when a caller left, and that the end of the queue leaves nobody waiting.
  *
  * A reply names no request. One place too many or too few hands a file the text
  * of another file.

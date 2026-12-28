@@ -23,11 +23,12 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  *
  * The caller owns disposal. Requests have no deadline, and outstanding request
  * count and reply-line size are not capped; a slow live check remains pending.
- * This loop owns the child independently of launcher callbacks. `LineHost` tells
- * the cause of a loss and ends the child in its steps, one second each. An end
- * it cannot prove keeps joining failed. It neither kills unrelated descendants
- * nor certifies their termination. A forced or unjoined process is not a
- * graceful shutdown. Synchronous blocking of this loop can postpone the steps.
+ * This loop owns the child independently of launcher callbacks. `LineHost`
+ * tells the cause of a loss and ends the child in its steps, one second each.
+ * An end it cannot prove keeps joining failed. It neither kills unrelated
+ * descendants nor certifies their termination. A forced or unjoined process is
+ * not a graceful shutdown. Synchronous blocking of this loop can postpone the
+ * steps.
  *
  * A plugin can name every Program file for every edit. The worker compares
  * those lists in the host's spelling and sends `programFilesHeld` for an equal

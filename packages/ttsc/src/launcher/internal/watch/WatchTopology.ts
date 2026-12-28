@@ -4992,8 +4992,8 @@ export class WatchTopology {
    * where the question about the members started none (samchon/ttsc#2906), and
    * so a file that came back with its directory. A member below the directory,
    * or one announced and not reported yet, told of its arrival already. A
-   * package link names its members by where it leads. Members beside a file
-   * can have stood before it, so they tell nothing about it.
+   * package link names its members by where it leads. Members beside a file can
+   * have stood before it, so they tell nothing about it.
    */
   private settleArrivedPlaces(): void {
     if (this.closed) return;

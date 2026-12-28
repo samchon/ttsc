@@ -15,14 +15,15 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * that nobody hears. The waiting thread learns of the end only after its wait,
  * which takes up to ten seconds at every start of such a program.
  *
- * 1. Let the worker give each answer in time, and fail after each. Read the answer,
- *    the one wait, the one end of the worker and that its error was heard.
+ * 1. Let the worker give each answer in time, and fail after each. Read the
+ *    answer, the one wait, the one end of the worker and that its error was
+ *    heard.
  * 2. Let it give none in time. Run the script of the second worker as it is, and
  *    close the channel before an answer and after one.
  * 3. Refuse the second thread. The wait then takes its whole time.
- * 4. Read that the first worker keeps the flags and the environment of the program,
- *    since a loader hook of a preload can change the answer (samchon/ttsc#2724),
- *    and that the second one gets none of them.
+ * 4. Read that the first worker keeps the flags and the environment of the
+ *    program, since a loader hook of a preload can change the answer
+ *    (samchon/ttsc#2724), and that the second one gets none of them.
  * 5. Refuse the first thread. That is no answer.
  *
  * @evidence contracts/testing.md#behavioral-verification The production probe starts authored workers. The first stores its answer where the real one does, and the script of the second runs unchanged.

@@ -39,8 +39,8 @@ export class LineRequests<Request, Reply> {
    *
    * @param request What the owner needs to read the reply.
    * @param cancel How the caller can leave early. Its request is rejected first
-   *   and `cancelled` runs after it, so that an owner can retire the others with
-   *   another reason.
+   *   and `cancelled` runs after it, so that an owner can retire the others
+   *   with another reason.
    * @returns The reply, or the reason why none came.
    * @evidence contracts/common.md#principled-implementation A signal that is aborted already takes no place, because its request was never sent.
    * @evidence contracts/common.md#clear-and-simple-design The promise is the caller's whole view of its place.

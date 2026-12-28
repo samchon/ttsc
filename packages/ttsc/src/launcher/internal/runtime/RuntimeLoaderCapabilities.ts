@@ -280,9 +280,10 @@ export namespace RuntimeLoaderCapabilities {
    * can change the answer (samchon/ttsc#2724). One that throws in a worker ends
    * the probe without an answer and leaves the program alone.
    *
-   * This thread hears of that end only after its wait. The worker therefore holds
-   * one end of a channel, which closes with it. When the answer is late, a second
-   * worker without preloads listens to the other end and ends the wait.
+   * This thread hears of that end only after its wait. The worker therefore
+   * holds one end of a channel, which closes with it. When the answer is late,
+   * a second worker without preloads listens to the other end and ends the
+   * wait.
    *
    * @param start Starts a worker thread.
    * @param wait Blocks this thread until the answer changes.

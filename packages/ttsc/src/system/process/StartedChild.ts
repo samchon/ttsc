@@ -149,8 +149,8 @@ export class StartedChild {
   }
 
   /**
-   * Whether the refusal came from a lack of resources, so that a later start may
-   * succeed. Known when {@link exited} has settled.
+   * Whether the refusal came from a lack of resources, so that a later start
+   * may succeed. Known when {@link exited} has settled.
    */
   public get shortage(): boolean {
     return StartedChild.isShortage(this.refusal);

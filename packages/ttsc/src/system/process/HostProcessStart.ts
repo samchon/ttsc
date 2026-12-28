@@ -17,8 +17,8 @@ import type { StartHostProcess } from "./StartHostProcess";
  *   long as this host lives.
  *
  * Both take {@link lock}: a host for its start, such a command for its whole run
- * (`runSynchronously`), since a synchronous call does not tell when its start is
- * over. The threads of a watch share the lock through {@link handOn}.
+ * (`runSynchronously`), since a synchronous call does not tell when its start
+ * is over. The threads of a watch share the lock through {@link handOn}.
  *
  * The compiler and the build of a plugin can run long, so they do not take the
  * lock: a check host would wait for the compiler listing that a watch runs

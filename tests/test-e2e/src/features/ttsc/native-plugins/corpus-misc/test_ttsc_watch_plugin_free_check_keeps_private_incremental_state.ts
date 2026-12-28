@@ -244,7 +244,8 @@ async function emitsStayIncremental(
     await emitUnderName(root, named.path, version);
   } catch (error) {
     failures.push(error);
-    if (named.describe !== undefined) failures.push(new Error(named.describe()));
+    if (named.describe !== undefined)
+      failures.push(new Error(named.describe()));
   }
   try {
     named.release?.();

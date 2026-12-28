@@ -20,8 +20,8 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * 2. Send every malformed reply, and require the owner to retire the host.
  * 3. End a host in each way it can end, before and after the stop, on Windows and
  *    elsewhere. Close its input, or refuse a write, before a request reaches
- *    it. Let one live on with a broken or a closed output, and require that cause
- *    after the grace period.
+ *    it. Let one live on with a broken or a closed output, and require that
+ *    cause after the grace period.
  * 4. Leave a host that survives even the forced end, and require the owner to say
  *    so instead of authorizing a replacement.
  *

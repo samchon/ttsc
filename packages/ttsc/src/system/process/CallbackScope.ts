@@ -30,8 +30,9 @@ export class CallbackScope {
   /**
    * Nothing runs before the first call of a method.
    *
-   * @param failed Takes each failure once, with the place that the caller named.
-   *   A thrown value that is no `Error` is the cause of the one it gets.
+   * @param failed Takes each failure once, with the place that the caller
+   *   named. A thrown value that is no `Error` is the cause of the one it
+   *   gets.
    * @param clock Starts what runs later. The default reads the globals at each
    *   start.
    */
@@ -145,8 +146,8 @@ export class CallbackScope {
    * Hear an event of a child, a stream, a watcher, a worker or a port.
    *
    * Node ends the process for an `error` that nobody hears, and an emitter can
-   * tell one after its owner has left it. A listener without an effect therefore
-   * stays for that event.
+   * tell one after its owner has left it. A listener without an effect
+   * therefore stays for that event.
    *
    * @returns Stops hearing the event.
    * @evidence contracts/common.md#principled-implementation The silent listener is added before the other one leaves, so no moment is without one. An emitter goes on with a copy of its listeners after one was removed, so the entry is asked at each event.

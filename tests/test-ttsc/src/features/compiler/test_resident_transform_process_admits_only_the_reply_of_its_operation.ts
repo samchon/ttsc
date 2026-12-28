@@ -6,12 +6,12 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
 
 /**
- * Verifies a reply line settles the request it answers, and only when it answers
- * that operation.
+ * Verifies a reply line settles the request it answers, and only when it
+ * answers that operation.
  *
  * Replies carry no request name, so a line taken by the wrong request shifts
- * every later answer. A reply of another shape hands `undefined` to a bundler as
- * the text of a file.
+ * every later answer. A reply of another shape hands `undefined` to a bundler
+ * as the text of a file.
  *
  * 1. Give every reply shape to a transform and to an update, between blank lines,
  *    with a second request behind it that must get its own reply.

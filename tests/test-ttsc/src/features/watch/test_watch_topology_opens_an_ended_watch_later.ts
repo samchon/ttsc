@@ -31,8 +31,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 6. On a network drive, write the edit only after the watch was opened later and
  *    compared. The second look of the new watch finds it.
  * 7. Declare an input outside the project, and end every watch above it just after
- *    it opened, as a network drive did (samchon/ttsc#3717). Each round opens each
- *    folder once, the loss is told once, and a round finds an edit.
+ *    it opened, as a network drive did (samchon/ttsc#3717). Each round opens
+ *    each folder once, the loss is told once, and a round finds an edit.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology registers, loses and opens recorded watches over real files. The case observes attempts, delays, messages and reported changes.
  * @evidence contracts/testing.md#independent-expectations The case ends and refuses each watch and makes each edit, so it knows what is closed and what changed meanwhile.
@@ -382,8 +382,7 @@ async function keepEnding(): Promise<void> {
   const opened: string[] = [];
   const watch = await open("linux", ({ shared }, { file, location }) => {
     const mine =
-      !file &&
-      (location === shared || location.startsWith(shared + path.sep));
+      !file && (location === shared || location.startsWith(shared + path.sep));
     if (mine) opened.push(path.relative(path.dirname(shared), location));
     return mine;
   });

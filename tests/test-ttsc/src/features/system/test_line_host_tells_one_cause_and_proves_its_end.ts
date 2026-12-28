@@ -13,8 +13,8 @@ import { RefusedHostProcess } from "../../internal/RefusedHostProcess";
  * Verifies the owner of a line host gets every line whole, one cause for its
  * loss, and the promise of its end only for a proven one.
  *
- * 1. Cut lines at every byte, join them in one chunk, end them in both ways and let
- *    them hold what other readers take for an end.
+ * 1. Cut lines at every byte, join them in one chunk, end them in both ways and
+ *    let them hold what other readers take for an end.
  * 2. Lose a host in each way. The cause is what the child died of, and a pipe that
  *    broke only when the child tells nothing better. Replies that a busy owner
  *    reads after the wait still arrive before the cause, and output without an

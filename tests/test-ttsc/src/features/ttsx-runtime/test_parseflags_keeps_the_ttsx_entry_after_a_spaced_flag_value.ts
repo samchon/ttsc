@@ -3,16 +3,17 @@ import assert from "node:assert/strict";
 import { parseFlags } from "../../../../../packages/ttsc/src/flags/parseFlags";
 
 /**
- * Verifies the predicate of the caller keeps the value of an unknown option from
- * becoming the entry of ttsx.
+ * Verifies the predicate of the caller keeps the value of an unknown option
+ * from becoming the entry of ttsx.
  *
- * Only the compiler's option table tells that an option takes a value. Behind an
- * option that it does not know, the value would become the first positional and
- * the real entry would fall into the arguments of the program, so ttsx would
- * fail with "entry file is required".
+ * Only the compiler's option table tells that an option takes a value. Behind
+ * an option that it does not know, the value would become the first positional
+ * and the real entry would fall into the arguments of the program, so ttsx
+ * would fail with "entry file is required".
  *
  * 1. Parse two options that no table knows, each with a spaced value, then the
- *    entry and an argument of the program. The predicate accepts the entry only.
+ *    entry and an argument of the program. The predicate accepts the entry
+ *    only.
  * 2. Require the entry as the only positional, both pairs in their order for the
  *    compiler, and the last argument for the program.
  *

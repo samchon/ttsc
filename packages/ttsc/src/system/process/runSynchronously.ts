@@ -14,12 +14,12 @@ import { HostProcessStart } from "./HostProcessStart";
  * The caller says where the output goes. The command gets no input, except with
  * `inherit`.
  *
- * - `pipes` is for a short question. Such a call returns when the pipes close, not
- *   when the command ends. A resident host that another thread starts meanwhile
- *   can hold them on Windows for as long as it lives, so the command excludes
- *   those starts (`HostProcessStart`). A long command may use pipes only where no
- *   other thread starts hosts (`HostProcessStart.shared`). The output has no
- *   limit.
+ * - `pipes` is for a short question. Such a call returns when the pipes close,
+ *   not when the command ends. A resident host that another thread starts
+ *   meanwhile can hold them on Windows for as long as it lives, so the command
+ *   excludes those starts (`HostProcessStart`). A long command may use pipes
+ *   only where no other thread starts hosts (`HostProcessStart.shared`). The
+ *   output has no limit.
  * - Files are for a command that can take long, such as a build, a download or a
  *   listing. The caller reads them afterwards.
  * - `inherit` gives the command the terminal of this process.
