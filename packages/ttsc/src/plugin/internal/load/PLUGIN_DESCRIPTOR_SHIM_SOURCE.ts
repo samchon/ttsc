@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { PLUGIN_DESCRIPTOR_FAILURE_SOURCE } from "./PLUGIN_DESCRIPTOR_FAILURE_SOURCE";
 import { PLUGIN_INPUT_OBSERVATION_PATH } from "./PLUGIN_INPUT_OBSERVATION_PATH";
 
 /**
@@ -62,9 +63,10 @@ export const PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   // and the shim would stop parsing — taking every descriptor load with it.
   `  process.stderr.write((error instanceof Error && error.stack ? error.stack : String(error)) + "\\n");`,
   `  try {`,
-  `    writeFileSync(process.env.TTSC_PLUGIN_DESCRIPTOR_OUT, JSON.stringify({ __ttscLoaderError: error instanceof Error ? error.message : String(error) }));`,
+  `    writeFileSync(process.env.TTSC_PLUGIN_DESCRIPTOR_OUT, JSON.stringify(describeFailure(error)));`,
   `  } catch {}`,
   `  process.exit(1);`,
   `}`,
+  PLUGIN_DESCRIPTOR_FAILURE_SOURCE,
   ``,
 ].join("\n");

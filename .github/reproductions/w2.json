@@ -115,5 +115,15 @@
     ],
     "with": ["tests/test-ttsc/src/internal/authorMemberLinks.ts"],
     "failures": ["a build passed over a directory that was not listed"]
+  },
+  {
+    "issue": 3903,
+    "tests": [
+      "tests/test-ttsc/src/features/project/test_descriptor_evaluator_programs_report_what_they_loaded.ts"
+    ],
+    "failures": [
+      "commonjs: an error with a list",
+      "module: an error with a list"
+    ]
   }
 ]

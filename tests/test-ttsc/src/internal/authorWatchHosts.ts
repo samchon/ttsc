@@ -82,11 +82,21 @@ export function authorWatchHosts() {
     let refusedExit: Error | undefined;
     let refusedHost: string | undefined;
     let setupFailure: Error | undefined;
+    let repairs: readonly string[] = [];
     const edges: BuildEdges = {
       node: () => process.execPath,
-      plugins: function* () {
+      plugins: function* ({ onProjectInputs }) {
         log.push("load");
-        if (setupFailure !== undefined) throw setupFailure;
+        if (setupFailure !== undefined) {
+          if (repairs.length !== 0)
+            yield onProjectInputs?.({
+              files: repairs,
+              globs: [],
+              reloadFiles: repairs,
+              root,
+            });
+          throw setupFailure;
+        }
         return { nativePlugins: plugins } as unknown as ReturnType<
           typeof loadProjectPlugins
         >;
@@ -210,7 +220,11 @@ export function authorWatchHosts() {
           change,
         );
       },
-      failSetup: (error: Error | undefined) => (setupFailure = error),
+      /** Fail the plugin load, which names `files` as what repairs it. */
+      failSetup: (error: Error | undefined, files: readonly string[] = []) => {
+        setupFailure = error;
+        repairs = files;
+      },
       refuseExit: (error: Error | undefined, host?: string) => {
         refusedExit = error;
         refusedHost = host;

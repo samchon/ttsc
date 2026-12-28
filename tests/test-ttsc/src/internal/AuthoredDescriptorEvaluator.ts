@@ -143,8 +143,12 @@ export namespace AuthoredDescriptorEvaluator {
     typed: boolean;
   }
 
-  /** The report of an evaluation that failed. */
-  export function failure(message: string, retry: boolean) {
-    return { __ttscLoaderError: message, __ttscRetryWithTtsx: retry };
+  /**
+   * The report of an evaluation that failed.
+   *
+   * @param inputs The files the thrown error lists in `hostInputs`, if it does.
+   */
+  export function failure(message: string, retry: boolean, inputs?: string[]) {
+    return { __ttscLoaderError: message, __ttscRetryWithTtsx: retry, inputs };
   }
 }

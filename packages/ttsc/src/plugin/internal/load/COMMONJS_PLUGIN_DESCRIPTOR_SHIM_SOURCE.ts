@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { PLUGIN_DESCRIPTOR_FAILURE_SOURCE } from "./PLUGIN_DESCRIPTOR_FAILURE_SOURCE";
 import { PLUGIN_INPUT_OBSERVATION_PATH } from "./PLUGIN_INPUT_OBSERVATION_PATH";
 import {
   NATIVE_REALPATH_PATH,
@@ -203,13 +204,13 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `  if (serializedDescriptor !== undefined) payload.descriptor = JSON.parse(serializedDescriptor);`,
   `  fs.writeFileSync(out, JSON.stringify(payload));`,
   `} catch (error) {`,
-  `  const message = error instanceof Error ? error.message : String(error);`,
   `  const stack = error instanceof Error && error.stack ? error.stack : String(error);`,
   `  try {`,
-  `    fs.writeFileSync(out, JSON.stringify({ __ttscLoaderError: message, __ttscRetryWithTtsx: retryWithTtsx }));`,
+  `    fs.writeFileSync(out, JSON.stringify({ ...describeFailure(error), __ttscRetryWithTtsx: retryWithTtsx }));`,
   `  } catch {}`,
   `  try { process.stderr.write(stack + "\\n"); } catch {}`,
   `  process.exit(1);`,
   `}`,
+  PLUGIN_DESCRIPTOR_FAILURE_SOURCE,
   ``,
 ].join("\n");

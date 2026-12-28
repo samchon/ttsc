@@ -342,8 +342,9 @@ export type RunBuildOptions = TtscBuildOptions & {
    * Receives the reconciled project-rule filesystem dependency snapshot. Called
    * when this internal callback is supplied, normally by watch launchers;
    * ordinary calls without the callback do not probe the optional sidecar
-   * command. Asynchronous entries await a returned promise before compilation;
-   * synchronous entries require a synchronous handler.
+   * command. A build whose plugin descriptors failed reports the files that can
+   * repair them instead. Asynchronous entries await a returned promise before
+   * compilation; synchronous entries require a synchronous handler.
    */
   onProjectInputs?: TtscProjectInputsHandler;
 

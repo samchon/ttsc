@@ -1211,7 +1211,7 @@ export namespace BuildExecution {
       build,
       files,
       sources: () => listProgramFiles(execution, options),
-      load: (tsconfig, onWatchInputs) => {
+      load: (tsconfig, onWatchInputs, onProjectInputs) => {
         if (!loader) {
           const env = inheritedSidecarEnv(options.env, options.binary);
           loader = {
@@ -1227,6 +1227,7 @@ export namespace BuildExecution {
           loadNativeHostPath().loadProjectPlugins.steps
         )({
           ...loader,
+          onProjectInputs,
           onWatchInputs,
           watchReplacementLinks: true,
           workspaceOwner: true,
@@ -2854,6 +2855,7 @@ export namespace BuildExecution {
           entries: options.plugins,
           env,
           identities,
+          onProjectInputs: options.onProjectInputs,
           onWatchInputs: options.onWatchInputs,
           watchReplacementLinks: true,
           pluginConfigDir: options.pluginConfigDir,

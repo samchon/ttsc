@@ -21,10 +21,13 @@ import type { ITtscPluginFactoryContext } from "../../../structures/ITtscPluginF
 import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectPluginConfig";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
-import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import type {
+  TtscPluginSourceInputsHandler,
+  TtscProjectInputsHandler,
+} from "../../../structures/internal/TtscSingleFileEmitOptions";
 import { runSynchronously } from "../../../system/process/runSynchronously";
-import { pluginDescriptorFailureReason } from "../pluginDescriptorFailureReason";
 import { pluginDescriptorProcessFailure } from "../pluginDescriptorProcessFailure";
+import { readPluginDescriptorFailure } from "../readPluginDescriptorFailure";
 import { CompilerLine } from "../source/CompilerLine";
 import { CompilerTarget } from "../source/CompilerTarget";
 import { GoEnvironmentReading } from "../source/GoEnvironmentReading";
@@ -121,7 +124,7 @@ import { validatePluginSource } from "./validatePluginSource";
  * @param options.tsconfig - Alias for `file`.
  * @param options.watchReplacementLinks - Keep the selecting links registered
  *   with the physical build roots across rebuilds.
- * @evidence contracts/common.md#principled-implementation Discovery and factories use the selected config or explicit pluginConfigDir. The source root owns the working directory, caches and relative Go sources. Validation precedes publication of conservative repair interests. Metadata refusal remains terminal. Valid records narrow watch interests before admission. Conflicts within or across descriptors suppress the disputed hash or physical path while retaining the watched name.
+ * @evidence contracts/common.md#principled-implementation Discovery and factories use the selected config or explicit pluginConfigDir. The source root owns the working directory, caches and relative Go sources. Validation precedes publication of conservative repair interests. Metadata refusal remains terminal. Valid records narrow watch interests before admission. A load whose descriptors fail hands a watch the names they read before it throws, without a proof. Conflicts within or across descriptors suppress the disputed hash or physical path while retaining the watched name.
  * @evidence contracts/common.md#clear-and-simple-design The operation owns one ordered load generation; private helpers separate discovery, evaluation, validation, composition and proof merging, while package resolution and source building remain their own modules.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Descriptor module caches are isolated rather than deleting application singletons. ttsx retry occurs only for explicit supported TypeScript loader incompatibility, with plugins disabled to avoid recursive self-hosting; arbitrary descriptor failures are not retried into false success.
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains result provenance, environment and path options; helper comments explain input races, conservative proof omission, fallback authority and cleanup. Member/tag spacing and separated concepts follow the documentation skill.
@@ -167,6 +170,15 @@ export function loadProjectPlugins(options: {
    * report names the physical replacement roots that supplied the build.
    */
   onWatchInputs?: TtscPluginSourceInputsHandler;
+
+  /**
+   * Receive the files that can repair a load whose descriptors failed, before
+   * the load throws: what their lookups and evaluations read, and what the
+   * error of a factory lists in `hostInputs` (samchon/ttsc#3903). They are
+   * names to watch and prove nothing. A load that got as far as the plugins'
+   * sources calls it no more.
+   */
+  onProjectInputs?: TtscProjectInputsHandler;
 
   /** A continuing watch also needs the links that selected those roots. */
   watchReplacementLinks?: boolean;
@@ -346,6 +358,10 @@ export namespace loadProjectPlugins {
             );
     let selected: Parameters<TtscPluginSourceInputsHandler> | undefined;
     let handoffFailed = false;
+    // What the descriptors read so far. The load empties it once each of them
+    // named its source.
+    const reads =
+      options.onProjectInputs === undefined ? undefined : new Set<string>();
     const sequence = stepsForProject(
       publish === undefined
         ? options
@@ -367,6 +383,7 @@ export namespace loadProjectPlugins {
       projectSnapshot,
       additionalProjectRoots,
       record,
+      reads,
     );
     const scoped = <T>(step: () => T): T =>
       OwnedSynchronousProcess.withProjectRoots(additionalProjectRoots, () =>
@@ -407,9 +424,27 @@ export namespace loadProjectPlugins {
         try {
           yield publish(selected[0], selected[1], workspace, repaired);
         } catch (publicationError) {
-          throw new AggregateError(
-            [error, publicationError],
-            `${error instanceof Error ? error.message : String(error)}\nttsc: could not publish Go workspace recovery inputs: ${publicationError instanceof Error ? publicationError.message : String(publicationError)}`,
+          throw unpublished(
+            error,
+            "Go workspace recovery inputs",
+            publicationError,
+          );
+        }
+      }
+      if (!handoffFailed && reads !== undefined && reads.size !== 0) {
+        const files = [...reads].sort();
+        try {
+          yield options.onProjectInputs!({
+            files,
+            globs: [],
+            reloadFiles: files,
+            root: projectSnapshot.project.root,
+          });
+        } catch (publicationError) {
+          throw unpublished(
+            error,
+            "the files that repair a descriptor",
+            publicationError,
           );
         }
       }
@@ -426,6 +461,7 @@ export namespace loadProjectPlugins {
     onWorkspaceFailure: Parameters<
       typeof buildSourcePlugin
     >[0]["onWorkspaceFailure"],
+    reads: Set<string> | undefined,
   ): WatchInputPublication.Sequence<ReturnType<typeof loadProjectPlugins>> {
     const { project } = projectSnapshot;
     const projectHostInputs = projectSnapshot.hostInputs;
@@ -445,8 +481,27 @@ export namespace loadProjectPlugins {
         specifier,
         path.join(baseDir, "package.json"),
       );
-      const { conditions, request } =
-        PluginPackageResolution.selectPluginRequest(specifier, baseDir);
+      const taken = (): EntryLookup["inputs"] => {
+        const inputs = recorder.takeInputs();
+        if (reads !== undefined)
+          for (const input of inputs) reads.add(input.resolved);
+        return inputs;
+      };
+      let selection: ReturnType<
+        typeof PluginPackageResolution.selectPluginRequest
+      >;
+      try {
+        selection = PluginPackageResolution.selectPluginRequest(
+          specifier,
+          baseDir,
+        );
+      } catch (error) {
+        // The places without the package are where an install puts it.
+        recorder.endResolution(resolution, undefined, error);
+        taken();
+        throw error;
+      }
+      const { conditions, request } = selection;
       recorder.endResolution(
         resolution,
         request,
@@ -454,7 +509,7 @@ export namespace loadProjectPlugins {
         conditions ?? requireConditions(),
       );
       recorder.verify();
-      const found = { inputs: recorder.takeInputs(), request };
+      const found = { inputs: taken(), request };
       lookups.set(key, found);
       return found;
     };
@@ -557,6 +612,7 @@ export namespace loadProjectPlugins {
       version: ttscBuildLabel(),
       print: options.print,
       additionalProjectRoots,
+      reads,
     };
     const evaluated = withPluginLoaderEnv(
       () =>
@@ -730,6 +786,8 @@ export namespace loadProjectPlugins {
         ...candidate,
         ...resolvePluginGoModule(candidate.source, candidate.label),
       }));
+    // From here on the plugins' own sources are what a failure is repaired in.
+    reads?.clear();
     // One reading of each source directory, shared by package selection and
     // every build below and reported as the state the binaries were keyed on.
     const sourceDigests = cache.sourceDigests;
@@ -1775,6 +1833,9 @@ function loadPluginEntry(
     effectiveEnv,
     descriptorCache,
   );
+  if (descriptorCache.reads !== undefined)
+    for (const input of loaded.inputs)
+      descriptorCache.reads.add(path.resolve(input));
   const plugin = PluginDescriptorAdmission.descriptor(
     loaded.descriptor,
     specifier,
@@ -1863,6 +1924,9 @@ interface DescriptorCacheOptions {
 
   /** Receives what an evaluation printed; standard error by default. */
   print?: (output: Buffer) => void;
+
+  /** Receives what the evaluations read, for a watch that waits for a repair. */
+  reads?: Set<string>;
 
   /** This ttsc build's version. */
   version: string;
@@ -2173,7 +2237,8 @@ function loadCommonJsDescriptor(
     }
     const failure = commonJsDescriptorProcessFailure(result, request);
     if (failure !== undefined) {
-      const reason = pluginDescriptorFailureReason(out);
+      const { reason, retryWithTtsx: loadable } =
+        readPluginDescriptorFailure(out);
       // Output is held back only for a retry that will run: a script descriptor,
       // or an installation without ttsx, ends with this attempt.
       const retryWithTtsx =
@@ -2181,7 +2246,7 @@ function loadCommonJsDescriptor(
         node !== undefined &&
         ttsx !== undefined &&
         ttsx.length !== 0 &&
-        commonJsDescriptorRetryWithTtsx(out);
+        loadable;
       if (!retryWithTtsx)
         replayEvaluationDiagnostics(diagnostics, descriptorCache.print);
       throw new CommonJsDescriptorLoadError(
@@ -2286,6 +2351,9 @@ function loadCommonJsDescriptor(
       parsed.startupPreloadFiles,
     );
     return evaluation;
+  } catch (error) {
+    rememberFailedReads(descriptorCache, request, out, inputsOut);
+    throw error;
   } finally {
     removeEvaluationTempDir(dir);
   }
@@ -2422,17 +2490,21 @@ function omitUnstableHostInputHashes(
   return hashes;
 }
 
-/** Read the isolated loader's explicit retry classification. */
-function commonJsDescriptorRetryWithTtsx(file: string): boolean {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
-    return (
-      PluginPackageResolution.isRecord(parsed) &&
-      parsed.__ttscRetryWithTtsx === true
-    );
-  } catch {
-    return false;
-  }
+/**
+ * Tell a watch what an evaluation read that gave no descriptor
+ * (samchon/ttsc#3903). The evaluator reports each input as soon as a resolution
+ * settles, so the records stand however it ended.
+ */
+function rememberFailedReads(
+  { reads }: DescriptorCacheOptions,
+  request: string,
+  out: string,
+  inputsOut: string,
+): void {
+  if (reads === undefined) return;
+  const { inputs } = readTtsxDescriptorInputs(inputsOut, request, undefined);
+  for (const file of [...inputs, ...readPluginDescriptorFailure(out).inputs])
+    reads.add(path.resolve(file));
 }
 
 function commonJsDescriptorProcessFailure(
@@ -2577,7 +2649,7 @@ function loadDescriptorViaTtsx(
     if (processFailure) {
       // The descriptor's stack is on the user's stderr by now. A reason a
       // caller can act on arrives through the result file instead.
-      const reason = pluginDescriptorFailureReason(out);
+      const { reason } = readPluginDescriptorFailure(out);
       throw reason === ""
         ? processFailure
         : new Error(`${processFailure.message}
@@ -2626,6 +2698,9 @@ ${reason}`);
     )
       keepDescriptorEvaluation(entry, evaluation, diagnostics, []);
     return evaluation;
+  } catch (error) {
+    rememberFailedReads(descriptorCache, request, out, inputsOut);
+    throw error;
   } finally {
     removeEvaluationTempDir(dir);
   }
@@ -2805,6 +2880,18 @@ function readTtsxDescriptorInputs(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Join the failure of a load with that of telling a watch what repairs it. */
+function unpublished(
+  error: unknown,
+  what: string,
+  publicationError: unknown,
+): AggregateError {
+  return new AggregateError(
+    [error, publicationError],
+    `${errorMessage(error)}\nttsc: could not publish ${what}: ${errorMessage(publicationError)}`,
+  );
 }
 
 function withPluginLoaderEnv<T>(

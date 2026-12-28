@@ -118,6 +118,8 @@ export function test_plugin_load_names_every_source_before_a_build_can_fail(): v
             TTSC_TSGO_BINARY: undefined,
             TTSC_TSGO_SOURCE: undefined,
           }),
+          onProjectInputs: () =>
+            assert.fail("a load that named its sources is repaired in them"),
           onWatchInputs: (inputs) => {
             handoffs.push({ builds, inputs: [...inputs] });
           },

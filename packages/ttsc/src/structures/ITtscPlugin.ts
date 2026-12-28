@@ -42,6 +42,10 @@ export interface ITtscPlugin {
    * plugin reads outside the TypeScript reference graph. Missing paths are
    * valid: they represent higher-priority discovery candidates whose later
    * creation must invalidate a resident transform.
+   *
+   * A factory that throws returns no descriptor. It can put the same list on
+   * the error it throws, also under the name `hostInputs`. `ttsc --watch` then
+   * builds again when one of those files changes.
    */
   hostInputs?: string[];
 

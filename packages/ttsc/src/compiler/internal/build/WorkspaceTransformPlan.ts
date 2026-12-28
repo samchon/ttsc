@@ -82,6 +82,7 @@ export namespace WorkspaceTransformPlan {
     load(
       tsconfig: string,
       publish?: Publish,
+      repair?: RunBuildOptions["onProjectInputs"],
     ): WatchInputPublication.Sequence<Owner>;
   }
 
@@ -638,6 +639,7 @@ export namespace WorkspaceTransformPlan {
     let project = 0;
     for (const tsconfig of configs) {
       let owner: Owner;
+      let repairs: readonly string[] = [];
       let selected: readonly string[] = [];
       try {
         owner = yield* operations.load(
@@ -661,14 +663,20 @@ export namespace WorkspaceTransformPlan {
                   repaired,
                 );
               },
+          inputs === undefined
+            ? undefined
+            : ({ files }) => {
+                repairs = files;
+              },
         );
       } catch (error) {
         if (inputs)
-          joinWorkspaceInput(
-            inputs,
-            tsconfig,
-            observeWorkspaceInput(tsconfig, "sha256:"),
-          );
+          for (const file of [tsconfig, ...repairs])
+            joinWorkspaceInput(
+              inputs,
+              file,
+              observeWorkspaceInput(file, "sha256:"),
+            );
         throw error;
       }
       if (inputs) {
