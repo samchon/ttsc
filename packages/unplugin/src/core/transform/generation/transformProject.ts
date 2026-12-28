@@ -277,19 +277,12 @@ export async function transformProject(props: {
       return cached;
     }
     if (disposition.kind === "terminal") {
-      const validation = TRANSFORM_FAILED_GENERATION_VALIDATIONS.get(
-        cached.result,
-      );
-      if (validation === undefined) {
-        disposeCachedTransform(cached);
-        throw new Error(
-          "ttsc: failed transform generation has no retry validation baseline",
-        );
-      }
+      // No complete snapshot ends here, and every other capture records its
+      // validation.
       throw createUnstableGenerationError(
         props.projectRoot ?? path.dirname(props.tsconfig),
         attempts,
-        validation,
+        TRANSFORM_FAILED_GENERATION_VALIDATIONS.get(cached.result)!,
       );
     }
     disposeCachedTransform(cached);

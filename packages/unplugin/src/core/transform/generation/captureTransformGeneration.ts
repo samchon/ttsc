@@ -262,7 +262,7 @@ export async function captureTransformGeneration(props: {
   let sharedClaim:
     | Extract<TtscSharedCompileClaim, { kind: "compile" }>
     | undefined;
-  let captured: TtscCachedProjectTransform | undefined;
+  let captured!: TtscCachedProjectTransform;
   let captureFailed = false;
   const compileTrace = traceInvocation();
   try {
@@ -1261,9 +1261,6 @@ export async function captureTransformGeneration(props: {
       });
       throw error;
     }
-  }
-  if (captured === undefined) {
-    throw new Error("ttsc: transform generation capture produced no result");
   }
   transferCaptureClockReference(captured, clockReferenceDirectory);
   return captured;
