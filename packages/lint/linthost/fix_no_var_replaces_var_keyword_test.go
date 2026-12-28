@@ -6,7 +6,8 @@ import "testing"
 //
 // The noVar fixer is intentionally token-scoped: it should replace only the
 // declaration keyword and leave declarations, spacing, and trailing code
-// untouched.
+// untouched. The name has one binding and no read before it, so no refusal of
+// the family applies.
 //
 // 1. Parse a source file with one `var` declaration.
 // 2. Apply the noVar finding's text edit through the disk-backed fixer.
