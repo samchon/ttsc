@@ -21,9 +21,9 @@ import (
 // 2. Resolve from the config file and the project root.
 // 3. Compare with the compiler the layout places, or with none.
 //
-// @evidence contracts/testing.md#behavioral-verification For ten layouts the resolver returns the exact executable path the fixture wrote, or nothing. It reaches a compiler beside the config, one at the project root only, one beside the real directory of an install linked by an absolute or a relative target and one whose manifest starts with a byte order mark. It keeps a pinned path verbatim and refuses an install without TypeScript, platform package or executable.
+// @evidence contracts/testing.md#behavioral-verification For twelve layouts the resolver returns the exact executable path the fixture wrote, or nothing. It reaches a compiler beside the config, one at the project root only, one beside the real directory of an install linked by an absolute or a relative target and one whose manifest starts with a byte order mark. It keeps a pinned path verbatim. It refuses an unreadable manifest of the project or the install, and an install without TypeScript, platform package or executable.
 // @evidence contracts/testing.md#independent-expectations The fixture lays out npm's typescript manifest and platform package itself, and pnpm's store places that package beside the real directory, not the link. Node skips a byte order mark in package.json. The platform names have their own literal table.
-// @evidence contracts/testing.md#distinguishing-cases The nested and the pinned row each compete with a usable root install. The marked manifest differs from the plain one by U+FEFF alone. Each incomplete row removes one more part than the next. Native aliases beside a JavaScript compiler have their own case.
+// @evidence contracts/testing.md#distinguishing-cases The nested and the pinned row each compete with a usable root install. The marked manifest differs from the plain one by U+FEFF alone. Each unreadable manifest lies in an otherwise usable install. Each incomplete row removes one more part than the next. Native aliases beside a JavaScript compiler have their own case.
 // @evidence contracts/testing.md#execution-ownership The resolver runs in the Go test process over manifests and empty executables. Two rows link a directory, on Windows through a junction where a symbolic link is refused. No compiler is started.
 func TestResolveConfigTsgoFollowsTheConfigThenTheProject(t *testing.T) {
   platform, arch := shared.BannerNodePlatformPair()
@@ -82,6 +82,18 @@ func TestResolveConfigTsgoFollowsTheConfigThenTheProject(t *testing.T) {
       pinned := filepath.Join(base, "pinned", "tsc")
       t.Setenv("TTSC_TSGO_BINARY", pinned)
       return pinned
+    }},
+    {"below a manifest that does not parse", "project/banner.config.ts", func(t *testing.T, base string) string {
+      root := filepath.Join(base, "project")
+      shared.SeedProjectTypeScript(t, root)
+      shared.WriteFile(t, filepath.Join(root, "package.json"), `{`)
+      return ""
+    }},
+    {"behind an install whose manifest does not parse", "project/banner.config.ts", func(t *testing.T, base string) string {
+      root := filepath.Join(base, "project")
+      shared.SeedProjectTypeScript(t, root)
+      shared.WriteFile(t, filepath.Join(root, "node_modules", "typescript", "package.json"), `{`)
+      return ""
     }},
     {"without typescript", "project/banner.config.ts", func(t *testing.T, base string) string {
       requireNoAmbientInstall(t, base, "typescript")

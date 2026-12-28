@@ -61,3 +61,6 @@ func bannerRelativeImportSpecifier(fromDir, location string) (string, error)
 
 //go:linkname bannerShouldRunTtsxThroughNode github.com/samchon/ttsc/packages/banner/driver.shouldRunTtsxThroughNode
 func bannerShouldRunTtsxThroughNode(binary string) bool
+
+//go:linkname bannerResolveDirLink github.com/samchon/ttsc/packages/banner/driver.resolveDirLink
+func bannerResolveDirLink(dir string) string

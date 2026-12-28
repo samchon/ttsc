@@ -38,6 +38,12 @@ type pathsPathPattern struct {
   targets []string
 }
 
+// registeredPlugins reads the registrations of this test process. The paths
+// driver is the first, because this package imports it.
+//
+//go:linkname registeredPlugins github.com/samchon/ttsc/packages/ttsc/driver.registeredPlugins
+func registeredPlugins() []any
+
 //go:linkname pathsNewRewriter github.com/samchon/ttsc/packages/paths/driver.newRewriter
 func pathsNewRewriter(prog *driver.Program) *pathsRewriter
 

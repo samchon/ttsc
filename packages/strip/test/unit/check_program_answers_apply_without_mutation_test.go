@@ -21,10 +21,12 @@ import (
 //     printed.
 //  2. Repeat with an inline config key strip rejects and require
 //     CheckLinkedPlugins to return the same error ApplyLinkedPlugins returns.
+//  3. Ask for the projection of a resident host with that key and require the
+//     same reason.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Programs run CheckLinkedPlugins and ApplyLinkedPlugins; a CheckProgram that rewrote the AST leaves no debugger statement in the printed source, and one that diverged from ApplyProgram's config failure returns a different error.
 // @evidence contracts/testing.md#independent-expectations The authored fixture text fixes what an unmutated print contains, and ApplyLinkedPlugins of an equivalent fresh Program is the oracle for the failure.
-// @evidence contracts/testing.md#distinguishing-cases Owns the success and config-failure outcomes of CheckProgram; TestCommandChecksAndBuildsAProject owns the one-shot check command and the utility check-serve tests own residency.
+// @evidence contracts/testing.md#distinguishing-cases Owns the success and config-failure outcomes of CheckProgram and the config failure of the projection; TestCommandChecksAndBuildsAProject owns the one-shot check command and the utility check-serve tests own residency.
 // @evidence contracts/testing.md#execution-ownership A Go unit in the strip test package, whose driver import registers strip at registry index zero; the linked manifest is set with t.Setenv and no host binary runs.
 func TestCheckProgramAnswersApplyWithoutMutation(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
@@ -72,5 +74,15 @@ func TestCheckProgramAnswersApplyWithoutMutation(t *testing.T) {
   applied := load(rejected).ApplyLinkedPlugins()
   if checked == nil || applied == nil || checked.Error() != applied.Error() {
     t.Fatalf("CheckProgram %v differs from ApplyProgram %v", checked, applied)
+  }
+  registered := registeredPlugins()[0].(interface {
+    SourceTransform(driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error)
+  })
+  project, projected := registered.SourceTransform(driver.PluginContext{
+    Cwd:   root,
+    Entry: driver.PluginEntry{Config: map[string]any{"transform": "@ttsc/strip", "calls": []any{"console.log"}}},
+  })
+  if project != nil || projected == nil || !strings.Contains(applied.Error(), projected.Error()) {
+    t.Fatalf("SourceTransform %v differs from ApplyProgram %v", projected, applied)
   }
 }

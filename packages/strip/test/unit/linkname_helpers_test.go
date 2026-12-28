@@ -165,3 +165,9 @@ func stripLoadStripConfigFileWithInputs(edge configLoaderEdge, location, resolut
 
 //go:linkname stripRelativeImportSpecifier github.com/samchon/ttsc/packages/strip/driver.stripRelativeImportSpecifier
 func stripRelativeImportSpecifier(fromDir, location string) (string, error)
+
+//go:linkname stripResolveDirLink github.com/samchon/ttsc/packages/strip/driver.stripResolveDirLink
+func stripResolveDirLink(dir string) string
+
+//go:linkname stripSetEnv github.com/samchon/ttsc/packages/strip/driver.stripSetEnv
+func stripSetEnv(env []string, key, value string) []string

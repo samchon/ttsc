@@ -208,6 +208,7 @@ func TestConfigLoaderProcess(t *testing.T) {
       {answer[:40], nil, "parse KIND output: unexpected end of JSON input"},
       {`printed` + answer, nil, "parse KIND output: invalid character 'p' looking for beginning of value"},
       {strings.Replace(answer, `"value":{"calls":[],"statements":["debugger"]},`, "", 1), nil, "parse KIND output: " + observations},
+      {strings.Replace(answer, `"value":{"calls":[],"statements":["debugger"]}`, `"value":1e999`, 1), nil, "parse KIND output: json: cannot unmarshal number 1e999 into Go value of type float64"},
       {strings.Replace(answer, `"complete":true,`, "", 1), nil, "parse KIND output: " + observations},
       {strings.Replace(answer, `"hashes"`, `"other"`, 1), nil, "parse KIND output: " + observations},
       {strings.Replace(answer, `"inputs"`, `"other"`, 1), nil, "parse KIND output: " + observations},
@@ -276,6 +277,16 @@ func TestConfigLoaderProcess(t *testing.T) {
       t.Errorf("step %d: %d files were written after the failure", step, writes)
     }
     requireNoDirectory(want)
+  }
+  // A relative directory has no way to the config that an import could take.
+  astray := edgeOf(func(*exec.Cmd) ([]byte, error) {
+    t.Error("a process started without an import of the config")
+    return nil, nil
+  })
+  astray.createDirectory = func(string) (string, error) { return "ttsc-absent-loader", nil }
+  astray.linkModules = func(string, string) error { return nil }
+  if _, err := load(astray, typed); err == nil || !strings.Contains(err.Error(), "resolve relative config import "+typed) {
+    t.Errorf("a relative loader directory: %v", err)
   }
   // The edge is empty: a relative path is refused before anything outside.
   if _, err := stripLoadStripConfigFileWithInputs(configLoaderEdge{}, "strip.config.ts", root); err == nil || !strings.Contains(err.Error(), "resolve relative config import strip.config.ts") {
