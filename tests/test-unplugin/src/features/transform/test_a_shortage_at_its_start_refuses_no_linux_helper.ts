@@ -18,7 +18,7 @@ import { supplyHelperProcess } from "../../internal/watch-broker/supplyHelperPro
  *
  * @evidence contracts/testing.md#behavioral-verification The real opener runs over a supplied `spawn` that throws once, and the starts are counted.
  * @evidence contracts/testing.md#independent-expectations A shortage passes and says nothing about the binary. A binary that the system does not permit to run stays that way.
- * @evidence contracts/testing.md#distinguishing-cases Four shortages against a refused permission, an unknown binary format and an error without a code.
+ * @evidence contracts/testing.md#distinguishing-cases Five shortages against a refused permission, an unknown binary format and an error without a code.
  * @evidence contracts/testing.md#execution-ownership One in-process unit for the Linux path on every system. No process runs, and the holder of the process is restored.
  */
 export function test_a_shortage_at_its_start_refuses_no_linux_helper(): void {
@@ -29,6 +29,7 @@ export function test_a_shortage_at_its_start_refuses_no_linux_helper(): void {
       ["EAGAIN", true],
       ["EMFILE", true],
       ["ENFILE", true],
+      ["ENOBUFS", true],
       ["ENOMEM", true],
       ["EACCES", false],
       ["ENOEXEC", false],

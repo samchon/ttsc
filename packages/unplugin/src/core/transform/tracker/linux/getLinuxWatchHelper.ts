@@ -1,5 +1,6 @@
 import readline from "node:readline";
 import { resolveBinary } from "ttsc/binary";
+import { StartedChild } from "ttsc/internal/process";
 
 import { traceProcessSpawn } from "../../../tracing/traceProcessSpawn";
 import { stopWatchHelper } from "../stopWatchHelper";
@@ -73,9 +74,7 @@ export function getLinuxWatchHelper(
   }
   // Node throws some errors of a start and reports the others at the child.
   const refuse = (cause: unknown): void => {
-    const code = (cause as NodeJS.ErrnoException | null | undefined)?.code;
-    if (code === undefined || !SHORTAGES.has(code))
-      LINUX_WATCH_HELPER.refused.add(binary);
+    if (!StartedChild.isShortage(cause)) LINUX_WATCH_HELPER.refused.add(binary);
   };
   let child;
   try {
@@ -128,11 +127,3 @@ export function getLinuxWatchHelper(
   LINUX_WATCH_HELPER.current = helper;
   return helper;
 }
-
-/** What `spawn` reports when the system lacks a descriptor or a process slot. */
-const SHORTAGES: ReadonlySet<string> = new Set([
-  "EAGAIN",
-  "EMFILE",
-  "ENFILE",
-  "ENOMEM",
-]);
