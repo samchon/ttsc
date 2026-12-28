@@ -62,10 +62,6 @@ func NodeText(n *Node) string {
     var parts []string
     for n != nil && n.Kind == KindQualifiedName {
       qn := n.AsQualifiedName()
-      if qn == nil {
-        n = nil
-        break
-      }
       if qn.Right != nil {
         if text := qn.Right.Text(); text != "" {
           parts = append(parts, text)
