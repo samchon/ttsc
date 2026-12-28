@@ -2,7 +2,7 @@
 
 Architecture-boundary rules that enforce import direction and module visibility between configured source-path _elements_ (layers, features, apps in a monorepo).
 
-`element-types`, `entry-point`, `no-private` and `no-unknown` check `import` and `export ... from` declarations. They follow each specifier to the real `.ts`/`.tsx`/`.d.ts` file before classification. That includes a dotted name such as `./user.service`, a JavaScript extension such as `./index.js` that stands for `index.ts`, and a `paths` alias such as `@/user`. An alias is followed to a file that has an `import` or an `export`.
+`element-types`, `entry-point`, `no-private` and `no-unknown` check `import` and `export ... from` declarations. They follow each specifier to the real `.ts`/`.tsx`/`.d.ts` file before classification. That includes a dotted name such as `./user.service`, a JavaScript extension such as `./index.js` that stands for `index.ts`, and a `paths` alias such as `@/user`.
 
 An import that resolves to a file outside `node_modules` is local, also when the file lies outside the project directory. `external` checks the specifiers that are neither relative nor local. `dependencies` reads both and more forms of an import.
 

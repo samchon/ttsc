@@ -14,7 +14,7 @@ import "testing"
 //  3. Require only the file under a policy on the element, and only the package
 //     under a policy on external sources.
 //
-// @evidence contracts/testing.md#behavioral-verification The rule runs with the checker of a real Program and returns its findings.
+// @evidence contracts/testing.md#behavioral-verification The rule runs over a real Program and returns its findings.
 // @evidence contracts/testing.md#independent-expectations TypeScript documents an ambient module as the description of code that lies elsewhere, and the folder of each file decides its element.
 // @evidence contracts/testing.md#distinguishing-cases Both imports resolve to a declaration in the same folder, one by an ambient module and one by a file, and each policy reports exactly one.
 // @evidence contracts/testing.md#execution-ownership runBoundaryRuleProgram loads the authored files into a Program in the lint Go process.

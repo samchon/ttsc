@@ -36,7 +36,7 @@ func TestLintPackagesAllocateByBatch(t *testing.T) {
         entry.astFindings = []*Finding{ast}
         entry.hasTypeRules, entry.typeFindingsValid = true, true
         entry.typeFindings = []*Finding{types}
-        entry.hasObservedRules, entry.observedTypesValid = true, true
+        entry.hasObservedRules = true
         entry.observedIndex = cycle.importTargets()
         entry.observedFindings = []*Finding{observed}
         want = append(want, ast, types, observed)

@@ -822,7 +822,7 @@ func (p *program) runFileRules(engine *Engine, files []*shimast.SourceFile) []*F
 // consumerAffected returns the files whose cached type-scoped findings engine
 // must recompute.
 func (p *program) consumerAffected(engine *Engine) affectedFileSet {
-  if p.fileCache == nil || (!engine.hasTypeScopedRules && !engine.observedReadsTypes) {
+  if p.fileCache == nil || !engine.hasTypeScopedRules {
     return allFilesAffected()
   }
   return p.affectedFiles()
@@ -877,6 +877,7 @@ func (p *program) packageLint(
     affected:         affected,
     cycle:            cycle,
     compiler:         compiler,
+    modules:          programModules{p.tsProgram},
   }
 }
 

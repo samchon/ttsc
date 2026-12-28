@@ -41,15 +41,9 @@ func (boundariesNoPrivate) Visits() []shimast.Kind    { return []shimast.Kind{sh
 func (boundariesNoUnknown) Visits() []shimast.Kind    { return []shimast.Kind{shimast.KindSourceFile} }
 func (boundariesDependencies) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 
-// These four rules resolve relative import specifiers on disk, so their findings
-// depend on external filesystem state beyond the SourceFile AST.
-func (boundariesElementTypes) ReadsExternalState() bool { return true }
-func (boundariesEntryPoint) ReadsExternalState() bool   { return true }
-func (boundariesNoPrivate) ReadsExternalState() bool    { return true }
-func (boundariesNoUnknown) ReadsExternalState() bool    { return true }
-
-// The checker resolves the specifiers that are not relative.
-func (boundariesRule) NeedsTypeChecker() bool { return true }
+// The rules follow a relative specifier on disk and any other one through the
+// Program, so their findings depend on more than the text of the file.
+func (boundariesRule) ReadsExternalState() bool { return true }
 
 func (boundariesElementTypes) Check(ctx *Context, node *shimast.Node) {
   opts := decodeBoundariesOptionsCached(ctx).options
@@ -348,33 +342,13 @@ func collectBoundaryPolicyDependenciesCached(ctx *Context, node *shimast.Node) [
 }
 
 // resolveBoundaryModule returns the file of the project that an import names. The
-// checker follows an alias. A file below node_modules belongs to a package.
+// Program follows an alias. A file below node_modules belongs to a package.
 func resolveBoundaryModule(ctx *Context, dependency boundaryDependency) (string, bool) {
   if dependency.relative {
     return resolveBoundaryImportCached(ctx, string(ctx.File.FileName()), dependency.specifier)
   }
-  path, ok := checkedBoundaryModule(ctx, dependency.node)
+  path, ok := ctx.moduleFile(dependency.node)
   return path, ok && !boundaryPathHasSegment(path, "node_modules")
-}
-
-// checkedBoundaryModule returns the file that the checker resolves a specifier
-// to. A file without an import or an export is no module to it.
-func checkedBoundaryModule(ctx *Context, specifier *shimast.Node) (string, bool) {
-  if ctx.Checker == nil {
-    return "", false
-  }
-  symbol := ctx.Checker.GetSymbolAtLocation(specifier)
-  if symbol == nil {
-    return "", false
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    // The symbol of a file that is a module is declared by the file. One of
-    // `declare module "m"` is not, and that text only describes the package.
-    if declaration.Kind == shimast.KindSourceFile {
-      return filepath.Clean(string(declaration.AsSourceFile().FileName())), true
-    }
-  }
-  return "", false
 }
 
 func boundaryPathHasSegment(path, segment string) bool {

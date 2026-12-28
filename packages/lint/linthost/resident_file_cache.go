@@ -60,12 +60,13 @@ type cachedFileLint struct {
   hasObservedRules bool
   observedFindings []*Finding
   observedTargets  []*importTarget
+  // observedModules holds what the Program resolved the asked specifiers to.
+  observedModules []moduleAnswer
   // observedIndex and observedVersion name the import target index and its
   // version when the findings were made or their targets last confirmed.
-  observedIndex      *importTargets
-  observedVersion    uint64
-  observedTypesValid bool
-  observedUnwatched  bool
+  observedIndex     *importTargets
+  observedVersion   uint64
+  observedUnwatched bool
 }
 
 // countImports accounts for a result entering or leaving a file cache.
@@ -155,18 +156,18 @@ func (c *residentFileLintCache) invalidateAffectedTypeFindings(affected affected
   defer c.mu.Unlock()
   if !affected.allAffected {
     for file := range affected.files {
-      if entry, ok := c.entries[file]; ok && (entry.typeFindingsValid || entry.observedTypesValid) {
+      if entry, ok := c.entries[file]; ok && entry.typeFindingsValid {
         entry.typeFindings = nil
-        entry.typeFindingsValid, entry.observedTypesValid = false, false
+        entry.typeFindingsValid = false
         c.entries[file] = entry
       }
     }
     return
   }
   for file, entry := range c.entries {
-    if entry.typeFindingsValid || entry.observedTypesValid {
+    if entry.typeFindingsValid {
       entry.typeFindings = nil
-      entry.typeFindingsValid, entry.observedTypesValid = false, false
+      entry.typeFindingsValid = false
       c.entries[file] = entry
     }
   }
@@ -209,6 +210,17 @@ func (c *residentFileLintCache) confirmImports(index *importTargets, files []*sh
   for _, file := range files {
     entry, ok := c.entries[file]
     if !ok || entry.hasObservedRules && (entry.observedIndex != index || !index.confirmTargets(entry.observedTargets)) {
+      return false
+    }
+  }
+  return true
+}
+
+// confirmModules reports whether the Program still resolves what the observed
+// rules of files asked it for to the same files.
+func (c *residentFileLintCache) confirmModules(modules programModules, files []*shimast.SourceFile) bool {
+  for _, file := range files {
+    if !modules.stand(file, c.entries[file].observedModules) {
       return false
     }
   }
@@ -293,8 +305,8 @@ func (c *residentFileLintCache) updateObserved(file *shimast.SourceFile, entry c
     c.keepImports(&entry)
     current.observedFindings = entry.observedFindings
     current.observedTargets = entry.observedTargets
+    current.observedModules = entry.observedModules
     current.observedIndex, current.observedVersion = entry.observedIndex, entry.observedVersion
-    current.observedTypesValid = entry.observedTypesValid
     current.observedUnwatched = entry.observedUnwatched
     c.entries[file] = current
   }

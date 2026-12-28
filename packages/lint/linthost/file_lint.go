@@ -43,6 +43,8 @@ type packageLint struct {
   cycle    *cycleMemo
   // compiler describes the Program of files. It is empty without one.
   compiler ruleCompilerOptions
+  // modules answers for the Program of files. It is empty without one.
+  modules programModules
   // unwatched reports a file whose rules read state nothing confirms between
   // cycles, so the package's result cannot stand as a whole.
   unwatched atomic.Bool
@@ -256,7 +258,7 @@ func (f *fileLint) observedStands() bool {
   if entry.observedUnwatched || entry.observedIndex != index {
     return false
   }
-  if f.lint.engine.observedReadsTypes && (!entry.observedTypesValid || f.lint.affected.contains(f.file)) {
+  if !f.lint.modules.stand(f.file, entry.observedModules) {
     return false
   }
   if entry.observedVersion == index.version {
@@ -278,20 +280,19 @@ func (f *fileLint) recordObserved(findings []*Finding) {
   f.lint.cache.observedRuns.Add(1)
   entry := &f.entry
   entry.observedFindings = append([]*Finding(nil), findings...)
-  entry.observedTypesValid = true
   entry.observedIndex = f.lint.cycle.importTargets()
   entry.observedVersion = entry.observedIndex.version
-  entry.observedUnwatched = f.syntax.external.unwatched || f.typed.external.unwatched
+  // No observed rule asks for types, so the syntax walk made all the reads.
+  external := &f.syntax.external
+  entry.observedUnwatched = external.unwatched
   if entry.observedUnwatched {
     f.lint.unwatched.Store(true)
   }
-  entry.observedTargets = make([]*importTarget, 0, len(f.syntax.external.targets)+len(f.typed.external.targets))
-  for _, target := range f.syntax.external.targets {
+  entry.observedTargets = make([]*importTarget, 0, len(external.targets))
+  for _, target := range external.targets {
     entry.observedTargets = append(entry.observedTargets, target)
   }
-  for _, target := range f.typed.external.targets {
-    entry.observedTargets = append(entry.observedTargets, target)
-  }
+  entry.observedModules = f.lint.modules.answers(f.file, external.modules)
 }
 
 // run walks the file once with the rules of passes. Binding and assembling stay

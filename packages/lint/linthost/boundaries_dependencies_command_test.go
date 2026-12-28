@@ -10,7 +10,7 @@ import (
 // TestBoundariesDependenciesReportsThroughCheckCommand verifies the production
 // command front door surfaces unified policy diagnostics.
 //
-// This ordinary-source fixture composes JSON config loading, checker-backed
+// This ordinary-source fixture composes JSON config loading, Program-backed
 // rule execution and diagnostic rendering through the command router. It uses
 // the same manifest and `lint.config.json` path as a consuming ttsc project.
 //

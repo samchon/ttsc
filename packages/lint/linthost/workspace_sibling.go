@@ -339,12 +339,14 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
   }, siblingDir, l.config), l.files, results)
 
   // A whole-sibling hit skips file lookup. A borrowed check still needs
-  // the import proofs of just these files before taking their findings.
+  // the import proofs of just these files before taking their findings. A new
+  // Program can resolve the same specifier to another file.
   standing := func() bool { return engine.standingProjectResults(evaluation) }
   if l.state != nil {
     l.links = prog.linksFor(engine, l.files)
     if l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), l.links, standing) &&
-      (!engine.hasObservedRules || l.state.fileCache.confirmImports(prog.importTargets, l.files)) {
+      (!engine.hasObservedRules || l.state.fileCache.confirmImports(prog.importTargets, l.files) &&
+        l.state.fileCache.confirmModules(programModules{prog.tsProgram}, l.files)) {
       l.state.wholeHits.Add(1)
       l.state.cachedLinks = l.links
       l.findings = l.state.cachedFindings

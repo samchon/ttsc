@@ -24,13 +24,13 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Real resident cycles report the boundary findings a cold check of the same files reports.
 // @evidence contracts/testing.md#independent-expectations The element patterns and the files on disk decide each finding; counts follow from the imports a change touches.
-// @evidence contracts/testing.md#distinguishing-cases Unchanged cycles, body edits and unrelated files separate reuse from created, deleted, shadowing, renamed, linked and out-of-Program targets, import edits and option changes, with a syntax rule and a type-aware one.
+// @evidence contracts/testing.md#distinguishing-cases Unchanged cycles, body edits and unrelated files separate reuse from created, deleted, shadowing, renamed, linked and out-of-Program targets, import edits and option changes, with a rule that reads the disk and one that asks the Program.
 // @evidence contracts/testing.md#execution-ownership In-process cycles over a temporary project; counters belong to the state under test.
 func TestResidentBoundaryRulesFollowMovedTargetsOnly(t *testing.T) {
   runBesideOthers(t)
   for name, rule := range map[string]string{
-    "syntax": "boundaries/element-types",
-    "types":  "boundaries/dependencies",
+    "disk":    "boundaries/element-types",
+    "program": "boundaries/dependencies",
   } {
     t.Run(name, func(t *testing.T) {
       root := realProjectPath(t.TempDir())
@@ -148,8 +148,8 @@ func TestResidentBoundaryRulesFollowMovedTargetsOnly(t *testing.T) {
         t.Fatalf("a sibling of a target walked %d files", walked)
       }
 
-      // The type-aware rule reads the module the Program holds, which a request
-      // that names no change leaves alone.
+      // boundaries/dependencies reads the resolution the Program holds, which a
+      // request that names no change leaves alone.
       shadowed := 1
       if rule == "boundaries/dependencies" {
         shadowed = 0
@@ -166,12 +166,12 @@ func TestResidentBoundaryRulesFollowMovedTargetsOnly(t *testing.T) {
         t.Fatalf("deleting it walked %d files, want %d", walked, shadowed)
       }
 
-      // A script the Program does not hold is still a target.
+      // A script whose source the Program does not hold is still a target.
       if err := os.Rename(filepath.Join(shared, "script.js"), filepath.Join(shared, "renamed.js")); err != nil {
         t.Fatal(err)
       }
-      if walked, _, _ := cycle("a renamed script", serveCheckRequest{}); walked != 1 {
-        t.Fatalf("a renamed script walked %d files, want 1", walked)
+      if walked, _, _ := cycle("a renamed script", serveCheckRequest{}); walked != shadowed {
+        t.Fatalf("a renamed script walked %d files, want %d", walked, shadowed)
       }
 
       if err := os.RemoveAll(linked); err != nil {
@@ -184,9 +184,13 @@ func TestResidentBoundaryRulesFollowMovedTargetsOnly(t *testing.T) {
 
       writeFile(t, edited, source("../private/other", 1))
       // The edited file and the one its import adds to the Program. The new
-      // Program also drops the module behind the redirected link, which moves the
-      // importer of that module for the type-aware rule.
-      stderr = expect("an import edit", serveCheckRequest{Changed: []string{edited}}, 3-shadowed, 1)
+      // Program also resolves neither the renamed script nor the module behind the
+      // redirected link, so the importers of both run for the rule that asked it.
+      walked, resolved := 2, 1
+      if rule == "boundaries/dependencies" {
+        walked, resolved = 4, 2
+      }
+      stderr = expect("an import edit", serveCheckRequest{Changed: []string{edited}}, walked, resolved)
       blames("an import edit", stderr, "name", true)
 
       configure("shared", "private")

@@ -144,17 +144,13 @@ func TestBoundariesCycleMemoAndSharedElementsClassification(t *testing.T) {
   if runs := cache.observedRuns.Load(); runs != 1 {
     t.Fatalf("two runs walked the file %d times for boundary rules, want 1", runs)
   }
-  // A cycle can invalidate a file's types without linting the file, as after an
-  // error. The next cycle no longer lists the file as affected.
-  engine.observedReadsTypes = true
+  // The rule asks for no type, so a file whose types moved keeps its findings.
   cache.invalidateAffectedTypeFindings(affectedFileSet{files: map[*shimast.SourceFile]struct{}{sf: {}}})
-  for _, run := range []string{"after its types moved", "with its types unchanged"} {
-    if findings := lint(affectedFileSet{}); len(findings) != 1 {
-      t.Fatalf("the run %s has %d boundary findings, want 1", run, len(findings))
-    }
-    if runs := cache.observedRuns.Load(); runs != 2 {
-      t.Fatalf("the file was walked %d times by the run %s, want 2", runs, run)
-    }
+  if findings := lint(allFilesAffected()); len(findings) != 1 {
+    t.Fatalf("the run after its types moved has %d boundary findings, want 1", len(findings))
+  }
+  if runs := cache.observedRuns.Load(); runs != 1 {
+    t.Fatalf("the file was walked %d times after its types moved, want 1", runs)
   }
   cache.prune(nil)
   if cache.size() != 0 {

@@ -252,6 +252,7 @@ type Context struct {
   cycleMemo      *cycleMemo
   astCache       *fileASTCache
   external       *externalReads
+  modules        programModules
   patterns       *userPatternCache
   // compiler answers for the options Checker works with, and is empty where
   // Checker is nil.
@@ -1063,14 +1064,11 @@ type Engine struct {
   hasTypeScopedRules         bool
   hasObservedRules           bool
   hasUncacheableRules        bool
-  // observedReadsTypes marks an observed rule that also uses the checker, whose
-  // findings move with the file's types too.
-  observedReadsTypes bool
-  serial             bool
-  projectSettings    map[string]ProjectRuleSetting
-  projectSelection   projectSourceSelection
-  configError        error
-  currentDirectory   string
+  serial                     bool
+  projectSettings            map[string]ProjectRuleSetting
+  projectSelection           projectSourceSelection
+  configError                error
+  currentDirectory           string
   // scopePasses holds the walks of each cache scope's rules, indexed by the
   // scope's bit.
   scopePasses [4]rulePasses
@@ -1313,9 +1311,6 @@ func (r *ruleRegistry) newEngine(config RuleResolver, formatOnly bool) *Engine {
       eng.hasTypeScopedRules = true
     case observedScope:
       eng.hasObservedRules = true
-      if needsChecker {
-        eng.observedReadsTypes, eng.hasTypeScopedRules = true, true
-      }
     case uncacheableScope:
       eng.hasUncacheableRules = true
     }

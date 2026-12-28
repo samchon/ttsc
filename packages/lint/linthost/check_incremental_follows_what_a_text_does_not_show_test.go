@@ -31,7 +31,7 @@ import (
 //     the finding only a script has.
 //  4. Move the type and the import target of a file while another package owns
 //     it. Take the package out of the workspace, and require both findings.
-//  5. Do the same with an import that a rule resolves through the checker, so
+//  5. Do the same with an import that a rule resolves through the Program, so
 //     that no import target tells of the move.
 //
 // @evidence contracts/testing.md#behavioral-verification RunCheckWithIO's command body runs separate invocations that share only the incremental directory. Their printed reports and the number of linted files are compared.
@@ -169,7 +169,7 @@ func TestCheckIncrementalFollowsWhatATextDoesNotShow(t *testing.T) {
     }
   })
 
-  t.Run("an import the checker resolves for a rule", func(t *testing.T) {
+  t.Run("an import the Program resolves for a rule", func(t *testing.T) {
     t.Parallel()
     root := realProjectPath(t.TempDir())
     write := func(name, text string) { writeFile(t, filepath.Join(root, filepath.FromSlash(name)), text) }

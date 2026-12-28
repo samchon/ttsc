@@ -6,9 +6,9 @@
 // entry/private/unknown state, and dependency metadata without coupling the
 // rule to a particular repository layout.
 //
-// Module targets come from the TypeScript checker. That makes tsconfig path
-// aliases and re-exports classify by their resolved source file. The filesystem
-// resolver answers a relative import that names no module to the checker.
+// Module targets come from the Program's module resolution. That makes tsconfig
+// path aliases and re-exports classify by their resolved file. The filesystem
+// resolver answers a relative import that the Program resolved to no file.
 // https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/packages/website/docs/rules/dependencies.md
 package linthost
 
@@ -111,7 +111,6 @@ var boundaryDependenciesOptionsCache = newRuleOptionsCache(func(raw json.RawMess
   }, nil
 })
 
-func (boundariesDependencies) NeedsTypeChecker() bool   { return true }
 func (boundariesDependencies) ReadsExternalState() bool { return true }
 
 func (boundariesDependencies) ValidateOptions(raw json.RawMessage) error {
@@ -468,10 +467,10 @@ func boundaryDependenciesEntityFromFile(directory string, file *boundaryFile, pa
 }
 
 // resolveBoundaryDependencyPath returns the file of the project that a dependency
-// names. The checker knows more places for a relative one than its folder.
+// names. The Program knows more places for a relative one than its folder.
 func resolveBoundaryDependencyPath(ctx *Context, dependency boundaryDependency) (string, bool) {
   if dependency.relative {
-    if path, ok := checkedBoundaryModule(ctx, dependency.node); ok {
+    if path, ok := ctx.moduleFile(dependency.node); ok {
       return path, true
     }
   }

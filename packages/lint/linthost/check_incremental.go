@@ -23,7 +23,7 @@ import (
 
 // Format 4 pairs findings with private build information that proves the
 // binding of each ambiguous name. Earlier answers may already be stale (#3225).
-const lintIncrementalStateFormat = 4
+const lintIncrementalStateFormat = 5
 
 // persistedLintState holds the findings of one check. The files a later check
 // must lint again are those that moved since its build information, so the
@@ -57,6 +57,7 @@ type persistedFileLint struct {
   HasUncacheableRules   bool                      `json:"hasUncacheableRules,omitempty"`
   ObservedFindings      []persistedFinding        `json:"observedFindings,omitempty"`
   ObservedTargets       []persistedObservedTarget `json:"observedTargets,omitempty"`
+  ObservedModules       []moduleAnswer            `json:"observedModules,omitempty"`
   ObservedUnwatched     bool                      `json:"observedUnwatched,omitempty"`
   UnknownDirectiveRules []string                  `json:"unknownDirectiveRules,omitempty"`
 }
@@ -235,7 +236,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
       entry.directives = &lintInlineDirectives{summaryOnly: true}
     }
     if saved.HasObservedRules && !saved.ObservedUnwatched {
-      allMatch := true
+      allMatch := programModules{prog.tsProgram}.stand(sf, saved.ObservedModules)
       targets := make([]*importTarget, 0, len(saved.ObservedTargets))
       for _, savedTarget := range saved.ObservedTargets {
         if savedTarget.Query == "" {
@@ -252,9 +253,9 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
       if allMatch {
         entry.observedFindings = hydrateFindings(sf, saved.ObservedFindings)
         entry.observedTargets = targets
+        entry.observedModules = saved.ObservedModules
         entry.observedIndex = prog.importTargets
         entry.observedVersion = prog.importTargets.version
-        entry.observedTypesValid = true
       } else {
         // The findings are gone. A check that leaves this file to another
         // workspace package must not save it as one without findings
@@ -320,7 +321,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
 // only the files that were edited. The declaration output of a declaration file
 // is its text, which hides nothing.
 func (s *incrementalCheckSession) digestDetails(files []*shimast.SourceFile) {
-  if !s.engine.hasTypeScopedRules && !s.engine.observedReadsTypes {
+  if !s.engine.hasTypeScopedRules {
     return
   }
   var unknown []*shimast.SourceFile
@@ -430,10 +431,6 @@ func (s *incrementalCheckSession) finish() {
     }
     key := sf.PathKey()
     refs := s.fileRefs[key]
-    // An observed rule that reads types too has findings of old types where this
-    // check left an affected file to another workspace package. No target tells
-    // the next check so (samchon/ttsc#2930).
-    unwatched := entry.observedUnwatched || s.engine.observedReadsTypes && !entry.observedTypesValid
     saved := persistedFileLint{
       FileVersion:           s.fileVersions[key],
       Details:               s.details[key],
@@ -446,10 +443,11 @@ func (s *incrementalCheckSession) finish() {
       HasTypeRules:          entry.hasTypeRules,
       HasObservedRules:      entry.hasObservedRules,
       HasUncacheableRules:   entry.hasUncacheableRules,
-      ObservedUnwatched:     entry.hasObservedRules && unwatched,
+      ObservedUnwatched:     entry.hasObservedRules && entry.observedUnwatched,
       UnknownDirectiveRules: extractUnknownDirectiveRules(entry.directives),
     }
-    if entry.hasObservedRules && !unwatched {
+    if entry.hasObservedRules && !entry.observedUnwatched {
+      saved.ObservedModules = entry.observedModules
       saved.ObservedFindings = dehydrateFindings(entry.observedFindings)
       if len(entry.observedTargets) > 0 {
         targets := make([]persistedObservedTarget, 0, len(entry.observedTargets))

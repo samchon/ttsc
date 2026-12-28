@@ -1092,7 +1092,7 @@ export default {
 
 ### Architecture boundaries
 
-Architecture-boundary rules enforce import direction and module visibility between configured source-path _elements_ (layers, features, apps in a monorepo). Every rule operates on the _resolved source file_ of an import, relative imports are followed to the real `.ts`/`.tsx`/`.d.ts` file before classification. Boundary diagnostics do not offer autofixes, a violation usually needs an API or architecture decision, not a mechanical import rewrite.
+Architecture-boundary rules enforce import direction and module visibility between configured source-path _elements_ (layers, features, apps in a monorepo). Every rule operates on the _resolved file_ of an import. Relative imports and `paths` aliases are followed to the real `.ts`/`.tsx`/`.d.ts` file before classification. Boundary diagnostics do not offer autofixes, a violation usually needs an API or architecture decision, not a mechanical import rewrite.
 
 Source: ported from [`eslint-plugin-boundaries`](https://github.com/javierbrea/eslint-plugin-boundaries).
 
@@ -1131,7 +1131,7 @@ export default {
 - [`boundaries/entry-point`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/boundaries-entry-point.ts): requires imports into an element to target its configured public entry files.
 - [`boundaries/external`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/boundaries-external.ts): restricts external package imports by package/specifier pattern.
 - [`boundaries/no-private`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/boundaries-no-private.ts): rejects imports of configured private files from outside their element.
-- [`boundaries/no-unknown`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/boundaries-no-unknown.ts): rejects relative imports whose resolved source file matches no configured element.
+- [`boundaries/no-unknown`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/boundaries-no-unknown.ts): rejects imports of a project file that matches no configured element.
 
 ## Third-party rule plugins
 

@@ -14,9 +14,8 @@ import type {
  * in a monorepo).
  *
  * Every rule judges the file that an import names, whether the specifier is
- * relative or a path alias. An alias is followed to a file that has an import
- * or an export. An import that resolves outside `node_modules` is local, and
- * `boundaries/external` checks the others by their specifier.
+ * relative or a path alias. An import that resolves outside `node_modules` is
+ * local, and `boundaries/external` checks the others by their specifier.
  *
  * @reference https://github.com/javierbrea/eslint-plugin-boundaries
  *

@@ -537,6 +537,8 @@ func (t *importTargets) dropDirectoryTarget(directory, target string) {
 // externalReads records what one file's rules read outside its source.
 type externalReads struct {
   targets map[string]*importTarget
+  // modules holds the text of each specifier the Program was asked for.
+  modules map[string]struct{}
   // unwatched marks a read nothing confirms between cycles, such as of a
   // manifest or the clock, so the rules that made it run in every cycle.
   unwatched bool
