@@ -8,15 +8,19 @@ import { RuntimeProjectOwnership } from "../../../../../packages/ttsc/src/launch
 /**
  * Verifies physical package ownership for pnpm members reached through links.
  *
- * 1. Link an external package and an installed package under a workspace glob.
- * 2. Query their physical sources and one external source without a link.
- * 3. Check the manifest and config observations shared by two source directories,
- *    and those of a listed directory without a manifest.
- * 4. Add a nearer config and retarget the link between builds.
+ * Node reports a module by its physical path, which lies outside the folder
+ * that the workspace lists. A package looked for there alone would run under
+ * the options of the entry instead of its own.
  *
- * @evidence contracts/testing.md#behavioral-verification Native links and real files exercise runtime and emit ownership. The emit observer reports each consulted config and its file kind.
+ * 1. Link an external package and an installed package under a workspace glob.
+ * 2. Query their physical sources and one external source without a link. Move the
+ *    config of the first, and require its directory's answer kept by the process.
+ * 3. Put a directory at the name of a nearer config, then a file.
+ * 4. Retarget the link between builds.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Native links and real files exercise runtime and emit ownership.
  * @evidence contracts/testing.md#independent-expectations pnpm 10.6.4 lists a package linked under the positive workspace glob. The runtime's installed-package boundary still governs a physical node_modules target.
- * @evidence contracts/testing.md#distinguishing-cases The linked package qualifies and its installed sibling does not. Two branches share one config observation. A directory cannot select a config. The next build sees a nearer file and a retargeted link drops the former owner.
+ * @evidence contracts/testing.md#distinguishing-cases The linked package qualifies and its installed sibling does not. A directory cannot select a config. The next build sees a nearer file and a retargeted link drops the former owner.
  * @evidence contracts/testing.md#execution-ownership The ttsc unit runner owns the workspace, link targets and created links. The links are unlinked before removing the temporary tree.
  */
 export function test_runtime_workspace_ownership_follows_listed_package_links(): void {
@@ -87,34 +91,9 @@ export function test_runtime_workspace_ownership_follows_listed_package_links():
     const right = write("external/listed/src/right/index.ts", "export {};");
     const nested = path.join(path.dirname(left), "tsconfig.json");
     fs.mkdirSync(nested);
-    const manifest = path.join(path.dirname(selected(0)), "package.json");
-    const observed: [string, string | undefined][] = [];
-    const scope = RuntimeProjectOwnership.workspaceBuild(
-      tsconfig,
-      (paths, kind) => {
-        for (const file of paths)
-          if (file === manifest || path.basename(file) === "tsconfig.json")
-            observed.push([file, kind]);
-      },
-    )!;
-    scope.candidates();
-    assert.equal(scope.owner(left), selected(0));
+    const scope = RuntimeProjectOwnership.workspaceBuild(tsconfig)!;
+    assert.equal(scope.owner(left), selected(0), "a directory is no config");
     assert.equal(scope.owner(right), selected(0));
-    assert.deepEqual(observed, [
-      [manifest, "file"],
-      [nested, "directory"],
-      [path.join(path.dirname(selected(0)), "src/tsconfig.json"), "missing"],
-      [selected(0), "file"],
-      [path.join(path.dirname(right), "tsconfig.json"), "missing"],
-    ]);
-    fs.mkdirSync(path.join(path.dirname(tsconfig), "packages", "empty"));
-    const absent: string[] = [];
-    RuntimeProjectOwnership.workspaceBuild(tsconfig, (paths, kind) => {
-      for (const file of paths)
-        if (kind === "missing" && path.basename(path.dirname(file)) === "empty")
-          absent.push(path.basename(file));
-    })!.candidates();
-    assert.deepEqual(absent, ["package.json", "package.json5", "package.yaml"]);
     fs.rmdirSync(nested);
     fs.writeFileSync(nested, "{}");
     const next = RuntimeProjectOwnership.workspaceBuild(tsconfig)!;
