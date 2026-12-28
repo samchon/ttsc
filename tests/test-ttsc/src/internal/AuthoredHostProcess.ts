@@ -37,6 +37,11 @@ export class AuthoredHostProcess extends EventEmitter {
     };
     this.stdin = new Writable({
       write: (chunk: Buffer, _encoding, done) => {
+        const refusal = this.program.refuse?.();
+        if (refusal !== undefined) {
+          done(refusal);
+          return;
+        }
         text += chunk.toString("utf8");
         const lines = text.split("\n");
         text = lines.pop()!;
@@ -135,6 +140,9 @@ export namespace AuthoredHostProcess {
 
     /** Handle one request line. */
     line?(line: string, host: AuthoredHostProcess): void;
+
+    /** Refuse one write: throw at once, or return what its callback gets. */
+    refuse?(): Error | undefined;
   }
 
   /** What the client asked to start. */

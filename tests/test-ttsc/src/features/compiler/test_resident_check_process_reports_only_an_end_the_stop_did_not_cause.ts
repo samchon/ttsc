@@ -19,7 +19,8 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * 1. Read what the owner starts and writes, and the optional reply fields.
  * 2. Send every malformed reply, and require the owner to retire the host.
  * 3. End a host in each way it can end, before and after the stop, on Windows and
- *    elsewhere.
+ *    elsewhere. Close its input, or refuse a write, before a request reaches
+ *    it.
  * 4. Leave a host that survives even the forced end, and require the owner to say
  *    so instead of authorizing a replacement.
  *
@@ -271,6 +272,32 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     line: (_, host) => host.emit("error", new Error("spawn ENOENT")),
   });
   await assert.rejects(missing.owner.request("x\n"), /ENOENT/);
+  const closed = open({});
+  closed.host.stdin.destroy();
+  for (const line of ["x\n", "y\n"])
+    await assert.rejects(closed.owner.request(line), /host stdin is closed$/);
+  const refused = open({ refuse: () => new Error("write EIO") });
+  await Promise.all(
+    ["x\n", "y\n"].map((line) =>
+      assert.rejects(refused.owner.request(line), /write EIO/),
+    ),
+  );
+  await Promise.all([closed.owner.waitForExit(), refused.owner.waitForExit()]);
+  const thrown = open(
+    {
+      refuse: () => {
+        throw new Error("write EIO");
+      },
+    },
+    "linux",
+    300,
+  );
+  await Promise.all([
+    assert.rejects(thrown.owner.request("x\n"), /write EIO/),
+    thrown.owner.waitForExit(),
+    expireTimer(300),
+  ]);
+  assert.equal(thrown.host.running, false, "a host that hears nothing ends");
 
   // 4. A host that nothing ends is never reported as closed.
   const immortal = open({ deaf: true, ignores: ["SIGKILL"] }, "linux", 5);
