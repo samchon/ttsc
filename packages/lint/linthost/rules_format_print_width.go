@@ -11,8 +11,9 @@ import (
 // within a `printWidth`-column budget, mirroring Prettier's headline
 // formatting feature.
 //
-// Signatures, patterns, import attributes, binary chains and control flow only
-// break token gaps.
+// Signatures, patterns, import attributes and control flow only break token gaps.
+// Chains of operators, and what stands behind an operator, an arrow or a
+// `return`, are printed by lineLayouts.region.
 // The following rendering steps apply to complete printer-owned nodes.
 //
 // Per-node decision flow:
@@ -87,15 +88,14 @@ func (formatPrintWidth) Visits() []shimast.Kind {
     shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement,
     shimast.KindWhileStatement,
     shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern, shimast.KindImportAttributes,
+    shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration, shimast.KindReturnStatement,
+    shimast.KindThrowStatement, shimast.KindDoStatement, shimast.KindSwitchStatement,
   }
 }
 
 func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
-  }
-  if node.Kind == shimast.KindBinaryExpression && node.Parent != nil && node.Parent.Kind == shimast.KindBinaryExpression {
-    return // The outer chain measures the line once.
   }
   // Skip nested-print fires: if the visiting node has an ancestor
   // that also belongs to the rule's set, the outer reflow already
@@ -193,14 +193,15 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   }
 
   // Abstain on any uncontrolled reflow target nested below a binary
-  // expression. The structured printer does not own BinaryExpression, so
+  // expression. The chain as a whole lays its operands out, so
   // independently flattening or breaking its child calls and value literals
   // can change whether the complete binary line fits. The next cascade pass
   // then reverses those child decisions and `ttsc format` oscillates to the
   // 10-pass cap. A destructuring assignment target may skip only its directly
   // owning `=` because the literal printer owns the complete left-hand list and
   // charges the `= value` suffix. Any binary ancestor above that assignment
-  // remains uncontrolled.
+  // remains uncontrolled. The value of an assignment statement is controlled
+  // like the one of a declaration.
   if hasUncontrolledBinaryExpressionAncestor(node) {
     return
   }
@@ -266,6 +267,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   printCtx.coveredOnly = true
   printCtx.target = node
   doc, covered := PrintNode(printCtx, node)
+  layouts.steps += printCtx.printed
   if doc.IsNil() {
     return
   }
@@ -463,7 +465,8 @@ func hasReflowAncestor(node *shimast.Node) bool {
 // hasUncontrolledBinaryExpressionAncestor reports whether `node` is a fragment
 // of a binary expression whose layout it cannot own. A destructuring assignment
 // target may skip its owning `=` because the literal printer owns that complete
-// left-hand list, but an enclosing binary expression remains uncontrolled.
+// left-hand list, but an enclosing binary expression remains uncontrolled. So may
+// the value of an assignment whose layout is known.
 func hasUncontrolledBinaryExpressionAncestor(node *shimast.Node) bool {
   if node == nil {
     return false
@@ -476,7 +479,7 @@ func hasUncontrolledBinaryExpressionAncestor(node *shimast.Node) bool {
       if skipOwningAssignment && expression != nil && expression.OperatorToken != nil &&
         expression.OperatorToken.Kind == shimast.KindEqualsToken && expression.Left == child {
         skipOwningAssignment = false
-      } else {
+      } else if !ownsAssigned(parent, child) {
         return true
       }
     }

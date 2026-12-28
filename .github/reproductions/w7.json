@@ -151,5 +151,29 @@
     "failures": [
       "--- FAIL: TestFormatPrintWidthBreaksWhatExceedsTheWidth/loop_heads ("
     ]
+  },
+  {
+    "issue": 3749,
+    "tests": ["packages/lint/linthost/format_prettier_conformance_test.go"],
+    "with": ["packages/lint/test/testdata/prettier-conformance.json"],
+    "failures": [
+      "--- FAIL: TestFormatPrettierConformance/format/print-width/operators-in-statements (",
+      "--- FAIL: TestFormatPrettierConformance/values_behind_an_operator (",
+      "--- FAIL: TestFormatPrettierConformance/values_that_break_beside_their_operator (",
+      "--- FAIL: TestFormatPrettierConformance/members_behind_a_colon (",
+      "--- FAIL: TestFormatPrettierConformance/operators_in_arguments_and_bodies (",
+      "--- FAIL: TestFormatPrettierConformance/comments,_directives_and_parentheses_around_operators (",
+      "--- FAIL: TestFormatPrettierConformance/operators_without_semicolons ("
+    ]
+  },
+  {
+    "issue": 3749,
+    "tests": [
+      "packages/lint/linthost/format_print_width_breaks_what_exceeds_the_width_test.go"
+    ],
+    "failures": [
+      "--- FAIL: TestFormatPrintWidthBreaksWhatExceedsTheWidth/arrow_token_at_the_width (",
+      "--- FAIL: TestFormatPrintWidthBreaksWhatExceedsTheWidth/operators_of_two_kinds ("
+    ]
   }
 ]

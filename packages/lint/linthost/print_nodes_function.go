@@ -58,11 +58,22 @@ func printArrowFunction(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if arrow == nil || arrow.Body == nil {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
-  if arrowBodyBreaksAfterArrow(arrow.Body) || isPrintedCast(arrow.Body) {
-    // Prettier moves a cast behind `=>` too, but never hugs an arrow for one.
-    return printArrowWithBreakableExpressionBody(ctx, node, arrow.Body)
+  bare := ctx.arrowBody(arrow.Body)
+  if arrowBodyBreaksAfterArrow(bare) || isPrintedCast(bare) || !ctx.inBody && isChain(bare) {
+    // Prettier moves a cast and a chain behind `=>` too, but never hugs an arrow
+    // for one.
+    return printArrowWithBreakableExpressionBody(ctx, node, arrow.Body, bare)
   }
   return printFunctionLike(ctx, node, arrow.Body)
+}
+
+// arrowBody returns the body of an arrow function without the parentheses that a
+// break behind the arrow replaces.
+func (ctx *PrintContext) arrowBody(body *shimast.Node) *shimast.Node {
+  if ctx.inBody {
+    return body
+  }
+  return withoutParens(ctx.Source, body)
 }
 
 // arrowBodyBreaksAfterArrow reports the expression-body shapes for which
@@ -86,8 +97,9 @@ func arrowBodyBreaksAfterArrow(body *shimast.Node) bool {
 
 // printArrowWithBreakableExpressionBody renders a concise arrow as one group
 // with a Line immediately after `=>`. Flat mode emits the ordinary space;
-// broken mode places the expression one indentation level below the arrow.
-func printArrowWithBreakableExpressionBody(ctx *PrintContext, node, body *shimast.Node) (Doc, bool) {
+// broken mode places the expression one indentation level below the arrow. bare is
+// the body without the parentheses that a break replaces.
+func printArrowWithBreakableExpressionBody(ctx *PrintContext, node, body, bare *shimast.Node) (Doc, bool) {
   nodeStart := shimscanner.SkipTrivia(ctx.Source, node.Pos())
   bodyStart := shimscanner.SkipTrivia(ctx.Source, body.Pos())
   if nodeStart < 0 || bodyStart < nodeStart || bodyStart > len(ctx.Source) {
@@ -97,11 +109,18 @@ func printArrowWithBreakableExpressionBody(ctx *PrintContext, node, body *shimas
   if hasLineBreak(prefix) || !strings.HasSuffix(prefix, "=>") {
     return printFunctionLike(ctx, node, body)
   }
-  bodyDoc, covered := PrintNode(ctx, body)
-  return Group(
-    Text(prefix),
-    Indent(ctx.indentUnit(), Line(), bodyDoc),
-  ), covered
+  bodyDoc, covered := printBehindArrow(ctx, body, bare)
+  return Group(Text(prefix), bodyDoc), covered
+}
+
+// printBehindArrow renders the body for the group of its arrow function. On one
+// line Prettier keeps parentheses around a conditional.
+func printBehindArrow(ctx *PrintContext, body, bare *shimast.Node) (Doc, bool) {
+  doc, covered := PrintNode(ctx, bare)
+  if bare != body && bare.Kind == shimast.KindConditionalExpression {
+    doc = Concat(IfBreak(Doc{}, Text("(")), doc, IfBreak(Doc{}, Text(")")))
+  }
+  return Indent(ctx.indentUnit(), Line(), doc), covered
 }
 
 // printFunctionExpression renders a `function` expression. Like the
@@ -179,6 +198,9 @@ func printObjectMember(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if listHasInterItemComments(ctx, node) {
     return verbatim(ctx, node), false
   }
+  if doc, covered, ok := printAssignedMember(ctx, node); ok {
+    return doc, covered
+  }
   return printFunctionLike(ctx, node, body)
 }
 
@@ -229,6 +251,9 @@ func printParenthesizedExpression(ctx *PrintContext, node *shimast.Node) (Doc, b
   // object/array/call printers.
   if listHasInterItemComments(ctx, node) {
     return verbatim(ctx, node), false
+  }
+  if !ctx.inBody && losesParens(ctx.Source, node) {
+    return PrintNode(ctx, paren.Expression)
   }
   inner, covered := PrintNode(ctx, paren.Expression)
   return Concat(Text("("), inner, Text(")")), covered
@@ -343,6 +368,9 @@ func printBlock(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if ctx.drops(covered) {
     return Text("{"), false
   }
+  outer := ctx.inBody
+  ctx.inBody = true
+  defer func() { ctx.inBody = outer }()
   items := make([]Doc, 0, len(stmts))
   for _, stmt := range stmts {
     if stmt == nil {

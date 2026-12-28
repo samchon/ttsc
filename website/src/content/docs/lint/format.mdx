@@ -260,9 +260,29 @@ function Card({
 
 An object pattern of a variable breaks past the width, and also when one of its properties holds another object pattern with content (`const { user: { name } } = props`), as in Prettier. The attributes of an import or export give each entry a line. A lone `type` attribute stays on the line.
 
-Long binary chains can break after operators. A long header of a `for` loop with semicolons can split across its clauses, and one with `of` or `in` breaks only inside its pattern or its expression. The formatter can move an unbraced body to the next line even when its header fits.
+A value that does not fit beside its `=` or `:` moves to the next line when it is a chain of operators, a string or a path of names. A call, an object or an array breaks inside its brackets instead. A long chain breaks after its operators, and those of one precedence break together. With a `printWidth` of 40:
 
-These breaks preserve existing tokens. Nested calls inside binary expressions and unbraced statements keep their internal layout to prevent competing width decisions. A long literal or a fragment with no available break can still exceed `printWidth`.
+```ts
+const total =
+  firstAmount + secondAmount + third;
+
+const allowed =
+  isActive &&
+  (isOwner || isAdministrator) &&
+  !isLocked;
+
+function check() {
+  return (
+    firstCondition && secondCondition
+  );
+}
+```
+
+A returned or thrown chain takes parentheses when it breaks, and the body of an arrow function moves behind `=>`. A chain that is laid out loses parentheses that Prettier does not write. The heads of `if`, `while`, `do` and `switch` break inside their parentheses.
+
+A long header of a `for` loop with semicolons can split across its clauses, and one with `of` or `in` breaks only inside its pattern or its expression. The formatter can move an unbraced body to the next line even when its header fits.
+
+Calls in the operands of a chain that is not laid out and in unbraced statements keep their internal layout, so that no two width decisions compete. A long literal or a fragment with no available break can still exceed `printWidth`.
 
 #### Limits
 
@@ -271,6 +291,7 @@ This list is the reflow's own, scoped to node shapes. The boundary that applies 
 - JSX elements and fragments.
 - Decorators (their call arguments still hug per the rules above).
 - Multi-line string and template literals.
+- Union types and the values of type aliases.
 - Literals and argument lists with comments between their members (the rule detects this and abstains).
 - `import * as ns from "x"` namespace declarations.
 
@@ -278,9 +299,11 @@ For every uncovered shape the rule produces zero findings and zero edits.
 
 #### Limitations
 
-- A list that stands on several lines keeps them, also where Prettier would join it.
+- A list, chain or value that stands on several lines keeps them, also where Prettier would join it.
 - No Prettier magic-trailing-comma hint. Object-wrap preservation, same-kind arrays of arrays or objects, function composition, and non-empty blocks can force a break even when the flat form fits.
 - Long chained call sites like `someLong.chained.call(a, b)` only reflow the argument list. The callee chain is not split, unlike in Prettier.
+- A chain with a comment or a JSX operand only breaks after an operator. It neither moves behind the `=` nor takes parentheses. The same holds for a chain in a run of three or more assignments or in declarations that share a line.
+- Chains and assigned values in a statement of a callback keep their line while the call around the callback is laid out.
 - A callback body that contains an uncovered multi-line statement makes the enclosing call abstain. The call is left byte-identical rather than half-reflowed.
 - The rule never inserts or removes blank lines between top-level statements.
 

@@ -383,12 +383,17 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       src:     "const f = (alpha: number): string => alpha;\n",
       want:    "const f = (\n  alpha: number\n): string => alpha;\n",
     },
-    {name: "arrow token at the width", options: `{"printWidth":36}`, src: "const f = (alpha: number): string => alpha;\n"},
+    {
+      name:    "arrow token at the width",
+      options: `{"printWidth":36}`,
+      src:     "const f = (alpha: number): string => alpha;\n",
+      want:    "const f = (alpha: number): string =>\n  alpha;\n",
+    },
     {
       name:    "operators of two kinds",
       options: `{"printWidth":40}`,
       src:     "const ok = alphaValue + bravoValue || charlieValue;\n",
-      want:    "const ok = alphaValue + bravoValue ||\n  charlieValue;\n",
+      want:    "const ok =\n  alphaValue + bravoValue ||\n  charlieValue;\n",
     },
     {name: "comment behind an operator", options: `{"printWidth":36}`, src: "const ok = firstCondition && /* why */ secondCondition;\n"},
 

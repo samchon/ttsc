@@ -27,8 +27,8 @@ type lineSplitter struct {
 // for every node around it, so asking anew for each of them would cost the square
 // of the nesting or more. Each question is answered once per node instead.
 type lineLayouts struct {
-  ctx             *Context
-  width, tabWidth int
+  ctx  *Context
+  opts PrintOptions
 
   waiting    map[*shimast.Node]bool
   reflowed   map[*shimast.Node]bool
@@ -36,26 +36,30 @@ type lineLayouts struct {
   enclosing  map[*shimast.Node]*shimast.Node
   patterns   map[*shimast.Node][]int
   signatures map[*shimast.Node]*lineSplitter
-  // steps counts the nodes looked at to find the answers.
+  placed     map[*shimast.Node]bool
+  regions    map[*shimast.Node]*TextEdit
+  // steps counts the nodes looked at to find the answers, and those laid out.
   steps int
 }
 
-type lineLayoutsKey struct{ width, tabWidth int }
+type lineLayoutsKey struct{ opts PrintOptions }
 
 // lineLayoutsOf returns the answers that the visits of one file walk share.
 func lineLayoutsOf(ctx *Context, opts PrintOptions) *lineLayouts {
-  key := lineLayoutsKey{opts.PrintWidth, opts.TabWidth}
+  key := lineLayoutsKey{opts}
   if cached, ok := ctx.fileValue(key); ok {
     return cached.(*lineLayouts)
   }
   layouts := &lineLayouts{
-    ctx: ctx, width: opts.PrintWidth, tabWidth: opts.TabWidth,
+    ctx: ctx, opts: opts,
     waiting:    map[*shimast.Node]bool{},
     reflowed:   map[*shimast.Node]bool{},
     forced:     map[*shimast.Node]bool{},
     enclosing:  map[*shimast.Node]*shimast.Node{},
     patterns:   map[*shimast.Node][]int{},
     signatures: map[*shimast.Node]*lineSplitter{},
+    placed:     map[*shimast.Node]bool{},
+    regions:    map[*shimast.Node]*TextEdit{},
   }
   ctx.setFileValue(key, layouts)
   return layouts
@@ -75,18 +79,23 @@ func answerOnce[T any](l *lineLayouts, known map[*shimast.Node]T, node *shimast.
 // line returns a splitter for the text from start to end.
 func (l *lineLayouts) line(start, end int) *lineSplitter {
   return &lineSplitter{
-    layouts: l, ctx: l.ctx, src: l.ctx.File.Text(), columns: lineColumnsOf(l.ctx, l.tabWidth),
-    start: start, end: end, width: l.width, tabWidth: l.tabWidth,
+    layouts: l, ctx: l.ctx, src: l.ctx.File.Text(), columns: lineColumnsOf(l.ctx, l.opts.TabWidth),
+    start: start, end: end, width: l.opts.PrintWidth, tabWidth: l.opts.TabWidth,
   }
 }
 
-// belowReflow is hasReflowAncestor for the nodes that the rule breaks itself.
+// belowReflow is hasReflowAncestor for the nodes that the rule breaks itself. A
+// template and JSX keep their lines as well.
 func (l *lineLayouts) belowReflow(node *shimast.Node) bool {
   if node.Parent == nil {
     return false
   }
   return answerOnce(l, l.reflowed, node, func() bool {
-    return isReflowKind(node.Parent.Kind) || l.belowReflow(node.Parent)
+    switch kind := node.Parent.Kind; {
+    case isReflowKind(kind), kind == shimast.KindTemplateExpression, kind == shimast.KindJsxExpression:
+      return true
+    }
+    return l.belowReflow(node.Parent)
   })
 }
 
@@ -187,6 +196,13 @@ func (s *lineSplitter) splitClosingParen(pos int) {
 func (s *lineSplitter) splitBrackets(breaks []int) {
   for i, pos := range breaks {
     s.splitMember(pos, i+1 < len(breaks))
+  }
+}
+
+// add takes the edit of a region, if there is one.
+func (s *lineSplitter) add(edit *TextEdit) {
+  if edit != nil {
+    s.edits = append(s.edits, *edit)
   }
 }
 
@@ -512,6 +528,9 @@ func (l *lineLayouts) waits(node *shimast.Node) bool {
 // moves node.
 func (l *lineLayouts) breaksAround(node *shimast.Node) bool {
   parent := node.Parent
+  if l.region(parent) != nil {
+    return true
+  }
   var pattern *shimast.Node
   switch parent.Kind {
   case shimast.KindVariableDeclaration:

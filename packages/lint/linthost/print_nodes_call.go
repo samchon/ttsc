@@ -235,7 +235,7 @@ func printArgList(ctx *PrintContext, list *shimast.NodeList, addComma bool, deco
     forceFnBreak = false
   }
   hugFirst := !hugLast && !forceFnBreak && shouldHugFirstArgument(ctx, list.Nodes)
-  hugLastBreakClose := hugLast && lastArgumentBreaksAfterArrow(list.Nodes)
+  hugLastBreakClose := hugLast && lastArgumentBreaksAfterArrow(ctx, list.Nodes)
   shape := listShape{
     OpenTok:           "(",
     CloseTok:          ")",
@@ -255,13 +255,13 @@ func printArgList(ctx *PrintContext, list *shimast.NodeList, addComma bool, deco
 // lastArgumentBreaksAfterArrow reports the trailing arrow shape whose hugged
 // layout keeps the opening line through `=>` but leaves the call's closing
 // parenthesis on its own line after the expression body.
-func lastArgumentBreaksAfterArrow(args []*shimast.Node) bool {
+func lastArgumentBreaksAfterArrow(ctx *PrintContext, args []*shimast.Node) bool {
   if len(args) == 0 || args[len(args)-1] == nil ||
     args[len(args)-1].Kind != shimast.KindArrowFunction {
     return false
   }
   arrow := args[len(args)-1].AsArrowFunction()
-  return arrow != nil && arrowBodyBreaksAfterArrow(arrow.Body)
+  return arrow != nil && arrow.Body != nil && arrowBodyBreaksAfterArrow(ctx.arrowBody(arrow.Body))
 }
 
 // testCalleePatterns is Prettier's exact testCallCalleePatterns set (the dotted

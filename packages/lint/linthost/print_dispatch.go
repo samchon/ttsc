@@ -61,6 +61,15 @@ type PrintContext struct {
   // is uncovered. uncovered then ends the printing at the first such part.
   coveredOnly, uncovered bool
 
+  // printed counts the nodes that were laid out.
+  printed int
+
+  // inBody is set while the statements of a block are printed.
+  inBody bool
+
+  // plainStart and plainEnd span the text that isPlain read last and accepted.
+  plainStart, plainEnd int
+
   // target is the node whose own range the caller replaces, or nil. Its first
   // line keeps its place, so text it copies keeps its columns.
   target *shimast.Node
@@ -115,6 +124,7 @@ func PrintNode(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if ctx.uncovered {
     return Doc{}, false
   }
+  ctx.printed++
   doc, covered, ok := dispatchNode(ctx, node)
   if !ok {
     doc, covered = verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
@@ -183,6 +193,15 @@ func dispatchNode(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
   case shimast.KindConditionalExpression:
     doc, covered := printConditionalExpression(ctx, node)
     return doc, covered, true
+  case shimast.KindBinaryExpression:
+    return printChain(ctx, node)
+  case shimast.KindPrefixUnaryExpression,
+    shimast.KindTypeOfExpression,
+    shimast.KindVoidExpression,
+    shimast.KindDeleteExpression,
+    shimast.KindAwaitExpression,
+    shimast.KindNonNullExpression:
+    return printPrefixed(ctx, node)
   case shimast.KindPropertyAssignment,
     shimast.KindMethodDeclaration,
     shimast.KindGetAccessor,

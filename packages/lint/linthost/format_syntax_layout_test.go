@@ -77,7 +77,7 @@ func TestFormatSyntaxLayout(t *testing.T) {
   check(normal, "const f=(x:number)=>x+1;", "const f = (x: number) => x + 1;")
   const line = "const ok = firstCondition && secondCondition;"
   check(format(len(line), false), line, line)
-  check(format(len(line)-1, true), line, "const ok = firstCondition &&\n\tsecondCondition;")
+  check(format(len(line)-1, true), line, "const ok =\n\tfirstCondition && secondCondition;")
   narrow := format(36, false)
   check(narrow, "function f(left: number, right: number): void {}", "function f(\n  left: number,\n  right: number,\n): void {}")
   check(narrow, "function f(left: number, ...rest: number[]) {}", "function f(\n  left: number,\n  ...rest: number[]\n) {}")

@@ -144,7 +144,17 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     line.splitBrackets(layouts.patternBreaks(node))
   case shimast.KindImportAttributes:
     line.splitAttributes(node)
+  case shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration, shimast.KindReturnStatement,
+    shimast.KindThrowStatement, shimast.KindDoStatement, shimast.KindSwitchStatement:
+    line.add(layouts.region(node))
   case shimast.KindBinaryExpression:
+    if node.Parent.Kind == shimast.KindBinaryExpression && assignedValue(node) == nil && assignedValue(node.Parent) != node {
+      return // The outer chain measures the line once.
+    }
+    if edit := layouts.region(node); edit != nil {
+      line.add(edit)
+      break
+    }
     // Charge a condition for its closing parenthesis, never for its body.
     // Measure loop clauses and unbraced statements after their header splits.
     end := node.End()
@@ -163,6 +173,13 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     }
     if !line.overflows(end) || layouts.belowReflow(node) || layouts.waits(node) {
       return
+    }
+    // Commas and the other assignments break between tokens, and so does a chain
+    // that its printer leaves.
+    if isChain(node) || ownsAssigned(node, node.AsBinaryExpression().Right) {
+      if !keepsTokens(src, node) {
+        return
+      }
     }
     root := node.AsBinaryExpression()
     if left := root.Left; left != nil && (left.Kind == shimast.KindArrayLiteralExpression || left.Kind == shimast.KindObjectLiteralExpression) && isDestructuringAssignmentTarget(left) {
@@ -194,7 +211,9 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     if body.Kind != shimast.KindBlock && body.Kind != shimast.KindEmptyStatement && line.overflows(body.End()) {
       line.split(body.Pos(), true)
     }
-    if line.overflows(body.Pos()) {
+    if edit := layouts.region(node); edit != nil {
+      line.add(edit)
+    } else if line.overflows(body.Pos()) {
       switch node.Kind {
       case shimast.KindForInStatement, shimast.KindForOfStatement:
         // Prettier keeps this head on one line. The pattern in front of the
@@ -215,9 +234,10 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
   case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction,
     shimast.KindMethodDeclaration, shimast.KindMethodSignature, shimast.KindConstructor,
     shimast.KindCallSignature, shimast.KindConstructSignature, shimast.KindFunctionType, shimast.KindConstructorType:
-    line = layouts.signature(node)
-    if len(line.edits) > 0 && layouts.waits(node) {
-      return
+    if signature := layouts.signature(node); len(signature.edits) == 0 {
+      line.add(layouts.region(node))
+    } else if !layouts.waits(node) {
+      line = signature
     }
   }
   line.report(node)

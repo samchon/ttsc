@@ -510,6 +510,15 @@
     "expected": "import data from \"data\" with {\n  first: \"1\",\n  second: \"2\"\n};\n"
   },
   {
+    "rule": "format/print-width",
+    "name": "operators-in-statements",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "class Shape {\n  size = firstAmount + secondAmount + third;\n  check() {\n    return firstCondition && secondCondition;\n  }\n  fail() {\n    throw firstCondition && secondCondition;\n  }\n}\nif (firstCondition && !secondCondition) {\n  run();\n}\ndo {\n  run();\n} while (firstCondition && secondCondition);\nswitch (firstAmount + secondAmount + third) {\n  default:\n    run();\n}\n",
+    "expected": "class Shape {\n  size =\n    firstAmount + secondAmount + third;\n  check() {\n    return (\n      firstCondition && secondCondition\n    );\n  }\n  fail() {\n    throw (\n      firstCondition && secondCondition\n    );\n  }\n}\nif (\n  firstCondition &&\n  !secondCondition\n) {\n  run();\n}\ndo {\n  run();\n} while (\n  firstCondition &&\n  secondCondition\n);\nswitch (\n  firstAmount +\n  secondAmount +\n  third\n) {\n  default:\n    run();\n}\n"
+  },
+  {
     "name": "hugged object pattern",
     "source": "function StatelessFunctionalComponent({ isActive, onFiltersUpdated, onSelect, onSubmitAndDeselect, onCancel, searchFilters, title, items }) {\n  return null;\n}\n\nclass C {\n  StatelessFunctionalComponent({ isActive, onFiltersUpdated, onSelect, onSubmitAndDeselect, onCancel, searchFilters, title, items }) {\n    return null;\n  }\n}\n",
     "expected": "function StatelessFunctionalComponent({\n  isActive,\n  onFiltersUpdated,\n  onSelect,\n  onSubmitAndDeselect,\n  onCancel,\n  searchFilters,\n  title,\n  items,\n}) {\n  return null;\n}\n\nclass C {\n  StatelessFunctionalComponent({\n    isActive,\n    onFiltersUpdated,\n    onSelect,\n    onSubmitAndDeselect,\n    onCancel,\n    searchFilters,\n    title,\n    items,\n  }) {\n    return null;\n  }\n}\n",
@@ -795,6 +804,62 @@
     },
     "source": "const { alphaValue, bravoValue, charlieValue } = source;\r\n",
     "expected": "const {\r\n  alphaValue,\r\n  bravoValue,\r\n  charlieValue,\r\n} = source;\r\n"
+  },
+  {
+    "name": "values behind an operator",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const total = firstAmount + secondAmount + third;\nconst all = firstAmount + secondAmount - third * alphaValue;\nconst label = \"a string that is longer than the line\";\nconst found = registry.entries.current.value;\nconst first = lookup(registry)(key)[index];\nconst later = await registry.entries.current;\nconst pick = alpha && bravo ? charlieValue : deltaValue;\nconst none = (alpha ?? bravo) ? charlieValue : deltaValue;\nconst both = (firstCondition && secondCondition);\ntarget.member = firstAmount + secondAmount + third;\ntotal += firstAmount + secondAmount + third;\nfirst = second = firstAmount + secondAmount;\n",
+    "expected": "const total =\n  firstAmount + secondAmount + third;\nconst all =\n  firstAmount +\n  secondAmount -\n  third * alphaValue;\nconst label =\n  \"a string that is longer than the line\";\nconst found =\n  registry.entries.current.value;\nconst first =\n  lookup(registry)(key)[index];\nconst later =\n  await registry.entries.current;\nconst pick =\n  alpha && bravo\n    ? charlieValue\n    : deltaValue;\nconst none =\n  (alpha ?? bravo)\n    ? charlieValue\n    : deltaValue;\nconst both =\n  firstCondition && secondCondition;\ntarget.member =\n  firstAmount + secondAmount + third;\ntotal +=\n  firstAmount + secondAmount + third;\nfirst = second =\n  firstAmount + secondAmount;\n"
+  },
+  {
+    "name": "values that break beside their operator",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const kept = compute(firstArgument, secondArgument);\nconst made = new Registry(firstArgument, secondArgument);\nconst list = alphaValue || { bravo: charlieValue, delta };\nconst pick = alphaCondition ? charlieValue : deltaValue;\nconst off = !(firstCondition && secondCondition);\ntarget.value = compute(firstArgument, secondArgument);\ntarget.shape = { alphaValue, bravoValue, charlie };\n",
+    "expected": "const kept = compute(\n  firstArgument,\n  secondArgument,\n);\nconst made = new Registry(\n  firstArgument,\n  secondArgument,\n);\nconst list = alphaValue || {\n  bravo: charlieValue,\n  delta,\n};\nconst pick = alphaCondition\n  ? charlieValue\n  : deltaValue;\nconst off = !(\n  firstCondition && secondCondition\n);\ntarget.value = compute(\n  firstArgument,\n  secondArgument,\n);\ntarget.shape = {\n  alphaValue,\n  bravoValue,\n  charlie,\n};\n"
+  },
+  {
+    "name": "values that never leave their operator",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const helper = require(\"./a/longer/path/than/the/line\");\nconst text = `a template that is longer than the line`;\nconst edge = firstAmount + secondAmount;\nconst run = (alpha) => ({\n  alpha,\n});\n"
+  },
+  {
+    "name": "members behind a colon",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const box = {\n  content: firstAmount + secondAmount + third,\n  caption: \"a string longer than the line\",\n  ab: \"a string that is longer than the line\",\n  nested: compute(firstArgument, secondArgument),\n};\n",
+    "expected": "const box = {\n  content:\n    firstAmount + secondAmount + third,\n  caption:\n    \"a string longer than the line\",\n  ab: \"a string that is longer than the line\",\n  nested: compute(\n    firstArgument,\n    secondArgument,\n  ),\n};\n"
+  },
+  {
+    "name": "operators in arguments and bodies",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "compute(firstAmount, secondAmount + thirdAmount);\ncompute(alpha, firstAmount * secondAmount + thirdAmount);\nconst run = (alpha) => firstAmount + secondAmount;\nconst ask = (alpha) => compute(alpha, secondAmount);\nconst ternary = (alpha) => (alpha ? second : third);\nfirstCondition && secondCondition(thirdValue);\nexport default firstCondition && secondCondition;\n",
+    "expected": "compute(\n  firstAmount,\n  secondAmount + thirdAmount,\n);\ncompute(\n  alpha,\n  firstAmount * secondAmount +\n    thirdAmount,\n);\nconst run = (alpha) =>\n  firstAmount + secondAmount;\nconst ask = (alpha) =>\n  compute(alpha, secondAmount);\nconst ternary = (alpha) =>\n  alpha ? second : third;\nfirstCondition &&\n  secondCondition(thirdValue);\nexport default firstCondition &&\n  secondCondition;\n"
+  },
+  {
+    "name": "comments, directives and parentheses around operators",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "\"use a directive that is longer than the line\";\nconst area = (firstAmount + secondAmount) * third;\nconst total = firstAmount + secondAmount + third; // sum\n// above\nconst off = !(firstCondition || secondValue) && third;\nfunction check() {\n  \"use a directive that is longer than the line\";\n  return (firstCondition || secondValue) && third; // all\n}\n",
+    "expected": "\"use a directive that is longer than the line\";\nconst area =\n  (firstAmount + secondAmount) * third;\nconst total =\n  firstAmount + secondAmount + third; // sum\n// above\nconst off =\n  !(firstCondition || secondValue) &&\n  third;\nfunction check() {\n  \"use a directive that is longer than the line\";\n  return (\n    (firstCondition || secondValue) &&\n    third\n  ); // all\n}\n"
+  },
+  {
+    "name": "operators without semicolons",
+    "format": {
+      "printWidth": 40,
+      "semi": false
+    },
+    "source": "const total = firstAmount + secondAmount + third\n;[alpha, bravo].forEach(run)\nfunction check() {\n  return firstCondition && secondCondition\n}\n",
+    "expected": "const total =\n  firstAmount + secondAmount + third\n;[alpha, bravo].forEach(run)\nfunction check() {\n  return (\n    firstCondition && secondCondition\n  )\n}\n"
   },
   {
     "name": "lines an author gave a signature",

@@ -37,6 +37,7 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     object     = shimast.KindObjectLiteralExpression
     paren      = shimast.KindParenthesizedExpression
     result     = shimast.KindReturnStatement
+    ternary    = shimast.KindConditionalExpression
   )
   const names = "{\n  alpha,\n  bravo,\n  charlie,\n  delta,\n  echo,\n}"
   const nested = "outer(() => {\n  inner(() => {\n    deep();\n  });\n})"
@@ -87,7 +88,7 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "register(alphaArg, betaArg, { key: value });", kind: call, width: 24, want: "register(\n  alphaArg,\n  betaArg,\n  { key: value },\n)"},
     {source: "register(name, () => { handle(); });", kind: call, want: "register(name, () => {\n  handle();\n})"},
     {source: "process(alphaArgument, betaArgument, () => { run(); });", kind: call, width: 30, want: "process(\n  alphaArgument,\n  betaArgument,\n  () => {\n    run();\n  },\n)"},
-    {source: "stocks.find((stock) => stock.id === wantedId);", kind: call, width: 24, want: "stocks.find(\n  (stock) => stock.id === wantedId,\n)"},
+    {source: "stocks.find((stock) => stock.id === wantedId);", kind: call, width: 24, want: "stocks.find(\n  (stock) =>\n    stock.id ===\n    wantedId,\n)"},
     {source: "outer(() => { inner(() => { deep(); }); });", kind: call, want: nested},
     {source: nested + ";", kind: call, want: nested},
 
@@ -114,6 +115,13 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
 
     {source: "foo() /* note */;", kind: expression, want: "foo() /* note */;"},
     {source: "function f() { return x /* note */; }", kind: result, want: "return x /* note */;"},
+    {source: "x = (y) => (a ? b : c);", kind: arrow, want: "(y) => (a ? b : c)"},
+    {source: "x = (y) => (a ? b : c);", kind: arrow, width: 12, want: "(y) =>\n  a ? b : c"},
+    {source: "x = (y) => ({}.a && b);", kind: arrow, want: "(y) => ({}.a && b)"},
+    {source: "x = (y) => (a /* note */ && b);", kind: arrow, want: "(y) => a /* note */ && b"},
+    {source: "x = (y) => (/* note */ a && b);", kind: arrow},
+    {source: "x = flag ? (alpha && bravo) : (charlie ?? delta);", kind: ternary, width: 24, want: "flag\n  ? alpha && bravo\n  : (charlie ?? delta)"},
+    {source: "for (let i = flag ? (\"alpha\" in box) : second; ; ) {}", kind: ternary, width: 24, want: "flag\n  ? (\"alpha\" in box)\n  : second"},
     {source: "function f() { return; }", kind: result, want: "return;"},
     {source: "function f() { return { aa: 1, bb: 2, cc: 3 }; }", kind: result, width: 20, want: "return {\n  aa: 1,\n  bb: 2,\n  cc: 3,\n};"},
     {source: "type Alias = number;", kind: shimast.KindTypeAliasDeclaration, want: "type Alias = number;"},
