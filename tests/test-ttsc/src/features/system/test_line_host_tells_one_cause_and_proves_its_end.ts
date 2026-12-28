@@ -16,7 +16,8 @@ import { RefusedHostProcess } from "../../internal/RefusedHostProcess";
  * 1. Cut lines at every byte, join them in one chunk, end them in both ways and let
  *    them hold what other readers take for an end.
  * 2. Lose a host in each way. The cause is what the child died of, and a pipe that
- *    broke only when the child tells nothing better.
+ *    broke only when the child tells nothing better. Replies that a busy owner
+ *    reads after the wait still arrive before the cause.
  * 3. Throw in `line` and in `failed`. The first loses the host, and the second
  *    leaves the callback.
  * 4. Close a host that obeys, one that is deaf, one whose input nobody reads and
@@ -32,6 +33,7 @@ export async function test_line_host_tells_one_cause_and_proves_its_end(): Promi
   await failures.rowAsync("whole lines", reads);
   for (const [cause, end, waits] of ENDS)
     await failures.rowAsync(`lost by ${cause}`, () => loses(cause, end, waits));
+  await failures.rowAsync("replies read after the wait", readsLate);
   await failures.rowAsync("a refused start", refuses);
   await failures.rowAsync("a throw of the owner", throws);
   await failures.rowAsync("a proven end", closes);
@@ -153,6 +155,7 @@ async function loses(
     assert.deepEqual(causes, [], "the cause was told before the wait ended");
     host.write("while it waits");
     await expireTimer(GRACE);
+    await settle();
   }
   assert.deepEqual(causes, [cause]);
   assert.equal(host.failure?.message, cause);
@@ -164,6 +167,25 @@ async function loses(
   await settle();
   expireAllTimers();
   assert.deepEqual(causes, [cause]);
+}
+
+/**
+ * A busy thread finds the timer due first and reads the pipe afterwards, one
+ * chunk in each turn.
+ */
+async function readsLate(): Promise<void> {
+  const { causes, host, lines, process } = open({ deaf: true });
+  process.exitCode = 0;
+  process.emit("exit", 0, null);
+  await expireTimer(GRACE);
+  for (const text of ["first\n", "second\n"]) {
+    process.stdout.write(text);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual([lines, causes], [["first", "second"], []]);
+  await settle();
+  assert.deepEqual(causes, ["host exited (code 0)"]);
+  host.abandon();
 }
 
 async function refuses(): Promise<void> {

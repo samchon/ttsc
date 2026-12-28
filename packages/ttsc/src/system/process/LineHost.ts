@@ -16,7 +16,8 @@ import type { StartedChild } from "./StartedChild";
  * dying child closes its pipes before Node knows its exit code and its last
  * words. The host then waits until the child has closed, at most for the grace
  * period, because a child can live on and a descendant can keep a pipe. Replies
- * that lay in the pipe still arrive meanwhile.
+ * that lay in the pipe still arrive, also when the thread was busy for the whole
+ * period.
  *
  * The owner of a lost host calls {@link close} or {@link abandon} itself.
  *
@@ -39,6 +40,8 @@ export class LineHost {
   private readonly decoder = new StringDecoder("utf8");
   /** The beginning of a line whose end has not come. */
   private readonly pieces: string[] = [];
+  /** How often output has arrived. */
+  private chunks = 0;
   private tail = "";
   private lost: Error | undefined;
   /** The first error of a pipe. */
@@ -237,6 +240,7 @@ export class LineHost {
 
   private read(chunk: Buffer | string): void {
     if (this.over) return;
+    ++this.chunks;
     const text = decode(this.decoder, chunk);
     let from = 0;
     for (
@@ -268,7 +272,17 @@ export class LineHost {
         exit !== undefined && (exit.signal !== null || exit.code !== 0);
       this.lose(broken === undefined || died ? this.reason() : broken);
     };
-    this.protocol.later("end", settle, this.grace, this.keep);
+    // An owner that kept the thread busy finds the timer due before the pipes
+    // were read, and what lies in them was sent in time. One turn reads each
+    // pipe. What a dead child left there can take more, and that has an end.
+    const look = (): void => {
+      const { chunks } = this;
+      this.protocol.soon("end", () => {
+        if (this.options.child.running || this.chunks === chunks) settle();
+        else look();
+      });
+    };
+    this.protocol.later("end", look, this.grace, this.keep);
     this.protocol.follow("end", this.options.child.ended.then(settle));
   }
 
