@@ -19,7 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Acquire a lock on an absent path, deny a second acquisition, and acquire
  *    again after the release over the same layout.
  * 2. Acquire over a foreign layout, and require a refusal that leaves its files.
- * 3. Refuse a file at the lock's path and a protocol folder nobody may write into.
+ * 3. Refuse a file at the lock's path, one in the place of its holder, and a
+ *    protocol folder nobody may write into. Both files keep their bytes.
  *    Acquire beside a lock of a version before 0.31, whose cache keys no later
  *    version shares (samchon/ttsc#3986).
  * 4. Remove the cache before each acquisition, and require at most three
@@ -122,8 +123,22 @@ export function test_plugin_lock_protocol_initialization_preserves_existing_layo
     PluginBuildLockProtocol.isPluginBuildLockProtocolV3(`${file}.v3`),
     false,
   );
-  assert.throws(() => acquirePluginBuildLock(file));
+  assert.throws(() => acquirePluginBuildLock(file), {
+    message: `ttsc plugin build lock is no ordinary directory: ${file}.v3`,
+  });
   assert.equal(fs.readFileSync(`${file}.v3`, "utf8"), "foreign\n");
+  // A file in the place of the holder keeps its bytes, and nobody holds a lock.
+  const current = path.join(protocol, "current");
+  fs.writeFileSync(current, "foreign\n");
+  assert.equal(acquirePluginBuildLock(lock), null);
+  assert.equal(fs.readFileSync(current, "utf8"), "foreign\n");
+  assert.deepEqual(
+    [...fs.readdirSync(root), ...fs.readdirSync(protocol)].filter((name) =>
+      name.includes("candidate-"),
+    ),
+    [],
+    "a refusal leaves nothing behind",
+  );
   // No version that shares this cache locks the path without a version.
   const former = path.join(root, "former.lock");
   fs.mkdirSync(former);

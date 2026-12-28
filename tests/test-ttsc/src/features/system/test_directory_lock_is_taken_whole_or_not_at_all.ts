@@ -21,7 +21,8 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * 3. Remove the folder around the lock. Its owner makes it again, at most three
  *    times (samchon/ttsc#2853).
  * 4. Put a file, a link and a directory of another kind in the place of the lock.
- *    Each is named and left alone. A kind that a machine crash emptied counts.
+ *    Each is named and left alone, and so is a file in the place of the holder.
+ *    A kind that a machine crash emptied counts.
  * 5. Let another contender publish the directory first, and hold the lock in it.
  * 6. Take the lock from a holder that ended, and from one that releases it right
  *    after the first attempt. One call does it, and the history empties.
@@ -173,6 +174,26 @@ function meets(root: string): void {
   }
   assert.deepEqual(fs.readdirSync(outside), ["keep"]);
   assert.equal(fs.readFileSync(path.join(root, "file.lock"), "utf8"), "a file");
+
+  for (const unmarked of [true, undefined] as const) {
+    const lock = lockOf(`place-${unmarked}.lock`, unmarked);
+    assert.equal(lock.release(acquire(lock)), true);
+    const place = path.join(lock.directory, "current");
+    fs.writeFileSync(place, "a file");
+    assert.equal(lock.acquire(), "held", "nobody else removed the lock");
+    assert.equal(lock.take(), undefined);
+    const seen = lock.inspect();
+    assert.ok(seen.state === "invalid", seen.state);
+    assert.equal(
+      seen.error.message,
+      `${LABEL} is no ordinary directory: ${place}`,
+    );
+    assert.equal(fs.readFileSync(place, "utf8"), "a file");
+    assert.deepEqual(
+      fs.readdirSync(lock.directory).filter((name) => /candidate-/.test(name)),
+      [],
+    );
+  }
 
   const emptied = lockOf("emptied.lock");
   assert.equal(emptied.release(acquire(emptied)), true);

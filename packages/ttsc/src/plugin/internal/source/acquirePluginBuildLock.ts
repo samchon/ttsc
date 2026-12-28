@@ -15,8 +15,9 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * A non-empty candidate is renamed to `current`. Directory rename cannot
  * replace a non-empty `current`, so exactly one contender wins without an
  * empty-owner publication window. `null` means admission was unavailable:
- * contention or a missing rename pathname can produce it. It does not identify
- * which peer won or prove another producer completed.
+ * contention, a missing rename pathname or something in the place of `current`
+ * that is no directory can produce it. It does not identify which peer won or
+ * prove another producer completed.
  *
  * The caller releases the returned lease in finally after its actual payload
  * callback ends. Its independent completion nonce qualifies that task's marker.
@@ -90,14 +91,14 @@ export function acquirePluginBuildLock(
       if (PluginBuildLockProtocol.isMissingPathError(error)) return null;
       throw error;
     }
+    const currentDir = path.join(
+      protocolDir,
+      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
+    );
+    // Windows can replace a file by a renamed directory. POSIX refuses that.
+    if (standsForeign(currentDir)) return null;
     try {
-      fs.renameSync(
-        candidateDir,
-        path.join(
-          protocolDir,
-          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
-        ),
-      );
+      fs.renameSync(candidateDir, currentDir);
     } catch (error) {
       if (
         PluginBuildLockProtocol.isMissingPathError(error) ||
@@ -120,6 +121,11 @@ function ensurePluginBuildLockProtocol(protocolDir: string): void {
   if (PluginBuildLockProtocol.isPluginBuildLockProtocolV3(protocolDir)) {
     return;
   }
+  // Windows can replace a file by a renamed directory.
+  if (standsForeign(protocolDir))
+    throw new Error(
+      `ttsc plugin build lock is no ordinary directory: ${protocolDir}`,
+    );
 
   const generation = crypto.randomBytes(16).toString("hex");
   const candidateDir = `${protocolDir}.candidate-${generation}`;
@@ -189,6 +195,13 @@ function ensurePluginBuildLockProtocol(protocolDir: string): void {
   } finally {
     fs.rmSync(candidateDir, { force: true, recursive: true });
   }
+}
+
+/** Whether a file, a link or anything else but a directory stands at a place. */
+function standsForeign(place: string): boolean {
+  return (
+    fs.lstatSync(place, { throwIfNoEntry: false })?.isDirectory() === false
+  );
 }
 
 function writePluginBuildLockOwner(

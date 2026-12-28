@@ -85,13 +85,15 @@ export class DirectoryLock {
    * {@link DirectoryLock.Lease.sustain} first.
    *
    * @returns The lease, `"held"` when another one has the lock, or `"removed"`.
+   *   A file or a link in the place of the holder is `"held"` too, and
+   *   {@link inspect} then names it.
    * @throws When the directory is no ordinary one or refuses the files.
    * @evidence contracts/common.md#principled-implementation The candidate is complete before the rename, and a held place refuses it, so exactly one contender gets a lease.
    * @evidence contracts/common.md#clear-and-simple-design The three answers are the three things a caller can do: work, wait or ask again.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused file is thrown, never answered as a free or a held lock. Only the refusals of a lost rename mean a holder.
    * @evidence contracts/common.md#meaningful-documentation The prose states each answer and what blocking work has to do.
    * @evidence contracts/portability.md#os-neutral-implementation Windows and POSIX refuse the rename with codes of their own, which the shared classifier knows.
-   * @evidence contracts/performance.md#efficient-algorithms One private directory with two small files, and one rename.
+   * @evidence contracts/performance.md#efficient-algorithms One private directory with two small files, one stat and one rename.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each acquisition is a generation of its own.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The private directory goes in every case. A failed write removes only that directory, never the lock of another holder (samchon/ttsc#3569).
    */
@@ -123,6 +125,14 @@ export class DirectoryLock {
         if (isMissingPathError(error)) return "removed";
         throw error;
       }
+      // Windows can replace a file by a renamed directory. POSIX refuses that
+      // with the code of a missing path.
+      if (
+        files
+          .lstatSync(this.current, { throwIfNoEntry: false })
+          ?.isDirectory() === false
+      )
+        return "held";
       try {
         files.renameSync(candidate, this.current);
       } catch (error) {
