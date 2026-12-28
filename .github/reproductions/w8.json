@@ -122,5 +122,15 @@
       "tests/test-unplugin/src/features/transform/test_watch_callbacks_take_an_unanswered_case_policy_as_unknown.ts"
     ],
     "failures": ["the command did not answer in time"]
+  },
+  {
+    "issue": 3825,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_modules_of_an_excluded_folder_keep_the_generation.ts"
+    ],
+    "with": [
+      "tests/test-unplugin/src/internal/transform-project-cache/createSuppliedCompilerProject.ts"
+    ],
+    "failures": ["an excluded module compiles nothing"]
   }
 ]
