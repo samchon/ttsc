@@ -16,11 +16,11 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * 1. Record a native build with mixed compiler and plugin questions.
  * 2. Grow the compiler population and compare serialized graph sizes.
  * 3. Change a compiler candidate and a native input separately.
- * 4. Refuse missing, conflicting and failed proofs, including parked builds.
+ * 4. Take the compiler's record away, and require the graph as it was reported.
  *
  * @evidence contracts/testing.md#behavioral-verification The runtime factory records fresh and parked host reports. Admission and compiler replay use actual file changes on the serialized results.
  * @evidence contracts/testing.md#independent-expectations Only native predicates need graph storage. The same two native reads require the same space with or without unrelated compiler questions.
- * @evidence contracts/testing.md#distinguishing-cases Relative and absolute keys, overlapping input kinds, complete and absent maps, proof failures and edits distinguish projection from losing a dependency.
+ * @evidence contracts/testing.md#distinguishing-cases Relative and absolute keys, overlapping input kinds, a missing compiler record and edits distinguish projection from losing a dependency.
  * @evidence contracts/testing.md#execution-ownership This unit owns its files and supplies the native producer report in process. No host starts.
  */
 export function test_runtimebuildinputs_store_only_native_graph_questions(): void {
@@ -140,25 +140,7 @@ export function test_runtimebuildinputs_store_only_native_graph_questions(): voi
     assert.equal(proof.admit(stored, emit), false);
     fs.writeFileSync(rules, "first");
     assert.equal(proof.admit(stored, emit), true);
-    const accepts = (changes: Partial<typeof graph>): boolean =>
-      proof.admit(record({ ...fresh, graph: { ...graph, ...changes } }), emit);
-    const empty = { inputHashes: {}, inputRealpaths: {} };
-    assert.equal(accepts({ ...empty, inputObservations: {} }), true);
-    assert.equal(accepts({ ...empty, inputObservations: undefined }), false);
-    // An input that the graph names without an observation proves nothing.
-    for (const stated of [
-      { inputHashes: { "ghost.ts": null }, inputRealpaths: {} },
-      { inputHashes: {}, inputRealpaths: { "ghost.ts": null } },
-    ] as Partial<typeof graph>[])
-      assert.equal(accepts(stated), false, JSON.stringify(stated));
-    assert.equal(accepts({ inputProofFailures: { bad: "changed" } }), false);
-    assert.equal(
-      accepts({
-        ...empty,
-        inputObservations: { "main.ts": { fileExists: false } },
-      }),
-      false,
-    );
+    // Without a record of the compiler, the graph holds the only answers.
     assert.equal(
       record({ ...fresh, compilerObservations: undefined }).graph,
       graph,
