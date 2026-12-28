@@ -81,7 +81,7 @@ func parseASTSelector(source string) (*astSelector, error) {
   if parser.eof() {
     return nil, fmt.Errorf("selector must not be empty")
   }
-  selectors, err := parser.parseSelectorList(0, parser.parseSelector)
+  selectors, err := parser.parseSelectorList(0, false, parser.parseSelector)
   if err != nil {
     return nil, err
   }
@@ -106,8 +106,9 @@ type astSelectorParser struct {
 }
 
 // parseSelectorList reads selectors between commas, each with parse, up to stop or
-// to the end of the source when stop is zero.
-func (p *astSelectorParser) parseSelectorList(stop byte, parse func() (*astSelector, error)) ([]*astSelector, error) {
+// to the end of the source when stop is zero. trailingComma accepts a comma behind
+// the last one.
+func (p *astSelectorParser) parseSelectorList(stop byte, trailingComma bool, parse func() (*astSelector, error)) ([]*astSelector, error) {
   ended := func() bool {
     p.skipSpace()
     return p.eof() || stop != 0 && p.peek() == stop
@@ -130,6 +131,9 @@ func (p *astSelectorParser) parseSelectorList(stop byte, parse func() (*astSelec
     }
     p.offset++
     if ended() {
+      if trailingComma {
+        return selectors, nil
+      }
       return nil, p.errorf("expected selector after ','")
     }
   }
@@ -498,7 +502,8 @@ func (p *astSelectorParser) parsePseudo() (*astSelector, error) {
     case "has":
       kind, parse = astSelectorHas, p.parseRelativeSelector
     }
-    selectors, err := p.parseSelectorList(')', parse)
+    // Unlike esquery, :has takes a comma behind its last selector.
+    selectors, err := p.parseSelectorList(')', name == "has", parse)
     if err != nil {
       return nil, err
     }

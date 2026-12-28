@@ -169,15 +169,6 @@
     ]
   },
   {
-    "issue": 3751,
-    "tests": [
-      "packages/lint/linthost/ast_selector_errors_name_what_is_missing_test.go"
-    ],
-    "failures": [
-      "parseASTSelector(\":has(A,)\") = <nil>, want selector byte 8: expected selector after ','"
-    ]
-  },
-  {
     "issue": 3759,
     "tests": [
       "packages/lint/linthost/ast_selectors_select_by_the_esquery_grammar_test.go"

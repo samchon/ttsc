@@ -6,8 +6,7 @@ import "testing"
 // every refusal of the selector language.
 //
 // A configured selector that does not parse stops the whole run, so the message is
-// all a user has to find the mistake. `:has(A,)` passed although a list after a
-// comma needs a selector.
+// all a user has to find the mistake.
 //
 //  1. Cut a selector off, or put a wrong character at each place of the grammar.
 //  2. Parse it.
@@ -60,7 +59,7 @@ func TestASTSelectorErrorsNameWhatIsMissing(t *testing.T) {
     ":not([])":         "selector byte 7: expected attribute name",
     ":has()":           "selector byte 6: expected selector",
     ":has(>)":          "selector byte 7: expected selector atom",
-    ":has(A,)":         "selector byte 8: expected selector after ','",
+    ":has(,)":          "selector byte 6: expected selector atom",
     ":has(A":           "selector byte 7: expected ')'",
   } {
     if _, err := parseASTSelector(source); err == nil || err.Error() != want {

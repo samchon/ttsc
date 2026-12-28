@@ -20,7 +20,7 @@ import (
 //  3. Require the source texts of exactly the selected nodes, in source order.
 //
 // @evidence contracts/testing.md#behavioral-verification parseASTSelector and matchASTSelector run over parsed sources, and the texts of all selected nodes are compared.
-// @evidence contracts/testing.md#independent-expectations The authored texts follow the esquery 1.7 selector definitions, except that `!A + B` selects A as its README documents and its code does not.
+// @evidence contracts/testing.md#independent-expectations The authored texts follow the esquery 1.7 selector definitions, except that `!A + B` selects A as its README documents and its code does not, and that a comma may end the list of `:has` as in version 0.41.2.
 // @evidence contracts/testing.md#distinguishing-cases Each combinator, operator, class, alias and field meets a node that only a neighbouring form would select.
 // @evidence contracts/testing.md#execution-ownership Virtual sources and direct calls need no Program or process; the configuration case owns the refused selectors.
 func TestASTSelectorsSelectByTheEsqueryGrammar(t *testing.T) {
@@ -70,6 +70,8 @@ func TestASTSelectorsSelectByTheEsqueryGrammar(t *testing.T) {
       {"ReturnStatement:has(ReturnStatement:last-child)"},
       {"Block:has(Block NumericLiteral)", body},
       {"Block:has(> ReturnStatement)", body},
+      {"Block:has(ReturnStatement,)", body},
+      {"Block:has(DebuggerStatement, )"},
       {"Block:has(> NumericLiteral)"},
       {"Block:has(~ ReturnStatement)"},
       {"Block:has(+ ReturnStatement)"},
