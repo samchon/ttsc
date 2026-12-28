@@ -104,7 +104,7 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
     `{"allowForKnownSafeCalls":[{"from":"npm","name":"a"}]}`:       false,
     `{"allowForKnownSafeCalls":["a",{"from":"lib","name":["b"]}]}`: true,
   } {
-    if err := (noFloatingPromises{}).ValidateOptions(json.RawMessage(options)); (err == nil) != valid {
+    if _, err := newRuleSnapshotEngine("typescript/no-floating-promises", json.RawMessage(options)); (err == nil) != valid {
       t.Errorf("%s validates with %v", options, err)
     }
   }
