@@ -1,30 +1,36 @@
-// Positive: object literal spread inside an array literal.
-// expect: typescript/no-misused-spread error
-const fromArr = [...{ a: 1 }];
-
-// Positive: object literal spread as a call argument.
-function take(...args: unknown[]): void {
-  JSON.stringify(args);
+declare const text: string;
+declare const map: Map<string, number>;
+declare const promise: Promise<{ a: 1 }>;
+declare function take(...values: unknown[]): void;
+class Point {
+  x = 1;
 }
+
+// Positive: a string falls apart into code points.
 // expect: typescript/no-misused-spread error
-take(...{ a: 1 });
-
-// Positive: object literal spread as a `new` argument.
+const letters = [...text];
 // expect: typescript/no-misused-spread error
-const set = new Set(...{ a: 1 });
+take(...text);
 
-// Positive: array literal spread inside an object literal.
+// Positive: these copy nothing, or lose what they are.
 // expect: typescript/no-misused-spread error
-const fromObj = { ...[1, 2, 3] };
+const fromMap = { ...map };
+// expect: typescript/no-misused-spread error
+const fromPromise = { ...promise };
+// expect: typescript/no-misused-spread error
+const fromFunction = { ...take };
+// expect: typescript/no-misused-spread error
+const fromArray = { ...[1, 2, 3] };
+// expect: typescript/no-misused-spread error
+const fromSet = { ...new Set([1]) };
+// expect: typescript/no-misused-spread error
+const fromInstance = { ...new Point() };
+// expect: typescript/no-misused-spread error
+const fromClass = { ...Point };
 
-// Negative: array spread inside array literal is fine.
-const ok1 = [...[1, 2, 3]];
+// Negative: a list takes any other iterable, and an object a plain object.
+const list = [...[1, 2, 3], ...new Set([1]), ...map];
+const object = { ...{ a: 1 }, ...Object.fromEntries(map) };
 
-// Negative: object spread inside object literal is fine.
-const ok2 = { ...{ a: 1 } };
-
-// Negative: identifier spread is opaque to AST-only rule.
-const items = [1, 2, 3];
-const ok3 = [...items];
-
-JSON.stringify({ fromArr, fromObj, set, ok1, ok2, ok3 });
+take(letters, fromMap, fromPromise, fromFunction, fromArray, fromSet);
+take(fromInstance, fromClass, list, object);

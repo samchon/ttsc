@@ -7,6 +7,7 @@ import type {
   ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions,
   ITtscLintTypeScriptNoFloatingPromisesRuleOptions,
   ITtscLintTypeScriptNoMisusedPromisesRuleOptions,
+  ITtscLintTypeScriptNoMisusedSpreadRuleOptions,
   ITtscLintTypeScriptNoRestrictedTypesRuleOptions,
   ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions,
 } from "./ITtscLintTypeScriptRuleOptions";
@@ -485,18 +486,20 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-misused-promises"?: TtscLintRuleOptionsSetting<ITtscLintTypeScriptNoMisusedPromisesRuleOptions>;
 
   /**
-   * Reject spread expressions whose operand is syntactically wrong for the
-   * surrounding context.
+   * Reject a spread that copies something other than its value.
    *
-   * AST-only subset of the upstream rule — no Checker required. Fires on object
-   * literal spread inside an array literal or a call/construct argument (`[...{
-   * a: 1 }]`, `f(...{ a: 1 })`) and on array literal spread inside an object
-   * literal (`{ ...[1, 2] }`). General iterability detection still needs the
-   * full type-aware rule.
+   * In an array literal and in the arguments of a call this is a string, which
+   * falls apart into code points. In an object literal and in JSX attributes it
+   * is a promise, a function without properties, a map, an array, any other
+   * iterable, an instance of a class or a class.
+   *
+   * Type-aware via the Checker. One such part of a union or an intersection is
+   * enough. The rule suggests `await` for a promise and `Object.fromEntries()`
+   * for a map.
    *
    * @reference https://typescript-eslint.io/rules/no-misused-spread
    */
-  "typescript/no-misused-spread"?: TtscLintRuleSetting;
+  "typescript/no-misused-spread"?: TtscLintRuleOptionsSetting<ITtscLintTypeScriptNoMisusedSpreadRuleOptions>;
 
   /**
    * Reject `enum`s that mix numeric and string members, which makes the

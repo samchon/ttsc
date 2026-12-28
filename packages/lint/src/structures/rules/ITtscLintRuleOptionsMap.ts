@@ -47,6 +47,7 @@ import type {
   ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions,
   ITtscLintTypeScriptNoFloatingPromisesRuleOptions,
   ITtscLintTypeScriptNoMisusedPromisesRuleOptions,
+  ITtscLintTypeScriptNoMisusedSpreadRuleOptions,
   ITtscLintTypeScriptNoRestrictedTypesRuleOptions,
   ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions,
 } from "./ITtscLintTypeScriptRuleOptions";
@@ -261,6 +262,9 @@ export interface ITtscLintRuleOptionsMap {
 
   /** `typescript/no-confusing-void-expression` rule options. */
   "typescript/no-confusing-void-expression": ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions;
+
+  /** `typescript/no-misused-spread` rule options. */
+  "typescript/no-misused-spread": ITtscLintTypeScriptNoMisusedSpreadRuleOptions;
 
   /** Arrow-function participation in function-hoisting suggestions. */
   "unicorn/consistent-function-scoping": ITtscLintUnicornConsistentFunctionScopingRuleOptions;

@@ -7,7 +7,7 @@
 /**
  * Identifies a type or value declared in a project file.
  *
- * @evidence contracts/common.md#principled-implementation The file discriminant, declared names and optional path distinguish a project-file declaration from library and package declarations in safe-Promise matching.
+ * @evidence contracts/common.md#principled-implementation The file discriminant, declared names and optional path distinguish a project-file declaration from library and package declarations of the same name.
  * @evidence contracts/common.md#clear-and-simple-design Source-specific path selection stays in the file variant instead of making every origin carry irrelevant fields.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Declaration matching uses configured names and source identity, without hardcoded safe-call lists for consumers.
  * @evidence contracts/common.md#meaningful-documentation Members explain origin, name-list matching and project-relative file restriction, with blank lines between documented properties.
@@ -67,7 +67,7 @@ export interface ITtscLintPackageTypeOrValueSpecifier {
  * Identifies a type or value by name and, preferably, declaration source.
  *
  * @evidence contracts/common.md#principled-implementation The union preserves name-only shorthand and three discriminated source variants, matching the native declaration-origin selector alternatives.
- * @evidence contracts/common.md#clear-and-simple-design Named source variants keep each origin's required data visible and share one reusable safe-call/safe-Promise selector.
+ * @evidence contracts/common.md#clear-and-simple-design Named source variants keep each origin's required data visible and share one reusable selector.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Source-aware matching is supported configuration rather than a custom bypass for particular call sites.
  * @evidence contracts/common.md#meaningful-documentation The owning sentence distinguishes name-only from source-qualified matching; each named variant documents its own source requirements.
  */
@@ -388,4 +388,22 @@ export interface ITtscLintTypeScriptNoConfusingVoidExpressionRuleOptions {
    * @default false
    */
   ignoreVoidReturningFunctions?: boolean;
+}
+
+/**
+ * Options for `typescript/no-misused-spread`.
+ *
+ * @evidence contracts/common.md#principled-implementation The list takes the same specifiers as the Promise rules, so one declaration is named the same way in every rule.
+ * @evidence contracts/common.md#clear-and-simple-design One member holds every exception, and the shared specifier union says how a type is named.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No type is allowed by default; the caller names each exception.
+ * @evidence contracts/common.md#meaningful-documentation The member states what it accepts, shows the name of a built-in type, and gives its default.
+ */
+export interface ITtscLintTypeScriptNoMisusedSpreadRuleOptions {
+  /**
+   * Types that may be spread anywhere. A built-in type such as `string` counts
+   * as one of the library: `{ from: "lib", name: "string" }`.
+   *
+   * @default [ ]
+   */
+  allow?: readonly TtscLintTypeOrValueSpecifier[];
 }

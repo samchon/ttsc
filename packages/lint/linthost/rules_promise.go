@@ -2,11 +2,7 @@ package linthost
 
 import (
   "encoding/json"
-  "errors"
-  "path/filepath"
-  "runtime"
   "slices"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -499,50 +495,11 @@ func promiseIterableElementTypes(checker *shimchecker.Checker, t *shimchecker.Ty
 type noFloatingPromises struct{ optionsRule }
 
 type noFloatingPromisesOptions struct {
-  AllowForKnownSafeCalls    []promiseTypeOrValueSpecifier `json:"allowForKnownSafeCalls"`
-  AllowForKnownSafePromises []promiseTypeOrValueSpecifier `json:"allowForKnownSafePromises"`
-  CheckThenables            bool                          `json:"checkThenables"`
-  IgnoreIIFE                bool                          `json:"ignoreIIFE"`
-  IgnoreVoid                *bool                         `json:"ignoreVoid"`
-}
-
-type promiseTypeOrValueSpecifier struct {
-  From        string
-  Names       []string
-  Path        string
-  PackageName string
-  Universal   bool
-}
-
-func (s *promiseTypeOrValueSpecifier) UnmarshalJSON(data []byte) error {
-  var name string
-  if err := json.Unmarshal(data, &name); err == nil {
-    s.Names = []string{name}
-    s.Universal = true
-    return nil
-  }
-
-  var raw struct {
-    From    string          `json:"from"`
-    Name    json.RawMessage `json:"name"`
-    Path    string          `json:"path"`
-    Package string          `json:"package"`
-  }
-  if err := json.Unmarshal(data, &raw); err != nil {
-    return err
-  }
-  if json.Unmarshal(raw.Name, &name) == nil {
-    s.Names = []string{name}
-  } else if json.Unmarshal(raw.Name, &s.Names) != nil {
-    return errors.New(`the "name" of a type or value specifier must be a string or an array of strings`)
-  }
-  if raw.From != "file" && raw.From != "lib" && raw.From != "package" {
-    return errors.New(`the "from" of a type or value specifier must be "file", "lib" or "package"`)
-  }
-  s.From = raw.From
-  s.Path = raw.Path
-  s.PackageName = raw.Package
-  return nil
+  AllowForKnownSafeCalls    []typeOrValueSpecifier `json:"allowForKnownSafeCalls"`
+  AllowForKnownSafePromises []typeOrValueSpecifier `json:"allowForKnownSafePromises"`
+  CheckThenables            bool                   `json:"checkThenables"`
+  IgnoreIIFE                bool                   `json:"ignoreIIFE"`
+  IgnoreVoid                *bool                  `json:"ignoreVoid"`
 }
 
 func (o noFloatingPromisesOptions) ignoresVoid() bool {
@@ -715,7 +672,7 @@ func analyzeFloatingPromiseCall(
       continue
     }
 
-    if typeMatchesSomePromiseSpecifier(ctx, part, options.AllowForKnownSafePromises) {
+    if typeMatchesSomeSpecifier(ctx, part, options.AllowForKnownSafePromises) {
       sawPromiseReceiver = true
       continue
     }
@@ -1797,7 +1754,7 @@ func isFloatingPromiseType(
   options noFloatingPromisesOptions,
 ) bool {
   for _, part := range promiseUnionParts(ctx.Checker.GetApparentType(t)) {
-    if typeMatchesSomePromiseSpecifier(ctx, part, options.AllowForKnownSafePromises) {
+    if typeMatchesSomeSpecifier(ctx, part, options.AllowForKnownSafePromises) {
       continue
     }
     if isNativePromiseInstanceLike(ctx.Checker, part) {
@@ -1911,26 +1868,26 @@ func isNativePromiseInstanceLikeSeen(
 func isKnownSafePromiseCall(
   ctx *Context,
   node *shimast.Node,
-  specifiers []promiseTypeOrValueSpecifier,
+  specifiers []typeOrValueSpecifier,
 ) bool {
   if node.Kind != shimast.KindCallExpression || len(specifiers) == 0 {
     return false
   }
   callee := stripParens(node.Expression())
-  if valueMatchesSomePromiseSpecifier(ctx, callee, specifiers) {
+  if valueMatchesSomeSpecifier(ctx, callee, specifiers) {
     return true
   }
-  return typeMatchesSomePromiseSpecifier(ctx, ctx.Checker.GetTypeAtLocation(callee), specifiers)
+  return typeMatchesSomeSpecifier(ctx, ctx.Checker.GetTypeAtLocation(callee), specifiers)
 }
 
-func valueMatchesSomePromiseSpecifier(
+func valueMatchesSomeSpecifier(
   ctx *Context,
   node *shimast.Node,
-  specifiers []promiseTypeOrValueSpecifier,
+  specifiers []typeOrValueSpecifier,
 ) bool {
   staticName, symbol := promiseValueNameAndSymbol(ctx.Checker, node)
   for _, specifier := range specifiers {
-    if promiseSpecifierMatchesSymbol(ctx, specifier, staticName, symbol) {
+    if specifierMatchesSymbol(ctx, specifier, staticName, symbol) {
       return true
     }
   }
@@ -1968,152 +1925,6 @@ func promiseValueNameAndSymbol(
     symbol = checker.GetAliasedSymbol(symbol)
   }
   return staticName, symbol
-}
-
-func typeMatchesSomePromiseSpecifier(
-  ctx *Context,
-  t *shimchecker.Type,
-  specifiers []promiseTypeOrValueSpecifier,
-) bool {
-  for _, specifier := range specifiers {
-    if typeMatchesPromiseSpecifier(ctx, t, specifier) {
-      return true
-    }
-  }
-  return false
-}
-
-func typeMatchesPromiseSpecifier(
-  ctx *Context,
-  t *shimchecker.Type,
-  specifier promiseTypeOrValueSpecifier,
-) bool {
-  if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
-    for _, part := range t.Types() {
-      if !typeMatchesPromiseSpecifier(ctx, part, specifier) {
-        return false
-      }
-    }
-    return true
-  }
-
-  symbol := shimchecker.Type_getTypeNameSymbol(t)
-  if symbol == nil {
-    symbol = t.Symbol()
-  }
-  if promiseSpecifierMatchesSymbol(ctx, specifier, "", symbol) {
-    return true
-  }
-  if t.Flags()&shimchecker.TypeFlagsIntersection != 0 {
-    for _, part := range t.Types() {
-      if typeMatchesPromiseSpecifier(ctx, part, specifier) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func promiseSpecifierMatchesSymbol(
-  ctx *Context,
-  specifier promiseTypeOrValueSpecifier,
-  staticName string,
-  symbol *shimast.Symbol,
-) bool {
-  symbolName := ""
-  if symbol != nil {
-    symbolName = shimast.SymbolNameOf(symbol)
-  }
-  if !promiseSpecifierNameMatches(specifier.Names, staticName, symbolName) {
-    return false
-  }
-  if specifier.Universal {
-    return true
-  }
-  switch specifier.From {
-  case "file":
-    return promiseSymbolDeclaredInFile(ctx, symbol, specifier.Path)
-  case "lib":
-    return symbol != nil && ctx.Checker.IsLibSymbolForHoverVerbosity(symbol)
-  default:
-    return promiseSymbolDeclaredInPackage(symbol, specifier.PackageName)
-  }
-}
-
-func promiseSpecifierNameMatches(names []string, candidates ...string) bool {
-  for _, name := range names {
-    for _, candidate := range candidates {
-      if name != "" && name == candidate {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func promiseSymbolDeclaredInFile(ctx *Context, symbol *shimast.Symbol, configuredPath string) bool {
-  if symbol == nil || ctx.Checker.IsLibSymbolForHoverVerbosity(symbol) {
-    return false
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    file := string(shimast.GetSourceFileOfNode(declaration).FileName())
-    if configuredPath == "" && promisePathWithin(ctx.CurrentDirectory, file) ||
-      configuredPath != "" && promiseDeclarationPathMatches(ctx.CurrentDirectory, file, configuredPath) {
-      return true
-    }
-  }
-  return false
-}
-
-func promiseDeclarationPathMatches(currentDirectory, declarationFile, configuredPath string) bool {
-  configuredPath = filepath.Clean(filepath.FromSlash(configuredPath))
-  if !filepath.IsAbs(configuredPath) {
-    configuredPath = filepath.Join(currentDirectory, configuredPath)
-  }
-  return promiseCanonicalPath(declarationFile) == promiseCanonicalPath(configuredPath)
-}
-
-func promisePathWithin(currentDirectory, declarationFile string) bool {
-  root := promiseCanonicalPath(currentDirectory)
-  declaration := promiseCanonicalPath(declarationFile)
-  relative, err := filepath.Rel(root, declaration)
-  // A file of another volume has no relative path.
-  return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
-}
-
-func promiseCanonicalPath(path string) string {
-  path = filepath.Clean(path)
-  if runtime.GOOS == "windows" {
-    return strings.ToLower(path)
-  }
-  return path
-}
-
-func promiseSymbolDeclaredInPackage(symbol *shimast.Symbol, packageName string) bool {
-  if symbol == nil || packageName == "" {
-    return false
-  }
-  packagePath := "/node_modules/" + strings.Trim(packageName, "/") + "/"
-  typesName := strings.TrimPrefix(packageName, "@")
-  typesName = strings.Replace(typesName, "/", "__", 1)
-  typesPath := "/node_modules/@types/" + typesName + "/"
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    for parent := declaration; parent != nil; parent = parent.Parent {
-      if parent.Kind == shimast.KindModuleDeclaration {
-        if name := parent.Name(); name != nil && stringLiteralText(name) == packageName {
-          return true
-        }
-      }
-      if parent.Kind == shimast.KindSourceFile {
-        fileName := "/" + strings.TrimLeft(filepath.ToSlash(string(parent.AsSourceFile().FileName())), "/")
-        if strings.Contains(fileName, packagePath) || strings.Contains(fileName, typesPath) {
-          return true
-        }
-        break
-      }
-    }
-  }
-  return false
 }
 
 func isImmediatelyInvokedFunctionExpression(node *shimast.Node) bool {

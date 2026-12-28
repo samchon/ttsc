@@ -367,5 +367,12 @@
       "packages/lint/linthost/no_confusing_void_expression_agrees_with_upstream_test.go"
     ],
     "failures": ["reports [], want"]
+  },
+  {
+    "issue": 3798,
+    "tests": [
+      "packages/lint/linthost/no_misused_spread_agrees_with_upstream_test.go"
+    ],
+    "failures": ["reports [], want"]
   }
 ]

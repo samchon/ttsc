@@ -42,7 +42,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-meaningless-void-operator`](#rule-typescript-no-meaningless-void-operator): Reject `void X` where `X` already has the type `void`.
 - [`typescript/no-misused-new`](#rule-typescript-no-misused-new): Reject signatures that fake a constructor or an instance `new` method.
 - [`typescript/no-misused-promises`](#rule-typescript-no-misused-promises): Reject thenables in boolean, spread, disposal, and void-return contexts.
-- [`typescript/no-misused-spread`](#rule-typescript-no-misused-spread): Reject spread expressions whose operand is syntactically wrong for the surrounding context.
+- [`typescript/no-misused-spread`](#rule-typescript-no-misused-spread): Reject a spread that copies something other than its value.
 - [`typescript/no-mixed-enums`](#rule-typescript-no-mixed-enums): Reject `enum`s that mix numeric and string members.
 - [`typescript/no-namespace`](#rule-typescript-no-namespace): Reject `namespace` and `module Foo {}` declarations in `.ts` files.
 - [`typescript/no-non-null-asserted-nullish-coalescing`](#rule-typescript-no-non-null-asserted-nullish-coalescing): Reject a non-null assertion on the left operand of `??`, as in `x! ?? y`.
@@ -880,19 +880,35 @@ consume(() => Promise.resolve());
 
 ### `typescript/no-misused-spread`
 
-Reject spread expressions whose operand is syntactically wrong for the surrounding context.
+Reject a spread that copies something other than its value.
 
-AST-only subset of the upstream rule, no Checker required.
+In an array literal and in the arguments of a call this is a string, which falls apart into code points. In an object literal and in JSX attributes it is a promise, a function without properties, a map, an array, any other iterable, an instance of a class or a class.
 
-Fires on object literal spread inside an array literal or a call/construct argument (`[...{ a: 1 }]`, `f(...{ a: 1 })`) and on array literal spread inside an object literal (`{ ...[1, 2] }`).
+Type-aware via the Checker. One such part of a union or an intersection is enough.
 
-General iterability detection still needs the full type-aware rule.
+The rule suggests `await` for a promise and `Object.fromEntries()` for a map.
 
 Example:
 
 ```ts
+declare const map: Map<string, number>;
+
 // reports: typescript/no-misused-spread (error)
-const fromArr = [...{ a: 1 }];
+const fromMap = { ...map };
+```
+
+Options:
+
+- `allow`: types that may be spread anywhere. Each entry is a name, or an object that also says where the type is declared (`from` with `"file"`, `"lib"` or `"package"`). A built-in type such as `string` counts as one of the library. The default is `[]`.
+
+```jsonc
+// lint.config.json rule entry
+{
+  "typescript/no-misused-spread": [
+    "error",
+    { "allow": [{ "from": "lib", "name": "string" }] }
+  ]
+}
 ```
 
 <a id="rule-typescript-no-mixed-enums"></a>
