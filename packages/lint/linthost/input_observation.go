@@ -9,6 +9,7 @@ import (
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
@@ -34,67 +35,15 @@ const (
   inputProofUnsupportedInputKind     inputProofFailure = "unsupported-input-kind"
 )
 
-// transformInputReadObservation reports one compiler ReadFile predicate's
-// success and the digest of its returned text. This is not necessarily a raw
-// disk-byte digest: the native VFS decodes UTF-16 and removes a UTF-8 BOM before
-// returning text. A failed read carries OK=false and no guessed filesystem kind.
-type transformInputReadObservation struct {
-  // OK reports whether the compiler's ReadFile call successfully returned text.
-  OK bool `json:"ok"`
-
-  // Hash is lowercase SHA-256 of the returned string's bytes, absent on failure.
-  Hash string `json:"hash,omitempty"`
-}
-
-// transformInputRealpathObservation reports the filesystem adapter's Realpath
-// result, either queried directly or beside a successful existence predicate.
-// A nonempty result is cleaned and marked OK; the native VFS can return the
-// requested spelling when physical resolution fails, so OK alone is not an
-// independent certificate that every alias resolved physically.
-type transformInputRealpathObservation struct {
-  // OK reports a nonempty adapter path, including any adapter lexical fallback.
-  OK bool `json:"ok"`
-
-  // Path is the cleaned native adapter result, not independent physical proof.
-  Path string `json:"path,omitempty"`
-}
-
-// transformInputEntriesObservation is the exact result of one compiler
-// GetAccessibleEntries predicate. Both lists retain returned lexical child
-// names. The native VFS returns sorted entries and follows recognizable links
-// when target stat succeeds; errors or unclassifiable entries can be omitted.
-// An empty list pair is not an independent successful-enumeration certificate.
-type transformInputEntriesObservation struct {
-  // Directories contains the observed accessible child-directory names.
-  Directories []string `json:"directories"`
-
-  // Files contains the observed accessible child-file names.
-  Files []string `json:"files"`
-}
-
-// transformInputObservation preserves independent compiler filesystem
-// predicates for one lexical path. False FileExists and true DirectoryExists
-// are compatible constraints, not a path-kind race.
-type transformInputObservation struct {
-  NativePredicates []nativeInputPredicate `json:"nativePredicates,omitempty"`
-  // AccessibleEntries records a requested directory-membership predicate.
-  AccessibleEntries *transformInputEntriesObservation `json:"accessibleEntries,omitempty"`
-
-  // DirectoryExists records the requested directory predicate, including false.
-  DirectoryExists *bool `json:"directoryExists,omitempty"`
-
-  // FileExists records the requested file predicate, including false.
-  FileExists *bool `json:"fileExists,omitempty"`
-
-  // ReadFile records read success and the digest of returned compiler text.
-  ReadFile *transformInputReadObservation `json:"readFile,omitempty"`
-
-  // Realpath records the adapter result, including any nonempty lexical fallback.
-  Realpath *transformInputRealpathObservation `json:"realpath,omitempty"`
-
-  // Stat records "missing" for a null adapter result, otherwise directory/file.
-  Stat *string `json:"stat,omitempty"`
-}
+// Lint publishes its observations in the types of the driver, which reads them
+// when both share a host. One reader in TypeScript takes the answers of either.
+type (
+  transformInputReadObservation     = driver.TransformInputReadObservation
+  transformInputRealpathObservation = driver.TransformInputRealpathObservation
+  transformInputEntriesObservation  = driver.TransformInputEntriesObservation
+  transformInputObservation         = driver.TransformInputObservation
+  nativeInputPredicate              = driver.NativeInputPredicate
+)
 
 // observedInput keeps partial predicates beside a sticky failure so a later
 // matching answer cannot erase an earlier within-generation contradiction.

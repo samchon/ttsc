@@ -59,8 +59,6 @@ func (check) CheckDiagnostics(program *driver.Program, context driver.PluginCont
 }
 
 // Carry the lint reader's own observations into the compiler generation.
-// Matching wire fields preserve the distinction between raw rule reads and
-// decoded compiler predicates.
 func reportCheckObservations(context driver.PluginContext, observed linthost.LoadedProgramCheckObservations) {
   complete := observed.Complete
   for name, physical := range observed.HostInputRealpaths {
@@ -84,37 +82,10 @@ func reportCheckObservations(context driver.PluginContext, observed linthost.Loa
   if len(observed.InputObservations) == 0 && len(observed.InputProofFailures) == 0 {
     return
   }
-  proof := driver.LinkedCheckInputProof{
-    Observations: make(map[string]driver.TransformInputObservation, len(observed.InputObservations)),
+  context.ReportLinkedCheckInputProof(driver.LinkedCheckInputProof{
+    Observations: observed.InputObservations,
     Failures:     observed.InputProofFailures,
-  }
-  for name, input := range observed.InputObservations {
-    next := driver.TransformInputObservation{
-      DirectoryExists: input.DirectoryExists,
-      FileExists:      input.FileExists,
-      Stat:            input.Stat,
-    }
-    if input.Realpath != nil {
-      realpath := driver.TransformInputRealpathObservation(*input.Realpath)
-      next.Realpath = &realpath
-    }
-    if input.ReadFile != nil {
-      read := driver.TransformInputReadObservation(*input.ReadFile)
-      next.ReadFile = &read
-    }
-    if input.AccessibleEntries != nil {
-      entries := driver.TransformInputEntriesObservation(*input.AccessibleEntries)
-      next.AccessibleEntries = &entries
-    }
-    if len(input.NativePredicates) != 0 {
-      next.NativePredicates = make([]driver.NativeInputPredicate, 0, len(input.NativePredicates))
-      for _, predicate := range input.NativePredicates {
-        next.NativePredicates = append(next.NativePredicates, driver.NativeInputPredicate(predicate))
-      }
-    }
-    proof.Observations[name] = next
-  }
-  context.ReportLinkedCheckInputProof(proof)
+  })
 }
 
 func failed(err error) []driver.Diagnostic {

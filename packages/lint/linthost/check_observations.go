@@ -15,17 +15,6 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
-// nativeInputPredicate retains the actual config loader's fingerprint semantics.
-// The wire version is independent of the executable config cache namespace.
-type nativeInputPredicate struct {
-  Version        int     `json:"version"`
-  Kind           string  `json:"kind"`
-  Digest         string  `json:"digest"`
-  IdentityStable bool    `json:"identityStable"`
-  Realpath       *string `json:"realpath"`
-  Scope          string  `json:"scope"`
-}
-
 // lintCheckGraph is the wire schema of the compiler's check result, filled from
 // the lint host's own Program. Its source and predicate proofs come from that
 // Program's host filesystem.
