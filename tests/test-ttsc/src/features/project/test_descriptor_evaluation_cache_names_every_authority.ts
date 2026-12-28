@@ -21,7 +21,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The production locator names entries for real files, folders and environments.
  * @evidence contracts/testing.md#independent-expectations Each row states whether an evaluation can observe the changed value.
- * @evidence contracts/testing.md#distinguishing-cases Working directory, context, request, version, variables, both runtimes by path and by bytes, an explicit and a declared store, per-run channels, undefined variables, a missing and a foreign runtime, an untrusted option and an unexplained startup module.
+ * @evidence contracts/testing.md#distinguishing-cases Working directory, context, request, version, variables, both runtimes by path and by bytes, an explicit and a declared store, per-run channels, undefined variables, a missing and a foreign runtime, an untrusted option, an unexplained startup module and a store that cannot be selected.
  * @evidence contracts/testing.md#execution-ownership A unit over one private folder; it starts nothing.
  */
 export function test_descriptor_evaluation_cache_names_every_authority(): void {
@@ -120,6 +120,16 @@ export function test_descriptor_evaluation_cache_names_every_authority(): void {
     [
       "an unexplained startup module",
       { expectedPreloadGraph: [file("descriptor.cjs")] },
+    ],
+    [
+      "a store nobody could select",
+      {
+        cache: {
+          select: () => {
+            throw new Error("no store");
+          },
+        },
+      },
     ],
   ] as const)
     ledger.row(name, () => assert.equal(locate(changes), null));

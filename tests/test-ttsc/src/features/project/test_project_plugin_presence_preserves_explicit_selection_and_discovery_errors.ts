@@ -20,7 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Resolve omitted inputs from configured and automatic entries, including
  *    ordinary absence and disabled automatic markers. Require malformed
  *    automatic markers to throw their literal diagnostics.
- * 3. Leave out a tsconfig entry of the language service, and keep every other one.
+ * 3. Leave out a tsconfig entry of the language service, and keep every other one,
+ *    beside a declared plugin and beside a manifest that is no object.
  * 4. Retain one default automatic strip entry from an own or ancestor manifest; a
  *    configured entry for that package replaces it and preserves configFile.
  *
@@ -191,12 +192,32 @@ export function test_project_plugin_presence_preserves_explicit_selection_and_di
         compilerOptions: { plugins: [{ name: "next" }, ...kept] },
       }),
     );
-    assert.deepEqual(
+    const configured = kept.map((entry) => ({ baseDir: root, config: entry }));
+    const resolve = () =>
       ProjectPluginEntries.resolvePluginEntries(
         readProjectConfig({ tsconfig: config }),
-      ),
-      kept.map((entry) => ({ baseDir: root, config: entry })),
-    );
+      );
+    assert.deepEqual(resolve(), configured);
+    // A malformed entry names no plugin, so it hides no declared one. A
+    // manifest that is no object declares none.
+    const dependency = path.join(root, "node_modules", "owned-plugin");
+    const automatic = { transform: "./descriptor.cjs" };
+    TestProject.writeFiles(root, {
+      "package.json": JSON.stringify({
+        dependencies: { "owned-plugin": "1.0.0" },
+      }),
+      "node_modules/owned-plugin/descriptor.cjs": "",
+      "node_modules/owned-plugin/package.json": JSON.stringify({
+        name: "owned-plugin",
+        ttsc: { plugin: automatic },
+      }),
+    });
+    assert.deepEqual(resolve(), [
+      ...configured,
+      { baseDir: dependency, config: automatic },
+    ]);
+    fs.writeFileSync(path.join(root, "package.json"), '["owned-plugin"]');
+    assert.deepEqual(resolve(), configured);
   } catch (error) {
     failures.push(new Error("language service entries", { cause: error }));
   }

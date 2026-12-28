@@ -93,6 +93,7 @@ export function test_host_input_directory_kind(): void {
   }
   fs.unlinkSync(input);
   assert.deepEqual(hashHostInputPaths([input]), { [input]: null });
+  assert.equal(HostInputObservationPhase.acceptsKind(input, hash), false);
   fs.mkdirSync(input);
   assert.equal(holds(), true);
   assert.ok(PluginDescriptorEvaluationCache.read(record));
