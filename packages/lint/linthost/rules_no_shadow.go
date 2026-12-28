@@ -94,7 +94,8 @@ type shadowCollector struct {
   scope      *shadowScope
   bindings   []*shadowBinding
   visitChild func(*shimast.Node) bool
-  // opened holds the innermost scope each node opens.
+  // opened holds the innermost scope each node opens, and for a decorator or a
+  // computed name of a node with a scope the one around that node.
   opened map[*shimast.Node]*shadowScope
 }
 
@@ -149,7 +150,7 @@ func (collector *shadowCollector) bindingOf(identifier *shimast.Node) *shadowBin
 // bindingNamed returns the declaration that name would read where node stands.
 func (collector *shadowCollector) bindingNamed(node *shimast.Node, name string) *shadowBinding {
   for scope := collector.scopeAround(node); scope != nil; scope = scope.parent {
-    if binding := scope.names[name]; binding != nil {
+    if binding := scope.names[name]; binding != nil && binding.reaches(node) {
       return binding
     }
   }
@@ -158,19 +159,28 @@ func (collector *shadowCollector) bindingNamed(node *shimast.Node, name string) 
 
 // bindingMeantBy returns the declaration that the identifier stands for as a
 // value, a type or a namespace, or nil when the scopes hold none. It passes over
-// a declaration of the name that lacks the meaning, and over one in the body of a
-// function whose parameters or return type hold the identifier.
+// a declaration of the name that lacks the meaning. It also passes over
+// `import a = b.c`, whose meaning lies in b: a use of that name is taken for one
+// of the declaration around it.
 func (collector *shadowCollector) bindingMeantBy(identifier *shimast.Node) *shadowBinding {
   name, asked := identifierText(identifier), meaningAskedBy(identifier)
   for scope := collector.scopeAround(identifier); scope != nil; scope = scope.parent {
     for _, binding := range [...]*shadowBinding{scope.names[name], scope.types[name]} {
-      if binding != nil && binding.meaning()&asked != 0 &&
-        (scope.body == nil || identifier.End() > scope.body.Pos() || binding.name.Pos() < scope.body.Pos()) {
+      if binding != nil && binding.declaration.Kind != shimast.KindImportEqualsDeclaration &&
+        binding.meaning()&asked != 0 && binding.reaches(identifier) {
         return binding
       }
     }
   }
   return nil
+}
+
+// reaches reports whether node, which stands in the scope of the binding, can
+// read it. The parameters and the return type of a function know no name that
+// its body declares.
+func (binding *shadowBinding) reaches(node *shimast.Node) bool {
+  body := binding.scope.body
+  return body == nil || node.End() > body.Pos() || binding.name.Pos() < body.Pos()
 }
 
 // nameMeaning is a set of the things that one name can stand for at a time.
@@ -193,7 +203,10 @@ func (binding *shadowBinding) meaning() nameMeaning {
   case shimast.KindClassDeclaration, shimast.KindClassExpression:
     return valueMeaning | typeMeaning
   case shimast.KindModuleDeclaration:
-    return valueMeaning | namespaceMeaning
+    if namespaceHoldsCode(binding.declaration) {
+      return valueMeaning | namespaceMeaning
+    }
+    return namespaceMeaning
   case shimast.KindTypeAliasDeclaration, shimast.KindInterfaceDeclaration, shimast.KindTypeParameter:
     return typeMeaning
   }
@@ -201,7 +214,8 @@ func (binding *shadowBinding) meaning() nameMeaning {
 }
 
 // meaningAskedBy returns the meanings of which the place of an identifier takes
-// the nearest. `typeof a` asks for a value, and `a.B` as a type for a namespace.
+// the nearest. `typeof a` asks for a value, and `a.B` as a type for a namespace,
+// as `import b = a` does.
 func meaningAskedBy(identifier *shimast.Node) nameMeaning {
   whole := identifier
   for parent := whole.Parent; parent.Kind == shimast.KindQualifiedName && parent.AsQualifiedName().Left == whole ||
@@ -210,11 +224,13 @@ func meaningAskedBy(identifier *shimast.Node) nameMeaning {
   }
   parent := whole.Parent
   switch {
+  case parent.Kind == shimast.KindImportEqualsDeclaration:
+    return namespaceMeaning
   case whole != identifier:
-    if parent.Kind == shimast.KindImportEqualsDeclaration || shimast.IsPartOfTypeNode(whole) {
+    if shimast.IsPartOfTypeNode(whole) {
       return namespaceMeaning
     }
-  case parent.Kind == shimast.KindExportSpecifier, parent.Kind == shimast.KindExportAssignment, parent.Kind == shimast.KindImportEqualsDeclaration:
+  case parent.Kind == shimast.KindExportSpecifier, parent.Kind == shimast.KindExportAssignment:
     return anyMeaning
   case parent.Kind != shimast.KindTypePredicate && shimast.IsPartOfTypeNode(identifier):
     return typeMeaning
@@ -230,6 +246,21 @@ func (collector *shadowCollector) scopeAround(node *shimast.Node) *shadowScope {
     }
   }
   return nil
+}
+
+// scopeOfHead returns the scope that the code of a decorator or a computed name
+// reads, when the node that it belongs to opens one of its own, and nil else.
+// That code runs before the function or class exists: the `a` in `[a](a) {}`,
+// `@a m(a) {}` and `m(@a a) {}` is not the parameter.
+func (collector *shadowCollector) scopeOfHead(node *shimast.Node) *shadowScope {
+  owner := node.Parent
+  if owner.Kind == shimast.KindParameter {
+    owner = owner.Parent
+  }
+  if collector.opened[owner] == nil {
+    return nil
+  }
+  return collector.scopeAround(owner)
 }
 
 type bindingWritesKey struct{}
@@ -440,6 +471,14 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
     return
   }
   switch node.Kind {
+  case shimast.KindDecorator, shimast.KindComputedPropertyName:
+    if outer := collector.scopeOfHead(node); outer != nil {
+      inner := collector.scope
+      collector.scope, collector.opened[node] = outer, outer
+      node.ForEachChild(collector.visitChild)
+      collector.scope = inner
+      return
+    }
   case shimast.KindVariableDeclarationList:
     collector.declareList(node)
   case shimast.KindClassDeclaration, shimast.KindEnumDeclaration:

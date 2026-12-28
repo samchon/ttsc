@@ -13,8 +13,9 @@ import (
 // named import. Default, renamed and namespace exports and `export const`
 // passed, and neither the option nor a fix existed.
 //
-// The fix also once deleted an import that a type still used, when a value of
-// the same name stood nearer.
+// The fix also once deleted an import in use when another declaration of its name
+// stood nearer: a value beside a use as a type, or a parameter beside a use in a
+// decorator or a computed name.
 //
 //  1. Apply the fixes until nothing changes, for each form, each import around
 //     it and each inner declaration of its name.
@@ -82,6 +83,20 @@ func TestUnicornPreferExportFromAgreesWithUpstream(t *testing.T) {
     // The names in the body of a function are unknown to its parameters.
     {"import { a } from 'e';\nfunction b(c: a) { type a = 1; }\nexport { a };\n", "import { a } from 'e';\nfunction b(c: a) { type a = 1; }\nexport { a } from 'e';\n"},
     {"import { a } from 'e';\nfunction b(c = a) { const a = 1; }\nexport { a };\n", "import { a } from 'e';\nfunction b(c = a) { const a = 1; }\nexport { a } from 'e';\n"},
+    // A decorator and a computed name run before the function around them.
+    {"import { a } from 'e';\nclass b { [a](a) {} }\nexport { a };\n", "import { a } from 'e';\nclass b { [a](a) {} }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nclass b { [(() => a)()](a) {} }\nexport { a };\n", "import { a } from 'e';\nclass b { [(() => a)()](a) {} }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nclass b { c(@a a) {} }\nexport { a };\n", "import { a } from 'e';\nclass b { c(@a a) {} }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nclass b { @a c(a) {} }\nexport { a };\n", "import { a } from 'e';\nclass b { @a c(a) {} }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\n@b(1 as a) class c<a> {}\nexport { a };\n", "import { a } from 'e';\n@b(1 as a) class c<a> {}\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nclass b { c(a, d = a) {} }\nexport { a };\n", "class b { c(a, d = a) {} }\nexport { a } from 'e';\n"},
+    // An alias asks for a namespace, one of types alone is no value, and what an
+    // alias stands for is unknown here.
+    {"import { a } from 'e';\nnamespace b { const a = 1; export import c = a; }\nexport { a };\n", "import { a } from 'e';\nnamespace b { const a = 1; export import c = a; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nnamespace b { namespace a { export const c = 1; } export import d = a; }\nexport { a };\n", "namespace b { namespace a { export const c = 1; } export import d = a; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nnamespace b { namespace a { export type c = 1; } export const d = a; }\nexport { a };\n", "import { a } from 'e';\nnamespace b { namespace a { export type c = 1; } export const d = a; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nnamespace b { namespace a { export const c = 1; } export const d = a; }\nexport { a };\n", "namespace b { namespace a { export const c = 1; } export const d = a; }\nexport { a } from 'e';\n"},
+    {"import { a } from 'e';\nnamespace b { import a = c.d; let f: a; }\nexport { a };\n", "import { a } from 'e';\nnamespace b { import a = c.d; let f: a; }\nexport { a } from 'e';\n"},
     {"import { type a } from 'e';\nexport { a as b };\nexport { c } from 'e';\nexport type { d } from 'e';\n", "export { c } from 'e';\nexport type { d, a as b } from 'e';\n"},
     {"import { a } from 'e';\nexport { a };\nexport type { b } from 'e';\n", "export { a } from 'e';\nexport type { b } from 'e';\n"},
     {"import { a } from 'e';\nexport type { a };\n", "import { a } from 'e';\nexport { type a } from 'e';\n"},
