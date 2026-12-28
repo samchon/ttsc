@@ -5,6 +5,7 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 const reactRulePrefix = "react/"
@@ -448,16 +449,9 @@ func checkReactNoStringRefs(ctx *Context, node *shimast.Node) {
 }
 
 func checkReactNoUnescapedEntities(ctx *Context, node *shimast.Node) {
-  text := nodeText(ctx.File, node)
-  if strings.TrimSpace(text) == "" {
-    return
-  }
-  for _, ch := range text {
-    switch ch {
-    case '>', '"', '\'', '}':
-      ctx.Report(node, "Unescaped HTML entity in JSX text.")
-      return
-    }
+  // The text may start as a comment does, but JSX has none there.
+  if strings.ContainsAny(node.AsJsxText().Text, ">\"'}") {
+    ctx.ReportRange(shimscanner.GetTokenPosOfNode(node, ctx.File, false), node.End(), "Unescaped HTML entity in JSX text.")
   }
 }
 
@@ -714,7 +708,7 @@ func reactMeaningfulJSXChildren(children *shimast.NodeList) []*shimast.Node {
       continue
     }
     if child.Kind == shimast.KindJsxText {
-      if strings.TrimSpace(nodeText(nilSafeSourceFile(child), child)) == "" {
+      if strings.TrimSpace(child.AsJsxText().Text) == "" {
         continue
       }
       out = append(out, child)
@@ -977,7 +971,7 @@ func reactJSXHasContent(children *shimast.NodeList) bool {
       continue
     }
     if child.Kind == shimast.KindJsxText {
-      if strings.TrimSpace(nodeText(nilSafeSourceFile(child), child)) != "" {
+      if strings.TrimSpace(child.AsJsxText().Text) != "" {
         return true
       }
       continue
@@ -991,15 +985,6 @@ func reactJSXHasContent(children *shimast.NodeList) bool {
     return true
   }
   return false
-}
-
-func nilSafeSourceFile(node *shimast.Node) *shimast.SourceFile {
-  for cur := node; cur != nil; cur = cur.Parent {
-    if cur.Kind == shimast.KindSourceFile {
-      return cur.AsSourceFile()
-    }
-  }
-  return nil
 }
 
 func reactJSXNeedsKey(ctx *Context, node *shimast.Node) bool {

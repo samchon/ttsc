@@ -264,5 +264,12 @@
       "packages/lint/linthost/solid_rules_read_the_place_of_an_expression_test.go"
     ],
     "failures": ["solid/no-react-deps on "]
+  },
+  {
+    "issue": 3813,
+    "tests": [
+      "packages/lint/linthost/react_rules_read_every_form_of_an_element_test.go"
+    ],
+    "failures": ["react/no-unescaped-entities on "]
   }
 ]
