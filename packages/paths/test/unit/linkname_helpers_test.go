@@ -58,7 +58,7 @@ func pathsVisitModuleSpecifiers(file *shimast.SourceFile, checker *shimchecker.C
 func pathsModuleSpecifierCall(call *shimast.CallExpression) (loader *shimast.Node, ok bool)
 
 //go:linkname pathsRewriteFromDir github.com/samchon/ttsc/packages/paths/driver.(*rewriter).rewriteFromDir
-func pathsRewriteFromDir(r *pathsRewriter, fromDir string, specifier string, importer *shimast.SourceFile) (string, bool)
+func pathsRewriteFromDir(r *pathsRewriter, fromDir string, specifier string, importer *shimast.SourceFile, usage *shimast.Node) (string, bool)
 
 // pathsRewrite rewrites specifier as the driver does for a file at fromSource,
 // which it leaves alone when that file has no output.
@@ -67,15 +67,15 @@ func pathsRewrite(r *pathsRewriter, fromSource string, specifier string) (string
   if fromOut == "" {
     return specifier, false
   }
-  return pathsRewriteFromDir(r, shimtspath.GetDirectoryPath(fromOut), specifier, nil)
+  return pathsRewriteFromDir(r, shimtspath.GetDirectoryPath(fromOut), specifier, nil, nil)
 }
 
 //go:linkname pathsResolveSourceFrom github.com/samchon/ttsc/packages/paths/driver.(*rewriter).resolveSource
-func pathsResolveSourceFrom(r *pathsRewriter, specifier string, importer *shimast.SourceFile) (string, bool)
+func pathsResolveSourceFrom(r *pathsRewriter, specifier string, importer *shimast.SourceFile, usage *shimast.Node) (string, bool)
 
 // pathsResolveSource resolves specifier in a rewriter built without a Program.
 func pathsResolveSource(r *pathsRewriter, specifier string) (string, bool) {
-  return pathsResolveSourceFrom(r, specifier, nil)
+  return pathsResolveSourceFrom(r, specifier, nil, nil)
 }
 
 //go:linkname pathsLookupSource github.com/samchon/ttsc/packages/paths/driver.(*rewriter).lookupSource

@@ -175,7 +175,7 @@ for index, file := range files {
 
 **`patterns`**, copied from `options.Paths.Entries()`. Each entry's targets slice is deep-copied with `append([]string(nil), targets...)` so a later mutation in tsgo's options does not leak back into the rewriter.
 
-**`modules`** asks the compiler which file a specifier names in one importing file. The rewriter needs it when a target is a directory whose `package.json` names the file, and when an ES module gets an installed package instead of the target.
+**`modules`** asks the compiler which file a specifier names at one place of an importing file. The rewriter needs it when a target is a directory whose `package.json` names the file, and when an ES module gets an installed package instead of the target.
 
 **`resolvedSpecs`** and **`resolvedOutputs`** keep each answer, because many files import the same module. `resolvedSpecs` holds only what the `paths` table says, which is the same for every importing file.
 
@@ -230,7 +230,7 @@ func (r *rewriter) apply(file *shimast.SourceFile) {
       return
     }
     spec := lit.Text()
-    rewritten, ok := r.rewriteFromDir(fromDir, spec, file)
+    rewritten, ok := r.rewriteFromDir(fromDir, spec, file, lit)
     if ok && rewritten != spec {
       if lit.Kind == shimast.KindNoSubstitutionTemplateLiteral {
         // The printer prefers the raw text, which is still the alias.
@@ -368,11 +368,11 @@ Returning `false` keeps the iteration alive. Returning `true` short-circuits whe
 ### 4. Resolving a specifier
 
 ```go
-func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *shimast.SourceFile) (string, bool) {
+func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *shimast.SourceFile, usage *shimast.Node) (string, bool) {
   if specifier == "" || shimtspath.PathIsRelative(specifier) {
     return specifier, false
   }
-  targetSource, ok := r.resolveSource(specifier, importer)
+  targetSource, ok := r.resolveSource(specifier, importer, usage)
   if !ok {
     return specifier, false
   }
@@ -395,21 +395,21 @@ Only names that start with `./` or `../` are relative, and no pattern applies to
 
 The resolution chain:
 
-1. `resolveSource(specifier, importer)`: find the source file the alias names.
+1. `resolveSource(specifier, importer, usage)`: find the source file the alias names. `usage` is the literal that holds the specifier.
 2. `outputPathForSource(targetSource)`: map it to its emitted path. `apply` has mapped the importing file already.
 3. `GetRelativePathFromDirectory(fromDir, targetOut)`: compute the relative path from one to the other.
 4. Add the leading `./` if missing: Node.js requires it for relative imports.
 
-`resolveSource` combines two answers. `resolveSpec` reads the `paths` table, once per specifier. `modules` tells what the compiler found for the importing file:
+`resolveSource` combines two answers. `resolveSpec` reads the `paths` table, once per specifier. `modules` tells what the compiler found for this place in the importing file:
 
 ```go
-func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile) (string, bool) {
+func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile, usage *shimast.Node) (string, bool) {
   spec := r.resolveSpec(specifier)
   if !spec.matched {
     return "", false
   }
   if r.modules != nil {
-    answer := r.modules.recorded(importer, specifier)
+    answer := r.modules.recorded(importer, usage)
     if !answer.resolved && !spec.first {
       answer = r.modules.requires(importer, specifier)
     }
@@ -489,7 +489,7 @@ Resolution also _commits_ to the first (best-precedence) matching pattern, exact
 
 The captured `*` substitutes into each target: `./src/modules/*` → `./src/modules/greet`. The candidate is then joined against `basePath` (the tsconfig directory) and looked up in `r.sourceFiles`.
 
-The first target is special. The compiler tries its own file before anything else, so a source found there answers unless the compiler gave the importing file an installed package. That happens in an ES module, which may not name a directory or omit an extension: for `"lib": ["./src/lib"]` it gets an installed `lib`, while a CommonJS file gets `src/lib.ts`. Otherwise the answer of the compiler comes first, because only it reads the `package.json` of a directory. An installed package has no output, so its specifier stays as written. A declaration file only describes a module, so the source that the `paths` table names is used instead.
+The first target is special. The compiler tries its own file before anything else, so a source found there answers unless the compiler gave the import an installed package. That happens to an ES import, which may not name a directory or omit an extension: for `"lib": ["./src/lib"]` it gets an installed `lib`, while a CommonJS import gets `src/lib.ts`. One file can hold both, such as an ES module with `import lib = require("lib")`, so the compiler is asked for each literal. Otherwise the answer of the compiler comes first, because only it reads the `package.json` of a directory. An installed package has no output, so its specifier stays as written. A declaration file only describes a module, so the source that the `paths` table names is used instead.
 
 `lookupSource` tries the candidate itself first, then its name with a source extension, then `/index` with one. The extension of the candidate limits the choice: `.mjs` leads to `.mts` or `.mjs`, and an unknown one such as `.service` belongs to the name. A declaration file is never the result. The exact rules are in [`lookupSource` and `lookupFile`](https://github.com/samchon/ttsc/tree/master/packages/paths/driver/paths.go).
 

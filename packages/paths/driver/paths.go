@@ -282,9 +282,9 @@ type resolvedSpec struct {
 }
 
 // programModules answers what the compiler resolves a specifier to, which
-// depends on the file that writes it. An ES module may not name a directory or
+// depends on the place that writes it. An ES import may not name a directory or
 // omit an extension, so the compiler can leave the paths table there and find an
-// installed package where a CommonJS file gets a source. Packages are searched
+// installed package where a CommonJS one gets a source. Packages are searched
 // from the folder of the file.
 type programModules struct {
   program *shimcompiler.Program
@@ -389,18 +389,20 @@ func fileSystemCaseSensitivity(prog *driver.Program) shimtspath.CaseSensitivity 
   return shimvfs.CaseSensitivityOf(prog.FS)
 }
 
-// recorded returns the resolution that the Program holds for an import of
-// importer. A file may import one name in both modes, and the one that found a
-// file answers for it.
-func (m *programModules) recorded(importer *shimast.SourceFile, specifier string) resolvedModule {
-  answer := resolvedModule{}
-  for _, mode := range []shimcore.ResolutionMode{shimcore.ResolutionModeNone, shimcore.ResolutionModeCommonJS, shimcore.ResolutionModeESM} {
-    if module := m.program.GetResolvedModule(importer, specifier, mode); module.IsResolved() {
-      if !module.IsExternalLibraryImport {
-        return resolvedModule{file: string(module.ResolvedFileName), resolved: true}
-      }
-      answer.resolved = true
-    }
+// recorded returns the resolution that the Program holds for usage, a module name
+// in importer. One name can lead to two modules in one file, because the compiler
+// takes the mode from the syntax around the name: `import x = require()` is
+// CommonJS in an ES module, and `import()` is none in a CommonJS file.
+func (m *programModules) recorded(importer *shimast.SourceFile, usage *shimast.Node) resolvedModule {
+  mode := m.program.GetDefaultResolutionModeForFile(importer)
+  // A name that another plugin added has no syntax around it.
+  if usage.Parent != nil && usage.Parent.Parent != nil {
+    mode = m.program.GetModeForUsageLocation(importer, usage)
+  }
+  module := m.program.GetResolvedModule(importer, usage.Text(), mode)
+  answer := resolvedModule{resolved: module.IsResolved()}
+  if answer.resolved && !module.IsExternalLibraryImport {
+    answer.file = string(module.ResolvedFileName)
   }
   return answer
 }
@@ -430,7 +432,7 @@ func (r *rewriter) project(file *shimast.SourceFile, held projection) projection
     fromDir := shimtspath.GetDirectoryPath(fromOut)
     for index, specifier := range held.specifiers {
       text := specifier.literal.Text()
-      rewritten, ok := r.rewriteFromDir(fromDir, text, file)
+      rewritten, ok := r.rewriteFromDir(fromDir, text, file, specifier.literal)
       if !ok || rewritten == text || specifier.loader != nil && !isModuleLoader(r.checker, specifier.loader) {
         continue
       }
@@ -493,7 +495,7 @@ func (r *rewriter) apply(file *shimast.SourceFile) {
       return
     }
     spec := lit.Text()
-    rewritten, ok := r.rewriteFromDir(fromDir, spec, file)
+    rewritten, ok := r.rewriteFromDir(fromDir, spec, file, lit)
     if ok && rewritten != spec {
       if lit.Kind == shimast.KindNoSubstitutionTemplateLiteral {
         // The printer prefers the raw text, which is still the alias.
@@ -605,17 +607,17 @@ func isModuleLoader(checker *shimchecker.Checker, expression *shimast.Node) bool
     shimast.SymbolValueDeclarationOf(symbol).Flags&shimast.NodeFlagsAmbient != 0
 }
 
-// rewriteFromDir resolves importer's specifier through the tsconfig paths table
-// and returns its output path relative to fromDir, the importer's own output
-// directory. Returns (specifier, false) when the specifier is relative or no
-// paths pattern leads it to an emitted source. As in the compiler, a pattern
-// may cover any name that does not start with ./ or ../, so "/@/*" and ".app/*"
-// are aliases like any other.
-func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *shimast.SourceFile) (string, bool) {
+// rewriteFromDir resolves the specifier of usage, a literal in importer, through
+// the tsconfig paths table and returns its output path relative to fromDir, the
+// importer's own output directory. Returns (specifier, false) when the specifier
+// is relative or no paths pattern leads it to an emitted source. As in the
+// compiler, a pattern may cover any name that does not start with ./ or ../, so
+// "/@/*" and ".app/*" are aliases like any other.
+func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *shimast.SourceFile, usage *shimast.Node) (string, bool) {
   if specifier == "" || shimtspath.PathIsRelative(specifier) {
     return specifier, false
   }
-  targetSource, ok := r.resolveSource(specifier, importer)
+  targetSource, ok := r.resolveSource(specifier, importer, usage)
   if !ok {
     return specifier, false
   }
@@ -642,21 +644,22 @@ func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *sh
 // it, so a rooted target, such as one a `${configDir}` template expanded to,
 // replaces the base instead of being appended to it.
 //
-// The file of the first target answers unless the compiler gave importer an
-// installed package instead (programModules). Otherwise the compiler's answer
-// comes first: only it knows whether an earlier target is a directory and which
-// file the package.json there names. The layout rules answer what it leaves
-// unresolved. A source of an installed package has no output, so its name stays
-// as authored instead of naming a later target, which is another module. A
-// declaration file only describes a module, so `["./types/*", "./src/*"]` goes
-// on to the target that implements it (samchon/ttsc#2830).
-func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile) (string, bool) {
+// The file of the first target answers unless the compiler gave usage, the
+// literal in importer, an installed package instead (programModules). Otherwise
+// the compiler's answer comes first: only it knows whether an earlier target is a
+// directory and which file the package.json there names. The layout rules answer
+// what it leaves unresolved. A source of an installed package has no output, so
+// its name stays as authored instead of naming a later target, which is another
+// module. A declaration file only describes a module, so
+// `["./types/*", "./src/*"]` goes on to the target that implements it
+// (samchon/ttsc#2830).
+func (r *rewriter) resolveSource(specifier string, importer *shimast.SourceFile, usage *shimast.Node) (string, bool) {
   spec := r.resolveSpec(specifier)
   if !spec.matched {
     return "", false
   }
   if r.modules != nil {
-    answer := r.modules.recorded(importer, specifier)
+    answer := r.modules.recorded(importer, usage)
     if !answer.resolved && !spec.first {
       answer = r.modules.requires(importer, specifier)
     }

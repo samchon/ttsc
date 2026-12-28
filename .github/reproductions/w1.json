@@ -135,7 +135,7 @@
     "tests": [
       "packages/paths/test/unit/linked_program_resolves_an_alias_for_each_importer_test.go"
     ],
-    "failures": ["names the module \""]
+    "failures": ["names the modules ["]
   },
   {
     "issue": 3927,
