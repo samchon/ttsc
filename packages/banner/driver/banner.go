@@ -724,8 +724,10 @@ func realpathIfPossible(location string) string {
 // No automated check holds the three Go copies identical: a change lands in
 // all three by hand, and each package's own config-loader tests exercise it.
 // The JS original — `resolveConfigTsgo` / `resolveTtsxLauncher` in
-// packages/lint/src/index.ts — is a fourth copy in another language; what it
-// owes is that both policies stay describable in one sentence.
+// packages/lint/src/createTtscPlugin.ts — is a fourth copy in another language.
+// It gives the environment variable and the config file the same precedence,
+// and also asks the directory its descriptor was loaded from. This host is a
+// compiled binary, so it has no such directory.
 //
 // The environment alone is the wrong place to ask. `ttsx` exports
 // TTSC_TSGO_BINARY and TTSC_TTSX_BINARY to its own descendants, so a host
