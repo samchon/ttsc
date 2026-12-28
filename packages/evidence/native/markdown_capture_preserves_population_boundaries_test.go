@@ -175,6 +175,26 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
       t.Fatal("fresh capture retained an earlier failed directory")
     }
   })
+  t.Run("broader discovery retains a consumed file that disappeared", func(t *testing.T) {
+    root, reader := newMarkdownCapture(map[string]string{"docs/public.md": "## Public {#public}\n", "docs/gone.md": "## Gone {#gone}\n"})
+    config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/*.md"],"symbol":"h2","reference":{"type":"markdown","files":["**/*.md"],"symbol":"h2"}}]}`)
+    config.inputs = evidenceInputReader{host: reader}
+    resolveGraphBases(root, &config)
+    capture := &markdownCapture{}
+    first, firstProblems := loadMarkdownInventories(root, claimPopulationConfig(config, artifactMarkdown), capture)
+    assertNoProblems(t, firstProblems)
+    reader.remove(filepath.Join(root, "docs", "gone.md"))
+    complete, problems := loadMarkdownInventories(root, config, capture)
+    assertNoProblems(t, problems)
+    if len(complete) != 2 || complete["docs/gone.md"] == nil || complete["docs/gone.md"] != first["docs/gone.md"] {
+      t.Fatalf("a consumed file left the snapshot: %v", complete)
+    }
+    refreshed, refreshProblems := loadMarkdownInventories(root, config)
+    assertNoProblems(t, refreshProblems)
+    if len(refreshed) != 1 || refreshed["docs/public.md"] == nil {
+      t.Fatalf("a fresh capture kept a file that is gone: %v", refreshed)
+    }
+  })
   t.Run("one physical file keeps two citation spaces", func(t *testing.T) {
     root, reader := newMarkdownCapture(map[string]string{"docs/doc.md": "## Entry {#entry}\n"})
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":[{"type":"markdown","files":["docs/doc.md"],"symbol":"h2"},{"type":"markdown","root":"docs","files":["doc.md"],"symbol":"h2"}]}]}`)

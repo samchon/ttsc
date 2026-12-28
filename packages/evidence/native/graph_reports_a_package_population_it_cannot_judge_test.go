@@ -55,14 +55,15 @@ func (inputs *refusingInputs) ReadDir(name string) ([]os.DirEntry, error) {
  * 3. Require exactly one message per state, with and without a citation.
  *
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over files in memory with a reader that refuses one path, and every row requires the complete list of messages.
- * @evidence contracts/testing.md#independent-expectations Each row names its message from what it refused or selected; the package holds one function, so nothing else can be owed.
- * @evidence contracts/testing.md#distinguishing-cases Globs without a file, an unlisted directory, an unread module alone and beside a readable one, an unread entry inside and outside the globs, and an entry without a selected kind differ. The same package without a refusal owes its function, and a citation then settles it.
+ * @evidence contracts/testing.md#independent-expectations Each row names its message from what it refused or selected; the package holds one public function, so nothing else can be owed.
+ * @evidence contracts/testing.md#distinguishing-cases Globs without a file, an unlisted directory, an unread module alone and beside a readable one, an unread entry inside and outside the globs, and an entry without a selected kind differ. A function that withdraws itself is named as hidden only where the globs select it. The same package without a refusal owes its function, and a citation then settles it.
  * @evidence contracts/testing.md#execution-ownership TestGraphReportsAPackagePopulationItCannotJudge is a Go unit entry in the native test process. The refusal is an answer of the supplied reader, so no permission changes.
  */
 func TestGraphReportsAPackagePopulationItCannotJudge(t *testing.T) {
   const (
     plain = "export function view(): void {}\n"
     cited = "import type { get } from 'sdk';\n/** @evidence {@link get} Shows the answer. */\nexport function view(): void {}\n"
+    both  = "import type { get, secret } from 'sdk';\n/**\n * @evidence {@link get} Shows the answer.\n * @evidence {@link secret} Shows the secret.\n */\nexport function view(): void {}\n"
     entry = "node_modules/sdk/index.d.ts"
     deep  = "node_modules/sdk/deep/get.d.ts"
   )
@@ -72,6 +73,8 @@ func TestGraphReportsAPackagePopulationItCannotJudge(t *testing.T) {
     {"a readable package", ``, "function", "", plain, "Missing acknowledgement for 'get'"},
     {"a cited package", ``, "function", "", cited, ""},
     {"a cited module of globs", `"deep/*.ts"`, "function", "", cited, ""},
+    {"a withdrawn unit inside the globs", `"deep/*.ts"`, "function", "", both, "Hidden evidence target '{@link secret}'"},
+    {"a withdrawn unit outside the globs", `"deep/get.d.ts"`, "function", "", both, "Unreachable evidence target '{@link secret}'"},
     {"globs without a file", `"absent/**"`, "function", "", plain, "matched no files inside package 'sdk' for "},
     {"an unlisted directory", `"**/*.ts"`, "function", "node_modules/sdk/deep", cited, "could not inspect TypeScript package 'sdk': permission denied. Fix"},
     {"an unread module alone", `"deep/get.d.ts"`, "function", deep, cited, "could not read TypeScript source '" + deep + "': permission denied. Fix"},
@@ -90,8 +93,9 @@ func TestGraphReportsAPackagePopulationItCannotJudge(t *testing.T) {
       }
       g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":{"type":"typescript","package":"sdk",` + selection + `"symbol":"` + c.symbol + `"}}]}`)
       g.write("node_modules/sdk/package.json", `{"types":"./index.d.ts"}`)
-      g.write(entry, "export * from './deep/get';\n")
+      g.write(entry, "export * from './deep/get';\nexport * from './deep/secret';\n")
       g.write(deep, "export declare function get(): void;\n")
+      g.write("node_modules/sdk/deep/secret.d.ts", "/** @internal */\nexport declare function secret(): void;\n")
       g.write("node_modules/sdk/deep/shape.d.ts", "export interface Shape {}\n")
       g.source("src/view.ts", c.source)
       reporter, _ := g.check()
