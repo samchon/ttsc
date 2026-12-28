@@ -66,7 +66,7 @@ func TestRulesFindEveryFormTheyDocument(t *testing.T) {
     {"unicorn/prefer-switch", "if (b) {} else if (a === 1) {} else if (a === 2) {} else if (a === 3) {}", []string{"if (a === 1) {} else if (a === 2) {} else if (a === 3) {}"}},
     {"unicorn/prefer-switch", "if (b === 1) {} else if (b === 2) {} else if (a === 1) {} else if (a === 2) {} else if (b === 3) {}", nil},
 
-    {"unicorn/prefer-export-from", "export { b }; import a, { b, c as d } from 'e'; import f, * as g from 'h'; export { d }; export { a, f, g }; export { b as i };", []string{"export { b };"}},
+    {"unicorn/prefer-export-from", "export { b }; import a, { b, c as d } from 'e'; import f, * as g from 'h'; export { d }; export { a, f, g }; export { b as i };", []string{"b", "d", "a", "f", "g", "b as i"}},
 
     {"unicorn/prefer-classlist-toggle", "a ? b.classList.add(c) : b.classList.remove(c); const d = a ? (b.classList.remove('e')) : b.classList.add('e');", []string{
       "a ? b.classList.add(c) : b.classList.remove(c)", "a ? (b.classList.remove('e')) : b.classList.add('e')",

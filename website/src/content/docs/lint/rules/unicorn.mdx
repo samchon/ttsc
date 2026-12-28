@@ -97,7 +97,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-dom-node-remove`](#rule-unicorn-prefer-dom-node-remove): Prefer `ChildNode#remove` over `parent.removeChild(child)`.
 - [`unicorn/prefer-dom-node-text-content`](#rule-unicorn-prefer-dom-node-text-content): Prefer `Node#textContent` over `HTMLElement#innerText`.
 - [`unicorn/prefer-event-target`](#rule-unicorn-prefer-event-target): Prefer `EventTarget` over Node's `EventEmitter`.
-- [`unicorn/prefer-export-from`](#rule-unicorn-prefer-export-from): Prefer `export ... from` over importing-then-re-exporting in two statements.
+- [`unicorn/prefer-export-from`](#rule-unicorn-prefer-export-from): Export an imported name by `export … from`.
 - [`unicorn/prefer-global-this`](#rule-unicorn-prefer-global-this): Prefer `globalThis` over `window`, `self`, and `global`.
 - [`unicorn/prefer-import-meta-properties`](#rule-unicorn-prefer-import-meta-properties): Prefer `import.meta.dirname` / `import.meta.filename` over `fileURLToPath` workarounds.
 - [`unicorn/prefer-includes`](#rule-unicorn-prefer-includes): Prefer `String#includes` / `Array#includes` over `indexOf(...) !== -1` and `some(x => x === value)`.
@@ -1714,15 +1714,23 @@ const em = new EventEmitter();
 
 ### `unicorn/prefer-export-from`
 
-Prefer `export ... from` over importing-then-re-exporting in two statements. The rule reports `export { X }` for a name that a named import brings in, both without a rename. A default import may stand beside it. Default and namespace imports pass.
+Prefer `export { a } from "b"` over importing a name and exporting it again. The rule reports each specifier of `export { a }`, also a renamed one, `export default a`, and `export const c = a` when nothing in the file reads `c`. A namespace has no form for a default export, so `export default ns` passes.
+
+The fix writes the name into an `export { … } from` of the same module and import attributes, or a new one, and takes the import away with its last use. The upstream rule ignores the attributes when it looks for such an export.
 
 Example:
 
 ```ts
 import { useState } from "react";
-
 // reports: unicorn/prefer-export-from (error)
 export { useState };
+```
+
+`ignoreUsedVariables` leaves an import alone when one of its names has another use:
+
+```jsonc
+// lint.config.json rule entry
+"unicorn/prefer-export-from": ["error", { "ignoreUsedVariables": true }]
 ```
 
 <a id="rule-unicorn-prefer-global-this"></a>

@@ -63,6 +63,7 @@ import type {
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
   ITtscLintUnicornNumericSeparatorsStyleRuleOptions,
+  ITtscLintUnicornPreferExportFromRuleOptions,
   ITtscLintUnicornPreferNumberPropertiesRuleOptions,
   ITtscLintUnicornPreventAbbreviationsRuleOptions,
   ITtscLintUnicornStringContentRuleOptions,
@@ -307,6 +308,9 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Digit groups of each kind of numeric literal. */
   "unicorn/numeric-separators-style": ITtscLintUnicornNumericSeparatorsStyleRuleOptions;
+
+  /** Whether an import with another use passes. */
+  "unicorn/prefer-export-from": ITtscLintUnicornPreferExportFromRuleOptions;
 }
 
 /**

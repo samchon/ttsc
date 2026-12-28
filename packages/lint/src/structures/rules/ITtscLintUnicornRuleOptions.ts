@@ -714,3 +714,21 @@ export interface ITtscLintUnicornNumericSeparatorsStyleRuleOptions {
   /** Literals with the prefix `0x`. */
   hexadecimal?: ITtscLintUnicornDigitGroups;
 }
+
+/**
+ * Options for `unicorn/prefer-export-from`.
+ *
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-export-from.md
+ * @evidence contracts/common.md#principled-implementation One switch is the value that the native decoder reads, and it applies to an import as a whole.
+ * @evidence contracts/common.md#clear-and-simple-design One member answers the one question that the rule leaves open.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The switch describes how an import is used, without an exception for a module or a name.
+ * @evidence contracts/common.md#meaningful-documentation The member states what passes under it, and its default.
+ */
+export interface ITtscLintUnicornPreferExportFromRuleOptions {
+  /**
+   * Leave an import alone when one of its names has another use than an export.
+   *
+   * @default false
+   */
+  ignoreUsedVariables?: boolean;
+}

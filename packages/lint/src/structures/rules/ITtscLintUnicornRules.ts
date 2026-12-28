@@ -16,6 +16,7 @@ import type {
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
   ITtscLintUnicornNumericSeparatorsStyleRuleOptions,
+  ITtscLintUnicornPreferExportFromRuleOptions,
   ITtscLintUnicornPreferNumberPropertiesRuleOptions,
   ITtscLintUnicornPreventAbbreviationsRuleOptions,
   ITtscLintUnicornStringContentRuleOptions,
@@ -901,13 +902,13 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-event-target"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `export ... from` over importing-then-re-exporting in two
-   * statements. Only a named import that `export { X }` exports again without a
-   * rename is reported.
+   * Prefer `export { a } from "b"` over importing a name and exporting it
+   * again, by `export { a }`, `export default a` or `export const c = a`. The
+   * fix moves the name, and takes the import away with its last use.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-export-from.md
    */
-  "unicorn/prefer-export-from"?: TtscLintRuleSetting;
+  "unicorn/prefer-export-from"?: TtscLintRuleOptionsSetting<ITtscLintUnicornPreferExportFromRuleOptions>;
 
   /**
    * Prefer `globalThis` over `window`, `self`, and `global`.
