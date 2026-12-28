@@ -160,7 +160,7 @@ async function checksKeepPrivateState(): Promise<void> {
 interface ProjectName {
   path: string;
   release?: () => void;
-  /** What the system itself says about watching the place, after a failure. */
+  /** What the system itself says about watching the place, once a watch ended. */
   describe?: () => string;
 }
 
@@ -182,35 +182,79 @@ function sharedName(root: string): ProjectName | undefined {
 }
 
 /**
- * The errors with which Windows ends watches of a mapped drive, one alone and
- * many at once. Node answers `UNKNOWN` for each code it does not know, and .NET
- * keeps the code (samchon/ttsc#3717).
+ * What ends a watch of a mapped drive, and the system's own code for it. Node
+ * answers `UNKNOWN` for each code it does not know, and .NET keeps the code
+ * (samchon/ttsc#3717).
+ *
+ * Each step opens new watches as Node does, with the same filter, the same
+ * buffer and everything below, and then does one thing that the launcher or a
+ * build does beside its watches. The last step opens more watches than one
+ * session of a share may hold requests.
  */
 function describeDriveWatch(directory: string): string {
   const script = `
-    foreach ($count in 1, 40) {
-      $watchers = foreach ($index in 1..$count) {
-        $watcher = New-Object IO.FileSystemWatcher $env:TTSC_WATCHED
-        Register-ObjectEvent $watcher Error -SourceIdentifier "$count-$index"
+    $root = $env:TTSC_WATCHED
+    $other = New-Item -ItemType Directory (Join-Path $root 'watch-probe')
+    function Open-Watch($path) {
+      $watcher = New-Object IO.FileSystemWatcher $path
+      $watcher.IncludeSubdirectories = $true
+      $watcher.InternalBufferSize = 4096
+      $watcher.NotifyFilter = 383
+      $watcher
+    }
+    function Test-Step($name, $count, $act) {
+      $watchers = @(foreach ($index in 1..$count) {
+        $watcher = Open-Watch $root
+        Register-ObjectEvent $watcher Error -SourceIdentifier "$name $index"
         $watcher.EnableRaisingEvents = $true
         $watcher
-      }
-      Start-Sleep -Seconds 3
-      $ended = Get-Event | ForEach-Object {
+      }) | Where-Object { $_ -is [IO.FileSystemWatcher] }
+      $begun = Get-Date
+      Start-Sleep -Milliseconds 700
+      if ($act) { & $act }
+      Start-Sleep -Seconds 2
+      $ended = @(Get-Event | ForEach-Object {
         $failure = $_.SourceEventArgs.GetException()
-        "$($failure.GetType().Name) $($failure.NativeErrorCode)"
-      }
-      "$count watches: $(@($ended).Count) ended. $(($ended | Sort-Object -Unique) -join ', ')"
+        $age = [int]($_.TimeGenerated - $begun).TotalMilliseconds
+        "$age ms $($failure.GetType().Name) $($failure.NativeErrorCode)"
+      })
+      "$($name): $($ended.Count) of $count ended. $(($ended | Select-Object -First 5) -join ', ')"
       Get-Event | Remove-Event
       $watchers | ForEach-Object { $_.Dispose() }
-    }`;
+    }
+    Test-Step 'quiet' 1
+    Test-Step 'a file written, read and removed' 4 {
+      $file = Join-Path $other 'one.txt'
+      Set-Content -LiteralPath $file 'one'
+      $null = Get-Content -LiteralPath $file
+      Remove-Item -LiteralPath $file
+    }
+    Test-Step 'another watch of the folder closed' 4 {
+      $watcher = Open-Watch $root
+      $watcher.EnableRaisingEvents = $true
+      Start-Sleep -Milliseconds 200
+      $watcher.Dispose()
+    }
+    Test-Step 'a watch of a folder below closed' 4 {
+      $watcher = Open-Watch $other.FullName
+      $watcher.EnableRaisingEvents = $true
+      Start-Sleep -Milliseconds 200
+      $watcher.Dispose()
+    }
+    Test-Step 'many files written' 4 {
+      foreach ($index in 1..400) {
+        Set-Content -LiteralPath (Join-Path $other "many-$index.txt") $index
+      }
+    }
+    Test-Step 'many watches' 130
+    Remove-Item -LiteralPath $other.FullName -Recurse`;
   const { stderr, stdout } = E2eProcessTrace.spawnSync(
     "powershell",
     ["-NoProfile", "-NonInteractive", "-Command", script],
     {
       encoding: "utf8",
       env: { ...process.env, TTSC_WATCHED: directory },
-      timeout: 60_000,
+      timeout: 120_000,
       windowsHide: true,
     },
   );
@@ -241,7 +285,10 @@ async function emitsStayIncremental(
   if (named === undefined) return;
   const failures: unknown[] = [];
   try {
-    await emitUnderName(root, named.path, version);
+    const transcript = await emitUnderName(root, named.path, version);
+    // The builds stay right without the watches, and their end needs a cause.
+    if (named.describe !== undefined && transcript.includes("watch error on"))
+      console.error(`watches of a mapped drive ended:\n${named.describe()}`);
   } catch (error) {
     failures.push(error);
     if (named.describe !== undefined)
@@ -259,12 +306,13 @@ async function emitsStayIncremental(
  * @param root Physical root of the project.
  * @param named What the user calls it.
  * @param version Version of the compiler that the project installs.
+ * @returns What the watch printed.
  */
 async function emitUnderName(
   root: string,
   named: string,
   version: string,
-): Promise<void> {
+): Promise<string> {
   const source = path.join(root, "src", "main.ts");
   const edited = path.join(root, "dist", "main.js");
   const untouched = path.join(root, "dist", "other.js");
@@ -357,6 +405,7 @@ async function emitUnderName(
   assert.equal(checked.status, 0, `${checked.stdout}\n${checked.stderr}`);
   const ran = spawn(ttsxBin, ["src/main.ts"], { cwd: named });
   assert.match(ran.stderr, /Error: ran 5/, `${ran.stdout}\n${ran.stderr}`);
+  return transcript;
 }
 
 /**
