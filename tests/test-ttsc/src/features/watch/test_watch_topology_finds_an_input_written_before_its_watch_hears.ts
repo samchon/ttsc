@@ -6,12 +6,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredTopology } from "../../internal/AuthoredTopology";
 
 /**
- * Verifies an input written right after its watch opened is reported without
- * an event, and that declaring the same inputs again looks at nothing.
+ * Verifies an input written right after its watch opened is reported without an
+ * event, and that declaring the same inputs again looks at nothing.
  *
- * A system can hand out a watch before it hears its first event. One look
- * after the opening closes that window. A look at each repeated declaration
- * would turn the watch into polling.
+ * A system can hand out a watch before it hears its first event. One look after
+ * the opening closes that window. A look at each repeated declaration would
+ * turn the watch into polling.
  *
  * 1. Declare a missing file twice and write it with no event: one watch opens, and
  *    the file is reported once.

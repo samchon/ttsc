@@ -6,8 +6,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredTopology } from "../../internal/AuthoredTopology";
 
 /**
- * Verifies a declaration of the project stays an input where the declaration
- * of another source would be written.
+ * Verifies a declaration of the project stays an input where the declaration of
+ * another source would be written.
  *
  * `foo.d.ts` beside `foo.ts` is a member that the user edits, and the output
  * that the options predict for `foo.ts`. Taken for an output, no edit of it

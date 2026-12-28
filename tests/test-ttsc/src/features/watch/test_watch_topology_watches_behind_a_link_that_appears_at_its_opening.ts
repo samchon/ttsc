@@ -34,7 +34,10 @@ export async function test_watch_topology_watches_behind_a_link_that_appears_at_
   const watch = new AuthoredTopology(root, () => []);
   try {
     // 1.
-    watch.declare([], [path.join(link, "**", "*.md").split(path.sep).join("/")]);
+    watch.declare(
+      [],
+      [path.join(link, "**", "*.md").split(path.sep).join("/")],
+    );
     fs.writeFileSync(first, "# first\n", "utf8");
     fs.symlinkSync(
       outside,

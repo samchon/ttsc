@@ -21,8 +21,8 @@ import {
  * 2. Lose the plugins of one of two projects: that one selects its execution in
  *    every cycle, and its neighbour is not touched.
  * 3. Let every part stand again: one more check loads everything, and the result
- *    is repeated after it (samchon/ttsc#3642). If that check fails, the next one
- *    selects the execution again.
+ *    is repeated after it (samchon/ttsc#3642). If that check fails, the next
+ *    one selects the execution again.
  * 4. Compare every input instead of hearing it: the result stands for that cycle,
  *    or the next check takes the edit that was found (samchon/ttsc#3905).
  *

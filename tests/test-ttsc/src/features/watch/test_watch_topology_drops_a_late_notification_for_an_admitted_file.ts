@@ -22,8 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Tell of the member again after only its times moved: nothing is reported.
  *    Write another text: one edit is reported.
  * 3. Change the text and restore it before the watch decides: no edit is
- *    reported, but one rewrite is. A build that ran meanwhile may have read what
- *    stood between (samchon/ttsc#2306).
+ *    reported, but one rewrite is. A build that ran meanwhile may have read
+ *    what stood between (samchon/ttsc#2306).
  *
  * @evidence contracts/testing.md#behavioral-verification The real watch decides recorded notifications over real files, and the case reads the changes, rewrites and reloads it reports.
  * @evidence contracts/testing.md#independent-expectations The authored texts fix which notification follows an edit, and the compiler's members are supplied apart from the files.

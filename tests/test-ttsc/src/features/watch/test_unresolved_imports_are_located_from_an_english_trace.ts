@@ -5,8 +5,8 @@ import { locateUnresolvedImports } from "../../../../../packages/ttsc/src/launch
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies a watch asks for the compiler's trace in English, and takes the files
- * and the places of the unresolved imports from that one answer.
+ * Verifies a watch asks for the compiler's trace in English, and takes the
+ * files and the places of the unresolved imports from that one answer.
  *
  * The sentences of the trace are read, so a localized one would name no place.
  * An empty answer after a failure would leave the imports unwatched without any

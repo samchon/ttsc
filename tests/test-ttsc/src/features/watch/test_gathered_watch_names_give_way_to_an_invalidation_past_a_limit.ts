@@ -11,8 +11,8 @@ type Request = Parameters<typeof bufferResidentCheckEntryRequests>[2];
  * one cycle never are.
  *
  * While an earlier check keeps failing, the names of every cycle gather for the
- * later one. Past 1,024 of them the host is told to read everything, which costs
- * less than the names (samchon/ttsc#2877).
+ * later one. Past 1,024 of them the host is told to read everything, which
+ * costs less than the names (samchon/ttsc#2877).
  *
  * 1. Report one cycle of 1,025 names: each is handed over, and the request still
  *    vouches for them.

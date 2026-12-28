@@ -15,8 +15,7 @@ import { AuthoredTopology } from "../../internal/AuthoredTopology";
  *
  * 1. Author a project with a source outside its `rootDir`, and with scripts,
  *    declarations and maps in directories of their own.
- * 2. Declare and write each output beside the outside source, and require
- *    silence.
+ * 2. Declare and write each output beside the outside source, and require silence.
  * 3. Declare and write a JSON file of the same name, and require a report.
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology predicts the outputs of an authored project and answers each write through its public reports.

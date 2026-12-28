@@ -18,8 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * configurations, references and file identities itself. A failed listing must
  * leave the coverage that stands alone.
  *
- * 1. Read the membership of a root and a referenced project through one reader:
- *    it gets the original request, and its arrays stay as they are.
+ * 1. Read the membership of a root and a referenced project through one reader: it
+ *    gets the original request, and its arrays stay as they are.
  * 2. Name another member: the Program is invalidated, and only the new member is
  *    heard. Let a listing fail: every watch stays.
  * 3. Publish a build's new membership after an edit of the config: the config is

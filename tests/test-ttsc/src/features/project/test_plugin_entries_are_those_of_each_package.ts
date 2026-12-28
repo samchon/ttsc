@@ -10,8 +10,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies the plugins of a workspace package are those its own config names,
  * resolved from its own directory.
  *
- * Packages of one monorepo are checked side by side. An entry that leaked from a
- * neighbour would run its rules over sources that never asked for them.
+ * Packages of one monorepo are checked side by side. An entry that leaked from
+ * a neighbour would run its rules over sources that never asked for them.
  *
  * 1. Lay out three packages of one workspace: two name a different local plugin
  *    each, and one names none.

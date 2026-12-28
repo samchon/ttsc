@@ -15,8 +15,8 @@ export interface WorkspaceProjectReport extends Partial<TtscBuildResult> {
   closes?: boolean;
   delegates?: string[];
   /**
-   * What decided its plugin descriptors, in a load that began at 5; none when it
-   * ended before that.
+   * What decided its plugin descriptors, in a load that began at 5; none when
+   * it ended before that.
    */
   descriptors?: string[];
   /** Files its project rules read; none when it failed before it knew them. */

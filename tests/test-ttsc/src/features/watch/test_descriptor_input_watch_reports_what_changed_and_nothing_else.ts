@@ -25,8 +25,8 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * 3. Create an absent file, remove it and create it again: each is reported.
  *    Create the missing folder, then the file in it: the file is reported. An
  *    unrelated name asks nothing.
- * 4. Lose the names of two edits: both are reported. Point a link elsewhere: it
- *    is reported. Write inside a followed folder: it is not.
+ * 4. Lose the names of two edits: both are reported. Point a link elsewhere: it is
+ *    reported. Write inside a followed folder: it is not.
  * 5. Follow a smaller set: a silent edit of a name that stays is reported, one
  *    that left is not heard, and an empty set closes every watch.
  * 6. Refuse a watch: it is told once. An equal set opens it later and finds the
@@ -34,9 +34,9 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * 7. Leave a folder to the topology: no watch opens, and its events report. Once
  *    it gives the folder up, a watch opens here.
  * 8. Close while an event waits: nothing is reported and no watch stays open.
- * 9. Name a file that changed after its load began: it is reported at once, and not
- *    again when an event with the same bytes follows. A folder and a file that
- *    is gone are not, nor is a name that was followed before
+ * 9. Name a file that changed after its load began: it is reported at once, and
+ *    not again when an event with the same bytes follows. A folder and a file
+ *    that is gone are not, nor is a name that was followed before
  *    (samchon/ttsc#3903).
  * 10. Let every load leave a new file behind: three loads in a row report one, and
  *     the next do not. A load that names nothing new starts the count again.

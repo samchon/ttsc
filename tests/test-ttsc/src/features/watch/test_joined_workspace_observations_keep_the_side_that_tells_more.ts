@@ -4,8 +4,8 @@ import { joinWorkspaceInput } from "../../../../../packages/ttsc/src/compiler/in
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies the observations of two readers of one path are joined to the one that
- * tells more, or to a mark that matches nothing when they disagree.
+ * Verifies the observations of two readers of one path are joined to the one
+ * that tells more, or to a mark that matches nothing when they disagree.
  *
  * Two readers that disagree saw the path before and after an edit, so the build
  * used both states. Keeping either of them would hide that edit from the watch

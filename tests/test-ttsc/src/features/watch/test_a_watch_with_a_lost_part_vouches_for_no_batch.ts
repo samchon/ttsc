@@ -5,8 +5,8 @@ import { PendingResidentCheckWatchChanges } from "../../../../../packages/ttsc/s
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies that no batch counts as complete after a part of the watch was
- * lost, until somebody has looked at everything it may have missed.
+ * Verifies that no batch counts as complete after a part of the watch was lost,
+ * until somebody has looked at everything it may have missed.
  *
  * A lost watch may stay silent for good. A batch that still vouched for its
  * list would leave an edit out, and one that asks for everything forever would

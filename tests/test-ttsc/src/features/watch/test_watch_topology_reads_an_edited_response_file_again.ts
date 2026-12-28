@@ -11,7 +11,8 @@ import { AuthoredTopology } from "../../internal/AuthoredTopology";
  *
  * A response file (`@flags.rsp`) can move `outDir`. The watch must report its
  * edit as one of the configuration. The former output directory then holds data
- * like any other. A selection read while the file changes would mix two states.
+ * like any other. A selection read while the file changes would mix two
+ * states.
  *
  * 1. Select an output directory: a file in it stays quiet, and one in the
  *    configured directory is reported.

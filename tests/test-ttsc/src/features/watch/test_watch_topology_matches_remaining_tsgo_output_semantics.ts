@@ -10,8 +10,8 @@ import { AuthoredTopology } from "../../internal/AuthoredTopology";
 /**
  * Verifies a watch takes a declared file for a build's own output only where
  * the compiler would write it: build info beside the config also under
- * `outFile`, declarations only once `declaration` is on, and `.js` for a
- * `.jsx` source unless JSX is preserved.
+ * `outFile`, declarations only once `declaration` is on, and `.js` for a `.jsx`
+ * source unless JSX is preserved.
  *
  * An output that is reported rebuilds after every build. An input taken for an
  * output is never rebuilt for.

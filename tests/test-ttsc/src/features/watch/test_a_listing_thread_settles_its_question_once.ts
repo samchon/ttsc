@@ -10,8 +10,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * Verifies a question to the listing thread is settled once, by its first
  * outcome, and carries data only.
  *
- * A thread that breaks or ends early says nothing by itself. Without its events a
- * watch would wait forever for the files it has to hear.
+ * A thread that breaks or ends early says nothing by itself. Without its events
+ * a watch would wait forever for the files it has to hear.
  *
  * 1. Answer twice and end: the first answer stands.
  * 2. Answer with an error, break, and end without an answer: each rejects with

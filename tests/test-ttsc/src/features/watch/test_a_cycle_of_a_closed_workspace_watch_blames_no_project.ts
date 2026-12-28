@@ -8,9 +8,9 @@ import { openWorkspaceProjects } from "../../internal/openWorkspaceProjects";
  * Verifies a cycle that the end of the watch overtakes prints no error for the
  * projects it could not check, and that a later cycle checks none.
  *
- * Ending the watch closes the sessions under a running check. The user who asked
- * for the end would otherwise read a failure for every project that was still
- * waiting.
+ * Ending the watch closes the sessions under a running check. The user who
+ * asked for the end would otherwise read a failure for every project that was
+ * still waiting.
  *
  * 1. End the watch inside the check of the first of two projects, which then
  *    answers or fails: the second is never opened, the first is released, and

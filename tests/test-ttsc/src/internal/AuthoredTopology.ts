@@ -47,7 +47,8 @@ export class AuthoredTopology {
 
   /**
    * @param root The directory of the project's `tsconfig.json`.
-   * @param members Absolute files of a Program, as the compiler would list them.
+   * @param members Absolute files of a Program, as the compiler would list
+   *   them.
    * @param options What differs from a project without positional files.
    * @param system What the system answers beside events.
    */

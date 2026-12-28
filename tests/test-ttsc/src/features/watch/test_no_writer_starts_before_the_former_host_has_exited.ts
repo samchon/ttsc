@@ -8,9 +8,9 @@ import { authorResidentCompiler } from "../../internal/authorResidentCompiler";
  * Verifies a watch starts nothing that writes outputs before the exit of the
  * host that wrote them before.
  *
- * To ask a host to end is not its end. Two processes that write the same outputs
- * leave whichever finishes last, which may be the older one, and a process
- * that starts after the watch has ended is closed by nobody
+ * To ask a host to end is not its end. Two processes that write the same
+ * outputs leave whichever finishes last, which may be the older one, and a
+ * process that starts after the watch has ended is closed by nobody
  * (samchon/ttsc#3423).
  *
  * 1. Replace a host, let one decline, and close the watch, while the exit is held

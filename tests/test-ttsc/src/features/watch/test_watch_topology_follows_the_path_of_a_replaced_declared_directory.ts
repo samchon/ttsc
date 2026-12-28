@@ -7,8 +7,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredTopology } from "../../internal/AuthoredTopology";
 
 /**
- * Verifies a declared input is followed by its path when another directory takes
- * the place of the one that held it.
+ * Verifies a declared input is followed by its path when another directory
+ * takes the place of the one that held it.
  *
  * A generator often writes a new directory and renames it over the old one. A
  * watch that stays with the old one hears edits that nobody declared.

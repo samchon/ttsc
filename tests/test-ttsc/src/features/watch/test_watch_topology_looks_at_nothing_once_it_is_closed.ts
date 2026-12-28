@@ -9,8 +9,8 @@ import { AuthoredTopology } from "../../internal/AuthoredTopology";
  * Verifies the look that follows the opening of a watch reports nothing when
  * the watch ended before it.
  *
- * The look waits for its turn. A report after the end would start a build for
- * a watch that is gone.
+ * The look waits for its turn. A report after the end would start a build for a
+ * watch that is gone.
  *
  * 1. Declare a missing file and end the watch at once.
  * 2. Write the file and let the look have its turn: nothing is reported.

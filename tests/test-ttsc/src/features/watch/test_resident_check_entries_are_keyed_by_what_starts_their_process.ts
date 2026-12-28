@@ -4,12 +4,12 @@ import { planResidentCheckEntries } from "../../../../../packages/ttsc/src/compi
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies a planned check names the resident process it needs by everything that
- * process is started with.
+ * Verifies a planned check names the resident process it needs by everything
+ * that process is started with.
  *
- * A resident process holds the options it was started with. A key that missed one
- * of them would hand a check to a process with other options, and the check would
- * answer from a wrong Program.
+ * A resident process holds the options it was started with. A key that missed
+ * one of them would hand a check to a process with other options, and the check
+ * would answer from a wrong Program.
  *
  * 1. Plan nothing, and one resident check.
  * 2. Change the binary, the name, the arguments, the forwarded compiler payload

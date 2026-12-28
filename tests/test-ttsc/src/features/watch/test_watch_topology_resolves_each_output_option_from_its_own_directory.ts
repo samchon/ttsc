@@ -6,9 +6,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredTopology } from "../../internal/AuthoredTopology";
 
 /**
- * Verifies a relative `outDir` of the launcher starts at the directory where
- * it was called, and a relative path in the compiler's arguments at the
- * project.
+ * Verifies a relative `outDir` of the launcher starts at the directory where it
+ * was called, and a relative path in the compiler's arguments at the project.
  *
  * The launcher resolves its own option and starts the compiler in the project.
  * Read from one directory alone, one kind of output lies where the watch does

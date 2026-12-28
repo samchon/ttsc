@@ -6,9 +6,9 @@ import { authorResidentCompiler } from "../../internal/authorResidentCompiler";
  * Verifies the watch asks the compiler's host about a rewritten file only when
  * that host was told of the last edit of it.
  *
- * A check that fails ends the cycle before the emit, so the host still holds the
- * text before the edit. Its answer would compare the rewritten file with a text
- * that no build used last (samchon/ttsc#2881).
+ * A check that fails ends the cycle before the emit, so the host still holds
+ * the text before the edit. Its answer would compare the rewritten file with a
+ * text that no build used last (samchon/ttsc#2881).
  *
  * 1. Edit a file and let the check fail: the host cannot tell about that file, and
  *    tells about another one.

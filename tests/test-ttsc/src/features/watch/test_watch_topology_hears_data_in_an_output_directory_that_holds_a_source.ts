@@ -15,8 +15,8 @@ import { AuthoredTopology } from "../../internal/AuthoredTopology";
  *
  * 1. Author a project whose last member lies in the output directory, declare two
  *    data files there and edit each: both have a watch and are reported.
- * 2. Move that member out: the same declarations have no watch, and an edit is
- *    not reported.
+ * 2. Move that member out: the same declarations have no watch, and an edit is not
+ *    reported.
  * 3. Declare data in a directory whose name only begins like that of the output
  *    directory: its edit is reported.
  *
