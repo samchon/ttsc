@@ -460,7 +460,8 @@ export async function createHostInputMutationTracker(
    * The event decision of this tracker, for both backends
    * (`recordTrackerEvent`). A rename-only tracker drops every other event
    * before it is classified, and an event the backend could not attribute to a
-   * name may concern any input below the watched directory, so it always counts.
+   * name may concern any input below the watched directory, so it always
+   * counts.
    */
   const classify = (
     directory: string,

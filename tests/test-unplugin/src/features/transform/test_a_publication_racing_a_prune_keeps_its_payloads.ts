@@ -15,8 +15,8 @@ import { interceptFilesystem } from "../../internal/shared-compile/interceptFile
  * adopter would compile again.
  *
  * 1. Store two payloads that no manifest names.
- * 2. Publish, and remove the payload of that publication as its manifest is put
- *    in place.
+ * 2. Publish, and remove the payload of that publication as its manifest is put in
+ *    place.
  * 3. Name one of the two in another manifest as the prune moves it aside.
  *
  * @evidence contracts/testing.md#behavioral-verification One real publication with its own prune runs over real files. The other process acts between two of its operations.

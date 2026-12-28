@@ -169,8 +169,8 @@ export interface TtscCachedProjectTransform {
    *   delivery (samchon/ttsc#1304).
    * - `divergence`: modules that arrived with another text than their file has,
    *   once for each generation, by resolved spelling.
-   * - `missingOutput`: modules that the program does not contain, by the
-   *   spelling of the delivery.
+   * - `missingOutput`: modules that the program does not contain, by the spelling
+   *   of the delivery.
    *
    * Aliases of one file are separate subjects.
    */

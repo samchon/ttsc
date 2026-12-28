@@ -13,15 +13,13 @@ import { createSharedCompileStore } from "../../internal/shared-compile/createSh
  * and leaves for a day what belongs to a worker it cannot ask about.
  *
  * A killed worker cleans up nothing. A process of another table is absent here
- * even while it runs, so only the age of its files tells
- * (samchon/ttsc#2521).
+ * even while it runs, so only the age of its files tells (samchon/ttsc#2521).
  *
  * 1. Leave locks and half files of a gone, a living and a foreign worker,
- *    directories that no lock uses any more, and links with the names of
- *    locks. Some are an hour and some two days old.
+ *    directories that no lock uses any more, and links with the names of locks.
+ *    Some are an hour and some two days old.
  * 2. Publish, and compare what remains.
- * 3. Release the held locks, which keep every payload as it is, and publish
- *    again.
+ * 3. Release the held locks, which keep every payload as it is, and publish again.
  *
  * @evidence contracts/testing.md#behavioral-verification A real publication prunes a real store, and the files that remain are compared.
  * @evidence contracts/testing.md#independent-expectations The limit is the documented day. The test wrote each owner and each date, and the system tells which process is gone.

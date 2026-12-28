@@ -11,8 +11,8 @@ import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/s
  * Record the project and the outside inputs of a handwritten generation by the
  * captures that a compile runs, through the filesystem of its result.
  *
- * The signatures are only returned, because a generation that keeps them
- * proves an input without reading it.
+ * The signatures are only returned, because a generation that keeps them proves
+ * an input without reading it.
  */
 export function captureUnitGenerationInputs(
   cached: TtscCachedProjectTransform,

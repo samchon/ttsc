@@ -12,8 +12,8 @@ import { collectProjectInputSnapshot } from "./collectProjectInputSnapshot";
  * selected file was observed coherently. Cache-key hosts must reject an
  * incomplete set; this walk does not replace separate out-of-walk input proof.
  *
- * `@ttsc/metro` 0.41.2 and older import this helper and accept every later
- * 0.41 release of this package, so it stays although only
+ * `@ttsc/metro` 0.41.2 and older import this helper and accept every later 0.41
+ * release of this package, so it stays although only
  * `collectProjectInputHashes` calls it here.
  *
  * @evidence contracts/common.md#principled-implementation File-read and directory-enumeration completeness are jointly required before the hashes represent a reusable snapshot.

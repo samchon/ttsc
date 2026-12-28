@@ -5,7 +5,8 @@ import type { ITtscCompilerTransformation } from "ttsc";
  *
  * Each name, and the same name behind `graph-`, has its meaning in
  * `PROOF_FAILURE_KINDS`. A name that the table lacks does not compile where a
- * failed proof is recorded, so a new observation cannot be unknown to a reader.
+ * failed proof is recorded, so a new observation cannot be unknown to a
+ * reader.
  *
  * @evidence contracts/common.md#principled-implementation The names of native predicates follow the kinds that the compiler records, and the others name the fact that moved.
  * @evidence contracts/common.md#clear-and-simple-design The replay produces these names, and the table of failure kinds gives them a meaning.

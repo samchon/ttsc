@@ -47,7 +47,10 @@ export function test_precompilation_source_comparison_keeps_warnings_for_deliver
     );
     assert.equal(Object.hasOwn(good, "reported"), false);
     assert.equal(selectCachedGenerationAction(props), "serve");
-    assert.deepEqual([...good.reported!.divergence!.keys], [path.resolve(file)]);
+    assert.deepEqual(
+      [...good.reported!.divergence!.keys],
+      [path.resolve(file)],
+    );
     fs.writeFileSync(file, "export const actualEdit = 9;\n");
     assert.equal(
       selectCachedGenerationAction({ ...props, reportDivergence: false }),

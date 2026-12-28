@@ -24,10 +24,7 @@ import { createModuleDeliveryFixture } from "../../internal/transform-project-ca
 export async function test_cached_delivery_shares_one_owner_and_repeats_watch_handoffs(): Promise<void> {
   const fixture = createModuleDeliveryFixture();
   const { cache, code, key, modules, source } = fixture;
-  const expected = [
-    fixture.at("src/types.d.ts"),
-    ...fixture.hostInputs,
-  ].sort();
+  const expected = [fixture.at("src/types.d.ts"), ...fixture.hostInputs].sort();
   const cached = fixture.observe();
   const { promise, resolve } =
     Promise.withResolvers<TtscCachedProjectTransform>();

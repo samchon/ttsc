@@ -35,7 +35,8 @@ const LOCK_SUFFIX = ".lock.v3";
 
 /**
  * Directories that no lock uses any more: the locks of earlier versions, those
- * they moved aside, and one whose process ended while it created or removed it.
+ * they moved aside, and one whose process ended while it created or removed
+ * it.
  */
 const LEFT_LOCK =
   /\.lock$|\.lock\..+\.retired$|\.lock\.v3\.candidate-[0-9a-f]+$/;
@@ -151,9 +152,9 @@ const MARKING = new Map<string, Promise<boolean>>();
  * the lock instead. A holder whose process has died, or whose heartbeat a
  * waiter missed for 15 seconds of its own watching, can lose the lock to that
  * waiter. A changing holder has no deadline. A lock that cannot be read or
- * moved gets one more look. If that is refused as well, or the lock is unusable,
- * the caller compiles locally without publishing (#3388). Native operations can
- * block.
+ * moved gets one more look. If that is refused as well, or the lock is
+ * unusable, the caller compiles locally without publishing (#3388). Native
+ * operations can block.
  *
  * The store outlives the processes that use it (samchon/ttsc#1483), so it
  * best-effort prunes itself: an adoption marks its publication used, and each

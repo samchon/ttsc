@@ -16,16 +16,17 @@ import { createBareProject } from "../../internal/metro-cache";
  * work would let two compactions write one snapshot.
  *
  * 1. Hold the lock in this process, in one of another process table and in one
- *    that its record does not name, each an hour before and after a day. Require
- *    a private token and an untouched snapshot, then a merge by the next run.
+ *    that its record does not name, each an hour before and after a day.
+ *    Require a private token and an untouched snapshot, then a merge by the
+ *    next run.
  * 2. Leave the lock of an ended process, and one that a power loss emptied, with a
  *    document in it. Require the same run to merge and to remove the rest.
  * 3. Leave everything else a killed process leaves, an hour before and after a
  *    day. Require only the run that has the lock to remove only the old ones.
  * 4. Take the lock from a running preparation before it writes its document,
- *    between its ownership check and the publication, and after the publication.
- *    Require the document and the lock of the successor and the worker file to
- *    stay, and the next run to merge what both had.
+ *    between its ownership check and the publication, and after the
+ *    publication. Require the document and the lock of the successor and the
+ *    worker file to stay, and the next run to merge what both had.
  *
  * @evidence contracts/testing.md#behavioral-verification The real preparation runs over a real directory. The token it returns, the main document, the worker files and the holder of the lock are what a later run and a reader meet.
  * @evidence contracts/testing.md#independent-expectations The recorded paths are authored by each row, and a day is the documented age. The system itself reports the pid of the ended holder absent. A run that may reuse nothing starts with "nonce:".

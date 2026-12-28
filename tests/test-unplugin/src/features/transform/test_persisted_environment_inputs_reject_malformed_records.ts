@@ -129,10 +129,7 @@ export async function test_persisted_environment_inputs_reject_malformed_records
       }),
     );
     ledger.row(`${test.name}: project record`, () =>
-      assert.equal(
-        readProjectRecordFile(recordFile) !== undefined,
-        !invalid,
-      ),
+      assert.equal(readProjectRecordFile(recordFile) !== undefined, !invalid),
     );
     const publication: TtscSharedCompilePublication = {
       externalInputHashes: {},

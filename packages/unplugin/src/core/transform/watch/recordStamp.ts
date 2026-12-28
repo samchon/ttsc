@@ -7,8 +7,8 @@ import { privateProjectRecordAvailable } from "../../bridge/privateProjectRecord
  * record that is not there.
  *
  * Only a regular file is a record. A module that depends on a directory of that
- * name is never told of a change, so every delivery asks here before it hands
- * a record over. A linked target is followed without changing the lexical
+ * name is never told of a change, so every delivery asks here before it hands a
+ * record over. A linked target is followed without changing the lexical
  * spelling, except in managed storage, where a link is refused. Byte
  * readability and generation proof remain with readers.
  *

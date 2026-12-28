@@ -4,8 +4,8 @@ import { ProcessIdentity } from "ttsc/internal/process";
 
 /**
  * The process that owns a partial write, a use marker or a probe directory, as
- * text that fits a file name. A lock names its holder itself (`DirectoryLock` of
- * `ttsc`).
+ * text that fits a file name. A lock names its holder itself (`DirectoryLock`
+ * of `ttsc`).
  *
  * A pid belongs to one process table. Two containers, or Windows and WSL, can
  * share the volume a record lies on, and a live owner of the other table then

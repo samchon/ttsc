@@ -22,8 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Offer a temporary folder inside the project, inside its repository, inside
  *    another project and outside all, each by its own name and through a link,
  *    and a good one after it.
- * 2. Move the created folder into the project, and into its repository, before
- *    its address is checked.
+ * 2. Move the created folder into the project, and into its repository, before its
+ *    address is checked.
  * 3. Assert where the scratch lies, that it is empty and has its physical name,
  *    and that no refused folder holds anything.
  *
