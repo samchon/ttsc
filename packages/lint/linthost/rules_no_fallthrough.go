@@ -236,11 +236,13 @@ func lastCommentInTrivia(text string, from, to int) (pos, end int, ok bool) {
 // empty-string key stands for the unlabeled form. Enclosing constructs
 // consume the completions they own and propagate the rest.
 type caseCompletion struct {
-  normal    bool
-  returns   bool
-  throws    bool
-  breaks    map[string]struct{}
-  continues map[string]struct{}
+  normal  bool
+  returns bool
+  // returnsNothing tells that one of the returns is a `return` without a value.
+  returnsNothing bool
+  throws         bool
+  breaks         map[string]struct{}
+  continues      map[string]struct{}
 }
 
 // expressionCompletion records abrupt paths created while evaluating an
@@ -288,6 +290,7 @@ func (c *caseCompletion) removeContinue(label string) { delete(c.continues, labe
 // normal is deliberately untouched; each composition rule computes it.
 func (c *caseCompletion) mergeAbrupt(other caseCompletion) {
   c.returns = c.returns || other.returns
+  c.returnsNothing = c.returnsNothing || other.returnsNothing
   c.throws = c.throws || other.throws
   for label := range other.breaks {
     c.addBreak(label)
@@ -350,7 +353,7 @@ func (a completionAnalysis) statement(stmt *shimast.Node, labels []string) caseC
   switch stmt.Kind {
   case shimast.KindReturnStatement:
     expression := executableNodeCompletion(stmt.Expression())
-    return caseCompletion{returns: true, throws: expression.throws}
+    return caseCompletion{returns: true, returnsNothing: stmt.Expression() == nil, throws: expression.throws}
   case shimast.KindThrowStatement:
     // Evaluating the operand may throw first, and the statement itself
     // always produces a throw completion. Both reach the same catch edge.

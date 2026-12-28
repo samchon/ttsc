@@ -6,8 +6,8 @@ import "testing"
 // rules find the same answer to whether control reaches the end of a list of
 // statements.
 //
-// Each rule has an analysis of its own for one question, so a repair of one can
-// leave the other behind. A joined analysis has to give the answers held here.
+// Each rule once had an analysis of its own for this question, and they differed
+// on a `catch` that nothing enters and on an `if` with a literal condition.
 //
 //  1. Put each list of statements into a getter and into a `case` before another.
 //  2. Require a finding of both rules where the end can be reached, and of none
@@ -34,6 +34,8 @@ func TestGetterReturnAndNoFallthroughAgreeOnTheEndOfStatements(t *testing.T) {
     {"if (c) return 1;", true},
     {"if (c) return 1; else throw e;", false},
     {"if (c) return 1; else d();", true},
+    {"if (true) return 1;", true},
+    {"if (false) d(); else return 1;", true},
 
     {"while (true) {}", false},
     {"while (true) { if (c) break; }", true},
@@ -62,6 +64,7 @@ func TestGetterReturnAndNoFallthroughAgreeOnTheEndOfStatements(t *testing.T) {
     {"try { return 1; } finally { d(); }", false},
     {"try { return d(); } catch { return 2; }", false},
     {"try { return d(); } catch {}", true},
+    {"try { return 1; } catch { d(); }", false},
     {"try { d(); } catch { return 2; }", true},
     {"try { throw e; } catch { return 2; }", false},
     {"try { for (;;) {} } finally { d(); }", false},

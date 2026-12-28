@@ -53,8 +53,9 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"getter-return", "class A { get b() { a: do { if (c) continue a; return 1; } while (d); } }", []string{"get b() { a: do { if (c) continue a; return 1; } while (d); }"}},
     {"getter-return", "class A { get b() { a: do { d: { if (c) break d; if (e) continue a; } return 1; } while (true); } }", nil},
     {"getter-return", "class A { get b() { a: return 1; } get c() { a: d(); } }", []string{"get c() { a: d(); }"}},
-    {"getter-return", "class A { get b() { if (true) { return 1; } } get c() { if ((true)) { d(); } else { return 1; } } }", []string{"get c() { if ((true)) { d(); } else { return 1; } }"}},
-    {"getter-return", "class A { get b() { if (false) { d(); } else { return 1; } } get c() { if (false) { return 1; } } }", []string{"get c() { if (false) { return 1; } }"}},
+    // As in ESLint, only the test of a loop is folded.
+    {"getter-return", "class A { get b() { if (true) { return 1; } } get c() { if (true) { return 1; } else { return 2; } } }", []string{"get b() { if (true) { return 1; } }"}},
+    {"getter-return", "class A { get b() { if (false) { d(); } else { return 1; } } get c() { while (false) { d(); } return 1; } }", []string{"get b() { if (false) { d(); } else { return 1; } }"}},
     {"getter-return", "class A { get b() { switch (c) { case 1: d(); default: return 1; } } }", nil},
     {"getter-return", "class A { get b() { switch (c) { case 1: return 1; default: d(); } } }", []string{"get b() { switch (c) { case 1: return 1; default: d(); } }"}},
 
