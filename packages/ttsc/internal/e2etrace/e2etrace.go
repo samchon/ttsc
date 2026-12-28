@@ -7,6 +7,7 @@ import (
   "crypto/rand"
   "encoding/hex"
   "encoding/json"
+  "errors"
   "fmt"
   "io"
   "os"
@@ -36,6 +37,7 @@ type Command struct {
   method     string
   owner      string
   lower      time.Time
+  sink       *traceWriter
 }
 
 // BeginCommand observes the selected call before its original method executes.
@@ -53,12 +55,16 @@ type Command struct {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each actual invocation receives a distinct ordinal instead of reusing an event.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The sink serializes append/close operations and caps written bytes at 256MiB including reserved failure space, not encoding memory or child lifetime. One root/nonce and scalar counters persist for the process lifetime; the token transfers to the Cmd owner, without acquiring its child. Unwritable or partially written sinks leave missing/invalid evidence for the coordinator rather than product errors.
 func BeginCommand(cmd *exec.Cmd, method string, owner ...string) (observation *Command) {
+  return writer.beginCommand(cmd, method, owner...)
+}
+
+func (w *traceWriter) beginCommand(cmd *exec.Cmd, method string, owner ...string) (observation *Command) {
   defer func() { _ = recover() }()
-  invocation := nextInvocation()
+  invocation := w.nextInvocation()
   if invocation == "" {
     return nil
   }
-  observation = &Command{cmd: cmd, invocation: invocation, method: method, lower: time.Now()}
+  observation = &Command{cmd: cmd, invocation: invocation, method: method, lower: time.Now(), sink: w}
   if len(owner) == 1 {
     observation.owner = owner[0]
   }
@@ -127,7 +133,7 @@ func (observation *Command) Result(err error) {
 // @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous bounded sink retains only writer identity/counters; compiler ownership is unchanged.
 func Program(event, origin, outcome string, reusedData bool, generation any) {
   defer func() { _ = recover() }()
-  invocation := nextInvocation()
+  invocation := writer.nextInvocation()
   if invocation == "" {
     return
   }
@@ -136,7 +142,7 @@ func Program(event, origin, outcome string, reusedData bool, generation any) {
   if err != nil {
     data["cwdError"] = err.Error()
   }
-  writeEvent(event, invocation, os.Getpid(), os.Args, cwd, data)
+  writer.writeEvent(event, invocation, os.Getpid(), os.Args, cwd, data)
 }
 
 func (observation *Command) emit(event string, err error, upper time.Time) {
@@ -182,13 +188,17 @@ func (observation *Command) emit(event string, err error, upper time.Time) {
       }
     }
   }
-  writeEvent(event, observation.invocation, pid, cmd.Args, cmd.Dir, data)
+  observation.sink.writeEvent(event, observation.invocation, pid, cmd.Args, cmd.Dir, data)
 }
 
 const writerBudget = 256 * 1024 * 1024
 const failureReserve = 1024 * 1024
 
-var writer = struct {
+// writer is the sink of this process. Every other traceWriter belongs to a test.
+var writer traceWriter
+
+// traceWriter appends events to one file below the root its first use names.
+type traceWriter struct {
   sync.Mutex
   root     string
   instance string
@@ -196,42 +206,42 @@ var writer = struct {
   sequence uint64
   bytes    int64
   failed   bool
-}{}
+}
 
-func nextInvocation() string {
+func (w *traceWriter) nextInvocation() string {
   root := os.Getenv("TTSC_E2E_TRACE")
   if root == "" || !filepath.IsAbs(root) {
     return ""
   }
-  writer.Lock()
-  defer writer.Unlock()
-  if writer.instance == "" {
+  w.Lock()
+  defer w.Unlock()
+  if w.instance == "" {
     var nonce [16]byte
     if _, err := io.ReadFull(rand.Reader, nonce[:]); err != nil {
       return ""
     }
-    writer.root = root
-    writer.instance = hex.EncodeToString(nonce[:])
+    w.root = root
+    w.instance = hex.EncodeToString(nonce[:])
   }
-  if writer.root != root || writer.failed {
+  if w.root != root || w.failed {
     return ""
   }
-  writer.ordinal++
-  return fmt.Sprintf("%d-%s-%d", os.Getpid(), writer.instance, writer.ordinal)
+  w.ordinal++
+  return fmt.Sprintf("%d-%s-%d", os.Getpid(), w.instance, w.ordinal)
 }
 
-func writeEvent(event, invocation string, pid int, argv []string, cwd string, data map[string]any) {
-  writer.Lock()
-  defer writer.Unlock()
-  if writer.failed || writer.root == "" || os.Getenv("TTSC_E2E_TRACE") != writer.root {
+func (w *traceWriter) writeEvent(event, invocation string, pid int, argv []string, cwd string, data map[string]any) {
+  w.Lock()
+  defer w.Unlock()
+  if w.failed || w.root == "" || os.Getenv("TTSC_E2E_TRACE") != w.root {
     return
   }
-  writer.sequence++
+  w.sequence++
   data["writerRuntime"] = runtime.Version()
   record := map[string]any{
-    "schema": 1, "event": event, "writerPid": os.Getpid(), "instance": writer.instance,
-    "sequence": writer.sequence, "at": time.Now().UTC().Format(time.RFC3339Nano),
-    "invocation": writer.instance + ":" + invocation[strings.LastIndexByte(invocation, '-')+1:],
+    "schema": 1, "event": event, "writerPid": os.Getpid(), "instance": w.instance,
+    "sequence": w.sequence, "at": time.Now().UTC().Format(time.RFC3339Nano),
+    "invocation": w.instance + ":" + invocation[strings.LastIndexByte(invocation, '-')+1:],
     "pid":        pid, "argv": argv, "cwd": cwd, "data": data,
   }
   if lower, ok := data["startLowerBound"]; ok {
@@ -242,62 +252,49 @@ func writeEvent(event, invocation string, pid int, argv []string, cwd string, da
   }
   line, err := json.Marshal(record)
   if err != nil {
-    writer.failed = true
+    w.failed = true
     return
   }
   line = append(line, '\n')
-  if writer.bytes+int64(len(line)) > writerBudget-failureReserve {
-    writer.failed = true
-    record["event"] = "integrity-failure"
-    record["at"] = time.Now().UTC().Format(time.RFC3339Nano)
-    record["data"] = map[string]any{"outcome": "writer-budget-exceeded", "writerRuntime": runtime.Version()}
-    record["argv"] = nil
-    record["cwd"] = ""
-    if failure, err := json.Marshal(record); err == nil {
-      _ = appendLine(append(failure, '\n'))
-    }
+  if w.bytes+int64(len(line)) > writerBudget-failureReserve {
+    w.failed = true
+    w.appendFailure(record, "writer-budget-exceeded", nil)
     return
   }
-  before := writer.bytes
-  if err := appendLine(line); err != nil {
-    writer.failed = true
-    writer.sequence++
-    record["sequence"] = writer.sequence
-    record["event"] = "integrity-failure"
-    record["at"] = time.Now().UTC().Format(time.RFC3339Nano)
-    record["data"] = map[string]any{"outcome": "sink-io-failed", "writerRuntime": runtime.Version()}
-    record["argv"] = nil
-    record["cwd"] = ""
-    if failure, marshalErr := json.Marshal(record); marshalErr == nil {
-      failure = append(failure, '\n')
-      if writer.bytes > before && writer.bytes < before+int64(len(line)) {
-        // Keep the failed partial line invalid, but delimit the failure event.
-        failure = append([]byte{'\n'}, failure...)
-      }
-      if writer.bytes+int64(len(failure)) <= writerBudget {
-        _ = appendLine(failure)
-      }
+  before := w.bytes
+  if err := w.appendLine(line); err != nil {
+    w.failed = true
+    w.sequence++
+    record["sequence"] = w.sequence
+    var delimiter []byte
+    if w.bytes > before && w.bytes < before+int64(len(line)) {
+      // Keep the failed partial line invalid, but delimit the failure event.
+      delimiter = []byte{'\n'}
     }
+    w.appendFailure(record, "sink-io-failed", delimiter)
   }
 }
 
-func appendLine(line []byte) error {
-  filename := filepath.Join(writer.root, fmt.Sprintf("%d-%s.jsonl", os.Getpid(), writer.instance))
+// appendFailure replaces the event that could not be written by a short one
+// that says why. The reserve of the budget holds it.
+func (w *traceWriter) appendFailure(record map[string]any, outcome string, delimiter []byte) {
+  record["event"] = "integrity-failure"
+  record["at"] = time.Now().UTC().Format(time.RFC3339Nano)
+  record["data"] = map[string]any{"outcome": outcome, "writerRuntime": runtime.Version()}
+  record["argv"] = nil
+  record["cwd"] = ""
+  // Every value above can be encoded, and nothing is left to report a failure to.
+  failure, _ := json.Marshal(record)
+  _ = w.appendLine(append(append(delimiter, failure...), '\n'))
+}
+
+func (w *traceWriter) appendLine(line []byte) error {
+  filename := filepath.Join(w.root, fmt.Sprintf("%d-%s.jsonl", os.Getpid(), w.instance))
   file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0600)
   if err != nil {
     return err
   }
   n, writeErr := file.Write(line)
-  closeErr := file.Close()
-  writer.bytes += int64(n)
-  if writeErr != nil {
-    return writeErr
-  }
-  if closeErr != nil {
-    return closeErr
-  }
-  if n != len(line) {
-    return io.ErrShortWrite
-  }
-  return nil
+  w.bytes += int64(n)
+  return errors.Join(writeErr, file.Close())
 }

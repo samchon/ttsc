@@ -18,7 +18,7 @@ import "os"
 // @evidence contracts/performance.md#bound-retention-and-release-resources The existing budgeted synchronous sink opens and closes its own append file. This operation acquires no process or background task, retains no error or corpus after return and transfers saved evidence to the coordinator.
 func CompletionHintsPublication(cwd, producer string, generation uint64, outcome string, hints int, err error) {
   defer func() { _ = recover() }()
-  invocation := nextInvocation()
+  invocation := writer.nextInvocation()
   if invocation == "" {
     return
   }
@@ -31,5 +31,5 @@ func CompletionHintsPublication(cwd, producer string, generation uint64, outcome
   if err != nil {
     data["error"] = err.Error()
   }
-  writeEvent("lsp-hints-publication", invocation, os.Getpid(), os.Args, cwd, data)
+  writer.writeEvent("lsp-hints-publication", invocation, os.Getpid(), os.Args, cwd, data)
 }
