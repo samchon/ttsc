@@ -14,8 +14,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 1. Distinguish absent sources, files and directories at internal/batch.
  * 2. Merge the batch tag into caller and stored flags without mutation.
  * 3. Preserve lookalike tags and leave malformed syntax to Go.
- * 4. Declare a source that is a link to itself. The environment stays and is not
- *    proven.
+ * 4. Declare a source whose path holds a NUL, and off Windows one that is a link to
+ *    itself. The environment stays and is not proven.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production CompilerTarget.buildEnv over temporary compiler source directories and a temporary GOENV file, asserting exact GOFLAGS values, input immutability and caller tag preservation.
  * @evidence contracts/testing.md#independent-expectations Expected GOFLAGS values, tag names (ttsc_compiler_batch and ttsc_typescript_7_1) and line results come directly from the compiler batch contract and Go's -tags=a,b flag syntax rather than the implementation under test.
@@ -159,17 +159,18 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
     assert.equal(buildEnv(malformed, "7.1"), malformed);
   }
 
-  // A source that cannot be looked at adds nothing, and proves nothing.
-  const cycle = path.join(root, "cycle");
-  fs.symlinkSync(
-    cycle,
-    cycle,
-    process.platform === "win32" ? "junction" : "dir",
-  );
+  // A source that cannot be looked at adds nothing, and proves nothing. Windows
+  // answers a loop of links as an absent folder, but no system takes a NUL.
+  const unread = [path.join(root, "a\0b")];
+  if (process.platform !== "win32") {
+    const cycle = path.join(root, "cycle");
+    fs.symlinkSync(cycle, cycle, "dir");
+    unread.push(cycle);
+  }
   for (const [source, holds] of [
-    [withoutBatch, true],
-    [cycle, false],
-  ] as const) {
+    [withoutBatch, true] as const,
+    ...unread.map((source) => [source, false] as const),
+  ]) {
     const env = { ...base, [variable]: source };
     const witness: PluginBuildEnvironmentWitness.Record = new Map();
     assert.equal(
