@@ -1305,13 +1305,7 @@ function listProjectSources(
     host,
     "lint-config-project-listing",
     tsgoBinary,
-    [
-      "--project",
-      project.tsconfigPath,
-      "--pretty",
-      "false",
-      "--listFilesOnly",
-    ],
+    ["--project", project.tsconfigPath, "--pretty", "false", "--listFilesOnly"],
     {
       cwd: project.cwd,
       env: project.env,
