@@ -653,3 +653,64 @@ export interface ITtscLintUnicornExplicitLengthCheckRuleOptions {
    */
   "non-zero"?: "greater-than" | "not-equal";
 }
+
+/**
+ * Digit groups of one kind of number in `unicorn/numeric-separators-style`.
+ *
+ * @evidence contracts/common.md#principled-implementation A group length, a minimum of digits and a switch are the three values that the native decoder reads for each kind of number.
+ * @evidence contracts/common.md#clear-and-simple-design One type serves the four kinds, which differ in their defaults only.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The members describe a number format, without exceptions for single literals.
+ * @evidence contracts/common.md#meaningful-documentation Each member states its unit and its default for every kind of number.
+ */
+export interface ITtscLintUnicornDigitGroups {
+  /**
+   * Digits in one group, at least one.
+   *
+   * @default 3 for `number`, 2 for `hexadecimal`, 4 for `binary` and `octal`
+   */
+  groupLength?: number;
+
+  /**
+   * Digits from which on a part of a number has groups.
+   *
+   * @default 5 for `number`, 0 for the others
+   */
+  minimumDigits?: number;
+
+  /**
+   * Check a literal of this kind only when it already has a separator.
+   *
+   * @default the switch of the same name around this object
+   */
+  onlyIfContainsSeparator?: boolean;
+}
+
+/**
+ * Options for `unicorn/numeric-separators-style`.
+ *
+ * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/numeric-separators-style.md
+ * @evidence contracts/common.md#principled-implementation Each kind of number that JavaScript writes has its own groups, and one switch covers all of them, as the native decoder reads them.
+ * @evidence contracts/common.md#clear-and-simple-design The four kinds share one type, and the outer switch is what each of them falls back to.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The options select formats for kinds of literals rather than exempting particular values.
+ * @evidence contracts/common.md#meaningful-documentation Members name the literals they cover and state the default of the switch.
+ */
+export interface ITtscLintUnicornNumericSeparatorsStyleRuleOptions {
+  /**
+   * Check only literals that already have a separator.
+   *
+   * @default false
+   */
+  onlyIfContainsSeparator?: boolean;
+
+  /** Decimal numbers and decimal bigints. */
+  number?: ITtscLintUnicornDigitGroups;
+
+  /** Literals with the prefix `0b`. */
+  binary?: ITtscLintUnicornDigitGroups;
+
+  /** Literals with the prefix `0o`. */
+  octal?: ITtscLintUnicornDigitGroups;
+
+  /** Literals with the prefix `0x`. */
+  hexadecimal?: ITtscLintUnicornDigitGroups;
+}

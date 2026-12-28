@@ -169,7 +169,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/isolated-functions`](#rule-unicorn-isolated-functions): Reject references to outer-scope variables inside functions marked as isolated.
 - [`unicorn/new-for-builtins`](#rule-unicorn-new-for-builtins): Require `new` when calling builtin constructors like `Error`, `Map`, `Set`, `Date`.
 - [`unicorn/number-literal-case`](#rule-unicorn-number-literal-case): Enforce one consistent case for a numeric literal's prefix, hex digits, and exponent.
-- [`unicorn/numeric-separators-style`](#rule-unicorn-numeric-separators-style): Enforce the grouping of the `_` separators in numeric literals that use them.
+- [`unicorn/numeric-separators-style`](#rule-unicorn-numeric-separators-style): Enforce `_` between groups of digits in numeric literals.
 - [`unicorn/prevent-abbreviations`](#rule-unicorn-prevent-abbreviations): Apply canonical replacement semantics to bindings, compound names, opt-in property checks, and filenames.
 - [`unicorn/relative-url-style`](#rule-unicorn-relative-url-style): Reject a leading `./` that a relative URL passed to `new URL` does not need.
 - [`unicorn/string-content`](#rule-unicorn-string-content): Rewrite configured patterns inside string literals and template quasis.
@@ -1413,13 +1413,22 @@ const n = 1E10;
 
 ### `unicorn/numeric-separators-style`
 
-Enforce `_` separator grouping (every 3 digits for decimal, every 4 for hex) in numeric literals that already use `_`. A literal without `_` passes, and of a decimal literal only the integer part is read.
+Enforce `_` between groups of digits. A decimal number has groups of three from five digits on, a binary and an octal one groups of four, and a hexadecimal one groups of two. The integer and the exponent group from the right, the fraction from the left: `12_345.678_9e10_000`. A literal without `_` is reported too. A legacy octal such as `0777` is not, because it may hold no `_`.
+
+The fix writes the groups.
 
 Example:
 
 ```ts
 // reports: unicorn/numeric-separators-style (error)
 const big = 1_2345;
+```
+
+`onlyIfContainsSeparator` leaves literals without `_` alone. `number`, `binary`, `octal` and `hexadecimal` each take `groupLength`, `minimumDigits` and their own `onlyIfContainsSeparator`:
+
+```jsonc
+// lint.config.json rule entry
+"unicorn/numeric-separators-style": ["error", { "onlyIfContainsSeparator": true, "hexadecimal": { "groupLength": 4 } }]
 ```
 
 <a id="rule-unicorn-prefer-add-event-listener"></a>

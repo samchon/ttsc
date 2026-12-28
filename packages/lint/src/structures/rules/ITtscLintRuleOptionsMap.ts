@@ -62,6 +62,7 @@ import type {
   ITtscLintUnicornNoNullRuleOptions,
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
+  ITtscLintUnicornNumericSeparatorsStyleRuleOptions,
   ITtscLintUnicornPreferNumberPropertiesRuleOptions,
   ITtscLintUnicornPreventAbbreviationsRuleOptions,
   ITtscLintUnicornStringContentRuleOptions,
@@ -303,6 +304,9 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Comparison that says a length is not zero. */
   "unicorn/explicit-length-check": ITtscLintUnicornExplicitLengthCheckRuleOptions;
+
+  /** Digit groups of each kind of numeric literal. */
+  "unicorn/numeric-separators-style": ITtscLintUnicornNumericSeparatorsStyleRuleOptions;
 }
 
 /**

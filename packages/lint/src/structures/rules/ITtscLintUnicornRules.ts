@@ -15,6 +15,7 @@ import type {
   ITtscLintUnicornNoNullRuleOptions,
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
+  ITtscLintUnicornNumericSeparatorsStyleRuleOptions,
   ITtscLintUnicornPreferNumberPropertiesRuleOptions,
   ITtscLintUnicornPreventAbbreviationsRuleOptions,
   ITtscLintUnicornStringContentRuleOptions,
@@ -716,13 +717,13 @@ export interface ITtscLintUnicornRules {
   "unicorn/number-literal-case"?: TtscLintRuleSetting;
 
   /**
-   * Enforce `_` separator grouping (every 3 digits for decimal, every 4 for
-   * hex) in numeric literals that already use `_`. A literal without `_`
-   * passes, and of a decimal literal only the integer part is read.
+   * Enforce `_` between groups of digits: three for a decimal number from five
+   * digits on, four for a binary and an octal one, two for a hexadecimal one. A
+   * literal without `_` is reported too, unless an option leaves it alone.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/numeric-separators-style.md
    */
-  "unicorn/numeric-separators-style"?: TtscLintRuleSetting;
+  "unicorn/numeric-separators-style"?: TtscLintRuleOptionsSetting<ITtscLintUnicornNumericSeparatorsStyleRuleOptions>;
 
   /**
    * Prefer `addEventListener` / `removeEventListener` over assigning to `on*`

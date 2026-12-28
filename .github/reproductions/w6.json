@@ -318,5 +318,14 @@
     "failures": [
       "unicorn/explicit-length-check: expected at least one applied fix"
     ]
+  },
+  {
+    "issue": 3777,
+    "tests": [
+      "packages/lint/linthost/unicorn_numeric_separators_style_agrees_with_upstream_test.go"
+    ],
+    "failures": [
+      "unicorn/numeric-separators-style: expected at least one applied fix"
+    ]
   }
 ]

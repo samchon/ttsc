@@ -53,6 +53,19 @@ func textOption(out *string) func(json.RawMessage) error {
   return ruleOptionValue(out, "a string")
 }
 
+// integerOption reads an integer that is not below least.
+func integerOption(out *int, least int) func(json.RawMessage) error {
+  return func(raw json.RawMessage) error {
+    expected := fmt.Sprintf("an integer of at least %d", least)
+    var value int
+    if err := ruleOptionValue(&value, expected)(raw); err != nil || value < least {
+      return fmt.Errorf("%s", expected)
+    }
+    *out = value
+    return nil
+  }
+}
+
 func textListOption(out *[]string) func(json.RawMessage) error {
   return func(raw json.RawMessage) error {
     var elements []*string
