@@ -43,7 +43,7 @@ func TestSemanticFindingGuardRejectsRecoveredExecutionFailures(t *testing.T) {
     t.Fatalf("real recovery did not produce the configured failure: %+v", panicFindings)
   }
   if err := validateSemanticRuleFindings(RuleConfig{panicRule.Name(): SeverityError}, panicFindings); err == nil || !strings.Contains(err.Error(), "execution failed: ") || !strings.Contains(err.Error(), "semantic guard panic") {
-    t.Fatalf("recovered failure was not rejected: %v", err)
+    t.Errorf("recovered failure was not rejected: %v", err)
   }
   rules := RuleConfig{"no-var": SeverityError}
   engine, err := newRuleSnapshotEngine("no-var", nil)
@@ -55,10 +55,10 @@ func TestSemanticFindingGuardRejectsRecoveredExecutionFailures(t *testing.T) {
     t.Fatalf("ordinary positive control failed: %+v", findings)
   }
   if err := validateSemanticRuleFindings(rules, findings); err != nil {
-    t.Fatalf("ordinary finding rejected: %v", err)
+    t.Errorf("ordinary finding rejected: %v", err)
   }
   if err := validateSemanticRuleFindings(rules, nil); err != nil {
-    t.Fatalf("empty successful findings rejected: %v", err)
+    t.Errorf("empty successful findings rejected: %v", err)
   }
   for _, mutate := range []func(*Finding){
     func(f *Finding) { f.Rule = "test/unconfigured-semantic-rule" },
@@ -67,13 +67,13 @@ func TestSemanticFindingGuardRejectsRecoveredExecutionFailures(t *testing.T) {
     invalid := *findings[0]
     mutate(&invalid)
     if err := validateSemanticRuleFindings(rules, []*Finding{&invalid}); err == nil || !strings.Contains(err.Error(), "unexpected rule/severity") {
-      t.Fatalf("invalid ordinary finding accepted: %v", err)
+      t.Errorf("invalid ordinary finding %+v accepted: %v", invalid, err)
     }
   }
   if err := validateSemanticRuleFindings(RuleConfig{"no-var": SeverityOff}, findings); err == nil {
-    t.Fatal("disabled rule finding accepted")
+    t.Error("disabled rule finding accepted")
   }
   if err := validateSemanticRuleFindings(rules, []*Finding{nil}); err == nil || !strings.Contains(err.Error(), "is nil") {
-    t.Fatalf("nil finding accepted: %v", err)
+    t.Errorf("nil finding accepted: %v", err)
   }
 }

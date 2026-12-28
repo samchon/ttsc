@@ -44,7 +44,7 @@ func TestFindLintEntryAcceptsSortedCheckPluginPayload(t *testing.T) {
   }
   for _, absent := range [][]PluginEntry{nil, {entries[0], entries[2]}} {
     if found := FindLintEntry(absent); found != nil {
-      t.Fatalf("absent lint descriptor selected: %+v", found)
+      t.Errorf("absent lint descriptor selected: %+v", found)
     }
   }
 }

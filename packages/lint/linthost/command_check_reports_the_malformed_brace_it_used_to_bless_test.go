@@ -13,6 +13,10 @@ import (
 // not compare fixed output, diagnostic count or locations; the brace restoration
 // and negative-twins format units own those complementary layout outcomes.
 //
+//  1. Set the severity of the format rules to error.
+//  2. Check a source whose closing braces stand behind a `return`.
+//  3. Require a failure that names `format/indent`.
+//
 // @evidence contracts/testing.md#behavioral-verification Runs the in-process `check` command over a project whose source has two closing braces stranded after `return` statements, with format.severity set to error, and asserts a non-zero exit code and a stderr report that names format/indent.
 // @evidence contracts/testing.md#independent-expectations The malformed source is an authored literal and the expectation (failure naming format/indent) comes from the stated contract that check must not call clean a tree format would repair; no output is derived from the implementation.
 // @evidence contracts/testing.md#distinguishing-cases Covers only the positive case, a tree with stranded braces that must be reported; the exact diagnostic count and position are not asserted, and canonical else/catch/finally layouts that must stay clean are owned by the negative-twins test.

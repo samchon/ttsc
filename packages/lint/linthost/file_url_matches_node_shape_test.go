@@ -10,6 +10,10 @@ import (
 // so the Go side must match Node's pathToFileURL shape for Windows drive and
 // UNC paths, including characters that require URL escaping.
 //
+//  1. Convert every split Windows spelling on each platform.
+//  2. Convert whole paths of the platform that runs the test.
+//  3. Compare each URL with the authored one.
+//
 // @evidence contracts/testing.md#behavioral-verification fileURL converts an authored absolute path into an exact escaped file URI; every platform converts split drive, UNC, extended-drive and extended-UNC spellings, and Windows also splits them itself.
 // @evidence contracts/testing.md#independent-expectations Literal file-URI expectations preserve path separators and encode spaces, hash and percent as URI path data; the independently authored strings do not reuse fileURL to compute its output.
 // @evidence contracts/testing.md#distinguishing-cases The slash-form escaped path and every split Windows spelling run on each platform, the incomplete UNC names and both volumes Go reports for an extended one among them. Only Windows exercises native filepath.VolumeName and filepath.ToSlash.

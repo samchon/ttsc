@@ -2,11 +2,15 @@ package linthost
 
 import "testing"
 
-// TestCommandCheckCorpusReportsUnknownRuleNames preserves the corpus warning
-// spelling and nonfatal status through the actual owning command front door.
+// TestCommandCheckCorpusReportsUnknownRuleNames verifies `check` warns of a rule
+// name that it does not know, and does not fail for it.
 //
 // An unknown rule name does not make a project fail by itself. The engine
 // records the name, and the command warns while the known rules still run.
+//
+//  1. Check a clean project whose config names an unknown rule, and compare the
+//     whole output.
+//  2. Take the name out, and require no output.
 //
 // @evidence contracts/testing.md#behavioral-verification Direct check loads the original made-up-rule:error config and clean typed ok source, returns zero and prints the complete single unknown-rule warning with no stdout.
 // @evidence contracts/testing.md#independent-expectations The literal unsupported rule cannot produce a finding; its full warning line, quoted name and trailing newline are the supported command warning contract, not an implementation-generated expectation.
@@ -18,7 +22,7 @@ func TestCommandCheckCorpusReportsUnknownRuleNames(t *testing.T) {
   code, stdout, stderr := runCommand(t, args)
   const warning = "@ttsc/lint: ignoring unknown rule \"made-up-rule\"\n"
   if code != 0 || stdout != "" || stderr != warning {
-    t.Fatalf("original unknown corpus mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+    t.Errorf("original unknown corpus mismatch: code=%d stdout=%q stderr=%q", code, stdout, stderr)
   }
   seedLintRules(t, root, map[string]string{})
   code, stdout, stderr = runCommand(t, args)

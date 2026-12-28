@@ -46,7 +46,7 @@ func TestContributorDiagnosticRangesAreBounded(t *testing.T) {
     t.Fatal(err)
   }
   if got, want := len(findings), len(files); got != want {
-    t.Fatalf("findings = %d, want %d: %+v", got, want, findings)
+    t.Errorf("findings = %d, want %d: %+v", got, want, findings)
   }
   expected := map[string][2]int{
     string(files[0].FileName()): {0, 5},
@@ -60,21 +60,22 @@ func TestContributorDiagnosticRangesAreBounded(t *testing.T) {
   for _, finding := range findings {
     want, ok := expected[string(finding.File.FileName())]
     if !ok {
-      t.Fatalf("unexpected finding file: %+v", finding)
+      t.Errorf("unexpected finding file: %+v", finding)
+      continue
     }
     if seen[string(finding.File.FileName())] || finding.Message != "explicit contributor range" {
-      t.Fatalf("duplicate file or lost contributor message: %+v", finding)
+      t.Errorf("duplicate file or lost contributor message: %+v", finding)
     }
     seen[string(finding.File.FileName())] = true
     if finding.Pos != want[0] || finding.End != want[1] {
-      t.Fatalf("range for %s = [%d,%d), want [%d,%d)",
+      t.Errorf("range for %s = [%d,%d), want [%d,%d)",
         finding.File.FileName(), finding.Pos, finding.End, want[0], want[1])
     }
 
     lspRange := lspPositions{}.diagnostic(finding).Range
     if lspRange.Start.Line < 0 || lspRange.Start.Character < 0 ||
       lspRange.End.Line < 0 || lspRange.End.Character < 0 {
-      t.Fatalf("negative LSP range for %s: %+v", finding.File.FileName(), lspRange)
+      t.Errorf("negative LSP range for %s: %+v", finding.File.FileName(), lspRange)
     }
 
     diagnostic := shimdw.NewLintDiagnostic(
@@ -86,15 +87,15 @@ func TestContributorDiagnosticRangesAreBounded(t *testing.T) {
       "bounded contributor diagnostic",
     )
     if diagnostic.Pos() != want[0] || diagnostic.End() != want[1] {
-      t.Fatalf("native range for %s = [%d,%d), want [%d,%d)",
+      t.Errorf("native range for %s = [%d,%d), want [%d,%d)",
         finding.File.FileName(), diagnostic.Pos(), diagnostic.End(), want[0], want[1])
     }
     var rendered bytes.Buffer
     if got := shimdw.FormatMixedDiagnostics(&rendered, nil, []*shimdw.LintDiagnostic{diagnostic}, "/virtual"); got != 1 {
-      t.Fatalf("bounded error render count = %d, want 1", got)
+      t.Errorf("bounded error render count for %s = %d, want 1", finding.File.FileName(), got)
     }
     if !strings.Contains(rendered.String(), "bounded contributor diagnostic") {
-      t.Fatalf("native diagnostic was not rendered for %s: %q", finding.File.FileName(), rendered.String())
+      t.Errorf("native diagnostic was not rendered for %s: %q", finding.File.FileName(), rendered.String())
     }
   }
 }
