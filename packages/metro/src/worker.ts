@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { hasErrorCode } from "./core/hasErrorCode";
 import {
   ORIGINAL_WORKER_TRANSFORMER_KEY,
   WORKER_TRANSFORM_EVIDENCE_KEY,
@@ -39,9 +40,9 @@ function loadOriginalTransformer(
     try {
       resolved = project.resolve(specifier);
     } catch (error) {
-      // Only a project that lacks the worker takes the adapter's own.
-      if ((error as NodeJS.ErrnoException).code !== "MODULE_NOT_FOUND")
-        throw error;
+      // Only a project that lacks the worker takes the adapter's own. A package
+      // that closes the path is there, and reports that itself (#3628).
+      if (!hasErrorCode(error, "MODULE_NOT_FOUND")) throw error;
     }
     // A worker that is there and fails to start says so itself.
     if (resolved !== undefined)

@@ -89,6 +89,7 @@ import { filesystemPathIdentityKey } from "ttsc/path-identity";
 import type { SnapshotReadOperations } from "./SnapshotReadOperations";
 import type { SnapshotWriteOperations } from "./SnapshotWriteOperations";
 import type { TtscMetroProjectView } from "./TtscMetroProjectView";
+import { hasErrorCode } from "./hasErrorCode";
 
 /** Bumped when the snapshot JSON shape changes; mismatches read as corrupt. */
 const SNAPSHOT_VERSION = 8;
@@ -706,10 +707,8 @@ function textOrAbsence(
   try {
     return readConfigText(file);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException | undefined)?.code;
     // A directory can hold the name of a candidate and is no config.
-    if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR")
-      return null;
+    if (hasErrorCode(error, "ENOENT", "ENOTDIR", "EISDIR")) return null;
     throw error;
   }
 }
@@ -1846,7 +1845,7 @@ function claimWorkerFiles(
         ),
       );
     } catch (error) {
-      if (!isMissingFileError(error)) {
+      if (!hasErrorCode(error, "ENOENT")) {
         throw error;
       }
     }
@@ -1927,7 +1926,7 @@ function readSnapshotListing(
       corruptPaths: [],
       entries: [],
       paths: [],
-      readable: isMissingFileError(error),
+      readable: hasErrorCode(error, "ENOENT"),
     };
   }
   const entries: SnapshotDocument[] = [];
@@ -1942,7 +1941,7 @@ function readSnapshotListing(
     try {
       text = operations.readFileSync(file, "utf8");
     } catch (error) {
-      if (isMissingFileError(error)) {
+      if (hasErrorCode(error, "ENOENT")) {
         return undefined;
       }
       corruptPaths.push(file);
@@ -1957,15 +1956,6 @@ function readSnapshotListing(
     paths.push(file);
   }
   return { corruptPaths, entries, paths, readable: true };
-}
-
-function isMissingFileError(error: unknown): boolean {
-  return (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    (error as { code?: unknown }).code === "ENOENT"
-  );
 }
 
 function readMainDocument(
