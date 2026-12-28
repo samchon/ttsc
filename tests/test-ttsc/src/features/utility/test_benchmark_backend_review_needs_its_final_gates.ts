@@ -198,18 +198,33 @@ async function requests(failures: TestFailureLedger): Promise<void> {
 
 async function gates(failures: TestFailureLedger): Promise<void> {
   const review = new AuthoredBackendReview();
-  const complete = (): void =>
+  const active = new Set<string>();
+  const complete = (goal = review.goal): void =>
     EvidenceBenchmarkReviewLedger.assertDry({
       cwd: review.cwd,
       state: review.state,
-      goal: review.goal,
+      goal,
+      active,
     });
   const refuse = (message: string): void =>
-    assert.throws(complete, { message });
+    assert.throws(() => complete(), { message });
 
   failures.row("gates: no round", () =>
     refuse("backend-review completed without a runner-owned dry review round."),
   );
+  // The runner asks at the end of every Goal, and only two owe a review.
+  failures.row("gates: no round of another Goal", () => {
+    const goal = (name: string): typeof review.goal => ({
+      ...review.goal,
+      name,
+    });
+    complete(goal("backend-start"));
+    complete(goal("frontend-start"));
+    assert.throws(() => complete(goal("backend-final")), {
+      message:
+        "backend-final completed without a runner-owned dry review round.",
+    });
+  });
   await review.finishDryRound();
   const early = "1999-01-01T00:00:00.000Z";
   const missing =
@@ -243,6 +258,16 @@ async function gates(failures: TestFailureLedger): Promise<void> {
       test,
     ];
     complete();
+  });
+  failures.row("gates: both beside a command of the agent", () => {
+    active.add("one");
+    try {
+      refuse(
+        "Codex completed backend-review while native commands one remained active.",
+      );
+    } finally {
+      active.clear();
+    }
   });
   failures.row("gates: a change after both", () => {
     review.write(AuthoredBackendReview.SOURCE, "changed\n");

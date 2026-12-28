@@ -290,7 +290,12 @@ async function gates(failures: TestFailureLedger): Promise<void> {
       review.ledger.commands.map(({ status }) => status),
       ["interrupted", "succeeded", "interrupted", "succeeded"],
     );
-    EvidenceBenchmarkReviewLedger.assertDry(review);
+    EvidenceBenchmarkReviewLedger.assertDry({
+      cwd: review.cwd,
+      state: review.state,
+      goal: review.goal,
+      active: new Set(),
+    });
   });
 
   await failures.rowAsync("gates: one that a killed runner left", async () => {

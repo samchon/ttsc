@@ -280,22 +280,35 @@ export namespace EvidenceBenchmarkReviewLedger {
         throw new Error(
           "The resident backend dev server is allowed only after Backend Final proof.",
         );
-      assertDry({ cwd: props.cwd, state: props.state, goal: props.goal });
+      assertDry(props);
       return;
     }
     props.active.add(id);
   }
 
+  /**
+   * Refuses the end of a Goal that has not proven its review.
+   *
+   * The runner asks for every Goal, and this function knows which ones need the
+   * proof: a dry round of the unchanged workspace, the two gates after it, and no
+   * command of the agent that still runs.
+   */
   export function assertDry(props: {
     cwd: string;
     state: ITtscEvidenceBenchmarkRunState;
     goal: ITtscEvidenceBenchmarkGoalRecord;
+    /** Native commands of the agent that have not ended. */
+    active: ReadonlySet<string>;
   }): void {
     if (
       props.goal.name !== "backend-review" &&
       props.goal.name !== "backend-final"
     )
       return;
+    if (props.active.size !== 0)
+      throw new Error(
+        `Codex completed ${props.goal.name} while native commands ${[...props.active].join(", ")} remained active.`,
+      );
     const ledger: ITtscEvidenceBenchmarkReviewLedger | undefined =
       props.state.reviewLedgers?.find(
         (candidate) => candidate.goalIndex === props.goal.index,

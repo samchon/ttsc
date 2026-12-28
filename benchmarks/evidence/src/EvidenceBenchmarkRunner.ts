@@ -500,19 +500,13 @@ export namespace EvidenceBenchmarkRunner {
         !record.threadIdle
       )
         return;
-      if (
-        props.reviewLedger === "backend" &&
-        record.name === "backend-review"
-      ) {
+      if (props.reviewLedger === "backend") {
         try {
-          if (activeNativeCommands.size !== 0)
-            throw new Error(
-              `Codex completed ${record.name} while native commands ${[...activeNativeCommands].join(", ")} remained active.`,
-            );
           EvidenceBenchmarkReviewLedger.assertDry({
             cwd: props.cwd,
             state,
             goal: record,
+            active: activeNativeCommands,
           });
         } catch (error) {
           finish("interrupted", error);
