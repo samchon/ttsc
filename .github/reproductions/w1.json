@@ -36,5 +36,13 @@
       "tests/test-ttsc/src/features/watch/test_watch_loop_opens_a_watcher_the_system_ended_again.ts"
     ],
     "failures": ["a watch that was opened again kept its loss"]
+  },
+  {
+    "issue": 3598,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_release_prepares_cold_lint.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/loadBenchmarkInstallation.ts"],
+    "failures": ["a paired run prepared lint from a filled cache"]
   }
 ]

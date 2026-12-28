@@ -80,7 +80,10 @@ export class TtscBenchmarkPerformanceReleaseReport {
       TtscBenchmarkPerformanceReleaseReport.publish(report);
   }
 
-  /** Compare the two artifacts published in this workflow run. */
+  /**
+   * Compare reports that two runs of one version each left below
+   * `.work/results`. They may come from two machines.
+   */
   public static compare(): void {
     for (const lane of ["watch", "launch"] as const) {
       const read = (
