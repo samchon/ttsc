@@ -58,7 +58,7 @@ jobs:
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
       - run: pnpm run build
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
         with:
           path: |
@@ -119,7 +119,7 @@ jobs:
         id: units
         if: ${{ steps.go-objects.outputs.hit != 'true' && matrix.platform != '' }}
         continue-on-error: true
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: ${{ steps.units.outcome == 'success' || steps.units.outcome == 'failure' }}
         with:
           path: node_modules/.cache/ttsc-test-modules
@@ -140,7 +140,7 @@ jobs:
           TTSC_CI_HEAD: ${{ github.sha }}
           TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
           TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
-      - uses: actions/cache/save@v4
+      - uses: actions/cache/save@v6
         if: ${{ steps.go-objects.outputs.hit != 'true' }}
         with:
           path: |

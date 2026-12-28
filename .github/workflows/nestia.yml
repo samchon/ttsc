@@ -39,7 +39,7 @@ jobs:
           printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
       # website.yml saves this snapshot on master.
       - name: Restore Go modules and objects
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ steps.go-cache.outputs.modules }}
@@ -65,7 +65,7 @@ jobs:
         working-directory: experimental/nestia
       - name: Restore Compiler Artifacts
         id: compiler-cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           # Preserve the complete native tree; Go objects live elsewhere.
           path: ${{ env.TTSC_CACHE_DIR }}
@@ -90,7 +90,7 @@ jobs:
       - name: Save Verified Compiler Artifacts
         id: compiler-cache-save
         if: github.event.pull_request.head.repo.full_name == github.repository && steps.compiler-cache.outputs.cache-primary-key != '' && steps.compiler-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ${{ env.TTSC_CACHE_DIR }}
           key: ${{ steps.compiler-cache.outputs.cache-primary-key }}

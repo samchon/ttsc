@@ -38,7 +38,7 @@ jobs:
           printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
       # website.yml saves this snapshot on master.
       - name: Restore Go modules and objects
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ steps.go-cache.outputs.modules }}

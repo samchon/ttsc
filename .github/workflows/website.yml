@@ -41,7 +41,7 @@ jobs:
           printf 'epoch=%s\n' "$(node -p 'Math.floor(Date.now() / 604800000)')" >> "$GITHUB_OUTPUT"
       - name: Restore Go modules and objects
         id: go-objects
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ${{ steps.go-cache.outputs.modules }}
@@ -67,7 +67,7 @@ jobs:
       - run: pnpm --filter @ttsc/website build
       - name: Save Built Go Modules and Objects
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.cache-primary-key != '' && steps.go-objects.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ steps.go-cache.outputs.modules }}

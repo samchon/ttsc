@@ -48,7 +48,7 @@ runs:
         "GOCACHE=$objects" >> $env:GITHUB_ENV
     - name: Restore Go modules and objects
       id: restore
-      uses: actions/cache/restore@v4
+      uses: actions/cache/restore@v6
       with:
         path: |
           ${{ steps.paths.outputs.modules }}

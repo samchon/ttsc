@@ -47,7 +47,7 @@ jobs:
       # only when it changes a module file or the week is new.
       - name: Save Built Go Modules and Objects
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.go-objects.outputs.hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ steps.go-objects.outputs.modules }}
