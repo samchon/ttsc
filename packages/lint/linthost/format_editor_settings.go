@@ -308,7 +308,7 @@ func stripJSONC(data []byte) []byte {
       inString = true
       out = append(out, c)
     case c == '/' && i+1 < len(data) && data[i+1] == '/':
-      for i < len(data) && data[i] != '\n' {
+      for i < len(data) && data[i] != '\n' && data[i] != '\r' {
         i++
       }
       if i < len(data) {

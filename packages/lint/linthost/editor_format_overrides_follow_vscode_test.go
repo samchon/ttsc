@@ -50,6 +50,8 @@ func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
   }{
     // The file format.
     {name: "comments and trailing commas", settings: jsonc, want: every},
+    {name: "comments that end at a carriage return", settings: strings.ReplaceAll(jsonc, "\n", "\r"), want: every},
+    {name: "comments that end at both", settings: strings.ReplaceAll(jsonc, "\n", "\r\n"), want: every},
     {name: "byte order mark", settings: bom + jsonc, want: every},
     {name: "byte order mark in a name", settings: `{"` + bom + `editor.tabSize":4}`},
     {name: "empty object", settings: `{}`},
