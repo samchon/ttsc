@@ -10,11 +10,10 @@ import (
 //
 //  1. Pin closed-open overlap behavior at a diagnostic's start and end, and at a
 //     diagnostic without a width.
-//  2. Seed a file with a valid switch suggestion.
-//  3. Require the suggestion for a range on the switch.
-//  4. Request quick fixes with missing, malformed, incomplete, reversed, and
+//  2. Require the suggestion of a switch for a range on it.
+//  3. Request quick fixes with missing, malformed, incomplete, reversed, and
 //     non-overlapping ranges, including omitted position fields.
-//  5. Require every such request to return no actions rather than file-wide edits.
+//  4. Require every such request to return no actions rather than file-wide edits.
 //
 // @evidence contracts/testing.md#behavioral-verification Range parsing and quickfix discovery distinguish closed-open start/inside/end overlap and missing, malformed, reversed, incomplete or non-overlapping selections; invalid requests yield no action.
 // @evidence contracts/testing.md#independent-expectations Literal cursor overlap booleans come from closed-open LSP ranges. Empty action arrays follow the explicit admission contract, independently of diagnostic position calculation.
@@ -36,7 +35,7 @@ func TestLSPCodeActionsFailClosedForInvalidQuickfixRange(t *testing.T) {
   } {
     cursor := lspRange{Start: tc.at, End: tc.at}
     if got := lspRangesOverlap(cursor, diagnosticRange); got != tc.want {
-      t.Fatalf("cursor %s overlap: want %v, got %v", tc.name, tc.want, got)
+      t.Errorf("cursor %s overlap: want %v, got %v", tc.name, tc.want, got)
     }
   }
   // A finding at the end of a document has no width.
@@ -53,7 +52,7 @@ func TestLSPCodeActionsFailClosedForInvalidQuickfixRange(t *testing.T) {
   } {
     empty := lspRange{Start: diagnosticRange.End, End: diagnosticRange.End}
     if got := lspRangesOverlap(tc.requested, empty); got != tc.want {
-      t.Fatalf("%s overlaps an empty range: want %v, got %v", tc.name, tc.want, got)
+      t.Errorf("%s overlaps an empty range: want %v, got %v", tc.name, tc.want, got)
     }
   }
 
@@ -88,7 +87,7 @@ switch (value) { case "left": break; }
   }
   for _, rangeJSON := range invalidRanges {
     if _, ok := parseRequestedLSPRange(rangeJSON); ok {
-      t.Fatalf("range %q unexpectedly parsed as valid", rangeJSON)
+      t.Errorf("range %q unexpectedly parsed as valid", rangeJSON)
     }
     actions := runLSPCodeActionsForRangeForTest(
       t,
@@ -98,13 +97,13 @@ switch (value) { case "left": break; }
       `{"only":["quickfix"]}`,
     )
     if len(actions) != 0 {
-      t.Fatalf("range %q unexpectedly returned quick fixes: %#v", rangeJSON, actions)
+      t.Errorf("range %q unexpectedly returned quick fixes: %#v", rangeJSON, actions)
     }
   }
 
   nonOverlappingRange := `{"start":{"line":0,"character":0},"end":{"line":1,"character":0}}`
   if _, ok := parseRequestedLSPRange(nonOverlappingRange); !ok {
-    t.Fatalf("range %q should be structurally valid", nonOverlappingRange)
+    t.Errorf("range %q should be structurally valid", nonOverlappingRange)
   }
   actions := runLSPCodeActionsForRangeForTest(
     t,

@@ -40,15 +40,15 @@ func TestProjectIdentityMintsDistinctProgramLifecycles(t *testing.T) {
   second := normalizeProjectIdentity(input, "/physical/project", input.PhysicalConfigPath)
 
   if first.LifecycleID == "" || first.LifecycleID == input.LifecycleID || second.LifecycleID == "" || second.LifecycleID == input.LifecycleID || first.LifecycleID == second.LifecycleID {
-    t.Fatalf("host should mint a distinct lifecycle for every Program: first=%q second=%q", first.LifecycleID, second.LifecycleID)
+    t.Errorf("host should mint a distinct lifecycle for every Program: first=%q second=%q", first.LifecycleID, second.LifecycleID)
   }
   if first.ExplicitProjectRoot != input.ExplicitProjectRoot || first.PluginConfigOrigin != input.PluginConfigOrigin {
-    t.Fatalf("normalization changed explicit identity channels: %#v", first)
+    t.Errorf("normalization changed explicit identity channels: %#v", first)
   }
   for _, normalized := range []publicrule.ProjectIdentity{first, second} {
     normalized.LifecycleID = input.LifecycleID
     if normalized != input {
-      t.Fatalf("normalization changed a caller identity channel: got %#v want %#v", normalized, input)
+      t.Errorf("normalization changed a caller identity channel: got %#v want %#v", normalized, input)
     }
   }
 
@@ -65,6 +65,6 @@ func TestProjectIdentityMintsDistinctProgramLifecycles(t *testing.T) {
     PluginConfigOrigin:  filepath.Join(root, "tools"),
   }
   if derived != want {
-    t.Fatalf("an empty identity became %#v, want %#v", derived, want)
+    t.Errorf("an empty identity became %#v, want %#v", derived, want)
   }
 }

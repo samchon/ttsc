@@ -26,23 +26,25 @@ func TestProgramContributorsShareStandaloneChecker(t *testing.T) {
     writeFile(t, filepath.Join(root, file), "export const value = 1;\n")
   }
   verify := func(name string, registry *ruleRegistry, observer *standaloneCheckerObserver) {
-    engine := registry.newEngine(RuleConfig{name: SeverityWarn}, false)
-    prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
-      checkers: 4, needsRuleChecker: engine.needsStandalone, process: fixtureProcess,
-    })
-    if err != nil || len(diags) != 0 || prog == nil {
-      t.Fatalf("load %s: program=%v diagnostics=%v error=%v", name, prog, diags, err)
-    }
-    defer prog.close()
-    prog.runLintCycle(engine)
-    if prog.checker == nil || len(observer.seen) != len(files) {
-      t.Fatalf("%s: standalone=%p, visits=%d", name, prog.checker, len(observer.seen))
-    }
-    for _, checker := range observer.seen {
-      if checker != prog.checker {
-        t.Fatalf("%s: got checker %p, want %p", name, checker, prog.checker)
+    t.Run(name, func(t *testing.T) {
+      engine := registry.newEngine(RuleConfig{name: SeverityWarn}, false)
+      prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+        checkers: 4, needsRuleChecker: engine.needsStandalone, process: fixtureProcess,
+      })
+      if err != nil || len(diags) != 0 || prog == nil {
+        t.Fatalf("load: program=%v diagnostics=%v error=%v", prog, diags, err)
       }
-    }
+      defer prog.close()
+      prog.runLintCycle(engine)
+      if prog.checker == nil || len(observer.seen) != len(files) {
+        t.Fatalf("standalone=%p, visits=%d", prog.checker, len(observer.seen))
+      }
+      for _, checker := range observer.seen {
+        if checker != prog.checker {
+          t.Errorf("got checker %p, want %p", checker, prog.checker)
+        }
+      }
+    })
   }
   for _, format := range []bool{false, true} {
     contributor := &standaloneCheckerObserver{format: format}

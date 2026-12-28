@@ -66,7 +66,8 @@ func TestFormatPrintWidthSelectsTheNodeToLayOut(t *testing.T) {
     source := call + ";\n"
     findings := engine.Run([]*shimast.SourceFile{parseTS(t, source)}, nil)
     if len(findings) != 1 || findings[0].Pos != 0 || findings[0].End != len(call) {
-      t.Fatalf("%s: want one finding for the whole call, got %+v", call, findings)
+      t.Errorf("%s: want one finding for the whole call, got %+v", call, findings)
+      continue
     }
     if got := applySelectedTextEdits(source, selectTextEditGroups(source, findings, nil)); got != want {
       t.Errorf("%s: want %q, got %q", call, want, got)

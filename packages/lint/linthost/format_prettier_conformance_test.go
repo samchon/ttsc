@@ -113,11 +113,12 @@ func assertPrettierConformanceCorpusCoversFormatRules(t *testing.T, cases []pret
   namedCases := make(map[string]struct{}, len(cases))
   for _, testCase := range cases {
     if testCase.Rule == "" || testCase.Name == "" {
-      t.Fatalf("Prettier conformance cases require both rule and name: %+v", testCase)
+      t.Errorf("Prettier conformance cases require both rule and name: %+v", testCase)
+      continue
     }
     key := testCase.Rule + "/" + testCase.Name
     if _, exists := namedCases[key]; exists {
-      t.Fatalf("duplicate Prettier conformance case %q", key)
+      t.Errorf("duplicate Prettier conformance case %q", key)
     }
     namedCases[key] = struct{}{}
     covered[testCase.Rule] = struct{}{}
@@ -163,7 +164,7 @@ func assertPrettierConformanceCorpusCoversFormatRules(t *testing.T, cases []pret
   }
   sort.Strings(unknown)
   if len(missing) > 0 || len(missingWitness) > 0 || len(missingVisits) > 0 || len(unknown) > 0 {
-    t.Fatalf("Prettier conformance corpus mismatch: missing=%v missingWitness=%v missingVisits=%v unknown=%v", missing, missingWitness, missingVisits, unknown)
+    t.Errorf("Prettier conformance corpus mismatch: missing=%v missingWitness=%v missingVisits=%v unknown=%v", missing, missingWitness, missingVisits, unknown)
   }
 }
 

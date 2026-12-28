@@ -16,6 +16,7 @@ import "testing"
 //  2. Give typescript/no-unsafe-function-type the same source with `Function`.
 //  3. Declare the name in a scope that does not hold the reference, and require
 //     the finding. The wrapper rule rewrites the reference alone.
+//  4. Leave each other wrapper unbound, and require its own primitive.
 //
 // @evidence contracts/testing.md#behavioral-verification Both rules run through the engine, and the wrapper rule's edit is applied to the source.
 // @evidence contracts/testing.md#independent-expectations TypeScript's scoping of types and type parameters decides which declaration a reference names.
@@ -115,8 +116,9 @@ func TestFixNoWrapperObjectTypesSkipsUserShadowedName(t *testing.T) {
     })
   }
 
-  // Each of the other wrappers has its own primitive.
   for wrapped, primitive := range map[string]string{"Number": "number", "Boolean": "boolean", "Symbol": "symbol", "BigInt": "bigint"} {
-    assertFixSnapshot(t, wrapper, "let v: "+wrapped+";", "let v: "+primitive+";")
+    t.Run("unbound "+wrapped, func(t *testing.T) {
+      assertFixSnapshot(t, wrapper, "let v: "+wrapped+";", "let v: "+primitive+";")
+    })
   }
 }

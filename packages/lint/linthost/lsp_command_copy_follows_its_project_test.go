@@ -67,7 +67,7 @@ JSON.stringify([first, second]);
     name     string
     tsconfig string
     files    map[string]string
-    prepare  func(app string) error
+    prepare  func(t *testing.T, app string) error
   }{
     {name: "everything in the package", files: own},
     {name: "the base of the tsconfig above", files: map[string]string{
@@ -83,75 +83,76 @@ JSON.stringify([first, second]);
       "tsconfig.json":    `{` + options + `, "include": ["packages/app/src"]}`,
       "lint.config.json": lintConfig("packages/app/src/**/*.ts"),
     }},
-    {name: "a link without a target", files: own, prepare: func(app string) error {
+    {name: "a link without a target", files: own, prepare: func(t *testing.T, app string) error {
       err := os.Symlink("editor@host.1234", filepath.Join(app, "src", ".#main.ts"))
       if runtime.GOOS == "windows" {
         return nil
       }
       return err
     }},
-    {name: "a read-only directory", files: own, prepare: func(app string) error {
+    {name: "a read-only directory", files: own, prepare: func(t *testing.T, app string) error {
       sealed := filepath.Join(app, "sealed")
       writeFile(t, filepath.Join(sealed, "note.txt"), "")
       t.Cleanup(func() { _ = os.Chmod(sealed, 0o755) })
       return os.Chmod(sealed, 0o555)
     }},
-    {name: "a forbidden directory", files: own, prepare: func(app string) error {
+    {name: "a forbidden directory", files: own, prepare: func(t *testing.T, app string) error {
       forbidden := filepath.Join(app, "forbidden")
       writeFile(t, filepath.Join(forbidden, "note.txt"), "")
       t.Cleanup(func() { _ = os.Chmod(forbidden, 0o755) })
       return os.Chmod(forbidden, 0)
     }},
   } {
-    workspace := t.TempDir()
-    app := filepath.Join(workspace, "packages", "app")
-    target := filepath.Join(app, "src", "main.ts")
-    writeFile(t, target, source)
-    writeFile(t, filepath.Join(workspace, "shared", "src", "index.ts"), "export const shared: number = 1;\n")
-    writeFile(t, filepath.Join(workspace, "node_modules", "hoisted", "package.json"), `{"name": "hoisted", "version": "1.0.0", "types": "index.d.ts"}`)
-    writeFile(t, filepath.Join(workspace, "node_modules", "hoisted", "index.d.ts"), "export declare const hoisted: string;\n")
-    writeFile(t, filepath.Join(app, "node_modules", "own", "package.json"), `{"name": "own", "version": "1.0.0"}`)
-    for name, text := range layout.files {
-      writeFile(t, filepath.Join(workspace, filepath.FromSlash(name)), text)
-    }
-    if layout.prepare != nil {
-      if err := layout.prepare(app); err != nil {
+    t.Run(layout.name, func(t *testing.T) {
+      workspace := t.TempDir()
+      app := filepath.Join(workspace, "packages", "app")
+      target := filepath.Join(app, "src", "main.ts")
+      writeFile(t, target, source)
+      writeFile(t, filepath.Join(workspace, "shared", "src", "index.ts"), "export const shared: number = 1;\n")
+      writeFile(t, filepath.Join(workspace, "node_modules", "hoisted", "package.json"), `{"name": "hoisted", "version": "1.0.0", "types": "index.d.ts"}`)
+      writeFile(t, filepath.Join(workspace, "node_modules", "hoisted", "index.d.ts"), "export declare const hoisted: string;\n")
+      writeFile(t, filepath.Join(app, "node_modules", "own", "package.json"), `{"name": "own", "version": "1.0.0"}`)
+      for name, text := range layout.files {
+        writeFile(t, filepath.Join(workspace, filepath.FromSlash(name)), text)
+      }
+      if layout.prepare != nil {
+        if err := layout.prepare(t, app); err != nil {
+          t.Fatal(err)
+        }
+      }
+      tsconfig := "tsconfig.json"
+      if layout.tsconfig != "" {
+        tsconfig = filepath.Join(workspace, layout.tsconfig)
+      }
+      uri := lintTestFileURI(t, target)
+      arguments, err := json.Marshal([]string{uri})
+      if err != nil {
         t.Fatal(err)
       }
-    }
-    tsconfig := "tsconfig.json"
-    if layout.tsconfig != "" {
-      tsconfig = filepath.Join(workspace, layout.tsconfig)
-    }
-    uri := lintTestFileURI(t, target)
-    arguments, err := json.Marshal([]string{uri})
-    if err != nil {
-      t.Fatal(err)
-    }
-    clear(types)
-    copied := work.Copied
-    code, stdout, stderr := runCommand(t, []string{
-      "lsp-execute-command",
-      "--cwd", app,
-      "--tsconfig", tsconfig,
-      "--plugins-json", lintManifest(t),
-      "--command", commandLintFixAll,
-      "--arguments-json", string(arguments),
+      clear(types)
+      copied := work.Copied
+      code, stdout, stderr := runCommand(t, []string{
+        "lsp-execute-command",
+        "--cwd", app,
+        "--tsconfig", tsconfig,
+        "--plugins-json", lintManifest(t),
+        "--command", commandLintFixAll,
+        "--arguments-json", string(arguments),
+      })
+      var edit lspWorkspaceEdit
+      if err := json.Unmarshal([]byte(stdout), &edit); code != 0 || err != nil || stderr != "" || len(edit.Changes[uri]) == 0 {
+        t.Fatalf("no edit, code=%d stdout=%q stderr=%q", code, stdout, stderr)
+      }
+      if got, want := applyLSPWorkspaceEditForTest(t, source, edit.Changes[uri]), strings.ReplaceAll(source, "var ", "let "); got != want {
+        t.Errorf("the document becomes\n%s", got)
+      }
+      if got := fmt.Sprint(types); got != "map[first:number second:string]" {
+        t.Errorf("the rule read the types %s", got)
+      }
+      if work.Copied == copied {
+        t.Error("the command copied no file")
+      }
+      assertFileText(t, target, source)
     })
-    var edit lspWorkspaceEdit
-    if err := json.Unmarshal([]byte(stdout), &edit); code != 0 || err != nil || stderr != "" || len(edit.Changes[uri]) == 0 {
-      t.Errorf("%s: no edit, code=%d stdout=%q stderr=%q", layout.name, code, stdout, stderr)
-      continue
-    }
-    if got, want := applyLSPWorkspaceEditForTest(t, source, edit.Changes[uri]), strings.ReplaceAll(source, "var ", "let "); got != want {
-      t.Errorf("%s: the document becomes\n%s", layout.name, got)
-    }
-    if got := fmt.Sprint(types); got != "map[first:number second:string]" {
-      t.Errorf("%s: the rule read the types %s", layout.name, got)
-    }
-    if work.Copied == copied {
-      t.Errorf("%s: the command copied no file", layout.name)
-    }
-    assertFileText(t, target, source)
   }
 }

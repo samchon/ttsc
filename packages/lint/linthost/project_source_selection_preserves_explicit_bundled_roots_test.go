@@ -17,6 +17,13 @@ import (
 // explicitly selected virtual library remains owned while other compiler
 // libraries remain outside the project's read and write populations.
 //
+// An official library has an address and no file. A rule that took it for a file
+// of the project would report on, and rewrite, what nobody can edit.
+//
+//  1. Load a project whose `files` name its own source and one library.
+//  2. Require exactly those two from each list of the project's sources.
+//  3. Pass findings of the named library, of another loaded one and without a file, and require the first alone.
+//
 // @evidence contracts/testing.md#behavioral-verification Actual Program loading includes multiple bundled libraries, but every source projection retains exactly the authored main.ts and explicitly selected lib.es5.d.ts, once each; writable findings retain the selected library and reject a loaded unselected library and a report without a file.
 // @evidence contracts/testing.md#independent-expectations The authored files list independently selects one native source and one official bundled address; literal lib.es5.d.ts and main.ts identities establish membership rather than a second projection algorithm.
 // @evidence contracts/testing.md#distinguishing-cases Explicit bundled-root inclusion contrasts other demonstrably loaded bundled libraries; the native main.ts control preserves ordinary ownership. Separate native-alias cases own physical spelling equivalence.
