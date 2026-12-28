@@ -50,7 +50,8 @@ runs:
           throw "Candidate suite did not complete $env:TTSC_CI_CELL"
         }
     - name: Preserve boundary receipts and diagnostics
-      if: ${{ always() && (steps.run.outcome == 'success' || steps.run.outcome == 'failure') }}
+      # A cancelled run is often one that hung, and only these files name the case.
+      if: ${{ always() && contains(fromJSON('["success", "failure", "cancelled"]'), steps.run.outcome) }}
       uses: actions/upload-artifact@v7
       with:
         name: boundary-observations-${{ inputs.cell }}-${{ github.run_attempt }}
