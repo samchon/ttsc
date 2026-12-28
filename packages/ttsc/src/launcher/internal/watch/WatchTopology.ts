@@ -566,6 +566,9 @@ export class WatchTopology {
     | { readings: DirectoryReadings; release: boolean; since: number }
     | undefined;
 
+  /** Whether this watch tells what it hears and decides. */
+  private readonly debugs: boolean;
+
   /**
    * @param options What to watch.
    * @param callbacks What to tell about it.
@@ -613,6 +616,10 @@ export class WatchTopology {
     private readonly backend: WatchBackend = NATIVE_BACKEND,
     private readonly scheduleMetadataPoll: ScheduleMetadataPoll = pollMetadataLater,
   ) {
+    this.debugs = Boolean(
+      options.env?.TTSC_WATCH_DEBUG_INPUTS ??
+      process.env.TTSC_WATCH_DEBUG_INPUTS,
+    );
     this.beginLexicalTransaction();
     const read = snapshots.readEntries;
     this.inspectDirectory =
@@ -1509,10 +1516,7 @@ export class WatchTopology {
           last.selection === selection &&
           last.pending !== true &&
           (reuseListings || (built && !moved && !last.stale));
-        if (
-          process.env.TTSC_WATCH_DEBUG_INPUTS &&
-          (root !== undefined || !reuse)
-        )
+        if (this.debugs && (root !== undefined || !reuse))
           this.writeDebug(
             root !== undefined
               ? `[ttsc:debug] compiler membership reported ${JSON.stringify({ project: project.path, files: root.length })}\n`
@@ -1674,7 +1678,7 @@ export class WatchTopology {
       filesChanged ||
       !WatchPaths.mapsEqual(this.directories, next.directories) ||
       !WatchPaths.mapsEqual(this.outputFiles, next.products.files);
-    if (notify && changed && process.env.TTSC_WATCH_DEBUG_INPUTS) {
+    if (notify && changed && this.debugs) {
       const added = [...next.files.keys()].filter(
         (key) => !this.files.has(key),
       );
@@ -3427,7 +3431,7 @@ export class WatchTopology {
       },
     );
     this.watchedDirectories.set(watcher, { identity, location, registration });
-    if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+    if (this.debugs)
       this.reportWatch("opened", { identity, lane, location, registration });
     return watcher;
   }
@@ -3487,7 +3491,7 @@ export class WatchTopology {
       }
     } else {
       const gone = this.endedWithDirectory(watcher);
-      if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+      if (this.debugs)
         this.reportWatch("ended", {
           error: String(error),
           gone,
@@ -3683,7 +3687,7 @@ export class WatchTopology {
       ({ changed }) =>
         changed === undefined || !this.passesOverOwnWrite(changed, ownWrites),
     );
-    if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+    if (this.debugs)
       for (const { changed, gap, lane, location, rename } of arrived)
         this.reportWatch("heard", { changed, gap, lane, location, rename });
     if (pending.length === 0) return;
@@ -4042,7 +4046,7 @@ export class WatchTopology {
       respelled !== undefined ||
       this.observeCreatedDirectories(plan.observe)
     ) {
-      if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+      if (this.debugs)
         this.writeDebug(
           `[ttsc:debug] compiler directory refresh ${JSON.stringify({ location, changed })}\n`,
         );
@@ -6354,7 +6358,7 @@ export class WatchTopology {
         tracked || (changed !== undefined && matches(changed));
       const topologyMatched =
         changed !== undefined &&
-        (!directlyMatched || !!process.env.TTSC_WATCH_DEBUG_INPUTS) &&
+        (!directlyMatched || this.debugs) &&
         projectInputTopologyMayAffect(
           population,
           changed,
@@ -7025,7 +7029,7 @@ export class WatchTopology {
   }
 
   private reportProjectInputDecision(decision: Record<string, unknown>): void {
-    if (!process.env.TTSC_WATCH_DEBUG_INPUTS) return;
+    if (!this.debugs) return;
     this.writeDebug(
       `[ttsc:debug] project-input decision ${JSON.stringify(decision)}\n`,
     );
