@@ -1,6 +1,6 @@
 declare const Declared: () => JSX.Element;
 
-// Positive: capitalized tag with no declaration anywhere in the file.
+// Positive: capitalized tag that nothing declares.
 // expect: react/jsx-no-undef error
 const a = <Missing />;
 
@@ -18,8 +18,17 @@ const c = <div>hello</div>;
 // Negative: capitalized tag with a matching declaration in the file.
 const d = <Declared />;
 
-// Negative: qualified `<Foo.Bar>` form — the rule skips qualified tags.
+// Negative: a member of a declared object.
 declare const Group: { Item: () => JSX.Element };
 const e = <Group.Item />;
 
-JSON.stringify({ a, b, c, d, e });
+// Positive: a member of an object that nothing declares.
+// expect: react/jsx-no-undef error
+const f = <Absent.Item />;
+
+// Positive: a component that only another function declares.
+const g = (Inner: () => JSX.Element) => <Inner />;
+// expect: react/jsx-no-undef error
+const h = <Inner />;
+
+JSON.stringify({ a, b, c, d, e, f, g, h });

@@ -375,5 +375,12 @@
       "TestFixNoWrapperObjectTypesSkipsUserShadowedName/reported_beside_variables",
       "TestFixNoWrapperObjectTypesSkipsUserShadowedName/reported_beside_object_pattern"
     ]
+  },
+  {
+    "issue": 3913,
+    "tests": [
+      "packages/lint/linthost/react_rules_read_every_form_of_an_element_test.go"
+    ],
+    "failures": ["react/jsx-no-undef on \"function f(A) { const B = 1;"]
   }
 ]

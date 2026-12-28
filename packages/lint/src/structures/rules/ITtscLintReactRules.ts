@@ -129,12 +129,10 @@ export interface ITtscLintReactRules {
   "react/jsx-no-target-blank"?: TtscLintRuleSetting;
 
   /**
-   * Reject JSX elements whose tag is an uppercase identifier with no
-   * value-level declaration anywhere in the source file.
+   * Reject a component, and the first name of a member tag such as `<A.B>`,
+   * when nothing in scope declares or imports it.
    *
-   * Lowercase tags are intrinsic HTML; qualified `<Foo.Bar>` forms are skipped
-   * because resolving the outer name requires module-level information that
-   * belongs to the type checker.
+   * A tag that starts with a lowercase letter is an element of the DOM.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/jsx-no-undef.md
    */

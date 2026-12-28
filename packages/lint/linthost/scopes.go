@@ -92,7 +92,12 @@ func lexicalScopesOf(ctx *Context, node *shimast.Node) *lexicalScopes {
   return collector
 }
 
+// lexicalScopesCollectCount counts the collections. A test requires one for each
+// file, whatever the number of names its rules look up.
+var lexicalScopesCollectCount atomic.Int64
+
 func collectLexicalScopes(file *shimast.Node) *lexicalScopes {
+  lexicalScopesCollectCount.Add(1)
   collector := &lexicalScopes{opened: map[*shimast.Node]*lexicalScope{}}
   collector.visitChild = func(child *shimast.Node) bool {
     collector.walk(child)

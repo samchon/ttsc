@@ -42,7 +42,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`react/jsx-no-duplicate-props`](#rule-react-jsx-no-duplicate-props): Reject duplicate JSX prop names on the same element, later occurrences silently overwrite earlier ones.
 - [`react/jsx-no-script-url`](#rule-react-jsx-no-script-url): Reject `javascript:` URLs in JSX URL-like props.
 - [`react/jsx-no-target-blank`](#rule-react-jsx-no-target-blank): Reject `<a target="_blank">` that does not also carry `rel="noreferrer"`.
-- [`react/jsx-no-undef`](#rule-react-jsx-no-undef): Reject JSX elements whose tag is an uppercase identifier with no value-level declaration anywhere in the source file.
+- [`react/jsx-no-undef`](#rule-react-jsx-no-undef): Reject a JSX component that nothing in scope declares or imports.
 - [`react/jsx-no-useless-fragment`](#rule-react-jsx-no-useless-fragment): Reject JSX fragments that wrap exactly one element child or have no meaningful content.
 - [`react/only-export-components`](#rule-react-only-export-components): Keep React Fast Refresh component modules from exporting non-component values.
 - [`react/refs`](#rule-react-refs): Reject reading or writing `ref.current` during render.
@@ -256,9 +256,9 @@ const a = (
 
 ### `react/jsx-no-undef`
 
-Reject JSX elements whose tag is an uppercase identifier with no value-level declaration anywhere in the source file.
+Reject a component, and the first name of a member tag such as `<A.B>`, when nothing in scope declares or imports it. A tag that starts with a lowercase letter is an element of the DOM.
 
-Lowercase tags are intrinsic HTML; qualified `<Foo.Bar>` forms are skipped because resolving the outer name requires module-level information that belongs to the type checker.
+A name that another function declares is undefined here, where upstream takes the names of the first scope in the file for visible everywhere. The option `allowGlobals` is not supported, so a component that a script puts on the global object needs an ambient declaration in the file.
 
 Example:
 

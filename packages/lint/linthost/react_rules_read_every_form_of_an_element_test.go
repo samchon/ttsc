@@ -28,7 +28,13 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     want         []string
   }
   rows := []ruleRow{
-    {"react/jsx-no-undef", "import Q = N.Q; const { A, b: B, ...C } = x, [D] = y; const f = ({ E }, [F = G]) => <><A /><B /><C /><D /><E /><F /><Q /></>; const g = class H { m() { return <H />; } }; const h = function I() { return <I />; }; <b />; <X.Y />; <G />;", []string{"<G />"}},
+    {"react/jsx-no-undef", "import Q = N.Q; const { A, b: B, ...C } = x, [D] = y; const f = ({ E }, [F = G]) => <><A /><B /><C /><D /><E /><F /><Q /></>; const g = class H { m() { return <H />; } }; const h = function I() { return <I />; }; <b />; <X.Y />; <G />;", []string{"<X.Y />", "<G />"}},
+    // A name counts where its declaration reaches. Upstream takes the names of the
+    // first scope in the file for visible everywhere.
+    {"react/jsx-no-undef", "function f(A) { const B = 1; return <A.C><B /></A.C>; } { let D = 1; <D />; } <A></A>; <B.C.E />; <D />;", []string{"<A>", "<B.C.E />", "<D />"}},
+    {"react/jsx-no-undef", "namespace A { const B = 1; export const C = <B />; } <A.C />; <B />;", []string{"<B />"}},
+    {"react/jsx-no-undef", "declare const A: any; declare namespace B { const C: any; } declare function D(): any; interface E {} import type { F } from 'f'; <><A /><B.C /><D /><E /><F /></>;", nil},
+    {"react/jsx-no-undef", "class A { m() { return <this.b />; } } <a.b />; <c:d />; <c-d />; <_e />; <$f />;", []string{"<a.b />", "<_e />", "<$f />"}},
 
     {"react/jsx-no-useless-fragment", "<Fragment key={a}><b /></Fragment>; <React.Fragment key={a} />; <Fragment><b /></Fragment>; <React.Fragment />; <>{a}</>; <>text</>; <> <b /> {/* c */} </>;", []string{"<Fragment><b /></Fragment>", "<React.Fragment />", "<> <b /> {/* c */} </>"}},
 
