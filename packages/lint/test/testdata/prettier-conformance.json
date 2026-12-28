@@ -27,6 +27,12 @@
     "expected": "const value = 1;\n"
   },
   {
+    "rule": "format/whitespace",
+    "name": "bodies-behind-keywords",
+    "source": "do  run();\nwhile (ready);\nwith(scope)  run();\nif (ready) run();\nelse  stop();\n",
+    "expected": "do run();\nwhile (ready);\nwith (scope) run();\nif (ready) run();\nelse stop();\n"
+  },
+  {
     "rule": "format/arrow-parens",
     "name": "default",
     "source": "const identity = value => value;\n",
@@ -185,6 +191,15 @@
     },
     "source": "if (firstCondition && secondCondition) run();\nwhile (ready) run();\nfor (;;) run();\nfor (const item of list) run();\nfor (const key in obj) run();\n",
     "expected": "if (\n  firstCondition &&\n  secondCondition\n)\n  run();\nwhile (ready) run();\nfor (;;) run();\nfor (const item of list) run();\nfor (const key in obj) run();\n"
+  },
+  {
+    "rule": "format/print-width",
+    "name": "bodies-behind-keywords",
+    "format": {
+      "printWidth": 30
+    },
+    "source": "do run(alphaValue, bravoValue);\nwhile (ready);\nwith (scope) run(alphaValue, bravoValue);\n",
+    "expected": "do\n  run(alphaValue, bravoValue);\nwhile (ready);\nwith (scope)\n  run(alphaValue, bravoValue);\n"
   },
   {
     "rule": "format/print-width",
