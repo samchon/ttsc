@@ -13,18 +13,8 @@ import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
  * trace-audit logic.
  */
 export namespace TtscBenchmarkGraphTraceAuditor {
-  /**
-   * Runs the trace-audit CLI for the executable located in the given directory.
-   *
-   * The directory is accepted as the stable executable boundary; audit inputs
-   * and outputs continue to resolve exactly as the legacy CLI specified.
-   */
-  export function main(entrypointDirectory: string): void {
-    void entrypointDirectory;
-    audit();
-  }
-
-  function audit(): void {
+  /** Runs the trace-audit command with the arguments of the process. */
+  export function main(): void {
     type JsonObject = Record<string, unknown>;
     type Counts = Record<string, number>;
     type McpArgsSummary = Record<string, string | number | boolean | undefined>;
@@ -430,7 +420,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         fs.writeFileSync(outPath, `${JSON.stringify(comparison, null, 2)}\n`);
         console.log(`comparison written: ${outPath}`);
       }
-      process.exit(0);
+      return;
     }
 
     const output = buildAudit({ suiteDir, suiteReport, baselinePath });
@@ -629,8 +619,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         }
         const event = parseCodexEvent(parsed);
         if (event === undefined) continue;
-        eventTypes[event.type ?? "?"] =
-          (eventTypes[event.type ?? "?"] ?? 0) + 1;
+        eventTypes[event.type] = (eventTypes[event.type] ?? 0) + 1;
 
         if (event.type === "turn.completed") {
           const usage = event.usage ?? {};
@@ -652,7 +641,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         if (event.type !== "item.completed") continue;
         const item = event.item;
         if (item === undefined) continue;
-        const itemType = item.type ?? "?";
+        const itemType = item.type;
         itemTypes[itemType] = (itemTypes[itemType] ?? 0) + 1;
 
         if (isReasoningItem(itemType)) {
@@ -1408,7 +1397,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
     ): CallHotspot[] {
       const groups = new Map<string, CallHotspot>();
       for (const run of runs) {
-        for (const call of run.tools.calls ?? []) {
+        for (const call of run.tools.calls) {
           if (!include(call)) continue;
           const key = callHotspotKey(call);
           const existing = groups.get(key) ?? {
@@ -1872,8 +1861,8 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         baselineSource: audit.baselineSource,
         cells: audit.suite.cells,
         runs: audit.suite.runs,
-        graphArmRuns: auditGraphArmRuns(audit),
-        graphArmRunsWithoutMcp: auditGraphArmRunsWithoutMcp(audit),
+        graphArmRuns: audit.suite.graphArmRuns,
+        graphArmRunsWithoutMcp: audit.suite.graphArmRunsWithoutMcp,
         medianTokens: audit.suite.medianTokens,
         medianReasoningTokens: audit.suite.medianReasoningTokens,
         medianToolCalls: audit.suite.medianToolCalls,
@@ -1933,29 +1922,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       }
       if (source && source !== "." && source !== path.sep) return source;
       return `audit-${index + 1}`;
-    }
-
-    function auditGraphArmRuns(audit: Audit): number {
-      const fromSuite = optionalNumber(audit.suite.graphArmRuns);
-      if (fromSuite !== undefined) return fromSuite;
-      return sum(
-        audit.cells.map(
-          (cell) => cell.runsDetail.filter((run) => run.arm === "graph").length,
-        ),
-      );
-    }
-
-    function auditGraphArmRunsWithoutMcp(audit: Audit): number {
-      const fromSuite = optionalNumber(audit.suite.graphArmRunsWithoutMcp);
-      if (fromSuite !== undefined) return fromSuite;
-      return sum(
-        audit.cells.map(
-          (cell) =>
-            cell.runsDetail.filter(
-              (run) => run.arm === "graph" && number(run.tools.mcp) === 0,
-            ).length,
-        ),
-      );
     }
 
     function deltaRow(row: ComparisonRow, first: ComparisonRow) {
@@ -2419,7 +2385,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           totals.detailsSourceChars += payload.sourceChars;
           totals.detailsDependencyChars += payload.dependencyChars;
           totals.detailsCoveredEvidenceTextChars +=
-            payload.coveredEvidenceTextChars ?? 0;
+            payload.coveredEvidenceTextChars;
           totals.detailsMemberSignatureChars += payload.memberSignatureChars;
         } else if (isGraphTracePayload(payload)) {
           totals.traceEvidenceChars += payload.evidenceChars;
@@ -2461,9 +2427,9 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       let exactAvoidableOutputTokens = 0;
       let duplicateMcpOutputTokens = 0;
       let candidateOverfetchTokens = 0;
-      calls.forEach((call, index) => {
+      calls.forEach((call) => {
         if (call.kind !== "mcp") return;
-        const callIndex = call.index ?? index + 1;
+        const callIndex = call.index;
         const add = (
           type: string,
           reason: string,
@@ -2797,12 +2763,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
 
     function number(value: unknown): number {
       return typeof value === "number" && Number.isFinite(value) ? value : 0;
-    }
-
-    function optionalNumber(value: unknown): number | undefined {
-      return typeof value === "number" && Number.isFinite(value)
-        ? value
-        : undefined;
     }
 
     function oneLine(value: unknown): string {

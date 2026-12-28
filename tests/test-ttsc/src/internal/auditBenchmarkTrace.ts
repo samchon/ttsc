@@ -75,7 +75,6 @@ export namespace auditBenchmarkTrace {
       ),
       "TtscBenchmarkGraphTraceAuditor",
       argv,
-      ["executable"],
     );
   }
 }

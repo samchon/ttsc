@@ -228,12 +228,12 @@ interface IOutput {
   };
 }
 
-/** Run the command and read the file that it wrote. */
+/** Run the command to its return, and read the file that it wrote. */
 async function run(root: string, ...argv: string[]): Promise<IOutput> {
   const out = path.join(root, "out.json");
   fs.rmSync(out, { force: true });
   const result = await auditBenchmarkTrace.run([...argv, `--out=${out}`]);
-  assert.equal(result?.error, undefined);
+  assert.deepEqual(result, {}, "the command did not return");
   return JSON.parse(fs.readFileSync(out, "utf8")) as IOutput;
 }
 
