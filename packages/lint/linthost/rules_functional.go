@@ -871,10 +871,6 @@ func functionalCreatesValue(ctx *Context, node *shimast.Node) bool {
   return false
 }
 
-func classHasHeritage(class *shimast.Node) bool {
-  return class.ClassLikeData().HeritageClauses != nil
-}
-
 func hasAncestor(node *shimast.Node, pred func(*shimast.Node) bool) bool {
   for cur := node.Parent; cur != nil; cur = cur.Parent {
     if pred(cur) {

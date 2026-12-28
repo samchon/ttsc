@@ -570,15 +570,6 @@ func destructuredNames(name, declaration *shimast.Node) ([]string, bool) {
   return names, true
 }
 
-func propertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
-  node = stripParens(node)
-  if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
-    return nil, "", false
-  }
-  prop := identifierText(node.Name())
-  return node.Expression(), prop, prop != ""
-}
-
 func requireCallModule(call *shimast.CallExpression) (string, bool) {
   if call == nil || !readsRequire(call.Expression) || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
     return "", false

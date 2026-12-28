@@ -49,27 +49,12 @@ func (noEmptyInterface) Check(ctx *Context, node *shimast.Node) {
   if len(decl.Members.Nodes) != 0 {
     return
   }
-  switch len(interfaceBases(node)) {
+  switch len(heritageTypes(node)) {
   case 0:
     ctx.Report(node, "An empty interface is equivalent to '{}'.")
   case 1:
     ctx.Report(node, "An interface that adds no member is equivalent to its supertype.")
   }
-}
-
-// interfaceBases returns the types an interface declaration extends.
-func interfaceBases(node *shimast.Node) []*shimast.Node {
-  decl := node.AsInterfaceDeclaration()
-  if decl.HeritageClauses == nil {
-    return nil
-  }
-  var bases []*shimast.Node
-  for _, clause := range decl.HeritageClauses.Nodes {
-    if types := clause.AsHeritageClause().Types; types != nil {
-      bases = append(bases, types.Nodes...)
-    }
-  }
-  return bases
 }
 
 // noInferrableTypes: `let x: number = 0` — the annotation is what TS

@@ -34,7 +34,7 @@ func (preferRegexpExec) Check(ctx *Context, node *shimast.Node) {
     return
   }
   call := node.AsCallExpression()
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if !ok || method != "match" {
     return
   }

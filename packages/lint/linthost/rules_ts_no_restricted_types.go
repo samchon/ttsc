@@ -91,7 +91,8 @@ func checkNoRestrictedTypeNode(
       reportRestrictedType(ctx, node, configured)
     }
   case shimast.KindExpressionWithTypeArguments:
-    if !isRestrictedTypeHeritage(node) {
+    // The base of a class is a value, which upstream does not check either.
+    if !isTypeOnlyHeritage(node) {
       return
     }
     heritage := node.AsExpressionWithTypeArguments()
@@ -131,18 +132,6 @@ func checkNoRestrictedTypeNode(
     shimast.KindUnknownKeyword:
     reportRestrictedType(ctx, node, configured)
   }
-}
-
-// isRestrictedTypeHeritage mirrors the two upstream listener surfaces:
-// TSClassImplements and TSInterfaceHeritage. A class `extends` expression is a
-// runtime value expression and is deliberately excluded, although type
-// references nested in its type arguments are still visited independently.
-func isRestrictedTypeHeritage(node *shimast.Node) bool {
-  clauseNode := node.Parent
-  // An instantiation such as `f<string>` is one outside a heritage clause.
-  return clauseNode.Kind == shimast.KindHeritageClause &&
-    (clauseNode.AsHeritageClause().Token == shimast.KindImplementsKeyword ||
-      clauseNode.Parent.Kind == shimast.KindInterfaceDeclaration)
 }
 
 func reportRestrictedType(

@@ -96,7 +96,7 @@ func preferIncludesCheckSide(
     return false
   }
   callExpr := call.AsCallExpression()
-  receiver, method, ok := promisePropertyAccessParts(callExpr.Expression)
+  receiver, method, ok := memberParts(callExpr.Expression)
   if !ok || method != "indexOf" {
     return false
   }
@@ -151,7 +151,7 @@ func preferIncludesTakesTheSame(a, b *shimast.Node) bool {
 // at an index that the pattern remembers.
 func preferIncludesTestsFixedText(ctx *Context, call *shimast.Node) bool {
   arguments := call.Arguments()
-  receiver, method, ok := promisePropertyAccessParts(call.Expression())
+  receiver, method, ok := memberParts(call.Expression())
   if !ok || method != "test" || len(arguments) != 1 || arguments[0].Kind == shimast.KindSpreadElement {
     return false
   }

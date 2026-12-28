@@ -254,40 +254,6 @@ func continuesChain(node *shimast.Node) bool {
   return false
 }
 
-// hasQuestionDot reports whether node is an access or a call written with `?.`.
-func hasQuestionDot(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    return node.AsPropertyAccessExpression().QuestionDotToken != nil
-  case shimast.KindElementAccessExpression:
-    return node.AsElementAccessExpression().QuestionDotToken != nil
-  case shimast.KindCallExpression:
-    return node.AsCallExpression().QuestionDotToken != nil
-  }
-  return false
-}
-
-// containsOptionalChain reports whether node or any of its left-hand
-// sub-expressions uses the optional-chaining operator (?.). It descends
-// through accesses, calls and non-null assertions and stops at any other
-// node kind.
-func containsOptionalChain(node *shimast.Node) bool {
-  for {
-    switch node.Kind {
-    case shimast.KindPropertyAccessExpression,
-      shimast.KindElementAccessExpression,
-      shimast.KindCallExpression:
-      if hasQuestionDot(node) {
-        return true
-      }
-    case shimast.KindNonNullExpression:
-    default:
-      return false
-    }
-    node = node.Expression()
-  }
-}
-
 // noMisusedNew: a `constructor` method on a type, a construct signature by
 // which an interface returns itself, or a `new` method by which a class does —
 // none of them declares the constructor its author expects.
@@ -407,24 +373,6 @@ func thisMember(node *shimast.Node) (string, bool) {
     return "", false
   }
   return *parts.staticKey, true
-}
-
-func parameterPropertyName(param *shimast.Node) (string, bool) {
-  if !isParameterProperty(param) {
-    return "", false
-  }
-  name := identifierText(param.Name())
-  return name, name != ""
-}
-
-// isParameterProperty is the package's shared parameter-property predicate.
-// The compiler's own mask is the source: a restated keyword list is what left
-// `override` out of format/parameter-properties (#1131), and this predicate
-// feeds six rules, so a restatement here would be five more chances at the same
-// drift.
-func isParameterProperty(param *shimast.Node) bool {
-  return param != nil &&
-    param.ModifierFlags()&shimast.ModifierFlagsParameterPropertyModifier != 0
 }
 
 // thisPropertyAssignment returns the member of `this` that a statement assigns
@@ -613,7 +561,7 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // Every function type extends `Function` anyway.
-  if bases := interfaceBases(node); len(bases) > 1 ||
+  if bases := heritageTypes(node); len(bases) > 1 ||
     len(bases) == 1 && readsGlobalType(bases[0], "Function") == "" {
     return
   }
@@ -920,10 +868,7 @@ func namesType(node *shimast.Node) bool {
     }
     return parent.Kind != shimast.KindImportEqualsDeclaration
   case shimast.KindExpressionWithTypeArguments:
-    clause := parent.Parent
-    return clause.Kind == shimast.KindHeritageClause &&
-      (clause.AsHeritageClause().Token == shimast.KindImplementsKeyword ||
-        clause.Parent.Kind == shimast.KindInterfaceDeclaration)
+    return isTypeOnlyHeritage(parent)
   }
   if !isValueReference(node) {
     return false
@@ -1045,7 +990,7 @@ func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // An alias can neither extend a type nor merge with another declaration.
-  if node.Kind == shimast.KindInterfaceDeclaration && (len(interfaceBases(node)) != 0 || mergesWithType(ctx, node)) {
+  if node.Kind == shimast.KindInterfaceDeclaration && (len(heritageTypes(node)) != 0 || mergesWithType(ctx, node)) {
     return
   }
   if !refersToOwnAlias(ctx, node) {
@@ -1180,29 +1125,6 @@ func (adjacentOverloadSignatures) Check(ctx *Context, node *shimast.Node) {
     }
     previous = current
   }
-}
-
-// containerMembers returns the direct child member/statement list of a
-// container node (interface, type literal, class, module block, block, or
-// source file). Returns nil for node kinds that don't have member lists.
-func containerMembers(node *shimast.Node) []*shimast.Node {
-  switch node.Kind {
-  case shimast.KindInterfaceDeclaration:
-    return node.AsInterfaceDeclaration().Members.Nodes
-  case shimast.KindTypeLiteral:
-    return node.AsTypeLiteralNode().Members.Nodes
-  case shimast.KindClassDeclaration:
-    return node.AsClassDeclaration().Members.Nodes
-  case shimast.KindClassExpression:
-    return node.AsClassExpression().Members.Nodes
-  case shimast.KindModuleBlock:
-    return node.AsModuleBlock().Statements.Nodes
-  case shimast.KindBlock:
-    return node.AsBlock().Statements.Nodes
-  case shimast.KindSourceFile:
-    return node.AsSourceFile().Statements.Nodes
-  }
-  return nil
 }
 
 // overload is what the signatures of one overloaded member share.

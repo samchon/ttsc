@@ -26,7 +26,7 @@ func (unicornNoStaticOnlyClass) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindClassDeclaration, shimast.KindClassExpression}
 }
 func (unicornNoStaticOnlyClass) Check(ctx *Context, node *shimast.Node) {
-  if classHasHeritage(node) || len(node.Decorators()) != 0 {
+  if len(heritageClauses(node)) != 0 || len(node.Decorators()) != 0 {
     return
   }
   members := 0

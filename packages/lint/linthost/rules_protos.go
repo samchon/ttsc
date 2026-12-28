@@ -18,13 +18,6 @@ func (noIterator) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// readsStaticMember reports whether a member access reads the public member
-// called key, as `a.key` or as `a["key"]`.
-func readsStaticMember(node *shimast.Node, key string) bool {
-  member, ok := referenceMemberParts(node)
-  return ok && !member.private && member.staticKey != nil && *member.staticKey == key
-}
-
 // noProto: `obj.__proto__` access is legacy. Use `Object.getPrototypeOf`
 // / `Object.setPrototypeOf`.
 // https://eslint.org/docs/latest/rules/no-proto

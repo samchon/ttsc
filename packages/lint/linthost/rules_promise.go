@@ -403,7 +403,7 @@ func promiseTypePartsHaveAwaitability(
 }
 
 func promiseAggregatorCallParts(call *shimast.CallExpression) (*shimast.Node, string, bool) {
-  object, method, ok := promisePropertyAccessParts(call.Expression)
+  object, method, ok := memberParts(call.Expression)
   switch method {
   case "all", "allSettled", "any", "race":
     return object, method, ok
@@ -766,7 +766,7 @@ func rejectionHandlerResult(ctx *Context, call *shimast.CallExpression, index in
 // shapes. analyzeFloatingPromiseCall separately proves which receiver branches
 // implement that protocol and inspects the return types of every other branch.
 func floatingPromiseMethodCall(call *shimast.CallExpression) (*shimast.Node, string, bool) {
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if !ok || !isPromiseInstanceMethod(method) {
     return nil, "", false
   }
@@ -1962,13 +1962,13 @@ func (promiseParamNames) Check(ctx *Context, node *shimast.Node) {
   }
   params := executor.Parameters()
   if len(params) > 0 {
-    name := parameterIdentifierName(params[0])
+    name := identifierText(params[0].Name())
     if name != "" && name != "resolve" && name != "_resolve" {
       ctx.Report(params[0], "Promise constructor first parameter should be named resolve.")
     }
   }
   if len(params) > 1 {
-    name := parameterIdentifierName(params[1])
+    name := identifierText(params[1].Name())
     if name != "" && name != "reject" && name != "_reject" {
       ctx.Report(params[1], "Promise constructor second parameter should be named reject.")
     }
@@ -2042,7 +2042,7 @@ func (promiseSpecOnly) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression}
 }
 func (promiseSpecOnly) Check(ctx *Context, node *shimast.Node) {
-  obj, prop, ok := promisePropertyAccessParts(node)
+  obj, prop, ok := memberParts(node)
   if !ok {
     return
   }
@@ -2055,7 +2055,7 @@ func (promiseSpecOnly) Check(ctx *Context, node *shimast.Node) {
     }
     return
   }
-  base, baseProp, baseOK := promisePropertyAccessParts(obj)
+  base, baseProp, baseOK := memberParts(obj)
   if baseOK && namesPromise(base) && baseProp == "prototype" && !isPromiseInstanceMethod(prop) {
     ctx.Report(node, "Avoid using non-standard Promise.prototype."+prop+".")
   }
@@ -2178,7 +2178,7 @@ func isProcessExit(ctx *Context, stmt *shimast.Node) bool {
   if call.Kind != shimast.KindCallExpression {
     return false
   }
-  object, method, ok := promisePropertyAccessParts(call.Expression())
+  object, method, ok := memberParts(call.Expression())
   return ok && (method == "exit" || method == "abort") && readsProcess(ctx, object)
 }
 
@@ -2233,7 +2233,7 @@ func endsPromiseChain(node *shimast.Node) bool {
       }
       node = parent
     case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
-      _, name, _ := promisePropertyAccessParts(parent)
+      _, name, _ := memberParts(parent)
       if name != "catch" && name != "finally" || !isCalleeOfCall(parent) {
         return false
       }
@@ -2391,7 +2391,7 @@ func (promisePreferAwaitToCallbacks) Check(ctx *Context, node *shimast.Node) {
     if len(params) == 0 {
       return
     }
-    lastName := parameterIdentifierName(params[len(params)-1])
+    lastName := identifierText(params[len(params)-1].Name())
     if lastName == "callback" || lastName == "cb" {
       ctx.Report(params[len(params)-1], "Avoid callbacks. Prefer async/await.")
     }
@@ -2645,27 +2645,11 @@ func promiseExecutor(node *shimast.Node) *shimast.Node {
   return executor
 }
 
-func parameterIdentifierName(node *shimast.Node) string {
-  return identifierText(node.Name())
-}
-
-// promisePropertyAccessParts returns the object and the name of a member access.
-// `p["catch"]` names the member of `p.catch` (#2971), so a caller that rewrites
-// the source must not expect a dot.
-func promisePropertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
-  node = stripParens(node)
-  member, ok := referenceMemberParts(node)
-  if !ok || member.private || member.staticKey == nil || *member.staticKey == "" {
-    return nil, "", false
-  }
-  return member.object, *member.staticKey, true
-}
-
 func promiseCallMethod(call *shimast.CallExpression) (*shimast.Node, string, bool) {
   if call == nil || call.Expression == nil {
     return nil, "", false
   }
-  object, method, ok := promisePropertyAccessParts(call.Expression)
+  object, method, ok := memberParts(call.Expression)
   if !ok {
     return nil, "", false
   }
@@ -2676,7 +2660,7 @@ func promiseCallMethod(call *shimast.CallExpression) (*shimast.Node, string, boo
 }
 
 func promiseStaticMethod(node *shimast.Node) (string, bool) {
-  object, method, ok := promisePropertyAccessParts(node)
+  object, method, ok := memberParts(node)
   if !ok || !namesPromise(object) || !isPromiseStaticMethod(method) {
     return "", false
   }
@@ -2767,7 +2751,7 @@ func callTaking(fn *shimast.Node) *shimast.CallExpression {
       }
       return call
     case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
-      if _, name, _ := promisePropertyAccessParts(parent); name != "bind" || !isCalleeOfCall(parent) {
+      if _, name, _ := memberParts(parent); name != "bind" || !isCalleeOfCall(parent) {
         return nil
       }
       _, fn = outsideWrappers(parent)
@@ -2785,7 +2769,7 @@ func isDeferredFunction(fn *shimast.Node) bool {
   }
   name := identifierText(call.Expression)
   if name == "" {
-    _, name, _ = promisePropertyAccessParts(call.Expression)
+    _, name, _ = memberParts(call.Expression)
   }
   switch name {
   case "setImmediate", "setTimeout", "requestAnimationFrame", "nextTick":
@@ -2821,7 +2805,7 @@ func isErrorFirstCallback(fn *shimast.Node) bool {
   if len(params) == 0 {
     return false
   }
-  switch parameterIdentifierName(params[0]) {
+  switch identifierText(params[0].Name()) {
   case "err", "error":
     return true
   }
@@ -2837,7 +2821,11 @@ func hasErrorFirstCallbackArgument(call *shimast.CallExpression) bool {
     return false
   }
   params := last.Parameters()
-  return len(params) > 0 && (parameterIdentifierName(params[0]) == "err" || parameterIdentifierName(params[0]) == "error")
+  if len(params) == 0 {
+    return false
+  }
+  name := identifierText(params[0].Name())
+  return name == "err" || name == "error"
 }
 
 // isArrayIterationCallback reports whether call hands its last argument to an

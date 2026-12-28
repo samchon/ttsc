@@ -50,7 +50,7 @@ func (preferFind) Check(ctx *Context, node *shimast.Node) {
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
     // Match `<filter-call>.at(0)`.
-    receiver, method, ok := promisePropertyAccessParts(call.Expression)
+    receiver, method, ok := memberParts(call.Expression)
     if !ok || method != "at" {
       return
     }
@@ -94,7 +94,7 @@ func preferFindIsArrayFilterCall(ctx *Context, node *shimast.Node) bool {
     return false
   }
   call := node.AsCallExpression()
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if !ok || method != "filter" {
     return false
   }

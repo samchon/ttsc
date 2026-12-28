@@ -136,11 +136,6 @@ func (noDupeClassMembers) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// classMembers returns the member list of a class declaration or expression.
-func classMembers(class *shimast.Node) []*shimast.Node {
-  return class.ClassLikeData().Members.Nodes
-}
-
 // classMemberSlot extracts the (name, kind) identity for a class
 // member. Constructors and members whose computed name is not a literal are
 // skipped — the rule cannot reason about them statically. The kind distinguishes
@@ -223,35 +218,6 @@ func (noThisBeforeSuper) Check(ctx *Context, node *shimast.Node) {
   })
 }
 
-// classExtendsAnother reports whether the class declaration/expression
-// has a non-empty `extends` heritage clause. Base classes (no extends)
-// are skipped — `this` is legal before any super call there.
-func classExtendsAnother(class *shimast.Node) bool {
-  return superclassExpression(class) != nil
-}
-
-// superclassExpression returns the expression a class extends, without its type
-// arguments, or nil.
-func superclassExpression(class *shimast.Node) *shimast.Node {
-  var clauses *shimast.NodeList
-  switch class.Kind {
-  case shimast.KindClassDeclaration:
-    clauses = class.AsClassDeclaration().HeritageClauses
-  case shimast.KindClassExpression:
-    clauses = class.AsClassExpression().HeritageClauses
-  }
-  if clauses == nil {
-    return nil
-  }
-  for _, clause := range clauses.Nodes {
-    heritage := clause.AsHeritageClause()
-    if heritage.Token == shimast.KindExtendsKeyword && heritage.Types != nil && len(heritage.Types.Nodes) != 0 {
-      return heritage.Types.Nodes[0].AsExpressionWithTypeArguments().Expression
-    }
-  }
-  return nil
-}
-
 // walkConstructorBody walks every descendant of body, skipping into
 // nested function-like scopes so a `this` inside an inner arrow does
 // not get attributed to the surrounding constructor. A field value and a
@@ -292,7 +258,7 @@ func (preferObjectSpread) Visits() []shimast.Kind {
 }
 func (preferObjectSpread) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  obj, method, ok := promisePropertyAccessParts(call.Expression)
+  obj, method, ok := memberParts(call.Expression)
   if !ok || method != "assign" {
     return
   }
@@ -593,11 +559,11 @@ func (preferObjectHasOwn) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
   // Pattern: Object.prototype.hasOwnProperty.call(obj, key), where `Object` and
   // `{}` inherit the same method.
-  outer, method, ok := promisePropertyAccessParts(call.Expression)
+  outer, method, ok := memberParts(call.Expression)
   if !ok || method != "call" {
     return
   }
-  inner, name, ok := promisePropertyAccessParts(outer)
+  inner, name, ok := memberParts(outer)
   if !ok || name != "hasOwnProperty" {
     return
   }

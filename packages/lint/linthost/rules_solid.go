@@ -823,7 +823,7 @@ func (s *solidState) reportPreferFor(ctx *Context) {
     if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
       continue
     }
-    if !solidCallPropertyName(call, "map") || !isPlainFunction(stripParens(call.Arguments.Nodes[0])) {
+    if !callsMember(call, "map") || !isPlainFunction(stripParens(call.Arguments.Nodes[0])) {
       continue
     }
     if _, parent := outsideWrappers(node); parent != nil && parent.Kind == shimast.KindJsxExpression && solidIsChildExpression(parent) {
@@ -1060,12 +1060,6 @@ func solidJSXAttrExpression(attrNode *shimast.Node) *shimast.Node {
     }
   }
   return stripParens(attr.Initializer)
-}
-
-// solidCallPropertyName reports whether call calls the member called name, as
-// `a.name()` or as `a["name"]()`.
-func solidCallPropertyName(call *shimast.CallExpression, name string) bool {
-  return readsStaticMember(stripParens(call.Expression), name)
 }
 
 // solidJSXChildrenEmpty reports whether the children render nothing. JSX drops

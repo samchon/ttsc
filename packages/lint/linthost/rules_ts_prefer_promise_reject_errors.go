@@ -53,7 +53,7 @@ func (preferPromiseRejectErrors) Check(ctx *Context, node *shimast.Node) {
 //
 // `node` is the AST node form of `call`, used for the parent walk.
 func preferPromiseRejectErrorsIsRejectCall(ctx *Context, call *shimast.CallExpression, node *shimast.Node) bool {
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if ok && method == "reject" {
     if readsGlobal(ctx, receiver, "Promise") != "" {
       return true
@@ -93,7 +93,7 @@ func preferPromiseRejectErrorsIsExecutorReject(ctx *Context, node, callee *shima
     if len(params) < 2 {
       continue
     }
-    if parameterIdentifierName(params[1]) == name && params[1] == declaration {
+    if identifierText(params[1].Name()) == name && params[1] == declaration {
       return true
     }
   }

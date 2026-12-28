@@ -113,7 +113,7 @@ func (useUnknownInCatchCallbackVariable) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (useUnknownInCatchCallbackVariable) Check(ctx *Context, node *shimast.Node) {
-  receiver, method, ok := promisePropertyAccessParts(node.Expression())
+  receiver, method, ok := memberParts(node.Expression())
   if !ok || (method != "catch" && method != "then") {
     return
   }

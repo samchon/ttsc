@@ -415,7 +415,7 @@ func noMisusedPromisesIsPromiseFinally(checker *shimchecker.Checker, node, expre
   if node.Kind != shimast.KindCallExpression {
     return false
   }
-  receiver, method, ok := promisePropertyAccessParts(expression)
+  receiver, method, ok := memberParts(expression)
   return ok && method == "finally" && isPromiseTypedExpression(checker, checker.GetTypeAtLocation(receiver))
 }
 
@@ -532,7 +532,7 @@ func noMisusedPromisesCheckAttribute(ctx *Context, node *shimast.Node) {
 }
 
 func noMisusedPromisesCheckInheritedMethods(ctx *Context, node *shimast.Node) {
-  heritage := noMisusedPromisesHeritage(node)
+  heritage := heritageTypes(node)
   if len(heritage) == 0 {
     return
   }
@@ -557,28 +557,6 @@ func noMisusedPromisesCheckInheritedMethods(ctx *Context, node *shimast.Node) {
       }
     }
   }
-}
-
-// noMisusedPromisesHeritage returns the types that a class or an interface
-// extends and implements.
-func noMisusedPromisesHeritage(node *shimast.Node) []*shimast.Node {
-  var clauses *shimast.NodeList
-  switch node.Kind {
-  case shimast.KindClassDeclaration:
-    clauses = node.AsClassDeclaration().HeritageClauses
-  case shimast.KindClassExpression:
-    clauses = node.AsClassExpression().HeritageClauses
-  case shimast.KindInterfaceDeclaration:
-    clauses = node.AsInterfaceDeclaration().HeritageClauses
-  }
-  if clauses == nil {
-    return nil
-  }
-  var heritage []*shimast.Node
-  for _, clause := range clauses.Nodes {
-    heritage = append(heritage, clause.AsHeritageClause().Types.Nodes...)
-  }
-  return heritage
 }
 
 // noMisusedPromisesCannotReturnThenable reports whether node is settled without

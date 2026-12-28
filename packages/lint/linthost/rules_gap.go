@@ -135,24 +135,6 @@ func (noDynamicDelete) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "Do not delete dynamically computed property keys.")
 }
 
-// isStaticPropertyKey reports whether the text of a key alone names one
-// property: a string, a template literal without a substitution, or a number,
-// also a negative one.
-func isStaticPropertyKey(node *shimast.Node) bool {
-  node = stripParens(node)
-  switch node.Kind {
-  case shimast.KindStringLiteral,
-    shimast.KindNoSubstitutionTemplateLiteral,
-    shimast.KindNumericLiteral:
-    return true
-  case shimast.KindPrefixUnaryExpression:
-    prefix := node.AsPrefixUnaryExpression()
-    operand := stripParens(prefix.Operand)
-    return prefix.Operator == shimast.KindMinusToken && operand.Kind == shimast.KindNumericLiteral
-  }
-  return false
-}
-
 // noNonNullAssertedNullishCoalescing: `foo! ?? bar` is contradictory. It is not
 // for a variable without a value so far, which only the assertion lets it read.
 // typescript-eslint strict: https://typescript-eslint.io/rules/no-non-null-asserted-nullish-coalescing/
@@ -291,19 +273,10 @@ func referencedTypeName(node *shimast.Node) *shimast.Node {
   if node.Kind == shimast.KindTypeReference {
     return node.AsTypeReferenceNode().TypeName
   }
-  if clause := node.Parent; clause.Kind == shimast.KindHeritageClause &&
-    (clause.AsHeritageClause().Token == shimast.KindImplementsKeyword ||
-      clause.Parent.Kind == shimast.KindInterfaceDeclaration) {
+  if isTypeOnlyHeritage(node) {
     return node.Expression()
   }
   return nil
-}
-
-// isHeritageType reports whether node is an entry of an `extends` or
-// `implements` clause, where only a name can stand: neither `T[]` nor a
-// primitive. The parser makes such an entry a type reference like any other.
-func isHeritageType(node *shimast.Node) bool {
-  return node.Parent != nil && node.Parent.Kind == shimast.KindHeritageClause
 }
 
 // noWrapperObjectTypes: prefer primitive type keywords over boxed object

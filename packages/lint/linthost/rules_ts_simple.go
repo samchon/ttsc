@@ -66,7 +66,7 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
     switch member.Kind {
     case shimast.KindConstructor:
       // A parameter property is an instance member.
-      return slices.ContainsFunc(member.Parameters(), isParameterProperty)
+      return hasParameterProperty(member)
     case shimast.KindClassStaticBlockDeclaration, shimast.KindSemicolonClassElement:
       return false
     }
@@ -82,13 +82,7 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
 // are intentionally polymorphic at runtime, so noExtraneousClass
 // should not fire on them.
 func classImplementsAnInterface(class *shimast.Node) bool {
-  var clauses *shimast.NodeList
-  if class.Kind == shimast.KindClassDeclaration {
-    clauses = class.AsClassDeclaration().HeritageClauses
-  } else {
-    clauses = class.AsClassExpression().HeritageClauses
-  }
-  return clauses != nil && slices.ContainsFunc(clauses.Nodes, func(clause *shimast.Node) bool {
+  return slices.ContainsFunc(heritageClauses(class), func(clause *shimast.Node) bool {
     return clause.AsHeritageClause().Token == shimast.KindImplementsKeyword
   })
 }

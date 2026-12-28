@@ -102,7 +102,7 @@ func preferStringStartsEndsWithBinary(
     return false
   }
   call := callNode.AsCallExpression()
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if !ok || method != "indexOf" && method != "lastIndexOf" {
     return false
   }
@@ -157,7 +157,7 @@ func preferStringStartsEndsWithRegexTest(
   if len(call.Arguments.Nodes) != 1 || preferStringStartsEndsWithSpreads(call.Arguments.Nodes) {
     return false
   }
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := memberParts(call.Expression)
   if !ok || method != "test" {
     return false
   }
@@ -246,7 +246,7 @@ func preferStringStartsEndsWithIsLengthMinusLength(ctx *Context, node, receiver,
   }
   binary := node.AsBinaryExpression()
   isLengthOf := func(length, text *shimast.Node) bool {
-    object, name, ok := promisePropertyAccessParts(length)
+    object, name, ok := memberParts(length)
     if !ok || name != "length" {
       return false
     }

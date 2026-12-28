@@ -604,7 +604,7 @@ func (noNewFunc) Visits() []shimast.Kind {
 func (noNewFunc) Check(ctx *Context, node *shimast.Node) {
   callee := node.Expression()
   if node.Kind == shimast.KindCallExpression {
-    if object, method, ok := promisePropertyAccessParts(callee); ok &&
+    if object, method, ok := memberParts(callee); ok &&
       (method == "call" || method == "apply" || method == "bind") {
       callee = object
     }
@@ -1391,7 +1391,7 @@ func (noUselessCall) Check(ctx *Context, node *shimast.Node) {
   if call == nil || call.Expression == nil || call.Arguments == nil {
     return
   }
-  function, method, ok := promisePropertyAccessParts(call.Expression)
+  function, method, ok := memberParts(call.Expression)
   if !ok || method != "call" && method != "apply" {
     return
   }
@@ -1694,7 +1694,7 @@ func (preferSpread) Check(ctx *Context, node *shimast.Node) {
   if call == nil || call.Expression == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 2 {
     return
   }
-  function, method, ok := promisePropertyAccessParts(call.Expression)
+  function, method, ok := memberParts(call.Expression)
   if !ok || method != "apply" {
     return
   }

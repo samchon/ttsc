@@ -527,7 +527,7 @@ func tanstackListedQueries(list *shimast.Node) []*shimast.Node {
     return list.AsArrayLiteralExpression().Elements.Nodes
   case shimast.KindCallExpression:
     call := list.AsCallExpression()
-    if solidCallPropertyName(call, "map") && call.Arguments != nil && len(call.Arguments.Nodes) != 0 {
+    if callsMember(call, "map") && call.Arguments != nil && len(call.Arguments.Nodes) != 0 {
       if mapper := stripParens(call.Arguments.Nodes[0]); isPlainFunction(mapper) {
         return returnedObjects(mapper.Body())
       }

@@ -545,11 +545,9 @@ func (walker *unicornConsistentFunctionScopingLexicalWalker) visitClassOuterPosi
   class *shimast.Node,
 ) {
   walker.visitDecorators(class)
-  if data := class.ClassLikeData(); data != nil && data.HeritageClauses != nil {
-    for _, clause := range data.HeritageClauses.Nodes {
-      if walker.visit(clause) {
-        return
-      }
+  for _, clause := range heritageClauses(class) {
+    if walker.visit(clause) {
+      return
     }
   }
   for _, member := range class.Members() {

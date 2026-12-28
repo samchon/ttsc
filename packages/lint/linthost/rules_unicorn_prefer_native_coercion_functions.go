@@ -34,7 +34,7 @@ func (unicornPreferNativeCoercionFunctions) Check(ctx *Context, node *shimast.No
   if len(params) != 1 {
     return
   }
-  paramName := parameterIdentifierName(params[0])
+  paramName := identifierText(params[0].Name())
   if paramName == "" {
     return
   }
