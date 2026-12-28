@@ -230,7 +230,11 @@ export namespace AuthoredGoTool {
           "utf8",
         );
       } catch (error) {
-        assert.equal((error as NodeJS.ErrnoException).code, "ENOENT");
+        // Go takes a file it cannot read for an empty one, a folder included.
+        assert.match(
+          (error as NodeJS.ErrnoException).code ?? "",
+          /^(?:EISDIR|ENOENT)$/,
+        );
       }
     return {
       file,
