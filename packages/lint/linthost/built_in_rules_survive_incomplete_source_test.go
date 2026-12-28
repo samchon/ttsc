@@ -18,13 +18,16 @@ import (
 // asked about the trees it really returns.
 //
 //  1. Take every source of the lint corpus whole, cut in half and as JavaScript,
-//     and drop or cut at each token of every statement in the syntax corpus.
-//  2. Lint all of them in one Program with every built-in rule enabled.
+//     and drop each token of every statement in the syntax corpus. Cut the
+//     statements off before each token and inside of literals, and add tokens
+//     without an end.
+//  2. Lint all of them in one Program with every built-in rule enabled, those of
+//     the formatter at a width that few lines fit.
 //  3. Require no recovered panic, and enough texts with and without an error.
 //
 // @evidence contracts/testing.md#behavioral-verification The production cycle runs each rule with the options the corpus gives it over parsed and bound files, with the checkers it asks for. A panic of a rule reaches the findings as an engine failure.
 // @evidence contracts/testing.md#independent-expectations No rule may panic, whatever it reports. The parser decides which texts hold an error.
-// @evidence contracts/testing.md#distinguishing-cases Each kind of syntax loses every one of its tokens once, which leaves out each child a rule can read. JavaScript gives the same syntax other nodes. What a rule reports on whole sources belongs to TestLintFixtureCorpus.
+// @evidence contracts/testing.md#distinguishing-cases Each kind of syntax loses every one of its tokens once, which leaves out each child a rule can read. A token that ends too early has a text its kind never has otherwise, such as `1e`. JavaScript gives the same syntax other nodes. What a rule reports on whole sources belongs to TestLintFixtureCorpus.
 // @evidence contracts/testing.md#execution-ownership One Go case owns every text. The project stays in memory.
 func TestBuiltInRulesSurviveIncompleteSource(t *testing.T) {
   runBesideOthers(t)
@@ -34,7 +37,7 @@ func TestBuiltInRulesSurviveIncompleteSource(t *testing.T) {
   }
   rules := map[string]any{}
   for name, rule := range registered.rules {
-    if isBuiltInFileRule(name, rule) {
+    if isBuiltInFileRule(name, rule) && !isFormatRuleName(name) {
       rules[name] = "error"
     }
   }
@@ -60,11 +63,14 @@ func TestBuiltInRulesSurviveIncompleteSource(t *testing.T) {
       pieces = pieces[1:]
     }
     for _, piece := range pieces {
-      for _, unit := range syntaxUnits(t, "/project/main"+source.ext, piece) {
-        for _, text := range []string{piece[:unit.start] + piece[unit.end:], piece[:unit.start]} {
-          files[fmt.Sprintf("token/%d%s", len(files), source.ext)] = text
-        }
+      for _, text := range brokenTexts(t, "/project/main"+source.ext, piece) {
+        files[fmt.Sprintf("token/%d%s", len(files), source.ext)] = text
       }
+    }
+  }
+  for _, ext := range []string{".ts", ".tsx", ".js"} {
+    for index, text := range unfinishedTokens(ext) {
+      files[fmt.Sprintf("unfinished/%d%s", index, ext)] = text
     }
   }
   // Each file is a module, so that the globals of one are not those of another.
@@ -80,7 +86,9 @@ func TestBuiltInRulesSurviveIncompleteSource(t *testing.T) {
   files["tsconfig.json"] = string(project)
 
   root := memoryProjectRoot(t)
-  store, err := parseExternalConfigStore(map[string]any{"rules": rules}, root)
+  // The narrow width sends the format rules into every layout they have.
+  format := map[string]any{"severity": "error", "printWidth": 20, "semi": false, "sortImports": true, "sortExports": true}
+  store, err := parseExternalConfigStore(map[string]any{"rules": rules, "format": format}, root)
   if err != nil {
     t.Fatal(err)
   }

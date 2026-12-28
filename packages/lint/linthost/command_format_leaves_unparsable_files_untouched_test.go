@@ -43,7 +43,8 @@ func (breakingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
 // computed from it can destroy what the user wrote.
 //
 //  1. Drop each token of every statement in the syntax corpus, and cut the
-//     statement off before that token.
+//     statement off before that token and inside of a literal. Add tokens without
+//     an end.
 //  2. Where that leaves an error, require the same text without a walk. Where it
 //     leaves other valid syntax, require every remaining token.
 //  3. Let a rule's own edit make the error, or drop a comment, and require the
@@ -67,6 +68,31 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
   formatter := memoryFormatter(map[string]any{})
   everyToken := func(t *testing.T, formatter fileFormatter) {
     broken, valid := 0, 0
+    check := func(path, text string) {
+      before := parseSourceText(t, path, text)
+      result := formatter.format(before)
+      if len(before.Diagnostics()) != 0 {
+        broken++
+        if result.text != text || result.walks != 0 || result.edits != 0 {
+          t.Errorf("an unparsable file was edited\nsource %q\ngot    %q", text, result.text)
+        }
+        return
+      }
+      valid++
+      if result.unsettled != nil || result.corrupted != nil || len(result.failures) != 0 {
+        t.Errorf("unsettled=%+v corrupted=%+v failures=%s\nsource %q\ngot    %q",
+          result.unsettled, result.corrupted, ruleFailureReport(result.failures), text, result.text)
+        return
+      }
+      if again := formatter.format(parseSourceText(t, path, result.text)); again.text != result.text {
+        t.Errorf("a second format changed the text\nsource %q\nfirst  %q\nsecond %q", text, result.text, again.text)
+      }
+    }
+    for _, ext := range []string{".ts", ".tsx"} {
+      for _, text := range unfinishedTokens(ext) {
+        check("/project/main"+ext, text)
+      }
+    }
     for _, source := range formatSyntaxCorpus() {
       path := "/project/main" + source.ext
       pieces := syntaxPieces(t, source)
@@ -74,27 +100,8 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
         pieces = pieces[1:]
       }
       for _, piece := range pieces {
-        for _, unit := range syntaxUnits(t, path, piece) {
-          for _, text := range []string{piece[:unit.start] + piece[unit.end:], piece[:unit.start]} {
-            before := parseSourceText(t, path, text)
-            result := formatter.format(before)
-            if len(before.Diagnostics()) != 0 {
-              broken++
-              if result.text != text || result.walks != 0 || result.edits != 0 {
-                t.Errorf("an unparsable file was edited\nsource %q\ngot    %q", text, result.text)
-              }
-              continue
-            }
-            valid++
-            if result.unsettled != nil || result.corrupted != nil || len(result.failures) != 0 {
-              t.Errorf("unsettled=%+v corrupted=%+v failures=%s\nsource %q\ngot    %q",
-                result.unsettled, result.corrupted, ruleFailureReport(result.failures), text, result.text)
-              continue
-            }
-            if again := formatter.format(parseSourceText(t, path, result.text)); again.text != result.text {
-              t.Errorf("a second format changed the text\nsource %q\nfirst  %q\nsecond %q", text, result.text, again.text)
-            }
-          }
+        for _, text := range brokenTexts(t, path, piece) {
+          check(path, text)
         }
       }
     }
