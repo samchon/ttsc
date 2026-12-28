@@ -6,6 +6,7 @@ import (
   "testing"
 
   shared "github.com/samchon/ttsc/packages/strip/test/internal/shared"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // TestConfigRejectsUnusableConfigFiles verifies that the strip driver names the
@@ -28,7 +29,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The loader and native JSON parsing run in the Go test process. Ambiguity ends before a candidate is evaluated, so no JavaScript or TypeScript config starts Node.
 func TestConfigRejectsUnusableConfigFiles(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
-  root := shared.StripRealpathIfPossible(shared.SeedProject(t, map[string]string{
+  root := pathidentity.Real(shared.SeedProject(t, map[string]string{
     "strip.config.yaml":           "calls: []\n",
     "broken.json":                 `{"calls":`,
     "array.json":                  `[]`,
@@ -69,7 +70,7 @@ func TestConfigRejectsUnusableConfigFiles(t *testing.T) {
       }
     }
     _, err := stripLoadStripConfigMapWithReporters(
-      configLoaderEdge{}, testCase.entry, root, tsconfig,
+      testCase.entry, root, tsconfig,
       func(file string) { reports += "input " + filepath.Base(file) }, proof("hash"), proof("path"),
       func() { reports += ", incomplete" },
     )

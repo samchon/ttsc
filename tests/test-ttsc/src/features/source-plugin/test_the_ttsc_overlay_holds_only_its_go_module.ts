@@ -18,7 +18,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * build again.
  *
  * 1. Find the package's Go sources by walking it, and require exactly those and
- *    four named files in the population of the package root. Require the root
+ *    five named files in the population of the package root. Require the root
  *    and every shim and bridge module as the overlay.
  * 2. Copy the root and require the same files and the same digest.
  * 3. Give a foreign module the same names and require all of its files.
@@ -40,6 +40,7 @@ export function test_the_ttsc_overlay_holds_only_its_go_module(): void {
     population,
     [
       ...sources,
+      "driver/configloader/config_evaluation.cjs",
       "driver/resolutioninputs/recorder.cjs",
       "go.mod",
       "go.sum",

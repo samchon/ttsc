@@ -74,7 +74,7 @@ func (plugin) CheckProgram(_ *driver.Program, ctx driver.PluginContext) error {
 }
 
 func prepareStrip(ctx driver.PluginContext) (*stripRewriter, error) {
-  config, err := loadStripConfigMap(nativeConfigLoaderEdge(), ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx)
+  config, err := loadStripConfigMap(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx)
   if err != nil {
     return nil, err
   }

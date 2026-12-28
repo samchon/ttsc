@@ -7,6 +7,7 @@ import (
   "testing"
 
   shared "github.com/samchon/ttsc/packages/strip/test/internal/shared"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // TestConfigReportsEveryObservedInputAndRejectedCandidate verifies that the
@@ -34,7 +35,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Unit entry TestConfigReportsEveryObservedInputAndRejectedCandidate is discovered in test/unit by `go test ./packages/strip/...`, the root `test:go` command. It runs the loader, shared discovery and JSON parsing in the Go process; no Node child, compiler or Program is involved.
 func TestConfigReportsEveryObservedInputAndRejectedCandidate(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
-  root := shared.StripRealpathIfPossible(t.TempDir())
+  root := pathidentity.Real(t.TempDir())
   nested := filepath.Join(root, "nested", "src")
   configPath := filepath.Join(root, "strip.config.json")
   shared.WriteFile(t, configPath, `{"calls":["trace"],"statements":["debugger"]}`)
@@ -49,7 +50,6 @@ func TestConfigReportsEveryObservedInputAndRejectedCandidate(t *testing.T) {
   realpaths := map[string]*string{}
   incomplete := 0
   config, err := stripLoadStripConfigMapWithReporters(
-    configLoaderEdge{},
     map[string]any{"transform": "@ttsc/strip"},
     nested,
     filepath.Join(nested, "tsconfig.json"),
@@ -120,7 +120,6 @@ func TestConfigReportsEveryObservedInputAndRejectedCandidate(t *testing.T) {
   inputs = nil
   hashes, realpaths = map[string]*string{}, map[string]*string{}
   _, err = stripLoadStripConfigMapWithReporters(
-    configLoaderEdge{},
     map[string]any{"transform": "@ttsc/strip"},
     nested,
     filepath.Join(nested, "tsconfig.json"),
@@ -142,7 +141,6 @@ func TestConfigReportsEveryObservedInputAndRejectedCandidate(t *testing.T) {
   shared.WriteFile(t, filepath.Join(root, "strip.config.js"), "")
   hashes, realpaths = map[string]*string{}, map[string]*string{}
   _, err = stripLoadStripConfigMapWithReporters(
-    configLoaderEdge{},
     map[string]any{"transform": "@ttsc/strip"},
     nested,
     filepath.Join(nested, "tsconfig.json"),

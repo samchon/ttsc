@@ -211,8 +211,8 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     assert.doesNotMatch(files["loader.mts"]!, /%CONFIG_/);
     const tsconfig = JSON.parse(files["tsconfig.json"]!);
     const slashed = (file: string) => file.replaceAll("\\", "/");
-    // TestLoaderModuleOptionFollowsTheConfigPackageType holds the native host to
-    // the same project.
+    // TestAConfigIsCompiledAsNodeRunsIt holds the native host to the same
+    // project.
     assert.deepEqual(
       tsconfig,
       {
