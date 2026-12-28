@@ -17,10 +17,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Offer the group of a plain project to a host that accepts and to one that
  *    refuses.
- * 2. Deliver a linked project by its link, by its real path and by its link
- *    again.
- * 3. Assert each delivery names files by its own spelling and reuses the inputs
- *    of that spelling.
+ * 2. Deliver a linked project by its link, by its real path and by its link again.
+ * 3. Assert each delivery names files by its own spelling and reuses the inputs of
+ *    that spelling.
  *
  * @evidence contracts/testing.md#behavioral-verification notifyWatchInputs delivers to a recording host, and its complete registrations are compared.
  * @evidence contracts/testing.md#independent-expectations The names of the inputs are literals below the delivered spelling. The host alone decides whether it takes a group.

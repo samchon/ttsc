@@ -15,8 +15,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * A dev server lives for days and may visit every package of a large
  * repository, so a map without a bound grows with each of them.
  *
- * 1. Select the projects of two sibling packages, and read the output directory
- *    of each.
+ * 1. Select the projects of two sibling packages, and read the output directory of
+ *    each.
  * 2. Fill the map to its bound, and ask for the oldest entry again.
  * 3. Add one more, and assert the untouched oldest entry alone is gone.
  *

@@ -6,8 +6,7 @@ import { createPassOnlyDeliveryFixture } from "../../internal/transform-project-
 
 /**
  * Verifies the first delivery of a module in the pass of its generation does
- * not prepare the environment of the native plugins again
- * (samchon/ttsc#1712).
+ * not prepare the environment of the native plugins again (samchon/ttsc#1712).
  *
  * The compile of this pass has just used that environment. A preparation for
  * each module asks the Go toolchain as often as a project has modules.

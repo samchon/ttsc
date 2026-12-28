@@ -55,9 +55,9 @@ import { sweepAbandonedWatchProbes } from "./sweepAbandonedWatchProbes";
  * @param options.timeout How long the watches may take to report ready, in
  *   milliseconds; `WATCH_PROBE_TIMEOUT_MS` when omitted.
  * @returns `ready`, which ends the opening wait on acknowledgment, failure or
- *   explicit closure without itself certifying success; `close`,
- *   which removes the registration and retires the broker after its last one,
- *   and throws the first cleanup failure; and `drain`, the broker's barrier.
+ *   explicit closure without itself certifying success; `close`, which removes
+ *   the registration and retires the broker after its last one, and throws the
+ *   first cleanup failure; and `drain`, the broker's barrier.
  * @evidence contracts/common.md#principled-implementation
  *   Opening paths map back to caller spellings, using native realpath or lexical
  *   fallback; duplicate resolved directories keep the last caller spelling.

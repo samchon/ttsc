@@ -14,8 +14,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies each name of one file keeps its own proof, although both lead to
- * the same bytes.
+ * Verifies each name of one file keeps its own proof, although both lead to the
+ * same bytes.
  *
  * A link can be pointed elsewhere. If the compiler could not prove what it read
  * through the link, the proof of the target says nothing about that name.

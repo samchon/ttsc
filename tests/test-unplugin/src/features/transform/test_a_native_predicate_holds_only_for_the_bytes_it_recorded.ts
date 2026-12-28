@@ -20,8 +20,8 @@ type Predicate = NonNullable<
 >[number];
 
 /**
- * Verifies the witness of a native plugin's input holds for the bytes, the
- * kind or the listing that it recorded, and for nothing that cannot be read.
+ * Verifies the witness of a native plugin's input holds for the bytes, the kind
+ * or the listing that it recorded, and for nothing that cannot be read.
  *
  * A native plugin reads its config by itself, so this witness alone tells when
  * a generation is out of date. A witness that holds without a look keeps an old
@@ -78,11 +78,7 @@ export function test_a_native_predicate_holds_only_for_the_bytes_it_recorded(): 
   });
   const file = witness("file", body, config);
   const entry = witness("entry", "file\0", config, "cache");
-  const folder = witness(
-    "directory",
-    "a\0file\0\0z\0directory\0",
-    members,
-  );
+  const folder = witness("directory", "a\0file\0\0z\0directory\0", members);
   const linked = witness("directory", `alias\0symlink\0${target}`, links);
   const absent = witness("optional-file", "missing\0", null, "cache");
 

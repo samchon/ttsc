@@ -204,9 +204,7 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
         handle.event("rename", null);
         handle.fail();
         if (handle.closed !== 1)
-          ledger.add(
-            new Error(`${scenario}: close attempts ${handle.closed}`),
-          );
+          ledger.add(new Error(`${scenario}: close attempts ${handle.closed}`));
       }
       for (const listener of polls) listener();
       if (observer.begin() !== sequence)

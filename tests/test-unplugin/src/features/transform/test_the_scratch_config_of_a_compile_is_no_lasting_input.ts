@@ -18,8 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 type Observation = ITtscCompilerTransformation.IInputObservation;
 
 /**
- * Verifies the generated config of a compile is left out of its lasting
- * inputs, and every other config stays in.
+ * Verifies the generated config of a compile is left out of its lasting inputs,
+ * and every other config stays in.
  *
  * The compiler reads that config and reports it. It is deleted after the
  * compile, so a generation that keeps it as an input is out of date at once.

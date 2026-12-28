@@ -67,10 +67,11 @@ export function test_a_raw_listing_keeps_the_bytes_and_the_kind_of_a_name(): voi
       .some((listed) => listed.equals(name));
     if (process.platform === "linux") assert.equal(kept, true);
     if (kept)
-      assert.deepEqual(
-        list().find((entry) => entry.name.equals(name))?.kinds,
-        [true, false, false],
-      );
+      assert.deepEqual(list().find((entry) => entry.name.equals(name))?.kinds, [
+        true,
+        false,
+        false,
+      ]);
   });
   ledger.throwIfFailed("the raw listing of a folder");
 }
