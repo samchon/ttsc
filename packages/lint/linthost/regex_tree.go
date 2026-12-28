@@ -72,7 +72,6 @@ type regexCharNode struct {
   CodePointState uint8
   Escaped        bool
   EscapedState   uint8
-  SurrogatePair  bool // JSON key present (always true when present)
   // AltKeyOrder marks Chars built by the char-code-to-simple-char
   // transform, whose JSON key order (kind before value) differs from
   // parser-built Chars. regexp-tree's equality is a JSON string compare,
@@ -85,8 +84,8 @@ type regexClassNode struct {
   Negative    bool
   Expressions []regexNode
   // Loc is the half-open rune span of the class in the parsed pattern
-  // body. Only the constructor-path surgical rewrite reads it; transforms
-  // and equality ignore it (regexp-tree equality also skips loc).
+  // body, for a rule that judges what stands around a class. Transforms and
+  // equality ignore it (regexp-tree equality also skips loc).
   LocStart int
   LocEnd   int
 }
@@ -167,11 +166,10 @@ type regexAssertionNode struct {
 
 // regexUnicodePropertyNode is `\p{...}` / `\P{...}` (u/v mode only).
 type regexUnicodePropertyNode struct {
-  Name      string
-  Value     string
-  Negative  bool
-  Shorthand bool
-  Binary    bool
+  Name     string
+  Value    string
+  Negative bool
+  Binary   bool
 }
 
 // regexClassSetNode is an opaque `v`-mode class that uses set notation
@@ -179,9 +177,7 @@ type regexUnicodePropertyNode struct {
 // never rewrites these; the node exists so a unicode-sets pattern parses
 // instead of being misread, and regenerates verbatim.
 type regexClassSetNode struct {
-  Raw      string
-  LocStart int
-  LocEnd   int
+  Raw string
 }
 
 func (*regexRegExpNode) isRegexNode()          {}
@@ -238,38 +234,21 @@ func regexGenerateNode(sb *strings.Builder, node regexNode) {
     regexGenerateNode(sb, n.Right)
   case *regexGroupNode:
     if n.Capturing {
+      sb.WriteByte('(')
       if n.Name != "" {
-        sb.WriteString("(?<")
-        if n.NameRaw != "" {
-          sb.WriteString(n.NameRaw)
-        } else {
-          sb.WriteString(n.Name)
-        }
-        sb.WriteByte('>')
-        regexGenerateNode(sb, n.Expression)
-        sb.WriteByte(')')
-      } else {
-        sb.WriteByte('(')
-        regexGenerateNode(sb, n.Expression)
-        sb.WriteByte(')')
+        sb.WriteString("?<" + n.NameRaw + ">")
       }
     } else {
       sb.WriteString("(?" + n.Modifiers + ":")
-      regexGenerateNode(sb, n.Expression)
-      sb.WriteByte(')')
     }
+    regexGenerateNode(sb, n.Expression)
+    sb.WriteByte(')')
   case *regexBackreferenceNode:
     if n.Kind == "number" {
       sb.WriteByte('\\')
       sb.WriteString(strconv.Itoa(n.Number))
     } else {
-      sb.WriteString("\\k<")
-      if n.ReferenceRaw != "" {
-        sb.WriteString(n.ReferenceRaw)
-      } else {
-        sb.WriteString(n.Reference)
-      }
-      sb.WriteByte('>')
+      sb.WriteString("\\k<" + n.ReferenceRaw + ">")
     }
   case *regexAssertionNode:
     switch n.Kind {
@@ -341,7 +320,7 @@ func regexGenerateNode(sb *strings.Builder, node regexNode) {
     } else {
       sb.WriteString("\\p{")
     }
-    if !n.Shorthand && !n.Binary {
+    if !n.Binary {
       sb.WriteString(n.Name)
       sb.WriteByte('=')
     }
@@ -353,9 +332,6 @@ func regexGenerateNode(sb *strings.Builder, node regexNode) {
 }
 
 func regexGenerateChar(sb *strings.Builder, n *regexCharNode) {
-  if n == nil {
-    return
-  }
   if n.Kind == "simple" {
     if n.EscapedState == regexFieldValue && n.Escaped {
       sb.WriteByte('\\')
@@ -376,7 +352,9 @@ func regexGenerateChar(sb *strings.Builder, n *regexCharNode) {
 // exactly the same node pairs regexp-tree's JSON.stringify-based equality
 // separates: field presence, NaN-vs-absent, and construction-site key order
 // all participate. It is only ever compared against other keys produced by
-// this function.
+// this function. Like the clone and the judge, it knows the nodes that
+// regexOptimizeLiteral works on, which have neither modifiers nor what the `u`
+// and `v` flags add.
 func regexEqualityKey(node regexNode) string {
   var sb strings.Builder
   regexEqualityKeyRec(&sb, node)
@@ -406,9 +384,6 @@ func regexEqualityKeyRec(sb *strings.Builder, node regexNode) {
     }
     if n.EscapedState == regexFieldValue {
       fmt.Fprintf(sb, "escaped:%t,", n.Escaped)
-    }
-    if n.SurrogatePair {
-      sb.WriteString("isSurrogatePair:true,")
     }
     sb.WriteByte('}')
   case *regexClassNode:
@@ -441,9 +416,6 @@ func regexEqualityKeyRec(sb *strings.Builder, node regexNode) {
     fmt.Fprintf(sb, "Group{capturing:%t,", n.Capturing)
     if n.Name != "" {
       fmt.Fprintf(sb, "name:%q,nameRaw:%q,", n.Name, n.NameRaw)
-    }
-    if n.Modifiers != "" {
-      fmt.Fprintf(sb, "modifiers:%s,", n.Modifiers)
     }
     if n.HasNumber {
       fmt.Fprintf(sb, "number:%d,", n.Number)
@@ -482,10 +454,6 @@ func regexEqualityKeyRec(sb *strings.Builder, node regexNode) {
     }
     regexEqualityKeyRec(sb, n.Assertion)
     sb.WriteByte('}')
-  case *regexUnicodePropertyNode:
-    fmt.Fprintf(sb, "UnicodeProperty{%q,%q,%t,%t,%t}", n.Name, n.Value, n.Negative, n.Shorthand, n.Binary)
-  case *regexClassSetNode:
-    fmt.Fprintf(sb, "ClassSet{%q}", n.Raw)
   }
 }
 
@@ -501,8 +469,6 @@ func regexCloneRegExp(re *regexRegExpNode) *regexRegExpNode {
 
 func regexCloneNode(node regexNode) regexNode {
   switch n := node.(type) {
-  case nil:
-    return nil
   case *regexCharNode:
     c := *n
     return &c
@@ -529,21 +495,12 @@ func regexCloneNode(node regexNode) regexNode {
   case *regexRepetitionNode:
     q := *n.Quantifier
     return &regexRepetitionNode{Expression: regexCloneNode(n.Expression), Quantifier: &q}
-  case *regexQuantifierNode:
-    c := *n
-    return &c
   case *regexAssertionNode:
     c := *n
     c.Assertion = regexCloneNode(n.Assertion)
     return &c
-  case *regexUnicodePropertyNode:
-    c := *n
-    return &c
-  case *regexClassSetNode:
-    c := *n
-    return &c
   }
-  return nil
+  return nil // An empty pattern, alternative or group.
 }
 
 func cloneRegexList(list []regexNode) []regexNode {
@@ -641,15 +598,10 @@ func regexParsePattern(pattern string, flags string, validateFlags bool) (*regex
     groupNames:      map[string]bool{},
     nextGroupNumber: 1,
   }
-  if err := p.prescanGroups(); err != nil {
-    return nil, err
-  }
+  p.prescanGroups()
   body, err := p.parseDisjunction(true)
   if err != nil {
     return nil, err
-  }
-  if p.pos < len(p.src) {
-    return nil, p.errorAt(p.pos, fmt.Sprintf("unexpected token %q", string(p.src[p.pos])))
   }
   return &regexRegExpNode{Body: body, Flags: normalizedFlags}, nil
 }
@@ -685,8 +637,9 @@ func (p *regexParser) errorEOF() error {
 
 // prescanGroups counts capturing groups and collects named-group names so
 // that `\1` and `\k<name>` resolve against the whole pattern (forward
-// references included), matching ECMAScript's two-phase resolution.
-func (p *regexParser) prescanGroups() error {
+// references included), matching ECMAScript's two-phase resolution. The parse
+// itself reports a name that is no name.
+func (p *regexParser) prescanGroups() {
   src := p.src
   for i := 0; i < len(src); i++ {
     switch src[i] {
@@ -715,14 +668,9 @@ func (p *regexParser) prescanGroups() error {
           for end < len(src) && src[end] != '>' {
             end++
           }
-          if end >= len(src) {
-            return p.errorEOF()
+          if name, _, err := p.decodeGroupName(src[i+3 : end]); err == nil {
+            p.groupNames[name] = true
           }
-          name, _, err := p.decodeGroupName(src[i+3 : end])
-          if err != nil {
-            return err
-          }
-          p.groupNames[name] = true
           p.groupCount++
           i = end
         }
@@ -732,7 +680,6 @@ func (p *regexParser) prescanGroups() error {
       }
     }
   }
-  return nil
 }
 
 // decodeGroupName validates a group-name rune slice and decodes \uXXXX /
@@ -741,8 +688,7 @@ func (p *regexParser) decodeGroupName(raw []rune) (string, string, error) {
   if len(raw) == 0 {
     return "", "", &regexParseError{Message: "empty capture group name"}
   }
-  var name strings.Builder
-  first := true
+  var name []rune
   for i := 0; i < len(raw); i++ {
     r := raw[i]
     if r == '\\' {
@@ -756,13 +702,16 @@ func (p *regexParser) decodeGroupName(raw []rune) (string, string, error) {
       r = decoded
       i += 1 + consumed
     }
-    if !isRegexIdentifierRune(r, first) {
+    if !isRegexIdentifierRune(r, len(name) == 0) {
       return "", "", &regexParseError{Message: fmt.Sprintf("invalid capture group name character %q", string(r))}
     }
-    name.WriteRune(r)
-    first = false
+    if last := len(name) - 1; last >= 0 && isLowSurrogate(int(r)) && isHighSurrogate(int(name[last])) {
+      name[last] = utf16.DecodeRune(name[last], r)
+      continue
+    }
+    name = append(name, r)
   }
-  return name.String(), string(raw), nil
+  return string(name), string(raw), nil
 }
 
 func isRegexIdentifierRune(r rune, first bool) bool {
@@ -784,28 +733,20 @@ func isRegexIdentifierRune(r rune, first bool) bool {
 // {X...} (brace form only when braces are allowed). Returns the rune, the
 // number of runes consumed after `\u`, and success.
 func decodeUnicodeEscapeBody(src []rune, allowBraces bool) (rune, int, bool) {
-  if len(src) >= 1 && src[0] == '{' && allowBraces {
-    end := 1
-    for end < len(src) && src[end] != '}' {
-      end++
-    }
-    if end >= len(src) || end == 1 {
-      return 0, 0, false
-    }
-    v, err := strconv.ParseInt(string(src[1:end]), 16, 64)
-    if err != nil || v > 0x10ffff {
-      return 0, 0, false
-    }
-    return rune(v), end + 1, true
+  start, end, consumed := 0, 4, 4
+  if allowBraces && len(src) > 0 && src[0] == '{' {
+    start, end = 1, slices.Index(src, '}')
+    consumed = end + 1
   }
-  if len(src) < 4 {
+  if end < start || end > len(src) {
     return 0, 0, false
   }
-  v, err := strconv.ParseInt(string(src[:4]), 16, 32)
-  if err != nil {
+  // Unlike ParseInt, ParseUint takes no sign: `\u+041` is a `u` and `+041`.
+  value, err := strconv.ParseUint(string(src[start:end]), 16, 32)
+  if err != nil || value > 0x10ffff {
     return 0, 0, false
   }
-  return rune(v), 4, true
+  return rune(value), consumed, true
 }
 
 // parseDisjunction parses `alt (| alt)*`. When top is true the disjunction
@@ -895,21 +836,27 @@ func (p *regexParser) parseQuantifier() (*regexQuantifierNode, error) {
     q = &regexQuantifierNode{Kind: string(p.src[p.pos]), Greedy: true, FieldOrder: "g"}
     p.pos++
   case '{':
-    from, to, hasTo, exact, length := scanRangeQuantifier(p.src[p.pos:])
+    from, to, length := scanRangeQuantifier(p.src[p.pos:])
     if length == 0 {
       return nil, nil
     }
-    if hasTo && !exact && to < from {
-      return nil, p.errorAt(p.pos, "quantifier range out of order")
+    // The digits are a quantifier also when their number is beyond any
+    // count, so a rule must not see them as text. The sums that merging
+    // makes stay in range as well.
+    var bounds [2]int
+    for i, digits := range []string{from, to} {
+      bound, err := strconv.ParseInt("0"+digits, 10, 32)
+      if err != nil {
+        return nil, p.errorAt(p.pos, "quantifier bound too large")
+      }
+      bounds[i] = int(bound)
     }
-    q = &regexQuantifierNode{Kind: "Range", From: from, Greedy: true, FieldOrder: "fg"}
-    if exact {
-      q.To = from
-      q.HasTo = true
-      q.FieldOrder = "ftg"
-    } else if hasTo {
-      q.To = to
-      q.HasTo = true
+    q = &regexQuantifierNode{Kind: "Range", From: bounds[0], Greedy: true, FieldOrder: "fg"}
+    if to != "" {
+      if bounds[1] < bounds[0] {
+        return nil, p.errorAt(p.pos, "quantifier range out of order")
+      }
+      q.setTo(bounds[1])
       q.FieldOrder = "ftg"
     }
     p.pos += length
@@ -923,44 +870,29 @@ func (p *regexParser) parseQuantifier() (*regexQuantifierNode, error) {
   return q, nil
 }
 
-// scanRangeQuantifier recognizes `{n}`, `{n,}`, `{n,m}` at the start of
-// src. Returns (from, to, hasTo, exact, consumedRunes); consumedRunes is 0
-// when the text is not a range quantifier.
-func scanRangeQuantifier(src []rune) (int, int, bool, bool, int) {
+// scanRangeQuantifier recognizes `{n}`, `{n,}` and `{n,m}` at the start of
+// src. It returns the digits of both bounds, which are the same for `{n}` and
+// lack the upper one for `{n,}`, and the number of runes, which is 0 when the
+// text is no quantifier.
+func scanRangeQuantifier(src []rune) (string, string, int) {
   i := 1
-  start := i
-  for i < len(src) && src[i] >= '0' && src[i] <= '9' {
+  digits := func() string {
+    start := i
+    for i < len(src) && src[i] >= '0' && src[i] <= '9' {
+      i++
+    }
+    return string(src[start:i])
+  }
+  from := digits()
+  to := from
+  if i < len(src) && src[i] == ',' {
     i++
+    to = digits()
   }
-  if i == start {
-    return 0, 0, false, false, 0
+  if from == "" || i >= len(src) || src[i] != '}' {
+    return "", "", 0
   }
-  from, err := strconv.Atoi(string(src[start:i]))
-  if err != nil {
-    return 0, 0, false, false, 0
-  }
-  if i < len(src) && src[i] == '}' {
-    return from, 0, false, true, i + 1
-  }
-  if i >= len(src) || src[i] != ',' {
-    return 0, 0, false, false, 0
-  }
-  i++
-  if i < len(src) && src[i] == '}' {
-    return from, 0, false, false, i + 1
-  }
-  start = i
-  for i < len(src) && src[i] >= '0' && src[i] <= '9' {
-    i++
-  }
-  if i == start || i >= len(src) || src[i] != '}' {
-    return 0, 0, false, false, 0
-  }
-  to, err := strconv.Atoi(string(src[start:i]))
-  if err != nil {
-    return 0, 0, false, false, 0
-  }
-  return from, to, true, false, i + 1
+  return from, to, i + 1
 }
 
 // parseAtom parses one atom. The second result reports whether the atom is
@@ -988,7 +920,7 @@ func (p *regexParser) parseAtom() (regexNode, bool, error) {
   case '*', '+', '?':
     return nil, false, p.errorAt(p.pos, fmt.Sprintf("unexpected token %q", string(r)))
   case '{':
-    if _, _, _, _, length := scanRangeQuantifier(p.src[p.pos:]); length > 0 {
+    if _, _, length := scanRangeQuantifier(p.src[p.pos:]); length > 0 {
       return nil, false, p.errorAt(p.pos, fmt.Sprintf("unexpected token %q", string(p.src[p.pos:p.pos+length])))
     }
     p.pos++
@@ -996,15 +928,11 @@ func (p *regexParser) parseAtom() (regexNode, bool, error) {
   default:
     // `]` and `}` are literal pattern characters per Annex B.
     p.pos++
-    return regexPatternChar(r), true, nil
+    return simpleChar(r), true, nil
   }
 }
 
-// regexPatternChar builds a plain unescaped Char for a literal rune.
-func regexPatternChar(r rune) *regexCharNode {
-  return simpleChar(r)
-}
-
+// simpleChar builds a plain unescaped Char for a literal rune.
 func simpleChar(r rune) *regexCharNode {
   return &regexCharNode{
     Value: string(r), Kind: "simple",
@@ -1245,11 +1173,7 @@ func (p *regexParser) parseEscape(inClass bool) (regexNode, bool, error) {
     p.pos++
     return escapedSimpleChar('x'), true, nil
   case 'u':
-    node, ok, err := p.parseUnicodeEscape()
-    if err != nil {
-      return nil, false, err
-    }
-    if ok {
+    if node := p.parseUnicodeEscape(); node != nil {
       return node, true, nil
     }
     if p.uMode || p.vMode {
@@ -1353,14 +1277,14 @@ func (p *regexParser) parseLegacyOctal() (regexNode, bool, error) {
 }
 
 // parseUnicodeEscape handles `\uXXXX` and, in u/v mode, `\u{...}` plus
-// surrogate-pair combining. Positioned on the `u`. Returns ok=false when
-// the escape body is malformed (Annex B identity fallback).
-func (p *regexParser) parseUnicodeEscape() (regexNode, bool, error) {
+// surrogate-pair combining. Positioned on the `u`. Returns nil when the
+// escape body is malformed (Annex B identity fallback).
+func (p *regexParser) parseUnicodeEscape() *regexCharNode {
   braces := p.uMode || p.vMode
   body := p.src[p.pos+1:]
   r, consumed, ok := decodeUnicodeEscapeBody(body, braces)
   if !ok {
-    return nil, false, nil
+    return nil
   }
   raw := "\\u" + string(body[:consumed])
   if braces && consumed >= 1 && body[0] != '{' && isHighSurrogate(int(r)) {
@@ -1377,8 +1301,7 @@ func (p *regexParser) parseUnicodeEscape() (regexNode, bool, error) {
           Value: value, Kind: "unicode",
           Symbol: string(rune(combined)), SymbolState: regexFieldValue,
           CodePoint: combined, CodePointState: regexFieldValue,
-          SurrogatePair: true,
-        }, true, nil
+        }
       }
     }
   }
@@ -1387,7 +1310,7 @@ func (p *regexParser) parseUnicodeEscape() (regexNode, bool, error) {
     Value: raw, Kind: "unicode",
     Symbol: string(r), SymbolState: regexFieldValue,
     CodePoint: int(r), CodePointState: regexFieldValue,
-  }, true, nil
+  }
 }
 
 // parseUnicodeProperty parses `\p{...}` / `\P{...}` bodies. Positioned on
@@ -1549,7 +1472,7 @@ func (p *regexParser) tryParseOpaqueClassSet() (regexNode, bool, error) {
           return nil, false, nil
         }
         raw := string(p.src[p.pos : i+1])
-        node := &regexClassSetNode{Raw: raw, LocStart: p.pos, LocEnd: i + 1}
+        node := &regexClassSetNode{Raw: raw}
         p.pos = i + 1
         return node, true, nil
       }
@@ -1595,14 +1518,3 @@ func isOctalDigit(r rune) bool {
 
 func isHighSurrogate(cp int) bool { return cp >= 0xd800 && cp <= 0xdbff }
 func isLowSurrogate(cp int) bool  { return cp >= 0xdc00 && cp <= 0xdfff }
-
-// regexUTF16Length measures a string in UTF-16 code units, matching the
-// JavaScript String#length the upstream optimizer's shorter-or-equal
-// rollback guard compares.
-func regexUTF16Length(s string) int {
-  n := 0
-  for _, r := range s {
-    n += utf16.RuneLen(r)
-  }
-  return n
-}
