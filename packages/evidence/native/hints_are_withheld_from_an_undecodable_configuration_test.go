@@ -11,7 +11,7 @@ import (
  * corpus — one consequence rather than a second code path. Pinned so the
  * absence is attributed to the gate rather than read as a decoding quirk.
  *
- *  1. Configure the rule with an unsupported artifact type.
+ *  1. Configure the rule with an unsupported artifact type and nothing else wrong.
  *  2. Run it.
  *  3. Assert it reports and publishes no corpus.
  *
@@ -23,7 +23,11 @@ import (
 func TestHintsAreWithheldFromAnUndecodableConfiguration(t *testing.T) {
   hints, messages := runGraphHints(t, map[string]string{
     "docs/pricing.md": "## Sale Price {#sale-price}\n",
-  }, `{"claims":[{"type":"nonsense","files":["docs/**"]}]}`)
+  }, `{"claims":[{
+    "type":"nonsense",
+    "files":["docs/**"],
+    "reference":{"type":"markdown","files":["docs/**"]}
+  }]}`)
   assertReported(t, messages, "unsupported artifact type 'nonsense'")
   if len(hints) != 0 {
     t.Fatalf("expected no corpus, got %d hints", len(hints))
