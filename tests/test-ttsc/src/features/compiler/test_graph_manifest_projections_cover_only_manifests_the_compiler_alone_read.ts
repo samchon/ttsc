@@ -22,7 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Write manifests the compiler read as package metadata, one it imported as a
  *    JSON module, one in the configuration chain, a content mapper's, one
- *    edited after its read, one whose read failed, and a source file.
+ *    edited after its read, one removed after it, one that is no JSON object,
+ *    one whose read failed, and a source file.
  * 2. Project a graph recording each read.
  * 3. Only the metadata manifests carry the projection of the line's members; a
  *    differently cased member spelling counts as the member under a
@@ -31,7 +32,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The producer step runs on real manifests on disk and a graph shaped as the built-in host reports it.
  * @evidence contracts/testing.md#independent-expectations Each expected projection is the line's projection of the bytes the test wrote; the excluded reads follow from who else reads each file, written literally.
- * @evidence contracts/testing.md#distinguishing-cases A metadata read, an imported module, a config, a mapper manifest, a moved file, a failed read, a non-manifest, a case-variant member spelling and an empty graph each exercise one decision.
+ * @evidence contracts/testing.md#distinguishing-cases A metadata read, an imported module, a config, a mapper manifest, a moved file, a removed file, a manifest without a projection, a failed read, a non-manifest, a case-variant member spelling and an empty graph each exercise one decision.
  * @evidence contracts/testing.md#execution-ownership Unit test over a temporary directory; no compiler, host or Go build runs.
  */
 export function test_graph_manifest_projections_cover_only_manifests_the_compiler_alone_read(): void {
@@ -56,6 +57,8 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
     mapper: write("node_modules/mapper/package.json", { name: "mapper" }),
     moved: write("node_modules/moved/package.json", { name: "moved" }),
     source: write("src/main.ts", "export {};\n"),
+    removed: write("node_modules/removed/package.json", { name: "removed" }),
+    list: write("node_modules/list/package.json", '["name"]'),
   };
   const recorded = Object.fromEntries(
     Object.entries(bytes).map(([name, value]) => [
@@ -64,6 +67,7 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
     ]),
   );
   write("node_modules/moved/package.json", { name: "moved", description: "y" });
+  fs.rmSync(path.join(root, "node_modules/removed/package.json"));
   const read = (
     hash: string,
   ): ITtscCompilerTransformation.IInputObservation => ({
@@ -81,6 +85,8 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
       "base/package.json": read(recorded.config!),
       "node_modules/mapper/package.json": read(recorded.mapper!),
       "node_modules/moved/package.json": read(recorded.moved!),
+      "node_modules/removed/package.json": read(recorded.removed!),
+      "node_modules/list/package.json": read(recorded.list!),
       "node_modules/absent/package.json": { readFile: { ok: false } },
       "src/main.ts": read(recorded.source!),
     },
@@ -98,6 +104,8 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
     ["base/package.json", undefined],
     ["node_modules/mapper/package.json", undefined],
     ["node_modules/moved/package.json", undefined],
+    ["node_modules/removed/package.json", undefined],
+    ["node_modules/list/package.json", undefined],
     ["src/main.ts", undefined],
   ] as const)
     ledger.row(file, () => {

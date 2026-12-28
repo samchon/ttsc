@@ -29,11 +29,12 @@ import { answerCommands } from "../../internal/answerCommands";
  * 3. Answer with every failure and every foreign shape; none is kept. A probe that
  *    is stopped at its deadline is an error, not an answer. Probe runtimes no
  *    record can name, which must not even be read for one.
- * 4. Select the first candidate that is a Node with hooks.
+ * 4. Select the first candidate that is a Node with hooks. Ask no candidate twice,
+ *    and select none when none qualifies.
  *
  * @evidence contracts/testing.md#behavioral-verification The production probe and selector run against real files and a real record store, and the probe's own program is executed.
  * @evidence contracts/testing.md#independent-expectations The request and features are literals. Each number of probes follows from what the row changed.
- * @evidence contracts/testing.md#distinguishing-cases Spawn errors, signals, statuses, malformed, empty and mistyped answers, a relative or foreign executable, a runtime replaced meanwhile, options that load no code, select files or preload a trusted module, a preload graph that differs, a preload edited under one name, a link led to a twin, bare and relative names in two folders, and a candidate that appears later.
+ * @evidence contracts/testing.md#distinguishing-cases Spawn errors, signals, statuses, malformed, empty and mistyped answers, a relative or foreign executable, a runtime replaced meanwhile, options that load no code, select files or preload a trusted module, a preload graph that differs, a preload edited under one name, a link led to a twin, bare and relative names in two folders, a candidate that appears later, one candidate under two names and no candidate at all.
  * @evidence contracts/testing.md#execution-ownership A unit over one private folder; every probe is answered here, so no process starts.
  */
 export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime(): void {
@@ -476,5 +477,28 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
     stopped,
     "a slow Node is not exchanged for another one",
   );
+  const only = write("third/candidate", "third");
+  const asked: string[] = [];
+  const none = (command: answerCommands.ICommand): answerCommands.IReply => {
+    asked.push(command.binary);
+    return {};
+  };
+  assert.equal(
+    answerCommands(
+      none,
+      () =>
+        resolveNodeBinary(
+          { ...clean, TTSC_NODE_BINARY: only },
+          second,
+          identities,
+          undefined,
+          only,
+        ),
+      none,
+    ),
+    undefined,
+  );
+  assert.equal(asked.filter((binary) => binary === only).length, 1);
+  assert.equal(asked.at(-1), "node", "the search path is the last resort");
   ledger.throwIfFailed("Runtimes were probed or believed wrongly");
 }

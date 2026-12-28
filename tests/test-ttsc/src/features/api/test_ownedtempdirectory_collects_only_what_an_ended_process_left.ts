@@ -136,6 +136,7 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
   const account = fs.statSync(parent).uid + 1;
   OwnedTempDirectory.collect(parent, undefined, account);
   assert.equal(listing().length, expected.length + abandoned.length);
+  OwnedTempDirectory.collect(path.join(parent, "absent"));
   OwnedTempDirectory.collect(parent, 1);
   assert.equal(listing().length, expected.length + abandoned.length - 1);
   // The time limit may end a pass early; each pass removes at least one.
