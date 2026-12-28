@@ -271,7 +271,7 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
     },
     {
       name: "inline-project",
-      proof: /supported selected configuration directory/,
+      proof: /Unsupported or incomplete compiler inspection option: --project=/,
       asked: false,
       args: (root) => ["--project=" + path.join(root, "tsconfig.json")],
     },
