@@ -48,7 +48,10 @@ export function openWatchClient(
 export function openWatchWorker(
   topology: Partial<WatchTopology>,
   options: WatchTopologyWorkerProtocol.Options = { cwd: "/", files: [] },
-) {
+): {
+  port: AuthoredWatchPort;
+  tell: ConstructorParameters<typeof WatchTopology>[1];
+} {
   const port = new AuthoredWatchPort();
   let tell!: ConstructorParameters<typeof WatchTopology>[1];
   openWatchTopology(

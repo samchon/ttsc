@@ -13,6 +13,48 @@ import type { loadProjectPlugins } from "../../../../packages/ttsc/src/plugin/in
 import type { ITtscLoadedNativePlugin } from "../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../utils/src/TestProject";
 
+/** What a supplied process answers, or fails with. */
+type Reply = Partial<ResidentCheckResult> | Error;
+
+/** The session of {@link authorResidentCompiler}, with what it recorded. */
+interface AuthoredResidentCompiler {
+  /** What a process answers next, in order. */
+  answer: (name: string, ...next: Reply[]) => void;
+  at: (...parts: string[]) => string;
+  close: () => ReturnType<ResidentCheckWatchSession["close"]>;
+  compiler: string;
+  dispose: () => ReturnType<ResidentCheckWatchSession["dispose"]>;
+  index: string;
+  /** The files of the installed package that hold the compiler. */
+  installation: string;
+  judgeRewrite: (
+    file: string,
+  ) => ReturnType<ResidentCheckWatchSession["judgeRewrite"]>;
+  log: string[];
+  /** Where the last cycle's unresolved imports are looked for. */
+  lookups: () => ReturnType<ResidentCheckWatchSession["unresolvedLookups"]>;
+  other: string;
+  /** Whether the last compiler run found a state of an earlier one. */
+  resumed: () => boolean;
+  run: (
+    change: ResidentCheckWatchChange,
+    options?: RunBuildOptions,
+  ) => ReturnType<ResidentCheckWatchSession["run"]>;
+  setProgram: (files: readonly string[]) => void;
+  setStatus: (next: number) => void;
+  /** Whether every file seems to stay as it was last seen. */
+  setStill: (next: boolean) => void;
+  /** The files one cycle asked about to prove its compiler. */
+  stamped: string[];
+  starts: ResidentCheckProcessOptions[];
+  state: () => string | undefined;
+  /** What one cycle asked and started, in order. */
+  steps: (
+    change: ResidentCheckWatchChange,
+    options?: RunBuildOptions,
+  ) => Promise<string[]>;
+}
+
 /**
  * A watch session over an installed compiler, whose log names each process it
  * starts, asks and ends, in order.
@@ -38,8 +80,7 @@ export function authorResidentCompiler(
     /** Whether a workspace package `engine` stands beside the project. */
     workspace?: true;
   } = {},
-) {
-  type Reply = Partial<ResidentCheckResult> | Error;
+): AuthoredResidentCompiler {
   const platform = `typescript-${process.platform}-${process.arch}`;
   const windows = process.platform === "win32";
   const executable = windows ? "tsc.exe" : "tsc";
@@ -78,7 +119,6 @@ export function authorResidentCompiler(
     }),
   );
   const at = (...parts: string[]): string => path.join(root, ...parts);
-  /** The files of the installed package that hold the compiler. */
   const installation = path.join("node_modules", "@typescript", platform);
   const compiler = at(installation, "lib", executable);
   const helper = at("bin", "ttsc");
@@ -238,35 +278,26 @@ export function authorResidentCompiler(
     );
   };
   return {
-    /** What a process answers next, in order. */
-    answer: (name: string, ...next: Reply[]) => replies.set(name, next),
+    answer: (name, ...next) => void replies.set(name, next),
     at,
     close: () => session.close(),
     compiler,
     dispose: () => session.dispose(),
     index,
     installation,
-    judgeRewrite: (file: string) => session.judgeRewrite(file),
+    judgeRewrite: (file) => session.judgeRewrite(file),
     log,
-    /** Where the last cycle's unresolved imports are looked for. */
     lookups: () => session.unresolvedLookups(),
     other,
-    /** Whether the last compiler run found a state of an earlier one. */
     resumed: () => resumed,
     run,
-    setProgram: (files: readonly string[]) => (program = files),
-    setStatus: (next: number) => (status = next),
-    /** Whether every file seems to stay as it was last seen. */
-    setStill: (next: boolean) => (still = next),
-    /** The files one cycle asked about to prove its compiler. */
+    setProgram: (files) => void (program = files),
+    setStatus: (next) => void (status = next),
+    setStill: (next) => void (still = next),
     stamped,
     starts,
     state: () => state,
-    /** What one cycle asked and started, in order. */
-    steps: async (
-      change: ResidentCheckWatchChange,
-      options?: RunBuildOptions,
-    ): Promise<string[]> => {
+    steps: async (change, options) => {
       await run(change, options);
       return [...log];
     },
