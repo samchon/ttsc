@@ -10,7 +10,15 @@ import platformPackage from "../../packages/ttsc/build/platform-package.cjs";
 
 const BASE = "8561f94cc73da76c7d34a676c58d0732873f2be1";
 const KEYS = ["failures", "issue", "moved", "os", "revert", "tests", "with"];
-const TREE = ["benchmarks", "config", "packages", "tests", "website"];
+// go.work names modules, and the base has other ones than this branch.
+const TREE = [
+  "benchmarks",
+  "config",
+  "go.work",
+  "packages",
+  "tests",
+  "website",
+];
 const folder = path.dirname(fileURLToPath(import.meta.url));
 const WORKERS = fs
   .readdirSync(folder)

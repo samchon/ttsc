@@ -126,6 +126,9 @@ jobs:
           CGO_ENABLED: "0"
           RELEASE: v0.41.2
         run: |
+          # The playground takes typia from node_modules, which this job does not
+          # install. Go reads that replacement for every package of go.work.
+          go work edit -dropuse=./website/compiler
           failed=""
           compile() {
             local name=$1
