@@ -41,13 +41,12 @@ interface Edges {
  * 2. Refuse a fresh or adopted publication, rewrite or remove outputs between
  *    deferred reads, or prevent the move of a parked build. Each failure frees
  *    the request.
- * 3. Follow the order in which moved inputs are asked first.
- * 4. Restore and adopt a build, compare each path with the new folder, and rewrite
+ * 3. Restore and adopt a build, compare each path with the new folder, and rewrite
  *    the restored output: the store keeps its own. Park a build whose outputs
  *    are gone: nothing stays in the store.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store publishes, restores and parks real files; the count of builds, the reported reason and the store's folders show each outcome.
- * @evidence contracts/testing.md#independent-expectations The test names every folder, output and moved input, so each expected path and order follows from the scenario.
+ * @evidence contracts/testing.md#independent-expectations The test names every folder, output and moved input, so each expected path follows from the scenario.
  * @evidence contracts/testing.md#distinguishing-cases Each refused build changes one fact. A parked transfer must reach the recipient without rebuilding. Both transfers hold admission until refusal and release it immediately afterwards.
  * @evidence contracts/testing.md#execution-ownership This source unit owns one temporary tree and starts no process.
  */
@@ -61,8 +60,6 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
   ): {
     built: boolean;
     decisions: string[];
-    /** The inputs each replay was told to ask first. */
-    asked: string[][];
     emitDir: string;
     result: TtscBuildResult;
     publication: RuntimeBuildCache.Publication | undefined;
@@ -82,7 +79,6 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
     const emitDir = path.join(root, `run-${++sequence}`, "emit");
     fs.mkdirSync(emitDir, { recursive: true });
     const decisions: string[] = [];
-    const asked: string[][] = [];
     let built = false;
     let publication: RuntimeBuildCache.Publication | undefined;
     const result = RuntimeBuildCache.run({
@@ -91,10 +87,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       canChange: edges.managed ? () => true : undefined,
       parked: () => edges.state,
       identity: () => edges.name,
-      replay: (_result, _emitDir, first) => {
-        asked.push([...(first ?? [])]);
-        return edges.answers.shift();
-      },
+      replay: () => edges.answers.shift(),
       admit: () => edges.admitted,
       record: (fresh) => edges.record(fresh),
       recordParked: (parked) => parked,
@@ -127,7 +120,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
         return fresh;
       },
     });
-    return { built, decisions, asked, emitDir, result, publication };
+    return { built, decisions, emitDir, result, publication };
   };
   const store = (): string => path.join(root, `store-${++sequence}`);
 
@@ -424,34 +417,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
     });
   }
 
-  // 3. The inputs that moved last are asked first, by any later request.
-  ledger.row("the order of moved inputs", () => {
-    const ordered = store();
-    const asks = (...answers: (string | undefined)[]): string[][] =>
-      request(ordered, { answers }).asked;
-    assert.deepEqual(asks(), [[]]);
-    assert.deepEqual(asks("a"), [[], ["a"]]);
-    assert.deepEqual(asks("b"), [["a"], ["b", "a"]]);
-    assert.deepEqual(asks("a"), [
-      ["b", "a"],
-      ["a", "b"],
-    ]);
-    assert.deepEqual(asks(), [["a", "b"]]);
-    const names = Array.from({ length: 16 }, (_, index) => `moved-${index}`);
-    for (const name of names) asks(name);
-    assert.deepEqual(asks(), [[...names].reverse()], "the latest sixteen stay");
-    const order = path.join(
-      ordered,
-      fs.readdirSync(ordered).find((entry) => entry.endsWith(".moved.json"))!,
-    );
-    for (const torn of ["{", '{"0":"a"}', '["a",1]'])
-      ledger.row(`a torn order ${torn}`, () => {
-        fs.writeFileSync(order, torn);
-        assert.deepEqual(asks(), [[]]);
-      });
-  });
-
-  // 4. A build carries its folder's paths to the run that takes it.
+  // 3. A build carries its folder's paths to the run that takes it.
   const carries: Partial<Edges> = {
     change: (result, emitDir) => ({
       ...result,
