@@ -119,7 +119,7 @@ func TestLoadedProgramRestsWithItsAnswer(t *testing.T) {
       if step.declined {
         continue
       }
-      if rested := reflect.ValueOf(held.compilation).Elem().FieldByName("rested").Bool(); rested != step.rested {
+      if rested := heldField(held, "rested", reflect.Value.Bool); rested != step.rested {
         t.Errorf("%s: rested=%t, want %t", step.name, rested, step.rested)
       }
     }

@@ -240,9 +240,7 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
       synctest.Wait()
       return answer
     }
-    program := func() uintptr {
-      return reflect.ValueOf(held.compilation).Elem().FieldByName("program").Pointer()
-    }
+    program := func() uintptr { return heldField(held, "program", reflect.Value.Pointer) }
     // Only a file to check gives the rested Program its checkers back.
     edit := func(text string) {
       if err := os.WriteFile(filepath.Join(root, "main.ts"), []byte(text), 0o644); err != nil {
@@ -292,6 +290,16 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
   })
 }
 
+// heldField reads one field of the held compilation under the lock that a
+// request and a release take. synctest.Wait shows a test what came before it,
+// but does not order the test's read before a later release (samchon/ttsc#3650).
+// read takes the value out of the field, so it runs under the lock too.
+func heldField[T any](held *state, name string, read func(reflect.Value) T) T {
+  held.mutex.Lock()
+  defer held.mutex.Unlock()
+  return read(reflect.ValueOf(held.compilation).Elem().FieldByName(name))
+}
+
 // TestServeKeepsAReleaseOutOfARequest verifies a release and a request that
 // meet take turns, since both move the one compilation, and that a release
 // holds up no shutdown.
@@ -337,7 +345,7 @@ func TestServeKeepsAReleaseOutOfARequest(t *testing.T) {
     t.Fatalf("the build: %+v", answer)
   }
   <-released
-  if !reflect.ValueOf(held.compilation).Elem().FieldByName("rested").Bool() {
+  if !heldField(held, "rested", reflect.Value.Bool) {
     t.Error("the release did not wait for the build")
   }
 
