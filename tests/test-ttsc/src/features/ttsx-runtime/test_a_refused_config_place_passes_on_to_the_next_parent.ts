@@ -35,6 +35,7 @@ export function test_a_refused_config_place_passes_on_to_the_next_parent(): void
     "scripts/tool.ts": "export const tool = 1;\n",
   });
   const run = path.join(root, "run");
+  fs.mkdirSync(run);
 
   // 1.
   const failure = (code: string) => Object.assign(new Error(code), { code });
