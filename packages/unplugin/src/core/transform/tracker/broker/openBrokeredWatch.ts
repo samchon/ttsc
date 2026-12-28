@@ -3,6 +3,7 @@ import path from "node:path";
 import { CallbackScope } from "ttsc/internal/callback-scope";
 
 import type { TtscTransformFilesystemOperations } from "../../filesystem/TtscTransformFilesystemOperations";
+import { ExitRemoval } from "../../utils/ExitRemoval";
 import { ProcessOwner } from "../../utils/ProcessOwner";
 import { stopWatchHelper } from "../stopWatchHelper";
 import { WATCH_BROKER } from "./WATCH_BROKER";
@@ -273,12 +274,9 @@ const PROBE_DIRECTORIES = new Map<string, string>();
 /**
  * The directory below `probeRoot`'s tool cache where the broker writes its
  * probes, named after this process so a later process can remove it once this
- * one is gone (`WATCH_PROBE_DIRECTORY_PREFIX`). It is removed when this process
- * exits, and a stale one is swept before it is named.
- *
- * One exit listener removes every probe directory of the process: a listener
- * per project root would add one for each project a process watches, past the
- * count at which Node warns of a leak.
+ * one is gone (`WATCH_PROBE_DIRECTORY_PREFIX`). A stale one is swept before it
+ * is named. All threads of the process share it, so `ExitRemoval` removes it
+ * with the process and not with the thread that named it (samchon/ttsc#3932).
  */
 function probeDirectory(probeRoot: string): string {
   const existing = PROBE_DIRECTORIES.get(probeRoot);
@@ -290,17 +288,7 @@ function probeDirectory(probeRoot: string): string {
     parent,
     `${WATCH_PROBE_DIRECTORY_PREFIX}${ProcessOwner.name()}`,
   );
-  if (PROBE_DIRECTORIES.size === 0) {
-    process.once("exit", () => {
-      for (const opened of PROBE_DIRECTORIES.values()) {
-        try {
-          fs.rmSync(opened, { force: true, recursive: true });
-        } catch {
-          // A directory left behind is swept by the next process to probe.
-        }
-      }
-    });
-  }
+  ExitRemoval.register(directory);
   PROBE_DIRECTORIES.set(probeRoot, directory);
   return directory;
 }
