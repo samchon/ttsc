@@ -1,7 +1,6 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
-import { hasErrorCode } from "./core/hasErrorCode";
 import {
   ORIGINAL_WORKER_TRANSFORMER_KEY,
   WORKER_TRANSFORM_EVIDENCE_KEY,
@@ -35,20 +34,23 @@ function loadOriginalTransformer(
     typeof projectRoot === "string" && projectRoot.length !== 0
       ? createRequire(path.join(path.resolve(projectRoot), "package.json"))
       : undefined;
+  let failure: unknown;
   if (project !== undefined) {
-    let resolved: string | undefined;
     try {
-      resolved = project.resolve(specifier);
+      return project(project.resolve(specifier)) as OriginalWorkerTransformer;
     } catch (error) {
-      // Only a project that lacks the worker takes the adapter's own. A package
-      // that closes the path is there, and reports that itself (#3628).
-      if (!hasErrorCode(error, "MODULE_NOT_FOUND")) throw error;
+      // The adapter's own copy runs instead, if there is one.
+      failure = error;
     }
-    // A worker that is there and fails to start says so itself.
-    if (resolved !== undefined)
-      return project(resolved) as OriginalWorkerTransformer;
   }
-  return nodeRequire(specifier) as OriginalWorkerTransformer;
+  let own: string;
+  try {
+    own = nodeRequire.resolve(specifier);
+  } catch (error) {
+    // Without a copy, the user reads why the project's worker failed (#3628).
+    throw failure ?? error;
+  }
+  return nodeRequire(own) as OriginalWorkerTransformer;
 }
 
 /**

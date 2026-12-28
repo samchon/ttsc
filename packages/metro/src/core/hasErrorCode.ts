@@ -1,9 +1,9 @@
 /**
  * Whether a thrown value carries one of the given error codes.
  *
- * Each caller names the codes that it takes for absence. Metro's worker accepts
- * fewer than the search for an upstream transformer, so that a package which
- * closes the requested path reports its own failure.
+ * Each caller names the codes that it takes for absence. The search for an
+ * upstream transformer accepts more than the readers of files do, because a
+ * package that closes the requested path is absent to it as well.
  *
  * @param error The thrown value, which can be anything.
  * @param codes The codes of Node.js that answer yes.
