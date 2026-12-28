@@ -23,8 +23,12 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  * Successful initial readiness requires admitted directories to be watched and
  * enumerated. A queue overflow can hide both new directories and the removal of
  * existing watches. Live observers forward one unnamed event before the shared
- * subscription withdraws coverage (#3351). Failure resolves pending readiness
- * to false. A later failure reaches the owner through `onError`.
+ * subscription withdraws coverage (#3351). The helper reports an overflow to
+ * every watch in the order they opened, and the loss of any directory that
+ * still exists ends the whole observer. `listener` therefore hears one unnamed
+ * event, and one more for each directory that vanished and was reported before.
+ * Failure resolves pending readiness to false. A later failure reaches the
+ * owner through `onError`.
  *
  * Events reach `listener` as a recursive watch reports them: the event type and
  * the changed path relative to `root`, or `null` when the backend could not
@@ -69,7 +73,9 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  *   delegates native watch/read/path work. Retirement copies/scans the D-watch
  *   map and compares path text; prune scans D entries, while track examines
  *   path-component prefixes and widening rescans selected directory listings.
- *   Named events add native metadata and listener work.
+ *   Named events add native metadata and listener work. An overflow over D
+ *   watches calls the listener once, plus once for each vanished directory
+ *   reported before the first one that still exists.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The observer reuses live directory entries and joins opening readiness;
  *   shared native subscriptions avoid reopening equivalent directory watches.
