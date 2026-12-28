@@ -49,7 +49,7 @@ func TestRecordedRealpathsNameTheShareOfAMappedDrive(t *testing.T) {
     {"an input behind a link of the share", `Z:\app\a.ts`, `\\server\share\lib\a.ts`, `Z:\lib\a.ts`, `Z:\lib\a.ts`, true},
     {"an input that moved", `Z:\app\a.ts`, `\\server\share\old\a.ts`, `Z:\app\a.ts`, `\\server\share\old\a.ts`, true},
     {"an input that vanished", `Z:\app\a.ts`, `\\server\share\app\a.ts`, "", `\\server\share\app\a.ts`, true},
-    {"an input on another share", `Z:\far\a.ts`, `\\server\other\a.ts`, `Z:\far\a.ts`, `\\server\other\a.ts`, true},
+    {"an input on another share", `Z:\far\a.ts`, `\\server\other\a.ts`, `\\server\other\a.ts`, `\\server\other\a.ts`, true},
     {"an input asked by its share", `\\server\share\a.ts`, `\\server\share\a.ts`, `\\server\share\a.ts`, `\\server\share\a.ts`, false},
     {"a local input", `C:\app\a.ts`, `C:\app\a.ts`, `C:\app\a.ts`, `C:\app\a.ts`, false},
     {"an input that never existed", `Z:\app\a.ts`, "", "", "none", false},
