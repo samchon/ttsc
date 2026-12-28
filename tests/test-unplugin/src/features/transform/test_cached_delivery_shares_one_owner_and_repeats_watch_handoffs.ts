@@ -57,9 +57,13 @@ export async function test_cached_delivery_shares_one_owner_and_repeats_watch_ha
       });
     await ledger.rowAsync("requests before the generation", async () => {
       const deliveries = modules.map((file) => deliver(file));
-      assert.equal(cache.size, 1);
-      assert.equal(cache.get(key), promise);
-      resolve(cached);
+      try {
+        assert.equal(cache.size, 1);
+        assert.equal(cache.get(key), promise);
+      } finally {
+        // The next row waits for the same generation.
+        resolve(cached);
+      }
       assert.deepEqual(
         await Promise.all(deliveries),
         modules.map(() => ({ code, inputs: expected })),
