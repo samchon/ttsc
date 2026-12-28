@@ -35,8 +35,8 @@ func TestAFailedQuestionIsNoMissingFolder(t *testing.T) {
     existing = CaseIgnored
   }
   rows := map[string]LetterCase{
-    folder:                                     existing,
-    filepath.Join(folder, "missing"):           CaseMissing,
+    folder:                           existing,
+    filepath.Join(folder, "missing"): CaseMissing,
     filepath.Join(folder, "missing", "folder"): CaseMissing,
     filepath.Join(file, "folder"):              CaseMissing,
     filepath.Join(folder, "**"):                CaseMissing,
