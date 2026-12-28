@@ -59,5 +59,29 @@
       "packages/ttsc/cmd/ttscserver/resolve_launch_uses_native_flag_authority_test.go"
     ],
     "failures": ["a query for help exits 2"]
+  },
+  {
+    "issue": 3709,
+    "tests": [
+      "packages/ttsc/bridge/compiler/resident_compilation_names_sources_as_the_disk_stores_them_test.go",
+      "packages/ttsc/bridge/compiler/resident_compilation_lists_each_folder_once_test.go",
+      "packages/ttsc/driver/session_follows_path_spelling_test.go",
+      "packages/ttsc/driver/session_keeps_names_that_a_load_repeats_test.go"
+    ],
+    "with": ["packages/ttsc/bridge/compiler/resident_project_fixture_test.go"],
+    "failures": [
+      "a renamed file, with a Realpath that repeats the asked name: the host holds /project/src/group/item.ts as it was: true, want false",
+      "folds=true: membership known=true same=false",
+      "src/group/item.ts, corrected=false: known=true same=true",
+      "corrects=false: refused a save of"
+    ]
+  },
+  {
+    "issue": 3711,
+    "os": ["darwin"],
+    "tests": [
+      "packages/ttsc/internal/lspserver/lsp_project_inputs_meet_changes_in_another_letter_case_test.go"
+    ],
+    "failures": ["present file: owners [], want an owner: true"]
   }
 ]
