@@ -375,6 +375,16 @@ export namespace TtscBenchmarkGraphTraceAuditor {
     }
 
     const args = parseArgs(process.argv.slice(2));
+    // Two selections would audit one of them and hide the other (#3693).
+    const selections = (
+      ["compare", "dir", "report", "self-test"] as const
+    ).filter((name) => Boolean(args[name]));
+    if (selections.length !== 1)
+      throw new Error(
+        `choose exactly one of --dir, --report, --compare and --self-test; got ${
+          selections.map((name) => `--${name}`).join(" and ") || "none"
+        }`,
+      );
     const suiteDir = optionalString(args.dir)
       ? path.resolve(requireString(args.dir, "--dir"))
       : null;
@@ -397,6 +407,13 @@ export namespace TtscBenchmarkGraphTraceAuditor {
               "benchmark",
               "graph.json",
             );
+    // The default may be absent, but a named file must exist (#3693).
+    if (
+      baselineArg !== undefined &&
+      baselinePath !== null &&
+      !fs.existsSync(baselinePath)
+    )
+      throw new Error(`baseline report is missing: ${baselinePath}`);
     const compareInputs = args.compare ? listArg(args.compare) : [];
     const singleGraphToolNames = new Set([
       "inspect_typescript_graph",
@@ -420,13 +437,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         console.log(`comparison written: ${outPath}`);
       }
       process.exit(0);
-    }
-
-    if (!suiteDir && !suiteReport) {
-      console.error(
-        "audit-codex-traces.ts: --dir, --report, --compare, or --self-test is required",
-      );
-      process.exit(2);
     }
 
     const output = buildAudit({ suiteDir, suiteReport, baselinePath });
@@ -457,6 +467,10 @@ export namespace TtscBenchmarkGraphTraceAuditor {
             .readdirSync(rootDir)
             .filter((file) => file.endsWith(".raw.json"))
             .map((file) => path.join(rootDir, file));
+      if (rawReports.length === 0)
+        throw new Error(
+          `no Codex cell to audit in ${suiteReport ?? `${rootDir}: no *.raw.json`}`,
+        );
 
       const baselineIndex =
         baselinePath && fs.existsSync(baselinePath)
@@ -1506,9 +1520,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       const types = new Set(call.overfetchTypes ?? []);
       if (types.has("duplicateMcpCall")) return call.estimatedOutputTokens;
       if (types.has("coveredSourceEvidenceText")) {
-        return isGraphDetailsPayload(call.graphPayload)
-          ? call.graphPayload.estimatedCoveredEvidenceTextTokens
-          : 0;
+        return coveredEvidenceTokens(call);
       }
       return 0;
     }
@@ -2487,20 +2499,20 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           duplicateMcpOutputTokens += call.estimatedOutputTokens;
           exactAvoidableOutputTokens += call.estimatedOutputTokens;
           add("duplicateMcpCall", "same tool arguments already appeared", true);
-        } else {
-          seen.add(key);
-          const covered = isGraphDetailsPayload(call.graphPayload)
-            ? call.graphPayload.estimatedCoveredEvidenceTextTokens
-            : 0;
-          if (covered > 0) {
-            exactAvoidableOutputTokens += covered;
-            add(
-              "coveredSourceEvidenceText",
-              "legacy edge evidence text duplicated returned implementation text",
-              true,
-              covered,
-            );
-          }
+          // The whole output is avoidable already, so no part of it can be a
+          // candidate as well (#3692).
+          return;
+        }
+        seen.add(key);
+        const covered = coveredEvidenceTokens(call);
+        if (covered > 0) {
+          exactAvoidableOutputTokens += covered;
+          add(
+            "coveredSourceEvidenceText",
+            "legacy edge evidence text duplicated returned implementation text",
+            true,
+            covered,
+          );
         }
 
         const args = call.args ?? {};
@@ -2970,12 +2982,26 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       }
     }
 
+    function coveredEvidenceTokens(call: ToolCall): number {
+      return isGraphDetailsPayload(call.graphPayload)
+        ? call.graphPayload.estimatedCoveredEvidenceTextTokens
+        : 0;
+    }
+
+    /**
+     * The covered evidence text lies inside the dependencies and is an exact
+     * saving already, so the candidate leaves it out (#3692).
+     */
     function sourceNeighborCandidateTokens(call: ToolCall): number {
       const payload = call.graphPayload;
       if (!isGraphDetailsPayload(payload)) return call.estimatedOutputTokens;
       const component =
         payload.estimatedSourceTokens + payload.estimatedDependencyTokens;
-      return component > 0 ? component : call.estimatedOutputTokens;
+      return Math.max(
+        0,
+        (component > 0 ? component : call.estimatedOutputTokens) -
+          coveredEvidenceTokens(call),
+      );
     }
 
     function stableStringify(value: unknown): string {

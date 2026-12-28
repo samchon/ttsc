@@ -146,5 +146,27 @@
       "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
     ],
     "failures": ["the audit adds the reasoning tokens again"]
+  },
+  {
+    "issue": 3692,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_trace_audit_saves_each_token_once.ts"
+    ],
+    "with": [
+      "tests/test-ttsc/src/internal/auditBenchmarkTrace.ts",
+      "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
+    ],
+    "failures": ["the audit saves more output than the run received"]
+  },
+  {
+    "issue": 3693,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_trace_audit_needs_a_subject.ts"
+    ],
+    "with": [
+      "tests/test-ttsc/src/internal/auditBenchmarkTrace.ts",
+      "tests/test-ttsc/src/internal/runBenchmarkCommand.ts"
+    ],
+    "failures": ["option(s) that select no single subject"]
   }
 ]
