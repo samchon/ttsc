@@ -15,11 +15,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * configs above it apply to the generated one.
  *
  * 1. Offer a temporary folder inside the project, inside another project and
- *    outside both, each by its own name and through a link, and a good one after
- *    it.
+ *    outside both, each by its own name and through a link, and a good one
+ *    after it.
  * 2. Move the created folder into the project before its address is checked.
- * 3. Assert where the scratch lies, that it is empty and has its physical name, and
- *    that no refused folder holds anything.
+ * 3. Assert where the scratch lies, that it is empty and has its physical name,
+ *    and that no refused folder holds anything.
  *
  * @evidence contracts/testing.md#behavioral-verification createTransformScratchDirectory allocates on the real disk, and each folder it created is recorded.
  * @evidence contracts/testing.md#independent-expectations The test placed every folder and link, so it knows which ones lie inside a project. Node tells the physical addresses.
@@ -57,7 +57,11 @@ export function test_the_scratch_of_a_compile_lies_outside_every_project(): void
       link(outside, path.join(project, "out")),
       [last],
     ],
-    ["a link to outside", link(outside, path.join(links, "outside")), [outside]],
+    [
+      "a link to outside",
+      link(outside, path.join(links, "outside")),
+      [outside],
+    ],
     ["moved into the project", outside, [outside, last]],
     ["another project", foreign, [last]],
     [

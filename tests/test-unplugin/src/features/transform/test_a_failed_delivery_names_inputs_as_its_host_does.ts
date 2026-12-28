@@ -92,7 +92,12 @@ export function test_a_failed_delivery_names_inputs_as_its_host_does(): void {
       );
       assert.deepEqual(
         watched.sort(),
-        under(["package.json", "plugin.cjs", "src/types.d.ts", "tsconfig.json"]),
+        under([
+          "package.json",
+          "plugin.cjs",
+          "src/types.d.ts",
+          "tsconfig.json",
+        ]),
       );
     });
     for (const consulted of [[], [routing, tsconfig]])
@@ -136,7 +141,11 @@ export function test_a_failed_delivery_names_inputs_as_its_host_does(): void {
             inputs.find((input) => input.file === path.join(spelling, relative))
               ?.evidence;
           for (const source of ["src/main.ts", "src/types.d.ts"])
-            assert.equal(evidenceOf(source), undefined, `${source} is unproven`);
+            assert.equal(
+              evidenceOf(source),
+              undefined,
+              `${source} is unproven`,
+            );
           for (const config of configs) {
             const evidence = evidenceOf(config);
             assert.ok(evidence, `${config} is proven`);

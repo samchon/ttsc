@@ -141,7 +141,11 @@ export async function test_a_recursive_watch_refutes_only_what_the_walk_can_see(
           emit("change", path.join("unobserved", `unknown-${index}.ts`));
         assert.equal(tracker.changesOmitted, true, "more than it lists");
         emit("rename", null);
-        assert.equal(tracker.membershipChanged, true, "a notice without a name");
+        assert.equal(
+          tracker.membershipChanged,
+          true,
+          "a notice without a name",
+        );
         assert.equal(stable(), false);
       } finally {
         tracker.close();

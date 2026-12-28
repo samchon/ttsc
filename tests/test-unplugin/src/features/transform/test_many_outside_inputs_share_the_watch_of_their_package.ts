@@ -10,8 +10,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies inputs in more folders than a tracker may watch share one recursive
  * watch for each install or package, with unchanged verdicts.
  *
- * A project of a workspace reads types from dozens of packages. Without a shared
- * watch its tracker gave up, and each delivery read every input again.
+ * A project of a workspace reads types from dozens of packages. Without a
+ * shared watch its tracker gave up, and each delivery read every input again.
  *
  * 1. Track files of seventeen packages of one install, and send events below it.
  * 2. Track files in two folders of each of nine workspace packages.
@@ -23,7 +23,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a temporary tree. No native watch runs.
  */
 export async function test_many_outside_inputs_share_the_watch_of_their_package(): Promise<void> {
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-many-inputs-"));
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-many-inputs-"),
+  );
   const at = (...segments: string[]): string => path.join(root, ...segments);
   const installed = Array.from({ length: 17 }, (_, index) =>
     at("node_modules", ".pnpm", `p${index}`, "node_modules", "p", "index.d.ts"),

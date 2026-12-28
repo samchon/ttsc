@@ -11,8 +11,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  *
  * The identity of a compile names no outside file, so this comparison alone
  * keeps a worker from taking the output of another content or another file
- * behind the same name. The answer names the first input that differs, which the
- * refusal reports.
+ * behind the same name. The answer names the first input that differs, which
+ * the refusal reports.
  *
  * 1. Compare the publisher's own record with itself.
  * 2. Change the content, the physical path, and the set of inputs in both

@@ -114,7 +114,13 @@ export function test_root_component_matching_has_bounded_unicode_states(): void 
       ["an included folder", `${base}/lib`, policy(["lib"], true), true, true],
       ["an unknown policy", `${base}/anything.ts`, unknown, false, true],
       ["a physical name", `${physical}/src/aaab.ts`, aliased, false, true],
-      ["a missed physical name", `${physical}/src/aaa.ts`, aliased, false, false],
+      [
+        "a missed physical name",
+        `${physical}/src/aaa.ts`,
+        aliased,
+        false,
+        false,
+      ],
     ] as const)
       ledger.row(`${platform} ${name}`, () =>
         assert.equal(

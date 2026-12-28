@@ -75,7 +75,11 @@ export async function test_shared_compile_adopts_only_under_the_recorded_environ
         adopt: true,
         environment,
       });
-      assert.equal(claim?.kind, "compile", "output for production stays unread");
+      assert.equal(
+        claim?.kind,
+        "compile",
+        "output for production stays unread",
+      );
       if (claim?.kind === "compile") claim.release();
     });
 

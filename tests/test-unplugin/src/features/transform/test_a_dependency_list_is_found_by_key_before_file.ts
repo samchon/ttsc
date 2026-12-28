@@ -9,8 +9,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies the dependencies of a module are found by its project key first and
  * by the identity of its file second, with one index for all modules.
  *
- * A producer may name a module by another spelling, and only an index over every
- * key finds it. An index for each module makes one build quadratic.
+ * A producer may name a module by another spelling, and only an index over
+ * every key finds it. An index for each module makes one build quadratic.
  *
  * 1. Name one module by its absolute path and by its project key, and assert the
  *    list of the key is taken without a look at the other keys.

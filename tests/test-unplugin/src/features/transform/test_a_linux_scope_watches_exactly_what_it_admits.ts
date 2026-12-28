@@ -27,7 +27,9 @@ import { supplyWatchHelpers } from "../../internal/watch-broker/supplyWatchHelpe
  */
 export async function test_a_linux_scope_watches_exactly_what_it_admits(): Promise<void> {
   const ledger = new TestFailureLedger();
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-linux-scope-"));
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-linux-scope-"),
+  );
   TestProject.writeFiles(root, {
     "node_modules/pkg/index.d.ts": "",
     "src/deep/a.ts": "",

@@ -12,13 +12,13 @@ import { supplyWatchHelpers } from "../../internal/watch-broker/supplyWatchHelpe
  * folder is watched until its last observer closes.
  *
  * Linux limits the watches of a user. A folder watched twice, or a package that
- * nobody asked for, brings a large workspace to that limit, and a watch that ends
- * with its first observer leaves the other one deaf.
+ * nobody asked for, brings a large workspace to that limit, and a watch that
+ * ends with its first observer leaves the other one deaf.
  *
  * 1. Open two observers over sources and twenty packages that neither admits.
  * 2. Add a source folder and a package, and assert only the source is watched.
- * 3. Track a file, a package and a wider package for the first observer, and assert
- *    exactly the folders on the way to each.
+ * 3. Track a file, a package and a wider package for the first observer, and
+ *    assert exactly the folders on the way to each.
  * 4. Close the first observer, then the second one.
  *
  * @evidence contracts/testing.md#behavioral-verification Two observers run over a real tree and a supplied helper, and the watched folders of the process are compared after each step.

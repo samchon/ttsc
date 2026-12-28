@@ -8,7 +8,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * else, and refuses a value that has no text.
  *
  * Two hosts write the same options in different orders and must share one
- * generation. A value without a text would give every such request one identity.
+ * generation. A value without a text would give every such request one
+ * identity.
  *
  * 1. Write records in two key orders, and one object at two places.
  * 2. Write two item orders, an absent member and an absent item.

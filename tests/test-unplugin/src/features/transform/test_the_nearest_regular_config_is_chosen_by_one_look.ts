@@ -12,8 +12,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * regular file, judged by one look at each candidate.
  *
  * A folder or a broken link of that name must not hide the config above it. A
- * second look can find another state than the first, and then the project and the
- * recorded proof of its choice contradict each other.
+ * second look can find another state than the first, and then the project and
+ * the recorded proof of its choice contradict each other.
  *
  * 1. Search authored trees of both path grammars.
  * 2. Let a candidate change after the first look, and assert the choice, the

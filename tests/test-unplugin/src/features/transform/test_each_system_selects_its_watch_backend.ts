@@ -10,11 +10,11 @@ import { usesLinuxWatchHelper } from "../../../../../packages/unplugin/src/core/
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies each system selects its own watch backend, and a view that is not the
- * host's selects none.
+ * Verifies each system selects its own watch backend, and a view that is not
+ * the host's selects none.
  *
- * A helper process watches the disk of the host. For a view of another system or
- * with a watch of its own, its silence would speak about the wrong files.
+ * A helper process watches the disk of the host. For a view of another system
+ * or with a watch of its own, its silence would speak about the wrong files.
  *
  * 1. Ask both backend predicates for four systems and four filesystem views.
  * 2. Ask which opener an observer uses on each system.

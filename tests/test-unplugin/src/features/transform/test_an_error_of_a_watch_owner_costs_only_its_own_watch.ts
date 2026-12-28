@@ -27,8 +27,8 @@ import { supplyHelperProcess } from "../../internal/watch-broker/supplyHelperPro
  * that is not told would count the silence of its watch as proof.
  *
  * 1. For the Linux helper, let one owner throw at an event of a shared directory,
- *    at the admission during the opening, at an event of an observed tree, after
- *    a `track` and at the recheck after the opening.
+ *    at the admission during the opening, at an event of an observed tree,
+ *    after a `track` and at the recheck after the opening.
  * 2. For the broker, let one owner throw at the recheck, at an event and at the
  *    verdict of a drain.
  * 3. After each, assert that no error got out, that the owner lost its watch once,

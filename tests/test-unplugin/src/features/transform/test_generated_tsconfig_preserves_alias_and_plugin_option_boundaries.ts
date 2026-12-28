@@ -17,9 +17,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * compiler diagnostics. Literal protocol paths use native path.join anchors and
  * forward-slash encoding independently of the production alias readers.
  *
- * 1. Read a config that inherits from a file, and one that inherits from a package.
- * 2. Generate the config with aliases and inline plugins, and assert its paths, its
- *    plugin entries and the untouched entries of the caller.
+ * 1. Read a config that inherits from a file, and one that inherits from a
+ *    package.
+ * 2. Generate the config with aliases and inline plugins, and assert its paths,
+ *    its plugin entries and the untouched entries of the caller.
  * 3. Generate without options, with top-level plugins, and with both channels, and
  *    assert that only inline options cause a file.
  *

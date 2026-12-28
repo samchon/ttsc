@@ -12,8 +12,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { supplyWatchHelpers } from "../../internal/watch-broker/supplyWatchHelpers";
 
 /**
- * Verifies both trackers fail as soon as their watch is refused, broken, closed,
- * lost or never answered.
+ * Verifies both trackers fail as soon as their watch is refused, broken,
+ * closed, lost or never answered.
  *
  * A failed tracker sends the delivery to the full proof. One that still counted
  * as listening would turn its silence into a proof of unchanged files.
@@ -131,7 +131,10 @@ export async function test_a_tracker_without_its_watch_proves_nothing(): Promise
       };
       await settleOpenedDirectoryWatches(
         tracker,
-        [{ ready: Promise.resolve(true) }, ready === undefined ? {} : { ready }],
+        [
+          { ready: Promise.resolve(true) },
+          ready === undefined ? {} : { ready },
+        ],
         DEFAULT_FILESYSTEM_OPERATIONS,
         name === "a silent opening" ? 1 : undefined,
       );
