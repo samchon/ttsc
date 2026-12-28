@@ -66,12 +66,16 @@ export class TtscGraphMemory {
   /**
    * Whether the producer looked for the `doc` of a node. An absent `doc` says
    * nothing about the source otherwise.
+   *
+   * Only a dump of {@link UNDOCUMENTED_SCHEMA_VERSION} is known not to have
+   * looked. A dump built by hand without a manifest counts as documented: its
+   * nodes carry whatever `doc` their author gave them.
    */
   readonly documented: boolean;
 
   private constructor(
     project: string,
-    schemaVersion: number,
+    schemaVersion: number | undefined,
     nodes: TtscGraphRows<SnapshotNode>,
     edges: TtscGraphRows<SnapshotEdge>,
     source: TtscGraphSourceReader,
@@ -173,7 +177,9 @@ export class TtscGraphMemory {
     const { nodes, edges } = TtscGraphProjection.full(dump);
     return new TtscGraphMemory(
       dump.project,
-      dump.provenance.schemaVersion,
+      // A dump built by hand may lack the manifest its type promises. The
+      // source reader below accepts that too.
+      dump.provenance?.schemaVersion,
       TtscGraphRows.of(nodes, TtscGraphProjection.compareNodes),
       TtscGraphRows.of(edges, TtscGraphProjection.compareEdges),
       new TtscGraphSourceReader(dump.project, dump.provenance),

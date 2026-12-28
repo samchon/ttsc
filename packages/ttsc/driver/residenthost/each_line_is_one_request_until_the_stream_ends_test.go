@@ -81,7 +81,7 @@ func TestEachLineIsOneRequestUntilTheStreamEnds(t *testing.T) {
   } {
     t.Run(c.name, func(t *testing.T) {
       var calls journal
-      err := Serve(c.in, "no more input", &calls,func(line string) error {
+      err := Serve(c.in, "no more input", &calls, func(line string) error {
         calls = append(calls, line)
         if line == "refuse" {
           return refused
