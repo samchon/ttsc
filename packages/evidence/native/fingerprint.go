@@ -147,9 +147,6 @@ func (index *scopeIndex) fingerprint(rootID string) string {
 
 func (index *scopeIndex) compute(rootID string) string {
   scope := index.collect(rootID)
-  if len(scope) == 0 {
-    return ""
-  }
   // Ordered by identity rather than by walk order, so the value does not depend
   // on which file the loader happened to read first, and by symbol as well
   // because two same-titled Markdown headings answer to one anchor.
@@ -223,19 +220,15 @@ func scopeContribution(unit *evidenceUnit) string {
   return unit.Digest
 }
 
-// collect gathers one unit and every structural descendant.
+// collect gathers one unit of the population and every structural descendant.
 func (index *scopeIndex) collect(rootID string) []*evidenceUnit {
   children := index.children
-  root := index.byID[rootID]
-  if root == nil {
-    return nil
-  }
   scope := []*evidenceUnit{}
   // Iterative rather than recursive, and guarded by a visited set: parent
   // identities are stored while materializing, and a cycle there would
   // otherwise hang the compiler instead of reporting anything.
   visited := map[string]bool{}
-  queue := []*evidenceUnit{root}
+  queue := []*evidenceUnit{index.byID[rootID]}
   for len(queue) != 0 {
     current := queue[0]
     queue = queue[1:]

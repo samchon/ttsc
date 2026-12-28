@@ -936,10 +936,3 @@ func describePopulation(base populationBase, globs globSet) string {
   }
   return describePatterns(globs) + " under root '" + populationRootLabel(base) + "'"
 }
-
-func describeReferenceSources(reference referenceSpec) string {
-  if reference.Type != artifactSwagger {
-    return describePopulation(reference.Base, reference.Files)
-  }
-  return "'" + displaySwaggerSource(reference.Source) + "'"
-}

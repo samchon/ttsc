@@ -236,16 +236,14 @@ func documentedHosts(file *shimast.SourceFile) []documentedHost {
     if unit.Hidden != "" {
       continue
     }
-    nodes := hostNodesOf(inventory.UnitNodes[unit.ID], supported, unit.Symbol)
-    if len(nodes) == 0 {
-      continue
+    if nodes := hostNodesOf(inventory.UnitNodes[unit.ID], supported, unit.Symbol); len(nodes) != 0 {
+      hosts = append(hosts, documentedHost{
+        Node:    nodes[0],
+        Nodes:   nodes,
+        Symbol:  unit.Symbol,
+        Targets: []string{unit.Target},
+      })
     }
-    hosts = append(hosts, documentedHost{
-      Node:    nodes[0],
-      Nodes:   nodes,
-      Symbol:  unit.Symbol,
-      Targets: []string{unit.Target},
-    })
   }
   sort.Slice(hosts, func(left int, right int) bool {
     return hosts[left].Node.Pos() < hosts[right].Node.Pos()

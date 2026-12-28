@@ -35,7 +35,7 @@ func materializeRootedTypeScriptReference(claim claimSpec, reference referenceSp
   }
   state.Paths = rooted.paths
   population := materializeEntryUnits(rooted.loader, state.Paths, reference.Symbols)
-  state.Units, state.Hidden, state.Published = population.Units, population.Hidden, population.Published
+  state.Units, state.Hidden, state.Entries = population.Units, population.Hidden, population.Entries
   state.Code = population.Code
   applyTraversedScopes(&state, population.Reached)
   failed := []string{}
@@ -82,11 +82,7 @@ func (loader *typeScriptLoader) rootedEntries(base populationBase, from string, 
     if walkErr != nil {
       return walkErr
     }
-    relative, err := filepath.Rel(from, current)
-    if err != nil {
-      return err
-    }
-    relative = filepath.ToSlash(relative)
+    relative, _ := relativeProjectPath(from, current)
     if entry.IsDir() {
       if relative != "." && (entry.Name() == "node_modules" || !files.couldMatchDescendant(relative)) {
         return filepath.SkipDir

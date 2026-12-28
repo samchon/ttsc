@@ -47,7 +47,7 @@ func TestAnInlineLinkNamesWhyItReachesNoUnit(t *testing.T) {
     {artifactTypeScript, "src/view.ts", "api.get", failed(artifactTypeScript), ""},
   } {
     declaration := &evidenceDeclaration{Type: c.kind, Path: c.path, Line: 1, Target: inlineLinkPrefix + c.target}
-    unit, problem := resolveInlineLinkDeclaration(declaration, newTypeScriptLoader(project.root, nil, project.inputReader()), nil, nil, nil, c.states, "Claim 1")
+    unit, problem := resolveInlineLinkDeclaration(declaration, newTypeScriptLoader(project.root, nil, project.inputReader()), nil, c.states, "Claim 1")
     if unit != "" || (c.want == "") != (problem == "") || !strings.Contains(problem, c.want) {
       t.Errorf("{@link %s} in %s: want no unit and %q, got '%s' and %q", c.target, c.path, c.want, unit, problem)
     }

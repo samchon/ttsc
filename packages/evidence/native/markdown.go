@@ -192,11 +192,7 @@ func (inline *markdownHybridInline) Parse(parent ast.Node, reader text.Reader, _
   source := parent.(ast.BlockNode).Source()
   end := min(owner.End, source[len(source)-1].Stop)
   start := segment.Start
-  for {
-    line, segment := reader.PeekLine()
-    if line == nil {
-      break
-    }
+  for line, segment := reader.PeekLine(); line != nil; line, segment = reader.PeekLine() {
     if end <= segment.Stop {
       reader.Advance(end - segment.Start)
       break
@@ -597,10 +593,7 @@ func loadMarkdownBase(
       return nil
     }
     relative, ok := relativeProjectPath(from, current)
-    if !ok {
-      return nil
-    }
-    if !globs.matches(relative) {
+    if !ok || !globs.matches(relative) {
       return nil
     }
     address := base.addressOf(relative)

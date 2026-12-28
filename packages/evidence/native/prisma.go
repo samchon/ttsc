@@ -697,9 +697,6 @@ func prismaDeclarationsFromComments(
     }
     if run.FileLevel {
       hosted := inventories[run.Path]
-      if len(hosted) == 0 {
-        continue
-      }
       for _, offset := range prismaBuriedTagLines(run.Body) {
         problems = problems.add(
           severity,
@@ -776,9 +773,6 @@ func prismaDeclarationsFromComments(
       continue
     }
     hosted := inventories[run.Path]
-    if len(hosted) == 0 {
-      continue
-    }
     for _, offset := range prismaBuriedTagLines(run.Body) {
       problems = problems.add(
         severity,

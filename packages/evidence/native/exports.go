@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "slices"
   "sort"
   "strings"
 
@@ -200,21 +201,11 @@ type traversedPopulation struct {
   // public surface with an `@internal`, `@hidden`, or `@ignore` documentation
   // tag. They are addressed like any other reached unit and selected as none,
   // so a citation of one is answered with its cause.
-  Hidden    []*evidenceUnit
-  Published []publishedAddress
-}
-
-// publishedAddress is one module publishing one unit under one address.
-//
-// A symbol is citable from every module that exposes it, under the name that
-// module gives it. Recording the pair keeps import-scope resolution honest when
-// several selected modules publish the same declaration: each address is legal
-// exactly where it is written, and none of them is legal everywhere.
-type publishedAddress struct {
-  Module   string
-  Address  string
-  Segments []string
-  Unit     *evidenceUnit
+  Hidden []*evidenceUnit
+  // Entries are the modules whose exports address these units. A symbol is
+  // citable from every module that exposes it, under the name that module
+  // gives it.
+  Entries []string
 }
 
 // reachedSymbol is one public address an entry traversal arrived at.
@@ -251,7 +242,7 @@ type reachedSymbol struct {
 //
 // Units are the selected obligation set, Reached is everything the traversal
 // saw — which keeps an unselected ancestor addressable as the aggregate scope
-// of the units below it — and Published records where each address is legal.
+// of the units below it — and Entries are the modules that address them.
 //
 // The selector only filters, so references that select the same entries share
 // one traversal and its units.
@@ -281,7 +272,6 @@ func traverseEntryUnits(
 ) traversedPopulation {
   byID := map[string]*evidenceUnit{}
   order := []string{}
-  published := []publishedAddress{}
   candidates := newOwnedUnitIndex(loader)
   exports := newTypeScriptExportResolver(loader, entries)
   for _, entry := range entries {
@@ -310,7 +300,7 @@ func traverseEntryUnits(
           byID[unit.ID] = current
           order = append(order, unit.ID)
         } else if current.Target != target &&
-          !containsString(current.Aliases, target) {
+          !slices.Contains(current.Aliases, target) {
           // Two addresses for one declaration. The shorter one reads as
           // the canonical path, and the rest resolve to the same unit so
           // the obligation is still counted once.
@@ -322,16 +312,10 @@ func traverseEntryUnits(
             current.Aliases = append(current.Aliases, target)
           }
         }
-        published = append(published, publishedAddress{
-          Module:   entry,
-          Address:  target,
-          Segments: append([]string{}, address...),
-          Unit:     current,
-        })
       }
     }
   }
-  population := traversedPopulation{Published: published, Code: exports}
+  population := traversedPopulation{Entries: entries, Code: exports}
   for _, id := range order {
     unit := byID[id]
     sort.Strings(unit.Aliases)
@@ -360,10 +344,10 @@ func traverseEntryUnits(
 // never identity — the same declaration carries the same unit ID however it was
 // reached.
 //
-// Reached and Published stay whole. Reached is read only to walk the parent
+// Reached and Entries stay whole. Reached is read only to walk the parent
 // chain above a selected unit, and an ancestor is addressable because it is an
 // ancestor rather than because it was selected, so narrowing it would be work
-// with nothing to change. Published is what a citation resolves against, and it
+// with nothing to change. Entries is what a citation resolves against, and it
 // is the entry's addresses that a consumer can write.
 func narrowTraversedPopulation(
   published traversedPopulation,
@@ -378,9 +362,9 @@ func narrowTraversedPopulation(
     withdrawn[unit.ID] = true
   }
   narrowed := traversedPopulation{
-    Code:      published.Code,
-    Reached:   published.Reached,
-    Published: published.Published,
+    Code:    published.Code,
+    Reached: published.Reached,
+    Entries: published.Entries,
   }
   for _, unit := range published.Units {
     if selected[unit.ID] {
@@ -426,13 +410,4 @@ func (index *ownedUnitIndex) of(path string, local string) []*evidenceUnit {
     index.byPath[path] = roots
   }
   return roots[local]
-}
-
-func containsString(values []string, wanted string) bool {
-  for _, value := range values {
-    if value == wanted {
-      return true
-    }
-  }
-  return false
 }

@@ -408,17 +408,6 @@ func claimIsInactive(
   claim claimSpec,
   inventories map[string]*artifactInventory,
 ) bool {
-  // The default arm is unreachable: decodeClaim refuses a reference-only kind
-  // and any kind problem returns from Check before activation runs. It stays as
-  // the place a fourth claim-capable kind announces itself, and such a kind
-  // owes this switch a case and a population loader that records its failures —
-  // without both it would go active and empty with nothing to say, which is the
-  // shape this function's own history is about.
-  switch claim.Type {
-  case artifactMarkdown, artifactPrisma, artifactTypeScript:
-  default:
-    return false
-  }
   paths := matchingInventoryPaths(inventories, claim.Base, claim.Files)
   if !populationIsHealthy(inventories, claim.Base, paths) {
     return false
@@ -605,17 +594,10 @@ func materializeClaimStates(
         Healthy:      populationIsHealthy(referenceInventories, reference.Base, referencePaths),
       }
       if len(referencePaths) == 0 && referenceState.Healthy {
-        if reference.Type == artifactSwagger {
-          problems = problems.add(
-            severity,
-            claimLabel(claim)+" "+referenceLabel(reference)+" matched no swagger source for "+describeReferenceSources(reference)+". Fix the reference location; this obligation cannot materialize evidence units without a source.",
-          )
-        } else {
-          problems = problems.add(
-            severity,
-            claimLabel(claim)+" "+referenceLabel(reference)+" matched no "+string(reference.Type)+" files for "+describePopulation(reference.Base, reference.Files)+". Fix the reference globs or the root they resolve against; this obligation cannot materialize evidence units without files.",
-          )
-        }
+        problems = problems.add(
+          severity,
+          claimLabel(claim)+" "+referenceLabel(reference)+" matched no "+string(reference.Type)+" files for "+describePopulation(reference.Base, reference.Files)+". Fix the reference globs or the root they resolve against; this obligation cannot materialize evidence units without files.",
+        )
       }
       selectedInventoryProblem := false
       availableUnits := map[string]*evidenceUnit{}
@@ -706,49 +688,17 @@ func evaluateEvidenceGraph(
   problems := graphDiagnostics{}
   targets := map[string]map[string]*evidenceUnit{}
   markdownTargets := map[string]map[string]*evidenceUnit{}
-  // Scoped targets are keyed by owning file as well as name, which is what
-  // makes import-scope resolution unambiguous: two modules exporting `get`
-  // never compete, because resolution already knows which file it landed in.
-  scopedTargets := map[scopedTargetKey]map[string]*evidenceUnit{}
-  // The same two indexes over the units a documentation tag withdrew. A
+  // The same index over the units a documentation tag withdrew. A
   // citation that lands here resolved to a real declaration and must be told
   // that the tag is why the target is not evidence; the alternative is an
   // unresolved-target message that sends the author looking for a typo.
   hiddenTargets := map[string]*evidenceUnit{}
-  scopedHidden := map[scopedTargetKey]*evidenceUnit{}
   for _, state := range states {
     for _, reference := range state.References {
       for _, unit := range reference.Hidden {
         for _, address := range append([]string{unit.Target}, unit.Aliases...) {
           hiddenTargets[address] = unit
         }
-      }
-      for _, address := range reference.Published {
-        if address.Unit.Hidden == "" {
-          continue
-        }
-        scopedHidden[scopedTargetKey{
-          path:   address.Module,
-          target: address.Address,
-        }] = address.Unit
-      }
-      // A traversed address is valid in the module that publishes it, not in
-      // the one that declares the symbol. Identity still belongs to the
-      // declaring file; only reachability moves, and a declaration several
-      // selected modules publish is citable from each of them.
-      scopeIDs := map[string]bool{}
-      for _, unit := range reference.Scopes {
-        scopeIDs[unit.ID] = true
-      }
-      for _, address := range reference.Published {
-        if !scopeIDs[address.Unit.ID] {
-          continue
-        }
-        key := scopedTargetKey{path: address.Module, target: address.Address}
-        if scopedTargets[key] == nil {
-          scopedTargets[key] = map[string]*evidenceUnit{}
-        }
-        scopedTargets[key][address.Unit.ID] = address.Unit
       }
       for _, unit := range reference.Scopes {
         for _, address := range append([]string{unit.Target}, unit.Aliases...) {
@@ -772,16 +722,8 @@ func evaluateEvidenceGraph(
   for _, state := range states {
     for _, declaration := range state.Declarations {
       declarations[declaration.ID] = declaration
-      seen := false
-      for _, owner := range owners[declaration.ID] {
-        if owner.Spec.Index == state.Spec.Index {
-          seen = true
-          break
-        }
-      }
-      if !seen {
-        owners[declaration.ID] = append(owners[declaration.ID], state)
-      }
+      // A claim holds each of its declarations once.
+      owners[declaration.ID] = append(owners[declaration.ID], state)
     }
   }
   declarationIDs := make([]string, 0, len(declarations))
@@ -816,8 +758,6 @@ func evaluateEvidenceGraph(
       unitID, problem := resolveInlineLinkDeclaration(
         declaration,
         loader,
-        scopedTargets,
-        scopedHidden,
         fileLinks,
         states,
         context,
@@ -999,11 +939,6 @@ func evaluateEvidenceGraph(
         }
       }
       evidenceHostsByUnit := map[string]map[string]bool{}
-      if unique {
-        for _, unit := range reference.Units {
-          evidenceHostsByUnit[unit.ID] = map[string]bool{}
-        }
-      }
       scopesByID := map[string]*evidenceUnit{}
       for _, scope := range reference.Scopes {
         scopesByID[scope.ID] = scope
@@ -1021,7 +956,7 @@ func evaluateEvidenceGraph(
         }
         if declaration.Tag == tagExclude && state.OutsideCarrier[declaration.ID] {
           outsideCarrierLevels[declaration.ID] = max(outsideCarrierLevels[declaration.ID], severity)
-          outsideCarrier[declaration.ID] = appendUniqueString(
+          outsideCarrier[declaration.ID] = append(
             outsideCarrier[declaration.ID],
             claimLabel(state.Spec)+" "+referenceLabel(reference.Spec),
           )
@@ -1030,7 +965,7 @@ func evaluateEvidenceGraph(
         }
         if !declarationEligibleForClaim(declaration, state.Spec) {
           outOfScopeLevels[declaration.ID] = max(outOfScopeLevels[declaration.ID], severity)
-          outOfScope[declaration.ID] = appendUniqueString(
+          outOfScope[declaration.ID] = append(
             outOfScope[declaration.ID],
             claimLabel(state.Spec)+" "+referenceLabel(reference.Spec),
           )
@@ -1093,7 +1028,7 @@ func evaluateEvidenceGraph(
             // no placement to exist in. The end-of-run block reports the tag
             // once nothing has consumed it.
             unhostedLevels[declaration.ID] = max(unhostedLevels[declaration.ID], severity)
-            unhosted[declaration.ID] = appendUniqueString(
+            unhosted[declaration.ID] = append(
               unhosted[declaration.ID],
               claimLabel(state.Spec)+" "+referenceLabel(reference.Spec),
             )
@@ -1185,10 +1120,6 @@ func evaluateEvidenceGraph(
               if !unique {
                 continue
               }
-              // A covered unit is a selected unit of this reference,
-              // so the counter usually exists. Allocating on demand
-              // keeps a future scope map that reaches wider from
-              // turning a count into a nil-map panic in the compiler.
               hosts := evidenceHostsByUnit[unit.ID]
               if hosts == nil {
                 hosts = map[string]bool{}
@@ -1438,13 +1369,6 @@ func evaluateEvidenceGraph(
 // message states the expected value, because completions cannot: the host
 // publishes a rule's corpus only on a cycle where the rule reports nothing, and
 // a stale fingerprint is a report.
-//
-// An empty expected value means this population's loader reported no content
-// for the cited scope. Every bridge digests what it parsed, so that is a loader
-// gap rather than a configuration one, and reporting a mismatch against nothing
-// would name a repair no author can perform. It is silence by design and the
-// only silence here: a bridge that fails reports its own failure, and an
-// unhealthy population is skipped before this runs.
 func reviewProblems(
   declaration *evidenceDeclaration,
   scope *evidenceUnit,
@@ -1462,9 +1386,6 @@ func reviewProblems(
   // would then expect two different digests from a tag that carries exactly one
   // fingerprint token, and no value an author could write would satisfy both.
   expected := scopes.fingerprint(scope.ID)
-  if expected == "" {
-    return nil
-  }
   where := " at " + declaration.location() + " in " +
     claimLabel(state.Spec) + " " + referenceLabel(reference.Spec)
   // Every message names the review tag that answers for *this* acknowledgement.
@@ -1659,7 +1580,7 @@ func materializeEntryReference(
   population := materializeEntryUnits(loader, []string{entry}, reference.Symbols)
   state.Units = population.Units
   state.Hidden = population.Hidden
-  state.Published = population.Published
+  state.Entries = population.Entries
   state.Code = population.Code
   if failure := loader.failure(entry); failure != "" {
     state.Healthy = false
@@ -1731,35 +1652,21 @@ func materializeLocalTypeScriptReference(
     Spec:         reference,
     Paths:        paths,
     UnitsByScope: map[string][]*evidenceUnit{},
-    Healthy:      populationIsHealthy(inventories, reference.Base, paths),
+    // The Program holds the sources, below a root that Check has read.
+    Healthy: true,
   }
   if len(paths) == 0 {
-    if !state.Healthy {
-      return state, nil
-    }
     return state, []string{
       claimLabel(claim) + " " + referenceLabel(reference) + " matched no typescript files for " + describePopulation(reference.Base, reference.Files) + ". Fix the reference globs or the root they resolve against; this obligation cannot materialize evidence units without files.",
-    }
-  }
-  selectedInventoryProblem := false
-  for _, path := range paths {
-    for _, inventoryProblem := range inventories[path].Problems {
-      if inventoryProblem.Symbol == "*" ||
-        reference.Symbols.contains(inventoryProblem.Symbol) {
-        selectedInventoryProblem = true
-      }
     }
   }
   population := materializeEntryUnits(loader, paths, reference.Symbols)
   state.Units = population.Units
   state.Hidden = population.Hidden
-  state.Published = population.Published
+  state.Entries = population.Entries
   state.Code = population.Code
   applyTraversedScopes(&state, population.Reached)
-  if !state.Healthy {
-    return state, nil
-  }
-  if len(state.Units) == 0 && !selectedInventoryProblem {
+  if len(state.Units) == 0 {
     return state, []string{
       claimLabel(claim) + " " + referenceLabel(reference) + " matched " + decimal(len(paths)) + " file(s) but found no selected evidence units (" + reference.Symbols.names() + "). Select symbol kinds present in those files or correct the reference globs.",
     }
@@ -1847,7 +1754,7 @@ func materializePackageGlobReference(
   }
   state.Units = population.Units
   state.Hidden = population.Hidden
-  state.Published = population.Published
+  state.Entries = population.Entries
   state.Code = population.Code
   applyTraversedScopes(&state, population.Reached)
   if !state.Healthy {
@@ -1914,9 +1821,7 @@ func looksLikeTypeScriptTarget(
 func resolveInlineLinkDeclaration(
   declaration *evidenceDeclaration,
   loader *typeScriptLoader,
-  scopedTargets map[scopedTargetKey]map[string]*evidenceUnit,
-  scopedHidden map[scopedTargetKey]*evidenceUnit,
-  fileLinks map[int]*fileLinkClaimIndex,
+  fileLinks map[int]fileLinkClaimIndex,
   states []claimState,
   context string,
 ) (string, string) {
@@ -1950,9 +1855,6 @@ func resolveInlineLinkDeclaration(
   name := strings.Join(remaining, ".")
   identity, _ := loader.moduleIdentity(resolvedPath)
   candidates, hidden := queryFileLinkClaims(fileLinks, states, identity, remaining, true)
-  for id, unit := range scopedTargets[scopedTargetKey{path: resolvedPath, target: name}] {
-    candidates[id] = unit
-  }
   if len(candidates) == 0 && len(hidden) != 0 {
     ids := make([]string, 0, len(hidden))
     for id := range hidden {
@@ -1963,12 +1865,6 @@ func resolveInlineLinkDeclaration(
   }
   switch len(candidates) {
   case 0:
-    if hidden := scopedHidden[scopedTargetKey{
-      path:   resolvedPath,
-      target: name,
-    }]; hidden != nil {
-      return "", hiddenTargetProblem(declaration, hidden, context)
-    }
     // A reference that could not be read may hold the unit, and its own
     // diagnostic already names the repair.
     if codeResolutionUncertain(states) {
@@ -2046,10 +1942,8 @@ func inventoriesOf(
     return prisma
   case artifactSwagger:
     return swagger
-  case artifactTypeScript:
-    return typescript
   default:
-    return map[string]*artifactInventory{}
+    return typescript
   }
 }
 
@@ -2060,9 +1954,7 @@ func matchingReferencePaths(
   if reference.Type != artifactSwagger {
     return matchingInventoryPaths(inventories, reference.Base, reference.Files)
   }
-  if inventories[reference.Source] == nil {
-    return nil
-  }
+  // Every configured source has an inventory, readable or not.
   return []string{reference.Source}
 }
 
@@ -2121,25 +2013,12 @@ func declarationObligationContext(owners []claimState) string {
     for _, reference := range owner.Spec.References {
       references = append(references, referenceLabel(reference))
     }
-    if len(references) == 0 {
-      groups = append(groups, claimLabel(owner.Spec))
-      continue
-    }
     groups = append(
       groups,
       claimLabel(owner.Spec)+" across "+strings.Join(references, ", "),
     )
   }
   return strings.Join(groups, "; ")
-}
-
-func appendUniqueString(values []string, candidate string) []string {
-  for _, value := range values {
-    if value == candidate {
-      return values
-    }
-  }
-  return append(values, candidate)
 }
 
 func reportProblems(ctx *rule.ProjectContext, problems []string) {

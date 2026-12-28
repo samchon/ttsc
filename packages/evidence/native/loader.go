@@ -761,7 +761,8 @@ func (loader *typeScriptLoader) walkUncached(base string) ([]string, string) {
   walkedPrefix := strings.TrimRight(walked, "/")
   found := []string{}
   problem := ""
-  err := loader.inputs.WalkDir(walked, func(current string, entry fs.DirEntry, err error) error {
+  // The visitor ends no walk with an error of its own.
+  _ = loader.inputs.WalkDir(walked, func(current string, entry fs.DirEntry, err error) error {
     display := filepath.ToSlash(current)
     if walked != root {
       if inside, ok := containedProjectPath(walkedPrefix, display); ok {
@@ -800,9 +801,6 @@ func (loader *typeScriptLoader) walkUncached(base string) ([]string, string) {
     found = append(found, relative)
     return nil
   })
-  if err != nil && problem == "" {
-    problem = err.Error()
-  }
   sort.Strings(found)
   return found, problem
 }

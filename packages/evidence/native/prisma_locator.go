@@ -168,9 +168,6 @@ func scanPrismaFile(
   content = prismaLineBreaks.Replace(strings.TrimPrefix(content, prismaByteOrderMark))
   scan := prismaFileScan{Locations: locations}
   record := func(key string, line int) {
-    if key == "" {
-      return
-    }
     if _, exists := locations[key]; exists {
       return
     }
@@ -431,14 +428,8 @@ func prismaMemberName(trimmed string) (string, bool) {
   if strings.HasPrefix(trimmed, "@") || strings.HasPrefix(trimmed, "}") {
     return "", false
   }
-  fields := strings.Fields(trimmed)
-  if len(fields) == 0 {
-    return "", false
-  }
-  if !isPrismaIdentifier(fields[0]) {
-    return "", false
-  }
-  return fields[0], true
+  name := strings.Fields(trimmed)[0]
+  return name, isPrismaIdentifier(name)
 }
 
 // isPrismaIdentifier mirrors the grammar's `identifier` rule: unicode

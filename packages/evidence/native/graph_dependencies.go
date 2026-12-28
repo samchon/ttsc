@@ -353,9 +353,6 @@ func (proof *graphEvaluationProof) stands(root string, ctx *rule.ProjectContext,
         }
         live = append(live, source)
       }
-      if len(live) != len(proof.consumed) {
-        return false
-      }
     }
   }
   if !proof.trace.Stands(inputs) {

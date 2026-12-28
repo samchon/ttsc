@@ -68,28 +68,24 @@ func documentationHeading(text string) (int, string) {
 //
 // The parser reports a block from the end of the previous token, so its range
 // also holds each comment above it. Those are not documentation.
-func documentationBlock(content string, block *shimast.Node) (string, int) {
+func documentationBlock(content string, block *shimast.Node) (text string, offset int) {
   end := block.End()
-  for at := block.Pos(); at < end; {
+  for at := block.Pos(); at < end && text == ""; {
     rest := content[at:end]
     switch {
     case strings.HasPrefix(rest, "//"), at == 0 && strings.HasPrefix(rest, "#!"):
-      line := strings.IndexAny(rest, "\n\r\u2028\u2029")
-      if line < 0 {
-        return "", 0
-      }
-      at += line + 1
+      at += max(strings.IndexAny(rest, "\n\r\u2028\u2029"), 0) + 1
     case strings.HasPrefix(rest, "/*"):
       closing := strings.Index(rest[2:], "*/")
       if closing < 0 || closing+4 == len(rest) {
-        return rest, at
+        text, offset = rest, at
       }
       at += closing + 4
     default:
       at++
     }
   }
-  return "", 0
+  return text, offset
 }
 
 // documentationCommentBody removes only a real native wrapper. Mapped Prisma

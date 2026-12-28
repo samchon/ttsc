@@ -118,16 +118,14 @@ func (capture *markdownCapture) walk(base populationBase, from string, globs pop
   // Broader discovery can omit an earlier failed entry after a deletion or
   // pruning change. Its first failure still belongs to this snapshot; replay
   // it through the new phase's relevance, severity and population-health gate.
+  // None of them ends the walk: a failure of the base itself returned above.
   if observation.err == nil {
     for path, err := range capture.walkErrors[base.Absolute] {
       if observedErrors[path] {
         continue
       }
       observation.entries = append(observation.entries, markdownWalkObservation{path: path, err: err})
-      if result := visit(path, nil, err); result != nil && result != fs.SkipDir {
-        observation.err = result
-        break
-      }
+      _ = visit(path, nil, err)
     }
   }
   if observation.err != nil {

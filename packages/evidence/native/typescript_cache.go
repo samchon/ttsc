@@ -180,11 +180,7 @@ func (cache *typeScriptInventoryCache) scanForProject(
   }
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
-  bucket = cache.bucketLocked(project)
-  if existing, hit := bucket.live.addressed[key]; hit {
-    return existing
-  }
-  bucket.live.keep(key, inventory)
+  cache.bucketLocked(project).live.keep(key, inventory)
   return inventory
 }
 

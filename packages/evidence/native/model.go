@@ -471,10 +471,9 @@ type referenceState struct {
   // fingerprint has to be a property of the cited address rather than of the
   // reference that asked for it.
   Population []*evidenceUnit
-  // Published names the module-and-address pairs a citation may use, for a
-  // population selected by walking module exports. Left empty when the
-  // population's addresses belong to the files that declare them.
-  Published []publishedAddress
+  // Entries are the modules whose exports address the units of a TypeScript
+  // population. Code answers each address.
+  Entries []string
   // Hidden are the units this reference would have selected had their
   // declarations not withdrawn themselves from the public surface. They carry
   // no obligation; they exist so a citation of one names its cause.
