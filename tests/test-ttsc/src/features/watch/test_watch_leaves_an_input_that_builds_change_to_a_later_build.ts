@@ -16,7 +16,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * 1. Change an input during a build, twice: both ask at once. Change it during the
  *    next builds: each asks once, after 1, 2 and 4 seconds.
  * 2. Change it before a build, after one, or without a time, and during builds
- *    that do not follow each other: each asks at once. A drive whose clock is
+ *    that do not follow each other: each asks at once. A change one tick of the
+ *    Windows clock after a build still belongs to it. A drive whose clock is
  *    behind tells two times, and the later one decides.
  * 3. Let the first of two changes that wait ask for a new Program: the request
  *    still does after the second. A source at the same path leaves it alone.
@@ -27,7 +28,7 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client decides authored messages of a worker. The case observes the builds it requests, the delays it starts and the messages it posts.
  * @evidence contracts/testing.md#independent-expectations The delays are those the watch already has for a rewritten file. Every time lies an authored distance from the build around it.
- * @evidence contracts/testing.md#distinguishing-cases The same change stands inside and outside a build, in builds that follow each other and in others, with and without a time, and with and without a move of the revision.
+ * @evidence contracts/testing.md#distinguishing-cases The same change stands inside a build, one clock tick and a minute outside it, in builds that follow each other and in others, with and without a time, and with and without a move of the revision.
  * @evidence contracts/testing.md#execution-ownership One in-process unit. The worker and the timers are supplied, so no thread or clock is waited for.
  */
 export async function test_watch_leaves_an_input_that_builds_change_to_a_later_build(): Promise<void> {
@@ -57,6 +58,8 @@ export async function test_watch_leaves_an_input_that_builds_change_to_a_later_b
     ["during the build", () => [Date.now()], 0],
     ["without a time", () => [], 1],
     ["before the build", () => [Date.now() - 60_000], 1],
+    // A Windows clock can be read one tick behind the time of a written file.
+    ["a tick after the build", () => [Date.now() + 15], 0],
     ["after the build", () => [Date.now() + 60_000], 1],
     ["a clock behind", () => [Date.now() - 60_000, Date.now()], 0],
   ] satisfies [string, () => number[], number][])

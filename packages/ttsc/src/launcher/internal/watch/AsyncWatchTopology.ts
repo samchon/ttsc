@@ -24,8 +24,14 @@ import { unresolvedImportsOf } from "./unresolvedImportsOf";
  */
 const UNDELIVERED_EDIT_MS = 1_000;
 
-/** `Date.now()` drops the fraction of a millisecond that a file time keeps. */
-const CLOCK_FRACTION_MS = 1;
+/**
+ * How far `Date.now()` can lie behind the time of a file written just before.
+ *
+ * On Windows it counts on from a system time that is renewed once per clock
+ * tick, every 15.6 ms, while a file gets the precise time. Everywhere it drops
+ * the fraction of a millisecond that a file time keeps.
+ */
+const CLOCK_LAG_MS = 17;
 
 /** How long the first build waits that nobody knows to be needed. */
 const FIRST_DOUBT_MS = 1_000;
@@ -98,9 +104,9 @@ export class AsyncWatchTopology {
   /** Close may cancel a question before the worker replies to an idle request. */
   private interruptedRewrites = false;
   /**
-   * The files nobody could tell about, by `doubtKey`, each with the delay of its
-   * last request and what cancels that request, or the build it asked for once
-   * it was made.
+   * The files nobody could tell about, by `doubtKey`, each with the delay of
+   * its last request and what cancels that request, or the build it asked for
+   * once it was made.
    */
   private readonly doubts = new Map<
     string,
@@ -325,8 +331,8 @@ export class AsyncWatchTopology {
    * only while something still waits for a report.
    *
    * A change that was left to a later build supersedes no report, since no
-   * other build follows at once (samchon/ttsc#3903). A report that crossed
-   * such a change on its way is posted again.
+   * other build follows at once (samchon/ttsc#3903). A report that crossed such
+   * a change on its way is posted again.
    *
    * A resident host hands out one array until a member moves, so the array the
    * worker received last is not cloned again (#2840). A caller must therefore
@@ -612,7 +618,7 @@ export class AsyncWatchTopology {
       change.path === undefined ||
       changedAt === undefined ||
       seenAt === undefined ||
-      !fellInto(build, changedAt, seenAt, CLOCK_FRACTION_MS)
+      !fellInto(build, changedAt, seenAt, CLOCK_LAG_MS)
     )
       return false;
     const key = doubtKey(change, change.path);
