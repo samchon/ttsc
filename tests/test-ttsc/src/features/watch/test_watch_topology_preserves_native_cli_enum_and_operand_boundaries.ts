@@ -9,6 +9,7 @@ import {
   deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 type ExpectedReports = readonly [
@@ -82,13 +83,13 @@ export async function test_watch_topology_preserves_native_cli_enum_and_operand_
   fs.writeFileSync(source, "export const view = 1;\n", "utf8");
   const inputs = [source];
   const allTargets = FILENAMES.map((name) => path.join(root, name));
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   const profiles = authorProfiles();
   assert.equal(profiles.length, 16);
 
   for (const [index, profile] of profiles.entries()) {
     const fail = (name: string, cause: unknown): void => {
-      failures.push(new Error(`${profile.name}: ${name}`, { cause }));
+      ledger.add(new Error(`${profile.name}: ${name}`, { cause }));
     };
     const targets = allTargets.slice(0, profile.targetCount ?? 4);
     const changes: WatchInputChange[] = [];
@@ -175,11 +176,7 @@ export async function test_watch_topology_preserves_native_cli_enum_and_operand_
       }
     }
   }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "native CLI enum/operand watch matrix failed",
-    );
+  ledger.throwIfFailed("native CLI enum/operand watch matrix failed");
 }
 
 function authorProfiles(): Profile[] {

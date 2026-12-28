@@ -5,6 +5,7 @@ import path from "node:path";
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -31,7 +32,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit invokes the actual WatchTopology with owned subscription operations and real temporary input files. It performs no compiler refresh, native build or real filesystem subscription.
  */
 export async function test_watch_topology_attributes_reconciled_project_changes_to_actual_inputs(): Promise<void> {
-  const failures: unknown[] = [];
+  const ledger = new TestFailureLedger();
   for (const scenario of [
     "content",
     "creation",
@@ -41,18 +42,9 @@ export async function test_watch_topology_attributes_reconciled_project_changes_
     "unselected",
     "unrelated-directories",
     "mixed",
-  ] as const) {
-    try {
-      await verifyScenario(scenario);
-    } catch (error) {
-      failures.push(new Error(scenario, { cause: error }));
-    }
-  }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "project-input attribution scenarios failed",
-    );
+  ] as const)
+    await ledger.rowAsync(scenario, () => verifyScenario(scenario));
+  ledger.throwIfFailed("project-input attribution scenarios failed");
 }
 
 async function verifyScenario(

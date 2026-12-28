@@ -9,6 +9,7 @@ import {
   deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -71,7 +72,7 @@ export const test_watch_topology_watches_reload_symlink_targets =
       watchDirectoryThroughFsWatch,
     );
     const changes: WatchInputChange[] = [];
-    const failures: Error[] = [];
+    const ledger = new TestFailureLedger();
     const topology = new WatchTopology(
       {
         cwd: root,
@@ -135,13 +136,10 @@ export const test_watch_topology_watches_reload_symlink_targets =
             deliverWatchEvent(watchers, declaration, "rename");
           },
         ],
-      ] as const) {
-        try {
-          await waitForConfigChange(topology, changes, label, stimulus);
-        } catch (cause) {
-          failures.push(new Error(label, { cause }));
-        }
-      }
+      ] as const)
+        await ledger.rowAsync(label, () =>
+          waitForConfigChange(topology, changes, label, stimulus),
+        );
       assert.ok(
         watchers.some(
           (watcher) =>
@@ -155,8 +153,7 @@ export const test_watch_topology_watches_reload_symlink_targets =
       topology.close();
       assert.ok(watchers.every((watcher) => watcher.active === false));
     }
-    if (failures.length !== 0)
-      throw new AggregateError(failures, "native reload link scenarios failed");
+    ledger.throwIfFailed("native reload link scenarios failed");
   };
 
 async function waitForConfigChange(
