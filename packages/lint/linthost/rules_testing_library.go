@@ -8,7 +8,6 @@ import (
   "regexp"
   "slices"
   "strings"
-  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -1115,33 +1114,6 @@ func isDebugUtility(name string) bool {
     return true
   }
   return false
-}
-
-type variableReadsKey struct{}
-
-// variableReadsCollectCount counts the collections. A test requires one for each
-// file, whatever the number of promises it keeps in variables.
-var variableReadsCollectCount atomic.Int64
-
-// variableReadsOf returns the places that read or write each variable of the
-// file by its name.
-func variableReadsOf(ctx *Context) map[*shadowBinding][]*shimast.Node {
-  if cached, ok := ctx.fileValue(variableReadsKey{}); ok {
-    return cached.(map[*shadowBinding][]*shimast.Node)
-  }
-  variableReadsCollectCount.Add(1)
-  reads := map[*shadowBinding][]*shimast.Node{}
-  forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
-    if !isValueReference(node) {
-      return
-    }
-    binding := lexicalScopesOf(ctx, node).bindingOf(node)
-    if binding != nil && binding.declaration.Kind == shimast.KindVariableDeclaration {
-      reads[binding] = append(reads[binding], node)
-    }
-  })
-  ctx.setFileValue(variableReadsKey{}, reads)
-  return reads
 }
 
 // isPromiseHandled reports whether the promise of node is awaited or returned,

@@ -505,7 +505,7 @@ func (a *unicornIsolatedFunctionsAnalysis) analyzeFunction(function *shimast.Nod
   for _, root := range roots {
     walkDescendants(root, func(node *shimast.Node) {
       if node.Kind != shimast.KindShorthandPropertyAssignment {
-        for _, identifier := range noLoopFuncNamedIdentifiers(node.Name()) {
+        for _, identifier := range nameIdentifierNodes(node.Name()) {
           declarations[identifier] = struct{}{}
         }
       }

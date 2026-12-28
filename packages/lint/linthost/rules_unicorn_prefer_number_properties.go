@@ -192,35 +192,6 @@ func unicornPreferNumberPropertiesNegativeInfinityFix(ctx *Context, unary *shima
   return []TextEdit{{Pos: pos, End: end, Text: replacement}}, true
 }
 
-// isWrittenReference reports whether an identifier or a member is written rather
-// than only read: an assignment/compound-assignment target, an update operand, a
-// `delete` argument, or a destructuring-assignment target (upstream's
-// isLeftHandSide).
-func isWrittenReference(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil {
-    return false
-  }
-  switch parent.Kind {
-  case shimast.KindBinaryExpression:
-    binary := parent.AsBinaryExpression()
-    if binary != nil && binary.Left == node && binary.OperatorToken != nil &&
-      isAssignmentOperator(binary.OperatorToken.Kind) {
-      return true
-    }
-  case shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression:
-    if updateOperand(parent) == node {
-      return true
-    }
-  case shimast.KindDeleteExpression:
-    del := parent.AsDeleteExpression()
-    if del != nil && del.Expression == node {
-      return true
-    }
-  }
-  return isDestructuringAssignmentTarget(node)
-}
-
 // unicornPreferNumberPropertiesIsNegative reports whether the identifier is the
 // operand of a unary minus (`-Infinity`).
 func unicornPreferNumberPropertiesIsNegative(node *shimast.Node) bool {

@@ -74,7 +74,7 @@ func (noLoopFunc) Check(ctx *Context, node *shimast.Node) {
 func (a *noLoopFuncAnalysis) collectSyntax(source *shimast.Node) {
   walkDescendants(source, func(node *shimast.Node) {
     if node.Kind != shimast.KindShorthandPropertyAssignment {
-      for _, identifier := range noLoopFuncNamedIdentifiers(node.Name()) {
+      for _, identifier := range nameIdentifierNodes(node.Name()) {
         a.declarationIdentifiers[identifier] = struct{}{}
       }
     }
@@ -103,24 +103,6 @@ func (a *noLoopFuncAnalysis) collectSyntax(source *shimast.Node) {
       }
     }
   })
-}
-
-// noLoopFuncNamedIdentifiers returns identifier-shaped names without asking
-// the AST to reinterpret arbitrary declaration names as binding patterns.
-// Computed names contain evaluated expressions and must remain available to
-// reference analysis, while ordinary named declarations and members are not
-// runtime references to their own spelling.
-func noLoopFuncNamedIdentifiers(name *shimast.Node) []*shimast.Node {
-  if name == nil {
-    return nil
-  }
-  switch name.Kind {
-  case shimast.KindIdentifier:
-    return []*shimast.Node{name}
-  case shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern:
-    return bindingIdentifierNodes(name)
-  }
-  return nil
 }
 
 func (a *noLoopFuncAnalysis) collectReferences() {

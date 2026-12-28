@@ -4,7 +4,6 @@ import (
   "encoding/json"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // noVar: ban `var` declarations. ESLint canonical:
@@ -717,65 +716,6 @@ func bindingNamesIntroducedBy(node *shimast.Node) []string {
   return nil
 }
 
-// isValueReferenceIdentifier reports whether an Identifier node occupies a
-// value-reference position rather than a non-reference role that merely
-// reuses the same text. The use-before-declaration gate in
-// isNoVarAutoFixSafe matches identifiers by text alone, so it would
-// otherwise decline on positions that bind no value:
-//
-//   - the `name` of a property access (`o.x`) or qualified name (`A.x`);
-//   - an object-literal property key (`{ x: 1 }`) or shorthand key;
-//   - a statement label (`x:` / `break x`);
-//   - a type reference (`: x`) whose `TypeName` is the identifier;
-//   - the tag of an intrinsic JSX element (`<x />`).
-//
-// Classification is by the identifier's parent node kind and slot, never
-// by text. Any unrecognized parent is treated as a value reference
-// (safety first: an unclassified position keeps declining).
-func isValueReferenceIdentifier(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil {
-    return true
-  }
-  switch parent.Kind {
-  case shimast.KindPropertyAccessExpression:
-    // `o.x`: only the object expression is a reference; the member name
-    // is a property, not a binding.
-    access := parent.AsPropertyAccessExpression()
-    return access == nil || access.Name() != node
-  case shimast.KindQualifiedName:
-    // `A.x` in type position: the right side is a property name.
-    qn := parent.AsQualifiedName()
-    return qn == nil || qn.Right != node
-  case shimast.KindPropertyAssignment:
-    // `{ x: target }`: the key is not a reference; the value is.
-    assign := parent.AsPropertyAssignment()
-    return assign == nil || assign.Name() != node
-  // `{ x }`: an object-literal shorthand is a VALUE READ of binding `x`
-  // (object destructuring parses as KindBindingElement and is handled
-  // elsewhere). It falls through to the default `true` so the
-  // use-before-declaration gate sees the forward reference and declines.
-  case shimast.KindLabeledStatement:
-    // `x:` label — a statement label shares no namespace with values.
-    lbl := parent.AsLabeledStatement()
-    return lbl == nil || lbl.Label != node
-  case shimast.KindBreakStatement:
-    brk := parent.AsBreakStatement()
-    return brk == nil || brk.Label != node
-  case shimast.KindContinueStatement:
-    cont := parent.AsContinueStatement()
-    return cont == nil || cont.Label != node
-  case shimast.KindTypeReference:
-    // `: x` — a type reference lives in the type namespace.
-    ref := parent.AsTypeReferenceNode()
-    return ref == nil || ref.TypeName != node
-  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxClosingElement:
-    // `<div>` names an element of the platform, `<Div>` a component.
-    return parent.TagName() != node || !shimscanner.IsIntrinsicJsxName(identifierText(node))
-  }
-  return true
-}
-
 // preferConst follows ESLint's binding semantics rather than comparing
 // identifier text. TypeScript's checker resolves every declaration and write
 // target to its lexical symbol, so same-spelled bindings in sibling, nested,
@@ -1266,36 +1206,6 @@ func preferConstIsForInOrOfInitializer(listNode *shimast.Node) bool {
     return false
   }
   return listNode.Parent.Kind == shimast.KindForInStatement || listNode.Parent.Kind == shimast.KindForOfStatement
-}
-
-func preferConstLexicalScope(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
-  for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
-    if isFunctionLikeKind(ancestor) {
-      return ancestor
-    }
-    switch ancestor.Kind {
-    case shimast.KindSourceFile,
-      shimast.KindModuleBlock,
-      shimast.KindCaseBlock,
-      shimast.KindForStatement,
-      shimast.KindForInStatement,
-      shimast.KindForOfStatement,
-      shimast.KindCatchClause,
-      shimast.KindClassStaticBlockDeclaration,
-      shimast.KindPropertyDeclaration:
-      return ancestor
-    case shimast.KindBlock:
-      if ancestor.Parent != nil && (isFunctionLikeKind(ancestor.Parent) ||
-        ancestor.Parent.Kind == shimast.KindClassStaticBlockDeclaration) {
-        return ancestor.Parent
-      }
-      return ancestor
-    }
-  }
-  return nil
 }
 
 // isSingleDeclarationList reports whether the VariableDeclarationList contains
