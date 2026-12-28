@@ -34,6 +34,7 @@ import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITts
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOptions";
 import { isMissingPathError } from "../../../system/path/isMissingPathError";
+import { attemptEach } from "../../../system/process/attemptEach";
 import { resolveSingleFileOutput } from "../resolveSingleFileOutput";
 import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
 import { DescriptorInputWatch } from "./DescriptorInputWatch";
@@ -1026,24 +1027,29 @@ export class WatchTopology {
     // Every lane a failure left incomplete is registered again below, and
     // whatever fails again says so.
     this.missed = undefined;
-    try {
-      this.refreshCompilerInputs(notify, false, false, programFiles, {
-        listPending: mode !== "reportFollows",
-        readSince,
-        reportFollows: mode === "reportFollows",
-        startedAt,
-      });
-    } catch (error) {
-      this.missed = "decision";
-      throw error;
-    } finally {
-      // The listing failed too. What was heard while the build ran may be what
-      // it needed, and no report will read it (samchon/ttsc#2304).
-      if (!this.reportExpected && this.rootListingPending()) {
-        this.observeUnlistedProject();
-        if (this.heardWhilePending) this.requestPendingReport();
+    const register = (): void => {
+      try {
+        this.refreshCompilerInputs(notify, false, false, programFiles, {
+          listPending: mode !== "reportFollows",
+          readSince,
+          reportFollows: mode === "reportFollows",
+          startedAt,
+        });
+      } catch (error) {
+        this.missed = "decision";
+        throw error;
       }
-    }
+    };
+    // The listing failed too. What was heard while the build ran may be what
+    // it needed, and no report will read it (samchon/ttsc#2304).
+    const awaitProject = (): void => {
+      if (this.reportExpected || !this.rootListingPending()) return;
+      this.observeUnlistedProject();
+      if (this.heardWhilePending) this.requestPendingReport();
+    };
+    // Why the listing failed is told first, whatever fails behind it
+    // (samchon/ttsc#3980).
+    attemptEach([register, awaitProject], (step) => step());
   }
 
   /**

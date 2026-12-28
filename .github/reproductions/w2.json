@@ -138,6 +138,13 @@
     "failures": ["a published answer: value"]
   },
   {
+    "issue": 3980,
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_a_failed_refresh_names_the_listing_before_a_second_failure.ts"
+    ],
+    "failures": ["the listing and the folders"]
+  },
+  {
     "issue": 3986,
     "tests": [
       "tests/test-ttsc/src/features/source-plugin/test_inspectpluginbuildlock_ends_only_an_owner_proven_dead.ts",
