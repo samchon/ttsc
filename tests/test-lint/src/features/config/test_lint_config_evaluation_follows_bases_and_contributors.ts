@@ -19,8 +19,8 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *    that extends a file inside an installed package.
  * 2. Evaluate a config that extends a typed base, and one for a caller that reads
  *    bases and contributors itself.
- * 3. Evaluate every export form a config may have, a text in the place of the
- *    contributors, and the depth limit from both sides.
+ * 3. Evaluate every export form a config may have, a text and an array in the
+ *    place of the contributors, and the depth limit from both sides.
  * 4. Require the exact reason for a cycle, a malformed `extends` and each
  *    contributor without a source.
  *
@@ -214,6 +214,14 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
       assert.deepEqual(result.value, value);
       assert.deepEqual(result.entries, []);
     });
+
+  await failures.rowAsync("an array of contributors", async () => {
+    const config = at("forms", "plugins-array.json");
+    fs.mkdirSync(path.dirname(config), { recursive: true });
+    fs.writeFileSync(config, '{"plugins":[{"source":"/authored/source"}]}\n');
+    const { entries } = await LintConfigCase.evaluate(config);
+    assert.deepEqual(entries, [{ namespace: "0", source: "/authored/source" }]);
+  });
 
   const contributor =
     /contributor "demo" must resolve to an object with a non-empty source string/;
