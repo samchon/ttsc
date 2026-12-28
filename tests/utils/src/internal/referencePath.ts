@@ -25,8 +25,9 @@ import { types } from "node:util";
  * The engine does not show who waits for a pending promise or what a suspended
  * generator holds. A walk that reaches one, or a function that settles a
  * promise, throws unless it finds a target. It cannot answer that nothing is
- * held. The values of a `FinalizationRegistry` stay unseen without an error, so
- * a case names them as owners.
+ * held. A walk that gets an answer of a form it does not know throws too. The
+ * values of a `FinalizationRegistry` and the private `#` names of a class stay
+ * unseen without an error, so a case names what they hold as owners.
  *
  * Keep the targets in a variable that no function captures. Otherwise the case
  * itself is a path to them.
@@ -36,7 +37,7 @@ import { types } from "node:util";
  * @returns The first path found, or `undefined` when no owner reaches a target.
  * @evidence contracts/common.md#principled-implementation Reachability decides whether the engine may release an object, and the engine's own inspector names the variables a function holds.
  * @evidence contracts/common.md#clear-and-simple-design One breadth-first walk with one list of what it leaves out.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a collection nor a pause decides. A walk that grows past its limit or meets a value it cannot look into throws instead of answering.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a collection nor a pause decides. A walk that grows past its limit, meets a value it cannot look into or gets an answer it cannot read throws instead of answering.
  * @evidence contracts/common.md#meaningful-documentation The prose states what is followed, what is not and how a case has to hold its targets.
  * @evidence contracts/portability.md#os-neutral-implementation The walk asks the engine only, which answers alike on every system.
  * @evidence contracts/performance.md#efficient-algorithms Each object is visited once. Only functions, promises, proxies and weak maps cost requests to the inspector.
@@ -62,9 +63,8 @@ export function referencePath(
     for (const entry of waiting.get(value) ?? [])
       visit(entry.value, "<weak value>", entry.map);
   };
-  const visitWeakly = (map: object, entries: ArrayLike<IEntry>): void => {
-    // The inspector lists them in an array without a prototype.
-    for (const { key, value } of Array.from(entries)) {
+  const visitWeakly = (map: object, entries: readonly IEntry[]): void => {
+    for (const { key, value } of entries) {
       const lives =
         typeof key === "symbol" ||
         builtins.has(key) ||
@@ -86,6 +86,16 @@ export function referencePath(
   };
   owners.forEach((owner, index) => visit(owner, `owner ${index}`));
   const inspector = openInspector();
+  const internalsOf = (value: object): [string, unknown][] => {
+    try {
+      return inspector.internalsOf(value);
+    } catch (cause) {
+      throw new Error(
+        `The walk cannot read ${describe(value)}: ${(cause as Error).message}`,
+        { cause },
+      );
+    }
+  };
   let hidden: object | undefined;
   try {
     for (const value of queue) {
@@ -102,10 +112,9 @@ export function referencePath(
         types.isPromise(value) ||
         types.isWeakMap(value)
       )
-        for (const [by, next] of inspector.internalsOf(value))
+        for (const [by, next] of internalsOf(value))
           if (by === PENDING) hidden ??= value;
-          else if (by === ENTRIES)
-            visitWeakly(value, next as ArrayLike<IEntry>);
+          else if (by === ENTRIES) visitWeakly(value, next as IEntry[]);
           else visit(next, by, value);
     }
   } finally {
@@ -127,6 +136,35 @@ function settlesPromise(value: object): boolean {
     Reflect.getOwnPropertyDescriptor(value, "name")?.value === "" &&
     Function.prototype.toString.call(value) === "function () { [native code] }"
   );
+}
+
+/**
+ * The internal properties of which V8 lists one for every value of these kinds.
+ * An answer without it says nothing about what the value holds.
+ */
+function expectedInternals(value: object): readonly string[] {
+  if (types.isProxy(value)) return ["[[Target]]"];
+  if (types.isPromise(value)) return [PENDING];
+  if (types.isWeakMap(value)) return [ENTRIES];
+  return ["[[Scopes]]", "[[TargetFunction]]"];
+}
+
+/**
+ * The entries of a weak map. V8 lists them in an array without a prototype, so
+ * it is read by its indices, and each entry has a `key` and a `value`
+ * (`V8Debugger::collectionsEntries`).
+ */
+function readEntries(answer: unknown): IEntry[] {
+  if (!Array.isArray(answer)) throw new Error(`${ENTRIES} is no array`);
+  return Array.from(answer as ArrayLike<unknown>, (entry) => {
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      !("key" in entry && "value" in entry)
+    )
+      throw new Error(`${ENTRIES} lists an entry without a key and a value`);
+    return { key: entry.key, value: entry.value };
+  });
 }
 
 /** What a value refers to by its properties and entries. */
@@ -221,7 +259,10 @@ function openInspector(): {
 } {
   const session = new Session();
   const post = <T extends object>(method: string, params: object): T => {
-    const reply: { error?: Error | null; result?: object } = {};
+    const reply: {
+      error?: Error | null;
+      result?: { exceptionDetails?: { text: string } };
+    } = {};
     // A session of the same thread answers before `post` returns.
     session.post(method, params, (error: Error | null, result?: object) => {
       reply.error = error;
@@ -230,6 +271,10 @@ function openInspector(): {
     if (reply.error) throw reply.error;
     if (reply.result === undefined)
       throw new Error(`The inspector did not answer ${method}`);
+    if (reply.result.exceptionDetails !== undefined)
+      throw new Error(
+        `The inspector failed at ${method}: ${reply.result.exceptionDetails.text}`,
+      );
     return reply.result as T;
   };
   const propertiesOf = (objectId: string) =>
@@ -272,9 +317,15 @@ function openInspector(): {
       let pending = false;
       try {
         const id = call("function () { return this.value; }")!;
-        for (const internal of propertiesOf(id).internalProperties ?? []) {
+        const internals = propertiesOf(id).internalProperties ?? [];
+        const expected = expectedInternals(value);
+        if (!internals.some(({ name }) => expected.includes(name)))
+          throw new Error(
+            `the inspector did not list ${expected.join(" or ")}`,
+          );
+        for (const internal of internals) {
           const objectId = internal.value?.objectId;
-          if (internal.name === "[[PromiseState]]")
+          if (internal.name === PENDING)
             pending = internal.value?.value === "pending";
           if (objectId === undefined) continue;
           if (internal.name === "[[Scopes]]") {
@@ -303,10 +354,12 @@ function openInspector(): {
           "function (...values) { this.values = values; }",
           held.map(([, objectId]) => objectId),
         );
+        if (port.values.length !== held.length)
+          throw new Error("the inspector did not hand over every value");
         return [
           ...port.values.map((next, index): [string, unknown] => [
             held[index]![0],
-            next,
+            held[index]![0] === ENTRIES ? readEntries(next) : next,
           ]),
           ...(pending ? [[PENDING, undefined] as [string, unknown]] : []),
         ];
