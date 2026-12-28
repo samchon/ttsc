@@ -6,6 +6,7 @@ import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
+import { TtscBenchmarkGraphChild } from "./TtscBenchmarkGraphChild.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
@@ -304,7 +305,7 @@ export namespace TtscBenchmarkGraphSuite {
     function runPrompt(
       prompt: ITtscBenchmarkGraphPrompt,
     ): Promise<IPromptResult> {
-      return new Promise<IPromptResult>((resolve) => {
+      return new Promise<IPromptResult>((resolve, reject) => {
         const report = path.join(
           tmpDir,
           `${harness}-${model}-${prompt.id}-${arm}.json`,
@@ -342,39 +343,30 @@ export namespace TtscBenchmarkGraphSuite {
           env: { ...process.env, TTSC_BENCH_CONCURRENCY: String(inner) },
           windowsHide: true,
         });
-        let out = "";
-        let err = "";
-        child.stdout?.on("data", (data: Buffer | string) => (out += data));
-        child.stderr?.on("data", (data: Buffer | string) => (err += data));
-        const settle = (code: number | null): void => {
-          // A killed harness leaves its login copies behind.
-          TtscBenchmarkGraphAgentRoot.sweep();
-          if (out) fs.writeFileSync(childOut, out);
-          if (err) fs.writeFileSync(childErr, err);
-          let samples: IPublishedSample[] = [];
-          try {
-            samples = samplesForArm(parseJsonFile(report), arm);
-          } catch {
-            /* report missing — child crashed */
-          }
-          const toks = samples.map((s) => s.tokens);
-          console.log(
-            `  ${prompt.id.padEnd(32)} ${arm}  ${samples.length}/${runs} ok  median ${median(toks)} tok` +
-              (code === 0 ? "" : `  [exit ${code}]`) +
-              (samples.length === 0 && err
-                ? `  ${err.trim().split("\n").slice(-2).join(" | ")}`
-                : ""),
-          );
-          resolve({ exitCode: code, prompt, report, samples });
-        };
-        // A refused start fails this prompt and leaves the others alone
-        // (#3701). The error comes before any `close`, which it replaces.
-        child.once("error", (error) => {
-          child.off("close", settle);
-          err += error.message;
-          settle(null);
-        });
-        child.once("close", settle);
+        void TtscBenchmarkGraphChild.end(child)
+          .then((ending) => {
+            const { exitCode: code, stdout: out, stderr: err } = ending;
+            // A killed harness leaves its login copies behind.
+            TtscBenchmarkGraphAgentRoot.sweep();
+            if (out) fs.writeFileSync(childOut, out);
+            if (err) fs.writeFileSync(childErr, err);
+            let samples: IPublishedSample[] = [];
+            try {
+              samples = samplesForArm(parseJsonFile(report), arm);
+            } catch {
+              /* report missing — child crashed */
+            }
+            const toks = samples.map((s) => s.tokens);
+            console.log(
+              `  ${prompt.id.padEnd(32)} ${arm}  ${samples.length}/${runs} ok  median ${median(toks)} tok` +
+                (code === 0 ? "" : `  [exit ${code}]`) +
+                (samples.length === 0 && err
+                  ? `  ${err.trim().split("\n").slice(-2).join(" | ")}`
+                  : ""),
+            );
+            resolve({ exitCode: code, prompt, report, samples });
+          })
+          .catch(reject);
       });
     }
 
