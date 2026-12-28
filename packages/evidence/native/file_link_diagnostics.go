@@ -74,8 +74,8 @@ func inspectUnavailableSource(file *shimast.SourceFile, segments []string) strin
 
 // inspectUnavailableDeclaration names what keeps a declaration of one body from
 // being a unit, or answers nothing when the body holds no such declaration.
-// ambient and unmarked have the meaning that collectTypeScriptStatements gives
-// them, so both agree on what a body exports.
+// ambient and unmarked have the meaning that a typeScriptContainer gives its
+// ambient and implicit, so both agree on what a body exports.
 func inspectUnavailableDeclaration(statements *shimast.NodeList, segments []string, ambient bool, unmarked bool) string {
   exports := collectLocalExportNames(statements)
   for _, statement := range statements.Nodes {

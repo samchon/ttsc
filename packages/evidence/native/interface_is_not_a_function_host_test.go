@@ -7,7 +7,7 @@ import (
 /**
  * Verifies an interface hosts a citation for `type` and for nothing else.
  *
- * `addTypeScriptHost` registers one kind per declaration, and the registration
+ * `typeScriptScan.addHost` registers one kind per declaration, and the registration
  * is the only thing standing between a claim's selector and a tag it was
  * written to exclude. An over-broad registration does not error: it accepts the
  * tag and discharges a reference, so a project that narrowed `symbol`

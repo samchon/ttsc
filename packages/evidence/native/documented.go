@@ -217,26 +217,14 @@ func documentedHosts(file *shimast.SourceFile) []documentedHost {
     Type:      artifactTypeScript,
     UnitNodes: map[string][]*shimast.Node{},
   }
-  supported := map[*shimast.Node]symbolSet{}
-  collectTypeScriptStatements(
-    file,
-    file.Statements,
-    nil,
-    "",
-    inventory,
-    supported,
-    map[string]*evidenceUnit{},
-    file.IsDeclarationFile,
-    false,
-    false,
-    "",
-  )
+  scan := newTypeScriptScan(file, inventory)
+  scan.collect(false)
   hosts := make([]documentedHost, 0, len(inventory.Units))
   for _, unit := range inventory.Units {
     if unit.Hidden != "" {
       continue
     }
-    if nodes := hostNodesOf(inventory.UnitNodes[unit.ID], supported, unit.Symbol); len(nodes) != 0 {
+    if nodes := hostNodesOf(inventory.UnitNodes[unit.ID], scan.hosts, unit.Symbol); len(nodes) != 0 {
       hosts = append(hosts, documentedHost{
         Node:    nodes[0],
         Nodes:   nodes,
