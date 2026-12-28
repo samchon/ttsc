@@ -44,5 +44,12 @@
     ],
     "with": ["tests/test-ttsc/src/internal/loadBenchmarkInstallation.ts"],
     "failures": ["a paired run prepared lint from a filled cache"]
+  },
+  {
+    "issue": 3656,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_coverage_case_counts_no_call_from_before_its_count.ts"
+    ],
+    "failures": ["the count holds calls from before it"]
   }
 ]
