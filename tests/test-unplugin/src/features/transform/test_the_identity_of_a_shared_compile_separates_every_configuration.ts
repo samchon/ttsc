@@ -21,7 +21,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Equal versus changed configurations, two roots of one compiler, and one project of which only the resolved native compiler version changes. No collision-resistance claim follows from the hash-format assertion.
  * @evidence contracts/testing.md#execution-ownership test-unplugin discovers this direct authored-source entry before a build. Temporary manifest files are actual resolver inputs, not a consumer installation, and these operations start no compiler, native producer, watcher or child process. The real dead-PID takeover and publication-store cases remain E2E.
  */
-export function test_shared_compile_identity_and_external_input_adoption(): void {
+export function test_the_identity_of_a_shared_compile_separates_every_configuration(): void {
   const rows = new TestFailureLedger();
   const compile = {
     aliasPaths: { "@/*": ["/project/src/*"] },

@@ -36,7 +36,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Every source, package, hidden and tool file is asked under both policies, and the walk may hold no other source.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a temporary project. It opens no watch and starts no compiler.
  */
-export async function test_membership_walk_predicate_and_tracker_agree_on_ignored_paths(): Promise<void> {
+export async function test_the_walk_and_both_membership_predicates_agree_on_ignored_paths(): Promise<void> {
   const root = TestProject.tmpdir("ttsc-unplugin-membership-agree-");
   const planted = [
     "src/main.ts",
@@ -99,7 +99,7 @@ export async function test_membership_walk_predicate_and_tracker_agree_on_ignore
         admitted,
       ),
     );
-    ledger.row(`${name}: the tracker`, () =>
+    ledger.row(`${name}: the predicate of the trackers`, () =>
       assert.deepEqual(
         planted.filter((file) =>
           reportsProgramMembership(

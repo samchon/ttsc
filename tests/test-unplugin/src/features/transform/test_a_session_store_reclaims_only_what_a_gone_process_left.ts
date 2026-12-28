@@ -28,7 +28,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Gone and live ids, a missing or malformed id, a foreign name and the store itself. An inherited live store contrasts with a relative path, a missing directory and a file. A refused store, a user directory that is a link, a file or open to others, and a failing pool each leave the session closed, while a refused removal leaves it open.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over private directories and a supplied environment. No process runs.
  */
-export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_left(): void {
+export function test_a_session_store_reclaims_only_what_a_gone_process_left(): void {
   const rows = new TestFailureLedger();
   const parent = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-unplugin-owners-"),
