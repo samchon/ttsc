@@ -230,10 +230,11 @@ export namespace AuthoredGoTool {
           "utf8",
         );
       } catch (error) {
-        // Go takes a file it cannot read for an empty one, a folder included.
+        // Go takes a file it cannot read for an empty one, a folder and a path
+        // below a regular file included.
         assert.match(
           (error as NodeJS.ErrnoException).code ?? "",
-          /^(?:EISDIR|ENOENT)$/,
+          /^(?:EISDIR|ENOENT|ENOTDIR)$/,
         );
       }
     return {

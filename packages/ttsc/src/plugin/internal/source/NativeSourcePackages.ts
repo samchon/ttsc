@@ -7,6 +7,7 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
@@ -953,7 +954,7 @@ function fileDigest(file: string): string | null {
       .update(fs.readFileSync(file))
       .digest("hex");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (isMissingPathError(error)) return null;
     throw error;
   }
 }

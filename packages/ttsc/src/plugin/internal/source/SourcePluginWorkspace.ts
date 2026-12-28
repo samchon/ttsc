@@ -7,6 +7,7 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { CompilerLine } from "./CompilerLine";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
@@ -503,8 +504,7 @@ export namespace SourcePluginWorkspace {
         try {
           bytes = fs.readFileSync(manifest);
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === "ENOENT")
-            return emptyGoModInfo();
+          if (isMissingPathError(error)) return emptyGoModInfo();
           throw error;
         }
         const shipped = recallGoModInfo(shippedGoModSyntax(bytes));
@@ -804,8 +804,7 @@ export namespace SourcePluginWorkspace {
           .update(fs.readFileSync(goEnv))
           .digest("hex");
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-          return undefined;
+        if (!isMissingPathError(error)) return undefined;
         goEnvFile = null;
       }
     return [
