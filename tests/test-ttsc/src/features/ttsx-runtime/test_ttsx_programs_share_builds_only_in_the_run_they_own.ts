@@ -61,7 +61,7 @@ for (const name of JSON.parse(process.argv[2])) {
   write("node_modules/owned/package.json", { name: "owned", type: "module" });
   write("node_modules/owned/tsconfig.json", {
     compilerOptions: { module: "nodenext", target: "es2020" },
-    include: ["index.ts"],
+    files: ["index.ts"],
   });
   for (const name of ["index", "extra", "later"])
     write(
@@ -96,7 +96,10 @@ for (const name of JSON.parse(process.argv[2])) {
         );
         hints.push(
           ["dependency-compiles.txt", "dependency-projects.txt"].map((name) =>
-            fs.readFileSync(path.join(runDir, name), "utf8"),
+            // A program that failed leaves none, and its error is told below.
+            fs.existsSync(path.join(runDir, name))
+              ? fs.readFileSync(path.join(runDir, name), "utf8")
+              : "",
           ),
         );
       }

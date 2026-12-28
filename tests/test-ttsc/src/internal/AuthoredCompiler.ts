@@ -239,9 +239,10 @@ export class AuthoredCompiler {
         continue;
       const output = path.join(
         at(options.outDir),
-        path
-          .relative(at(String(options.rootDir)), file)
-          .replace(/\.([cm]?)tsx?$/, ".$1js"),
+        path.relative(
+          at(String(options.rootDir)),
+          AuthoredCompiler.outputName(file, options),
+        ),
       );
       const map = options.sourceMap === true;
       const inline = options.inlineSourceMap === true;
@@ -327,9 +328,10 @@ export class AuthoredCompiler {
     const outputOf = (source: string): string =>
       path.join(
         at(String(options.outDir)),
-        path
-          .relative(at(String(options.rootDir)), source)
-          .replace(/\.([cm]?)tsx?$/, ".$1js"),
+        path.relative(
+          at(String(options.rootDir)),
+          AuthoredCompiler.outputName(source, options),
+        ),
       );
     const names = [...sources.keys()];
     const versions = names.map((source) =>
@@ -558,6 +560,16 @@ export namespace AuthoredCompiler {
         "const { $1 } = require($2);",
       )
       .replace(/export const (\w+) =/g, "const $1 = exports.$1 =");
+  }
+
+  /** The name of a source's output, which keeps preserved JSX in its suffix. */
+  export function outputName(
+    file: string,
+    options: Record<string, unknown>,
+  ): string {
+    return options.jsx === "preserve" && file.endsWith(".tsx")
+      ? file.replace(/\.tsx$/, ".jsx")
+      : file.replace(/\.([cm]?)tsx?$/, ".$1js");
   }
 
   /** Whether the compiler emits CommonJS for a source, as `tsc` decides it. */

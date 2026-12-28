@@ -40,7 +40,7 @@ export async function test_a_watch_that_is_asked_tells_what_it_heard_and_decided
   assert.deepEqual(asked.reported, [
     "compiler src/main.ts",
     "project notes.txt",
-    "topology",
+    "compiler src/added.ts",
     "compiler src/main.ts",
     "lost . watch died",
     "lost . watch refused",
