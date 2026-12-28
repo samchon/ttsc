@@ -14,7 +14,7 @@ import "testing"
 //  3. Require one resolution, distinct ids and the same portable coordinate.
 //  4. Give an id without the grammar, and start a vocabulary of a relative root.
 //
-// @evidence contracts/testing.md#behavioral-verification File and NodeID answer from one resolution of the named file; an id without the grammar and a relative root are errors of the operations.
+// @evidence contracts/testing.md#behavioral-verification File and NodeID answer from one resolution of the named file; an id without the grammar and a relative root are errors of the vocabulary.
 // @evidence contracts/testing.md#independent-expectations The coordinate node_modules/pkg/index.d.ts is written out, and one is the number of distinct paths asked for.
 // @evidence contracts/testing.md#distinguishing-cases A plain file, two symbols of it and its module, whose name is a path too, are asked of one value, so a second resolution by any of them is counted.
 // @evidence contracts/testing.md#execution-ownership The operations run on authored strings with a counting resolver; the constructor may look up the ancestors of the absent root. No Program or process is started.
@@ -27,8 +27,8 @@ func TestWireNodeIDsShareAliasResolution(t *testing.T) {
     resolutions++
     return path
   }
-  if file, err := paths.File(source); err != nil || file != coordinate {
-    t.Fatalf("file = %q, %v", file, err)
+  if file := paths.File(source); file != coordinate {
+    t.Fatalf("file = %q", file)
   }
   seen := map[string]bool{}
   for _, id := range []string{
@@ -36,9 +36,9 @@ func TestWireNodeIDsShareAliasResolution(t *testing.T) {
     nodeID(source, "Second", NodeClass),
     nodeID(source, source, NodeModule),
   } {
-    wire, err := paths.NodeID(id)
-    if err != nil || seen[wire] || nodeFile(wire) != coordinate {
-      t.Errorf("%s = %q, %v", id, wire, err)
+    wire := paths.NodeID(id)
+    if seen[wire] || nodeFile(wire) != coordinate {
+      t.Errorf("%s = %q", id, wire)
     }
     seen[wire] = true
   }
@@ -48,10 +48,13 @@ func TestWireNodeIDsShareAliasResolution(t *testing.T) {
   if resolutions != 1 {
     t.Errorf("one file was resolved %d times", resolutions)
   }
-  if _, err := paths.NodeID("no grammar"); err == nil {
-    t.Error("an id without the grammar was mapped")
+  if err := paths.Err(); err != nil {
+    t.Errorf("valid ids gave the error %v", err)
   }
-  if _, err := NewWirePaths("checkout").Project(); err == nil {
+  if wire := paths.NodeID("no grammar"); wire != "" || paths.Err() == nil {
+    t.Errorf("an id without the grammar was mapped to %q: %v", wire, paths.Err())
+  }
+  if NewWirePaths("checkout").Err() == nil {
     t.Error("a relative root was accepted")
   }
 }

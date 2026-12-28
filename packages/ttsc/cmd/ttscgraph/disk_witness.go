@@ -115,9 +115,6 @@ func newDiskWitness(root string) *diskWitness {
 // begin mints the references one request's reads are judged against. It
 // precedes every read of the request.
 func (w *diskWitness) begin() {
-  if w == nil {
-    return
-  }
   w.references = map[uint64]int64{}
   w.observed = nil
   // The qualification depends on the process's TEMP and the session's root,
@@ -166,9 +163,6 @@ func (w *diskWitness) separable(metadata diskMetadata) bool {
 // Opening a handle per file dominates an unchanged request, and the calls are
 // independent.
 func (w *diskWitness) observe(paths []string) {
-  if w == nil {
-    return
-  }
   results := make([]diskMetadata, len(paths))
   forEachConcurrently(len(paths), func(index int) {
     results[index] = w.metadata(paths[index])
@@ -181,10 +175,10 @@ func (w *diskWitness) observe(paths []string) {
   }
 }
 
-// stat is path's metadata in this request, which is unknown without a witness.
+// stat is path's metadata in this request.
 func (w *diskWitness) stat(path string) diskMetadata {
   if w == nil {
-    return diskMetadata{status: diskUnknown}
+    return readDiskMetadata(path)
   }
   w.mutex.Lock()
   metadata, ok := w.observed[path]
@@ -232,6 +226,16 @@ func (w *diskWitness) content(path string, before diskMetadata) ([]byte, [sha256
   return content, hash, nil
 }
 
+// hash is path's content hash, read unless a recorded one still stands.
+func (w *diskWitness) hash(path string) ([sha256.Size]byte, error) {
+  metadata := w.stat(path)
+  if hash, ok := w.proven(path, metadata); ok {
+    return hash, nil
+  }
+  _, hash, err := w.content(path, metadata)
+  return hash, err
+}
+
 // holds reports whether every file still has the content hash another process
 // recorded for it. Each one is read.
 func (w *diskWitness) holds(recorded map[string][sha256.Size]byte) bool {
@@ -252,9 +256,6 @@ func (w *diskWitness) holds(recorded map[string][sha256.Size]byte) bool {
 
 // retain drops the rows of paths the session no longer depends on.
 func (w *diskWitness) retain(selected func(string) bool) {
-  if w == nil {
-    return
-  }
   for path := range w.rows {
     if !selected(path) {
       delete(w.rows, path)

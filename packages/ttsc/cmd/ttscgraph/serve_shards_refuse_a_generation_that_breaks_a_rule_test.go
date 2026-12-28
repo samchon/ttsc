@@ -1,7 +1,6 @@
 package main
 
 import (
-  "errors"
   "path/filepath"
   "reflect"
   "slices"
@@ -251,13 +250,10 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
   // Only two spellings of one file have their references compared. A config that
   // is imported too leaves its findings to the source.
   compared := []string{}
-  resolve := func(resolutions map[string]string) func(string) ([]string, error) {
-    return func(file string) ([]string, error) {
+  resolve := func(resolutions map[string]string) func(string) []string {
+    return func(file string) []string {
       compared = append(compared, file)
-      if resolution, known := resolutions[file]; known {
-        return []string{resolution}, nil
-      }
-      return nil, errors.New("ttscgraph: unprojected " + file)
+      return []string{resolutions[file]}
     }
   }
   spelled := graph.Provenance{
@@ -267,10 +263,6 @@ func TestServeShardsRefuseAGenerationThatBreaksARule(t *testing.T) {
   wires := map[string]string{file: "a.ts", alias: "a.ts"}
   _, _, _, err = openServeGraphShards(spelled, wires, resolve(map[string]string{file: "1", alias: "2"}))
   refuse("aliases that resolve apart", err, "source aliases ")
-  _, _, _, err = openServeGraphShards(spelled, wires, resolve(nil))
-  refuse("a first alias without references", err, "unprojected "+file)
-  _, _, _, err = openServeGraphShards(spelled, wires, resolve(map[string]string{file: "1"}))
-  refuse("a second alias without references", err, "unprojected "+alias)
   compared = nil
   opened, keys, files, err := openServeGraphShards(spelled, wires, resolve(map[string]string{file: "1", alias: "1"}))
   if err != nil || !slices.Equal(compared, []string{file, alias}) || len(opened) != 3 ||

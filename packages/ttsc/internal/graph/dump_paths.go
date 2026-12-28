@@ -74,7 +74,7 @@ type WirePaths struct {
 // The optional policy is the producing Program's UseCaseSensitiveFileNames;
 // without a producer, paths retain exact spelling rather than guessing from
 // drive, UNC or POSIX syntax. Supply at most one policy value. A project root
-// that is not absolute is reported by every operation.
+// that is not absolute is an error of the value.
 //
 // @evidence contracts/common.md#principled-implementation The root and the case policy are fixed before any path is mapped.
 // @evidence contracts/common.md#clear-and-simple-design The constructor delegates to the dump's mapper.
@@ -89,7 +89,7 @@ func NewWirePaths(project string, caseSensitive ...bool) *WirePaths {
 }
 
 // Project returns the best-effort canonical base used for every relative wire
-// path emitted by this package.
+// path emitted by this package. Err tells whether it is one.
 //
 // @evidence contracts/common.md#principled-implementation The shared mapper checks absolute root syntax and policy arity before publishing a best-effort base; missing or unresolved native paths can retain lexical spelling, without physical identity authentication.
 // @evidence contracts/common.md#clear-and-simple-design A narrow adapter reads the base the constructor resolved.
@@ -99,51 +99,67 @@ func NewWirePaths(project string, caseSensitive ...bool) *WirePaths {
 // @evidenceExclude contracts/performance.md#efficient-algorithms The base is a field; the constructor resolved it.
 // @evidence contracts/performance.md#reuse-equivalent-work Every reader receives the one resolution of the constructor.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It acquires nothing and returns a string.
-func (p *WirePaths) Project() (string, error) {
-  return p.mapper.project, p.mapper.err()
+func (p *WirePaths) Project() string {
+  return p.mapper.project
+}
+
+// Err returns the first error of this projection: a root that is not absolute,
+// a path without a portable coordinate, or two files with one. A projection
+// with one invalid path has no valid rest, so its owner asks once, before it
+// publishes anything.
+//
+// @evidence contracts/common.md#principled-implementation The mapper keeps its first error, so one question covers every path mapped before it.
+// @evidence contracts/common.md#clear-and-simple-design One question after the projection replaces an error result of every operation.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No invalid path is replaced by a guess that would pass this check.
+// @evidence contracts/common.md#meaningful-documentation Native prose lists the errors and says when to ask.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation It reads a field; the mapping operations own the path rules.
+// @evidenceExclude contracts/performance.md#efficient-algorithms It reads a field.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work It computes nothing.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It acquires nothing.
+func (p *WirePaths) Err() error {
+  return p.mapper.err()
 }
 
 // File maps one compiler path into the portable dump vocabulary used by dumps
-// and resident graph shards. An error of an earlier path of this projection is
-// returned too: a projection with one invalid path has no valid rest.
+// and resident graph shards. Err reports a path that has no such coordinate.
 //
 // @evidence contracts/common.md#principled-implementation One source/config coordinate uses the complete dump's alias resolution and cross-root checks.
-// @evidence contracts/common.md#clear-and-simple-design The mapper owns all identity policy; this adapter returns one coordinate and its accumulated error.
+// @evidence contracts/common.md#clear-and-simple-design The mapper owns all identity policy; this adapter returns one coordinate.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Paths on another native root fail rather than collapsing to a misleading package tail or guessed relative identity.
-// @evidence contracts/common.md#meaningful-documentation Native prose states why an earlier error is returned again.
+// @evidence contracts/common.md#meaningful-documentation Native prose names the operation that reports an invalid path.
 // @evidence contracts/portability.md#os-neutral-implementation Host-compatible paths attempt native alias resolution, falling back to existing ancestors or lexical spelling. Supplied compiler case policy, or exact spelling without it, is not a per-directory case or snapshot proof.
 // @evidence contracts/performance.md#efficient-algorithms Selected-path normalization, native ancestor resolution, relative projection and string-key hashing/comparison contribute. Depth and symlink/native work are not bounded by two string lengths alone.
 // @evidence contracts/performance.md#reuse-equivalent-work Within this projection, mapper keys reuse successful normalized/policy-folded raw projections and physical claims. Separate aliases can require new native resolution.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The value owns the maps this fills; the returned string transfers to the caller.
-func (p *WirePaths) File(file string) (string, error) {
-  wire := p.mapper.mapPath(file)
-  return wire, p.mapper.err()
+func (p *WirePaths) File(file string) string {
+  return p.mapper.mapPath(file)
 }
 
 // NodeID maps the filesystem-bearing portions of one internal node ID into the
 // same portable vocabulary as NewDumpFacts. Resident stores use it when the
 // wire identity of an endpoint must be reconciled with the immutable graph.Node
-// cache, whose keys retain compiler-physical paths.
+// cache, whose keys retain compiler-physical paths. Err reports an id without
+// the grammar of one.
 //
 // @evidence contracts/common.md#principled-implementation The parser maps the declaration path and module-name path component, preserving other decoded symbol names and kind strings. It checks grammar separators, not vocabulary or producer authenticity.
 // @evidence contracts/common.md#clear-and-simple-design One operation composes the node grammar with the shared path boundary.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Missing separators or empty name/kind suffixes return codec errors, while arbitrary nonempty kind strings are not validated here. No fixture-specific endpoint is substituted.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Missing separators or empty name/kind suffixes are errors of the projection, while arbitrary nonempty kind strings are not validated here. No fixture-specific endpoint is substituted.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains native-cache versus wire-store identity reconciliation, with documentation-skill spacing.
 // @evidence contracts/portability.md#os-neutral-implementation The shared best-effort mapper retains native ancestor/lexical fallback limits and supplied case policy; protocol parsing does not authenticate filesystem aliases or freeze a snapshot.
 // @evidence contracts/performance.md#efficient-algorithms ID decoding/re-encoding and map string keys add byte costs to path normalization and native ancestor-resolution attempts. Work is independent of graph population, not native depth or symlink traversal.
 // @evidence contracts/performance.md#reuse-equivalent-work Ids of one file, and every other coordinate of the projection naming it, share one resolution.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The value owns the maps this fills; the returned string transfers to the caller.
-func (p *WirePaths) NodeID(id string) (string, error) {
+func (p *WirePaths) NodeID(id string) string {
   parts, ok := parseNodeID(id)
   if !ok {
-    return "", fmt.Errorf("ttscgraph: invalid internal graph node id %q", id)
+    p.mapper.fail(fmt.Errorf("ttscgraph: invalid internal graph node id %q", id))
+    return ""
   }
   name := parts.name
   if parts.kind == NodeModule {
     name = p.mapper.mapPath(name)
   }
-  wire := nodeID(p.mapper.mapPath(parts.path), name, parts.kind)
-  return wire, p.mapper.err()
+  return nodeID(p.mapper.mapPath(parts.path), name, parts.kind)
 }
 
 // mapPath returns one portable, slash-normalized coordinate:

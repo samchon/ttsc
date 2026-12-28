@@ -104,10 +104,9 @@ type storedProof struct {
 }
 
 // settings names everything but the sources, which a generation covers.
-func (p storedProof) settings() ([sha256.Size]byte, error) {
+func (p storedProof) settings() [sha256.Size]byte {
   p.Sources, p.Ignored, p.Folders = nil, nil, nil
-  encoded, err := json.Marshal(p)
-  return sha256.Sum256(encoded), err
+  return sha256.Sum256(wireJSON(p))
 }
 
 type storedShard struct {
@@ -241,7 +240,7 @@ func (a *storedAnswer) store() (*serveGraphStore, error) {
 }
 
 // publish is the first transaction of store, as a fresh build of it would send.
-func (a *storedAnswer) publish(store *serveGraphStore, compact bool) (*serveGraphSnapshot, error) {
+func (a *storedAnswer) publish(store *serveGraphStore, compact bool) *serveGraphSnapshot {
   upserts := make([]serveGraphShardUpsert, 0, len(store.keys))
   for _, key := range store.keys {
     shard := a.shards[key]
@@ -251,13 +250,10 @@ func (a *storedAnswer) publish(store *serveGraphStore, compact bool) (*serveGrap
   if !compact {
     manifest = store.manifest(nil)
   }
-  snapshot, err := newServeGraphSnapshot(store.identity, store.origin, nil, store.combined, manifest, upserts, []string{})
-  if err != nil {
-    return nil, err
-  }
+  snapshot := newServeGraphSnapshot(store.identity, store.origin, nil, store.combined, manifest, upserts, []string{})
   store.sequence = snapshot.Sequence
   store.generation = snapshot.Generation
-  return snapshot, nil
+  return snapshot
 }
 
 // record stores a transaction that session has published. A first one makes a
@@ -275,10 +271,6 @@ func (a *storedAnswers) record(session *graphSession, snapshot *serveGraphSnapsh
     Deletes:    snapshot.Deletes,
   }
   if step.Whole {
-    origin, err := json.Marshal(session.graphStore.origin)
-    if err != nil {
-      return
-    }
     identity := session.graphStore.identity
     step.Proof = storedProof{
       Artifacts: session.artifactsDigest,
@@ -291,11 +283,9 @@ func (a *storedAnswers) record(session *graphSession, snapshot *serveGraphSnapsh
       Project:   identity.project,
       Target:    identity.target,
       Universe:  identity.universe,
-      Origin:    origin,
+      Origin:    wireJSON(session.graphStore.origin),
     }
-    if step.Settings, err = step.Proof.settings(); err != nil {
-      return
-    }
+    step.Settings = step.Proof.settings()
   } else {
     step.Settings = a.settings
     step.Proof = storedProof{Sources: map[string][sha256.Size]byte{}, Ignored: map[string]bool{}}
@@ -350,21 +340,18 @@ func (a *storedAnswers) openDirectory(create bool) *os.Root {
     return nil
   }
   if create {
-    if err := installation.Mkdir(storedAnswersDirectory, 0o755); err != nil && !os.IsExist(err) {
-      return nil
-    }
-  }
-  entry, err := installation.Lstat(storedAnswersDirectory)
-  if err != nil || !entry.IsDir() {
-    return nil
+    // Opening the directory tells whether there is one now.
+    _ = installation.Mkdir(storedAnswersDirectory, 0o755)
   }
   directory, err := installation.OpenRoot(storedAnswersDirectory)
   if err != nil {
     return nil
   }
-  file, err := directory.Lstat(filepath.Base(a.path))
-  if create && os.IsNotExist(err) || err == nil && file.Mode().IsRegular() && readLinkMetadata(a.path).links == 1 {
-    return directory
+  if entry, err := installation.Lstat(storedAnswersDirectory); err == nil && entry.IsDir() {
+    file, err := directory.Lstat(filepath.Base(a.path))
+    if create && os.IsNotExist(err) || err == nil && file.Mode().IsRegular() && readLinkMetadata(a.path).links == 1 {
+      return directory
+    }
   }
   directory.Close()
   return nil
@@ -380,14 +367,8 @@ func (a *storedAnswers) replace(step storedStep) {
   }
   defer directory.Close()
   name := storedAnswersStaging + rand.Text()
-  staging, err := directory.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-  if err != nil {
-    return
-  }
-  size, err := writeStoredStep(staging, step)
-  if closeErr := staging.Close(); err == nil {
-    err = closeErr
-  }
+  content := encodeStoredStep(step)
+  err := directory.WriteFile(name, content, 0o600)
   if err == nil {
     err = directory.Rename(name, filepath.Base(a.path))
   }
@@ -395,11 +376,12 @@ func (a *storedAnswers) replace(step storedStep) {
     _ = directory.Remove(name)
     return
   }
-  a.generation, a.settings, a.first, a.size = step.Generation, step.Settings, size, size
+  a.generation, a.settings, a.first, a.size = step.Generation, step.Settings, len(content), len(content)
   a.prune(directory, time.Now())
 }
 
-// append adds step to the file. After a failure the file is not written again
+// append adds step to the file with one write, so that two servers that add to
+// a file do not mix their bytes. After a failure the file is not written again
 // until a first answer, because no reader would get past the damaged step.
 func (a *storedAnswers) append(step storedStep) {
   a.generation = ""
@@ -412,12 +394,11 @@ func (a *storedAnswers) append(step storedStep) {
   if err != nil {
     return
   }
-  size, err := writeStoredStep(file, step)
-  if closeErr := file.Close(); err != nil || closeErr != nil {
-    return
+  size, err := file.Write(encodeStoredStep(step))
+  if closeErr := file.Close(); err == nil && closeErr == nil {
+    a.generation, a.settings = step.Generation, step.Settings
+    a.size += size
   }
-  a.generation, a.settings = step.Generation, step.Settings
-  a.size += size
 }
 
 // prune removes the files in directory that no server used for a month and what
@@ -441,9 +422,10 @@ func (a *storedAnswers) prune(directory *os.Root, now time.Time) {
 // storedStepFrame is the length and the hash before each step.
 const storedStepFrame = 8 + sha256.Size
 
-// writeStoredStep writes a step with its shards in one call, so that two servers
-// that add to a file do not mix their bytes, and returns the size.
-func writeStoredStep(file *os.File, step storedStep) (int, error) {
+// encodeStoredStep is the bytes of a step with its shards. Every type of a step
+// is one gob can encode, so only a header beyond its size limit is cut, and a
+// reader stops there.
+func encodeStoredStep(step storedStep) []byte {
   size := 0
   for index := range step.Shards {
     step.Shards[index].Size = len(step.Shards[index].encoded)
@@ -451,9 +433,7 @@ func writeStoredStep(file *os.File, step storedStep) (int, error) {
   }
   var body bytes.Buffer
   body.Write(make([]byte, storedStepFrame))
-  if err := gob.NewEncoder(&body).Encode(step); err != nil {
-    return 0, err
-  }
+  _ = gob.NewEncoder(&body).Encode(step)
   header := body.Bytes()[storedStepFrame:]
   hash := sha256.Sum256(header)
   binary.LittleEndian.PutUint64(body.Bytes(), uint64(len(header)))
@@ -462,7 +442,7 @@ func writeStoredStep(file *os.File, step storedStep) (int, error) {
   for _, shard := range step.Shards {
     body.Write(shard.encoded)
   }
-  return file.Write(body.Bytes())
+  return body.Bytes()
 }
 
 // readStoredStep takes the first step off content, and reports whether it is

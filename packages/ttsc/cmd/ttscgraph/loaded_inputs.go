@@ -81,18 +81,14 @@ func (l *loadedInputs) configQuestions(known []auxiliaryInput, sources map[strin
 // hash is the content hash of path to compare later requests with: captured,
 // unless the compiler read other text, whose hash no longer matches the disk.
 func (l *loadedInputs) hash(path string, captured [sha256.Size]byte) [sha256.Size]byte {
-  answer, observed := l.answers[l.key(path)]
-  if !observed || answer.ReadFile == nil || !answer.ReadFile.OK {
-    return captured
-  }
+  answer := l.answers[l.key(path)].ReadFile
   file, ok := shimtspath.TryRootedFilePathFromAbsolute(shimtspath.NormalizePath(path))
-  if !ok || l.readsAs(file, captured, *answer.ReadFile) {
+  if answer == nil || !answer.OK || !ok || l.readsAs(file, captured, *answer) {
     return captured
   }
+  // An answer whose hash cannot be told matches nothing on the disk either.
   var loaded [sha256.Size]byte
-  if _, err := hex.Decode(loaded[:], []byte(answer.ReadFile.Hash)); err != nil {
-    return captured
-  }
+  _, _ = hex.Decode(loaded[:], []byte(answer.Hash))
   return loaded
 }
 

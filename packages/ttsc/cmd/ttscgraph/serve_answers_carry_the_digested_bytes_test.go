@@ -26,10 +26,7 @@ func TestServeAnswersCarryTheDigestedBytes(t *testing.T) {
   runBesideOthers(t)
   upsert := func(key string) serveGraphShardUpsert {
     shard := serveGraphShard{Key: key, Nodes: []graph.DumpNode{{ID: key + "#<T>&\"\u2028\\", Name: `"upserts":[]`}}}
-    digest, encoded, err := encodeServeGraphShard(&shard)
-    if err != nil {
-      t.Fatal(err)
-    }
+    digest, encoded := encodeServeGraphShard(&shard)
     return serveGraphShardUpsert{Digest: digest, Shard: shard, encoded: encoded}
   }
   snapshot := func(upserts ...serveGraphShardUpsert) *serveGraphSnapshot {

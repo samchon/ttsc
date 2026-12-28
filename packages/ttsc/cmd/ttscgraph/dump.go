@@ -98,27 +98,36 @@ func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
     return nil, 1
   }
 
+  prepared, err := prepareDump(prog, cwd, tsconfig, strings.TrimSpace(*artifactsFlag))
+  if err != nil {
+    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
+    _ = prog.Close()
+    return nil, 1
+  }
+  prepared.pretty = *prettyFlag
+  return prepared, 0
+}
+
+// prepareDump builds the graph of a loaded Program with the artifacts of the
+// file at artifactsPath and the evidence of where both came from.
+func prepareDump(prog *driver.Program, cwd, tsconfig, artifactsPath string) (*preparedDumpCommand, error) {
   settleDiagnostics(prog)
   g := graph.Build(prog)
   // The artifacts arrive from a plugin that parsed documents this Program never
   // read, so they are a second producer's facts and the origin says so. Applying
   // them before the dump is what turns a citation of a document section from a
   // token into a relation.
-  artifacts, err := graph.LoadArtifacts(strings.TrimSpace(*artifactsFlag))
+  artifacts, err := graph.LoadArtifacts(artifactsPath)
   if err != nil {
-    fmt.Fprintf(c.stderr, "ttscgraph: could not read the published artifacts: %v\n", err)
-    _ = prog.Close()
-    return nil, 1
+    return nil, fmt.Errorf("could not read the published artifacts: %w", err)
   }
   graph.ApplyArtifacts(g, artifacts)
   texts := graph.SourceTexts(prog)
   origin, err := dumpOrigin(prog, texts, artifacts != nil)
   if err != nil {
-    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
-    _ = prog.Close()
-    return nil, 1
+    return nil, err
   }
-  return &preparedDumpCommand{program: prog, built: g, cwd: cwd, tsconfig: tsconfig, texts: texts, origin: origin, pretty: *prettyFlag}, 0
+  return &preparedDumpCommand{program: prog, built: g, cwd: cwd, tsconfig: tsconfig, texts: texts, origin: origin}, nil
 }
 
 // encodeDump projects an actual prepared command with evaluated ignore
