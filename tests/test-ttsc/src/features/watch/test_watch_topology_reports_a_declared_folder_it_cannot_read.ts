@@ -80,6 +80,8 @@ export async function test_watch_topology_reports_a_declared_folder_it_cannot_re
   };
   try {
     topology.refresh(false);
+    // The compiler's own folders were listed for their letter case.
+    read.length = 0;
     topology.setProjectInputs({
       files: [],
       globs: [path.join(docs, "**", "*.md")],
