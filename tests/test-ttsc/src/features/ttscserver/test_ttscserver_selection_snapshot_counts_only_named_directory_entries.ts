@@ -20,7 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Create an uncounted file: the selection stays current. Create the missing
  *    counted one: it does not.
  * 3. Digest a directory whose entries all count, with a file, a folder and, on
- *    POSIX, a link. Digest one that is not there.
+ *    POSIX, a link. Digest one that is not there. On POSIX also ask for one
+ *    that is a link to itself: that is no absence, so it is refused.
  *
  * @evidence contracts/testing.md#behavioral-verification The launcher's own capture and validation run over real files.
  * @evidence contracts/testing.md#independent-expectations The digest is framed by hand from the physical directory, the entry's name and its kind, as the Go test `TestLSPReloadDirectoriesCountNamedEntries` frames it.
@@ -75,4 +76,8 @@ export function test_ttscserver_selection_snapshot_counts_only_named_directory_e
     digest("absent"),
     hash(`directory\0${physical}/absent\0${hash("missing\0")}`),
   );
+  if (process.platform !== "win32") {
+    fs.symlinkSync("loop", path.join(root, "loop"));
+    assert.throws(() => digest("loop"), { code: "ELOOP" });
+  }
 }

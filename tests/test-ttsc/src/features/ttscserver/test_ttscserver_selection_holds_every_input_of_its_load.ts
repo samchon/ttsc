@@ -29,7 +29,9 @@ type SourceHolds = NonNullable<
  * 3. A manifest only discovery read holds by what discovery reads, on Linux and
  *    macOS also when it is a link, and refuses once it is gone.
  * 4. Each kind of external input travels with the metadata of its kind, a missing
- *    one with its path alone, and an environment variable not at all.
+ *    one with its path alone, and an environment variable not at all. A file
+ *    whose bytes were read travels once, with their digest, and refuses the
+ *    selection once it is gone.
  *
  * @evidence contracts/testing.md#behavioral-verification The real capture runs over real files, links and directories, and the value a session receives is compared whole.
  * @evidence contracts/testing.md#independent-expectations Digests are computed here from the authored text under the written framing, omissions are written out, and metadata comes from the native stat of the authored entry.
@@ -302,5 +304,33 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
         expected,
       );
     });
+
+  const tool = write("tool\n", "external", "go");
+  const bytes = createHash("sha256").update("tool\n").digest("hex");
+  const read = (metadata: boolean) => {
+    const proof: PluginBuildEnvironmentWitness.Record = new Map();
+    if (metadata) PluginBuildEnvironmentWitness.add(proof, tool);
+    PluginBuildEnvironmentWitness.executableDigest(tool, proof);
+    return {
+      workspaceInputs: PluginBuildEnvironmentWitness.watchInputs([proof], root),
+    };
+  };
+  const present = [read(false), read(true)];
+  const row = {
+    ...common(tool),
+    ...written(tool),
+    digest: bytes,
+    kind: "stat",
+    size: "5",
+  };
+  for (const loaded of present)
+    verify("a file whose bytes were read", () =>
+      assert.deepEqual(capture(loaded)?.workspaceFiles, [row]),
+    );
+  fs.rmSync(tool);
+  for (const loaded of present)
+    verify("a file that went after its bytes were read", () =>
+      assert.equal(capture(loaded), undefined),
+    );
   assert.equal(failures.length, 0, failures.join("\n"));
 }
