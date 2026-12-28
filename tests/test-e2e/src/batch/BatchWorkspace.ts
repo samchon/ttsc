@@ -883,19 +883,11 @@ export namespace BatchWorkspace {
         path.join(modules, "@ttsc", name),
         "junction",
       );
-    for (const name of [
-      "path-dependency",
-      "trace-dependency",
-      "batch-record-dependency",
-    ]) {
-      const target = path.join(modules, name);
-      fs.mkdirSync(target, { recursive: true });
-      for (const filename of ["package.json", "index.d.ts"])
-        fs.copyFileSync(
-          path.join(root, "vendor", name, filename),
-          path.join(target, filename),
-        );
-    }
+    fs.cpSync(
+      path.join(root, "vendor/batch-record-dependency"),
+      path.join(modules, "batch-record-dependency"),
+      { recursive: true },
+    );
     const programRunLog = path.join(root, "program-runs.bin");
     const contextReceipt = path.join(root, "native-context.jsonl");
     const configPathReceipt = path.join(root, "native-config-paths.jsonl");

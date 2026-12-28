@@ -43,6 +43,8 @@ The legacy Graph batch is retired: `graph.transport`, `graph.native-lifetimes`, 
 | Installed line-peer scene | Real child exit and inherited pipe authority, including late delivery and platform distinctions | `graph.native-lifetimes` invokes the same process case through the packed Graph client's adapter. |
 | `MetroResidentBoundary.observeGraphProof` | Actual Graph outside-input recapture, error and recovered native result across two Programs | Metro #1986 owns the legacy hybrid adapter. The Graph-only candidate makes no equivalent outside-input claim. |
 
+The rows named `Inline` were authored in `identityBoundary.ts`. It lost its last caller in this migration, and #3707 removed it with the inputs that only it used.
+
 ## Unregistered scene files
 
 These files have no caller in the baseline runner. Their assertions require an explicit disposition before further removal.
