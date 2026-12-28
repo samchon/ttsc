@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { TtscBenchmarkGraphIndexTime } from "../../../../../benchmarks/graph/src/TtscBenchmarkGraphIndexTime.ts";
+import { TtscBenchmarkGraphWebsiteReport } from "../../../../../benchmarks/graph/src/TtscBenchmarkGraphWebsiteReport.ts";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -17,14 +17,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership The case owns a temporary folder. The command itself would time real tools.
  */
 export function test_benchmark_index_publication_keeps_unreadable_reports(): void {
-  const { readWebsiteReport } = TtscBenchmarkGraphIndexTime;
+  const { read } = TtscBenchmarkGraphWebsiteReport;
   const file = path.join(TestProject.tmpdir("graph-report-"), "graph.json");
-  assert.equal(readWebsiteReport(file), undefined);
+  assert.equal(read(file), undefined);
 
   const report = { schemaVersion: 1, agent: { cells: [{ tool: "baseline" }] } };
   const text = JSON.stringify(report);
   fs.writeFileSync(file, text);
-  assert.deepEqual(readWebsiteReport(file), report);
+  assert.deepEqual(read(file), report);
 
   for (const broken of [
     `<<<<<<< HEAD\n${text}\n=======\n${text}\n>>>>>>> master\n`,
@@ -34,7 +34,7 @@ export function test_benchmark_index_publication_keeps_unreadable_reports(): voi
   ]) {
     fs.writeFileSync(file, broken);
     assert.throws(
-      () => readWebsiteReport(file),
+      () => read(file),
       /invalid graph website report/,
       `accepted as an empty report: ${broken}`,
     );

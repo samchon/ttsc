@@ -23,15 +23,16 @@ import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
 import { TtscBenchmarkGraphAgentModel } from "./TtscBenchmarkGraphAgentModel.ts";
+import { TtscBenchmarkGraphAgentReport } from "./TtscBenchmarkGraphAgentReport.ts";
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
+import { TtscBenchmarkGraphWebsiteReport } from "./TtscBenchmarkGraphWebsiteReport.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
-import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
+import type { ITtscBenchmarkGraphAgentReport } from "./structures/ITtscBenchmarkGraphAgentReport.ts";
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
-import { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenchmarkGraphWebsiteAgentCell.ts";
-import type { ITtscBenchmarkPublishedSample } from "./structures/ITtscBenchmarkPublishedSample.ts";
+import type { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenchmarkGraphWebsiteAgentCell.ts";
 
 /**
  * Runs the complete graph-agent benchmark while keeping its executable a
@@ -44,7 +45,6 @@ import type { ITtscBenchmarkPublishedSample } from "./structures/ITtscBenchmarkP
  * `TtscBenchmarkConstant` instead and are unaffected either way.
  */
 export namespace TtscBenchmarkGraphRunner {
-  const { isRecord } = TtscBenchmarkObject;
   const { median } = TtscBenchmarkNumber;
 
   /**
@@ -64,37 +64,6 @@ export namespace TtscBenchmarkGraphRunner {
       | "serena";
     type PromptFamily = "dedicated" | "common";
     type Command = [command: string, arguments_: string[]];
-
-    interface IAgentHarnessReport {
-      effort?: string;
-      fixtureBranch?: string;
-      model?: string;
-      modelVersion?: string;
-      promptFamily?: string;
-      promptId?: string;
-      question?: string;
-      questionSha256?: string;
-      repo?: string;
-      runs?: number;
-      samples: Record<
-        ITtscBenchmarkAgentSample.Arm,
-        ITtscBenchmarkAgentSample[]
-      >;
-    }
-
-    interface IWebsiteCell extends ITtscBenchmarkGraphWebsiteAgentCell {
-      daemon: boolean;
-      effort?: string;
-      fixtureBranch: string;
-      modelVersion?: string;
-      promptId?: string;
-      question?: string;
-      questionSha256?: string;
-      runs: number;
-      samples: ITtscBenchmarkPublishedSample.Arms;
-      tool: BenchmarkTool;
-      toolSetupMs?: number;
-    }
 
     interface IArmSummary {
       failedSamples: number;
@@ -119,7 +88,7 @@ export namespace TtscBenchmarkGraphRunner {
 
     interface IGraphCell {
       branch: string;
-      harness: "codex" | "claude-code";
+      harness: ITtscBenchmarkGraphWebsiteAgentCell.Harness;
       log: string;
       model: string;
       modelVersion?: string;
@@ -164,7 +133,7 @@ export namespace TtscBenchmarkGraphRunner {
 
     interface IRunAgentCellResult {
       cell: IGraphCell;
-      websiteCell: IWebsiteCell;
+      websiteCell: ITtscBenchmarkGraphWebsiteAgentCell.IMeasured;
     }
 
     interface IRunOptions {
@@ -175,17 +144,6 @@ export namespace TtscBenchmarkGraphRunner {
       logBase: string;
     }
 
-    interface IWebsiteReport {
-      [key: string]: unknown;
-      agent: {
-        cells: IWebsiteCell[];
-      };
-      generatedAt: string;
-      index?: unknown;
-      schemaVersion: number;
-      structural: unknown;
-    }
-
     const here = entrypointDirectory;
     const repoRoot = TtscBenchmarkConstant.REPOSITORY_ROOT;
     // Outside the repo on purpose: the measured agent's cwd is the fixture clone,
@@ -194,13 +152,7 @@ export namespace TtscBenchmarkGraphRunner {
     // every cell — a vscode graph run was caught reading this repo's AGENTS.md
     // instead of touring vscode.
     const workDir = TtscBenchmarkGraph.resolveWorkDir(repoRoot);
-    const websiteJson = path.join(
-      repoRoot,
-      "website",
-      "public",
-      "benchmark",
-      "graph.json",
-    );
+    const websiteJson = TtscBenchmarkGraphWebsiteReport.FILE;
     const graphHarnessDir = here;
     const claudeHarness = path.join(graphHarnessDir, "agent-ab.ts");
     const codexHarness = path.join(graphHarnessDir, "agent-ab-codex.ts");
@@ -365,7 +317,7 @@ export namespace TtscBenchmarkGraphRunner {
                   `${project} ${tool} ${model}: ${invalidReason}`,
                 );
               }
-              publishWebsiteCells([websiteCell]);
+              publishWebsiteCell(websiteCell);
             }
           }
         } finally {
@@ -451,7 +403,7 @@ export namespace TtscBenchmarkGraphRunner {
       outDir,
     }: IRunAgentCellOptions): IRunAgentCellResult {
       const codex = model === "codex" || model.startsWith("gpt-");
-      const harness = codex ? codexHarness : claudeHarness;
+      const harness = codex ? "codex" : "claude-code";
       const resolvedModel = codex
         ? model === "codex"
           ? codexModel
@@ -460,8 +412,8 @@ export namespace TtscBenchmarkGraphRunner {
       // The cell is keyed by tier, not by the exact model string, so the benchmark
       // grid and website stay stable as OpenAI bumps versions (gpt-5.5 -> gpt-5.6
       // overwrites the same cell instead of forking a new one). The precise id is
-      // kept in modelVersion below.
-      const label = TtscBenchmarkGraphAgentModel.label(resolvedModel);
+      // kept in modelVersion of the cell.
+      const label = TtscBenchmarkGraphAgentModel.label(harness, resolvedModel);
       const logStem = `${project}-${branch}-${promptFamily}-${filenamePart(`${tool}-${label}`)}`;
       const args = [
         `--repo=${project}`,
@@ -499,7 +451,10 @@ export namespace TtscBenchmarkGraphRunner {
       try {
         runChecked(
           process.execPath,
-          TtscBenchmarkConstant.nodeTypeScriptArguments(harness, args),
+          TtscBenchmarkConstant.nodeTypeScriptArguments(
+            codex ? codexHarness : claudeHarness,
+            args,
+          ),
           {
             label: `${project} ${branch} ${tool} ${resolvedModel}`,
             logBase: path.join(outDir, logStem),
@@ -510,53 +465,29 @@ export namespace TtscBenchmarkGraphRunner {
         TtscBenchmarkGraphAgentRoot.sweep();
       }
 
-      const data = parseAgentHarnessReport(
-        fs.readFileSync(sourceReport, "utf8"),
-        sourceReport,
-      );
+      const data = TtscBenchmarkGraphAgentReport.read(sourceReport);
       const copyPath = path.join(outDir, `${logStem}.json`);
       writeJson(copyPath, data);
-      const harnessName = codex ? "codex" : "claude-code";
-      const version = TtscBenchmarkGraphAgentModel.versionId(
-        data.modelVersion ?? data.model ?? resolvedModel,
-      );
-      const reportVersion = TtscBenchmarkGraphAgentModel.versionId(
-        data.modelVersion ?? resolvedModel,
-      );
-      const websiteRepo = ITtscBenchmarkGraphWebsiteAgentCell.parseRepo(
-        data.repo ?? project,
-      );
-      const websitePromptFamily =
-        ITtscBenchmarkGraphWebsiteAgentCell.parsePromptFamily(
-          data.promptFamily ?? promptFamily,
-        );
-      const websiteCell: IWebsiteCell = {
-        harness: harnessName,
+      const websiteCell = TtscBenchmarkGraphWebsiteCell.of(data, {
+        harness,
         tool,
-        ...(toolSetupMs != null ? { toolSetupMs } : {}),
-        repo: websiteRepo,
-        model: label,
-        ...(version ? { modelVersion: version } : {}),
-        ...(data.effort ? { effort: data.effort } : {}),
-        ...(data.promptId ? { promptId: data.promptId } : {}),
-        promptFamily: websitePromptFamily,
-        ...(data.questionSha256 ? { questionSha256: data.questionSha256 } : {}),
-        fixtureBranch: data.fixtureBranch ?? branch,
-        // No tool has a daemon mode. Cells published before keep their keys.
-        daemon: false,
-        runs: data.runs ?? Number(runs),
-        question: data.question,
-        samples: TtscBenchmarkGraphAgentSample.publish(data.samples),
-      };
+        ...(toolSetupMs !== null ? { toolSetupMs } : {}),
+        repo: project,
+        fixtureBranch: branch,
+        promptFamily,
+        model: resolvedModel,
+      });
       return {
         cell: {
           project,
           branch,
           tool,
-          ...(toolSetupMs != null ? { toolSetupMs } : {}),
-          harness: harnessName,
-          model: label,
-          ...(reportVersion ? { modelVersion: reportVersion } : {}),
+          ...(toolSetupMs !== null ? { toolSetupMs } : {}),
+          harness,
+          model: websiteCell.model,
+          ...(websiteCell.modelVersion !== undefined
+            ? { modelVersion: websiteCell.modelVersion }
+            : {}),
           promptFamily,
           repoDir,
           tsconfig: spec.tsconfig,
@@ -576,54 +507,18 @@ export namespace TtscBenchmarkGraphRunner {
       };
     }
 
-    function publishWebsiteCells(cells: readonly IWebsiteCell[]): void {
+    // The caller has checked that each requested arm holds all of its samples.
+    function publishWebsiteCell(
+      cell: ITtscBenchmarkGraphWebsiteAgentCell.IMeasured,
+    ): void {
       if (parsed.flags.has("--no-website")) return;
-      const prior = fs.existsSync(websiteJson)
-        ? loadWebsiteReport(websiteJson)
-        : null;
-      const out: IWebsiteReport = {
-        ...(prior ?? {}),
-        schemaVersion: 1,
-        generatedAt: new Date().toISOString(),
-        structural: prior?.structural ?? null,
-        agent: {
-          cells: resetWebsite ? [] : [...(prior?.agent?.cells ?? [])],
-        },
-      };
+      const out = TtscBenchmarkGraphWebsiteReport.open(
+        websiteJson,
+        resetWebsite,
+      );
       resetWebsite = false;
-      for (const cell of cells) {
-        if (
-          !cell ||
-          ((cell.samples?.baseline?.length ?? 0) === 0 &&
-            (cell.samples?.graph?.length ?? 0) === 0)
-        ) {
-          continue;
-        }
-        const key = TtscBenchmarkGraphWebsiteCell.key(cell);
-        const at = out.agent.cells.findIndex(
-          (old) => TtscBenchmarkGraphWebsiteCell.key(old) === key,
-        );
-        if (at >= 0) {
-          const existing = out.agent.cells[at]!;
-          const existingBaseline = existing.samples?.baseline?.length ?? 0;
-          const existingGraph = existing.samples?.graph?.length ?? 0;
-          const nextBaseline = cell.samples?.baseline?.length ?? 0;
-          const nextGraph = cell.samples?.graph?.length ?? 0;
-          if (nextBaseline < existingBaseline || nextGraph < existingGraph) {
-            console.warn(
-              `skip thinner agent cell: ${cell.tool ?? "ttsc-graph"} / ${
-                cell.repo
-              } / ${cell.modelVersion ?? cell.model} / ${
-                cell.promptFamily ?? "project-specific"
-              } (${nextBaseline}/${nextGraph} < ${existingBaseline}/${existingGraph})`,
-            );
-            continue;
-          }
-          out.agent.cells[at] = cell;
-        } else out.agent.cells.push(cell);
-      }
-      fs.mkdirSync(path.dirname(websiteJson), { recursive: true });
-      fs.writeFileSync(websiteJson, `${JSON.stringify(out)}\n`);
+      TtscBenchmarkGraphWebsiteCell.upsert(out.agent.cells, cell);
+      TtscBenchmarkGraphWebsiteReport.write(websiteJson, out);
     }
 
     function ensureCodegraphIndex(
@@ -962,191 +857,9 @@ export namespace TtscBenchmarkGraphRunner {
       return String(value).replace(/[^a-zA-Z0-9._-]+/g, "_");
     }
 
-    function loadJson(file: string): unknown {
-      try {
-        return JSON.parse(fs.readFileSync(file, "utf8"));
-      } catch {
-        return null;
-      }
-    }
-
-    function parseAgentHarnessReport(
-      text: string,
-      file: string,
-    ): IAgentHarnessReport {
-      const value: unknown = JSON.parse(text);
-      if (!isAgentHarnessReport(value)) {
-        throw new TypeError(`invalid graph agent report: ${file}`);
-      }
-      return value;
-    }
-
-    function isAgentHarnessReport(
-      value: unknown,
-    ): value is IAgentHarnessReport {
-      if (!isRecord(value) || !isAgentSamples(value.samples)) return false;
-      const optionalStrings = [
-        "effort",
-        "fixtureBranch",
-        "model",
-        "modelVersion",
-        "promptFamily",
-        "promptId",
-        "question",
-        "questionSha256",
-        "repo",
-      ] as const;
-      return (
-        optionalStrings.every((key) => isOptionalString(value[key])) &&
-        isOptionalNumber(value.runs)
-      );
-    }
-
-    function isAgentSamples(
-      value: unknown,
-    ): value is Record<
-      ITtscBenchmarkAgentSample.Arm,
-      ITtscBenchmarkAgentSample[]
-    > {
-      return (
-        isRecord(value) &&
-        Array.isArray(value.baseline) &&
-        value.baseline.every(isAgentBenchmarkSample) &&
-        Array.isArray(value.graph) &&
-        value.graph.every(isAgentBenchmarkSample)
-      );
-    }
-
-    function isAgentBenchmarkSample(
-      value: unknown,
-    ): value is ITtscBenchmarkAgentSample {
-      if (!isRecord(value)) return false;
-      const requiredNumbers = [
-        "durMs",
-        "graph",
-        "shell",
-        "tokens",
-        "tools",
-        "web",
-      ] as const;
-      const optionalNumbers = [
-        "attempts",
-        "cached",
-        "cost",
-        "grep",
-        "other",
-        "reads",
-        "reasoning",
-        "run",
-        "shellSource",
-        "sourceTouches",
-        "turns",
-      ] as const;
-      return (
-        requiredNumbers.every((key) => typeof value[key] === "number") &&
-        optionalNumbers.every((key) => isOptionalNumber(value[key])) &&
-        typeof value.ok === "boolean" &&
-        typeof value.answer === "string" &&
-        typeof value.error === "string" &&
-        Array.isArray(value.shellCommands) &&
-        value.shellCommands.every((command) => typeof command === "string") &&
-        isOptionalString(value.modelVersion) &&
-        isOptionalString(value.promptId) &&
-        isOptionalString(value.questionSha256) &&
-        isOptionalNumberRecord(value.types) &&
-        isOptionalUsageList(value.usage)
-      );
-    }
-
-    function isOptionalNumberRecord(value: unknown): boolean {
-      return (
-        value === undefined ||
-        (isRecord(value) &&
-          Object.values(value).every((entry) => typeof entry === "number"))
-      );
-    }
-
-    function isOptionalUsageList(value: unknown): boolean {
-      return (
-        value === undefined ||
-        (Array.isArray(value) &&
-          value.every(
-            (entry) =>
-              isRecord(entry) &&
-              typeof entry.input === "number" &&
-              typeof entry.cachedInput === "number" &&
-              typeof entry.output === "number" &&
-              typeof entry.reasoning === "number",
-          ))
-      );
-    }
-
-    function loadWebsiteReport(file: string): IWebsiteReport {
-      const value = loadJson(file);
-      if (
-        !isRecord(value) ||
-        typeof value.schemaVersion !== "number" ||
-        typeof value.generatedAt !== "string" ||
-        !isRecord(value.agent) ||
-        !Array.isArray(value.agent.cells) ||
-        !value.agent.cells.every(isWebsiteCell)
-      ) {
-        throw new TypeError(`invalid graph website report: ${file}`);
-      }
-      return {
-        ...value,
-        schemaVersion: value.schemaVersion,
-        generatedAt: value.generatedAt,
-        structural: value.structural,
-        agent: { cells: value.agent.cells },
-      };
-    }
-
-    function isWebsiteCell(value: unknown): value is IWebsiteCell {
-      return (
-        isRecord(value) &&
-        typeof value.harness === "string" &&
-        typeof value.repo === "string" &&
-        typeof value.model === "string" &&
-        typeof value.tool === "string" &&
-        isBenchmarkTool(value.tool) &&
-        typeof value.fixtureBranch === "string" &&
-        typeof value.daemon === "boolean" &&
-        typeof value.runs === "number" &&
-        isPublishedSamples(value.samples) &&
-        isOptionalString(value.effort) &&
-        isOptionalString(value.modelVersion) &&
-        isOptionalString(value.promptFamily) &&
-        isOptionalString(value.promptId) &&
-        isOptionalString(value.question) &&
-        isOptionalString(value.questionSha256) &&
-        isOptionalNumber(value.toolSetupMs)
-      );
-    }
-
-    function isPublishedSamples(
-      value: unknown,
-    ): value is ITtscBenchmarkPublishedSample.Arms {
-      return (
-        isRecord(value) &&
-        Array.isArray(value.baseline) &&
-        value.baseline.every(isRecord) &&
-        Array.isArray(value.graph) &&
-        value.graph.every(isRecord)
-      );
-    }
-
-    function isOptionalNumber(value: unknown): boolean {
-      return value === undefined || typeof value === "number";
-    }
-
-    function isOptionalString(value: unknown): boolean {
-      return value === undefined || typeof value === "string";
-    }
-
-    function summarize(data: IAgentHarnessReport): CellSummary {
-      const baseline = armSummary(data.samples?.baseline ?? []);
-      const graphSamples = data.samples?.graph ?? [];
+    function summarize(data: ITtscBenchmarkGraphAgentReport): CellSummary {
+      const baseline = armSummary(data.samples.baseline);
+      const graphSamples = data.samples.graph;
       const graph = graphSamples.length > 0 ? armSummary(graphSamples) : null;
       return graph
         ? {
@@ -1176,7 +889,9 @@ export namespace TtscBenchmarkGraphRunner {
       };
     }
 
-    function invalidWebsiteCellReason(cell: IWebsiteCell): string | null {
+    function invalidWebsiteCellReason(
+      cell: ITtscBenchmarkGraphWebsiteAgentCell.IMeasured,
+    ): string | null {
       if (arm !== "graph" && cell.samples.baseline.length !== runCount) {
         return (
           `baseline arm produced ${cell.samples.baseline.length}/${runCount} ` +

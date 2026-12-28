@@ -34,36 +34,11 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphWebsiteReport } from "./TtscBenchmarkGraphWebsiteReport.ts";
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
 
 /** Runs and publishes cold graph index build-time benchmarks. */
 export namespace TtscBenchmarkGraphIndexTime {
-  /**
-   * Reads the published website report that an index publication extends.
-   *
-   * The report also holds every agent cell. A file that exists but cannot be
-   * read must therefore stop the publication, not count as missing (#3694).
-   *
-   * @param file Website report.
-   * @returns The report, or `undefined` if there is none yet.
-   */
-  export function readWebsiteReport(
-    file: string,
-  ): Record<string, unknown> | undefined {
-    if (!fs.existsSync(file)) return undefined;
-    let value: unknown;
-    try {
-      value = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch (error) {
-      throw new TypeError(`invalid graph website report: ${file}`, {
-        cause: error,
-      });
-    }
-    if (typeof value !== "object" || value === null || Array.isArray(value))
-      throw new TypeError(`invalid graph website report: ${file}`);
-    return Object.fromEntries(Object.entries(value));
-  }
-
   /**
    * Runs the cold graph index build-time benchmark command.
    *
@@ -138,13 +113,7 @@ export namespace TtscBenchmarkGraphIndexTime {
     const repoRoot = TtscBenchmarkConstant.REPOSITORY_ROOT;
     const ttscDir = path.join(repoRoot, "packages", "ttsc");
     const workDir = TtscBenchmarkGraph.resolveWorkDir(repoRoot);
-    const websiteJson = path.join(
-      repoRoot,
-      "website",
-      "public",
-      "benchmark",
-      "graph.json",
-    );
+    const websiteJson = TtscBenchmarkGraphWebsiteReport.FILE;
 
     const TOOL_TTSC = "ttsc-graph";
     const TOOL_CODEGRAPH = "codegraph";
@@ -510,7 +479,7 @@ export namespace TtscBenchmarkGraphIndexTime {
 
     function publishWebsiteIndex(currentReport: IPublishableIndexReport): void {
       if (parsed.flags.has("--no-website")) return;
-      const prior = readWebsiteReport(websiteJson);
+      const prior = TtscBenchmarkGraphWebsiteReport.read(websiteJson);
       const keepPrior = !parsed.flags.has("--reset-index");
       const priorIndexInput = keepPrior ? prior?.index : undefined;
       if (
@@ -543,7 +512,7 @@ export namespace TtscBenchmarkGraphIndexTime {
         if (at >= 0) cells[at] = cell;
         else cells.push(cell);
       }
-      const out = {
+      TtscBenchmarkGraphWebsiteReport.write(websiteJson, {
         ...(prior ?? {}),
         schemaVersion: prior?.schemaVersion ?? 1,
         generatedAt: new Date().toISOString(),
@@ -553,9 +522,7 @@ export namespace TtscBenchmarkGraphIndexTime {
         // only comparable when a full sweep re-measures them on one machine, so
         // the panel always names the machine of the latest write.
         index: { host: currentReport.host, scale, cells },
-      };
-      fs.mkdirSync(path.dirname(websiteJson), { recursive: true });
-      fs.writeFileSync(websiteJson, `${JSON.stringify(out)}\n`);
+      });
     }
 
     function printCellSummary(

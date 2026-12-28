@@ -1,6 +1,7 @@
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
 import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
+import type { ITtscBenchmarkGraphAgentReport } from "./structures/ITtscBenchmarkGraphAgentReport.ts";
 import type { ITtscBenchmarkPublishedSample } from "./structures/ITtscBenchmarkPublishedSample.ts";
 
 /** Rules that decide what one agent sample counts for. */
@@ -47,25 +48,50 @@ export namespace TtscBenchmarkGraphAgentSample {
     );
   }
 
-  /** Tells whether a stored value is a measurement with readable counters. */
-  export function isPublishable(
-    sample: unknown,
-  ): sample is ITtscBenchmarkPublishedSample {
+  /** Tells whether a value is a complete sample, measured or failed. */
+  export function is(value: unknown): value is ITtscBenchmarkAgentSample {
+    const { isRecord } = TtscBenchmarkObject;
+    if (!isRecord(value)) return false;
+    const optional = (key: string, type: "number" | "string") =>
+      value[key] === undefined || typeof value[key] === type;
     return (
-      TtscBenchmarkObject.isRecord(sample) &&
-      Number(sample.tokens ?? 0) > 0 &&
-      sample.ok !== false &&
-      PUBLISHED_KEYS.every(
-        (key) => sample[key] === undefined || typeof sample[key] === "number",
-      )
+      ["durMs", "graph", "shell", "tokens", "tools", "web"].every(
+        (key) => typeof value[key] === "number",
+      ) &&
+      PUBLISHED_KEYS.every((key) => optional(key, "number")) &&
+      ["modelVersion", "promptId", "questionSha256"].every((key) =>
+        optional(key, "string"),
+      ) &&
+      typeof value.ok === "boolean" &&
+      typeof value.answer === "string" &&
+      typeof value.error === "string" &&
+      Array.isArray(value.shellCommands) &&
+      value.shellCommands.every((command) => typeof command === "string") &&
+      (value.types === undefined ||
+        (isRecord(value.types) &&
+          Object.values(value.types).every(
+            (count) => typeof count === "number",
+          ))) &&
+      (value.usage === undefined ||
+        (Array.isArray(value.usage) &&
+          value.usage.every(
+            (turn) =>
+              isRecord(turn) &&
+              ["input", "cachedInput", "output", "reasoning"].every(
+                (key) => typeof turn[key] === "number",
+              ),
+          )))
     );
   }
 
-  /** Keeps the published counters of the publishable samples of both arms. */
-  export function publish(samples: unknown): ITtscBenchmarkPublishedSample.Arms {
-    const arms = TtscBenchmarkObject.isRecord(samples) ? samples : {};
-    const counters = (arm: unknown): ITtscBenchmarkPublishedSample[] =>
-      (Array.isArray(arm) ? arm : []).filter(isPublishable).map((sample) => {
+  /** Keeps the published counters of the measured samples of both arms. */
+  export function publish(
+    samples: ITtscBenchmarkGraphAgentReport["samples"],
+  ): ITtscBenchmarkPublishedSample.Arms {
+    const counters = (
+      arm: readonly ITtscBenchmarkAgentSample[],
+    ): ITtscBenchmarkPublishedSample[] =>
+      arm.filter(isMeasured).map((sample) => {
         const published: ITtscBenchmarkPublishedSample = {
           tokens: sample.tokens,
         };
@@ -73,7 +99,10 @@ export namespace TtscBenchmarkGraphAgentSample {
           if (sample[key] !== undefined) published[key] = sample[key];
         return published;
       });
-    return { baseline: counters(arms.baseline), graph: counters(arms.graph) };
+    return {
+      baseline: counters(samples.baseline),
+      graph: counters(samples.graph),
+    };
   }
 
   /** Tells whether a Claude Code tool belongs to a graph tool or comparator. */
