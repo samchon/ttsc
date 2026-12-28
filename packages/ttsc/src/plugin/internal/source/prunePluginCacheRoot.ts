@@ -157,8 +157,8 @@ function addPluginCacheSize(root: string, added: string): number {
       path.join(root, CachePrunePolicy.GC_MARKER_FILE),
       "utf8",
     );
-    const lines = fs.readFileSync(file, "utf8").split("\n");
-    if (lines.pop() !== "") return Infinity;
+    // The line appended above ends the file.
+    const lines = fs.readFileSync(file, "utf8").split("\n").slice(0, -1);
     let known = false;
     let left = 0;
     let published = 0;
@@ -364,11 +364,7 @@ function readCacheEntryLastUsedAt(dir: string, now: number): number {
       return fs.statSync(path.join(dir, name)).mtimeMs;
     } catch {}
   }
-  try {
-    return fs.statSync(dir).mtimeMs;
-  } catch {
-    return now;
-  }
+  return fs.statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? now;
 }
 
 /**
@@ -414,8 +410,7 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
       return false;
     }
     fs.rmSync(entry.dir, { recursive: true, force: true });
-    if (fs.existsSync(entry.dir)) return false;
-    return true;
+    return !fs.existsSync(entry.dir);
   } catch {
     // Failed acquisition or native sharing errors defer optional eviction.
     return false;

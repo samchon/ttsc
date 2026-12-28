@@ -22,9 +22,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    it keeps the binary until it reports its end. A lock whose holder ended,
  *    or whose living holder released it, keeps nothing.
  * 2. A retired generation whose record names another generation, or that is a
- *    link, proves nothing: it stays, and so does the binary. The entry the
- *    caller is about to use stays. A reader of another process table keeps a
- *    binary for a month, and one that left no record keeps none
+ *    link, proves nothing: it stays, and so does the binary. So does a history
+ *    that is gone, or that holds something else than a generation. The entry
+ *    the caller is about to use stays. A reader of another process table keeps
+ *    a binary for a month, and one that left no record keeps none
  *    (samchon/ttsc#2245).
  * 3. A retired generation of an ended holder goes with its holder file, unless one
  *    of its observers lives, left a malformed record, or cannot be listed in
@@ -159,6 +160,18 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   fs.renameSync(link, path.join(outside, "generation"));
   fs.symlinkSync(path.join(outside, "generation"), link, "junction");
 
+  // The history of released locks, lost or beside a stranger.
+  const lostHistory = seed("lost-history", 31);
+  retire(lostHistory);
+  fs.rmSync(path.join(`${lostHistory}.lock.v3`, "retired"), {
+    recursive: true,
+  });
+  const stranger = seed("stranger", 31);
+  const strange = path.join(path.dirname(retire(stranger)), "notes");
+  fs.mkdirSync(strange);
+  const emptyRoot = path.join(root, "nothing.lock.v3");
+  fs.mkdirSync(emptyRoot);
+
   // Its lock cannot be asked. Windows calls what lies below a file missing.
   const previousRefusing = seed("previous-refusing", 31);
   fs.writeFileSync(`${previousRefusing}.lock.v2`, "");
@@ -205,6 +218,10 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     readLately: read("read-lately", 29),
     readLongAgo: read("read-long-ago", 31),
     readUnrecorded,
+    lostHistory,
+    stranger,
+    strange,
+    emptyRoot,
   };
 
   // 3. The history of an entry that stays.
@@ -291,6 +308,10 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     ...(process.platform === "win32" ? [] : ["previousRefusing"]),
     "returned",
     "readLately",
+    "lostHistory",
+    "stranger",
+    "strange",
+    "emptyRoot",
   ]);
   // The release finds the generation only while the holder still has its lock.
   assert.equal(releasePluginBuildLock(`${held}.lock`, holding), true);

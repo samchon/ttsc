@@ -23,8 +23,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    leave a file outside the cache that shares its inode as it is. Refuse a
  *    linked cache and a linked coordination directory. Finish a record whose
  *    removal is refused: it starts no refresher and is collected at once.
- *    Finish an ordinary record of either kind: it goes at once. Keep a record
- *    whose age cannot be read.
+ *    Finish an ordinary record of either kind twice: it goes at once, and once.
+ *    Leave a folder among the records. Keep a record whose age cannot be read,
+ *    and refuse a cache that cannot be listed, entered or written.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual collector over ordinary owned directories and asserts returned paths, exact retained bytes and deletion of expired or completed records. It never infers object pruning or callback execution from record collection.
  * @evidence contracts/testing.md#independent-expectations Literal one-hour and one-minute coordination policy boundaries define retention, complete status overrides freshness, and PID/hostname are not liveness authority. The supplied clock is the independently observed native mtime plus an authored age, avoiding filesystem timestamp precision assumptions; no product result generates an expectation.
@@ -189,17 +190,73 @@ export function test_go_build_cache_coordination_collects_by_status_and_heartbea
     for (const [kind, directoryName] of directories)
       check(`${kind}/finished`, () => {
         const cache = path.join(root, `finished-${kind}`);
+        const removed: string[] = [];
         const record =
           GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
             cache,
             directoryName,
+            (file) => {
+              removed.push(file);
+              fs.rmSync(file);
+            },
           );
         assert.ok(fs.existsSync(record.file));
         record.finish();
+        record.finish();
+        assert.deepEqual(removed, [record.file], "it ends once");
         assert.equal(fs.existsSync(record.file), false);
       });
+    check("a folder among the records", () => {
+      const cache = path.join(root, "folder");
+      const [, directoryName] = directories[0];
+      const folder = path.join(cache, directoryName, "record.json");
+      fs.mkdirSync(folder, { recursive: true });
+      assert.deepEqual(
+        GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
+          cache,
+          directoryName,
+          Date.now() + 7_200_000,
+        ),
+        [],
+      );
+      assert.ok(fs.existsSync(folder), "it is nobody's record");
+    });
     // Root reads every directory, and Windows has no such permission.
-    if (process.getuid !== undefined && process.getuid() !== 0)
+    if (process.getuid !== undefined && process.getuid() !== 0) {
+      // Taken for an empty one, it would let a pass delete beside a build.
+      for (const [name, mode, act] of [
+        ["listed", 0o300, "collect"],
+        ["entered", 0o600, "collect"],
+        ["written", 0o500, "create"],
+      ] as const)
+        check(`a cache that cannot be ${name}`, () => {
+          const cache = path.join(root, `denied-${name}`);
+          const [, directoryName] = directories[0];
+          const directory = path.join(cache, directoryName);
+          fs.mkdirSync(act === "create" ? cache : directory, {
+            recursive: true,
+          });
+          const denied = name === "listed" ? directory : cache;
+          fs.chmodSync(denied, mode);
+          try {
+            assert.throws(
+              () =>
+                act === "create"
+                  ? GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
+                      cache,
+                      directoryName,
+                    )
+                  : GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
+                      cache,
+                      directoryName,
+                      Date.now(),
+                    ),
+              { code: "EACCES" },
+            );
+          } finally {
+            fs.chmodSync(denied, 0o700);
+          }
+        });
       check("an unknown age", () => {
         const cache = path.join(root, "unreadable");
         const [, directoryName] = directories[0];
@@ -221,6 +278,7 @@ export function test_go_build_cache_coordination_collects_by_status_and_heartbea
           fs.chmodSync(directory, 0o700);
         }
       });
+    }
     for (const [kind, directoryName, grace] of directories) {
       // A clock that moved back must neither free the task nor keep it for ever.
       check(`${kind}/future`, () => {

@@ -22,7 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Add objects within a day of a pass: only the changed buckets are read, again
  *    while another build may write there, in the seconds after a change, and
  *    when the record is damaged or older than the last pass. A pass starts once
- *    the sum passes the limit (samchon/ttsc#2794).
+ *    the sum passes the limit (samchon/ttsc#2794). Buckets that leave meanwhile
+ *    count nothing.
  * 4. Prune a cache that links to objects outside it, and require those kept. Prune
  *    after a future marker and verify the external hard-link target. Resolve
  *    caller-owned caches and verify the entries remain untouched.
@@ -324,6 +325,26 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   );
   fs.rmSync(writer);
   assert.deepEqual([grow(), grow()], [one, none]);
+
+  // Buckets that leave while the first one is read count nothing.
+  const leaving = path.join(root, "leaving-objects");
+  writeObject(leaving, "60", now - minute, "123456");
+  writeObject(leaving, "61", now - minute, "123456");
+  fs.writeFileSync(path.join(leaving, ".ttsc-gc"), `${now}\n`);
+  const left: string[] = [];
+  prune(leaving, {
+    grown: true,
+    maxBytes: 10,
+    now,
+    onWork: (kind) => {
+      left.push(kind);
+      if (kind === "measure")
+        for (const bucket of ["60", "61"])
+          fs.rmSync(path.join(leaving, bucket), { recursive: true });
+    },
+    targetBytes: 0,
+  });
+  assert.deepEqual(left, one);
 
   // A record that cannot be true is not used, nor one from before another pass.
   const measured = path.join(grownCache, ".ttsc-gc-size");

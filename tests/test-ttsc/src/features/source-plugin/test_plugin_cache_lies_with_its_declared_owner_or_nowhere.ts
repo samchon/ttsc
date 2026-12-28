@@ -19,8 +19,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Make each level of the default location a link, a file or nothing.
  * 3. Tell a refused place from a failed write, and fail a write.
  * 4. Read the timestamps a cache entry can carry. Mark a cache as chosen, twice
- *    and over a folder in the marker's place. Offer linked folders to each
- *    owner that writes, and require the target untouched.
+ *    over a folder in the marker's place, and in a cache nobody may write.
+ *    Offer linked folders to each owner that writes, and require the target
+ *    untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification The production placement, layout check and metadata writer act on real folders, links and files.
  * @evidence contracts/testing.md#independent-expectations The owner of each layout, the refusal of each location and each timestamp are literals.
@@ -265,6 +266,17 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
       if (expected === undefined) assert.throws(place, unsafe);
       else assert.equal(place(), cacheOf(at(expected)));
     });
+  // Windows needs a privilege to create such a link.
+  if (process.platform !== "win32")
+    check("an installation that names itself", (directory) => {
+      fs.symlinkSync("node_modules", path.join(directory, "node_modules"));
+      assert.throws(
+        () =>
+          SourceBuildCacheLayout.defaultWorkspaceCachePath(cacheOf(directory)),
+        { code: "ELOOP" },
+        "an error of the file system is not a refused place",
+      );
+    });
   for (const other of ["cache/ttsc", "node_modules/.cache/other"])
     assert.throws(
       () =>
@@ -355,6 +367,16 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
     fs.mkdirSync(marker);
     assert.equal(chosen(), false, "a folder is no marker");
     assert.throws(mark, /unsafe workspace cache marker/);
+    // Root may write into every folder, and Windows ignores the mode.
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      fs.rmdirSync(marker);
+      fs.chmodSync(cache, 0o500);
+      try {
+        assert.throws(mark, { code: "EACCES" });
+      } finally {
+        fs.chmodSync(cache, 0o700);
+      }
+    }
   });
   check("linked places", (directory) => {
     const outside = path.join(directory, "outside");

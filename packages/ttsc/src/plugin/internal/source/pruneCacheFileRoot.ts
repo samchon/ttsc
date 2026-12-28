@@ -157,7 +157,6 @@ function collectEntries(root: string): ICacheFileEntry[] {
       const file = path.join(directory, dirent.name);
       try {
         const stats = fs.lstatSync(file);
-        if (!stats.isFile()) continue;
         entries.push({ file, lastUsedAt: stats.mtimeMs, size: stats.size });
       } catch {
         // Removed or replaced since the listing: not an entry this pass sees.

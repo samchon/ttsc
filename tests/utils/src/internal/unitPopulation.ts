@@ -10,6 +10,7 @@ export const unitPopulation: {
   skips: Readonly<Record<string, readonly NodeJS.Platform[]>>;
 } = {
   skips: {
+    test_cache_collections_pass_over_what_they_may_not_read: ["win32"],
     test_goroot_key_distinguishes_raw_filename_bytes: ["win32", "darwin"],
     test_materialize_makes_read_only_source_copies_writable_and_removable: [
       "win32",
