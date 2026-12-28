@@ -2,7 +2,6 @@ package linthost
 
 import (
   "bytes"
-  "context"
   "crypto/sha256"
   "encoding/json"
   "errors"
@@ -667,53 +666,25 @@ func lspOverlayCommand(
   original string,
   engine *Engine,
 ) (*lspWorkspaceEdit, int) {
-  stderr := opts.stderrWriter()
   prog, restore, release, code := borrowOverlayProgram(opts, target, original, engine)
   if code != 0 || prog == nil {
     return nil, code
   }
   defer release()
   defer restore()
-
-  maxPasses := maxFixPasses
-  if opts.command == commandFormatDocument {
-    maxPasses = maxFormatPasses
-  }
-  state := &LoadedProgramCheckState{}
-  for pass := 0; pass < maxPasses; pass++ {
-    state.prepareLintCycle(prog, engine, nil)
-    targetFile := prog.findSourceFile(target)
-    if targetFile == nil {
-      state.finishLintCycle(prog)
-      fmt.Fprintf(stderr, "@ttsc/lint: LSP %s: target source file %s is not in the program\n", opts.command, target)
-      return nil, 2
-    }
-    // Every pass, saved or dirty: a broken text has only a guessed tree, and a
-    // rule's own edit can break one that arrived whole.
-    if len(prog.tsProgram.GetSyntacticDiagnostics(context.Background(), targetFile)) > 0 {
-      state.finishLintCycle(prog)
-      return nil, 0
-    }
-    findings := filterFindingsForPath(prog.runDocumentWriteScopedCycle(engine, targetFile), target)
-    state.finishLintCycle(prog)
-    if opts.command == commandFormatDocument {
-      findings = filterFormatFindings(findings)
-    } else {
-      findings = filterLintFindings(findings)
-    }
-    next, fixed := applyFindingFixesToText(shimast.SourceFileInputText(targetFile), findings)
-    if fixed == 0 {
-      return workspaceEditForFullDocument(opts.uri, original, shimast.SourceFileInputText(targetFile)), 0
-    }
-    setCommandText(prog, target, next)
-    before := prog.tsProgram
-    prog.applyChange(target)
-    if work := opts.process.commands(); work != nil {
-      work.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
-    }
-  }
-  fmt.Fprintf(stderr, "@ttsc/lint: LSP %s cascade did not converge after %d passes\n", opts.command, maxPasses)
-  return nil, 2
+  return documentCascade{
+    opts:     opts,
+    engine:   engine,
+    prog:     prog,
+    document: target,
+    target:   target,
+    original: original,
+    state:    &LoadedProgramCheckState{},
+    store: func(_ *shimast.SourceFile, next string) (bool, error) {
+      setCommandText(prog, target, next)
+      return true, nil
+    },
+  }.run()
 }
 
 // borrowOverlayProgram returns the program a command mutates, a restore that

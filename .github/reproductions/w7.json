@@ -437,5 +437,17 @@
       "--- FAIL: TestFormatStatementSplitPartsDeclarators/function_bodies (",
       "--- FAIL: TestFormatStatementSplitPartsDeclarators/class_body ("
     ]
+  },
+  {
+    "issue": 4039,
+    "tests": [
+      "packages/lint/linthost/lsp_commands_end_a_cascade_no_rule_settles_test.go"
+    ],
+    "failures": [
+      "ttsc.format.document on the overlay, a rule that breaks the document: code=",
+      "ttsc.format.document on the overlay, a rule that panics: code=",
+      "ttsc.format.document on the copy, a rule that breaks the document: code=",
+      "ttsc.format.document on the copy, a rule that panics: code="
+    ]
   }
 ]

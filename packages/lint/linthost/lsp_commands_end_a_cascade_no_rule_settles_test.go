@@ -30,14 +30,14 @@ var lspSettleRules = map[string]*fixtureFileRule{
 //
 //  1. Run each command on the overlay and on the copy of one project.
 //  2. Let its rule edit the document again in every pass, report a finding that has
-//     no edit, or remove the document of the copy.
+//     no edit, break the document, panic, or remove the document of the copy.
 //  3. Select a tsconfig that does not parse, a document that none selects, and an
 //     unsaved document whose place on disk is a directory.
 //  4. Require the code, the answer and the message of each, and untouched files.
 //
 // @evidence contracts/testing.md#behavioral-verification lsp-execute-command answers each request with the asserted code, answer and message, and the document on disk is read again.
 // @evidence contracts/testing.md#independent-expectations The rule grows its text without a bound, so only the limit of ten passes ends it. Every message names what the test did.
-// @evidence contracts/testing.md#distinguishing-cases Two commands on two places are separate rows. An endless rule and a lost file fail, while a finding without an edit and a config that does not parse end as null.
+// @evidence contracts/testing.md#distinguishing-cases Two commands on two places are separate rows. An endless rule and a lost file fail, while a finding without an edit and a config that does not parse end as null. A format rule that breaks the document or panics is named with the document of the project, and a lint rule in the same place is not.
 // @evidence contracts/testing.md#execution-ownership The commands and the compiler run in this Go process on a temporary project. The rule removes a file of the copy only.
 func TestLSPCommandsEndACascadeNoRuleSettles(t *testing.T) {
   runBesideOthers(t)
@@ -61,6 +61,12 @@ func TestLSPCommandsEndACascadeNoRuleSettles(t *testing.T) {
     ctx.ReportRangeFix(end, end, "grows", publicrule.TextEdit{Pos: end, End: end, Text: "// again\n"})
   }
   only := func(ctx *publicrule.Context) { ctx.ReportRange(0, 6, "only a finding") }
+  breaks := func(ctx *publicrule.Context) {
+    ctx.ReportRangeFix(0, 0, "opens", publicrule.TextEdit{Pos: 0, End: 0, Text: "("})
+  }
+  panics := func(*publicrule.Context) { panic("on purpose") }
+  // The user knows the document of the project and not that of the copy.
+  named := filepath.Join(filepath.Base(filepath.Dir(root)), filepath.Base(root), "src", "main.ts")
   loses := func(ctx *publicrule.Context) {
     grows(ctx)
     file := filepath.FromSlash(string(ctx.File.FileName()))
@@ -92,6 +98,17 @@ func TestLSPCommandsEndACascadeNoRuleSettles(t *testing.T) {
       {"an absolute tsconfig that does not parse", grows, main, []string{"--tsconfig=" + filepath.Join(root, "malformed.json")}, 0, ""},
       {"a document no config selects", grows, beside, nil, 2, " is not in the program\n"},
     }
+    // A lint rule that fails is a finding of the diagnostics, and a text that its
+    // fix broke is dropped with them. Only this command can name a format rule.
+    broken, panicked := "", ""
+    if command == commandFormatDocument {
+      broken = named + " with [" + rule.name + "] gave it a syntax error; the file was left as it was\n"
+      panicked = named + ": Rule \"" + rule.name + "\" panicked while checking this node: on purpose."
+    }
+    requests = append(requests,
+      request{"a rule that breaks the document", breaks, main, nil, 0, broken},
+      request{"a rule that panics", panics, main, nil, 0, panicked},
+    )
     if copied {
       requests = append(requests, request{"a copy that lost the document", loses, main, nil, 3, "@ttsc/lint fix: read "})
       if command == commandFormatDocument {

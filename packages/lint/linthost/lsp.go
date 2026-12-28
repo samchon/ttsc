@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "context"
   "crypto/sha256"
   "encoding/json"
   "errors"
@@ -1074,10 +1073,6 @@ func lspWorkspaceEditForSeededCommand(
   } else {
     engine = newDocumentEngine(rules, false, copied.root)
   }
-  maxPasses := maxFixPasses
-  if opts.command == commandFormatDocument {
-    maxPasses = maxFormatPasses
-  }
   // One Program serves every pass and follows the document each pass wrote.
   work.load()
   prog, _, err := loadProgram(copied.root, inCopy(opts.tsconfig), loadProgramOptions{
@@ -1098,52 +1093,17 @@ func lspWorkspaceEditForSeededCommand(
     return nil, 0
   }
   defer prog.close()
-  for pass := 0; pass < maxPasses; pass++ {
-    // The command target must resolve to a source file the temp program loaded.
-    // A nil here means the temp workspace did not materialize the target under
-    // the spelling the tsconfig references — the signature of the symlink/
-    // junction copy regression. Fail loud (exit 2) instead of returning a silent
-    // nil edit the editor cannot distinguish from an already-clean document.
-    targetFile := prog.findSourceFile(tempTarget)
-    if targetFile == nil {
-      fmt.Fprintf(stderr,
-        "@ttsc/lint: LSP %s: target source file %s is not in the program\n",
-        opts.command, tempTarget)
-      return nil, 2
-    }
-    if len(prog.tsProgram.GetSyntacticDiagnostics(context.Background(), targetFile)) > 0 {
-      // The tree of a text with syntax errors is a guess, so nothing is edited:
-      // neither a saved or dirty document that arrives broken, nor one that a
-      // rule's own edit broke in an earlier pass.
-      return nil, 0
-    }
-    // Keep full project-rule/checker authority, but do not execute file rules
-    // for sibling documents whose findings this command cannot return or edit.
-    // CLI format still owns its project-wide file walk.
-    findings := filterFindingsForPath(prog.runDocumentWriteScopedCycle(engine, targetFile), tempTarget)
-    if opts.command == commandFormatDocument {
-      findings = filterFormatFindings(findings)
-    } else {
-      findings = filterLintFindings(findings)
-    }
-    fixed, _, err := applyFindingFixes(findings, nil)
-    if err != nil {
-      fmt.Fprintln(stderr, err)
-      return nil, 3
-    }
-    if fixed == 0 {
-      return workspaceEditForFullDocument(opts.uri, original, shimast.SourceFileInputText(targetFile)), 0
-    }
-    before := prog.tsProgram
-    prog.applyChange(string(targetFile.FileName()))
-    if work != nil {
-      work.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
-    }
-  }
-  fmt.Fprintf(stderr,
-    "@ttsc/lint: LSP %s cascade did not converge after %d passes\n",
-    opts.command, maxPasses)
-  return nil, 2
+  return documentCascade{
+    opts:     opts,
+    engine:   engine,
+    prog:     prog,
+    document: target,
+    target:   tempTarget,
+    original: original,
+    store: func(file *shimast.SourceFile, next string) (bool, error) {
+      return writeEditedSource(filepath.Clean(string(file.FileName())), file.Text(), next)
+    },
+  }.run()
 }
 
 // lspFormatBuffer formats an in-memory document buffer using only the

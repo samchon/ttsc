@@ -126,9 +126,14 @@ func formatRuleFailures(findings []*Finding) []*Finding {
 func ruleFailureReport(failures []*Finding) string {
   var report strings.Builder
   for _, failure := range failures {
-    fmt.Fprintf(&report, "@ttsc/lint: %s: %s\n", failure.File.FileName(), failure.Message)
+    report.WriteString(ruleFailureLine(string(failure.File.FileName()), failure))
   }
   return report.String()
+}
+
+// ruleFailureLine says that a rule failed on the file that the user calls name.
+func ruleFailureLine(name string, failure *Finding) string {
+  return fmt.Sprintf("@ttsc/lint: %s: %s\n", name, failure.Message)
 }
 
 // formatsAlone reports whether every rule of a format engine decides a file
