@@ -14,6 +14,7 @@ import type {
   ITtscLintCoreNoEmptyFunctionRuleOptions,
   ITtscLintCoreNoEmptyRuleOptions,
   ITtscLintCoreNoExtendNativeRuleOptions,
+  ITtscLintCoreNoInvalidThisRuleOptions,
   ITtscLintCoreNoMixedOperatorsRuleOptions,
   ITtscLintCoreNoParamReassignRuleOptions,
   ITtscLintCoreNoPromiseExecutorReturnRuleOptions,
@@ -122,6 +123,9 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Built-in prototypes exempt from the extension prohibition. */
   "no-extend-native": ITtscLintCoreNoExtendNativeRuleOptions;
+
+  /** Whether a function with a capital name counts as a constructor. */
+  "no-invalid-this": ITtscLintCoreNoInvalidThisRuleOptions;
 
   /** Operator groups and equal-precedence mixing policy. */
   "no-mixed-operators": ITtscLintCoreNoMixedOperatorsRuleOptions;

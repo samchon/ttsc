@@ -61,7 +61,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-implicit-coercion`](#rule-no-implicit-coercion): Reject common implicit-coercion idioms.
 - [`no-import-assign`](#rule-no-import-assign): Reject writes to an imported binding or to a member of an imported namespace.
 - [`no-inner-declarations`](#rule-no-inner-declarations): Reject block functions with legacy sloppy semantics; `"both"` also checks nested `var` declarations.
-- [`no-invalid-this`](#rule-no-invalid-this): Reject `this` where no function, class field or static block gives it a value.
+- [`no-invalid-this`](#rule-no-invalid-this): Reject `this` at the top of a file and in a function that nothing calls with a receiver.
 - [`no-irregular-whitespace`](#rule-no-irregular-whitespace): Reject irregular whitespace characters in source.
 - [`no-iterator`](#rule-no-iterator): Reject the legacy `__iterator__` property, a SpiderMonkey-only extension predating ES2015 iterators.
 - [`no-labels`](#rule-no-labels): Reject labeled statements.
@@ -439,6 +439,8 @@ for (let i = 0; i < 10; i--) {}
 Require a `get` accessor's body to return a value on every reachable exit.
 
 The `get` of a property descriptor counts, too: in `Object.defineProperty`, `Reflect.defineProperty`, `Object.defineProperties` and `Object.create`.
+
+Only the test of a loop is evaluated when it is a literal. A getter with nothing but `if (true) return 1;` is reported.
 
 A getter that falls through returns `undefined` to the caller, which is almost never the intent and turns into a silent bug that only surfaces when the property is finally read.
 
@@ -1584,15 +1586,39 @@ outer();
 
 ### `no-invalid-this`
 
-Reject `this` references outside any function, method, accessor, class field or class static block.
+Reject `this` where it is `undefined`: at the top of a file, and in a function that a plain call runs without a receiver. Every file counts as a module.
 
-An arrow function takes the `this` around it, so it does not count. A computed member name and a decorator belong to the code around the class.
+A method, an accessor, a constructor, a class field and a static block always have a `this`. An arrow function takes the one around it. A computed member name and a decorator belong to the code around the class.
+
+A function has one in these cases:
+
+- It has a parameter named `this`, or the comment before it holds a `@this` tag.
+- It is a property of an object, or it is assigned to a member.
+- It is called at once through `.call`, `.apply` or `.bind`, or handed with a receiver to `Reflect.apply`, `Array.from`, `Array.fromAsync` or an array method such as `forEach`. `null` and `undefined` are no receiver.
+- It is the second argument of `JSON.parse` or `JSON.stringify`.
+- Its name starts with a capital, or an anonymous one is assigned to a variable that does.
+
+Options:
+
+- `capIsConstructor?: boolean`
+
+  Take a function with a capital name for a constructor. Set it to `false` to report `this` there as well. Default: `true`.
 
 Example:
 
 ```ts
 // reports: no-invalid-this (error)
 const value = this;
+
+list.forEach(function (item) {
+  // reports: no-invalid-this (error)
+  this.add(item);
+});
+
+// The second argument is the receiver.
+list.forEach(function (item) {
+  this.add(item);
+}, target);
 ```
 
 <a id="rule-no-irregular-whitespace"></a>

@@ -64,6 +64,7 @@ func TestRulesRefuseOptionsTheyCannotUse(t *testing.T) {
       `["functions",{"blockScopedFunctions":"forbid"}]`: `"blockScopedFunctions"`,
       `["functions",{"blockScopedFunctions":true}]`:     `"blockScopedFunctions"`,
     }},
+    {"no-invalid-this", `{"capIsConstructor":false}`, map[string]string{`{"capIsConstructor":"no"}`: `"capIsConstructor"`}},
     {"no-mixed-operators", `{"groups":[["&&","||","??","?:"],["~","in"]]}`, map[string]string{
       `{"groups":[["&&",""]]}`:        `"groups"`,
       `{"groups":[["&&","and"]]}`:     `"groups"`,

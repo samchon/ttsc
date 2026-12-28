@@ -21,7 +21,7 @@ func isGlobalObject(ctx *Context, node *shimast.Node, names ...string) bool {
     return false
   }
   if node.Kind == shimast.KindThisKeyword {
-    return ctx.File.ExternalModuleIndicator == nil && !hasThisBindingAncestor(node)
+    return ctx.File.ExternalModuleIndicator == nil && thisOwner(node) == nil
   }
   if member, ok := referenceMemberParts(node); ok {
     return member.staticKey != nil && !member.private && slices.Contains(names, *member.staticKey) &&

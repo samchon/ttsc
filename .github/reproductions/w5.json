@@ -302,5 +302,29 @@
       "reported_beside_class_behind_its_decorator",
       "reported_beside_method_behind_its_computed_name"
     ]
+  },
+  {
+    "issue": 3861,
+    "tests": [
+      "packages/lint/linthost/getter_return_and_no_fallthrough_agree_on_the_end_of_statements_test.go"
+    ],
+    "failures": [
+      "getter-return on \"if (true) return 1;\" reports: false, want true",
+      "getter-return on \"try { return 1; } catch { d(); }\" reports: true, want false"
+    ]
+  },
+  {
+    "issue": 3867,
+    "tests": [
+      "packages/lint/linthost/core_rules_find_every_name_key_and_pair_test.go"
+    ],
+    "failures": ["no-invalid-this on \"function f() { class A"]
+  },
+  {
+    "issue": 3868,
+    "tests": [
+      "packages/lint/linthost/reference_comparison_follows_the_property_key_test.go"
+    ],
+    "failures": ["(process).cwd reads process.cwd = false, want true"]
   }
 ]

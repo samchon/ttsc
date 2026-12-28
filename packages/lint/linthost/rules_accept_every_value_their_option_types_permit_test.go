@@ -50,6 +50,7 @@ func TestRulesAcceptEveryValueTheirOptionTypesPermit(t *testing.T) {
     },
     "no-extend-native": {"exceptions": names},
     "no-fallthrough":   {"commentPattern": `"^a$"`, "allowEmptyCase": flag, "reportUnusedFallthroughComment": flag},
+    "no-invalid-this":  {"capIsConstructor": flag},
     "no-mixed-operators": {
       "groups":              `[] [[]] [["+","-","*","/","%","**"]] [["&","|","^","~","<<",">>",">>>"]] [["==","!=","===","!==",">",">=","<","<="],["&&","||"]] [["in","instanceof","??","?:"]]`,
       "allowSamePrecedence": flag,

@@ -60,7 +60,8 @@ func TestCoreRulesFindEveryNameKeyAndPair(t *testing.T) {
     // What `this` a member's name and decorators see.
     {"no-invalid-this", "class A { [this.a]() {} [this.b] = 1; get [this.c]() { return 1; } } ({ [this.d]() {} });", []string{"this", "this", "this", "this"}},
     {"no-invalid-this", "class A { @f(this) a() {} @f(this) b; c(@f(this) d) {} constructor(@f(this) e) {} }", []string{"this", "this", "this", "this"}},
-    {"no-invalid-this", "function f() { class A { [this.a]() {} @g(this) b; c(@g(this) d) {} } }", nil},
+    {"no-invalid-this", "function F() { class A { [this.a]() {} @g(this) b; c(@g(this) d) {} } }", nil},
+    {"no-invalid-this", "function f() { class A { [this.a]() {} @g(this) b; c(@g(this) d) {} } }", []string{"this", "this", "this"}},
     {"no-invalid-this", "class A { a({ [this.b]: c }) {} d = { [this.e]: 1 }; f(g = this) {} }", nil},
 
     // Two assignments side by side.

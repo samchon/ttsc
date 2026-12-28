@@ -9,6 +9,7 @@ import type {
   ITtscLintCoreNoEmptyFunctionRuleOptions,
   ITtscLintCoreNoEmptyRuleOptions,
   ITtscLintCoreNoExtendNativeRuleOptions,
+  ITtscLintCoreNoInvalidThisRuleOptions,
   ITtscLintCoreNoMixedOperatorsRuleOptions,
   ITtscLintCoreNoParamReassignRuleOptions,
   ITtscLintCoreNoPromiseExecutorReturnRuleOptions,
@@ -711,15 +712,16 @@ export interface ITtscLintCoreRules {
   "no-inner-declarations"?: TtscLintCoreNoInnerDeclarationsRuleSetting;
 
   /**
-   * Reject `this` references outside any function, method, accessor, class
-   * field or class static block.
+   * Reject `this` at the top of a file and in a function that nothing calls
+   * with a receiver.
    *
    * An arrow function takes the `this` around it, so it does not count. A
    * computed member name and a decorator belong to the code around the class.
+   * Options: {@link ITtscLintCoreNoInvalidThisRuleOptions}.
    *
    * @reference https://eslint.org/docs/latest/rules/no-invalid-this
    */
-  "no-invalid-this"?: TtscLintRuleSetting;
+  "no-invalid-this"?: TtscLintRuleOptionsSetting<ITtscLintCoreNoInvalidThisRuleOptions>;
 
   /**
    * Reject irregular whitespace characters (zero-width space, non-breaking

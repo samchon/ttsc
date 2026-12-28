@@ -180,6 +180,13 @@ func isNullLiteral(node *shimast.Node) bool {
   return node != nil && node.Kind == shimast.KindNullKeyword
 }
 
+// isNullOrUndefined reports whether node spells `null`, `undefined` or a `void`
+// expression.
+func isNullOrUndefined(node *shimast.Node) bool {
+  node = stripParens(node)
+  return isNullLiteral(node) || readsUndefined(node) || node != nil && node.Kind == shimast.KindVoidExpression
+}
+
 // noExtraBind reports `.bind(thisArg)` on arrow functions and regular
 // functions whose own lexical/function scope never reads `this`. Calls that
 // also bind ordinary arguments are partial applications and remain untouched.
@@ -1421,9 +1428,7 @@ func isPlainCallThis(function, thisArgument *shimast.Node) bool {
   if member, ok := referenceMemberParts(stripParens(function)); ok {
     return isSameReference(member.object, thisArgument)
   }
-  thisArgument = stripParens(thisArgument)
-  return isNullLiteral(thisArgument) || readsUndefined(thisArgument) ||
-    thisArgument != nil && thisArgument.Kind == shimast.KindVoidExpression
+  return isNullOrUndefined(thisArgument)
 }
 
 // noUselessComputedKey: `{ ["foo"]: 1 }` could be `{ foo: 1 }`. A key whose
