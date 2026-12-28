@@ -1104,62 +1104,23 @@ export function evaluateConfigWithTtsx(
       ...nodeConfigLoaderEnv(configPath, host.env),
     };
     const command = ttsxThroughNodeIfNeeded(ttsxBinary, env, tempDir, host);
-    const observation = beginLintTrace();
-    const lower = observation ? new Date().toISOString() : undefined;
-    observation?.record("process-attempt", {
-      pid: 0,
-      argv: [command.binary, ...command.prefix, ...args],
-      cwd: tempDir,
-      cwdInherited: false,
-      startLowerBound: lower,
-      owner: "lint-typescript-config-plugin-extractor",
-    });
-    const result = (() => {
-      try {
-        const actual = host.run(command.binary, [...command.prefix, ...args], {
-          cwd: tempDir,
-          env,
-          // Both child streams are human output, and they go straight to this
-          // process's stderr as they are written. Nothing is collected here: the
-          // parent's stdout is reserved for compiler JSON and LSP frames, and
-          // buffering the child only to replay it afterwards is what forced an
-          // invented output ceiling and made a long evaluation print nothing at all.
-          stdio: ["ignore", 2, 2],
-          windowsHide: true,
-        });
-        observation?.record("process-result", {
-          pid: actual.pid > 0 ? actual.pid : 0,
-          started: actual.pid > 0,
-          exitObserved: actual.status !== null || actual.signal !== null,
-          status: actual.status,
-          signal: actual.signal,
-          error: actual.error?.message,
-          argv: [command.binary, ...command.prefix, ...args],
-          cwd: tempDir,
-          cwdInherited: false,
-          startLowerBound: lower,
-          startUpperBound: new Date().toISOString(),
-          owner: "lint-typescript-config-plugin-extractor",
-          method: "spawnSync",
-        });
-        return actual;
-      } catch (error) {
-        observation?.record("process-result", {
-          pid: 0,
-          started: false,
-          exitObserved: false,
-          error: error instanceof Error ? error.message : String(error),
-          argv: [command.binary, ...command.prefix, ...args],
-          cwd: tempDir,
-          cwdInherited: false,
-          startLowerBound: lower,
-          startUpperBound: new Date().toISOString(),
-          owner: "lint-typescript-config-plugin-extractor",
-          method: "spawnSync",
-        });
-        throw error;
-      }
-    })();
+    const result = runTraced(
+      host,
+      "lint-typescript-config-plugin-extractor",
+      command.binary,
+      [...command.prefix, ...args],
+      {
+        cwd: tempDir,
+        env,
+        // Both child streams are human output, and they go straight to this
+        // process's stderr as they are written. Nothing is collected here: the
+        // parent's stdout is reserved for compiler JSON and LSP frames, and
+        // buffering the child only to replay it afterwards is what forced an
+        // invented output ceiling and made a long evaluation print nothing at all.
+        stdio: ["ignore", 2, 2],
+        windowsHide: true,
+      },
+    );
     const processFailure = configEvaluatorProcessFailure(result, configPath);
     if (processFailure) {
       // The evaluator's stack already reached the user's stderr as it ran. What
@@ -1832,6 +1793,56 @@ function ttsxLauncherFrom(anchor: string): string | undefined {
 }
 
 /**
+ * Runs one process of an evaluation and leaves its start and its end in the
+ * lint trace, under the name of the step that asked for it.
+ */
+function runTraced(
+  host: LintConfigHost,
+  owner: string,
+  command: string,
+  args: readonly string[],
+  options: SpawnSyncOptions,
+): ReturnType<LintConfigHost["run"]> {
+  const observation = beginLintTrace();
+  if (observation === undefined) return host.run(command, args, options);
+  const attempt = {
+    argv: [command, ...args],
+    cwd: options.cwd,
+    cwdInherited: false,
+    startLowerBound: new Date().toISOString(),
+    owner,
+  };
+  const ended = (result: Record<string, unknown>): void =>
+    observation.record("process-result", {
+      ...attempt,
+      ...result,
+      startUpperBound: new Date().toISOString(),
+      method: "spawnSync",
+    });
+  observation.record("process-attempt", { pid: 0, ...attempt });
+  try {
+    const result = host.run(command, args, options);
+    ended({
+      pid: result.pid > 0 ? result.pid : 0,
+      started: result.pid > 0,
+      exitObserved: result.status !== null || result.signal !== null,
+      status: result.status,
+      signal: result.signal,
+      error: result.error?.message,
+    });
+    return result;
+  } catch (error) {
+    ended({
+      pid: 0,
+      started: false,
+      exitObserved: false,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    throw error;
+  }
+}
+
+/**
  * Select the Node interpreter required by the isolated checked evaluator.
  *
  * A descriptor can run under Bun, while a JavaScript ttsx launcher requires
@@ -1867,39 +1878,20 @@ function ttsxThroughNodeIfNeeded(
   for (const candidate of [explicit, host.execPath, "node"]) {
     if (!candidate?.trim() || seen.has(candidate)) continue;
     seen.add(candidate);
-    const observation = beginLintTrace();
-    const lower = observation ? new Date().toISOString() : undefined;
-    observation?.record("process-attempt", {
-      pid: 0,
-      argv: [candidate, ...args],
-      cwd,
-      cwdInherited: false,
-      startLowerBound: lower,
-      owner: "lint-config-node-runtime-probe",
-    });
-    const result = host.run(candidate, args, {
-      cwd,
-      env,
-      encoding: "utf8",
-      timeout: 30_000,
-      maxBuffer: 64 * 1024,
-      windowsHide: true,
-    });
-    observation?.record("process-result", {
-      pid: result.pid > 0 ? result.pid : 0,
-      started: result.pid > 0,
-      exitObserved: result.status !== null || result.signal !== null,
-      status: result.status,
-      signal: result.signal,
-      error: result.error?.message,
-      argv: [candidate, ...args],
-      cwd,
-      cwdInherited: false,
-      startLowerBound: lower,
-      startUpperBound: new Date().toISOString(),
-      owner: "lint-config-node-runtime-probe",
-      method: "spawnSync",
-    });
+    const result = runTraced(
+      host,
+      "lint-config-node-runtime-probe",
+      candidate,
+      args,
+      {
+        cwd,
+        env,
+        encoding: "utf8",
+        timeout: 30_000,
+        maxBuffer: 64 * 1024,
+        windowsHide: true,
+      },
+    );
     if (result.status !== 0) continue;
     try {
       const actual = JSON.parse(String(result.stdout)) as {
