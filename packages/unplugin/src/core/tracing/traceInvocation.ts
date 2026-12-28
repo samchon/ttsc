@@ -39,15 +39,12 @@ import path from "node:path";
 export function traceInvocation(
   /** Names the trace root; this process's environment by default. */
   environment: NodeJS.ProcessEnv = process.env,
+  /** Bytes one event, and all events of this process, may write. */
+  limits: { event: number; writer: number } = LIMITS,
 ): ((event: string, fields?: Record<string, unknown>) => void) | undefined {
   const root = environment.TTSC_E2E_TRACE;
   if (!root || !path.isAbsolute(root)) return undefined;
-  try {
-    instance ??= randomUUID();
-  } catch {
-    return undefined;
-  }
-  const writerInstance = instance;
+  const writerInstance = (instance ??= randomUUID());
   const invocation = `${writerInstance}:${++ordinal}`;
   const file = path.join(root, `${process.pid}-${writerInstance}.jsonl`);
   return (event, fields = {}): void => {
@@ -72,7 +69,7 @@ export function traceInvocation(
         },
       })}\n`;
       let bytes = Buffer.byteLength(line);
-      if (bytes > EVENT_LIMIT || written + bytes > WRITER_LIMIT) {
+      if (bytes > limits.event || written + bytes > limits.writer) {
         line = `${JSON.stringify({
           ...core,
           event: "integrity-failure",
@@ -84,7 +81,7 @@ export function traceInvocation(
           },
         })}\n`;
         bytes = Buffer.byteLength(line);
-        if (written + bytes > WRITER_LIMIT) return;
+        if (written + bytes > limits.writer) return;
       }
       fs.appendFileSync(file, line, { encoding: "utf8", mode: 0o600 });
       written += bytes;
@@ -99,5 +96,4 @@ let instance: string | undefined;
 let ordinal = 0;
 let sequence = 0;
 let written = 0;
-const EVENT_LIMIT = 64 * 1024 * 1024;
-const WRITER_LIMIT = 256 * 1024 * 1024;
+const LIMITS = { event: 64 * 1024 * 1024, writer: 256 * 1024 * 1024 };
