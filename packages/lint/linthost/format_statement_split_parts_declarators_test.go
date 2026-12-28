@@ -55,7 +55,12 @@ func TestFormatStatementSplitPartsDeclarators(t *testing.T) {
     {
       name: "chain in the last value",
       src:  "const no = 1, ok = firstCondition && secondCondition;\n",
-      want: "const no = 1,\n  ok = firstCondition && secondCondition;\n",
+      want: "const no = 1,\n  ok =\n    firstCondition && secondCondition;\n",
+    },
+    {
+      name: "chain in the last value that fits",
+      src:  "const no = 1, k = firstCondition && secondCondition;\n",
+      want: "const no = 1,\n  k = firstCondition && secondCondition;\n",
     },
     {
       name: "call in the first value",
