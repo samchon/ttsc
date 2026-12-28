@@ -10,6 +10,7 @@ import (
   "github.com/microsoft/typescript-go/shim/tsoptions"
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // SourceTransform must produce ApplyProgram's source output without modifying
@@ -209,24 +210,24 @@ func (p *Program) reuseSourceProgram(cwd string, parsed *tsoptions.ParsedCommand
     return false
   }
   next.ConfigFilePath = previous.ConfigFilePath
-  return reflect.DeepEqual(previous, &next) && p.sourceInputs.matchesSnapshot(snapshot)
+  return reflect.DeepEqual(previous, &next) && inputsMatchSnapshot(p.sourceInputs, snapshot)
 }
 
-// Replay only compiler operations. Config parsing, plugin observations and
+// inputsMatchSnapshot reports whether current gives every answer that inputs
+// hold. Replay only compiler operations. Config parsing, plugin observations and
 // resolution graph publication belong to the fresh owner. Snapshot hits also
 // feed a replacement construction if a later predicate differs.
-func (inputs *inputObservationFS) matchesSnapshot(current *compilationSnapshotFS) bool {
-  if inputs.caseSensitivity != vfs.CaseSensitivityOf(current) {
+func inputsMatchSnapshot(inputs *inputledger.Ledger, current *compilationSnapshotFS) bool {
+  if inputs.CaseSensitivity() != vfs.CaseSensitivityOf(current) {
     return false
   }
   prior := inputs.FS.(*compilationSnapshotFS)
-  for _, key := range inputs.observationOrder {
-    observed := inputs.observations[key]
-    path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(inputs.observationSpellings[key]))
-    if !ok || observed.failure != "" {
+  for held := range inputledger.Answers(inputs, nil) {
+    key, proof := held.Key, held.Observation
+    path, ok := tspath.TryRootedPathFromAbsolute(tspath.NormalizePath(held.Path))
+    if !ok || held.Failure != "" {
       return false
     }
-    proof := observed.proof
     if proof.FileExists != nil || proof.ReadFile != nil {
       file, ok := tspath.TryRootedFilePathFromAbsolute(string(path))
       if !ok || proof.FileExists != nil && current.FileExists(file) != *proof.FileExists {

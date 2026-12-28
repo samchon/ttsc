@@ -113,7 +113,7 @@ func (p *Program) NewEmitProvenanceRecorder(writeFile shimcompiler.WriteFile) (s
       known := observer != nil && len(candidates[key]) != 0
       if known {
         for _, source := range candidates[key] {
-          proof, failure := observer.predicateProof(source)
+          proof, failure := observer.Prove(source)
           if failure != "" || proof.ReadFile == nil || !proof.ReadFile.OK ||
             proof.Realpath == nil || !proof.Realpath.OK || !filepath.IsAbs(proof.Realpath.Path) {
             known = false

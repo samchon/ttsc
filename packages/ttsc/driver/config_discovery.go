@@ -6,6 +6,7 @@ import (
 
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // ConfigDiscovery is the result of one upward config-file search: what it
@@ -151,7 +152,7 @@ func ReportRejectedConfigCandidates(candidates []ConfigCandidate, hashReporter, 
     var hash *string
     var realpath *string
     if candidate.Directory {
-      digest := observedDirectoryDigest
+      digest := configevaluations.DirectoryDigest
       hash = &digest
       if resolved, err := filepath.Abs(candidate.Path); err == nil {
         // Abs and Clean preserve aliases (Windows 8.3 names, symlinks, and

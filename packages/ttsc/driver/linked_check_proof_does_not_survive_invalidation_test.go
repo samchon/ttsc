@@ -7,6 +7,8 @@ import (
   "testing"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestLinkedCheckProofDoesNotSurviveInvalidation verifies that an external
@@ -50,14 +52,14 @@ func TestLinkedCheckProofDoesNotSurviveInvalidation(t *testing.T) {
   updated := `{"rules":{"no-var":"error"}}`
   write("lint.config.json", updated)
   program.addLinkedCheckInputProof(linkedCheckProof(file, updated))
-  if graph := NewTransformGraph(program, root); graph.InputProofFailures["lint.config.json"] != string(inputProofPredicateConflict) {
+  if graph := NewTransformGraph(program, root); graph.InputProofFailures["lint.config.json"] != string(inputledger.FailurePredicateConflict) {
     t.Fatalf("linked conflict was lost: %v", graph.InputProofFailures)
   }
   program.InvalidateLinkedDiagnostics()
   probe.repeated = true
   program.Diagnostics()
   expect(linkedCheckProofDigest(updated))
-  if _, failure := program.inputObserver.predicateProof(file); failure != inputProofUnobserved {
+  if _, failure := program.inputObserver.Prove(file); failure != inputledger.FailureUnobserved {
     t.Fatalf("rule input entered the compiler observer: %s", failure)
   }
 }

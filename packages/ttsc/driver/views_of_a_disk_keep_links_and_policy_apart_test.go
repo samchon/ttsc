@@ -7,6 +7,8 @@ import (
   "unsafe"
 
   "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestViewsOfADiskKeepLinksAndPolicyApart verifies the answers that the
@@ -56,20 +58,20 @@ func TestViewsOfADiskKeepLinksAndPolicyApart(t *testing.T) {
 
   // This disk has metadata only where a case states it.
   disk.times[root+"/lib"] = &compilationSnapshotInfo{Filename: "lib", Bits: os.ModeDir | 0o755}
-  observed := newInputObservationFS(disk)
+  observed := inputledger.New(disk)
   if info := observed.Stat(tspath.RootedPath(root + "/lib")); info == nil || !info.IsDir() || info.Sys() != nil {
     t.Errorf("the directory answered %v", info)
   }
-  if proof, failure, _ := observed.observationSnapshot(root + "/lib"); failure != "" || proof.Stat == nil || *proof.Stat != "directory" {
+  if proof, failure := observed.Prove(root + "/lib"); failure != "" || proof.Stat == nil || *proof.Stat != "directory" {
     t.Errorf("the directory is recorded as %+v, %q", proof, failure)
   }
-  adopting := newInputObservationFS(disk)
-  adopting.adopt([]string{root + "/lib", root + "/never.ts"}, observed)
-  if paths := adopting.observedPaths(); len(paths) != 1 || tspath.NormalizePath(paths[0]) != root+"/lib" {
+  adopting := inputledger.New(disk)
+  adopting.Adopt([]string{root + "/lib", root + "/never.ts"}, observed)
+  if paths := adopting.Paths(); len(paths) != 1 || tspath.NormalizePath(paths[0]) != root+"/lib" {
     t.Errorf("adopted %q, want the directory alone", paths)
   }
-  if _, failure, entries := observed.observationSnapshot(""); failure != inputProofInvalidPath || entries {
-    t.Errorf("no path is recorded as %q, %v", failure, entries)
+  if _, failure := observed.Prove(""); failure != inputledger.FailureInvalidPath {
+    t.Errorf("no path is recorded as %q", failure)
   }
 
   if below, ok := NewOverlayFS(disk).disk().(linkedDisk); !ok || below.memoryFS != disk.memoryFS {

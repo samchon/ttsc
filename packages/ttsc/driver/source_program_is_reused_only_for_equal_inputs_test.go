@@ -9,6 +9,8 @@ import (
   "github.com/microsoft/typescript-go/shim/core"
   "github.com/microsoft/typescript-go/shim/tsoptions"
   "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestSourceProgramIsReusedOnlyForEqualInputs verifies when a source-output host
@@ -33,7 +35,7 @@ func TestSourceProgramIsReusedOnlyForEqualInputs(t *testing.T) {
   folder := func(name string) tspath.RootedDirectoryPath {
     return tspath.RootedDirectoryPath(root + "/" + name)
   }
-  everything := func(inputs *inputObservationFS) {
+  everything := func(inputs *inputledger.Ledger) {
     inputs.ReadFile(file("a.ts"))
     inputs.ReadFile(file("none.ts"))
     inputs.FileExists(file("link.ts"))
@@ -45,15 +47,15 @@ func TestSourceProgramIsReusedOnlyForEqualInputs(t *testing.T) {
     inputs.Stat(tspath.RootedPath(root + "/a.ts"))
     inputs.Stat(tspath.RootedPath(root + "/none.ts"))
   }
-  readA := func(inputs *inputObservationFS) { inputs.ReadFile(file("a.ts")) }
-  readNone := func(inputs *inputObservationFS) { inputs.ReadFile(file("none.ts")) }
-  existsB := func(inputs *inputObservationFS) { inputs.FileExists(file("b.ts")) }
-  existsNone := func(inputs *inputObservationFS) { inputs.FileExists(file("none.ts")) }
-  listLib := func(inputs *inputObservationFS) { inputs.GetAccessibleEntries(folder("lib")) }
-  statA := func(inputs *inputObservationFS) { inputs.Stat(tspath.RootedPath(root + "/a.ts")) }
+  readA := func(inputs *inputledger.Ledger) { inputs.ReadFile(file("a.ts")) }
+  readNone := func(inputs *inputledger.Ledger) { inputs.ReadFile(file("none.ts")) }
+  existsB := func(inputs *inputledger.Ledger) { inputs.FileExists(file("b.ts")) }
+  existsNone := func(inputs *inputledger.Ledger) { inputs.FileExists(file("none.ts")) }
+  listLib := func(inputs *inputledger.Ledger) { inputs.GetAccessibleEntries(folder("lib")) }
+  statA := func(inputs *inputledger.Ledger) { inputs.Stat(tspath.RootedPath(root + "/a.ts")) }
   for _, row := range []struct {
     name   string
-    ask    func(*inputObservationFS)
+    ask    func(*inputledger.Ledger)
     change func(linkedDisk)
     same   bool
   }{
@@ -66,38 +68,39 @@ func TestSourceProgramIsReusedOnlyForEqualInputs(t *testing.T) {
     {"a removed file", existsB, func(disk linkedDisk) { disk.remove(root + "/b.ts") }, false},
     {"a created file", existsNone, func(disk linkedDisk) { disk.files[root+"/none.ts"] = "made" }, false},
     {"a file that became a link", existsB, func(disk linkedDisk) { disk.links[root+"/b.ts"] = root + "/c.ts" }, false},
-    {"a removed folder", func(inputs *inputObservationFS) { inputs.DirectoryExists(folder("lib")) }, func(disk linkedDisk) { disk.remove(root + "/lib/x.ts") }, false},
-    {"a created folder", func(inputs *inputObservationFS) { inputs.DirectoryExists(folder("later")) }, func(disk linkedDisk) { disk.files[root+"/later/y.ts"] = "y" }, false},
+    {"a removed folder", func(inputs *inputledger.Ledger) { inputs.DirectoryExists(folder("lib")) }, func(disk linkedDisk) { disk.remove(root + "/lib/x.ts") }, false},
+    {"a created folder", func(inputs *inputledger.Ledger) { inputs.DirectoryExists(folder("later")) }, func(disk linkedDisk) { disk.files[root+"/later/y.ts"] = "y" }, false},
     {"a new member", listLib, func(disk linkedDisk) { disk.files[root+"/lib/y.ts"] = "y" }, false},
-    {"a link that leads elsewhere", func(inputs *inputObservationFS) { inputs.Realpath(tspath.RootedPath(root + "/link.ts")) }, func(disk linkedDisk) { disk.links[root+"/link.ts"] = root + "/b.ts" }, false},
+    {"a link that leads elsewhere", func(inputs *inputledger.Ledger) { inputs.Realpath(tspath.RootedPath(root + "/link.ts")) }, func(disk linkedDisk) { disk.links[root+"/link.ts"] = root + "/b.ts" }, false},
     {"another size", statA, func(disk linkedDisk) {
       disk.times[root+"/a.ts"] = &compilationSnapshotInfo{Filename: "a.ts", Length: 2}
     }, false},
     {"another case policy", everything, func(disk linkedDisk) { disk.folds = true }, false},
   } {
     disk := newLinkedDisk(root)
-    inputs := newInputObservationFS(emptySnapshot(disk, "held"))
+    inputs := inputledger.New(emptySnapshot(disk, "held"))
     row.ask(inputs)
     row.change(disk)
-    if same := inputs.matchesSnapshot(emptySnapshot(disk, "next")); same != row.same {
+    if same := inputsMatchSnapshot(inputs, emptySnapshot(disk, "next")); same != row.same {
       t.Errorf("%s: matches %v, want %v", row.name, same, row.same)
     }
   }
 
   disk := newLinkedDisk(root)
-  contradicted := newInputObservationFS(emptySnapshot(disk, "held"))
+  contradicted := inputledger.New(emptySnapshot(disk, "held"))
   readA(contradicted)
-  for key, observed := range contradicted.observations {
-    observed.failure = inputProofContentChanged
-    contradicted.observations[key] = observed
-  }
-  if contradicted.matchesSnapshot(emptySnapshot(disk, "next")) {
+  edited := newLinkedDisk(root)
+  edited.files[root+"/a.ts"] = "new"
+  other := inputledger.New(edited)
+  readA(other)
+  contradicted.Merge(other)
+  if inputsMatchSnapshot(contradicted, emptySnapshot(disk, "next")) {
     t.Error("a contradicted observation matches")
   }
-  forgotten := newInputObservationFS(emptySnapshot(disk, "held"))
+  forgotten := inputledger.New(emptySnapshot(disk, "held"))
   readNone(forgotten)
   clear(forgotten.FS.(*compilationSnapshotFS).data.Reads)
-  if forgotten.matchesSnapshot(emptySnapshot(disk, "next")) {
+  if inputsMatchSnapshot(forgotten, emptySnapshot(disk, "next")) {
     t.Error("a text the held view no longer has matches")
   }
 
@@ -156,11 +159,11 @@ func TestSourceProgramIsReusedOnlyForEqualInputs(t *testing.T) {
     {"a changed input", func(kept *Program, _ *question) {
       stale := newLinkedDisk(root)
       stale.files[root+"/a.ts"] = "old"
-      kept.sourceInputs = newInputObservationFS(emptySnapshot(stale, "held"))
+      kept.sourceInputs = inputledger.New(emptySnapshot(stale, "held"))
       readA(kept.sourceInputs)
     }, false},
   } {
-    inputs := newInputObservationFS(emptySnapshot(disk, "held"))
+    inputs := inputledger.New(emptySnapshot(disk, "held"))
     readA(inputs)
     kept := &Program{ParsedConfig: equal().parsed, SourcePreamble: preamble, sourceInputs: inputs, plugins: linkedPluginState{cwd: cwd}}
     next := equal()

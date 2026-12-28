@@ -4,6 +4,8 @@ import (
   "testing"
 
   "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // Verifies that a change in path identity invalidates even matching
@@ -23,7 +25,7 @@ func TestInputReplayRequiresTheRecordedCasePolicy(t *testing.T) {
   lower := tspath.RootedFilePath(root + "/missing.ts")
   upper := tspath.RootedFilePath(root + "/MISSING.ts")
   for _, folds := range []bool{false, true} {
-    program := &Program{inputObserver: newInputObservationFS(&memoryFS{folds: folds})}
+    program := &Program{inputObserver: inputledger.New(&memoryFS{folds: folds})}
     program.inputObserver.FileExists(lower)
     program.inputObserver.FileExists(upper)
     for _, next := range []bool{false, true} {

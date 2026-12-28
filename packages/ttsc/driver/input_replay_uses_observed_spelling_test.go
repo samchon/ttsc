@@ -4,6 +4,8 @@ import (
   "testing"
 
   "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestInputReplayUsesObservedSpelling verifies that an edited name changes
@@ -27,7 +29,7 @@ func TestInputReplayUsesObservedSpelling(t *testing.T) {
     disk := newLinkedDisk(root)
     disk.folds = folds
     counted := askedDisk{FS: disk, asked: map[tspath.RootedFilePath]int{}}
-    program := &Program{inputObserver: newInputObservationFS(disk)}
+    program := &Program{inputObserver: inputledger.New(disk)}
     program.inputObserver.ReadFile(lower)
     program.inputObserver.ReadFile(other)
     if !folds {
@@ -57,7 +59,7 @@ func TestInputReplayUsesObservedSpelling(t *testing.T) {
 
   disk := newLinkedDisk(root)
   counted := askedDisk{FS: disk, asked: map[tspath.RootedFilePath]int{}}
-  program := &Program{inputObserver: newInputObservationFS(disk)}
+  program := &Program{inputObserver: inputledger.New(disk)}
   link := file("link.ts")
   program.inputObserver.ReadFile(link)
   if !program.InputsAreCurrentAfter(counted, string(lower)) || counted.asked[lower] != 0 || counted.asked[link] != 1 {

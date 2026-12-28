@@ -22,6 +22,7 @@ import (
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
@@ -345,14 +346,14 @@ type Program struct {
   FS                  vfs.FS
   compilationSnapshot *compilationSnapshotFS
   snapshotWrites      int
-  inputObserver       *inputObservationFS
+  inputObserver       *inputledger.Ledger
   // configInputs are the answers inputObserver held before the compiler Program
   // was built.
-  configInputs *inputObservationFS
+  configInputs *inputledger.Ledger
   // replacedInputs holds the answers a reconstruction by AdvanceContent
   // withdrew, until the graph takes those of the files it does not replay.
-  replacedInputs    *inputObservationFS
-  sourceInputs      *inputObservationFS
+  replacedInputs    *inputledger.Ledger
+  sourceInputs      *inputledger.Ledger
   sourceTransforms  []sourceTransformSlot
   sourceProjections []*sourceProjection
   projectedSources  []*ast.SourceFile
@@ -722,7 +723,7 @@ func (p *Program) compilerFS() vfs.FS {
 
 // projectionFS adds the source preamble outside inputs, so the recorded digest
 // is of the authored text a consumer can hash, as it is without a projection.
-func projectionFS(inputs *inputObservationFS, preamble string) vfs.FS {
+func projectionFS(inputs *inputledger.Ledger, preamble string) vfs.FS {
   if preamble == "" {
     return inputs
   }
@@ -995,12 +996,12 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
       }
     }()
   }
-  inputObserver := newInputObservationFS(fs)
+  inputObserver := inputledger.New(fs)
   loaded := false
   if options.OnFailureInputs != nil {
     defer func() {
       if !loaded {
-        options.OnFailureInputs(inputObserver.recoveryGraph(cwd))
+        options.OnFailureInputs(recoveryGraph(inputObserver, cwd))
       }
     }()
   }
@@ -1034,7 +1035,9 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   if len(cliDiags) > 0 {
     return nil, cliDiags, nil
   }
-  compilerArgumentInputs := inputObserver.readPaths()
+  // The arguments are parsed and the config is not, so these are the response
+  // files alone.
+  compilerArgumentInputs := inputObserver.Reads()
   if len(tsgoArgs) != 0 {
     compilerArgumentInputs = append(compilerArgumentInputs, string(argumentDirectory))
   }
@@ -1087,7 +1090,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   if options.StartContentMapper != nil {
     hosts.StartMappersWith(options.StartContentMapper)
   }
-  configInputs := inputObserver.answered()
+  configInputs := inputObserver.Answered()
   var sourceTransforms []sourceTransformSlot
   // Content mappers stay off this path. Their host replaces file text after
   // the snapshot read, and a retained Program releases those processes, so a
@@ -1097,14 +1100,14 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   if options.SourceOutput && allowBatch && !pooled && hosts == nil && snapshot != nil {
     sourceTransforms = pluginState.sourceTransforms()
   }
-  var sourceInputs *inputObservationFS
+  var sourceInputs *inputledger.Ledger
   var tsProgram *shimcompiler.Program
   lender := options.LendFrom
   if len(sourceTransforms) != 0 {
     if lender.reuseSourceProgram(cwd, parsed, snapshot, options.SourcePreamble) {
       sourceInputs, tsProgram, host = lender.sourceInputs, lender.TSProgram, lender.Host
     } else {
-      sourceInputs = newInputObservationFS(snapshot)
+      sourceInputs = inputledger.New(snapshot)
       host = DefaultHost(cwd, projectionFS(sourceInputs, options.SourcePreamble))
     }
   } else {
@@ -1181,7 +1184,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   prog.plugins = pluginState
   if reused {
     prog.wholeDiagnosticsOf = tsProgram
-    inputObserver.mergeFrom(sourceInputs)
+    inputObserver.Merge(sourceInputs)
   }
   // The lent files keep their per-file diagnostics, as a generation that
   // Session.Apply moves forward keeps them.
@@ -1998,7 +2001,7 @@ func (p *Program) wholeReport(ctx context.Context) ([]*ast.Diagnostic, error) {
     raw = p.compilerDiagnostics(ctx, program)
   }
   if p.sourceInputs != nil {
-    p.inputObserver.mergeFrom(p.sourceInputs)
+    p.inputObserver.Merge(p.sourceInputs)
   }
   // Consumers sort a copy, so all of them may hold one slice.
   p.wholeDiagnostics, p.wholeDiagnosticsOf = raw, p.TSProgram

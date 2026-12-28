@@ -8,6 +8,7 @@ import (
   "runtime"
   "testing"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
@@ -34,7 +35,7 @@ func TestPreambleTracksIntermediateLinks(t *testing.T) {
   for _, path := range []string{target, other} {
     if runtime.GOOS == "windows" {
       err = os.Mkdir(path, 0o755)
-      hash = observedDirectoryDigest
+      hash = configevaluations.DirectoryDigest
     } else {
       err = os.WriteFile(path, nil, 0o644)
     }

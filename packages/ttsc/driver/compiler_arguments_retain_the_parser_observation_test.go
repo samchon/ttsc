@@ -7,6 +7,8 @@ import (
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // argumentInterleavingFS returns the actual first response read, then changes
@@ -98,7 +100,7 @@ func TestCompilerArgumentsRetainTheParserObservation(t *testing.T) {
     t.Fatal("a Program without argument observations qualified for reuse")
   }
 
-  observer := newInputObservationFS(DefaultFS())
+  observer := inputledger.New(DefaultFS())
   read := func() { observer.ReadFile(shimtspath.RootedFilePathFromAbsolute(response)) }
   read()
   observer.DirectoryExists(shimtspath.RootedDirectoryPathFromAbsolute(base))

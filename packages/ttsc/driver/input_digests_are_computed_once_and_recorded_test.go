@@ -5,6 +5,8 @@ import (
 
   "github.com/microsoft/typescript-go/shim/bundled"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestInputDigestsAreComputedOnceAndRecorded verifies that a text is digested
@@ -29,14 +31,18 @@ func TestInputDigestsAreComputedOnceAndRecorded(t *testing.T) {
   disk := bundled.WrapFS(newLinkedDisk(root))
   texts := &replayedTexts{FS: disk, reads: map[shimtspath.RootedFilePath]replayedText{}}
   file := shimtspath.RootedFilePath(root + "/b.ts")
-  read := func(observer *inputObservationFS) *TransformInputReadObservation {
+  read := func(observer *inputledger.Ledger) *inputledger.Read {
     t.Helper()
     if text, ok := observer.ReadFile(file); !ok || text != "b" {
       t.Fatalf("read %q %v", text, ok)
     }
-    return observer.observations[observer.observationKey(string(file))].proof.ReadFile
+    proof, failure := observer.Prove(string(file))
+    if proof.ReadFile == nil {
+      t.Fatalf("the read has no proof: %q", failure)
+    }
+    return proof.ReadFile
   }
-  first, second, alone := read(newInputObservationFS(texts)), read(newInputObservationFS(texts)), read(newInputObservationFS(disk))
+  first, second, alone := read(inputledger.New(texts)), read(inputledger.New(texts)), read(inputledger.New(disk))
   if first != second {
     t.Error("two replays of one graph digested the same file")
   }
@@ -45,11 +51,11 @@ func TestInputDigestsAreComputedOnceAndRecorded(t *testing.T) {
   }
 
   library := shimtspath.RootedFilePath(string(bundled.LibPath()) + "/lib.es5.d.ts")
-  if text, observation := readObserved(disk, library); text == "" || !observation.OK || observation.Hash != "" {
+  if text, observation := inputledger.ObserveRead(disk, library); text == "" || !observation.OK || observation.Hash != "" {
     t.Errorf("a library of %d bytes was read as %+v", len(text), *observation)
   }
-  observer := newInputObservationFS(disk)
-  if text, ok := observer.ReadFile(library); !ok || text == "" || len(observer.observedPaths()) != 0 {
-    t.Errorf("a library of %d bytes, found=%t, left the record %v", len(text), ok, observer.observedPaths())
+  observer := inputledger.New(disk)
+  if text, ok := observer.ReadFile(library); !ok || text == "" || len(observer.Paths()) != 0 {
+    t.Errorf("a library of %d bytes, found=%t, left the record %v", len(text), ok, observer.Paths())
   }
 }

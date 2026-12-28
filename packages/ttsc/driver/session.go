@@ -7,6 +7,7 @@ import (
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
@@ -134,42 +135,31 @@ func (s *Session) rememberMissed() {
 // observer's only when it is checked, so both are asked (samchon/ttsc#2925).
 func (p *Program) missedLookups() shimcompiler.MissedLookups {
   var missed shimcompiler.MissedLookups
-  var listed map[string]observedInput
-  for _, observer := range []*inputObservationFS{p.inputObserver, p.sourceInputs} {
-    if observer == nil {
+  read := func(held inputledger.Held) bool {
+    return held.Observation.ReadFile != nil && held.Observation.ReadFile.OK
+  }
+  for held, before := range inputledger.Answers(p.inputObserver, p.sourceInputs) {
+    noFile, noDirectory := held.NoFile && !before.NoFile, held.NoDirectory && !before.NoDirectory
+    // The config parse and the module resolver have separate package
+    // caches. Both leave their manifest reads here, even after renew (#3370).
+    manifest := read(held) && !read(before) && strings.EqualFold(shimtspath.GetBaseFileName(held.Key), "package.json")
+    if !noFile && !noDirectory && !manifest {
       continue
     }
-    // The second round reads the first record too, so both stay locked until the
-    // end. lockCompilerInputs uses the same order (#3506).
-    observer.mu.Lock()
-    defer observer.mu.Unlock()
-    for _, key := range observer.observationOrder {
-      observed, before := observer.observations[key], listed[key]
-      noFile, noDirectory := observed.noFile && !before.noFile, observed.noDirectory && !before.noDirectory
-      // The config parse and the module resolver have separate package
-      // caches. Both leave their manifest reads here, even after renew (#3370).
-      manifest := observed.proof.ReadFile != nil && observed.proof.ReadFile.OK &&
-        (before.proof.ReadFile == nil || !before.proof.ReadFile.OK) &&
-        strings.EqualFold(shimtspath.GetBaseFileName(key), "package.json")
-      if !noFile && !noDirectory && !manifest {
-        continue
-      }
-      // A key is spelled in lower case only where the disk ignores case.
-      path, ok := shimtspath.TryRootedPathFromNormalized(key)
-      if !ok {
-        continue
-      }
-      if noFile {
-        missed.Files = append(missed.Files, shimtspath.RootedFilePathFromPath(path))
-      }
-      if noDirectory {
-        missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
-      }
-      if manifest {
-        missed.Manifests = append(missed.Manifests, shimtspath.RootedFilePathFromPath(path))
-      }
+    // A key is spelled in lower case only where the disk ignores case.
+    path, ok := shimtspath.TryRootedPathFromNormalized(held.Key)
+    if !ok {
+      continue
     }
-    listed = observer.observations
+    if noFile {
+      missed.Files = append(missed.Files, shimtspath.RootedFilePathFromPath(path))
+    }
+    if noDirectory {
+      missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
+    }
+    if manifest {
+      missed.Manifests = append(missed.Manifests, shimtspath.RootedFilePathFromPath(path))
+    }
   }
   return missed
 }
@@ -500,10 +490,10 @@ func (s *Session) renew() {
     }
     snapshot.renew(files)
   }
-  replaced := p.inputObserver.renew(p.configInputs)
+  replaced := p.inputObserver.Renew(p.configInputs)
   if p.sourceInputs != nil {
     // Checking the generation joined these answers to the observer's.
-    p.sourceInputs.renew(nil)
+    p.sourceInputs.Renew(nil)
   }
   // A batch constructs at most one Program, so these are the answers the last
   // graph was built with.

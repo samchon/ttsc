@@ -11,6 +11,8 @@ import (
   "testing"
 
   "github.com/microsoft/typescript-go/shim/bundled"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // TestTransformGraphReplaysOnlyWhatAnEditCanMove verifies whose resolutions an
@@ -95,7 +97,7 @@ func TestTransformGraphReplaysOnlyWhatAnEditCanMove(t *testing.T) {
   moved := func(graph *TransformGraph) []string {
     var sources []string
     for _, source := range slices.Sorted(maps.Keys(graph.Edges)) {
-      if graph.InputProofFailures[source] == string(inputProofResolutionChanged) {
+      if graph.InputProofFailures[source] == string(inputledger.FailureResolutionChanged) {
         sources = append(sources, source)
       }
     }

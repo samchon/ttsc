@@ -11,6 +11,7 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // bundledScheme prefixes the virtual paths of the TypeScript-Go standard
@@ -130,7 +131,7 @@ func (proof *LinkedCheckInputProof) observe(name string, next TransformInputObse
   if proof.Failures[name] != "" {
     return
   }
-  observation, failure := mergeInputObservation(proof.Observations[name], next)
+  observation, failure := proof.Observations[name].Merge(next)
   if failure != "" {
     proof.fail(name, string(failure))
     return
@@ -241,7 +242,7 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
       for index, key := range carried {
         carried[index] = transformInputPath(cwd, key)
       }
-      prog.inputObserver.adopt(carried, prog.replacedInputs)
+      prog.inputObserver.Adopt(carried, prog.replacedInputs)
     }
   }
   prog.replacedInputs = nil
@@ -345,7 +346,7 @@ func (graph *TransformGraph) attachInputProof(prog *Program, cwd string) {
 // attachObservedInputProof projects only this observer's existing predicates.
 // Failed CLI/config loads use it without constructing a compiler Program;
 // successful graph construction retains the same realized-source requirements.
-func (graph *TransformGraph) attachObservedInputProof(observer *inputObservationFS, cwd string) {
+func (graph *TransformGraph) attachObservedInputProof(observer *inputledger.Ledger, cwd string) {
   inputs := map[string]struct{}{}
   realized := map[string]struct{}{}
   addRealized := func(input string) {
@@ -381,14 +382,14 @@ func (graph *TransformGraph) attachObservedInputProof(observer *inputObservation
     failures = map[string]string{}
   }
   for input := range inputs {
-    observation, predicateFailure := observer.predicateProof(transformInputPath(cwd, input))
+    observation, predicateFailure := observer.Prove(transformInputPath(cwd, input))
     if predicateFailure == "" {
       observations[input] = observation
     }
     var hash, realpath *string
     legacyFailure := predicateFailure
     if predicateFailure == "" {
-      hash, realpath, legacyFailure = legacyProofFromObservation(observation)
+      hash, realpath, legacyFailure = observation.Legacy()
     }
     if legacyFailure != "" {
       // A resolver input can have a complete predicate proof that the legacy
@@ -397,7 +398,7 @@ func (graph *TransformGraph) attachObservedInputProof(observer *inputObservation
       // for that input; only a predicate failure, or any realized-input
       // failure, makes the generation inadmissible.
       _, isRealized := realized[input]
-      if isRealized || (predicateFailure != "" && predicateFailure != inputProofUnobserved) {
+      if isRealized || (predicateFailure != "" && predicateFailure != inputledger.FailureUnobserved) {
         failures[input] = string(legacyFailure)
       }
       continue

@@ -6,6 +6,8 @@ import (
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/inputledger"
 )
 
 // askedDisk counts the files whose existence or text it was asked for.
@@ -57,7 +59,7 @@ func TestInputReplayAsksTheEditedFilesFirst(t *testing.T) {
     disk := newLinkedDisk(base)
     counted := askedDisk{FS: disk, asked: map[shimtspath.RootedFilePath]int{}}
     program := &Program{
-      inputObserver: newInputObservationFS(counted),
+      inputObserver: inputledger.New(counted),
       plugins:       linkedPluginState{cwd: base, inputs: newPluginHostInputScopes(), declarations: newPluginFileDeclarations()},
     }
     program.inputObserver.ReadFile(name("a.ts"))
