@@ -357,6 +357,8 @@ func typeBoundWithin(node, outer *shimast.Node, name string) bool {
   for scope := node.Parent; scope != nil && scope != outer; child, scope = scope, scope.Parent {
     var parameters *shimast.NodeList
     switch scope.Kind {
+    case shimast.KindDecorator, shimast.KindComputedPropertyName:
+      scope = ownerOfHead(scope)
     case shimast.KindConditionalType:
       // Only the true branch sees what the `extends` type infers.
       conditional := scope.AsConditionalTypeNode()

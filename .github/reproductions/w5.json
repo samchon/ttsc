@@ -282,5 +282,25 @@
       "export { LIMIT };\" reports []",
       "export default 1;\" reports [\"1\"], want []"
     ]
+  },
+  {
+    "issue": 3854,
+    "tests": [
+      "packages/lint/linthost/hook_rules_follow_the_scope_and_the_path_of_a_call_test.go"
+    ],
+    "failures": [
+      "react/immutability on \"function C(p) { for (p.a of b) {}",
+      "react/immutability on \"async function C(p) { p.a ||= 1;"
+    ]
+  },
+  {
+    "issue": 3855,
+    "tests": [
+      "packages/lint/linthost/fix_no_wrapper_object_types_skips_user_shadowed_name_test.go"
+    ],
+    "failures": [
+      "reported_beside_class_behind_its_decorator",
+      "reported_beside_method_behind_its_computed_name"
+    ]
   }
 ]

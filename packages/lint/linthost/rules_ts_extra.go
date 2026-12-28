@@ -959,11 +959,12 @@ func passesValueOn(node *shimast.Node) bool {
 }
 
 // emitsTypeMetadata reports whether node belongs to the signature of a
-// decorated class member or of the constructor of a decorated class.
+// decorated class member or of the constructor of a decorated class. The code of
+// a decorator or a computed name is no part of a signature.
 func emitsTypeMetadata(node *shimast.Node) bool {
   for ; node != nil; node = node.Parent {
     switch node.Kind {
-    case shimast.KindBlock:
+    case shimast.KindBlock, shimast.KindDecorator, shimast.KindComputedPropertyName:
       return false
     case shimast.KindPropertyDeclaration, shimast.KindMethodDeclaration, shimast.KindGetAccessor,
       shimast.KindSetAccessor, shimast.KindConstructor:

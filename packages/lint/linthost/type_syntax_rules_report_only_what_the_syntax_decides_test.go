@@ -118,6 +118,14 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     // A parameter or a type parameter of the same name is not the import.
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; const c = (A: 1) => f(A);", []string{"import { A } from 'a';"}},
     {"typescript/consistent-type-imports", "import { A } from 'a'; type B<A> = A;", nil},
+    // A decorator and a computed name stand outside what they belong to, and
+    // their types are no part of a signature.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; @b<A>() class C<A> {}", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c<A>() d<A>() {} }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B { c<A>(@d<A>() e) {} }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c [d<A>()]<A>() {} }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B<A> { @c<A>() d; }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c<A>() d(e: A) {} }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; const c = (d: 1) => f(A);", nil},
     {"typescript/consistent-type-imports", "let a: import('b').C; type D = typeof import('d'); import('e');", []string{"import('b').C", "typeof import('d')"}},
     // A type import may not have attributes, so only a value beside it can keep them.

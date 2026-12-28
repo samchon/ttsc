@@ -248,15 +248,20 @@ func (collector *shadowCollector) scopeAround(node *shimast.Node) *shadowScope {
   return nil
 }
 
+// ownerOfHead returns the node whose own names a decorator or a computed name
+// does not see. Its code runs before the function or class exists: the `a` in
+// `[a](a) {}`, `@a m(a) {}` and `m(@a a) {}` is not the parameter.
+func ownerOfHead(node *shimast.Node) *shimast.Node {
+  if owner := node.Parent; owner.Kind != shimast.KindParameter {
+    return owner
+  }
+  return node.Parent.Parent
+}
+
 // scopeOfHead returns the scope that the code of a decorator or a computed name
 // reads, when the node that it belongs to opens one of its own, and nil else.
-// That code runs before the function or class exists: the `a` in `[a](a) {}`,
-// `@a m(a) {}` and `m(@a a) {}` is not the parameter.
 func (collector *shadowCollector) scopeOfHead(node *shimast.Node) *shadowScope {
-  owner := node.Parent
-  if owner.Kind == shimast.KindParameter {
-    owner = owner.Parent
-  }
+  owner := ownerOfHead(node)
   if collector.opened[owner] == nil {
     return nil
   }

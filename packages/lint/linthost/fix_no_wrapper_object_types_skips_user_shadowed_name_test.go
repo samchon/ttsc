@@ -50,6 +50,12 @@ func TestFixNoWrapperObjectTypesSkipsUserShadowedName(t *testing.T) {
     "signature parameter": func(n string) string {
       return "interface A { f<" + n + ">(v: " + n + "): void; }"
     },
+    "class around a decorated member": func(n string) string {
+      return "class Box<" + n + "> { @d<" + n + ">() a; }"
+    },
+    "method around a decorated class": func(n string) string {
+      return "class A { f<" + n + ">() { @d<" + n + ">() class B {} } }"
+    },
     "function type parameter": func(n string) string { return "type F = <" + n + ">(v: " + n + ") => void;" },
     "mapped type":             func(n string) string { return "type M<T> = { [" + n + " in keyof T]: " + n + " };" },
     "inferred type": func(n string) string {
@@ -87,6 +93,19 @@ func TestFixNoWrapperObjectTypesSkipsUserShadowedName(t *testing.T) {
     },
     "other imports": func(n string) string {
       return "import \"./m\"; import a from \"./m\"; import * as b from \"./m\"; import { String as c, Function as d } from \"./m\"; let v: " + n + ";"
+    },
+    // A decorator and a computed name stand outside what they belong to.
+    "class behind its decorator": func(n string) string {
+      return "@d<" + n + ">() class A<Function, String> {}"
+    },
+    "method behind its decorator": func(n string) string {
+      return "class A { @d<" + n + ">() m<Function, String>() {} }"
+    },
+    "method around a decorated parameter": func(n string) string {
+      return "class A { m<Function, String>(@d<" + n + ">() a) {} }"
+    },
+    "method behind its computed name": func(n string) string {
+      return "class A { [f<" + n + ">()]<Function, String>() {} }"
     },
     "other names": func(n string) string { return "type Strings = 1; function f<T>() { let v: " + n + "; }" },
   } {
