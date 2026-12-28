@@ -220,15 +220,6 @@ func runStableQueryClient(ctx *Context, root *shimast.Node) {
   })
 }
 
-func nearestFunction(node *shimast.Node) *shimast.Node {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if isFunctionLikeKind(cur) {
-      return cur
-    }
-  }
-  return nil
-}
-
 // functionLikeName returns the name of the variable that holds a function, or
 // else the function's own.
 func functionLikeName(node *shimast.Node) string {
@@ -278,7 +269,7 @@ func runNoUnstableDeps(ctx *Context, root *shimast.Node) {
     if node.Kind == shimast.KindVariableDeclaration {
       fn = unwrapReferenceExpression(node.Initializer())
     }
-    if customHookName.MatchString(identifierText(node.Name())) && solidIsFunction(fn) && callsHook(onlyReturnedExpression(fn.Body())) {
+    if customHookName.MatchString(identifierText(node.Name())) && isPlainFunction(fn) && callsHook(onlyReturnedExpression(fn.Body())) {
       wrappers[bindingOf(node.Name())] = true
     }
   })
@@ -537,7 +528,7 @@ func tanstackListedQueries(list *shimast.Node) []*shimast.Node {
   case shimast.KindCallExpression:
     call := list.AsCallExpression()
     if solidCallPropertyName(call, "map") && call.Arguments != nil && len(call.Arguments.Nodes) != 0 {
-      if mapper := stripParens(call.Arguments.Nodes[0]); solidIsFunction(mapper) {
+      if mapper := stripParens(call.Arguments.Nodes[0]); isPlainFunction(mapper) {
         return returnedObjects(mapper.Body())
       }
     }

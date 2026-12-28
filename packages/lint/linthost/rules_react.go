@@ -983,7 +983,7 @@ func reactIsArrayElement(node *shimast.Node) bool {
 }
 
 func reactIsMapCallbackReturn(ctx *Context, node *shimast.Node) bool {
-  fn := reactNearestFunctionLike(node)
+  fn := nearestFunction(node)
   if fn == nil || !reactIsMapCallback(ctx, fn) {
     return false
   }
@@ -1103,15 +1103,6 @@ func reactVoidDOMElement(tag string) bool {
     return true
   }
   return false
-}
-
-func reactNearestFunctionLike(node *shimast.Node) *shimast.Node {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if isFunctionLikeKind(cur) {
-      return cur
-    }
-  }
-  return nil
 }
 
 func init() {

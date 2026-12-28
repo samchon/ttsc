@@ -989,7 +989,7 @@ func floatingPromiseSignatureApplicability(
     }
     parameterType := floatingPromiseParameterType(checker, call, signature, index)
     argumentType := checker.GetTypeAtLocation(argument)
-    if floatingPromiseFunctionArgument(argument) && floatingPromiseTypeAcceptsCall(checker, parameterType) {
+    if isFunctionExpression(stripParens(argument)) && floatingPromiseTypeAcceptsCall(checker, parameterType) {
       applicability := floatingPromiseCallableArgumentApplicability(
         checker,
         call,
@@ -1493,11 +1493,6 @@ func floatingPromiseTypeContainsAnyTypeParameter(
   return false
 }
 
-func floatingPromiseFunctionArgument(node *shimast.Node) bool {
-  node = stripParens(node)
-  return node.Kind == shimast.KindArrowFunction || node.Kind == shimast.KindFunctionExpression
-}
-
 // floatingPromiseExpressionNeedsCandidateContext reports expression shapes
 // whose type or validity can change when TypeScript rechecks them against an
 // overload parameter. Checker.IsContextSensitive has a narrower purpose: it
@@ -1546,7 +1541,7 @@ func floatingPromiseExpressionChildNeedsCandidateContext(
   node *shimast.Node,
 ) bool {
   // A `yield` may stand alone.
-  return node == nil || floatingPromiseFunctionArgument(node) ||
+  return node == nil || isFunctionExpression(stripParens(node)) ||
     floatingPromiseExpressionNeedsCandidateContext(checker, node)
 }
 
@@ -1579,7 +1574,8 @@ func floatingPromiseCallNeedsCandidateContext(
 }
 
 func floatingPromiseFunctionHasImplicitReturnType(node *shimast.Node) bool {
-  return floatingPromiseFunctionArgument(node) && stripParens(node).Type() == nil
+  node = stripParens(node)
+  return isFunctionExpression(node) && node.Type() == nil
 }
 
 func floatingPromiseFunctionReturnNeedsCandidateContext(
@@ -1598,7 +1594,7 @@ func floatingPromiseFunctionReturnNeedsCandidateContext(
     return floatingPromiseExpressionNeedsCandidateContext(checker, body)
   }
   needsContext := false
-  walkConsistentReturnBody(body, func(statement *shimast.Node) {
+  forEachReturn(body, func(statement *shimast.Node) {
     expression := statement.Expression()
     needsContext = needsContext ||
       expression != nil && floatingPromiseExpressionNeedsCandidateContext(checker, expression)
@@ -1832,7 +1828,7 @@ func isImmediatelyInvokedFunctionExpression(node *shimast.Node) bool {
   if node.Kind != shimast.KindCallExpression {
     return false
   }
-  return floatingPromiseFunctionArgument(node.Expression())
+  return isFunctionExpression(stripParens(node.Expression()))
 }
 
 // isPromiseTypedExpression reports whether `t`, or a part of it, is a Promise or
@@ -2807,21 +2803,6 @@ func enclosingFunctionThat(node *shimast.Node, holds func(fn *shimast.Node) bool
     }
   }
   return nil
-}
-
-func walkFunctionBody(root *shimast.Node, visit func(*shimast.Node)) {
-  var walk func(*shimast.Node)
-  walk = func(node *shimast.Node) {
-    if node != root && isFunctionLikeKind(node) {
-      return
-    }
-    visit(node)
-    node.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
-  }
-  walk(root)
 }
 
 func isCallbackName(name string) bool {

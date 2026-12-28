@@ -132,39 +132,23 @@ func noEmptyFunctionKind(node *shimast.Node) string {
   case shimast.KindSetAccessor:
     return "setters"
   case shimast.KindMethodDeclaration:
-    if noEmptyFunctionIsGenerator(node) {
+    if isGeneratorFunction(node) {
       return "generatorMethods"
     }
-    if node.ModifierFlags()&shimast.ModifierFlagsAsync != 0 {
+    if hasAsyncModifier(node) {
       return "asyncMethods"
     }
     return "methods"
   case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression:
-    if noEmptyFunctionIsGenerator(node) {
+    if isGeneratorFunction(node) {
       return "generatorFunctions"
     }
-    if node.ModifierFlags()&shimast.ModifierFlagsAsync != 0 {
+    if hasAsyncModifier(node) {
       return "asyncFunctions"
     }
     return "functions"
   default:
     return ""
-  }
-}
-
-func noEmptyFunctionIsGenerator(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    declaration := node.AsFunctionDeclaration()
-    return declaration != nil && declaration.AsteriskToken != nil
-  case shimast.KindFunctionExpression:
-    expression := node.AsFunctionExpression()
-    return expression != nil && expression.AsteriskToken != nil
-  case shimast.KindMethodDeclaration:
-    declaration := node.AsMethodDeclaration()
-    return declaration != nil && declaration.AsteriskToken != nil
-  default:
-    return false
   }
 }
 
@@ -284,27 +268,6 @@ func (noEmptyPattern) Check(ctx *Context, node *shimast.Node) {
     }
   }
   ctx.Report(node, "Unexpected empty "+shape+" pattern.")
-}
-
-// isFunctionLikeKind reports whether n represents a function-like AST node
-// (declaration, expression, arrow, method, accessor, or constructor). Used
-// to detect scope boundaries by rules_empty, rules_finally, and others.
-func isFunctionLikeKind(n *shimast.Node) bool {
-  if n == nil {
-    return false
-  }
-  switch n.Kind {
-  case
-    shimast.KindFunctionDeclaration,
-    shimast.KindFunctionExpression,
-    shimast.KindArrowFunction,
-    shimast.KindMethodDeclaration,
-    shimast.KindGetAccessor,
-    shimast.KindSetAccessor,
-    shimast.KindConstructor:
-    return true
-  }
-  return false
 }
 
 func init() {

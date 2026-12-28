@@ -705,7 +705,7 @@ func (s *solidState) reportReactDeps(ctx *Context) {
     }
     callback := tracedValue(ctx, arguments[0])
     dependencies := arguments[1]
-    if solidIsFunction(callback) && len(callback.Parameters()) == 0 &&
+    if isPlainFunction(callback) && len(callback.Parameters()) == 0 &&
       tracedValue(ctx, dependencies).Kind == shimast.KindArrayLiteralExpression {
       ctx.Report(stripParens(dependencies), "Solid automatically tracks dependencies; remove React-style dependency arrays.")
     }
@@ -787,7 +787,7 @@ func solidMergesThroughProxy(ctx *Context, argument *shimast.Node) bool {
   }
   value := tracedValue(ctx, argument)
   name := identifierText(value)
-  return solidIsFunction(value) ||
+  return isPlainFunction(value) ||
     name != "" && !strings.Contains(name, "props") && !strings.Contains(name, "Props")
 }
 
@@ -823,7 +823,7 @@ func (s *solidState) reportPreferFor(ctx *Context) {
     if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
       continue
     }
-    if !solidCallPropertyName(call, "map") || !solidIsFunction(stripParens(call.Arguments.Nodes[0])) {
+    if !solidCallPropertyName(call, "map") || !isPlainFunction(stripParens(call.Arguments.Nodes[0])) {
       continue
     }
     if _, parent := outsideWrappers(node); parent != nil && parent.Kind == shimast.KindJsxExpression && solidIsChildExpression(parent) {
@@ -973,7 +973,7 @@ func solidMayBeComponent(fn *shimast.Node) bool {
 // solidFunctionName returns the name of a function, or else of the variable that
 // holds it. The name of a method does not tell what it is.
 func solidFunctionName(fn *shimast.Node) string {
-  if !solidIsFunction(fn) {
+  if !isPlainFunction(fn) {
     return ""
   }
   if name := identifierText(fn.Name()); name != "" {
@@ -983,24 +983,6 @@ func solidFunctionName(fn *shimast.Node) string {
     return identifierText(parent.Name())
   }
   return ""
-}
-
-func solidIsFunction(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction:
-    return true
-  }
-  return false
-}
-
-func solidIsAsyncFunction(node *shimast.Node) bool {
-  if !solidIsFunction(node) {
-    return false
-  }
-  return hasModifier(node, shimast.KindAsyncKeyword)
 }
 
 func solidIsConditional(node *shimast.Node) bool {

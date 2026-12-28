@@ -148,7 +148,7 @@ func (a *noLoopFuncAnalysis) collectReferences() {
       scope:  noLoopFuncVariableScope(node),
     }
     for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
-      if noLoopFuncIsCheckedFunction(ancestor) && noLoopFuncReferenceBelongsToFunction(node, ancestor) {
+      if isFunctionLikeKind(ancestor) && noLoopFuncReferenceBelongsToFunction(node, ancestor) {
         a.functionReferences[ancestor] = append(a.functionReferences[ancestor], reference)
       }
     }
@@ -319,7 +319,7 @@ func noLoopFuncRootVariableDeclaration(node *shimast.Node) *shimast.Node {
 
 func noLoopFuncVariableScope(node *shimast.Node) *shimast.Node {
   for ancestor := node; ancestor != nil; ancestor = ancestor.Parent {
-    if noLoopFuncIsAnyFunction(ancestor) || ancestor.Kind == shimast.KindSourceFile ||
+    if isFunctionLikeKind(ancestor) || ancestor.Kind == shimast.KindSourceFile ||
       ancestor.Kind == shimast.KindClassStaticBlockDeclaration {
       return ancestor
     }
@@ -350,7 +350,7 @@ func noLoopFuncContainingLoop(node *shimast.Node, skippedIIFEs map[*shimast.Node
         return parent
       }
     default:
-      if noLoopFuncIsAnyFunction(parent) {
+      if isFunctionLikeKind(parent) {
         if _, skipped := skippedIIFEs[parent]; !skipped {
           return nil
         }
@@ -373,10 +373,7 @@ func noLoopFuncTopLoop(loop, excluded *shimast.Node, skippedIIFEs map[*shimast.N
 }
 
 func noLoopFuncIsEligibleIIFE(function *shimast.Node) bool {
-  if function.Kind != shimast.KindFunctionExpression && function.Kind != shimast.KindArrowFunction {
-    return false
-  }
-  if function.ModifierFlags()&shimast.ModifierFlagsAsync != 0 || noLoopFuncIsGenerator(function) {
+  if !isFunctionExpression(function) || hasAsyncModifier(function) || isGeneratorFunction(function) {
     return false
   }
   expression := function
@@ -392,20 +389,12 @@ func noLoopFuncIsEligibleIIFE(function *shimast.Node) bool {
   return call != nil && stripParens(call.Expression) == function
 }
 
-func noLoopFuncIsGenerator(function *shimast.Node) bool {
-  if function.Kind == shimast.KindFunctionExpression {
-    expression := function.AsFunctionExpression()
-    return expression != nil && expression.AsteriskToken != nil
-  }
-  return false
-}
-
 func noLoopFuncInsideTypeQuery(node *shimast.Node) bool {
   for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
     if ancestor.Kind == shimast.KindTypeQuery {
       return true
     }
-    if noLoopFuncIsAnyFunction(ancestor) || ancestor.Kind == shimast.KindSourceFile {
+    if isFunctionLikeKind(ancestor) || ancestor.Kind == shimast.KindSourceFile {
       return false
     }
   }
@@ -438,27 +427,6 @@ func noLoopFuncNodeContains(container, node *shimast.Node) bool {
     }
   }
   return false
-}
-
-func noLoopFuncIsCheckedFunction(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindArrowFunction,
-    shimast.KindFunctionExpression,
-    shimast.KindFunctionDeclaration,
-    shimast.KindMethodDeclaration,
-    shimast.KindGetAccessor,
-    shimast.KindSetAccessor,
-    shimast.KindConstructor:
-    return true
-  }
-  return false
-}
-
-func noLoopFuncIsAnyFunction(node *shimast.Node) bool {
-  return node != nil && isFunctionLikeKind(node)
 }
 
 func init() {

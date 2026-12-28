@@ -706,7 +706,7 @@ func astSelectorNodeProperty(node *shimast.Node, field string) astSelectorRuntim
     if node.FunctionLikeData() == nil {
       return astSelectorRuntimeValue{}
     }
-    return astSelectorBoolean(astSelectorIsGenerator(node))
+    return astSelectorBoolean(isGeneratorFunction(node))
   case "static":
     if !astSelectorSupportsStatic(node) {
       return astSelectorRuntimeValue{}
@@ -1031,11 +1031,6 @@ func astSelectorVariableKind(node *shimast.Node) string {
   default:
     return "var"
   }
-}
-
-func astSelectorIsGenerator(node *shimast.Node) bool {
-  body := node.BodyData()
-  return body != nil && body.AsteriskToken != nil
 }
 
 func astSelectorIsOptional(node *shimast.Node) (bool, bool) {

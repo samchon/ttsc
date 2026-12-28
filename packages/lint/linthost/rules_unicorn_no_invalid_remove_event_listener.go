@@ -40,7 +40,7 @@ func (unicornNoInvalidRemoveEventListener) Check(ctx *Context, node *shimast.Nod
   if handler == nil {
     return
   }
-  fresh := handler.Kind == shimast.KindArrowFunction || handler.Kind == shimast.KindFunctionExpression
+  fresh := isFunctionExpression(handler)
   if handler.Kind == shimast.KindCallExpression {
     _, method, ok := propertyAccessParts(handler.Expression())
     fresh = ok && method == "bind"

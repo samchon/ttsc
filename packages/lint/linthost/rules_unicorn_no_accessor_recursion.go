@@ -99,28 +99,6 @@ func unicornBindingReadsThis(element *shimast.Node, name string) bool {
   return source != nil && source.Kind == shimast.KindThisKeyword
 }
 
-// walkWithinThis visits node and its descendants for which `this` means what it
-// means at node.
-func walkWithinThis(node *shimast.Node, visit func(*shimast.Node)) {
-  visit(node)
-  node.ForEachChild(func(child *shimast.Node) bool {
-    switch child.Kind {
-    case shimast.KindClassStaticBlockDeclaration:
-      return false
-    case shimast.KindPropertyDeclaration:
-      // The computed name of a field runs outside the instance.
-      if child.Name().Kind == shimast.KindComputedPropertyName {
-        walkWithinThis(child.Name(), visit)
-      }
-      return false
-    }
-    if child.Kind == shimast.KindArrowFunction || !isFunctionLikeKind(child) {
-      walkWithinThis(child, visit)
-    }
-    return false
-  })
-}
-
 func init() {
   Register(unicornNoAccessorRecursion{})
 }

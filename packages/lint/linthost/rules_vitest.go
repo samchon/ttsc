@@ -353,12 +353,7 @@ func vitestCallbackFunction(call *shimast.CallExpression) *shimast.Node {
     return nil
   }
   for i := len(call.Arguments.Nodes) - 1; i >= 0; i-- {
-    arg := stripParens(call.Arguments.Nodes[i])
-    if arg == nil {
-      continue
-    }
-    switch arg.Kind {
-    case shimast.KindArrowFunction, shimast.KindFunctionExpression:
+    if arg := stripParens(call.Arguments.Nodes[i]); isFunctionExpression(arg) {
       return arg
     }
   }

@@ -1296,12 +1296,7 @@ func containsCall(node *shimast.Node, match func(*shimast.CallExpression) bool) 
 }
 
 func functionBody(node *shimast.Node) *shimast.Node {
-  node = unwrapReferenceExpression(node)
-  if node == nil {
-    return nil
-  }
-  switch node.Kind {
-  case shimast.KindArrowFunction, shimast.KindFunctionExpression:
+  if node = unwrapReferenceExpression(node); isFunctionExpression(node) {
     return node.Body()
   }
   return nil

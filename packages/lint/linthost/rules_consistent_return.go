@@ -40,7 +40,7 @@ func (consistentReturn) Check(ctx *Context, node *shimast.Node) {
   }
   withValue := false
   withoutValue := false
-  walkConsistentReturnBody(body, func(ret *shimast.Node) {
+  forEachReturn(body, func(ret *shimast.Node) {
     if ret.Expression() != nil {
       withValue = true
     } else {
@@ -64,17 +64,6 @@ func (consistentReturn) Check(ctx *Context, node *shimast.Node) {
 func isConstructorFunction(node *shimast.Node) bool {
   return (node.Kind == shimast.KindFunctionDeclaration || node.Kind == shimast.KindFunctionExpression) &&
     isConstructorName(identifierText(node.Name()))
-}
-
-// walkConsistentReturnBody visits every `return` statement inside
-// `root` without crossing nested function-like scopes. Nested
-// function-likes report their own returns through their own visit.
-func walkConsistentReturnBody(root *shimast.Node, visit func(*shimast.Node)) {
-  walkFunctionBody(root, func(node *shimast.Node) {
-    if node.Kind == shimast.KindReturnStatement {
-      visit(node)
-    }
-  })
 }
 
 // getterMayReturnUndefined reports whether a getter body has a path that yields

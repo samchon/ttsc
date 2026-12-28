@@ -69,20 +69,6 @@ func (requireAwait) Check(ctx *Context, node *shimast.Node) {
   ctx.ReportRange(startPos, startPos+len("async"), "Async function has no `await` expression.")
 }
 
-// isGeneratorFunction reports whether node is a `function*`, a `*method`, or the
-// function-expression form thereof.
-func isGeneratorFunction(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    return node.AsFunctionDeclaration().AsteriskToken != nil
-  case shimast.KindFunctionExpression:
-    return node.AsFunctionExpression().AsteriskToken != nil
-  case shimast.KindMethodDeclaration:
-    return node.AsMethodDeclaration().AsteriskToken != nil
-  }
-  return false
-}
-
 // requireAwaitBodyHasAwait reports whether body (or any descendant that
 // is not itself a nested function-like scope) contains an `await`
 // expression.
@@ -101,17 +87,6 @@ func requireAwaitBodyHasAwait(body *shimast.Node) bool {
     // `await using` awaits the disposal at the end of its block.
     return isAwaitUsingDeclarationList(n)
   })
-}
-
-// anyOfFunctionBody reports whether matches accepts body or a node inside that
-// no nested function owns. It stops at the first one. The body of an arrow can
-// be such a function itself.
-func anyOfFunctionBody(body *shimast.Node, matches func(*shimast.Node) bool) bool {
-  var visit func(*shimast.Node) bool
-  visit = func(n *shimast.Node) bool {
-    return !isFunctionLikeKind(n) && (matches(n) || n.ForEachChild(visit))
-  }
-  return visit(body)
 }
 
 // useUnknownInCatchCallbackVariable requires the parameter of `.catch`

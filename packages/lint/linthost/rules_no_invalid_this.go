@@ -43,35 +43,6 @@ func (noInvalidThis) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// thisOwner returns the function, class member or static block that decides what
-// `this` means at node, or nil at the top of the file. An arrow function takes
-// the `this` around it.
-func thisOwner(node *shimast.Node) *shimast.Node {
-  for child, cur := node, node.Parent; cur != nil; child, cur = cur, cur.Parent {
-    if child.Kind == shimast.KindComputedPropertyName || child.Kind == shimast.KindDecorator {
-      // These run before their member exists, with the `this` around it.
-      if cur.Kind == shimast.KindParameter && cur.Parent != nil {
-        cur = cur.Parent
-      }
-      continue
-    }
-    switch cur.Kind {
-    case shimast.KindFunctionDeclaration,
-      shimast.KindFunctionExpression,
-      shimast.KindMethodDeclaration,
-      shimast.KindGetAccessor,
-      shimast.KindSetAccessor,
-      shimast.KindConstructor,
-      shimast.KindClassStaticBlockDeclaration,
-      // A field initializer runs with `this` bound to the instance, or to
-      // the class for a static field.
-      shimast.KindPropertyDeclaration:
-      return cur
-    }
-  }
-  return nil
-}
-
 // hasReceiver reports whether owner, a result of thisOwner, runs with a value for
 // `this`. A member always does. A function does when it states one, or when its
 // name or its place shows how it is called.

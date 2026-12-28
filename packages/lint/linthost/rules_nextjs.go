@@ -184,10 +184,10 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
     }
     if stmt.Kind == shimast.KindFunctionDeclaration {
       name := identifierText(stmt.AsFunctionDeclaration().Name())
-      if name != "" && nextjsHasModifier(stmt, shimast.KindAsyncKeyword) {
+      if name != "" && hasAsyncModifier(stmt) {
         asyncBindings[name] = stmt
       }
-      if nextjsHasModifier(stmt, shimast.KindDefaultKeyword) && nextjsHasModifier(stmt, shimast.KindAsyncKeyword) && (name == "" || nextjsIsCapitalized(name)) {
+      if hasModifier(stmt, shimast.KindDefaultKeyword) && hasAsyncModifier(stmt) && (name == "" || nextjsIsCapitalized(name)) {
         ctx.Report(stmt, "Client components must not be async functions.")
       }
       continue
@@ -199,7 +199,7 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
       }
       for _, decl := range decls.Nodes {
         name := identifierText(decl.AsVariableDeclaration().Name())
-        if name == "" || !nextjsIsAsyncFunctionLike(decl.AsVariableDeclaration().Initializer) {
+        if name == "" || !isAsyncFunction(stripParens(decl.AsVariableDeclaration().Initializer)) {
           continue
         }
         asyncBindings[name] = decl
@@ -225,7 +225,7 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
       continue
     }
     expr := stripParens(export.Expression)
-    if nextjsIsAsyncFunctionLike(expr) {
+    if isAsyncFunction(expr) {
       ctx.Report(expr, "Client components must not be async functions.")
       continue
     }
@@ -677,30 +677,6 @@ func nextjsHasUseClientDirective(file *shimast.Node) bool {
   return false
 }
 
-func nextjsIsAsyncFunctionLike(node *shimast.Node) bool {
-  node = stripParens(node)
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindFunctionExpression, shimast.KindArrowFunction, shimast.KindFunctionDeclaration:
-    return nextjsHasModifier(node, shimast.KindAsyncKeyword)
-  }
-  return false
-}
-
-func nextjsHasModifier(node *shimast.Node, kind shimast.Kind) bool {
-  if node == nil || node.Modifiers() == nil {
-    return false
-  }
-  for _, mod := range node.Modifiers().Nodes {
-    if mod != nil && mod.Kind == kind {
-      return true
-    }
-  }
-  return false
-}
-
 func nextjsIsCapitalized(name string) bool {
   return name != "" && name[0] >= 'A' && name[0] <= 'Z'
 }
@@ -769,11 +745,11 @@ func nextjsIsInternalPageHref(href string) bool {
 func nextjsExportedNameNode(stmt *shimast.Node) *shimast.Node {
   switch stmt.Kind {
   case shimast.KindFunctionDeclaration:
-    if nextjsHasModifier(stmt, shimast.KindExportKeyword) {
+    if hasModifier(stmt, shimast.KindExportKeyword) {
       return stmt.AsFunctionDeclaration().Name()
     }
   case shimast.KindVariableStatement:
-    if !nextjsHasModifier(stmt, shimast.KindExportKeyword) {
+    if !hasModifier(stmt, shimast.KindExportKeyword) {
       return nil
     }
     decls := stmt.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations

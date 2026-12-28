@@ -11,7 +11,7 @@ import (
 // The answer reads syntax and errs on the side of false: a `catch` or `finally`
 // block may run because the code before the first `await` threw.
 func runsAfterAwait(call, fn *shimast.Node) bool {
-  if fn.ModifierFlags()&shimast.ModifierFlagsAsync == 0 {
+  if !hasAsyncModifier(fn) {
     return false
   }
   if mustAwait(call) {

@@ -26,7 +26,6 @@ import (
   "bytes"
   "encoding/json"
   "fmt"
-  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -162,7 +161,7 @@ func newUnicornConsistentFunctionScopingAnalysis(ctx *Context) *unicornConsisten
     shimast.KindPrivateIdentifier,
   }, unicornConsistentFunctionScopingKinds...)
   forEachFileNodeOf(ctx, kinds, func(node *shimast.Node) {
-    if unicornConsistentFunctionScopingIsCandidate(node) {
+    if isPlainFunction(node) {
       analysis.starts[node] = len(analysis.references)
       return
     }
@@ -608,10 +607,6 @@ var unicornConsistentFunctionScopingKinds = []shimast.Kind{
   shimast.KindArrowFunction,
 }
 
-func unicornConsistentFunctionScopingIsCandidate(node *shimast.Node) bool {
-  return node != nil && slices.Contains(unicornConsistentFunctionScopingKinds, node.Kind)
-}
-
 func unicornConsistentFunctionScopingParentScopes(
   function *shimast.Node,
 ) (unicornConsistentFunctionScopingScopeSet, bool) {
@@ -936,7 +931,7 @@ func unicornConsistentFunctionScopingIsReactHookScope(scope *shimast.Node) bool 
 }
 
 func unicornConsistentFunctionScopingContainingCall(function *shimast.Node) *shimast.Node {
-  if !unicornConsistentFunctionScopingIsCandidate(function) {
+  if !isPlainFunction(function) {
     return nil
   }
   expression := unicornConsistentFunctionScopingOuterExpression(function)
@@ -957,7 +952,7 @@ func unicornConsistentFunctionScopingIsIIFE(function *shimast.Node) bool {
 
 func unicornConsistentFunctionScopingInsideJestMockFactory(function *shimast.Node) bool {
   for ancestor := function; ancestor != nil; ancestor = ancestor.Parent {
-    if !unicornConsistentFunctionScopingIsCandidate(ancestor) {
+    if !isPlainFunction(ancestor) {
       continue
     }
     call := unicornConsistentFunctionScopingContainingCall(ancestor)
@@ -992,19 +987,10 @@ func unicornConsistentFunctionScopingMatchesPath(
 
 func unicornConsistentFunctionScopingMessage(function *shimast.Node) string {
   kind := "function"
-  async := function.ModifierFlags()&shimast.ModifierFlagsAsync != 0
-  generator := false
-  switch function.Kind {
-  case shimast.KindArrowFunction:
+  if function.Kind == shimast.KindArrowFunction {
     kind = "arrow function"
-  case shimast.KindFunctionDeclaration:
-    declaration := function.AsFunctionDeclaration()
-    generator = declaration != nil && declaration.AsteriskToken != nil
-  case shimast.KindFunctionExpression:
-    expression := function.AsFunctionExpression()
-    generator = expression != nil && expression.AsteriskToken != nil
   }
-  switch {
+  switch async, generator := hasAsyncModifier(function), isGeneratorFunction(function); {
   case async && generator:
     kind = "async generator function"
   case generator:

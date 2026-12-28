@@ -83,7 +83,7 @@ func checkReactExhaustiveDepsCall(ctx *Context, node *shimast.Node) {
   }
   callback := stripParens(call.Arguments.Nodes[0])
   depsNode := stripParens(call.Arguments.Nodes[1])
-  if !isReactFunctionLike(callback) || depsNode.Kind != shimast.KindArrayLiteralExpression {
+  if !isPlainFunction(callback) || depsNode.Kind != shimast.KindArrayLiteralExpression {
     return
   }
   missing := missingReactHookDependencies(ctx, callback, reactDependencyPaths(depsNode))
@@ -99,7 +99,7 @@ func checkReactUseMemoCall(ctx *Context, node *shimast.Node) {
     return
   }
   callback := stripParens(call.Arguments.Nodes[0])
-  if !isReactFunctionLike(callback) {
+  if !isPlainFunction(callback) {
     return
   }
   body := callback.Body()
@@ -107,7 +107,7 @@ func checkReactUseMemoCall(ctx *Context, node *shimast.Node) {
     return
   }
   returns := false
-  walkConsistentReturnBody(body, func(*shimast.Node) { returns = true })
+  forEachReturn(body, func(*shimast.Node) { returns = true })
   if returns {
     return
   }
@@ -299,7 +299,7 @@ func (a *reactHooksAnalyzer) checkSetStateInRender(root *shimast.Node) {
 // rule follows. That one gives up at a logical assignment and at `for await`.
 func (a *reactHooksAnalyzer) checkImmutability() {
   forEachFileNodeOf(a.ctx, writeKinds, func(node *shimast.Node) {
-    var target *shimast.Node
+    target := updateOperand(node)
     switch node.Kind {
     case shimast.KindBinaryExpression:
       expr := node.AsBinaryExpression()
@@ -311,12 +311,6 @@ func (a *reactHooksAnalyzer) checkImmutability() {
           target = expr.Left
         }
       }
-    case shimast.KindPrefixUnaryExpression:
-      if expr := node.AsPrefixUnaryExpression(); isUpdateOperator(expr.Operator) {
-        target = expr.Operand
-      }
-    case shimast.KindPostfixUnaryExpression:
-      target = node.AsPostfixUnaryExpression().Operand
     case shimast.KindForInStatement, shimast.KindForOfStatement:
       if loop := node.AsForInOrOfStatement(); loop.AwaitModifier == nil && loop.Initializer.Kind != shimast.KindVariableDeclarationList {
         target = loop.Initializer
@@ -538,16 +532,6 @@ func (a *reactHooksAnalyzer) nearestReactFunction(node *shimast.Node) *reactHook
   return nil
 }
 
-// isReactFunctionLike reports whether node is a function that can stand as a
-// value.
-func isReactFunctionLike(node *shimast.Node) bool {
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction:
-    return true
-  }
-  return false
-}
-
 // reactFunctionName returns the name a function has or gets where it is written,
 // or "". `UI.useThing = () => {}` names a Hook like a variable does.
 func reactFunctionName(node *shimast.Node) string {
@@ -733,7 +717,7 @@ func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps [][
         binding.declaration.Name() == binding.name
       switch {
       case value == nil:
-      case isReactFunctionLike(value):
+      case isPlainFunction(value):
         result = constant && !reactive(value)
       case value.Kind == shimast.KindCallExpression:
         result = isStableReactHookResult(value, binding)

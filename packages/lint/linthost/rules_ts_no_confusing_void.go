@@ -187,7 +187,7 @@ func promisesVoid(checker *shimchecker.Checker, function *shimast.Node) bool {
   if function.Type() != nil {
     return holdsVoid(checker.GetTypeFromTypeNode(function.Type()))
   }
-  if function.Kind != shimast.KindArrowFunction && function.Kind != shimast.KindFunctionExpression {
+  if !isFunctionExpression(function) {
     return false
   }
   return slices.ContainsFunc(promiseUnionParts(checker.GetContextualType(function, 0)), func(part *shimchecker.Type) bool {
@@ -204,7 +204,7 @@ func allowsEmptyReturn(checker *shimchecker.Checker, function *shimast.Node) boo
     return true
   }
   declared := checker.GetTypeFromTypeNode(function.Type())
-  if function.ModifierFlags()&shimast.ModifierFlagsAsync != 0 {
+  if hasAsyncModifier(function) {
     declared = noUnsafeReturnAwaitedType(checker, declared)
   }
   return slices.ContainsFunc(promiseUnionParts(declared), func(part *shimchecker.Type) bool {

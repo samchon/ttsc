@@ -51,7 +51,7 @@ func unicornSearchesForOneValue(ctx *Context, call *shimast.Node) bool {
     return false
   }
   fn := stripParens(arguments[0])
-  if fn.Kind != shimast.KindArrowFunction && fn.Kind != shimast.KindFunctionExpression || isGeneratorFunction(fn) ||
+  if !isFunctionExpression(fn) || isGeneratorFunction(fn) ||
     hasModifier(fn, shimast.KindAsyncKeyword) || len(fn.Parameters()) != 1 {
     return false
   }

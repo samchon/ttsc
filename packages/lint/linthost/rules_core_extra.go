@@ -369,7 +369,7 @@ func descriptorFunction(ctx *Context, member *shimast.Node, key string) *shimast
   function := member
   if member.Kind == shimast.KindPropertyAssignment {
     function = stripParens(member.Initializer())
-    if function == nil || function.Kind != shimast.KindFunctionExpression && function.Kind != shimast.KindArrowFunction {
+    if !isFunctionExpression(function) {
       return nil
     }
   }

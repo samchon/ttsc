@@ -97,7 +97,7 @@ func unicornIsNoFunction(argument *shimast.Node) bool {
 // unicornIsSimpleOperation reports whether callback does nothing but return one
 // arithmetic, comparing or bitwise operation.
 func unicornIsSimpleOperation(callback *shimast.Node) bool {
-  if callback == nil || callback.Kind != shimast.KindArrowFunction && callback.Kind != shimast.KindFunctionExpression {
+  if !isFunctionExpression(callback) {
     return false
   }
   result := stripParens(callback.Body())

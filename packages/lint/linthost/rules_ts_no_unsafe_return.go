@@ -91,7 +91,7 @@ func noUnsafeReturnPromisedTypes(checker *shimchecker.Checker, fn *shimast.Node)
   var signatures []*shimchecker.Signature
   if fn.Type() != nil {
     signatures = append(signatures, checker.GetSignatureFromDeclaration(fn))
-  } else if fn.Kind == shimast.KindArrowFunction || fn.Kind == shimast.KindFunctionExpression {
+  } else if isFunctionExpression(fn) {
     for _, part := range promiseUnionParts(checker.GetContextualType(fn, 0)) {
       signatures = append(signatures, checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall)...)
     }

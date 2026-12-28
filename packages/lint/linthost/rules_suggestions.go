@@ -247,7 +247,7 @@ func noExtraBindCallParts(call *shimast.CallExpression) (
     return nil, nil, nil, false
   }
   target = stripParens(parts.object)
-  if target == nil || (target.Kind != shimast.KindArrowFunction && target.Kind != shimast.KindFunctionExpression) {
+  if !isFunctionExpression(target) {
     return nil, nil, nil, false
   }
   return target, member, receiver, true
@@ -1977,7 +1977,7 @@ func (requireYield) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindMethodDeclaration}
 }
 func (requireYield) Check(ctx *Context, node *shimast.Node) {
-  if !hasAsteriskModifier(node) {
+  if !isGeneratorFunction(node) {
     return
   }
   body := node.Body()
@@ -1988,24 +1988,6 @@ func (requireYield) Check(ctx *Context, node *shimast.Node) {
   if !subtreeContainsYield(body) {
     ctx.Report(node, "This generator function does not have 'yield'.")
   }
-}
-
-func hasAsteriskModifier(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    decl := node.AsFunctionDeclaration()
-    return decl != nil && decl.AsteriskToken != nil
-  case shimast.KindFunctionExpression:
-    decl := node.AsFunctionExpression()
-    return decl != nil && decl.AsteriskToken != nil
-  case shimast.KindMethodDeclaration:
-    decl := node.AsMethodDeclaration()
-    return decl != nil && decl.AsteriskToken != nil
-  }
-  return false
 }
 
 // subtreeContainsYield reports whether the code of node hands a value to the

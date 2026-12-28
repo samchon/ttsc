@@ -25,7 +25,7 @@ func (a *reactHooksAnalyzer) checkSetStateInEffect() {
       return
     }
     effect := unwrapReferenceExpression(arguments[0])
-    if isReactFunctionLike(effect) {
+    if isPlainFunction(effect) {
       for _, call := range search.settingCalls(effect, owner) {
         a.ctx.Report(call, message)
       }
@@ -79,7 +79,7 @@ func (s *stateSetterSearch) setsState(node *shimast.Node, owner *reactHooksFunct
       arguments := value.Arguments()
       sets = len(arguments) != 0 && s.setsState(arguments[0], owner)
     }
-  case isReactFunctionLike(value):
+  case isPlainFunction(value):
     sets = len(s.settingCalls(value, owner)) != 0
   }
   s.known[value] = sets
@@ -215,7 +215,7 @@ func controllingTests(node, fn *shimast.Node) []*shimast.Node {
         break
       }
       if !isFunctionLikeKind(statement) {
-        walkConsistentReturnBody(statement, func(leaving *shimast.Node) { last = leaving })
+        forEachReturn(statement, func(leaving *shimast.Node) { last = leaving })
       }
     }
     if last != nil {
