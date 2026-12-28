@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -45,14 +46,8 @@ export async function test_prisma_source_loader_keeps_model_digest_when_a_field_
     }>;
   };
   const root = TestProject.tmpdir("prisma-added-field-source-");
-  const failures: Error[] = [];
-  const check = (label: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   const parsed = new Map<string, Model[]>();
   try {
     for (const [label, schema] of [
@@ -85,7 +80,7 @@ export async function test_prisma_source_loader_keeps_model_digest_when_a_field_
         assert.equal(result.documents.length, 1, label);
         parsed.set(label, result.documents[0]!.models);
       } catch (cause) {
-        failures.push(new Error(label + ":source load", { cause }));
+        failures.add(new Error(label + ":source load", { cause }));
       }
     }
     const before = parsed.get("before")?.find((model) => model.name === "Sale");
@@ -134,9 +129,5 @@ export async function test_prisma_source_loader_keeps_model_digest_when_a_field_
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Added Prisma field declaration distinctions failed.",
-    );
+  failures.throwIfFailed("Added Prisma field declaration distinctions failed.");
 }

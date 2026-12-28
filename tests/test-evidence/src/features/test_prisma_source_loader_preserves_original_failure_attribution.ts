@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -42,14 +43,8 @@ export async function test_prisma_source_loader_preserves_original_failure_attri
     }>;
   };
   const root = TestProject.tmpdir("prisma-original-failure-attribution-");
-  const failures: Error[] = [];
-  const check = (label: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   const invalid = `datasource db {
   provider = "postgresql"
 }
@@ -123,7 +118,7 @@ model Seller {
             assert.equal(problem?.digest, ""),
           );
       } catch (cause) {
-        failures.push(new Error(label + ":source load", { cause }));
+        failures.add(new Error(label + ":source load", { cause }));
       }
     }
   } finally {
@@ -132,9 +127,5 @@ model Seller {
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Original Prisma failure attribution failed.",
-    );
+  failures.throwIfFailed("Original Prisma failure attribution failed.");
 }

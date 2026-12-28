@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -49,14 +50,8 @@ export async function test_swagger_source_loader_decodes_component_uri_fragments
     }>;
   };
   const root = TestProject.tmpdir("swagger-component-fragments-");
-  const failures: Error[] = [];
-  const check = (label: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   const digest = (schema: string): string =>
     createHash("sha256")
       .update(
@@ -361,7 +356,7 @@ export async function test_swagger_source_loader_decodes_component_uri_fragments
             ),
           );
         } catch (cause) {
-          failures.push(new Error(label + ":load", { cause }));
+          failures.add(new Error(label + ":load", { cause }));
         }
       }
     }
@@ -371,9 +366,5 @@ export async function test_swagger_source_loader_decodes_component_uri_fragments
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Swagger component URI fragment matrix failed.",
-    );
+  failures.throwIfFailed("Swagger component URI fragment matrix failed.");
 }

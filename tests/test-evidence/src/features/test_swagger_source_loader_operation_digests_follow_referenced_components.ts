@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -69,14 +70,8 @@ export async function test_swagger_source_loader_operation_digests_follow_refere
   });
 
   const root = TestProject.tmpdir("evidence-swagger-digest-");
-  const failures: unknown[] = [];
-  const check = (run: () => void): void => {
-    try {
-      run();
-    } catch (error) {
-      failures.push(error);
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.capture.bind(failures);
   const load = async (
     name: string,
     value: unknown,
@@ -93,9 +88,7 @@ export async function test_swagger_source_loader_operation_digests_follow_refere
         ]),
       );
     } catch (cause) {
-      failures.push(
-        new Error(`Swagger digest input failed: ${name}`, { cause }),
-      );
+      failures.add(new Error(`Swagger digest input failed: ${name}`, { cause }));
       return undefined;
     }
   };
@@ -348,15 +341,10 @@ components:
     ] as const)
       check(() => assert.equal(problem(source), message));
   } catch (error) {
-    failures.push(error);
+    failures.add(error);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     check(() => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
-    throw new AggregateError(
-      failures,
-      "Swagger operation digest cases failed.",
-    );
+  failures.throwIfFailed("Swagger operation digest cases failed.");
 }

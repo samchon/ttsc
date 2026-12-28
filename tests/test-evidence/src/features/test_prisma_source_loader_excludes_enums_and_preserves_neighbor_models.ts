@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -45,14 +46,8 @@ export async function test_prisma_source_loader_excludes_enums_and_preserves_nei
     }>;
   };
   const root = TestProject.tmpdir("prisma-enum-source-");
-  const failures: Error[] = [];
-  const check = (label: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   try {
     TestProject.writeFiles(root, {
       "schema.prisma": `datasource db {
@@ -101,16 +96,12 @@ model Seller {
       ),
     );
   } catch (cause) {
-    failures.push(new Error("enum source load", { cause }));
+    failures.add(new Error("enum source load", { cause }));
   } finally {
     check("cleanup:remove", () =>
       fs.rmSync(root, { recursive: true, force: true }),
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Prisma enum payload distinctions failed.",
-    );
+  failures.throwIfFailed("Prisma enum payload distinctions failed.");
 }

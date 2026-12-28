@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -114,7 +115,7 @@ model Sale {
     const sale = baseline.models[0]!;
     assert.equal(sale.documentation, "A sale.");
     assert.equal(sale.fields[1]!.documentation, "The buyer-facing price.");
-    const failures: unknown[] = [];
+    const failures = new TestFailureLedger();
     for (const [label, source, changed] of [
       [
         "documentation",
@@ -174,7 +175,7 @@ model Sale {
           label,
         );
       } catch (error) {
-        failures.push(error);
+        failures.add(error);
       }
     }
     try {
@@ -207,13 +208,9 @@ model Sale {
           "model attribute: field is unchanged",
         );
     } catch (error) {
-      failures.push(error);
+      failures.add(error);
     }
-    if (failures.length)
-      throw new AggregateError(
-        failures,
-        "Prisma declaration distinctions failed.",
-      );
+    failures.throwIfFailed("Prisma declaration distinctions failed.");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

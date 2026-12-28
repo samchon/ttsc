@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 
 import type { ILocalSource } from "../../../../packages/evidence/src/internal/ILocalSource";
 import { loadSwaggerOperations } from "../../../../packages/evidence/src/internal/loadSwaggerOperations";
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies local Swagger reads bound acquired bytes and attempt handle release.
@@ -29,14 +30,8 @@ import { loadSwaggerOperations } from "../../../../packages/evidence/src/interna
  */
 export async function test_swagger_source_loader_bounds_actual_local_reads(): Promise<void> {
   const limit = 16 * 1024 * 1024;
-  const errors: Error[] = [];
-  const check = async (name: string, run: () => Promise<void>) => {
-    try {
-      await run();
-    } catch (cause) {
-      errors.push(new Error(name, { cause }));
-    }
-  };
+  const errors = new TestFailureLedger();
+  const check = errors.rowAsync.bind(errors);
   const document = Buffer.from(
     JSON.stringify({
       openapi: "3.1.0",
@@ -152,8 +147,7 @@ export async function test_swagger_source_loader_bounds_actual_local_reads(): Pr
       assert.equal(probe.closed(), 0);
     });
   }
-  if (errors.length)
-    throw new AggregateError(errors, "Swagger local-read boundary matrix");
+  errors.throwIfFailed("Swagger local-read boundary matrix");
 }
 
 function loader(

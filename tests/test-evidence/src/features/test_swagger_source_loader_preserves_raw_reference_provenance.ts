@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -723,14 +724,8 @@ export async function test_swagger_source_loader_preserves_raw_reference_provena
     },
   );
   const root = TestProject.tmpdir("swagger-raw-provenance-");
-  const failures: Error[] = [];
-  const check = (label: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   const hash = (text: string): string =>
     createHash("sha256")
       .update(
@@ -855,7 +850,7 @@ components: ${JSON.stringify(document.components)}
               ),
             );
           } catch (cause) {
-            failures.push(new Error(label + ":load", { cause }));
+            failures.add(new Error(label + ":load", { cause }));
           }
         }
       }
@@ -866,9 +861,5 @@ components: ${JSON.stringify(document.components)}
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Raw Swagger reference provenance failed.",
-    );
+  failures.throwIfFailed("Raw Swagger reference provenance failed.");
 }

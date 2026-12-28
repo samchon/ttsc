@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import type { ILocalSource } from "../../../../packages/evidence/src/internal/ILocalSource";
 import { loadPrismaModels } from "../../../../packages/evidence/src/internal/loadPrismaModels";
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies Prisma local reads bound acquired bytes and attempt handle release.
@@ -30,14 +31,8 @@ import { loadPrismaModels } from "../../../../packages/evidence/src/internal/loa
  */
 export async function test_prisma_source_loader_bounds_actual_local_reads(): Promise<void> {
   const limit = 16 * 1024 * 1024;
-  const errors: Error[] = [];
-  const check = async (name: string, run: () => Promise<void>) => {
-    try {
-      await run();
-    } catch (cause) {
-      errors.push(new Error(name, { cause }));
-    }
-  };
+  const errors = new TestFailureLedger();
+  const check = errors.rowAsync.bind(errors);
   await check("accepted-at-the-limit", async () => {
     const bytes = schema(limit);
     const probe = loader({ "schema.prisma": { bytes, size: limit } });
@@ -216,8 +211,7 @@ export async function test_prisma_source_loader_bounds_actual_local_reads(): Pro
       assert.equal(probe.closed(), 0);
     });
   }
-  if (errors.length)
-    throw new AggregateError(errors, "Prisma local-read boundary matrix");
+  errors.throwIfFailed("Prisma local-read boundary matrix");
 }
 
 interface FileInput {

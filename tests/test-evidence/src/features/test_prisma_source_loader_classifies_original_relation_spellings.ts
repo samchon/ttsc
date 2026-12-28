@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -43,14 +44,8 @@ export async function test_prisma_source_loader_classifies_original_relation_spe
     }>;
   };
   const root = TestProject.tmpdir("prisma-original-relations-");
-  const failures: Error[] = [];
-  const check = (label: string, operation: () => void): void => {
-    try {
-      operation();
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   try {
     TestProject.writeFiles(root, {
       "prisma/schema.prisma": `datasource db {
@@ -117,16 +112,12 @@ model line {
       ),
     );
   } catch (cause) {
-    failures.push(new Error("relation source load", { cause }));
+    failures.add(new Error("relation source load", { cause }));
   } finally {
     check("cleanup:remove", () =>
       fs.rmSync(root, { recursive: true, force: true }),
     );
     check("cleanup:absence", () => assert.equal(fs.existsSync(root), false));
   }
-  if (failures.length)
-    throw new AggregateError(
-      failures,
-      "Original Prisma relation spellings failed.",
-    );
+  failures.throwIfFailed("Original Prisma relation spellings failed.");
 }

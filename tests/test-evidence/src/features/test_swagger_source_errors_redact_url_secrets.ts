@@ -3,6 +3,7 @@ import { once } from "node:events";
 import fs from "node:fs/promises";
 import http from "node:http";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -49,14 +50,8 @@ export async function test_swagger_source_errors_redact_url_secrets(): Promise<v
     );
     response.end();
   });
-  const failures: unknown[] = [];
-  const check = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   try {
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
@@ -131,7 +126,7 @@ export async function test_swagger_source_errors_redact_url_secrets(): Promise<v
       });
     }
   } catch (cause) {
-    failures.push(cause);
+    failures.add(cause);
   } finally {
     if (server.listening)
       try {
@@ -139,14 +134,13 @@ export async function test_swagger_source_errors_redact_url_secrets(): Promise<v
           server.close((error) => (error ? reject(error) : resolve())),
         );
       } catch (cause) {
-        failures.push(new Error("HTTP fixture cleanup", { cause }));
+        failures.add(new Error("HTTP fixture cleanup", { cause }));
       }
     try {
       await fs.rm(root, { recursive: true, force: true });
     } catch (cause) {
-      failures.push(new Error("temporary input cleanup", { cause }));
+      failures.add(new Error("temporary input cleanup", { cause }));
     }
   }
-  if (failures.length)
-    throw new AggregateError(failures, "Swagger URL error redaction failed");
+  failures.throwIfFailed("Swagger URL error redaction failed");
 }

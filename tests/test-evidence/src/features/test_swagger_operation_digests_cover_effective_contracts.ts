@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -235,14 +236,8 @@ export async function test_swagger_operation_digests_cover_effective_contracts()
     edit(document);
     variants[`v2-${name}`] = document;
   }
-  const failures: unknown[] = [];
-  const check = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
   try {
     await Promise.all(
       Object.entries(variants).map(([name, value]) =>
@@ -329,14 +324,13 @@ export async function test_swagger_operation_digests_cover_effective_contracts()
         assert.equal(get(name, "/isolated"), get("baseline", "/isolated")),
       );
   } catch (cause) {
-    failures.push(cause);
+    failures.add(cause);
   } finally {
     try {
       await fs.rm(root, { recursive: true, force: true });
     } catch (cause) {
-      failures.push(new Error("temporary input cleanup", { cause }));
+      failures.add(new Error("temporary input cleanup", { cause }));
     }
   }
-  if (failures.length)
-    throw new AggregateError(failures, "Effective Swagger contracts failed");
+  failures.throwIfFailed("Effective Swagger contracts failed");
 }

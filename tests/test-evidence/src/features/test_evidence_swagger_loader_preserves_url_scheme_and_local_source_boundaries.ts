@@ -5,6 +5,7 @@ import http from "node:http";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -47,14 +48,8 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
       problems: Array<{ source: string; digest: string; message: string }>;
     }>;
   };
-  const failures: unknown[] = [];
-  const check = (run: () => void): void => {
-    try {
-      run();
-    } catch (error) {
-      failures.push(error);
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.capture.bind(failures);
   const root = TestProject.tmpdir("evidence-swagger-source-");
   const project = path.join(root, "project");
   const bytes =
@@ -223,7 +218,7 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
       ),
     );
   } catch (error) {
-    failures.push(error);
+    failures.add(error);
   } finally {
     try {
       if (server.listening)
@@ -232,20 +227,15 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
         );
       check(() => assert.equal(server.listening, false));
     } catch (error) {
-      failures.push(error);
+      failures.add(error);
     }
     try {
       fs.rmSync(root, { recursive: true, force: true });
       check(() => assert.equal(fs.existsSync(root), false));
       console.log("Swagger source boundary cleanup removed: " + root);
     } catch (error) {
-      failures.push(error);
+      failures.add(error);
     }
   }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
-    throw new AggregateError(
-      failures,
-      "Swagger source boundaries and cleanup failed.",
-    );
+  failures.throwIfFailed("Swagger source boundaries and cleanup failed.");
 }

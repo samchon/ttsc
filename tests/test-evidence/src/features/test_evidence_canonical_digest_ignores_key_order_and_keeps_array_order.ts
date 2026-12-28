@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
+
 /**
  * Verifies the canonical digest serializes parsed declarations independently of
  * how they were written, while keeping everything a reviewer could see change.
@@ -32,14 +34,8 @@ export async function test_evidence_canonical_digest_ignores_key_order_and_keeps
   const sha256 = (text: string): string =>
     createHash("sha256").update(text).digest("hex");
 
-  const failures: unknown[] = [];
-  const check = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const failures = new TestFailureLedger();
+  const check = failures.row.bind(failures);
 
   check("sorted-key canonical text", () => {
     const value = { b: 1, a: [2, 1], c: { z: null, y: "x" } };
@@ -126,7 +122,5 @@ export async function test_evidence_canonical_digest_ignores_key_order_and_keeps
     );
   });
 
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
-    throw new AggregateError(failures, "Canonical digest cases failed.");
+  failures.throwIfFailed("Canonical digest cases failed.");
 }
