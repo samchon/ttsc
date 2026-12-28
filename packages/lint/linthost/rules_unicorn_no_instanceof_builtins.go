@@ -1,6 +1,6 @@
 // unicorn/no-instanceof-builtins: `x instanceof Array` (and the other
-// built-in container constructors) is broken across realms and for
-// user-defined subclasses. The cross-realm hazard is well known —
+// built-in container constructors) is broken across realms and too
+// coarse for user-defined subclasses. The cross-realm hazard is well known —
 // `Array` in an iframe is a different constructor than the host
 // `Array`, so a cross-realm value fails the check despite being an
 // array; the subclass hazard is subtler — `instanceof` walks the

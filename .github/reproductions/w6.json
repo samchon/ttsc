@@ -207,6 +207,7 @@
       "unicorn/prefer-native-coercion-functions on",
       "unicorn/prefer-negative-index on",
       "unicorn/prefer-node-protocol on",
+      "unicorn/prefer-prototype-methods on",
       "unicorn/prefer-single-call on",
       "unicorn/prefer-structured-clone on",
       "unicorn/prefer-ternary on",

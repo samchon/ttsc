@@ -103,6 +103,9 @@ func TestUnicornRulesReportEveryFormOfTheirUpstream(t *testing.T) {
     {"unicorn/prefer-node-protocol", "process.getBuiltinModule('fs'); type A = import('path').ParsedPath; type B = typeof import('os');", []string{"'fs'", "'path'", "'os'"}},
     {"unicorn/prefer-node-protocol", "process.getBuiltinModule('node:fs'); process.getBuiltinModule('fs', a); a.getBuiltinModule('fs'); process.getBuiltinModule?.('fs'); type A = import('node:path').ParsedPath; type B = import('./fs').C;", nil},
 
+    {"unicorn/prefer-prototype-methods", "hasOwnProperty.call(a, 'b'); globalThis.toString.apply(a); Reflect.apply(valueOf, a, []);", []string{"hasOwnProperty", "globalThis.toString", "valueOf"}},
+    {"unicorn/prefer-prototype-methods", "hasOwnProperty('b'); a.toString.call(b); Object.prototype.toString.call(a); f.call(a); Reflect.apply(); { const toString = f; toString.call(a); }", nil},
+
     {"unicorn/prefer-single-call", "a.classList.add(b); a.classList.add(c); a.classList.remove(b); a.classList.remove(c); importScripts(b); importScripts(c);", []string{"a.classList.add(c);", "a.classList.remove(c);", "importScripts(c);"}},
     {"unicorn/prefer-single-call", "a.classList.add(b); a.classList.remove(b); a.add(b); a.add(c); a.classList?.add(b); a.classList?.add(c); a.classList.toggle(b); a.classList.toggle(c); d.classList.add(b); a.classList.add(b);", nil},
     {"unicorn/prefer-single-call", "import { importScripts } from 'a'; importScripts(b); importScripts(c);", nil},

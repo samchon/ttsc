@@ -13,6 +13,10 @@
 // method should switch to the explicit `<Constructor>.prototype.<m>`
 // form. `[].concat(a, b)` calls the method on the literal itself and
 // borrows nothing.
+//
+// The global object inherits from `Object.prototype`, so a bare
+// `hasOwnProperty.call(a, b)` borrows as well. Such a name is reported where
+// `call`, `apply`, `bind` or `Reflect.apply` runs it on another value.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-prototype-methods.md
 package linthost
 
@@ -22,9 +26,16 @@ type unicornPreferPrototypeMethods struct{}
 
 func (unicornPreferPrototypeMethods) Name() string { return "unicorn/prefer-prototype-methods" }
 func (unicornPreferPrototypeMethods) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindPropertyAccessExpression}
+  return []shimast.Kind{shimast.KindPropertyAccessExpression, shimast.KindCallExpression}
 }
 func (unicornPreferPrototypeMethods) Check(ctx *Context, node *shimast.Node) {
+  if node.Kind == shimast.KindCallExpression {
+    if method := unicornLentMethod(ctx, node); method != nil &&
+      readsGlobal(ctx, method, "hasOwnProperty", "isPrototypeOf", "propertyIsEnumerable", "toLocaleString", "toString", "valueOf") != "" {
+      ctx.Report(method, "Use `Object.prototype.<method>` instead of borrowing via the global object.")
+    }
+    return
+  }
   access := node.AsPropertyAccessExpression()
   if access == nil || access.Expression == nil {
     return
@@ -51,6 +62,28 @@ func (unicornPreferPrototypeMethods) Check(ctx *Context, node *shimast.Node) {
     return
   }
   ctx.Report(node, "Use `Array.prototype.<method>` / `Object.prototype.<method>` instead of borrowing via an empty literal.")
+}
+
+// unicornLentMethod returns the function that call runs on another value by
+// `call`, `apply`, `bind` or `Reflect.apply`, or nil for any other call.
+func unicornLentMethod(ctx *Context, call *shimast.Node) *shimast.Node {
+  callee := stripParens(call.Expression())
+  receiver, method, ok := propertyAccessParts(callee)
+  if !ok || hasQuestionDot(call) || hasQuestionDot(callee) {
+    return nil
+  }
+  switch method {
+  case "apply", "bind", "call":
+  default:
+    return nil
+  }
+  if method == "apply" && readsGlobal(ctx, receiver, "Reflect") != "" {
+    if len(call.Arguments()) == 0 {
+      return nil
+    }
+    return stripParens(call.Arguments()[0])
+  }
+  return stripParens(receiver)
 }
 
 func init() {

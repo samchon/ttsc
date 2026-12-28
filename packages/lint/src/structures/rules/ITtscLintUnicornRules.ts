@@ -58,7 +58,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/catch-error-name"?: TtscLintRuleSetting;
 
   /**
-   * Enforce consistent assertion style when using `node:assert`.
+   * Prefer `assert.strictEqual` / `assert.notStrictEqual` over `assert.equal` /
+   * `assert.notEqual` of `node:assert`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/consistent-assert.md
    */
@@ -385,7 +386,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-invalid-remove-event-listener"?: TtscLintRuleSetting;
 
   /**
-   * Reject identifiers that start with a reserved word (`newFoo`, `classBar`).
+   * Reject identifiers that start with a reserved word (`newFoo`, `classBar`)
+   * where they are declared.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-keyword-prefix.md
    */
@@ -708,7 +710,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Enforce `_` separator grouping (every 3 digits for decimal, every 4 for
-   * hex) in numeric literals.
+   * hex) in numeric literals that already use `_`. A literal without `_`
+   * passes, and of a decimal literal only the integer part is read.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/numeric-separators-style.md
    */
@@ -881,9 +884,9 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Report `new EventEmitter(...)` and `class A extends EventEmitter` by the
-   * bare name, and suggest considering EventTarget. The check does not
-   * determine deployment targets or prove that the two event APIs are
-   * interchangeable.
+   * bare name, and suggest considering EventTarget. The `EventEmitter` of
+   * another library is ignored. The check does not determine deployment targets
+   * or prove that the two event APIs are interchangeable.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-event-target.md
    */
@@ -891,7 +894,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `export ... from` over importing-then-re-exporting in two
-   * statements.
+   * statements. Only a named import that `export { X }` exports again without a
+   * rename is reported.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-export-from.md
    */
@@ -929,7 +933,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer passing a `Buffer` directly to `JSON.parse` (Node 21+) instead of
-   * decoding to a string first.
+   * decoding it by `toString()` first. The type of the value is not read, so
+   * check that it is a `Buffer`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-json-parse-buffer.md
    */
@@ -1056,7 +1061,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer borrowing prototype methods (`Array.prototype.slice.call`) over
-   * `[].slice.call` empty-instance lookups.
+   * `[].slice.call` empty-instance lookups and over the global
+   * `hasOwnProperty.call`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-prototype-methods.md
    */
