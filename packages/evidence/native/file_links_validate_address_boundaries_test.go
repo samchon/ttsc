@@ -22,13 +22,15 @@ func TestFileLinksValidateAddressBoundaries(t *testing.T) {
     {`./a%20%23%25.ts#C["a b"].run Because it applies.`, `a%20%23%25.ts#C["a b"].run`},
     {`a.ts#C[12] Because it applies.`, `a.ts#C["12"]`},
     {`a.ts#C["x\\y"] Because it applies.`, `a.ts#C["x\\y"]`},
+    {`//server/share/./a.ts#C Because it applies.`, `//server/share/a.ts#C`},
+    {` Because it applies.`, ``},
   } {
     target, reason := splitDeclarationBody(fileLinkPrefix + test.input)
     if displayTarget(target) != test.target || reason != "Because it applies." {
       t.Fatalf("split %q: %q, %q", test.input, target, reason)
     }
   }
-  for _, target := range []string{"", "a.ts", "#C", "a.ts#", "a%xx.ts#C", "a%00.ts#C", "a.ts#C.", "a.ts#C[]", "a.ts#C[01]", "a.ts#C[\"unterminated]", "a.ts#C.[\"x\"]", "a.ts#C[\"x\"]suffix"} {
+  for _, target := range []string{"", "a.ts", "#C", "a.ts#", "a%xx.ts#C", "a%00.ts#C", "a.ts#C.", "a.ts#C[]", "a.ts#C[01]", "a.ts#C[\"\\q\"]", "a.ts#1C", "a.ts#C[\"unterminated]", "a.ts#C.[\"x\"]", "a.ts#C[\"x\"]suffix"} {
     if _, problem := parseFileLink(target); problem == "" {
       t.Fatalf("accepted malformed target %q", target)
     }

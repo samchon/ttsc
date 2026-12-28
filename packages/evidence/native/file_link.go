@@ -93,6 +93,7 @@ func parseFileLink(target string) (fileLink, string) {
   return fileLink{File: normalized, Segments: segments}, ""
 }
 
+// parseFileAccessor splits an accessor, which is not empty, into its segments.
 func parseFileAccessor(accessor string) ([]string, string) {
   segments := []string{}
   for len(accessor) != 0 {
@@ -157,9 +158,6 @@ func parseFileAccessor(accessor string) ([]string, string) {
     } else if accessor[0] != '[' {
       return nil, "separate accessor segments with a dot or a bracket"
     }
-  }
-  if len(segments) == 0 {
-    return nil, "name an exported declaration after '#'"
   }
   return segments, ""
 }

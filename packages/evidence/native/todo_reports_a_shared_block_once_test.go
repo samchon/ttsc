@@ -15,6 +15,7 @@ import (
  *  1. Put one '@todo' block above a statement declaring two bindings.
  *  2. Run the rule.
  *  3. Assert exactly one finding.
+ *  4. Repeat with an arrow function that opens its statement.
  *
  * @evidence contracts/testing.md#behavioral-verification runTodoRule checks one todo block on a two-binding exported variable statement; assertReported requires one debt finding.
  * @evidence contracts/testing.md#independent-expectations The debt belongs to the physical shared block, so parser attachments to multiple nodes must not duplicate it.
@@ -28,4 +29,7 @@ export const maximumItems = 10,
   maximumCoupons = 2;
 `)
   assertReported(t, messages, "Unrealized '@todo': 'confirm both ceilings with the pricing team'")
+
+  // A statement and the arrow function that opens it report one block.
+  assertReported(t, runTodoRule(t, "src/limits.ts", "/** @todo name the function */ value => value;\n"), "'name the function'")
 }

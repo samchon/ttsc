@@ -41,6 +41,10 @@ func TestGlobMatchingHandlesWildcardsAndDescendants(t *testing.T) {
     {"docs/*-*.md", "docs/a-b-c.md", true},
     {"docs/*-*.md", "docs/abc.md", false},
     {"src/**/*.ts", `src\nested\item.ts`, true},
+    {"src/**/*.ts", "././src/a.ts", true},
+    {"src/a*", "src/a", true},
+    {"src/파일*.ts", "src/파일1.ts", true},
+    {"src/파일*.ts", "src/파이1.ts", false},
   }
   for _, tc := range matchCases {
     compiled, err := compileGlob(tc.pattern)
@@ -65,6 +69,8 @@ func TestGlobMatchingHandlesWildcardsAndDescendants(t *testing.T) {
     {"src/*/index.ts", "src/sub", true},
     {"src/*/index.ts", "src/sub/too-deep", false},
     {"src/exact/file.ts", "src/other", false},
+    {"src/*.ts", "src/a.ts/deep", false},
+    {"src/*.ts", "", true},
   }
   for _, tc := range belowCases {
     compiled, err := compileGlob(tc.pattern)

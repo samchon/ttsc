@@ -141,8 +141,7 @@ func exportDeclarationEntries(
       TypeOnly:  declaration.IsTypeOnly,
     }}
   }
-  switch declaration.ExportClause.Kind {
-  case shimast.KindNamespaceExport:
+  if declaration.ExportClause.Kind == shimast.KindNamespaceExport {
     name := declarationName(declaration.ExportClause.Name())
     if name == "" {
       return nil
@@ -153,32 +152,25 @@ func exportDeclarationEntries(
       Namespace: true,
       TypeOnly:  declaration.IsTypeOnly,
     }}
-  case shimast.KindNamedExports:
-    named := declaration.ExportClause.AsNamedExports()
-    entries := []moduleExport{}
-    for _, element := range named.Elements.Nodes {
-      exportSpecifier := element.AsExportSpecifier()
-      public := declarationName(element.Name())
-      imported := public
-      if exportSpecifier.PropertyName != nil {
-        imported = declarationName(exportSpecifier.PropertyName)
-      }
-      if public == "" || imported == "" {
-        continue
-      }
-      entries = append(entries, moduleExport{
-        Public:    public,
-        Specifier: specifier,
-        Imported:  imported,
-        // Either spelling marks it. The declaration carries the mark for
-        // `export type { A, B } from`, the specifier for
-        // `export { type A, B } from`, and the second is per name.
-        TypeOnly: declaration.IsTypeOnly || exportSpecifier.IsTypeOnly,
-      })
-    }
-    return entries
   }
-  return nil
+  entries := []moduleExport{}
+  for _, element := range declaration.ExportClause.AsNamedExports().Elements.Nodes {
+    public := declarationName(element.Name())
+    imported := declarationName(element.PropertyNameOrName())
+    if public == "" || imported == "" {
+      continue
+    }
+    entries = append(entries, moduleExport{
+      Public:    public,
+      Specifier: specifier,
+      Imported:  imported,
+      // Either spelling marks it. The declaration carries the mark for
+      // `export type { A, B } from`, the specifier for
+      // `export { type A, B } from`, and the second is per name.
+      TypeOnly: declaration.IsTypeOnly || element.AsExportSpecifier().IsTypeOnly,
+    })
+  }
+  return entries
 }
 
 func dedupeModuleExports(exports []moduleExport) []moduleExport {

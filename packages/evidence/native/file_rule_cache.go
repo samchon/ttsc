@@ -24,7 +24,6 @@ const (
   documentedSymbolType uint8 = 1 << iota
   documentedSymbolFunction
   documentedSymbolProperty
-  documentedSymbolOther
 )
 
 // fileRuleCleanState records which pure-AST file rules completed with zero
@@ -207,10 +206,8 @@ func documentedSymbolBit(symbol string) uint8 {
     return documentedSymbolType
   case "function":
     return documentedSymbolFunction
-  case "property":
-    return documentedSymbolProperty
   default:
-    return documentedSymbolOther
+    return documentedSymbolProperty
   }
 }
 
@@ -268,9 +265,6 @@ func (cache *documentedOptionsCache) decode(raw json.RawMessage) (symbolSet, []s
 
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
-  if cached, hit := cache.entries[key]; hit {
-    return cached.selected, cached.problems
-  }
   if len(cache.entries) >= documentedOptionsCacheLimit {
     // Files ask for their options in one order, so removing the oldest would
     // leave no later request a hit. A range starts at a random entry.

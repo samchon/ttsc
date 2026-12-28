@@ -605,9 +605,6 @@ func collectTypeScriptStatements(
     switch statement.Kind {
     case shimast.KindInterfaceDeclaration:
       name := declarationName(statement.Name())
-      if name == "" {
-        continue
-      }
       targets := publicTypeScriptExports(
         statement,
         name,
@@ -677,9 +674,6 @@ func collectTypeScriptStatements(
       }
     case shimast.KindTypeAliasDeclaration:
       name := declarationName(statement.Name())
-      if name == "" {
-        continue
-      }
       targets := publicTypeScriptNames(
         statement,
         name,
@@ -726,9 +720,6 @@ func collectTypeScriptStatements(
         continue
       }
       name := typeScriptDeclarationName(statement)
-      if name == "" {
-        continue
-      }
       targets := publicTypeScriptNames(
         statement,
         name,
@@ -781,9 +772,6 @@ func collectTypeScriptStatements(
       }
     case shimast.KindClassDeclaration:
       name := typeScriptDeclarationName(statement)
-      if name == "" {
-        continue
-      }
       // A class name is type-space, so a type-only alias exposes it exactly
       // as it exposes an interface. What the alias withholds is the members:
       // `C.prototype.field` and `C.staticField` are paths through the class

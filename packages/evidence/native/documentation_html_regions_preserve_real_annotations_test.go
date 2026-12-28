@@ -39,7 +39,7 @@ func TestDocumentationHTMLRegionsPreserveRealAnnotations(t *testing.T) {
     }
   }
   for _, prefix := range []string{
-    "When a <b fails.\n", "`before` a <b\n",
+    "When a <b fails.\n", "`before` a <b\n", "When a < b </ c.\n",
     "<!--\n" + hidden + "\n-->\n", "<!-- one --> <!-- two -->\n", "<!-->\n", "<!--->\n",
     "`<!--`\n", "``<!-- ` literal``\n", "`literal\n<!--\nend`\n",
     "<span title=\"<!--\">literal</span>\n", "\\<!--\n", "~~~text\n<!--\n~~~\n",
@@ -59,5 +59,10 @@ func TestDocumentationHTMLRegionsPreserveRealAnnotations(t *testing.T) {
         }
       })
     }
+  }
+  // A triple slash decorates a review and a withdrawal as an asterisk does.
+  slashes := "/// @evidenceReview spec.md Real review.\n/// @ignore Internal surface."
+  if reviews := parseReviews(slashes); len(reviews) != 1 || reviews[0].Target != "spec.md" || commentHidingTag(slashes) != "@ignore" {
+    t.Errorf("a triple slash hid its tags: %#v, %q", reviews, commentHidingTag(slashes))
   }
 }

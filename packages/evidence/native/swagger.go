@@ -223,7 +223,7 @@ func settleSwaggerAnswer(
   result swaggerNormalizationResult,
 ) graphDiagnostics {
   problems := graphDiagnostics{}
-  severity := artifactSeverity(config, artifactSwagger)
+  severity := normalizerSeverity(config)
   seen := map[string]bool{}
   for _, document := range result.Documents {
     inventory := inventories[document.Source]

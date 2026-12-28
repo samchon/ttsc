@@ -99,17 +99,11 @@ func populationSeverity(config graphConfig, kind artifactKind, base populationBa
   return severity
 }
 
-func artifactSeverity(config graphConfig, kind artifactKind) rule.Severity {
+// normalizerSeverity is the level of a failure that no single source owns.
+func normalizerSeverity(config graphConfig) rule.Severity {
   var severity rule.Severity
-  for _, claim := range config.Claims {
-    if claim.Type == kind {
-      severity = max(severity, claim.Level)
-    }
-    for _, reference := range claim.References {
-      if reference.Type == kind {
-        severity = max(severity, reference.Level)
-      }
-    }
+  for _, source := range configuredSwaggerSources(config) {
+    severity = max(severity, swaggerSeverity(config, source))
   }
   return severity
 }

@@ -33,6 +33,9 @@ func TestRootGrammarAcceptsAscentAndRefusesAmbiguity(t *testing.T) {
     "/srv/contracts":    "/srv/contracts",
     "C:/shared/schema":  "C:/shared/schema",
     "docs/../packaging": "packaging",
+    // A share keeps both slashes that open it. One slash names a folder of the
+    // local volume.
+    `\\server\share\docs\..\api`: "//server/share/api",
     // A drive root keeps its separator. `path.Clean` reads `C:` as an
     // ordinary segment and strips the slash behind it, after which the
     // Windows path API calls the result relative and resolves it against the
