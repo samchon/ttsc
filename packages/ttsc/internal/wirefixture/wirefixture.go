@@ -7,6 +7,7 @@ package wirefixture
 import (
   "bytes"
   "encoding/json"
+  "errors"
   "fmt"
   "os"
   "reflect"
@@ -49,10 +50,8 @@ func Compare(file, name string, target any, omit ...string) error {
     }
     delete(message, member)
   }
-  recorded, err := json.Marshal(message)
-  if err != nil {
-    return err
-  }
+  // The members were read from JSON, so they are written back without an error.
+  recorded, _ := json.Marshal(message)
   decoder := json.NewDecoder(bytes.NewReader(recorded))
   decoder.DisallowUnknownFields()
   if err := decoder.Decode(target); err != nil {
@@ -75,10 +74,7 @@ func Compare(file, name string, target any, omit ...string) error {
     return err
   }
   var before, after any
-  if err := json.Unmarshal(recorded, &before); err != nil {
-    return err
-  }
-  if err := json.Unmarshal(written, &after); err != nil {
+  if err := errors.Join(json.Unmarshal(recorded, &before), json.Unmarshal(written, &after)); err != nil {
     return err
   }
   if !reflect.DeepEqual(before, after) {
