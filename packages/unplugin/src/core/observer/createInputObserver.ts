@@ -958,11 +958,13 @@ export function createInputObserver(
     // An ancestor of the project root belongs to the machine, not to the
     // project: TypeScript-Go probes `node_modules` in every ancestor, so a
     // missing probe there would otherwise open a recursive observer on a home
-    // or `AppData` directory (samchon/ttsc#1411). Such an entry is polled
-    // instead; the project root itself is the pinned scope's.
+    // or `AppData` directory (samchon/ttsc#1411). The root of another volume,
+    // which a link can name, holds a whole machine's files too (#3829). Such an
+    // entry is polled instead; the project root itself is the pinned scope's.
     if (
       external &&
-      (pathIsWithin(project.spelling, root) ||
+      (path.dirname(root) === root ||
+        pathIsWithin(project.spelling, root) ||
         pathIsWithin(project.physical, root))
     ) {
       return false;

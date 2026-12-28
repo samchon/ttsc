@@ -161,6 +161,14 @@
     "failures": ["a Next command must load its config"]
   },
   {
+    "issue": 3829,
+    "os": ["win32"],
+    "tests": [
+      "tests/test-unplugin/src/features/adapters/test_a_link_to_a_volume_root_opens_no_watch_there.ts"
+    ],
+    "failures": ["no watch opens on a whole volume"]
+  },
+  {
     "issue": 3830,
     "tests": [
       "tests/test-unplugin/src/features/adapters/test_a_farm_update_does_not_wait_for_a_failed_compile.ts"
