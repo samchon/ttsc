@@ -15,12 +15,14 @@ import (
 //
 //  1. Store one settings text after another and read it for a TypeScript file.
 //  2. Require the exact options, and none from a file or value that is unusable.
+//     Require the `format` block to take each result, since the default options
+//     of an editor are expanded without a place to report a refusal.
 //  3. Require the nearest settings file to decide, even when it is broken.
 //  4. Require the language of every source extension.
 //
 // @evidence contracts/testing.md#behavioral-verification Each settings text is read from its real place by the function both the command and the editor call.
 // @evidence contracts/testing.md#independent-expectations Options and languages are authored from the documented mapping and from VS Code's rules for language sections.
-// @evidence contracts/testing.md#distinguishing-cases Each scope of a section row sets another value, so the result names the scope that decided. Every tolerated deviation from JSON stands beside a malformed text. The tab sizes the `format` block rejects stand beside the smallest it takes.
+// @evidence contracts/testing.md#distinguishing-cases Each scope of a section row sets another value, so the result names the scope that decided. Every tolerated deviation from JSON stands beside a malformed text. The tab sizes the `format` block rejects stand beside the smallest and a very large one it takes. A setting the block refuses fails its row.
 // @evidence contracts/testing.md#execution-ownership Finding and reading a file is the subject, so one settings file stands in a folder the test removes. TestFormatPolicySelectsRulesAndFiles and TestLSPEditorFormatActionFollowsItsDocument carry the options into a text.
 func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
   const bom = "\xEF\xBB\xBF"
@@ -60,6 +62,7 @@ func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
       settings: `{"editor.tabSize":1,"editor.insertSpaces":true,"files.eol":"\n"}`,
       want:     options{"tabWidth": 1.0, "useTabs": false, "endOfLine": "lf"},
     },
+    {name: "very large tab size", settings: `{"editor.tabSize":100000}`, want: options{"tabWidth": 100000.0}},
     {name: "values of other types", settings: `{"editor.tabSize":"4","editor.insertSpaces":"no","files.eol":1}`},
     {name: "line end that follows the system", settings: `{"files.eol":"auto"}`},
     {name: "no tab size", settings: `{"editor.tabSize":0}`},
@@ -148,8 +151,12 @@ func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
     if c.plain {
       language = ""
     }
-    if got := editorFormatOverrides(source, language); !maps.Equal(got, c.want) {
+    got := editorFormatOverrides(source, language)
+    if !maps.Equal(got, c.want) {
       t.Errorf("%s: %v, want %v", c.name, got, c.want)
+    }
+    if _, err := expandFormatBlock(got); err != nil {
+      t.Errorf("%s: the format block refuses %v: %v", c.name, got, err)
     }
   }
 

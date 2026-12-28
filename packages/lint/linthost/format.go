@@ -237,6 +237,7 @@ func hasInnerFormatRules(inner RuleResolver) bool {
 // produced by exactly the same code path as a user-authored format block, which
 // accepts every value editorFormatOverrides lets through.
 func defaultFormatOptions(overrides map[string]any) RuleOptionsMap {
+  // TestEditorFormatOverridesFollowVSCode has the block take every override.
   expanded, _ := expandFormatBlock(overrides)
   out := make(RuleOptionsMap, len(expanded))
   for name, entry := range expanded {
