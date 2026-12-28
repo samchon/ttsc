@@ -209,7 +209,10 @@ function isInputState(value: unknown): boolean {
   if (!isRecord(value)) return false;
   switch (value.codec) {
     case "host":
-      return typeof value.hash === "string";
+      return (
+        typeof value.hash === "string" &&
+        (value.manifest === undefined || typeof value.manifest === "string")
+      );
     case "graph":
       return (
         typeof value.hash === "string" &&

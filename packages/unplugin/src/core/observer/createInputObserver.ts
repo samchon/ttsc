@@ -28,7 +28,7 @@ import type { TtscWorkspaceWatchEvidence } from "../transform/watch/TtscWorkspac
 import { captureRecoveryTreeDigest } from "../transform/watch/captureRecoveryTreeDigest";
 import { captureWatchInputBaseline } from "../transform/watch/captureWatchInputBaseline";
 import { captureWatchInputBaselines } from "../transform/watch/captureWatchInputBaselines";
-import { watchInputEvidenceMatchesBaseline } from "../transform/watch/watchInputEvidenceMatchesBaseline";
+import { watchInputEvidenceHolds } from "../transform/watch/watchInputEvidenceHolds";
 import type { ITtscProjectMembershipPolicy } from "../tsconfig/ITtscProjectMembershipPolicy";
 import type { InputCondition } from "./InputCondition";
 import type { InputEntry } from "./InputEntry";
@@ -758,9 +758,11 @@ export function createInputObserver(
               !quiet.has(entry) &&
               (baseline === undefined ||
                 (condition.evidence?.state !== undefined
-                  ? !watchInputEvidenceMatchesBaseline(
+                  ? !watchInputEvidenceHolds(
+                      entry.file,
                       condition.evidence,
                       baseline,
+                      contentFilesystem,
                     )
                   : JSON.stringify(condition.baseline) !==
                     JSON.stringify(baseline)));

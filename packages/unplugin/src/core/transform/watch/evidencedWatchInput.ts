@@ -15,8 +15,9 @@ import type { TtscWatchInputState } from "./TtscWatchInputState";
  * One input as a watch input, carrying identity from the generation's qualified
  * native context and the state it recorded for the path: the compiler's
  * predicate observation where it made one, the graph's hash and realpath for a
- * realized input, the host bytes' hash for a walk or dependency-only input, or
- * the state of a plugin source directory.
+ * realized input, the host bytes' hash for a walk or dependency-only input,
+ * with the discovery projection of a manifest that plugin discovery alone read,
+ * or the state of a plugin source directory.
  *
  * State payloads are retained generation observations; identity queries share
  * the generation context but a first spelling can still require native reads. A
@@ -89,6 +90,11 @@ export function evidencedWatchInput(
     ? cached.inputHashes[projectKey]
     : undefined;
   const graphRealpaths = cached.externalInputRealpaths ?? {};
+  const projection =
+    cached.result.type === "exception"
+      ? undefined
+      : cached.result.discoveryManifestProjections?.[spelling];
+  const manifest = projection === undefined ? {} : { manifest: projection };
   const stateEvidence: TtscWatchInputState | undefined =
     observation !== undefined
       ? { codec: "predicates", observation }
@@ -100,9 +106,13 @@ export function evidencedWatchInput(
             realpath: graphRealpaths[identity] ?? null,
           }
         : externalHash !== undefined
-          ? { codec: "host", hash: externalHash }
+          ? { codec: "host", hash: externalHash, ...manifest }
           : projectHash !== undefined
-            ? { codec: "host", hash: InputStateHash.file(projectHash) }
+            ? {
+                codec: "host",
+                hash: InputStateHash.file(projectHash),
+                ...manifest,
+              }
             : undefined;
   return {
     file: spell(input),

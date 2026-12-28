@@ -6,6 +6,7 @@ import { createHostPathIdentityContext } from "../filesystem/createHostPathIdent
 import { graphInputStateHash } from "../inputs/graphInputStateHash";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
+import { matchesDiscoveryManifest } from "../inputs/matchesDiscoveryManifest";
 import { matchesGraphInputObservation } from "../inputs/matchesGraphInputObservation";
 import { pluginSourceHolds } from "../inputs/pluginSourceHolds";
 import { sameHostInputRealpath } from "../inputs/sameHostInputRealpath";
@@ -20,11 +21,12 @@ import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
  * Each codec is proven the way it was recorded: a predicate observation by
  * every predicate it holds, listings included (`matchesGraphInputObservation`);
  * a graph input by its state hash and physical target; a host input by the host
- * bytes' hash. The root-file membership is a walk over many paths and never
- * stands for one, so its evidence matches nothing here; the record holds it
- * apart. Evidence without a state proves nothing and does not match. A plugin
- * tree is proven through the plugin cache records of the project the caller
- * names, so a new process does not read its sources and SDK again
+ * bytes' hash, or for a package manifest that plugin discovery alone read by
+ * the members it read. The root-file membership is a walk over many paths and
+ * never stands for one, so its evidence matches nothing here; the record holds
+ * it apart. Evidence without a state proves nothing and does not match. A
+ * plugin tree is proven through the plugin cache records of the project the
+ * caller names, so a new process does not read its sources and SDK again
  * (samchon/ttsc#1725).
  *
  * @evidence contracts/common.md#principled-implementation Each codec replays its recorded meaning: complete predicates, graph hash plus physical target, raw host hash or plugin-tree state; membership and absent state cannot establish one-path agreement.
@@ -80,7 +82,10 @@ export function watchInputEvidenceMatchesDisk(
     }
     return (
       state.hash ===
-      (hostInputStateHash(file, filesystem) ?? MISSING_INPUT_STATE)
+        (hostInputStateHash(file, filesystem) ?? MISSING_INPUT_STATE) ||
+      // A manifest discovery alone read holds while its members do.
+      (state.manifest !== undefined &&
+        matchesDiscoveryManifest(file, state.manifest, filesystem))
     );
   } catch {
     return false;

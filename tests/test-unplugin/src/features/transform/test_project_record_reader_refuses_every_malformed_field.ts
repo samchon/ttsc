@@ -67,7 +67,7 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
       folder: { identity: "id", missing: true, unavailable: "not-file" },
       gone: { identity: "id", missing: true, unavailable: "missing" },
       graph: input({ codec: "graph", hash: "x", realpath: null }),
-      host: input({ codec: "host", hash: "x" }),
+      host: input({ codec: "host", hash: "x", manifest: "x" }),
       linked: input({ codec: "graph", hash: "x", realpath: "/real" }),
       predicates: input({
         codec: "predicates",
@@ -167,6 +167,7 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     globals: list,
     "inputs.gone.unavailable": ["elsewhere", null, true],
     "inputs.host.state": dictionary,
+    "inputs.host.state.manifest": text,
     recoveryTree: dictionary,
     routed: list,
     told: [false, 1, null],

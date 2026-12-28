@@ -46,6 +46,7 @@ export type { TtscWatchInputState } from "./transform/watch/TtscWatchInputState"
 export { openTtscTransformSession } from "./transform/session/openTtscTransformSession";
 export { readTtscTransformSession } from "./transform/session/readTtscTransformSession";
 export { shareTtscTransformCache } from "./transform/session/shareTtscTransformCache";
+export { watchInputEvidenceHolds } from "./transform/watch/watchInputEvidenceHolds";
 export { watchInputEvidenceMatchesBaseline } from "./transform/watch/watchInputEvidenceMatchesBaseline";
 export { WatchInputWitnesses } from "./transform/watch/WatchInputWitnesses";
 export type { ITsconfigSourceSnapshotEntry } from "./tsconfig/ITsconfigSourceSnapshotEntry";

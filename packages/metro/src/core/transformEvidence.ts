@@ -7,7 +7,7 @@ import type {
 import {
   compilerEnvironment,
   resolveCompilerEnvironment,
-  watchInputEvidenceMatchesBaseline,
+  watchInputEvidenceHolds,
 } from "@ttsc/unplugin/api";
 import { AsyncLocalStorage } from "node:async_hooks";
 import path from "node:path";
@@ -225,7 +225,7 @@ function inputHolds(
   const baseline = round.observe(input.file, options);
   return (
     baseline !== undefined &&
-    watchInputEvidenceMatchesBaseline(input.evidence, baseline)
+    watchInputEvidenceHolds(input.file, input.evidence, baseline)
   );
 }
 
