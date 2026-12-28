@@ -309,36 +309,6 @@ export namespace DependencyBuildLockProtocol {
       }
     }
   }
-
-  /**
-   * Render a millisecond duration for lock diagnostics (`137ms`, `42s`, `9m
-   * 3s`). Nonfinite input renders unknown time; subsecond negatives clamp to
-   * zero.
-   *
-   * @evidence contracts/common.md#principled-implementation Finite milliseconds select rounded subsecond text or floored seconds/minutes with a remainder; unknown durations remain explicit instead of producing NaN diagnostic text.
-   * @evidence contracts/common.md#clear-and-simple-design Three direct numeric cases express units without locale state or a general formatting framework.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unit thresholds are definition-based constants and do not encode expected lock ages or measurement results.
-   * @evidence contracts/common.md#meaningful-documentation Native prose provides units, examples and nonfinite/negative handling for diagnostic callers.
-   *
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation This numeric string formatter uses no native filesystem or process boundary.
-   *
-   * @evidence contracts/performance.md#efficient-algorithms Fixed arithmetic and one short string construction require constant operations independent of lock history.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Formatting one supplied duration owns no cross-request computation coordinator.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The formatter retains no duration history or native resource.
-   */
-  export function formatDuration(ms: number): string {
-    if (!Number.isFinite(ms)) {
-      return "an unknown time";
-    }
-    if (ms < 1_000) {
-      return `${Math.max(0, Math.round(ms))}ms`;
-    }
-    const seconds = Math.floor(ms / 1_000);
-    const minutes = Math.floor(seconds / 60);
-    const remainder = seconds % 60;
-    return minutes === 0 ? `${seconds}s` : `${minutes}m ${remainder}s`;
-  }
 }
 
 // Each loaded module records one observer per generation. A random incarnation

@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
+import { formatDuration } from "../../../plugin/internal/source/formatDuration";
 import type { DependencyBuildLockFence } from "./DependencyBuildLockFence";
 import type { DependencyBuildLockObservation } from "./DependencyBuildLockObservation";
 import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
@@ -98,7 +99,7 @@ export function inspectDependencyBuildLock(
     return abandoned(
       lockDir,
       fence,
-      `lock generation has no ${DependencyBuildLockProtocol.DEP_BUILD_LOCK_OWNER_FILE} and is ${DependencyBuildLockProtocol.formatDuration(
+      `lock generation has no ${DependencyBuildLockProtocol.DEP_BUILD_LOCK_OWNER_FILE} and is ${formatDuration(
         ageMs,
       )} old`,
     );

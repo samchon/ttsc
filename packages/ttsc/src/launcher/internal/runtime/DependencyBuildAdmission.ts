@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { createLockPause } from "../../../internal/createLockPause";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
+import { formatDuration } from "../../../plugin/internal/source/formatDuration";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import type { DependencyBuildLockFence } from "./DependencyBuildLockFence";
 import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
@@ -186,7 +187,7 @@ function lockCanChange(
 /** Expiration limits a contender; it never grants retirement authority. */
 function timeoutError(timeoutMs: number): Error {
   return new Error(
-    `ttsx: dependency build admission timed out after ${DependencyBuildLockProtocol.formatDuration(timeoutMs)}; the holding generation was not retired`,
+    `ttsx: dependency build admission timed out after ${formatDuration(timeoutMs)}; the holding generation was not retired`,
   );
 }
 
