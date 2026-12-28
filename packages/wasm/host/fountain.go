@@ -430,14 +430,9 @@ func (api *API) getTypeAtPosition(options Options) Response {
     if !hasTypeAtLocation(node) || entry.prog.Checker == nil {
       return success(GetTypeAtPositionResult{Type: nil})
     }
-    semanticNode := ast.GetNodeAtPosition(file, pos, false)
-    if semanticNode == nil {
-      return success(GetTypeAtPositionResult{Type: nil})
-    }
-    t := entry.prog.Checker.GetTypeAtLocation(semanticNode)
-    if t == nil {
-      return success(GetTypeAtPositionResult{Type: nil})
-    }
+    // The file itself holds every position, and the checker answers a node
+    // without a type with its error type, so neither result is nil.
+    t := entry.prog.Checker.GetTypeAtLocation(ast.GetNodeAtPosition(file, pos, false))
     return success(GetTypeAtPositionResult{
       Type: &TypeInfo{
         Text:  entry.prog.Checker.TypeToString(t),
@@ -548,17 +543,14 @@ func hasTypeAtLocation(node *ast.Node) bool {
 
 // resolveSnapshotFile finds a SourceFile by path, accepting either an
 // absolute path or a path relative to the snapshot's cwd.
+//
+// The Program resolves a relative path against the directory of its config,
+// which may hold another file of that name.
 func resolveSnapshotFile(entry *snapshotEntry, path string) *ast.SourceFile {
-  if file := entry.prog.SourceFile(path); file != nil {
-    return file
-  }
   if !filepath.IsAbs(path) {
-    abs := filepath.Join(entry.cwd, path)
-    if file := entry.prog.SourceFile(abs); file != nil {
-      return file
-    }
+    path = filepath.Join(entry.cwd, path)
   }
-  return nil
+  return entry.prog.SourceFile(path)
 }
 
 // success wraps a JSON-able payload in the standard `{code, stdout, stderr,
@@ -597,15 +589,10 @@ func nodeInfoOf(file *ast.SourceFile, node *ast.Node) *NodeInfo {
 // including up to a few declaration sites so callers can implement "go to
 // definition" without follow-up snapshot queries.
 func symbolInfoOf(entry *snapshotEntry, sym *ast.Symbol) *SymbolInfo {
-  if sym == nil {
-    return nil
-  }
   info := &SymbolInfo{
     Name:  ast.SymbolNameOf(sym),
+    Text:  entry.prog.Checker.SymbolToString(sym),
     Flags: int(ast.SymbolFlagsOf(sym)),
-  }
-  if entry.prog.Checker != nil {
-    info.Text = entry.prog.Checker.SymbolToString(sym)
   }
   decls := ast.SymbolDeclarationsOf(sym)
   if len(decls) > 0 {
@@ -619,9 +606,6 @@ func symbolInfoOf(entry *snapshotEntry, sym *ast.Symbol) *SymbolInfo {
     }
     out := make([]SymbolDeclaration, 0, capped)
     for _, d := range decls[:capped] {
-      if d == nil {
-        continue
-      }
       item := SymbolDeclaration{Pos: d.Pos(), End: d.End()}
       if file := ast.GetSourceFileOfNode(d); file != nil {
         item.Pos = tokenStart(file, d)
