@@ -309,29 +309,66 @@ func (a *reactHooksAnalyzer) checkSetStateInEffect(root *shimast.Node) {
   })
 }
 
+// checkImmutability looks at every write that the compiler behind the upstream
+// rule follows. That one gives up at a logical assignment and at `for await`.
 func (a *reactHooksAnalyzer) checkImmutability() {
   forEachFileNodeOf(a.ctx, writeKinds, func(node *shimast.Node) {
+    var target *shimast.Node
     switch node.Kind {
     case shimast.KindBinaryExpression:
-      if expr := node.AsBinaryExpression(); isAssignmentOperator(expr.OperatorToken.Kind) {
-        a.reportImmutableWrite(expr.Left, node)
+      expr := node.AsBinaryExpression()
+      switch operator := expr.OperatorToken.Kind; operator {
+      case shimast.KindAmpersandAmpersandEqualsToken, shimast.KindBarBarEqualsToken, shimast.KindQuestionQuestionEqualsToken:
+      default:
+        // A default value in a pattern belongs to the write of that pattern.
+        if isAssignmentOperator(operator) && !isDestructuringAssignmentTarget(node) {
+          target = expr.Left
+        }
       }
     case shimast.KindPrefixUnaryExpression:
       if expr := node.AsPrefixUnaryExpression(); isUpdateOperator(expr.Operator) {
-        a.reportImmutableWrite(expr.Operand, node)
+        target = expr.Operand
       }
     case shimast.KindPostfixUnaryExpression:
-      a.reportImmutableWrite(node.AsPostfixUnaryExpression().Operand, node)
+      target = node.AsPostfixUnaryExpression().Operand
+    case shimast.KindForInStatement, shimast.KindForOfStatement:
+      if loop := node.AsForInOrOfStatement(); loop.AwaitModifier == nil && loop.Initializer.Kind != shimast.KindVariableDeclarationList {
+        target = loop.Initializer
+      }
+    }
+    if target != nil {
+      forEachAssignmentTarget(target, func(written *shimast.Node) { a.reportImmutableWrite(written, node) })
     }
   })
 }
 
-func (a *reactHooksAnalyzer) reportImmutableWrite(target *shimast.Node, reportNode *shimast.Node) {
-  target = stripParens(target)
-  if target.Kind != shimast.KindPropertyAccessExpression && target.Kind != shimast.KindElementAccessExpression {
+// reportImmutableWrite reports the assignment or update that writes to target
+// alone, or target when it stands in a pattern or a loop. As upstream, it passes
+// over a target behind a type assertion, the rest of an object pattern and the
+// value of a computed key.
+func (a *reactHooksAnalyzer) reportImmutableWrite(target, write *shimast.Node) {
+  if target.Kind == shimast.KindIdentifier {
     return
   }
-  fn := a.nearestReactFunction(reportNode)
+  reported := write
+  if write.Kind == shimast.KindForInStatement || write.Kind == shimast.KindForOfStatement {
+    reported = target
+  }
+  for parent := target.Parent; parent != write; parent = parent.Parent {
+    switch parent.Kind {
+    case shimast.KindParenthesizedExpression:
+      continue
+    case shimast.KindAsExpression, shimast.KindSatisfiesExpression, shimast.KindNonNullExpression,
+      shimast.KindTypeAssertionExpression, shimast.KindSpreadAssignment:
+      return
+    case shimast.KindPropertyAssignment:
+      if parent.Name().Kind == shimast.KindComputedPropertyName {
+        return
+      }
+    }
+    reported = target
+  }
+  fn := a.nearestReactFunction(target)
   if fn == nil {
     return
   }
@@ -339,7 +376,7 @@ func (a *reactHooksAnalyzer) reportImmutableWrite(target *shimast.Node, reportNo
   if (!fn.props[root] && !fn.stateValues[root]) || writesThroughRef(target) {
     return
   }
-  a.ctx.Report(reportNode, "Do not mutate props or state directly.")
+  a.ctx.Report(reported, "Do not mutate props or state directly.")
 }
 
 // declaredName returns the name that declares what an identifier reads, or nil

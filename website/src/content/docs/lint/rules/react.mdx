@@ -153,11 +153,11 @@ const a = <iframe src={url} />;
 
 ### `react/immutability`
 
-Reject assignments, `++` and `--` on a member of props or state inside a component or Hook. Destructured props count too.
+Reject assignments, `++` and `--` on a member of props or state inside a component or Hook. Destructured props count too, and so do the targets of a loop such as `for (props.a of list)` and of a pattern such as `[props.a] = list`.
 
 React treats these as read-only; mutating a memoized value can desync renders from the dependencies React tracked it under.
 
-A write to `.current` of a value named `ref` or `…Ref` is accepted. The rule does not follow other Hook return values or calls such as `push`.
+A write to `.current` of a value named `ref` or `…Ref` is accepted. As the upstream rule, it passes over `||=`, `&&=`, `??=`, `for await` and a target behind a type assertion. The rule does not follow other Hook return values or calls such as `push`.
 
 Example:
 

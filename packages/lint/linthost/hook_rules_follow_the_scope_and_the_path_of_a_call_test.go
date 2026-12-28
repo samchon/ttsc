@@ -141,6 +141,12 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"react/refs", "function C(a) { const r = useRef(null); if (a) r.current = 1; }", []string{"r.current"}},
     {"react/immutability", "function C(p) { f().x = 1; this.x = 2; p = 3; }", nil},
     {"react/immutability", "function C(p) { const [{ x }, setX] = useState(f); const s = useState(g); x.y = 1; s.a = 2; p.b++; --p.c; setX.d = 3; }", []string{"x.y = 1", "s.a = 2", "p.b++", "--p.c"}},
+    // A loop and a pattern write too. The compiler of upstream gives up at a
+    // logical assignment, `for await` and a target behind a type assertion.
+    {"react/immutability", "function C(p) { for (p.a of b) {} for (p.b in b) {} [p.c, , [p.d], ...p.e] = b; ({ k: p.f, l: p.g = 1, m: [p.h] } = b); for ([p.i = 1] of b) {} }", []string{"p.a", "p.b", "p.c", "p.d", "p.e", "p.f", "p.g", "p.h", "p.i"}},
+    {"react/immutability", "function C(p) { (p as any).a = 1; (p.b) = 2; p.c += 3; }", []string{"(p as any).a = 1", "(p.b) = 2", "p.c += 3"}},
+    {"react/immutability", "async function C(p) { p.a ||= 1; p.b &&= 1; p.c ??= 1; (p.d as any) = 1; p.e! = 1; p.f!++; [p.g as any] = b; for await (p.h of b) {} }", nil},
+    {"react/immutability", "function C(p) { ({ [k]: p.a, [k]: [p.b], ...p.d } = b); ([p.g] as any) = b; [q.a, { [p.c]: c }, d = p.d] = b; for (const x of p.e) {} for (q[p.f] of b) {} }", nil},
     {"react/refs", "function C() { const r = useRef(0); (r as any).current; r!.current = 1; f(() => r.current); q.current; }", []string{"(r as any).current", "r!.current"}},
     {"react/use-memo", "function C() { useMemo(() => { f({ a() { return 1; } }); }, []); useMemo(() => { return 1; }, []); useMemo(() => 1, []); useMemo(f, []); }", []string{"() => { f({ a() { return 1; } }); }"}},
   } {
