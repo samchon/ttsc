@@ -5,7 +5,7 @@ import (
   shimparser "github.com/microsoft/typescript-go/shim/parser"
 )
 
-// fixBatch is what one pass of the fix command does to one file.
+// fixBatch is what one pass of a command over a project does to one file.
 type fixBatch struct {
   file          *shimast.SourceFile
   lint, formats []*Finding
@@ -14,8 +14,9 @@ type fixBatch struct {
   corrupted *corruptedFormat
 }
 
-// fixesOfPass returns the findings whose edits a pass of the fix command
-// applies, and the files whose format edits it refused.
+// fixesOfPass returns the findings whose edits a pass of the fix command, or of
+// a format command with a contributor's rule, applies, and the files whose
+// format edits it refused.
 //
 // A lint fix may change what a file says and a format may not, so the two are
 // never applied together: the format of a file waits until its lint fixes are

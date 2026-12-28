@@ -578,7 +578,7 @@ After every pass that wrote a file, the next pass sees the _fixed_ source, types
 
 - **Format rules only.** `ttsc fix` runs the format rules that the config's `format` block configured. `ttsc format` also runs the default ones when there is no such block.
 - **No Program when none is needed.** The built-in format rules read only the text and its tree. The command then parses each selected file by itself, brings it to its final text in memory in at most 10 passes, and writes it once.
-- **The cascade of `fix` for a contributor.** A contributor's format rule can read types and project results, so its presence brings back the Program and the cascade. Every finding passes through `Finding.IsFormat`, and lint findings are dropped.
+- **The cascade of `fix` for a contributor.** A contributor's format rule can read types and project results, so its presence brings back the Program and the cascade. Every finding passes through `Finding.IsFormat`, and lint findings are dropped. As in `fix`, edits that break the syntax of a file are refused.
 - **Write-only.** Lint findings and type errors are not printed; the user's invariant is "format the file, do not tell me about lint problems." The command still reports a file it could not format, such as one with a syntax error.
 
 The split is intentional: a developer can wire `ttsc format` into a pre-commit hook (zero noise; only reshape) and `ttsc check` into CI (strict, with errors).
