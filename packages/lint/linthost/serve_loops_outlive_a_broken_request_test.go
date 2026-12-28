@@ -152,7 +152,9 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
     {broken: true, code: 2, want: "lsp-serve: request panicked: broken host"},
     {want: "no-var"},
     {text: "export const a = 1;\n", broken: true, code: 2, want: "lsp-serve: request panicked: broken host"},
-    {want: `"result":{"document":[]}`},
+    // The project rules of the package are registered, so their empty answer
+    // stands beside the document's.
+    {want: `"result":{"document":[]`},
   } {
     line := step.line
     if line == "" {

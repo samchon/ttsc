@@ -103,6 +103,20 @@ const RACES: IRace[] = [
     change: write("project/own/entry.cjs"),
   },
   {
+    name: "a missing folder of an entry",
+    files: {
+      "project/node_modules/dep/package.json": '{"main":"./lib/entry.js"}',
+    },
+    request: "dep",
+    change: write("project/node_modules/dep/lib/entry.js"),
+  },
+  {
+    name: "a missing folder of a module",
+    files: { "project/node_modules/dep/package.json": "{}" },
+    request: "dep/lib/entry.js",
+    change: write("project/node_modules/dep/lib/entry.js"),
+  },
+  {
     name: "a file before its directory",
     files: { "project/rules/index.js": "" },
     request: "./rules",

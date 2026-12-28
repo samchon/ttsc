@@ -371,8 +371,12 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     } catch (error) {
       // A config may catch a failed request and go on without the module. The
       // places that were searched then decide the answer as much as a module
-      // that was found.
-      if (search !== undefined) recordPlaces(failedPlaces(search), [parent]);
+      // that was found. A folder that is new takes the walk past the one that
+      // lacked it, which is then found at the end.
+      if (search !== undefined) {
+        recordPlaces(failedPlaces(search), [parent]);
+        search.owners.add(parent);
+      }
       throw error;
     }
     if (typeof resolved.url !== "string" || !resolved.url.startsWith("file:")) {
@@ -576,7 +580,8 @@ function createDependencyGraph(configUrl, resolutionRoot) {
         answers: new Map(),
         failure: undefined,
         local,
-        // The modules of the graph that asked for it and that answered.
+        // The modules of the graph that asked for it, answered or not, and those
+        // that answered.
         owners: new Set(),
         walk,
       };
@@ -1126,9 +1131,9 @@ function createDependencyGraph(configUrl, resolutionRoot) {
     }));
   }
 
-  // recordMovedPlaces records what a walk read ahead of an answer, the answer
-  // left out and something has changed since. Each such place is read once more,
-  // however many requests share it.
+  // recordMovedPlaces records what a walk read ahead of the resolver, the walk
+  // behind it left out and something has changed since. Each such place is read
+  // once more, however many requests share it.
   function recordMovedPlaces() {
     const moved = new Map();
     for (const { ahead, owners } of searches.values()) {
