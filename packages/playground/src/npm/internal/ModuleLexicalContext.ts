@@ -22,8 +22,8 @@ import type { ModuleToken } from "./ModuleToken";
  * as a division. A label counts only behind a semicolon or a block.
  *
  * @evidence contracts/common.md#principled-implementation Every token moves one position by the grammar of ECMAScript and TypeScript, and each open delimiter remembers what follows its end.
- * @evidence contracts/common.md#clear-and-simple-design One position and one stack of frames answer for the slash and for the brace, so the two cannot disagree.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No list of previous tokens stands for a rule; what the class cannot tell is stated as a limit.
+ * @evidence contracts/common.md#clear-and-simple-design One position and one stack of frames answer for the slash and for the brace, so the two cannot disagree; whether a slash opens a regular expression is one comparison of the position.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No list of previous tokens stands for a rule and the previous character is never asked, since neither decides; what the class cannot tell is stated as a limit.
  * @evidence contracts/common.md#meaningful-documentation Native prose defines the four positions, the reason of the block rule and the known limits.
  */
 export class ModuleLexicalContext {
@@ -44,10 +44,7 @@ export class ModuleLexicalContext {
   /**
    * Whether a slash opens a regular expression here.
    *
-   * @evidence contracts/common.md#principled-implementation Only a finished value or name can be divided.
-   * @evidence contracts/common.md#clear-and-simple-design The answer is one comparison of the position.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The previous character is never asked, since it does not decide.
-   * @evidence contracts/common.md#meaningful-documentation The summary states the question.
+   * Only a finished value or name can be divided.
    */
   public get regexAllowed(): boolean {
     return this.position !== "operator";

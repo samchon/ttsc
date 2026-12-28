@@ -1,3 +1,4 @@
+import type { IQuotedString } from "./IQuotedString";
 import { isLineTerminator } from "./isLineTerminator";
 import { skipQuoted } from "./skipQuoted";
 
@@ -16,7 +17,7 @@ export function readQuotedString(
   source: string,
   start: number,
   quote: string,
-): readQuotedString.IResult {
+): IQuotedString {
   let value = "";
   for (let index = start + 1; index < source.length; ) {
     const character = source[index]!;
@@ -101,23 +102,6 @@ export function readQuotedString(
   }
   return { end: source.length, value: null };
 }
-export namespace readQuotedString {
-  /**
-   * What one quoted literal says.
-   *
-   * @evidence contracts/common.md#principled-implementation Null separates a malformed literal from an empty string.
-   * @evidence contracts/common.md#clear-and-simple-design The record holds what the lexer needs to go on.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Both members come from the literal itself.
-   * @evidence contracts/common.md#meaningful-documentation Each member states its meaning.
-   */
-  export interface IResult {
-    /** The index behind the literal. */
-    end: number;
-
-    /** The StringValue, or null when the literal is malformed. */
-    value: string | null;
-  }
-}
 
 const SIMPLE_STRING_ESCAPES: Readonly<Record<string, string>> = {
   "'": "'",
@@ -135,7 +119,7 @@ function invalidQuotedString(
   source: string,
   start: number,
   quote: string,
-): readQuotedString.IResult {
+): IQuotedString {
   const end = skipQuoted(source, start, quote);
   return {
     end: end < source.length && source[end] === quote ? end + 1 : end,

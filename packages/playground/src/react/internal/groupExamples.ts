@@ -1,4 +1,5 @@
 import type { IPlaygroundExample } from "../../structures/IPlaygroundExample";
+import type { IExampleGroup } from "./IExampleGroup";
 
 /**
  * Collect the examples of the menu by group, with the heading of each group.
@@ -16,7 +17,7 @@ import type { IPlaygroundExample } from "../../structures/IPlaygroundExample";
 export function groupExamples(
   examples: readonly IPlaygroundExample[],
   labels: Readonly<Record<string, string>> = {},
-): groupExamples.IGroup[] {
+): IExampleGroup[] {
   const groups = new Map<string, IPlaygroundExample[]>();
   for (const example of examples) {
     const key = example.group ?? "Examples";
@@ -29,24 +30,4 @@ export function groupExamples(
     label: Object.hasOwn(labels, key) ? (labels[key] ?? key) : key,
     items,
   }));
-}
-export namespace groupExamples {
-  /**
-   * One group of the menu.
-   *
-   * @evidence contracts/common.md#principled-implementation The key identifies the group, because two groups can have the same label.
-   * @evidence contracts/common.md#clear-and-simple-design The record holds what the menu draws and nothing about its state.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every member comes from the examples and labels of the site.
-   * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes the key from the heading.
-   */
-  export interface IGroup {
-    /** The `group` of its examples, unique in the menu. */
-    key: string;
-
-    /** The heading that the menu shows. */
-    label: string;
-
-    /** At least one example. */
-    items: IPlaygroundExample[];
-  }
 }
