@@ -1165,9 +1165,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-string-raw"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `String#replaceAll(literal, replacement)` over `replace(/literal/g,
-   * replacement)` for fixed patterns, `/\./g` included, without
-   * case-insensitive or sticky flags.
+   * Prefer `text.replaceAll(pattern, value)` over `text.replace(pattern,
+   * value)` when the pattern is a regular expression with the flag `g`. A
+   * pattern that stands for one fixed text becomes a string, also in a call of
+   * `replaceAll`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-string-replace-all.md
    */

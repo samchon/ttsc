@@ -17,7 +17,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Each subtest calls the real Engine.Run through the shared snapshot finding helper for captureStackTrace, relative URL, string slice and regexp replacement recommendations; no subprocess producer is used.
 // @evidence contracts/testing.md#independent-expectations Authored report booleans and source-line expectations cover stack-filter and URL inputs, UTF16 slice-unit boundaries, and regexp flags. No expected finding or length is computed from the lint implementation; this body does not execute Node or compare rewritten JavaScript results.
-// @evidence contracts/testing.md#distinguishing-cases Own-constructor versus external frame filtering, directory versus file URL bases, ASCII/BMP/astral/combining/lone-surrogate lengths, and global plain versus insensitive/sticky regexp flags own adjacent positive and negative boundaries.
+// @evidence contracts/testing.md#distinguishing-cases Own-constructor versus external frame filtering, directory versus file URL bases, ASCII/BMP/astral/combining/lone-surrogate lengths, and global versus nonglobal regexp flags, with a pattern of fixed text versus any other under `replaceAll`, own adjacent positive and negative boundaries.
 // @evidence contracts/testing.md#execution-ownership This single discoverable rules Go entry runs all named rows in one process with the real parser/Engine helpers and the helpers' checker lane when selected; each t.Run preserves independent failure identity without installation, native host or canned frames.
 func TestUnicornKnownBoundaryObservations(t *testing.T) {
   check := func(name, rule, prefix, expression string, report bool) {
@@ -96,14 +96,16 @@ func TestUnicornKnownBoundaryObservations(t *testing.T) {
     name, expression string
     report           bool
   }{
-    {"insensitive", `'aA'.replace(/a/gi,'x');`, false},
-    {"sticky", `'baa'.replace(/a/gy,'x');`, false},
+    {"insensitive", `'aA'.replace(/a/gi,'x');`, true},
+    {"sticky", `'baa'.replace(/a/gy,'x');`, true},
     {"global", `'baa'.replace(/a/g,'x');`, true},
     {"multiline", `'baa'.replace(/a/gm,'x');`, true},
     {"unicode", `'baa'.replace(/a/gu,'x');`, true},
     {"dotall", `'baa'.replace(/a/gs,'x');`, true},
     {"nonglobal", `'aA'.replace(/a/i,'x');`, false},
-    {"nonliteral-pattern", `'aba'.replace(/a.b/g,'x');`, false},
+    {"nonliteral-pattern", `'aba'.replace(/a.b/g,'x');`, true},
+    {"nonliteral-pattern-under-its-method", `'aba'.replaceAll(/a.b/g,'x');`, false},
+    {"insensitive-under-its-method", `'aA'.replaceAll(/a/gi,'x');`, false},
   } {
     check("replace/"+row.name, replaceRule, "", row.expression, row.report)
   }

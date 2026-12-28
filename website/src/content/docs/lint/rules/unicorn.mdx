@@ -126,7 +126,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-single-call`](#rule-unicorn-prefer-single-call): Prefer a single `push`, `unshift`, `classList.add`, `classList.remove` or `importScripts` with multiple arguments.
 - [`unicorn/prefer-spread`](#rule-unicorn-prefer-spread): Prefer spread over a single-argument `Array.from`.
 - [`unicorn/prefer-string-raw`](#rule-unicorn-prefer-string-raw): Prefer `String.raw` for path literals and other strings.
-- [`unicorn/prefer-string-replace-all`](#rule-unicorn-prefer-string-replace-all): Prefer `String#replaceAll(literal, replacement)` over `replace(/literal/g, replacement)`.
+- [`unicorn/prefer-string-replace-all`](#rule-unicorn-prefer-string-replace-all): Prefer `text.replaceAll()` over `text.replace()` with a global pattern.
 - [`unicorn/prefer-string-slice`](#rule-unicorn-prefer-string-slice): Prefer `String#slice` over the deprecated `substr` / `substring`.
 - [`unicorn/prefer-string-starts-ends-with`](#rule-unicorn-prefer-string-starts-ends-with): Prefer `String#startsWith` / `String#endsWith` over equivalent `RegExp#test` and slice-then-compare idioms.
 - [`unicorn/prefer-string-trim-start-end`](#rule-unicorn-prefer-string-trim-start-end): Prefer `String#trimStart` / `String#trimEnd` over the deprecated `trimLeft` / `trimRight`.
@@ -2173,7 +2173,9 @@ const q = "C:\\Users\tme";
 
 ### `unicorn/prefer-string-replace-all`
 
-Prefer `String#replaceAll(literal, replacement)` over `replace(/literal/g, replacement)` when the pattern stands for one fixed text, as `/\./g` does. The flags `i` and `y` have no string form and are not reported.
+Prefer `text.replaceAll(pattern, value)` over `text.replace(pattern, value)` when the pattern is a regular expression with the flag `g`: a literal, a `RegExp` with its flags written out, or a constant that holds one of them.
+
+The fix writes `replaceAll`. A literal that stands for one fixed text, as `/\./g` does, becomes a string, also in a call that already says `replaceAll`. A pattern with another flag than `g`, `u` and `v` stays a regular expression.
 
 Example:
 

@@ -327,5 +327,14 @@
     "failures": [
       "unicorn/numeric-separators-style: expected at least one applied fix"
     ]
+  },
+  {
+    "issue": 3778,
+    "tests": [
+      "packages/lint/linthost/unicorn_prefer_string_replace_all_agrees_with_upstream_test.go"
+    ],
+    "failures": [
+      "unicorn/prefer-string-replace-all: expected at least one finding"
+    ]
   }
 ]
