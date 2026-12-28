@@ -14,7 +14,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * import, and such an entry must not hide the next one.
  *
  * 1. Put each foreign value before two string aliases.
- * 2. Assert the paths equal those of the string aliases alone.
+ * 2. Assert the paths equal those of the string aliases alone, and do the same for
+ *    an empty text, which is also dropped without a notice.
  * 3. Put a pattern of this realm there, and assert it hides the name it matches.
  *
  * @evidence contracts/testing.md#behavioral-verification createAliasPaths translates one authored alias list for each foreign value.
@@ -49,6 +50,16 @@ export function test_alias_paths_ignore_an_entry_vite_cannot_match(): void {
         own,
       ),
     );
+  // A key of `paths` cannot be empty, so this entry has no translation.
+  ledger.row("an empty text", () =>
+    assert.deepEqual(
+      createAliasPaths(
+        [{ find: "", replacement: target }, ...declared],
+        (text) => assert.fail(text),
+      ),
+      own,
+    ),
+  );
   ledger.row("a pattern of this realm", () =>
     assert.deepEqual(
       createAliasPaths([{ find: /^@x/, replacement: target }, ...declared]),

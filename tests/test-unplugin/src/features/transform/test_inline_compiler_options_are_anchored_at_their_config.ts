@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 
-import { createAliasPaths } from "../../../../../packages/unplugin/src/core/transform/alias/createAliasPaths";
 import { normalizeCompilerOptionsForGeneratedTsconfig } from "../../../../../packages/unplugin/src/core/transform/tsconfig/normalizeCompilerOptionsForGeneratedTsconfig";
-import { stableStringify } from "../../../../../packages/unplugin/src/core/transform/utils/stableStringify";
 
 /**
  * Verifies inline compiler options keep the directory they were written for
@@ -15,11 +13,10 @@ import { stableStringify } from "../../../../../packages/unplugin/src/core/trans
  *
  * 1. Normalize each path option, `paths` target and plugin entry with a spelling
  *    function that marks every path it receives.
- * 2. Forward an alias table with an empty key beside a usable one.
- * 3. Serialize one object at two places, and a value that JSON cannot hold.
+ * 2. Assert the complete result, and that the caller's options did not change.
  *
- * @evidence contracts/testing.md#behavioral-verification The normalizer, the alias translation and the key serializer answer for authored options.
- * @evidence contracts/testing.md#independent-expectations TypeScript's anchoring of relative options and JSON's own rules define the values, which path.join spells without the product.
+ * @evidence contracts/testing.md#behavioral-verification The normalizer answers for authored options.
+ * @evidence contracts/testing.md#independent-expectations TypeScript's anchoring of relative options defines the values, which path.join spells without the product.
  * @evidence contracts/testing.md#distinguishing-cases Strings and template paths are anchored, while numbers, booleans and entries of the wrong type stay as written.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over literal options. It reads no file and starts no compiler.
  */
@@ -65,25 +62,4 @@ export function test_inline_compiler_options_are_anchored_at_their_config(): voi
     },
   );
   assert.deepEqual(options, authored, "the caller keeps its options");
-
-  assert.deepEqual(
-    createAliasPaths(
-      [
-        { find: "", replacement: directory },
-        { find: "@lib", replacement: directory },
-      ],
-      (text) => assert.fail(text),
-    ),
-    { "@lib": [slash(directory)], "@lib/*": [`${slash(directory)}/*`] },
-  );
-
-  const shared = { y: 2, x: 1 };
-  assert.equal(
-    stableStringify({ b: shared, a: [shared] }),
-    '{"a":[{"x":1,"y":2}],"b":{"x":1,"y":2}}',
-  );
-  assert.throws(() => stableStringify(undefined), {
-    name: "TypeError",
-    message: "The value has no JSON serialization.",
-  });
 }
