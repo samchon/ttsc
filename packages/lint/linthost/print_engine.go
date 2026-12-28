@@ -163,13 +163,7 @@ func Print(doc Doc, opts PrintOptions) string {
   if opts.TabWidth <= 0 {
     opts.TabWidth = 2
   }
-  if opts.EndOfLine == "" {
-    opts.EndOfLine = "lf"
-  }
-  newline := "\n"
-  if opts.EndOfLine == "crlf" {
-    newline = "\r\n"
-  }
+  newline := lineBreakNamed(opts.EndOfLine)
 
   var out strings.Builder
   col := opts.StartingColumn

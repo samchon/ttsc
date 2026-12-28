@@ -234,7 +234,7 @@ func breaksAt(src string, pos int) bool {
 func (s *lineSplitter) insert(pos, end int, indent bool) {
   if s.newline == "" {
     layout := loadFormatLayout(s.ctx)
-    depth := lineLeadingIndent(s.ctx.File, s.start, layout.tabWidth) / layout.tabWidth
+    depth := lineLeadingIndent(s.ctx.File, s.start, layout.TabWidth) / layout.TabWidth
     s.newline = layout.eol + layout.indent(depth)
     s.continuation = s.newline + layout.indent(1)
   }

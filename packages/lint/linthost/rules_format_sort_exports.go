@@ -15,7 +15,7 @@ type formatSortExportsOptions struct {
   Order         []string `json:"order"`
   CaseSensitive bool     `json:"caseSensitive"`
   ExportedFirst *bool    `json:"exportedFirst"`
-  EndOfLine     *string  `json:"endOfLine"`
+  EndOfLine     string   `json:"endOfLine"`
 }
 
 // formatSortExports orders a module's exports in every module-like statement
@@ -78,10 +78,6 @@ var formatSortExportsOptionsCache = newRuleOptionsCache(func(rawPayload json.Raw
   if len(order) == 0 {
     order = defaultImportOrder
   }
-  eol := "\n"
-  if raw.EndOfLine != nil && *raw.EndOfLine == "crlf" {
-    eol = "\r\n"
-  }
   groups, err := parseImportOrder(order)
   if err != nil {
     return resolvedSortExportsOptions{}, err
@@ -90,7 +86,7 @@ var formatSortExportsOptionsCache = newRuleOptionsCache(func(rawPayload json.Raw
     groups:        groups,
     caseSensitive: raw.CaseSensitive,
     exportedFirst: raw.ExportedFirst == nil || *raw.ExportedFirst,
-    eol:           eol,
+    eol:           lineBreakNamed(raw.EndOfLine),
   }, nil
 })
 

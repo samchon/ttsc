@@ -49,14 +49,6 @@ import (
 // never emits a header it cannot reproduce exactly.
 type formatDeclarationHeader struct{ optionsRule }
 
-type formatDeclarationHeaderOptions struct {
-  PrintWidth    *int    `json:"printWidth"`
-  TabWidth      *int    `json:"tabWidth"`
-  UseTabs       *bool   `json:"useTabs"`
-  EndOfLine     *string `json:"endOfLine"`
-  TrailingComma string  `json:"trailingComma"`
-}
-
 func (formatDeclarationHeader) Name() string   { return "format/declaration-header" }
 func (formatDeclarationHeader) IsFormat() bool { return true }
 
@@ -131,7 +123,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  layout := loadDeclarationHeaderLayout(ctx)
+  layout := loadFormatLayout(ctx)
   // The prefix is the modifiers + keyword + name, which live between the
   // header line's first token and the name's end. Type parameters and
   // heritage are rebuilt separately, so anything after the name (incl.
@@ -156,7 +148,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   }
 
   base := src[lineStartOffset(ctx.File, headerStart):headerStart]
-  startCol := visualWidth(base, layout.tabWidth)
+  startCol := visualWidth(base, layout.TabWidth)
   flat := prefix + flatTypeParams(paramTexts) + flatHeritage(clauses) + " {"
   region := src[headerStart : bracePos+1]
 
@@ -172,7 +164,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   }
 
   var target string
-  if startCol+visualWidth(flat, layout.tabWidth)+flatExtra <= layout.printWidth {
+  if startCol+visualWidth(flat, layout.TabWidth)+flatExtra <= layout.PrintWidth {
     target = flat
   } else if t, ok2 := singleGenericHeritageHeader(src, base, prefix, typeParams, heritage, layout); ok2 {
     // A lone heritage clause whose single generic type has two or more type
@@ -198,49 +190,6 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     "Reflow class/interface header to match Prettier.",
     TextEdit{Pos: headerStart, End: bracePos + 1, Text: target},
   )
-}
-
-// declarationHeaderLayout bundles the resolved width/indent settings.
-type declarationHeaderLayout struct {
-  printWidth int
-  tabWidth   int
-  oneLevel   string
-  // eol is the newline the reflow builders synthesize. It mirrors
-  // loadFormatLayout: `"\n"` by default, `"\r\n"` under endOfLine:"crlf",
-  // so a reflowed CRLF header stays consistently CRLF instead of gaining
-  // lone LFs.
-  eol string
-  // typeParamComma puts a comma behind the last type parameter of a broken list.
-  typeParamComma bool
-}
-
-func (l declarationHeaderLayout) indent(base string, depth int) string {
-  return base + strings.Repeat(l.oneLevel, depth)
-}
-
-var formatDeclarationHeaderOptionsCache = newJSONOptionsCache[formatDeclarationHeaderOptions](nil)
-
-func loadDeclarationHeaderLayout(ctx *Context) declarationHeaderLayout {
-  opts, _ := formatDeclarationHeaderOptionsCache.getForContext(ctx)
-  l := declarationHeaderLayout{
-    printWidth: 80, tabWidth: 2, oneLevel: "  ", eol: "\n",
-    typeParamComma: opts.TrailingComma != "none",
-  }
-  if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
-    l.printWidth = *opts.PrintWidth
-  }
-  if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    l.tabWidth = *opts.TabWidth
-  }
-  if opts.UseTabs != nil && *opts.UseTabs {
-    l.oneLevel = "\t"
-  } else if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    l.oneLevel = strings.Repeat(" ", *opts.TabWidth)
-  }
-  if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
-    l.eol = "\r\n"
-  }
-  return l
 }
 
 // heritageClauseText pairs a clause keyword with its type texts.
@@ -351,7 +300,7 @@ func brokenDeclarationHeader(
   typeParams *shimast.NodeList,
   paramTexts []string,
   clauses []heritageClauseText,
-  layout declarationHeaderLayout,
+  layout formatLayout,
   brace string,
   emptyBody bool,
   isClass bool,
@@ -398,26 +347,26 @@ func interfaceHeritageOnOwnLine(isClass bool, clauses []heritageClauseText) bool
 //
 // A brace on the line of the last clause counts against the width of that
 // clause, and so does the `}` that follows it when the body is empty.
-func clausesHeader(prefix string, clauses []heritageClauseText, layout declarationHeaderLayout, base, brace string, emptyBody bool) string {
+func clausesHeader(prefix string, clauses []heritageClauseText, layout formatLayout, base, brace string, emptyBody bool) string {
   var b strings.Builder
   b.WriteString(prefix)
   for ci, c := range clauses {
-    line := layout.indent(base, 1) + c.keyword
+    line := base + layout.indent(1) + c.keyword
     b.WriteString(layout.eol)
     b.WriteString(line)
     inline := " " + strings.Join(c.types, ", ")
-    width := visualWidth(line+inline, layout.tabWidth)
+    width := visualWidth(line+inline, layout.TabWidth)
     if ci == len(clauses)-1 && !strings.HasPrefix(brace, layout.eol) {
-      width += visualWidth(brace, layout.tabWidth)
+      width += visualWidth(brace, layout.TabWidth)
       if emptyBody {
         width++
       }
     }
-    if width <= layout.printWidth {
+    if width <= layout.PrintWidth {
       b.WriteString(inline)
       continue
     }
-    separator := layout.eol + layout.indent(base, 2)
+    separator := layout.eol + base + layout.indent(2)
     b.WriteString(separator)
     b.WriteString(strings.Join(c.types, ","+separator))
   }
@@ -448,7 +397,7 @@ func clausesHeader(prefix string, clauses []heritageClauseText, layout declarati
 // On a second pass the rewritten type spans multiple lines, so
 // heritageClauseInfos abstains before this point and the broken form is a
 // stable fixed point.
-func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.NodeList, heritage []*shimast.Node, layout declarationHeaderLayout) (string, bool) {
+func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.NodeList, heritage []*shimast.Node, layout formatLayout) (string, bool) {
   if typeParams != nil && len(typeParams.Nodes) > 0 {
     return "", false
   }
@@ -487,7 +436,7 @@ func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.N
     return "", false
   }
 
-  indent := layout.indent(base, 1)
+  indent := base + layout.indent(1)
   list := indent + strings.Join(args, ","+layout.eol+indent)
   return prefix + " " + shimscanner.TokenToString(clause.Token) + " " + typeName + anglesAround(list, base, layout.eol) + " {", true
 }
@@ -534,14 +483,14 @@ func typeParamExplodeHeader(
   prefix string,
   typeParams *shimast.NodeList,
   clauses []heritageClauseText,
-  layout declarationHeaderLayout,
+  layout formatLayout,
   isClass bool,
 ) string {
-  indent := layout.indent(base, 1)
+  indent := base + layout.indent(1)
   params := make([]string, len(typeParams.Nodes))
   for i, p := range typeParams.Nodes {
     comma := ""
-    if layout.typeParamComma || i < len(typeParams.Nodes)-1 {
+    if layout.TrailingComma != "none" || i < len(typeParams.Nodes)-1 {
       comma = ","
     }
     params[i] = renderExplodedTypeParam(src, p, layout, indent, comma)
@@ -561,7 +510,7 @@ func typeParamExplodeHeader(
 // renderExplodedTypeParam renders one type parameter and the comma behind it on
 // its indented line, breaking after `=` when `name extends C = Default`
 // overflows.
-func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHeaderLayout, paramIndent, comma string) string {
+func renderExplodedTypeParam(src string, p *shimast.Node, layout formatLayout, paramIndent, comma string) string {
   start := shimscanner.SkipTrivia(src, p.Pos())
   end := p.End()
   if start < 0 || end < start || end > len(src) {
@@ -572,8 +521,8 @@ func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHead
   // Break after `=` only when the flat parameter line overflows and the
   // parameter has a default; Prettier hangs the default one level deeper.
   if decl != nil && decl.DefaultType != nil {
-    flatWidth := visualWidth(paramIndent, layout.tabWidth) + visualWidth(full, layout.tabWidth)
-    if flatWidth > layout.printWidth {
+    flatWidth := visualWidth(paramIndent, layout.TabWidth) + visualWidth(full, layout.TabWidth)
+    if flatWidth > layout.PrintWidth {
       defStart := shimscanner.SkipTrivia(src, decl.DefaultType.Pos())
       // Guard the slice: defStart must sit strictly inside the parameter
       // (between its name and end) for the head/default split to be sound.
@@ -581,7 +530,7 @@ func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHead
         head := strings.TrimRight(src[start:defStart], " \t") // ends in `=`
         def := strings.TrimSpace(src[defStart:end])
         if head != "" && def != "" {
-          return paramIndent + head + layout.eol + paramIndent + layout.oneLevel + def + comma
+          return paramIndent + head + layout.eol + paramIndent + layout.indent(1) + def + comma
         }
       }
     }

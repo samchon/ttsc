@@ -1,8 +1,6 @@
 package linthost
 
 import (
-  "strings"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -37,16 +35,6 @@ import (
 // Idempotent: once each statement is alone on its line, step 2 abstains
 // for all of them and the rule emits nothing.
 type formatStatementSplit struct{ optionsRule }
-
-// formatStatementSplitOptions carries the indentation + EOL settings the
-// rule needs to synthesize the inserted line break. The JSON tags match
-// the `format` block keys the config layer mirrors in (see
-// `expandFormatBlock` in config_format.go).
-type formatStatementSplitOptions struct {
-  TabWidth  *int    `json:"tabWidth"`
-  UseTabs   *bool   `json:"useTabs"`
-  EndOfLine *string `json:"endOfLine"`
-}
 
 func (formatStatementSplit) Name() string   { return "format/statement-split" }
 func (formatStatementSplit) IsFormat() bool { return true }
@@ -216,49 +204,6 @@ func gapHasComment(src string, start, end int) bool {
     }
   }
   return false
-}
-
-// formatLayout is the resolved indentation + EOL snapshot the structural
-// format rules share. Defaults match Prettier: 2-space indent, spaces
-// (not tabs), LF newlines.
-type formatLayout struct {
-  tabWidth int
-  useTabs  bool
-  eol      string
-}
-
-// indent returns the indentation string for `depth` nesting levels:
-// `depth` tab characters when useTabs, otherwise `depth * tabWidth`
-// spaces.
-func (l formatLayout) indent(depth int) string {
-  if depth <= 0 {
-    return ""
-  }
-  if l.useTabs {
-    return strings.Repeat("\t", depth)
-  }
-  return strings.Repeat(" ", depth*l.tabWidth)
-}
-
-// loadFormatLayout decodes the shared tabWidth/useTabs/endOfLine options
-// used by `format/statement-split` and `format/indent` and applies the
-// Prettier defaults. Both rules carry the identical option struct shape,
-// so the decode is funneled through the statement-split option struct.
-var formatStatementSplitOptionsCache = newJSONOptionsCache[formatStatementSplitOptions](nil)
-
-func loadFormatLayout(ctx *Context) formatLayout {
-  opts, _ := formatStatementSplitOptionsCache.getForContext(ctx)
-  layout := formatLayout{tabWidth: 2, useTabs: false, eol: "\n"}
-  if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    layout.tabWidth = *opts.TabWidth
-  }
-  if opts.UseTabs != nil {
-    layout.useTabs = *opts.UseTabs
-  }
-  if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
-    layout.eol = "\r\n"
-  }
-  return layout
 }
 
 func init() {

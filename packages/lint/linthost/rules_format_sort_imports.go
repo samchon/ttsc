@@ -38,7 +38,7 @@ type formatSortImportsOptions struct {
   CaseSensitive            bool     `json:"caseSensitive"`
   CombineTypeAndValue      bool     `json:"combineTypeAndValue"`
   UnsafeSortRuntimeImports bool     `json:"unsafeSortRuntimeImports"`
-  EndOfLine                *string  `json:"endOfLine"`
+  EndOfLine                string   `json:"endOfLine"`
 }
 
 // defaultImportOrder is used when the user supplies no `order`: Node built-ins,
@@ -191,16 +191,12 @@ var formatSortImportsOptionsCache = newRuleOptionsCache(func(rawPayload json.Raw
   if err != nil {
     return resolvedSortImportsOptions{}, err
   }
-  eol := "\n"
-  if raw.EndOfLine != nil && *raw.EndOfLine == "crlf" {
-    eol = "\r\n"
-  }
   return resolvedSortImportsOptions{
     groups:                   groups,
     caseSensitive:            raw.CaseSensitive,
     combineTypeAndValue:      raw.CombineTypeAndValue,
     unsafeSortRuntimeImports: raw.UnsafeSortRuntimeImports,
-    eol:                      eol,
+    eol:                      lineBreakNamed(raw.EndOfLine),
   }, nil
 })
 

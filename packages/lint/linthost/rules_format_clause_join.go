@@ -49,19 +49,6 @@ import (
 // write, and the rule abstains.
 type formatClauseJoin struct{ optionsRule }
 
-// formatClauseJoinOptions mirrors the printWidth/indent keys the rule
-// needs to decide whether the joined line fits. The config layer mirrors
-// `format.printWidth`/`tabWidth`/`useTabs` into this rule's option blob
-// (see expandFormatBlock).
-type formatClauseJoinOptions struct {
-  PrintWidth *int    `json:"printWidth"`
-  TabWidth   *int    `json:"tabWidth"`
-  UseTabs    *bool   `json:"useTabs"`
-  EndOfLine  *string `json:"endOfLine"`
-}
-
-var formatClauseJoinOptionsCache = newJSONOptionsCache[formatClauseJoinOptions](nil)
-
 func (formatClauseJoin) Name() string   { return "format/clause-join" }
 func (formatClauseJoin) IsFormat() bool { return true }
 
@@ -84,18 +71,10 @@ func (formatClauseJoin) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  opts, _ := formatClauseJoinOptionsCache.getForContext(ctx)
-  printWidth := 80
-  if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
-    printWidth = *opts.PrintWidth
-  }
-  tabWidth := 2
-  if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    tabWidth = *opts.TabWidth
-  }
+  layout := loadFormatLayout(ctx)
   src := ctx.File.Text()
   for _, target := range clauseControlledBodies(node) {
-    joinClauseBody(ctx, src, node, target, printWidth, tabWidth)
+    joinClauseBody(ctx, src, node, target, layout)
   }
 }
 
@@ -167,8 +146,7 @@ func joinClauseBody(
   src string,
   node *shimast.Node,
   target clauseJoinTarget,
-  printWidth int,
-  tabWidth int,
+  layout formatLayout,
 ) {
   body := target.body
   if body == nil {
@@ -230,9 +208,9 @@ func joinClauseBody(
     if strings.ContainsRune(src[bodyStart:bodyEnd], '\n') {
       return
     }
-    joined := visualWidth(src[headerLineStart:gapStart], tabWidth) + 1 +
-      visualWidth(src[bodyStart:bodyEnd], tabWidth)
-    if joined > printWidth {
+    joined := visualWidth(src[headerLineStart:gapStart], layout.TabWidth) + 1 +
+      visualWidth(src[bodyStart:bodyEnd], layout.TabWidth)
+    if joined > layout.PrintWidth {
       return
     }
   }
@@ -243,7 +221,7 @@ func joinClauseBody(
   // body; the others already abstained above.
   if strings.ContainsRune(src[bodyStart:bodyEnd], '\n') {
     edits = append(edits, reindentJoinedClauseBody(
-      ctx, src, headerLineStart, bodyStart, bodyEnd, loadFormatLayout(ctx),
+      ctx, src, headerLineStart, bodyStart, bodyEnd, layout,
     )...)
   }
   ctx.ReportRangeFix(
@@ -285,8 +263,8 @@ func reindentJoinedClauseBody(
     headerIndentEnd++
   }
   bodyLineStart := lineStartOffset(ctx.File, bodyStart)
-  delta := visualWidth(src[headerLineStart:headerIndentEnd], layout.tabWidth) -
-    visualWidth(src[bodyLineStart:bodyStart], layout.tabWidth)
+  delta := visualWidth(src[headerLineStart:headerIndentEnd], layout.TabWidth) -
+    visualWidth(src[bodyLineStart:bodyStart], layout.TabWidth)
   if delta == 0 {
     return nil
   }
@@ -306,7 +284,7 @@ func reindentJoinedClauseBody(
     if indentEnd >= bodyEnd || src[indentEnd] == '\n' || src[indentEnd] == '\r' {
       continue // a blank line carries no column
     }
-    width := visualWidth(src[lineStart:indentEnd], layout.tabWidth) + delta
+    width := visualWidth(src[lineStart:indentEnd], layout.TabWidth) + delta
     if width < 0 {
       continue
     }
@@ -326,12 +304,12 @@ func clauseJoinIndentOfWidth(layout formatLayout, width int) string {
   if width <= 0 {
     return ""
   }
-  if layout.useTabs && layout.tabWidth > 0 {
+  if layout.UseTabs {
     // A width that is not a whole number of tabs keeps the remainder in spaces
     // rather than dropping every tab, which is the respacing this render exists
     // to prevent.
-    return layout.indent(width/layout.tabWidth) +
-      strings.Repeat(" ", width%layout.tabWidth)
+    return layout.indent(width/layout.TabWidth) +
+      strings.Repeat(" ", width%layout.TabWidth)
   }
   return strings.Repeat(" ", width)
 }

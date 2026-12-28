@@ -47,27 +47,6 @@ import (
 // is mature.
 type formatPrintWidth struct{ optionsRule }
 
-// formatPrintWidthOptions mirrors `TtscLintRuleOptions.PrintWidth`.
-//
-// TrailingComma reaches this rule because the printer's reflow decides
-// whether to emit a trailing comma on every multi-line list, and that
-// decision must match the user's `format.trailingComma` setting or the
-// reflow oscillates against `format/trailing-comma` on every cascade
-// pass. The config layer mirrors `format.trailingComma` into both
-// rules' option blobs (see `expandFormatBlock` in config_format.go).
-// BracketSpacing is mirrored for the same reason, against
-// `format/bracket-spacing`.
-type formatPrintWidthOptions struct {
-  PrintWidth     *int    `json:"printWidth"`
-  TabWidth       *int    `json:"tabWidth"`
-  UseTabs        *bool   `json:"useTabs"`
-  EndOfLine      *string `json:"endOfLine"`
-  TrailingComma  *string `json:"trailingComma"`
-  BracketSpacing *bool   `json:"bracketSpacing"`
-}
-
-var formatPrintWidthOptionsCache = newJSONOptionsCache[formatPrintWidthOptions](nil)
-
 func (formatPrintWidth) Name() string   { return "format/print-width" }
 func (formatPrintWidth) IsFormat() bool { return true }
 
@@ -111,24 +90,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   if isReflowKind(node.Kind) && hasReflowAncestor(node) && !isNamedImportWithAttributes(node) {
     return
   }
-  opts, _ := formatPrintWidthOptionsCache.getForContext(ctx)
-  printOpts := DefaultPrintOptions()
-  if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
-    printOpts.PrintWidth = *opts.PrintWidth
-  }
-  if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    printOpts.TabWidth = *opts.TabWidth
-  }
-  if opts.UseTabs != nil {
-    printOpts.UseTabs = *opts.UseTabs
-  }
-  if opts.EndOfLine != nil {
-    printOpts.EndOfLine = *opts.EndOfLine
-  }
-  if opts.TrailingComma != nil {
-    printOpts.TrailingComma = *opts.TrailingComma
-  }
-  printOpts.TightBraces = opts.BracketSpacing != nil && !*opts.BracketSpacing
+  printOpts := loadFormatLayout(ctx).PrintOptions
 
   src := ctx.File.Text()
   start := shimscanner.SkipTrivia(src, node.Pos())

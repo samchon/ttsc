@@ -29,16 +29,6 @@ import (
 // than the kind of line break where one falls strictly inside.
 type formatWhitespace struct{ optionsRule }
 
-// formatWhitespaceOptions carries only the EOL setting, which every line break
-// of the file takes. Indentation is irrelevant
-// here. JSON tag matches the `format` block key the config layer mirrors
-// in (see `expandFormatBlock`).
-type formatWhitespaceOptions struct {
-  EndOfLine *string `json:"endOfLine"`
-}
-
-var formatWhitespaceOptionsCache = newJSONOptionsCache[formatWhitespaceOptions](nil)
-
 func (formatWhitespace) Name() string   { return "format/whitespace" }
 func (formatWhitespace) IsFormat() bool { return true }
 func (formatWhitespace) Visits() []shimast.Kind {
@@ -63,16 +53,11 @@ func (formatWhitespace) Check(ctx *Context, node *shimast.Node) {
     normalizeSyntaxGaps(ctx, node)
     return
   }
-  opts, _ := formatWhitespaceOptionsCache.getForContext(ctx)
-  eol := "\n"
-  if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
-    eol = "\r\n"
-  }
   src := ctx.File.Text()
   if len(src) == 0 {
     return
   }
-  edits := whitespaceEdits(src, eol, sourceLayoutOf(ctx))
+  edits := whitespaceEdits(src, loadFormatLayout(ctx).eol, sourceLayoutOf(ctx))
   if len(edits) == 0 {
     return
   }

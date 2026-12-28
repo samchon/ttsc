@@ -28,17 +28,6 @@ import (
 // skipped.
 type formatParameterProperties struct{ optionsRule }
 
-// formatParameterPropertiesOptions carries the indentation + EOL settings
-// the rewrite needs. The config layer mirrors
-// format.tabWidth/useTabs/endOfLine in.
-type formatParameterPropertiesOptions struct {
-  TabWidth  *int    `json:"tabWidth"`
-  UseTabs   *bool   `json:"useTabs"`
-  EndOfLine *string `json:"endOfLine"`
-}
-
-var formatParameterPropertiesOptionsCache = newJSONOptionsCache[formatParameterPropertiesOptions](nil)
-
 func (formatParameterProperties) Name() string   { return "format/parameter-properties" }
 func (formatParameterProperties) IsFormat() bool { return true }
 
@@ -108,25 +97,12 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  opts, _ := formatParameterPropertiesOptionsCache.getForContext(ctx)
-  oneLevel := "  "
-  if opts.UseTabs != nil && *opts.UseTabs {
-    oneLevel = "\t"
-  } else if opts.TabWidth != nil && *opts.TabWidth > 0 {
-    oneLevel = strings.Repeat(" ", *opts.TabWidth)
-  }
-  // The synthesized break mirrors loadFormatLayout: `"\n"` by default,
-  // `"\r\n"` under endOfLine:"crlf", so a broken CRLF constructor keeps
-  // consistent line endings instead of gaining lone LFs.
-  eol := "\n"
-  if opts.EndOfLine != nil && *opts.EndOfLine == "crlf" {
-    eol = "\r\n"
-  }
-  inner := indent + oneLevel
+  layout := loadFormatLayout(ctx)
+  inner := indent + layout.indent(1)
 
   var b strings.Builder
   b.WriteString("(")
-  b.WriteString(eol)
+  b.WriteString(layout.eol)
   for i, p := range params {
     if p == nil {
       return
@@ -141,7 +117,7 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
     if i < len(params)-1 {
       b.WriteByte(',')
     }
-    b.WriteString(eol)
+    b.WriteString(layout.eol)
   }
   b.WriteString(indent)
   b.WriteByte(')')
