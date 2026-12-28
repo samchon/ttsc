@@ -15,11 +15,11 @@ import { walkPluginSource } from "./walkPluginSource";
  * (`takesTtscModuleEntry`). `walkPluginSource` holds these rules for the copy
  * too. The one list of these files: the cache key hashes them
  * (`computeCacheKey`), and the transform envelope reports their digest
- * (`pluginSourceDigest`) within each directory's state
- * (`pluginSourceState`), so the two cannot disagree about what a plugin's
- * source is. A consumer that keeps a digest while the metadata of these files
- * holds still, rather than reading their bytes on every proof, stats exactly
- * this list, through the `ttsc/plugin-source` entry.
+ * (`pluginSourceDigest`) within each directory's state (`pluginSourceState`),
+ * so the two cannot disagree about what a plugin's source is. A consumer that
+ * keeps a digest while the metadata of these files holds still, rather than
+ * reading their bytes on every proof, stats exactly this list, through the
+ * `ttsc/plugin-source` entry.
  *
  * Selection follows ttsc's declared naming policy, not Go's EmbedFiles. Data
  * under excluded names or directories is omitted even when a raw Go package can

@@ -5,8 +5,8 @@ const told = new Set<string>();
  * Tell in one line that a package lies at a path that is no text, so the search
  * went on without it (samchon/ttsc#3837).
  *
- * One run searches the same package several times and gives the same answer each
- * time, so a package is told once for the file that asks for it.
+ * One run searches the same package several times and gives the same answer
+ * each time, so a package is told once for the file that asks for it.
  *
  * @param specifier The request, whose package is named.
  * @param from The file whose package was searched for.

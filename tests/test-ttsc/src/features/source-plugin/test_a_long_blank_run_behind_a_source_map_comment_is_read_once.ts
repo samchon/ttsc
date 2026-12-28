@@ -7,8 +7,8 @@ import { withinTimeLimit } from "../../../../utils/src/internal/withinTimeLimit"
  * Verifies the comparison of two emits reads a long run of blanks behind a
  * source-map comment once.
  *
- * Two neighboring quantifiers that both accept a blank divide a run of blanks at
- * every place of it before they refuse the text, so the time grew with the
+ * Two neighboring quantifiers that both accept a blank divide a run of blanks
+ * at every place of it before they refuse the text, so the time grew with the
  * square of the run.
  *
  * 1. Put a million blanks between the comment and a line that runs. Equal texts

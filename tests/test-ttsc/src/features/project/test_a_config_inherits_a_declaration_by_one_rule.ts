@@ -13,8 +13,8 @@ import { assert, path } from "../../internal/project-unit";
  * Both readers followed `extends` with a copy of the rule, and the copies gave
  * different answers for a `null` and for the name `jsconfig.json`.
  *
- * 1. Ask for an option and for a list under each arrangement of own and
- *    inherited declarations.
+ * 1. Ask for an option and for a list under each arrangement of own and inherited
+ *    declarations.
  * 2. Carry a cleared value through two configs, and count the bases asked.
  * 3. Ask which configs allow JavaScript by their name.
  * 4. Read each shape that an `extends` value can have.

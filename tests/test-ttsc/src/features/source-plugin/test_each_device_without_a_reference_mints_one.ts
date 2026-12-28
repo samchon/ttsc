@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. List the directories a mint considers by itself. The environment of the unit
  *    worker names its own folder alone, so a second drive or `/tmp` never
  *    appears.
- * 3. Mint twice in the real temporary folder. One private directory serves both and
- *    holds no probe afterwards.
+ * 3. Mint twice in the real temporary folder. One private directory serves both
+ *    and holds no probe afterwards.
  *
  * @evidence contracts/testing.md#behavioral-verification The production mint writes and removes real probes, and its references and the directories it leaves are read.
  * @evidence contracts/testing.md#independent-expectations The device of each directory is authored, so the case knows which one needs a reference.

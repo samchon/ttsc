@@ -27,8 +27,8 @@ import { HostProcessStart } from "./HostProcessStart";
  * Darwin refuses a start whose descriptors are numbered at or above its limit,
  * as in a process with many watchers. A command that writes to files is then
  * started once more through a Node process that opens them itself. Pipes have
- * no such way, and their caller can repeat the command with files. A caller that
- * met the refusal already says so, and the first start is left out.
+ * no such way, and their caller can repeat the command with files. A caller
+ * that met the refusal already says so, and the first start is left out.
  *
  * An interrupt ends the command, and then the termination listeners of this
  * process clean up. Inside a task with an owner (`OwnedSynchronousProcess`) the

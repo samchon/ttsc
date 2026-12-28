@@ -16,7 +16,8 @@ import { tellSkippedPackage } from "./tellSkippedPackage";
  * Node follows a found file by its text. What stands at the lossy name decides
  * whether it answers or throws an error of the file system for a package that
  * is there (samchon/ttsc#3837). It also remembers each step, so it can answer
- * with a file that is gone, or fail below the name that the system refuses now.
+ * with a file that is gone, or fail below the name that the system refuses
+ * now.
  *
  * - An answer that stands belongs to another file, so it is refused.
  * - Without one the lookup fails as it did, and the caller goes on to its next

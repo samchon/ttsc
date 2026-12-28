@@ -118,10 +118,13 @@ export function test_go_compiler_is_found_in_the_documented_order(): void {
   fs.writeFileSync(below("/bin/go/bin/go"), "authored go");
   fs.symlinkSync(raw, lossy.at(installed));
   const lines: string[] = [];
-  assert.deepEqual(lossy.search(undefined, (line) => void lines.push(line)), {
-    binary: lossy.go(`${checkout}/bin/go`),
-    bundled: true,
-  });
+  assert.deepEqual(
+    lossy.search(undefined, (line) => void lines.push(line)),
+    {
+      binary: lossy.go(`${checkout}/bin/go`),
+      bundled: true,
+    },
+  );
   assert.match(lines.join(""), /^ttsc: skipped package @ttsc\/.*\n$/);
   // The cleanup of the folder spells its names as text.
   fs.unlinkSync(below("/bin/go/bin/go"));

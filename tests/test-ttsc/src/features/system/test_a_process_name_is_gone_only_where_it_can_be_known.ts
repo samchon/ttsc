@@ -17,7 +17,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * 2. Judge names of this table by each answer the system gives. Only an absent
  *    process is gone, and the caller is not asked.
  * 3. Judge names of another table. The caller alone decides, and without its
- *    answer the owner stays. Where no table has a name, the host stands for it.
+ *    answer the owner stays. Where no table has a name, the host stands for
+ *    it.
  * 4. Judge texts that are no names, and ask the running system.
  *
  * @evidence contracts/testing.md#behavioral-verification The production name and predicate run over supplied answers, then over the running system.

@@ -5,8 +5,8 @@ import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/interna
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies that a refused release reports the failure before it as well, because
- * the refusal alone would hide why the request ended.
+ * Verifies that a refused release reports the failure before it as well,
+ * because the refusal alone would hide why the request ended.
  *
  * 1. Refuse a release that follows no failure. The refusal is thrown itself.
  * 2. Refuse one that follows a failure, also a thrown `undefined`. Both are thrown

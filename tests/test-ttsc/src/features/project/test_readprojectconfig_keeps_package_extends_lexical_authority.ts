@@ -20,8 +20,8 @@ import {
  * 1. Resolve a package export using its native require condition.
  * 2. On Linux, retarget that export's file alias to a raw byte path. Require
  *    Node's own error for a missing preset, and one line that names the skipped
- *    package, however often it is asked for (samchon/ttsc#3837). Ask in the same
- *    way for a config that Node has no lookup for.
+ *    package, however often it is asked for (samchon/ttsc#3837). Ask in the
+ *    same way for a config that Node has no lookup for.
  * 3. Give a file the text of that path. Require lossless qualification to refuse
  *    the alias under ordinary and hook-modified native conditions.
  *

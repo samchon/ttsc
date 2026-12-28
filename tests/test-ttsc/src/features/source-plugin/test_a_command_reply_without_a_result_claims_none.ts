@@ -5,7 +5,8 @@ import { decodeCapabilityCommandReply } from "../../../../../packages/ttsc/src/p
 
 /**
  * Verifies that a reply of the command relay which carries no result is never
- * read as one, because the caller would take a lost command for a finished one.
+ * read as one, because the caller would take a lost command for a finished
+ * one.
  *
  * 1. Decode a reply that holds a failure and an unknown end alone.
  * 2. Decode bytes that are no reply. They throw.
