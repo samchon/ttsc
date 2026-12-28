@@ -236,7 +236,14 @@ export function test_runtimebuildcache_parks_only_what_its_own_run_built(): void
       );
       damage?.(saved);
       const { parked } = damage ? authored.saved(emitDir).plan : saved.plan;
+      /** What stands at the place of the outputs, a link by itself. */
+      const standing = () => {
+        const { dev, ino } = fs.lstatSync(emitDir, { bigint: true });
+        return { dev, ino, link: fs.lstatSync(emitDir).isSymbolicLink() };
+      };
+      const before = standing();
       authored.park();
+      if (damage !== null) assert.deepEqual(standing(), before);
       assert.equal(fs.existsSync(parked), damage === null);
       if (damage === null) assert.equal(authored.parkedText(parked), "build 1");
       assert.equal(

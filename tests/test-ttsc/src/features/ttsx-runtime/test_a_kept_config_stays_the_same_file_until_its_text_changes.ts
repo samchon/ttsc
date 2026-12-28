@@ -15,7 +15,8 @@ import { authorKeptConfigs } from "../../internal/authorKeptConfigs";
  * 1. Build a script twice, and after an edit of its config.
  * 2. Build a second script beside it.
  * 3. Put a folder at the config's name, a file in the place of the part, and
- *    dependencies above it, which would join the config's type search.
+ *    dependencies above it, which would join the config's type search. Take the
+ *    first two away, and require the config kept again.
  *
  * @evidence contracts/testing.md#behavioral-verification The production build keeps its config on disk, whose identity, stamps, text and neighbors are read.
  * @evidence contracts/testing.md#independent-expectations The text of the first build is the expected one after an edit. An occupied place must hold what the case put there.
@@ -58,18 +59,22 @@ export function test_a_kept_config_stays_the_same_file_until_its_text_changes():
     assert.equal(fs.readFileSync(file, "utf8"), text);
   });
   ledger.row("a folder at its name", () => {
-    const { script, build, file } = start();
+    const { script, build, keep, own, file } = start();
     fs.rmSync(file);
     fs.mkdirSync(file);
     build(script);
     assert.deepEqual(fs.readdirSync(file), []);
+    fs.rmdirSync(file);
+    assert.deepEqual(keep(script), [own], "it is kept again");
   });
   ledger.row("a file in the place of the part", () => {
-    const { kept, script, build } = start();
+    const { kept, script, build, keep, own } = start();
     fs.rmSync(kept, { recursive: true });
     fs.writeFileSync(kept, "occupied\n");
     build(script);
     assert.equal(fs.readFileSync(kept, "utf8"), "occupied\n");
+    fs.rmSync(kept);
+    assert.deepEqual(keep(script), [own], "it is kept again");
   });
   ledger.row("dependencies above the part", () => {
     const { kept, script, keep, own, file } = start();

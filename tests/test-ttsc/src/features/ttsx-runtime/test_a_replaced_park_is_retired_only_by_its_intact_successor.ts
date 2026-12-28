@@ -49,6 +49,7 @@ export function test_a_replaced_park_is_retired_only_by_its_intact_successor(): 
       next.plan.replacement?.prior.map(({ directory }) => directory),
       [prior],
     );
+    assert.equal(store.parkedText(prior), "build 1", "until the move");
     return { store, prior, next };
   };
   /** Do the move of `next`, as a launcher that stops right after it. */
@@ -175,6 +176,7 @@ export function test_a_replaced_park_is_retired_only_by_its_intact_successor(): 
   ] as [string, (next: ReturnType<typeof produce>) => void][])
     ledger.row(name, () => {
       const { store, prior, next } = replace();
+      const names = fs.readdirSync(prior).sort();
       damage(next);
       store.park();
       assert.ok(
@@ -182,6 +184,7 @@ export function test_a_replaced_park_is_retired_only_by_its_intact_successor(): 
         "the successor arrives",
       );
       assert.equal(store.parkedText(prior), "build 1");
+      assert.deepEqual(fs.readdirSync(prior).sort(), names);
     });
   ledger.row("a successor that holds a project", () => {
     const { store, prior, next } = replace();
