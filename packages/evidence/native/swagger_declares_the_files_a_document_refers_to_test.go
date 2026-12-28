@@ -17,10 +17,11 @@ import (
 //
 //  1. Read the references of single lines in JSON and in YAML.
 //  2. Publish the inputs of a document whose files refer to each other.
+//  3. Publish them for a host that names no project root.
 //
 // @evidence contracts/testing.md#behavioral-verification swaggerReferredFiles answers for one text, and graphRule.ProjectInputs for a temporary tree with a chain, a cycle and a missing file.
 // @evidence contracts/testing.md#independent-expectations Each row names the file its reference means under RFC 3986, and the tree lists every file that some reference names.
-// @evidence contracts/testing.md#distinguishing-cases Quoted, escaped, plain, commented and flow values are separate. A fragment of the same document, a URL and a value that is no reference name no file. A missing file is declared, because its appearance is what matters. A document that only a disabled reference names declares nothing.
+// @evidence contracts/testing.md#distinguishing-cases Quoted, escaped, plain, commented and flow values are separate. A fragment of the same document, a URL and a value that is no reference name no file. A missing file is declared, because its appearance is what matters. A document that only a disabled reference names declares nothing. Without a project root no document is read.
 // @evidence contracts/testing.md#execution-ownership In-process functions over text and t.TempDir.
 func TestSwaggerDeclaresTheFilesADocumentRefersTo(t *testing.T) {
   directory := newMemoryProject("api", nil).root
@@ -85,4 +86,22 @@ func TestSwaggerDeclaresTheFilesADocumentRefersTo(t *testing.T) {
     filepath.Join(root, "api", "paths", "late.yaml"),
     filepath.Join(root, "api", "schemas", "order.yaml"),
   })
+
+  options, err := json.Marshal(map[string]any{"claims": []any{map[string]any{
+    "type":  "typescript",
+    "files": []string{"src/**"},
+    "reference": map[string]any{
+      "type": "swagger",
+      "file": filepath.ToSlash(filepath.Join(root, "api", "main.yaml")),
+    },
+  }}})
+  if err != nil {
+    t.Fatal(err)
+  }
+  inputs = graphRule{}.ProjectInputs(rule.NewProjectInputContext(
+    rule.ProjectIdentity{}, rule.SeverityError, options,
+  ))
+  if len(inputs) != 1 {
+    t.Errorf("without a project root the options alone name files: %v", inputs)
+  }
 }

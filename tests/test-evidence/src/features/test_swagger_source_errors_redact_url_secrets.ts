@@ -14,11 +14,12 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * 1. Load credential-bearing and malformed URLs alongside a missing local file.
  * 2. Read a real HTTP failure repeating the source and another secret URL.
- * 3. Require original source identities, useful causes and no secret values.
+ * 3. Fail the transport of a URL whose scheme has no slashes.
+ * 4. Require original source identities, useful causes and no secret values.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored loader with real Node fetch rejection and a loopback HTTP response. Returned problem identities must remain byte-identical while displayed messages exclude passwords, query tokens and fragments and retain host/path plus the credential or HTTP failure cause.
  * @evidence contracts/testing.md#independent-expectations Literal fake credentials and response status identify forbidden and required text independently of the sanitizer. The missing local pathname must remain visible; no expected message is produced by the implementation.
- * @evidence contracts/testing.md#distinguishing-cases Exercises userinfo/query/fragment together, malformed URL rejection, repeated URLs, another URL with different secrets and an adjacent local filesystem error. Existing transport/cache tests own successful URL source and retry semantics.
+ * @evidence contracts/testing.md#distinguishing-cases Exercises userinfo/query/fragment together, malformed URL rejection, a scheme without slashes, repeated URLs, another URL with different secrets and an adjacent local filesystem error. Existing transport/cache tests own successful URL source and retry semantics.
  * @evidence contracts/testing.md#execution-ownership This direct test-evidence export calls the maintained loader in the same Node process. The loopback HTTP server supplies a transport response, not a product host, and closes in finally alongside the owned temporary root; no install, build, compiler or sidecar is involved. Independent assertions and source outcomes are collected before the final AggregateError.
  */
 export async function test_swagger_source_errors_redact_url_secrets(): Promise<void> {
@@ -72,6 +73,28 @@ export async function test_swagger_source_errors_redact_url_secrets(): Promise<v
     );
     check("no successful documents", () =>
       assert.deepEqual(result.documents, []),
+    );
+    // `http:host` is the URL `http://host/`, so this source reaches the
+    // transport, and its text before the query has no authority to show.
+    const unslashed =
+      "http:fixture-user:fixture-password@example.invalid?next=://fixture-token";
+    const refused = await loadSwaggerOperations(
+      { root, sources: [unslashed] },
+      {
+        fetch: async (source: string) => {
+          throw new Error(`cannot reach ${source}`);
+        },
+        deadline: () => new AbortController().signal,
+      },
+    );
+    check("scheme without slashes", () =>
+      assert.deepEqual(refused.problems, [
+        {
+          source: unslashed,
+          message: "cannot reach <redacted URL>",
+          digest: "",
+        },
+      ]),
     );
     for (const source of sources) {
       check(source === local ? "local error" : "remote error", () => {

@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored canonicalDigest, canonicalJson and withoutKeys on literal values. A serializer that keeps insertion order, sorts arrays, folds distinct values together or mutates its input fails one of the assertions.
  * @evidence contracts/testing.md#independent-expectations The expected digest is SHA-256 over a canonical JSON string written by hand from the sorted-key, no-whitespace rule, not produced by the implementation; relational expectations follow from what a declaration digest must ignore or retain.
- * @evidence contracts/testing.md#distinguishing-cases Reordered keys at two depths must match; reordered array elements, a changed or retyped scalar and an empty array against an empty object must differ from the original. An undefined member must equal an absent one, and a cyclic value must terminate with the marker the source documents, which aliases an authored "[circular]" string as a stated limitation, while a repeated sibling object is not a cycle. Removal drops only the named keys and leaves its input intact.
+ * @evidence contracts/testing.md#distinguishing-cases Reordered keys at two depths must match; reordered array elements, a changed or retyped scalar and an empty array against an empty object must differ from the original. An undefined member must equal an absent one, and a cyclic value must terminate with the marker, through an object or an array, the source documents, which aliases an authored "[circular]" string as a stated limitation, while a repeated sibling object is not a cycle. Removal drops only the named keys and leaves its input intact.
  * @evidence contracts/testing.md#execution-ownership The matching src/features export is discovered by test-evidence's runner and central function claim. It imports the pure maintained source operations and executes them in the same Node process with no filesystem, compiler or product process.
  */
 export async function test_evidence_canonical_digest_ignores_key_order_and_keeps_array_order(): Promise<void> {
@@ -89,6 +89,14 @@ export async function test_evidence_canonical_digest_ignores_key_order_and_keeps
     assert.equal(
       canonicalJson({ a: x, b: y }),
       '{"a":{"y":{"x":"[circular]"}},"b":{"x":{"y":"[circular]"}}}',
+    );
+    // An array on the path is cut short like an object.
+    const list: unknown[] = [];
+    const holder = { list };
+    list.push(holder);
+    assert.equal(
+      canonicalJson({ a: list, b: holder }),
+      '{"a":[{"list":"[circular]"}],"b":{"list":["[circular]"]}}',
     );
     // Siblings that merely repeat one object are not a cycle.
     const shared = { k: 1 };

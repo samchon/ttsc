@@ -21,8 +21,9 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 3. Load two components of one cycle alone and together in both orders, and a
  *    reference with and without a sibling beside the inline spelling.
  * 4. Load a path without a leading slash, a duplicated operation, two methods that
- *    are no token and a literal that contains itself beside a healthy document,
- *    and require attributed problems with the healthy one kept.
+ *    are no token and a literal that contains itself, in an operation and in a
+ *    component, beside a healthy document, and require attributed problems with
+ *    the healthy one kept.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations source API on real files. A digest that covered only the written operation would not move when its referenced DTO changes, and a digest that covered the whole document would move for the unrelated sibling; both fail an assertion below.
  * @evidence contracts/testing.md#independent-expectations Operation identities, ordering and which operation must or must not move follow from the authored documents and the contract that an operation owns what it references. Digests are compared relationally and no hash value is computed from the implementation.
@@ -261,6 +262,22 @@ paths:
 `,
     );
     fs.writeFileSync(
+      path.join(root, "component-literal-cycle.yaml"),
+      `openapi: 3.1.0
+info: { title: Literal cycle, version: '1' }
+paths:
+  /a:
+    get:
+      responses:
+        '200':
+          description: OK
+          content: { application/json: { schema: { $ref: '#/components/schemas/A' } } }
+components:
+  schemas:
+    A: { type: object, example: &a { self: *a } }
+`,
+    );
+    fs.writeFileSync(
       path.join(root, "no-slash.json"),
       JSON.stringify({
         ...document(schemaOf("string")),
@@ -288,6 +305,7 @@ paths:
         "method-space.json",
         "method-colon.json",
         "literal-cycle.yaml",
+        "component-literal-cycle.yaml",
       ],
     });
     check(() =>
@@ -321,6 +339,10 @@ paths:
       ],
       [
         "literal-cycle.yaml",
+        "a Swagger literal value contains an object cycle",
+      ],
+      [
+        "component-literal-cycle.yaml",
         "a Swagger literal value contains an object cycle",
       ],
     ] as const)

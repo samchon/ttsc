@@ -21,7 +21,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored loadPrismaModels over three project roots. The project's parser answers with a model no schema declares, so its answer cannot come from the plugin's parser.
  * @evidence contracts/testing.md#independent-expectations The authored parser names its model, its version 6.0.0-authored and its failure; the plugin's own version is read from its manifest and not from the message.
- * @evidence contracts/testing.md#distinguishing-cases A project parser wins, an absent one falls back, and so does an installed module without get_datamodel. A coloured JSON envelope and a plain message both become the reason.
+ * @evidence contracts/testing.md#distinguishing-cases A project parser wins, an absent one falls back, and so does an installed module without get_datamodel. A model without a name is no unit. A coloured JSON envelope and a plain message both become the reason.
  * @evidence contracts/testing.md#execution-ownership The matching src/features export is discovered by test-evidence's runner. The loader resolves authored modules below a temporary root in this process; nothing is installed.
  */
 export async function test_prisma_source_loader_prefers_the_parser_of_the_project(): Promise<void> {
@@ -78,7 +78,7 @@ export async function test_prisma_source_loader_prefers_the_parser_of_the_projec
       [`${module}/package.json`]: manifest,
       [`${module}/index.js`]: `exports.get_datamodel = (input) => {
         if (JSON.parse(input).prismaSchema[0][0] === "broken.prisma") throw new Error(${JSON.stringify(failure)});
-        return JSON.stringify({ models: [{ name: "FromTheProject", fields: [] }] });
+        return JSON.stringify({ models: [{}, { name: "" }, { name: 1 }, { name: "FromTheProject" }] });
       };`,
     });
 

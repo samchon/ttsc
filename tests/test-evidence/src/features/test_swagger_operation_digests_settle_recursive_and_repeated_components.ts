@@ -20,11 +20,12 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    their group.
  * 3. Load the forty schemas and the chain, and edit the schema farthest from the
  *    operation.
- * 4. Require the edited digests to move and an unrelated operation to stay.
+ * 4. Do the same with a ring of five thousand schemas.
+ * 5. Require the edited digests to move and an unrelated operation to stay.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations on real files. A resolver that writes out every route never answers for the forty schemas, and one that stops at the reference misses the edit behind it.
  * @evidence contracts/testing.md#independent-expectations The expected digests are SHA-256 values of canonical text written in this test. The other comparisons follow from which schemas an operation reaches.
- * @evidence contracts/testing.md#distinguishing-cases The pair stays below the size and the eight schemas exceed it, so each form of the digest has a case. A percent-encoded reference names the same contract as a plain one. The dense group and the repeated chain grow for different reasons, and the operation without a reference bounds what an edit may move.
+ * @evidence contracts/testing.md#distinguishing-cases The pair stays below the size and the eight schemas exceed it, so each form of the digest has a case. A percent-encoded reference names the same contract as a plain one. The dense group and the repeated chain grow for different reasons, the ring is nested deeper than a process can recurse, and the operation without a reference bounds what an edit may move.
  * @evidence contracts/testing.md#execution-ownership test-evidence discovers the matching src/features export. It imports the maintained loader, reads files below its own temporary folder and starts no process.
  */
 export async function test_swagger_operation_digests_settle_recursive_and_repeated_components(): Promise<void> {
@@ -49,12 +50,13 @@ export async function test_swagger_operation_digests_settle_recursive_and_repeat
   const load = async (
     reference: string,
     schemas: Record<string, unknown>,
+    version: Record<string, unknown> = { openapi: "3.1.0" },
   ): Promise<Record<string, string>> => {
     const name = "swagger.json";
     fs.writeFileSync(
       path.join(root, name),
       JSON.stringify({
-        openapi: "3.1.0",
+        ...version,
         info: { title: "Recursion", version: "1.0.0" },
         paths: {
           "/other": { get: { responses: ok } },
@@ -186,6 +188,26 @@ export async function test_swagger_operation_digests_settle_recursive_and_repeat
       );
       assert.equal(after["/other"], before["/other"]);
     }
+
+    // Each schema of the ring reaches every other one, nested. The document is
+    // marked as converted, so the loader alone follows the references.
+    const ring = (last: string) =>
+      Object.fromEntries(
+        Array.from({ length: 5_000 }, (_, index) => [
+          `S${index}`,
+          {
+            type: "object",
+            title: index === 4_999 ? last : "link",
+            properties: { next: refer(`S${(index + 1) % 5_000}`) },
+          },
+        ]),
+      );
+    const marked = { openapi: "3.2.0", "x-typia-emended-v12": true };
+    const start = "#/components/schemas/S0";
+    const before = await load(start, ring("before"), marked);
+    const after = await load(start, ring("after"), marked);
+    assert.notEqual(after["/target"], before["/target"]);
+    assert.equal(after["/other"], before["/other"]);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
