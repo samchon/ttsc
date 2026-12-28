@@ -1278,11 +1278,29 @@ export class WatchTopology {
     const awaited = [...(declared?.files ?? [])];
     const flat = new Set<string>();
     let level = this.backend.platform === "win32" ? [] : [project.root];
-    for (const { base, recursive } of declared?.includes ?? []) {
+    const includes = declared?.includes ?? [];
+    const ends = (base: string) => declared?.flat.has(base) === true;
+    // What these enter is entered below a flat base too.
+    const entered = [
+      ...level,
+      ...includes.flatMap(({ base, recursive }) =>
+        recursive && !ends(base) ? base : [],
+      ),
+    ];
+    for (const { base, recursive } of includes) {
       if (hears(base)) continue;
       if (WatchPaths.isDirectory(base)) {
         level.push(base);
-        if (!recursive || declared?.flatRoots?.has(base)) flat.add(base);
+        if (
+          !recursive ||
+          (ends(base) &&
+            // Nothing asks for a whole volume (samchon/ttsc#3471).
+            (path.dirname(base) === base ||
+              !entered.some((root) =>
+                WatchPaths.isPathWithin(root, base, this.lexicalIdentities),
+              )))
+        )
+          flat.add(base);
       } else awaited.push(base);
     }
     this.pendingRoots.expect(

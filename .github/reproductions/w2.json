@@ -188,5 +188,15 @@
     ],
     "with": ["tests/test-ttsc/src/internal/AuthoredGoTool.ts"],
     "failures": ["a settings file below a regular file is absent"]
+  },
+  {
+    "issue": 4048,
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_a_watch_opens_only_folders_its_include_patterns_reach.ts"
+    ],
+    "failures": [
+      "linux: one folder and an imported member",
+      "linux: one folder outside"
+    ]
   }
 ]

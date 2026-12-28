@@ -78,8 +78,10 @@ export class IncludedDirectories {
       const inside: Descent = (directory, name) =>
         declared.descends(directory, name);
       for (const { base, recursive } of declared.includes) {
+        // `*.ts` selects no file of a deeper directory, so none is watched.
+        const enters = recursive && !declared.flat.has(base);
         const rule = passesOver(base) ? inside : outside;
-        const present = this.walk(base, recursive ? rule : undefined, readings);
+        const present = this.walk(base, enters ? rule : undefined, readings);
         (present ? bases : named).add(base);
       }
     }

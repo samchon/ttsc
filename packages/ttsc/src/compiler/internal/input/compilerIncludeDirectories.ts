@@ -49,8 +49,11 @@ export function compilerIncludeDirectories(
   | {
       files: string[];
       includes: { base: string; recursive: boolean }[];
-      /** Volume roots listed for files alone, with no recursive include. */
-      flatRoots?: ReadonlySet<string>;
+      /**
+       * Bases below which no pattern enters a directory, as `src` of
+       * `src/*.ts`. Another base above one can still reach what lies below.
+       */
+      flat: ReadonlySet<string>;
       /** Recursive bases that also have a literal file pattern (#3287). */
       mixedLiterals?: ReadonlySet<string>;
       descends: {
@@ -85,7 +88,7 @@ export function compilerIncludeDirectories(
   // All callers walk the same bases. Merge their depth here, after accounting
   // for the literal segments of every pattern (samchon/ttsc#3058).
   const bases = new Map<string, boolean>();
-  let flatRoots: Set<string> | undefined;
+  const flat = new Set<string>();
   let mixedLiterals: Set<string> | undefined;
   const includeDir = include?.directory ?? configDir;
   let allowHidden = false;
@@ -100,7 +103,7 @@ export function compilerIncludeDirectories(
       const prior = bases.get(base);
       if (prior === undefined) bases.set(base, recursive);
       else if (prior && !recursive) (mixedLiterals ??= new Set()).add(base);
-      if (recursive) flatRoots?.delete(base);
+      if (recursive) flat.delete(base);
       continue;
     }
     // The separator distinguishes / from an empty relative prefix, and C:/
@@ -110,11 +113,8 @@ export function compilerIncludeDirectories(
     const base = resolve(prefix, includeDir);
     const prior = bases.get(base);
     if (prior === false) (mixedLiterals ??= new Set()).add(base);
-    // A recursive walk from another base can pass through an ordinary flat
-    // base. A volume root has no such ancestor.
-    if (wildcard + 1 !== segments.length) flatRoots?.delete(base);
-    else if (prior !== true && path.dirname(base) === base)
-      (flatRoots ??= new Set()).add(base);
+    if (wildcard + 1 !== segments.length) flat.delete(base);
+    else if (prior !== true) flat.add(base);
     bases.set(base, true);
     for (let i = wildcard; i < segments.length; i++) {
       const segment = segments[i]!;
@@ -130,6 +130,11 @@ export function compilerIncludeDirectories(
           .filter((spec) => !/[*?]/.test(spec))
           .map((spec) => resolve(spec, exclude.directory)),
   );
+  // A recursive walk from another base can pass through an ordinary flat base.
+  // A volume root has no such ancestor.
+  const flatRoots = new Set(
+    [...flat].filter((base) => path.dirname(base) === base),
+  );
   // Everywhere else, descending depends on the child name alone. Aliases
   // there can share the traversal of the same physical subtree (#3551).
   const restricted = new Set<string>();
@@ -140,7 +145,7 @@ export function compilerIncludeDirectories(
       parent = path.dirname(parent)
     )
       restricted.add(parent);
-  for (const root of flatRoots ?? []) restricted.add(root);
+  for (const root of flatRoots) restricted.add(root);
 
   const typeRoots: string[] = [];
   if (strings(options.types).includes("*"))
@@ -161,11 +166,11 @@ export function compilerIncludeDirectories(
         ? []
         : strings(files.entries).map((spec) => resolve(spec, files.directory)),
     includes: Array.from(bases, ([base, recursive]) => ({ base, recursive })),
-    flatRoots,
+    flat,
     mixedLiterals,
     descends: Object.assign(
       (directory: string, name: string) =>
-        !flatRoots?.has(directory) &&
+        !flatRoots.has(directory) &&
         (allowHidden || !name.startsWith(".")) &&
         (allowPackages || !PACKAGE_FOLDERS.has(name.toLowerCase())) &&
         !excluded.has(path.join(directory, name)),
