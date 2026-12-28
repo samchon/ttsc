@@ -25,6 +25,30 @@ func jsxOpening(node *shimast.Node) (opening *shimast.Node, children *shimast.No
   return nil, nil
 }
 
+// isDOMTagName reports whether a name starts in lowercase, as an element of the
+// DOM does and a component does not. The compiler's IsIntrinsicJsxName also takes
+// a name with a dash, which the plugins read as a component.
+func isDOMTagName(name string) bool {
+  return name != "" && name[0] >= 'a' && name[0] <= 'z'
+}
+
+// componentOfTag returns the name that an opening tag looks up in its scope: A
+// for `<A>` and for `<A.B>`. It returns nil for an element of the DOM, for `this`
+// and for a tag with a namespace, which look up none.
+func componentOfTag(opening *shimast.Node) *shimast.Node {
+  tag := opening.TagName()
+  if isDOMTagName(identifierText(tag)) {
+    return nil
+  }
+  for tag.Kind == shimast.KindPropertyAccessExpression {
+    tag = tag.Expression()
+  }
+  if identifierText(tag) == "" {
+    return nil
+  }
+  return tag
+}
+
 // jsxAttributes returns the attributes and the spreads of an opening tag. A
 // spread is no JsxAttribute, and AsJsxAttribute panics on it.
 func jsxAttributes(opening *shimast.Node) []*shimast.Node {

@@ -183,7 +183,7 @@ func jsxAttrMayHoldText(attrs map[string]jsxAttr, name string) bool {
 // jsxIsDOMElement reports whether the tag names an element of the page. What a
 // component renders is not known where it is used.
 func jsxIsDOMElement(info jsxElementInfo) bool {
-  return info.tag != "" && info.tag[0] >= 'a' && info.tag[0] <= 'z'
+  return isDOMTagName(info.tag)
 }
 
 // jsxHasAttr reports whether one of the attributes is set to something.

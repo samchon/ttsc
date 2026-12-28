@@ -145,7 +145,7 @@ func (s *solidState) reportValidateJSXNesting(ctx *Context) {
 // lowercase, or "" for a component and for a tag that does not tell.
 func solidOwnTag(opening *shimast.Node) string {
   name := identifierText(opening.TagName())
-  if !solidIsDOMTag(name) {
+  if !isDOMTagName(name) {
     return ""
   }
   return strings.ToLower(name)

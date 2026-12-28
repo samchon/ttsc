@@ -353,7 +353,7 @@ func (n *solidReactiveNames) isProps(binding *lexicalBinding) bool {
     return true
   }
   component := solidFunctionName(fn)
-  return component != "" && !solidIsDOMTag(component) && n.rendering[fn]
+  return component != "" && !isDOMTagName(component) && n.rendering[fn]
 }
 
 // scopeOf returns the function whose run evaluates node, or nil for the file.

@@ -22,8 +22,7 @@ func isValueReference(node *shimast.Node) bool {
     return false
   case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxClosingElement:
     // A lowercase tag names an element of the host, not a binding.
-    name := identifierText(node)
-    return name != "" && (name[0] < 'a' || name[0] > 'z')
+    return !isDOMTagName(identifierText(node))
   }
   return shimast.IsExpressionNode(node)
 }

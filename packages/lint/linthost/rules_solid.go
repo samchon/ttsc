@@ -533,28 +533,17 @@ func (s *solidState) reportArrayHandlers(ctx *Context) {
 
 func (s *solidState) reportJSXNoUndef(ctx *Context) {
   defined := func(name *shimast.Node) bool {
-    text := identifierText(name)
-    if text == "" {
-      return true
-    }
-    binding := lexicalScopesOf(ctx, name).bindingMeaning(name, text, valueMeaning|namespaceMeaning, shimast.KindUnknown)
+    binding := lexicalScopesOf(ctx, name).bindingMeaning(name, identifierText(name), valueMeaning|namespaceMeaning, shimast.KindUnknown)
     return binding != nil && !binding.isType
   }
   for _, opening := range s.jsxOpenings {
-    tag := opening.TagName()
-    if solidIsDOMTag(identifierText(tag)) {
+    component := componentOfTag(opening)
+    if component == nil || defined(component) {
       continue
     }
-    // `<A.B>` reads the name A.
-    for tag.Kind == shimast.KindPropertyAccessExpression {
-      tag = tag.Expression()
-    }
-    if defined(tag) {
-      continue
-    }
-    switch identifierText(tag) {
+    switch name := identifierText(component); name {
     case "Show", "For", "Index", "Switch", "Match":
-      ctx.Report(opening, "Import `"+identifierText(tag)+"` from `solid-js`.")
+      ctx.Report(opening, "Import `"+name+"` from `solid-js`.")
     default:
       ctx.Report(opening, "JSX component is not defined.")
     }
@@ -681,7 +670,7 @@ func (s *solidState) reportUnknownNamespaces(ctx *Context) {
     }
     namespace := name[:idx]
     // `<A.B>` can be an element as well as a component.
-    if tag := identifierText(attr.Parent.Parent.TagName()); tag != "" && !solidIsDOMTag(tag) {
+    if tag := identifierText(attr.Parent.Parent.TagName()); tag != "" && !isDOMTagName(tag) {
       ctx.Report(attr, "Namespaced props have no effect on Solid components.")
       continue
     }
@@ -949,7 +938,7 @@ func solidImportName(node *shimast.Node) string {
 // call wraps a component as `Hoc(() => <a />)` does. A function without a name
 // can be a component.
 func solidMayBeComponent(fn *shimast.Node) bool {
-  if solidIsDOMTag(solidFunctionName(fn)) {
+  if isDOMTagName(solidFunctionName(fn)) {
     return false
   }
   child, parent := outsideWrappers(fn)
@@ -1022,7 +1011,7 @@ func solidOpeningHasAttr(opening *shimast.Node, name string) bool {
 // solidAttrOnDOM reports whether an attribute stands on an element of the DOM.
 // The tags `<a.b>` and `<a:b>` do not tell.
 func solidAttrOnDOM(attr *shimast.Node) bool {
-  return solidIsDOMTag(identifierText(attr.Parent.Parent.TagName()))
+  return isDOMTagName(identifierText(attr.Parent.Parent.TagName()))
 }
 
 // solidJSXChildrenEmpty reports whether the children render nothing. JSX drops
@@ -1104,12 +1093,6 @@ func isSolidModuleSource(source string) bool {
     }
   }
   return false
-}
-
-// solidIsDOMTag reports whether a name starts in lowercase, as a DOM element
-// does and a component does not.
-func solidIsDOMTag(name string) bool {
-  return name != "" && name[0] >= 'a' && name[0] <= 'z'
 }
 
 func solidKnownNamespace(namespace string) bool {
