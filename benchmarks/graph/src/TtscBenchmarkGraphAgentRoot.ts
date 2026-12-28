@@ -24,6 +24,7 @@ export class TtscBenchmarkGraphAgentRoot {
   /** Absolute path of the directory that this harness owns. */
   public readonly path: string;
 
+  private readonly limitMs: number;
   private readonly host: ITtscBenchmarkGraphAgentHost;
   /** Agents whose end is not known yet. */
   private readonly agents: Set<StartedChild> = new Set();
@@ -35,13 +36,16 @@ export class TtscBenchmarkGraphAgentRoot {
    * Removes the leftovers of killed harnesses and creates a directory.
    *
    * @param agent Agent whose harness owns the directory.
+   * @param limitMs Milliseconds that each agent may run, or zero for no limit.
    * @param host Process that owns the directory; the current one by default.
    */
   public constructor(
     agent: "claude" | "codex",
+    limitMs: number,
     host: ITtscBenchmarkGraphAgentHost = TtscBenchmarkGraphAgentRoot.HOST,
   ) {
     TtscBenchmarkGraphAgentRoot.sweep(host);
+    this.limitMs = limitMs;
     this.host = host;
     this.path = fs.mkdtempSync(
       path.join(host.directory, `ttsc-benchmark-${agent}-${host.pid}-`),
@@ -103,8 +107,7 @@ export class TtscBenchmarkGraphAgentRoot {
    *
    * @param command Agent program.
    * @param args Arguments of the program.
-   * @param options Options of the start, the input and the limit. A limit of
-   *   zero is none.
+   * @param options Options of the start and the input.
    * @returns The output and the exit, or the error of a refused start. An agent
    *   that still runs after its kill has neither a status nor a signal.
    */
@@ -114,9 +117,8 @@ export class TtscBenchmarkGraphAgentRoot {
     {
       input,
       inputDelayMs = 0,
-      timeout = 0,
       ...options
-    }: TtscBenchmarkProcess.ISpawnOptions,
+    }: Omit<TtscBenchmarkProcess.ISpawnOptions, "timeout">,
   ): Promise<TtscBenchmarkProcess.ISpawnResult> {
     const agent: StartedChild = this.host.start(command, args, options);
     // An agent that outlives its harness can write a renewed login, so close()
@@ -139,7 +141,10 @@ export class TtscBenchmarkGraphAgentRoot {
     if (inputDelayMs > 0) delay = setTimeout(speak, inputDelayMs);
     else speak();
 
-    let end: StartedChild.End | undefined = await within(agent.ended, timeout);
+    let end: StartedChild.End | undefined = await within(
+      agent.ended,
+      this.limitMs,
+    );
     clearTimeout(delay);
     if (end === undefined) {
       this.end(agent);

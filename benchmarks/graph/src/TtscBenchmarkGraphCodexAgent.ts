@@ -41,6 +41,7 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentLimit } from "./TtscBenchmarkGraphAgentLimit.ts";
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphCodexStream } from "./TtscBenchmarkGraphCodexStream.ts";
@@ -66,6 +67,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
     "cbm-binary",
     "cbm-cache-dir",
     "cg",
+    "codex-run-timeout-ms",
     "corpus",
     "fixture-branch",
     "max-run-retries",
@@ -113,7 +115,10 @@ export namespace TtscBenchmarkGraphCodexAgent {
       process.argv.slice(2),
       { values: OPTIONS },
     ).values;
-    const root = new TtscBenchmarkGraphAgentRoot("codex");
+    const root = new TtscBenchmarkGraphAgentRoot(
+      "codex",
+      TtscBenchmarkGraphAgentLimit.read("codex", args),
+    );
     const runRoot = root.path;
 
     /**

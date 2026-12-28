@@ -138,7 +138,8 @@ Every environment variable this package consults, `PATH` aside, is here. A relat
 | `TTSC_BENCH_CONCURRENCY` | unlimited | Cap on concurrently launched agent samples. A low cap keeps the host quiet enough for per-run timings and token counts to settle. |
 | `TTSC_BENCH_REQUIRE_QUIET` | - | `1` turns `src/executable/index-time.ts`'s host-load warning into a hard error. Set it for every publication run. |
 | `TTSC_BENCH_SKIP_LOAD_CHECK` | - | `1` disables that host-load check. It only ever bites on POSIX; `os.loadavg()` reports zeros on Windows. |
-| `TTSC_CLAUDE_RUN_TIMEOUT_MS` | `900000` | Budget for one Claude Code sample, when `--claude-run-timeout-ms` is not passed. |
+| `TTSC_CLAUDE_RUN_TIMEOUT_MS` | `900000` | Budget for one Claude Code sample, when `--claude-run-timeout-ms` is not passed. `0` is no limit. |
+| `TTSC_CODEX_RUN_TIMEOUT_MS` | `900000` | Budget for one Codex sample, when `--codex-run-timeout-ms` is not passed. `0` is no limit. |
 | `TTSC_CLAUDE_STARTUP_GRACE_MS` | `5000` | Delay before the prompt reaches a graph-arm Claude Code sample, so its MCP server is up first. `--claude-startup-grace-ms` overrides it; `0` disables the delay. |
 | `CODEX_MCP_STARTUP_TIMEOUT_SEC` | Codex's own | MCP startup timeout written into the generated Codex config, when `--mcp-startup-timeout-sec` is not passed. |
 | `CODEX_MCP_TOOL_TIMEOUT_SEC` | Codex's own | MCP tool-call timeout written into the generated Codex config, when `--mcp-tool-timeout-sec` is not passed. |

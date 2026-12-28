@@ -101,10 +101,8 @@ async function passes(
   refusal: Error | undefined,
   survives: boolean,
 ): Promise<void> {
-  const scene = open(operator, refusal);
-  const run = scene.root.run(survives ? "immortal" : "deaf", [], {
-    timeout: 60_000,
-  });
+  const scene = open(operator, 60_000, refusal);
+  const run = scene.root.run(survives ? "immortal" : "deaf", [], {});
   const [agent] = scene.hosts;
   agent!.stdout.write("so far");
   await expireTimer(60_000);
@@ -153,8 +151,8 @@ async function delays(operator: string): Promise<void> {
 }
 
 async function refuses(operator: string): Promise<void> {
-  const scene = open(operator);
-  const { error } = await scene.root.run("missing", [], { timeout: 60_000 });
+  const scene = open(operator, 60_000);
+  const { error } = await scene.root.run("missing", [], {});
   assert.equal(error, MISSING);
   assert.deepEqual(expireAllTimers(), []);
   scene.root.close();
@@ -165,7 +163,7 @@ async function refuses(operator: string): Promise<void> {
  * A harness with the home of one agent, whose system ends an agent by a signal
  * and may answer a refusal beside it.
  */
-function open(operator: string, refusal?: Error) {
+function open(operator: string, limitMs: number = 0, refusal?: Error) {
   const events = new EventEmitter();
   const directory = TestProject.tmpdir("agents-");
   const codes: number[] = [];
@@ -181,7 +179,7 @@ function open(operator: string, refusal?: Error) {
     immortal: { deaf: true, ignores: ["SIGKILL"] },
     quick: { line: (line) => void lines.push(line) },
   };
-  const root = new TtscBenchmarkGraphAgentRoot("claude", {
+  const root = new TtscBenchmarkGraphAgentRoot("claude", limitMs, {
     directory,
     pid: 41,
     once: (name, listener) => void events.once(name, listener),

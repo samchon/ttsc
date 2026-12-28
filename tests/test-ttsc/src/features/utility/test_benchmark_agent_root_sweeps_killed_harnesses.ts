@@ -34,7 +34,7 @@ export function test_benchmark_agent_root_sweeps_killed_harnesses(): void {
   const operator = TestProject.tmpdir("operator-");
   fs.writeFileSync(path.join(operator, "auth.json"), "login");
   const start = (agent: "claude" | "codex", pid: number) => {
-    const root = new TtscBenchmarkGraphAgentRoot(agent, host(pid));
+    const root = new TtscBenchmarkGraphAgentRoot(agent, 0, host(pid));
     root.copyCredential(root.createHome("graph"), operator, "auth.json");
     return path.basename(root.path);
   };

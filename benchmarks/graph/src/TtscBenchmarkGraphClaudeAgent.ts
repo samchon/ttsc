@@ -37,6 +37,7 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentLimit } from "./TtscBenchmarkGraphAgentLimit.ts";
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
 import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphClaudeStream } from "./TtscBenchmarkGraphClaudeStream.ts";
@@ -101,7 +102,10 @@ export namespace TtscBenchmarkGraphClaudeAgent {
       process.argv.slice(2),
       { values: OPTIONS },
     ).values;
-    const root = new TtscBenchmarkGraphAgentRoot("claude");
+    const root = new TtscBenchmarkGraphAgentRoot(
+      "claude",
+      TtscBenchmarkGraphAgentLimit.read("claude", args),
+    );
     const runRoot = root.path;
 
     /**
@@ -279,12 +283,6 @@ export namespace TtscBenchmarkGraphClaudeAgent {
         process.env.TTSC_CLAUDE_STARTUP_GRACE_MS ??
         "5000",
       "--claude-startup-grace-ms",
-    );
-    const claudeRunTimeoutMs = TtscBenchmarkNumber.parseNonNegative(
-      args["claude-run-timeout-ms"] ??
-        process.env.TTSC_CLAUDE_RUN_TIMEOUT_MS ??
-        "900000",
-      "--claude-run-timeout-ms",
     );
     const tsconfig =
       args.tsconfig ?? manifestPrompt?.entry.tsconfig ?? spec.tsconfig;
@@ -729,7 +727,6 @@ export namespace TtscBenchmarkGraphClaudeAgent {
           inputDelayMs: delayedInput ? claudeStartupGraceMs : 0,
           windowsHide: true,
           shell: true,
-          timeout: claudeRunTimeoutMs,
         })
         .finally(() => root.removeHome(claudeHome));
       if (result.error) throw result.error;
