@@ -21,12 +21,14 @@ import (
 //     and an unchanged project once the file can be read.
 //  2. Edit the source and deny it only after the compiler has the new text.
 //     Require the denial, and a reload that has the edit.
-//  3. Open projects whose reference is absent and malformed.
+//  3. Open a project whose reference is absent, and require the refusal. Open one
+//     whose reference is malformed, and require the compiler's report. Repair that
+//     reference, and require a reload without the report.
 //  4. Ask for the shape of a source without a Program.
 //
 // @evidence contracts/testing.md#behavioral-verification Real sessions answer over a real project; the errors, the modes and the published names are read.
-// @evidence contracts/testing.md#independent-expectations The denial is the test's own error, and each path is one the test wrote. A project that did not move is unchanged, and an edit is in the next graph.
-// @evidence contracts/testing.md#distinguishing-cases A config and a source are read by different code, an edit is read a second time after it was applied, and an absent reference fails before it is parsed while a malformed one fails after.
+// @evidence contracts/testing.md#independent-expectations The denial is the test's own error, and each path is one the test wrote. A project that did not move is unchanged, and an edit is in the next graph. TypeScript 6306 is the compiler's report on a referenced project that is not composite.
+// @evidence contracts/testing.md#distinguishing-cases A config and a source are read by different code, an edit is read a second time after it was applied, and an absent reference is refused while a malformed one is read and reported.
 // @evidence contracts/testing.md#execution-ownership The sessions run in this process over a temporary folder. The denial replaces the witness's own reading operations, so it needs no permission of the host.
 func TestServeSessionReportsAnInputItCannotRead(t *testing.T) {
   root := t.TempDir()
@@ -86,16 +88,41 @@ func TestServeSessionReportsAnInputItCannotRead(t *testing.T) {
     t.Errorf("after an edit that could not be recorded: dump:%v mode:%q error:%v", dump != nil, mode, err)
   }
 
-  writeGraphFile(t, filepath.Join(root, "malformed.json"), "{ malformed")
-  for reference, want := range map[string]string{"lost": "lost", "malformed.json": "ttscgraph: invalid project: "} {
-    config := "to-" + filepath.Base(reference) + ".json"
-    writeGraphFile(t, filepath.Join(root, config), `{ `+options+`, "references": [{ "path": "./`+reference+`" }] }`)
-    if broken, err := newGraphSession(root, config); err == nil {
-      _ = broken.Close()
-      t.Errorf("a reference to %s was accepted", reference)
-    } else if !strings.Contains(err.Error(), want) {
-      t.Errorf("a reference to %s gave %v, want %q", reference, err, want)
+  writeGraphFile(t, filepath.Join(root, "to-lost.json"), `{ `+options+`, "references": [{ "path": "./lost" }] }`)
+  if broken, err := newGraphSession(root, "to-lost.json"); err == nil {
+    _ = broken.Close()
+    t.Error("a reference to nothing was accepted")
+  } else if !strings.Contains(err.Error(), "lost") {
+    t.Errorf("a reference to nothing gave %v", err)
+  }
+
+  reference := filepath.Join(root, "referenced.json")
+  writeGraphFile(t, reference, "{ malformed")
+  writeGraphFile(t, filepath.Join(root, "to-referenced.json"), `{ `+options+`, "references": [{ "path": "./referenced.json" }] }`)
+  referencing, err := newGraphSession(root, "to-referenced.json")
+  if err != nil {
+    t.Fatal(err)
+  }
+  defer referencing.Close()
+  reported := func(want string) bool {
+    t.Helper()
+    dump, mode, _, err := snapshotGraphState(referencing)
+    if err != nil || dump == nil || mode != want {
+      t.Fatalf("a malformed reference: dump:%v mode:%q error:%v, want %q", dump != nil, mode, err, want)
     }
+    for _, diagnostic := range dump.Diagnostics {
+      if diagnostic.Code == 6306 && diagnostic.File == "to-referenced.json" {
+        return true
+      }
+    }
+    return false
+  }
+  if !reported(serveModeInitial) {
+    t.Error("a malformed reference is not reported")
+  }
+  writeGraphFile(t, reference, `{ "compilerOptions": { "composite": true }, "files": [] }`)
+  if reported(serveModeReload) {
+    t.Error("a repaired reference is still reported")
   }
 
   if shape := publicShape(&driver.Program{}, nil); shape != "" {

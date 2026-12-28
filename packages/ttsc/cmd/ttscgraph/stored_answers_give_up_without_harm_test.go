@@ -22,8 +22,8 @@ import (
 //  1. Open the storage of a project without an installation.
 //  2. Read a step whose length exceeds the file, and one whose checked header is
 //     no step.
-//  3. Restore an answer under a malformed config, a config with an absent
-//     reference, and with an origin that is no JSON.
+//  3. Restore an answer under a malformed config, a config with an absent or a
+//     malformed reference, and with an origin that is no JSON.
 //  4. Record an edit after another server took the file, after the folder left,
 //     and on a file and in a folder that refuse to be written.
 //
@@ -73,6 +73,13 @@ func TestStoredAnswersGiveUpWithoutHarm(t *testing.T) {
   refuses("a malformed config")
   writeGraphFile(t, config, `{ "files": [], "references": [{ "path": "./lost" }] }`)
   refuses("an absent reference")
+  malformed := filepath.Join(answers.cwd, "malformed.json")
+  writeGraphFile(t, malformed, "{ malformed")
+  writeGraphFile(t, config, `{ "files": [], "references": [{ "path": "./malformed.json" }] }`)
+  refuses("a malformed reference")
+  if err := os.Remove(malformed); err != nil {
+    t.Fatal(err)
+  }
   writeGraphFile(t, config, string(authored))
   restored := answers.restore(nil)
   if restored == nil {

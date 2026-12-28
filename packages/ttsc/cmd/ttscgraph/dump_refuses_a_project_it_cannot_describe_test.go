@@ -2,14 +2,17 @@ package main
 
 import (
   "bytes"
+  "encoding/json"
   "errors"
   "io/fs"
   "os"
   "path/filepath"
+  "slices"
   "strings"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
 // TestDumpRefusesAProjectItCannotDescribe verifies the dump command prints
@@ -19,17 +22,19 @@ import (
 // one that hides a config or an artifact set it could not read, looks correct
 // to them.
 //
-//  1. Dump a project from its own folder, without naming the folder.
-//  2. Dump under an absent config, a malformed one, one whose reference is absent
-//     and one whose reference is malformed, and with malformed artifacts. Require
-//     1, an empty stdout and the cause.
+//  1. Dump a project from its own folder, without naming the folder. Dump one
+//     whose reference is malformed. The compiler reads such a reference as far as
+//     it can and reports it, so require the graph, the report and both configs.
+//  2. Dump under an absent config, a malformed one and one whose reference is
+//     absent, and with malformed artifacts. Require 1, an empty stdout and the
+//     cause.
 //  3. Remove the config, and then a source, between the load and the evidence.
 //     The first is an error. The second leaves the source without a disk digest.
 //  4. Refuse the output.
 //
 // @evidence contracts/testing.md#behavioral-verification The real command runs over real projects; its exit code and both streams are read. The evidence step runs over a real Program whose files left.
-// @evidence contracts/testing.md#independent-expectations The exit code 1, the empty stdout and the named file follow from the command's rule that stdout is a whole JSON document.
-// @evidence contracts/testing.md#distinguishing-cases The configs fail in the load, in its answer and in the walk of the references. A removed config takes the universe away, and a removed source only its disk evidence.
+// @evidence contracts/testing.md#independent-expectations The exit code 1, the empty stdout and the named file follow from the command's rule that stdout is a whole JSON document. TypeScript 6306 is the compiler's report on a referenced project that is not composite.
+// @evidence contracts/testing.md#distinguishing-cases The configs fail in the load, in its answer and in the walk of the references. A malformed reference can be read and is described, while an absent one cannot. A removed config takes the universe away, and a removed source only its disk evidence.
 // @evidence contracts/testing.md#execution-ownership The command runs in this process over a temporary folder. The refused output is a writer of the test, and no Git command runs.
 func TestDumpRefusesAProjectItCannotDescribe(t *testing.T) {
   root := t.TempDir()
@@ -51,6 +56,21 @@ func TestDumpRefusesAProjectItCannotDescribe(t *testing.T) {
   if code, output, diagnostics := dump(); code != 0 || !strings.Contains(output, "#Described:class") {
     t.Fatalf("a dump from the project's folder exited with %d: %s", code, diagnostics)
   }
+  code, output, reason := dump("--tsconfig", "to-malformed.json")
+  var described graph.Dump
+  if err := json.Unmarshal([]byte(output), &described); code != 0 || err != nil {
+    t.Fatalf("a dump over a malformed reference exited with %d and %q: %v", code, reason, err)
+  }
+  if found := described.Diagnostics; len(found) != 1 || found[0].Code != 6306 || found[0].File != "to-malformed.json" {
+    t.Errorf("a malformed reference is reported as %+v", found)
+  }
+  configs := []string{}
+  for _, config := range described.Provenance.Universe.Configs {
+    configs = append(configs, config.File)
+  }
+  if !slices.Equal(configs, []string{"malformed.json", "to-malformed.json"}) || !hasDumpNode(described, "Described") {
+    t.Errorf("a malformed reference left the configs %q and the nodes %+v", configs, described.Nodes)
+  }
   for _, row := range []struct {
     name string
     args []string
@@ -61,7 +81,6 @@ func TestDumpRefusesAProjectItCannotDescribe(t *testing.T) {
     {"an absent config", []string{"--tsconfig", "absent.json"}, "ttscgraph: could not load ", "absent.json"},
     {"a malformed config", []string{"--tsconfig", "malformed.json"}, "ttscgraph: could not load ", "malformed.json"},
     {"an absent reference", []string{"--tsconfig", "to-lost.json"}, "ttscgraph: ", "lost/tsconfig.json"},
-    {"a malformed reference", []string{"--tsconfig", "to-malformed.json"}, "ttscgraph: ttscgraph: invalid project: ", ""},
     {"malformed artifacts", []string{"--artifacts", filepath.Join(root, "malformed.json")}, "ttscgraph: could not read the published artifacts: ", ""},
   } {
     if code, output, diagnostics := dump(row.args...); code != 1 || output != "" || !strings.HasPrefix(diagnostics, row.want) || !strings.Contains(filepath.ToSlash(diagnostics), row.cause) {
