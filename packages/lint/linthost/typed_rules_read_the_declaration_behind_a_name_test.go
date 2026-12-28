@@ -278,6 +278,14 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     // starts at index 0, and `reduce<T>` checks what an assertion claims.
     {rule: "prefer-find", source: "declare const xs: string[] | undefined;\nxs?.filter((x) => x)[0];\nfunction f<T extends string[]>(t: T) { return t.filter((x) => x).at(0); }", lines: []int{2, 3}},
     {rule: "prefer-find", source: "declare const xs: string[], ys: { filter(f: unknown): string[] };\nxs.filter((x) => x)[0] = 'a'; delete xs.filter((x) => x)[0]; (xs.filter((x) => x)[0]) = 'a'; [xs.filter((x) => x)[0]] = ['a'];\nys.filter(1)[0];"},
+    // Any constant that means the first entry counts, and `at` cuts a fraction off.
+    {rule: "prefer-find", source: "declare const xs: string[], f: (x: string) => boolean; const first = 0;\nxs.filter(f)[first];\nxs.filter(f)[-0];\nxs.filter(f)['0'];\nxs.filter(f)[0n as any];\nxs.filter(f).at(0.5);\nxs.filter(f).at(-0);\nxs.filter(f).at(null as any);", lines: []int{2, 3, 4, 5, 6, 7, 8}},
+    {rule: "prefer-find", source: "declare const xs: string[], f: (x: string) => boolean, i: number; let second = 0; second++;\nxs.filter(f)[1]; xs.filter(f)[-1]; xs.filter(f)[0.5]; xs.filter(f)[i]; xs.filter(f)[second]; xs.filter(f)['length'];\nxs.filter(f).at(1); xs.filter(f).at(-1); xs.filter(f).at(i); xs.filter(f).at(...[0]); xs.map(f)[0];"},
+    // A sequence is its last part, and both branches of a `?:` have to filter.
+    {rule: "prefer-find", source: "declare const xs: string[], f: (x: string) => boolean, on: boolean;\n(f(''), xs.filter(f))[0];\n(on ? xs.filter(f) : (xs.filter(f)))[0];\n(on ? xs.filter(f) : xs)[0]; (on ? xs : xs.filter(f)).at(0); (xs.filter(f), xs)[0];", lines: []int{2, 3}},
+    // A list that may be missing at the index itself has no `find` to call.
+    {rule: "prefer-find", source: "declare const xs: string[], f: (x: string) => boolean;\nxs.filter(f)?.[0]; xs.filter(f)?.at(0); xs.filter?.(f)[0];"},
+    {rule: "prefer-includes", source: "declare const xs: string[]; const one = 1;\nxs.indexOf('a') !== -(1);\nxs.indexOf('a') > -one;\nxs.indexOf('a') >= -0;\nxs.indexOf('a') !== 1; xs.indexOf('a') >= -1; xs.indexOf('a') < 1; xs.indexOf('a') !== ('-1' as any);", lines: []int{2, 3, 4}},
     {rule: "prefer-string-starts-ends-with", source: "declare const id: string & { brand: 1 };\nid.indexOf('a') === 0;\n/^a/y.test(id);\n/a$/.test(id);", lines: []int{2, 3, 4}},
     {rule: "prefer-string-starts-ends-with", source: "declare const text: string;\n/a$/y.test(text); /a$/i.test(text);"},
     // A spread may hold the position to start from.

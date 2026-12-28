@@ -393,5 +393,12 @@
       "TestBoundariesDependenciesClassifiesBareBuiltinsAsCore",
       "unicorn/prefer-node-protocol on \"import 'punycode';"
     ]
+  },
+  {
+    "issue": 3933,
+    "tests": [
+      "packages/lint/linthost/typed_rules_read_the_declaration_behind_a_name_test.go"
+    ],
+    "failures": ["prefer-find on"]
   }
 ]

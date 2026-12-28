@@ -1637,6 +1637,8 @@ Prefer `arr.find(predicate)` over `arr.filter(predicate)[0]` and `arr.filter(pre
 
 Type-aware via the Checker. Fires only when the receiver of `filter` is provably an array or tuple.
 
+The index may be any constant that means the first entry, such as `const first = 0`. `arr.filter(predicate)?.[0]` is accepted.
+
 `find` short-circuits on the first match instead of materializing the whole filtered array, so it expresses the "get me the first match" intent more directly.
 
 Non-zero index accesses (`[1]`, `.at(1)`, ...) and writes (`filter(f)[0] = x`) are intentionally skipped because `find` cannot express them. So is a project whose `lib` declares no `find`.

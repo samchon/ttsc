@@ -100,8 +100,8 @@ func preferIncludesCheckSide(
   if !ok || method != "indexOf" {
     return false
   }
-  value, ok := preferIncludesSentinelValue(tracedValue(ctx, sentinel))
-  if !ok {
+  value, kind, ok := constantValue(ctx, sentinel)
+  if !ok || kind != "number" {
     return false
   }
   effectiveOp := op
@@ -197,71 +197,17 @@ func preferIncludesPattern(ctx *Context, node *shimast.Node) *regexRegExpNode {
   return pattern
 }
 
-// preferIncludesSentinelValue returns the numeric sentinel encoded by
-// `node`, recognizing the literals `-1`, `0`, and `1` (the only
-// constants the rule's shapes reduce to). Returns ok=false for any
-// other expression.
-func preferIncludesSentinelValue(node *shimast.Node) (int, bool) {
-  if node == nil {
-    return 0, false
-  }
-  if node.Kind == shimast.KindNumericLiteral {
-    switch numericLiteralText(node) {
-    case "0":
-      return 0, true
-    case "1":
-      return 1, true
-    }
-    return 0, false
-  }
-  if node.Kind != shimast.KindPrefixUnaryExpression {
-    return 0, false
-  }
-  prefix := node.AsPrefixUnaryExpression()
-  if prefix.Operand.Kind != shimast.KindNumericLiteral {
-    return 0, false
-  }
-  text := numericLiteralText(prefix.Operand)
-  switch prefix.Operator {
-  case shimast.KindMinusToken:
-    if text == "1" {
-      return -1, true
-    }
-    if text == "0" {
-      return 0, true
-    }
-  case shimast.KindPlusToken:
-    if text == "0" {
-      return 0, true
-    }
-    if text == "1" {
-      return 1, true
-    }
-  }
-  return 0, false
-}
-
 // preferIncludesIsPresenceComparison reports whether `op` paired with
 // `value` is one of the equivalences for "the element is present":
 // `!= -1`, `>= 0`, `> -1` mean "present"; `== -1`, `< 0`, `<= -1`
 // mean "absent". Either polarity is rewritable to `includes(x)` (the
 // "absent" cases negate the call), so both pass.
-func preferIncludesIsPresenceComparison(op shimast.Kind, value int) bool {
+func preferIncludesIsPresenceComparison(op shimast.Kind, value string) bool {
   switch op {
-  case shimast.KindExclamationEqualsToken, shimast.KindExclamationEqualsEqualsToken:
-    return value == -1
-  case shimast.KindEqualsEqualsToken, shimast.KindEqualsEqualsEqualsToken:
-    return value == -1
-  case shimast.KindGreaterThanEqualsToken:
-    return value == 0
-  case shimast.KindGreaterThanToken:
-    return value == -1
-  case shimast.KindLessThanToken:
-    return value == 0
-  case shimast.KindLessThanEqualsToken:
-    return value == -1
+  case shimast.KindGreaterThanEqualsToken, shimast.KindLessThanToken:
+    return value == "0"
   }
-  return false
+  return value == "-1"
 }
 
 func init() {

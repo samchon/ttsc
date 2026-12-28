@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "strconv"
   "strings"
   "testing"
 )
@@ -9,16 +8,15 @@ import (
 // TestEachLiteralHelperAcceptsItsSpellingsOfAValue verifies from which spellings
 // of a number or a text each helper reads the value, and that the value is right.
 //
-// Rules ask eight helpers for the value of an expression. Some look through a
-// type assertion or a constant, some through parentheses only, and one takes no
-// sign. A rule that changes its helper reads other spellings afterwards.
+// Rules ask six helpers for the value of an expression. Some look through a
+// type assertion or a constant, and some through parentheses only. A rule that
+// changes its helper reads other spellings afterwards.
 //
 //  1. Parse one expression, for some rows behind a constant that it names.
 //  2. Ask every helper for its value and compare the ones that know it.
 //
 // Words name the helpers: key referenceStaticPropertyKey, value constantValue,
-// text staticTextOf, module unicornImportStyleStaticString, sentinel
-// preferIncludesSentinelValue, zero preferFindIsZeroLiteral, literal
+// text staticTextOf, module unicornImportStyleStaticString, literal
 // isStaticPropertyKey and primitive spellsPrimitive.
 //
 // @evidence contracts/testing.md#behavioral-verification The parser of TypeScript-Go makes the expression, and the helpers that the rules call answer for it.
@@ -27,14 +25,14 @@ import (
 // @evidence contracts/testing.md#execution-ownership Each row parses one short text in the lint Go process without a Program.
 func TestEachLiteralHelperAcceptsItsSpellingsOfAValue(t *testing.T) {
   for _, row := range []struct{ source, want string }{
-    {"(1);", "key=1 value=1:number sentinel=1 literal primitive"},
-    {"(-1);", "key=-1 value=-1:number sentinel=-1 literal"},
+    {"(1);", "key=1 value=1:number literal primitive"},
+    {"(-1);", "key=-1 value=-1:number literal"},
     {"((-1));", "key=-1 value=-1:number literal"},
-    {"(-1.0);", "key=-1 value=-1:number sentinel=-1 literal"},
-    {"(+1);", "key=1 value=1:number sentinel=1"},
-    {"(0);", "key=0 value=0:number sentinel=0 zero literal primitive"},
-    {"(+0);", "key=0 value=0:number sentinel=0 zero"},
-    {"(-0);", "key=0 value=0:number sentinel=0 literal"},
+    {"(-1.0);", "key=-1 value=-1:number literal"},
+    {"(+1);", "key=1 value=1:number"},
+    {"(0);", "key=0 value=0:number literal primitive"},
+    {"(+0);", "key=0 value=0:number"},
+    {"(-0);", "key=0 value=0:number literal"},
     {"(1n);", "key=1 value=1n:bigint primitive"},
 
     {"('x');", "key=x value=x:string text=x module=x literal primitive"},
@@ -68,14 +66,10 @@ func TestEachLiteralHelperAcceptsItsSpellingsOfAValue(t *testing.T) {
     if module, known := unicornImportStyleStaticString(node); known {
       got = append(got, "module="+module)
     }
-    if number, known := preferIncludesSentinelValue(node); known {
-      got = append(got, "sentinel="+strconv.Itoa(number))
-    }
     for _, reader := range []struct {
       name    string
       accepts bool
     }{
-      {"zero", preferFindIsZeroLiteral(node)},
       {"literal", isStaticPropertyKey(node)},
       {"primitive", spellsPrimitive(ctx, node)},
     } {
