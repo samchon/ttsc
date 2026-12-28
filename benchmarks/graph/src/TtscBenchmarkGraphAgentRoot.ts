@@ -93,7 +93,10 @@ export class TtscBenchmarkGraphAgentRoot {
    *   zero for no limit.
    */
   public track(
-    agent: Pick<cp.ChildProcess, "once" | "pid">,
+    agent: {
+      readonly pid?: number | undefined;
+      once(event: "close", listener: () => void): unknown;
+    },
     timeoutMs: number = 0,
   ): void {
     const pid: number | undefined = agent.pid;
