@@ -419,5 +419,13 @@
       "tests/test-playground/src/features/test_collect_external_package_names_preserves_javascript_lexical_semantics.ts"
     ],
     "failures": ["a malformed literal ends at an escaped"]
+  },
+  {
+    "issue": 4019,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_viewer_reduction_reads_a_compiler_dump.ts"
+    ],
+    "revert": ["benchmarks/graph/src/TtscBenchmarkGraphReduceCommand.ts"],
+    "failures": ["graph dump must contain valid nodes and edges"]
   }
 ]

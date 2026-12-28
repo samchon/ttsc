@@ -1,6 +1,6 @@
 // reduce.ts — turn a raw @ttsc/graph dump into the reduced JSON the 3D viewer
-// renders. graphdump (Go) emits every node and edge keyed by absolute realpath;
-// this script makes it web-ready:
+// renders. `ttscgraph dump` emits every node and edge, and this script makes them
+// web-ready:
 //
 //   1. make the paths in node ids and files relative to the project root, or to
 //      their last node_modules folder; any other path stays whole, because two

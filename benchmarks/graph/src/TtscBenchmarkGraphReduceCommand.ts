@@ -25,12 +25,11 @@ export namespace TtscBenchmarkGraphReduceCommand {
     to: string;
   }
 
+  /** The part of a dump that the viewer needs. */
   interface IRawDump {
     edges: IRawEdge[];
     nodes: IRawNode[];
     project?: string;
-    provenance?: string;
-    schemaVersion?: number;
   }
 
   /**
@@ -116,7 +115,7 @@ export namespace TtscBenchmarkGraphReduceCommand {
         fs.readFileSync(options.parsed.values.in, "utf8"),
       );
       return {
-        name: options.parsed.values.name ?? raw.project ?? "graph",
+        name: options.parsed.values.name ?? (folderOf(raw.project) || "graph"),
         raw,
       };
     }
@@ -161,9 +160,7 @@ export namespace TtscBenchmarkGraphReduceCommand {
       name,
     });
     return {
-      schemaVersion: 1,
       project: "demo",
-      provenance: "checker-resolved",
       nodes: [
         node("editor.ts", "Editor", "class"),
         node("editor.ts", "Editor.render", "method"),
@@ -230,22 +227,31 @@ export namespace TtscBenchmarkGraphReduceCommand {
     return { from, kind, to };
   }
 
+  /**
+   * Names the last folder of a project, which a dump holds as an absolute path.
+   */
+  function folderOf(project: string = ""): string {
+    return path.posix.basename(project.replaceAll("\\", "/"));
+  }
+
+  /**
+   * Reads the nodes, the edges and the project of a dump.
+   *
+   * The rest is left out, because the compiler proves its snapshot there and
+   * the viewer does not ask for the proof.
+   */
   function parseRawDump(text: string): IRawDump {
     const value: unknown = JSON.parse(text);
     if (!isRawDump(value)) {
       throw new TypeError("graph dump must contain valid nodes and edges");
     }
-    return value;
+    return { edges: value.edges, nodes: value.nodes, project: value.project };
   }
 
   function isRawDump(input: unknown): input is IRawDump {
     return (
       TtscBenchmarkObject.isRecord(input) &&
-      (input.schemaVersion === undefined ||
-        typeof input.schemaVersion === "number") &&
       (input.project === undefined || typeof input.project === "string") &&
-      (input.provenance === undefined ||
-        typeof input.provenance === "string") &&
       Array.isArray(input.nodes) &&
       input.nodes.every(isRawNode) &&
       Array.isArray(input.edges) &&
@@ -300,7 +306,8 @@ export namespace TtscBenchmarkGraphReduceCommand {
         "go",
         [
           "run",
-          "./cmd/graphdump",
+          "./cmd/ttscgraph",
+          "dump",
           "--cwd",
           path.resolve(options.repositoryRoot, options.root),
           "--tsconfig",

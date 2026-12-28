@@ -298,7 +298,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-/** A raw graphdump: `{ nodes: [...], edges: [{from,to,kind}] }`. */
+/** A `ttscgraph dump`: `{ nodes: [...], edges: [{from,to,kind}] }`. */
 function isRawDump(json: unknown): json is RawDump {
   return (
     isObject(json) && Array.isArray(json.nodes) && Array.isArray(json.edges)
