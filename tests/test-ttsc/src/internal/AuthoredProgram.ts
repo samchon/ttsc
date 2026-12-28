@@ -32,11 +32,14 @@ export namespace AuthoredProgram {
    * @param root The project whose compiler answers the runtime.
    * @param request The launcher's request.
    * @param nodeOptions What the user's own `NODE_OPTIONS` holds.
+   * @param resolveAsksNoHook Whether `require.resolve` answers without the
+   *   loader hooks, as it does in some Node releases.
    */
   export async function run(
     root: string,
     { args, options }: AuthoredLauncherSystem.IRequest,
     nodeOptions: string = "",
+    resolveAsksNoHook: boolean = false,
   ): Promise<IResult> {
     const flags: string[] = [];
     let entry = 0;
@@ -57,7 +60,7 @@ export namespace AuthoredProgram {
         NODE_OPTIONS: nodeOptions,
       },
       execArgv: [...PRELOADS.flatMap((file) => ["--require", file]), ...flags],
-      workerData: { ttsxProgram: root },
+      workerData: { resolveAsksNoHook, ttsxProgram: root },
     });
     worker.on(
       "message",

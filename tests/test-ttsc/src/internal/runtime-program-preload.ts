@@ -16,7 +16,10 @@ import type { AuthoredCompiler } from "./AuthoredCompiler";
  * carries its data; a thread the runtime starts to ask Node something is left
  * alone.
  */
-const data = workerData as { ttsxProgram?: string } | null;
+const data = workerData as {
+  resolveAsksNoHook?: boolean;
+  ttsxProgram?: string;
+} | null;
 if (typeof data?.ttsxProgram === "string") become(data.ttsxProgram);
 
 function become(root: string): void {
@@ -57,6 +60,9 @@ function become(root: string): void {
   runtime("../../../plugin/internal/load/createResolutionInputRecorder");
   const compiler = new Compiler(root, true);
 
+  const restore =
+    data?.resolveAsksNoHook === true ? hideResolve(runtime) : undefined;
+
   // The unit loader maps error stacks. The runtime has to ask for that itself.
   process.setSourceMapsEnabled(false);
 
@@ -75,6 +81,7 @@ function become(root: string): void {
       onDependencyCompile: (tsconfig) => registered.compileDependency(tsconfig),
     });
   } else installRuntimeHooks();
+  restore?.();
   loader.hooks.deregister();
 
   // The last registered hooks run first, so every compile of the runtime
@@ -108,4 +115,56 @@ function become(root: string): void {
     },
     report: (value: unknown) => parentPort!.postMessage({ report: value }),
   });
+}
+
+/**
+ * Makes `require.resolve` pass over the hooks of the runtime, as in a Node
+ * release that never asks a hook for it.
+ *
+ * @returns What ends the change once the runtime has registered its hooks.
+ */
+function hideResolve(runtime: NodeJS.Require): () => void {
+  const { CommonJsRuntimeSource } = runtime(
+    "./CommonJsRuntimeSource",
+  ) as typeof import("../../../../packages/ttsc/src/launcher/internal/runtime/CommonJsRuntimeSource");
+  const { RuntimeLoaderCapabilities } = runtime(
+    "./RuntimeLoaderCapabilities",
+  ) as typeof import("../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeLoaderCapabilities");
+  const { configure } = CommonJsRuntimeSource;
+  let hidden = false;
+  Object.assign(RuntimeLoaderCapabilities, {
+    requireResolveConsultsHooks: () => false,
+  });
+  Object.assign(CommonJsRuntimeSource, {
+    configure: ((policy, adapted) =>
+      configure((native, specifier, options, filename) => {
+        const unhooked = (name: string, given?: { paths?: string[] }) => {
+          hidden = true;
+          try {
+            return native(name, given);
+          } finally {
+            hidden = false;
+          }
+        };
+        return policy(
+          Object.assign(unhooked, { paths: native.paths }),
+          specifier,
+          options,
+          filename,
+        );
+      }, adapted)) satisfies typeof configure,
+  });
+  const api = runtime("node:module") as {
+    registerHooks: typeof registerHooks;
+  };
+  const register = api.registerHooks;
+  api.registerHooks = ({ load, resolve }) =>
+    register({
+      load,
+      resolve: (specifier, context, next) =>
+        hidden ? next(specifier, context) : resolve!(specifier, context, next),
+    });
+  return () => {
+    api.registerHooks = register;
+  };
 }
