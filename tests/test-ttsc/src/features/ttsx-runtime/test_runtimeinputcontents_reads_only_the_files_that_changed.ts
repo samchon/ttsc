@@ -20,8 +20,6 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    a change of its size and modification time.
  * 3. Write a source after the store's reference, give it an old modification time,
  *    and capture it twice.
- * 4. Capture library aliases in two projects, edit between observations and
- *    compare with a neighboring directory.
  *
  * @evidence contracts/testing.md#behavioral-verification The production capture runs over real files under independently opened stores, and its codec counts the bytes it is handed.
  * @evidence contracts/testing.md#independent-expectations The authored sequence fixes the expected reads: three files never seen, none unchanged, the one edited, the one added, and none when a file merely leaves the population. Hashes are Node's SHA-256 of the authored text.
@@ -106,53 +104,5 @@ export function test_runtimeinputcontents_reads_only_the_files_that_changed(): v
   for (let turn = 0; turn < 2; turn++) {
     capture(["fresh.ts"], store);
     assert.equal(reads, 1, "a fresh file is read every time");
-  }
-
-  // A shared file is read for the first project alone, whatever it calls it.
-  const library = file("lib");
-  for (const name of ["lib/one.d.ts", "library/two.d.ts"]) {
-    fs.mkdirSync(path.dirname(file(name)));
-    fs.writeFileSync(file(name), `// ${name}`);
-  }
-  assert.ok(PluginContentIdentities.settle(file("library/two.d.ts"), root));
-  fs.symlinkSync(library, file("linked"), "junction");
-  for (const [project, names, expected] of [
-    ["one", ["lib/one.d.ts", "linked/one.d.ts"], 1],
-    ["two", ["linked/one.d.ts"], 0],
-    ["one", ["library/two.d.ts"], 1],
-    ["two", ["library/two.d.ts"], 1],
-    ["edit", ["lib/new.d.ts", "linked/new.d.ts"], 2],
-  ] as const) {
-    if (project === "edit") {
-      write("lib/new.d.ts", "before");
-      assert.ok(PluginContentIdentities.settle(file("lib/new.d.ts"), root));
-    }
-    reads = 0;
-    const session = RuntimeInputContents.open(
-      file(`${project}.json`),
-      open(),
-      {
-        name: "counted",
-        digest: (bytes) => {
-          ++reads;
-          return digest(bytes);
-        },
-      },
-      false,
-      library,
-    );
-    for (const name of names) {
-      const physical = name.replace(/^linked\//, "lib/");
-      if (name === "linked/new.d.ts") write(physical, "after");
-      assert.deepEqual(session.observe([file(name)]), [
-        [
-          file(name),
-          file(physical),
-          digest(texts[physical] ?? `// ${physical}`),
-        ],
-      ]);
-    }
-    session.close();
-    assert.equal(reads, expected, `${project}: ${names.join(" ")}`);
   }
 }

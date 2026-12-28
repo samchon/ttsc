@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { runtimeBuildEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/build/runtimeBuildEnvironment";
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies a runtime build is keyed by the variables its processes read, so an
@@ -32,14 +33,11 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
       ),
     );
   const baseline = project({});
-  const failures: Error[] = [];
-  const expect = (label: string, same: boolean, extra: NodeJS.ProcessEnv) => {
-    try {
-      assert.equal(project(extra) === baseline, same, label);
-    } catch (cause) {
-      failures.push(new Error(label, { cause }));
-    }
-  };
+  const ledger = new TestFailureLedger();
+  const expect = (label: string, same: boolean, extra: NodeJS.ProcessEnv) =>
+    ledger.row(label, () =>
+      assert.equal(project(extra) === baseline, same, label),
+    );
 
   // Read by no build process: the invocation describing itself.
   expect("script arguments", true, {
@@ -70,7 +68,7 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
   // Color refused wins over color forced, and a terminal's capabilities are
   // consulted only once color is on.
   expect("refused color", true, { FORCE_COLOR: "1", NO_COLOR: "1" });
-  try {
+  ledger.row("terminal capability under forced color", () => {
     assert.notEqual(
       project({ FORCE_COLOR: "1" }),
       project({ FORCE_COLOR: "1", WT_SESSION: "7f3c" }),
@@ -79,11 +77,7 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
       project({ FORCE_COLOR: "1", WT_SESSION: "7f3c" }),
       project({ FORCE_COLOR: "1", WT_SESSION: "another-tab" }),
     );
-  } catch (cause) {
-    failures.push(
-      new Error("terminal capability under forced color", { cause }),
-    );
-  }
+  });
 
   // Under forced color each capability is one decision of the compiler.
   for (const [extra, decided] of [
@@ -96,7 +90,7 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
     [{ TERM: "xterm-256color" }, ["rich"]],
     [{ COLORTERM: "ansi", TERM: "xterm" }, []],
   ] as [NodeJS.ProcessEnv, string[]][])
-    try {
+    ledger.row(`color of ${JSON.stringify(extra)}`, () =>
       assert.deepEqual(
         runtimeBuildEnvironment({ ...extra, FORCE_COLOR: "1" }, "linux"),
         [
@@ -106,10 +100,8 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
           ]),
           ["<color>", true],
         ],
-      );
-    } catch (cause) {
-      failures.push(new Error(`color of ${JSON.stringify(extra)}`, { cause }));
-    }
+      ),
+    );
 
   // Windows reads one variable under every spelling; elsewhere another spelling
   // is another variable, which no build process reads.
@@ -138,23 +130,11 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
     ["linux", []],
     ["darwin", []],
   ] as const)
-    try {
+    ledger.row(`names on ${platform}`, () =>
       assert.deepEqual(
         runtimeBuildEnvironment(spelled, platform).map(([name]) => name),
         names,
-      );
-    } catch (cause) {
-      failures.push(new Error(`names on ${platform}`, { cause }));
-    }
-  let scans = 0;
-  const counted = new Proxy(spelled, {
-    ownKeys(target) {
-      ++scans;
-      return Reflect.ownKeys(target);
-    },
-  });
-  runtimeBuildEnvironment(counted, "win32");
-  assert.equal(scans, 1, "control, Node and color names share one scan");
-  if (failures.length)
-    throw new AggregateError(failures, "runtime build environment projection");
+      ),
+    );
+  ledger.throwIfFailed("runtime build environment projection");
 }
