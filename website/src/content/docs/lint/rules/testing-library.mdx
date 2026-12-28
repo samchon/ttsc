@@ -141,15 +141,11 @@ Options:
 
 - `testIdPattern: string`
 
-  Regular expression every configured test-id attribute value must match, in Go's RE2 syntax. An invalid one is a configuration error. `{fileName}` stands for the text of the basename before the first dot. For an `index` file it stands for the name of its folder, and for a route file with square brackets, such as `[id].tsx`, for nothing.
+  Regular expression every configured test-id attribute value must match, in Go's RE2 syntax. An invalid one is a configuration error. `{fileName}` stands for the text of the basename before the first dot, also in an `index` file.
 
 - `testIdAttribute?: string | readonly string[]`
 
   Test-id attribute name, or names, to validate. Default: `"data-testid"`.
-
-- `customMessage?: string`
-
-  Text to report in place of the message of the rule.
 
 Example:
 

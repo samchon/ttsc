@@ -1,9 +1,7 @@
 package linthost
 
 import (
-  "cmp"
   "encoding/json"
-  "fmt"
   "path"
   "regexp"
   "slices"
@@ -26,7 +24,7 @@ type testingLibraryOptionsRule struct {
 }
 
 func (testingLibraryOptionsRule) ValidateOptions(raw json.RawMessage) error {
-  return cmp.Or(validatePatternOptions(raw, "testIdPattern"), testingLibraryConsistentDataTestIDOptionsCache.validate(raw))
+  return validatePatternOptions(raw, "testIdPattern")
 }
 
 func (r testingLibraryRule) Name() string { return "testing-library/" + r.name }
@@ -858,19 +856,16 @@ func (s *testingLibraryState) reportRenderResultNames(ctx *Context) {
 type decodedTestingLibraryConsistentDataTestIDOptions struct {
   testIDPattern string
   attrs         map[string]bool
-  customMessage string
 }
 
 var testingLibraryConsistentDataTestIDOptionsCache = newRuleOptionsCache(func(raw json.RawMessage) (decodedTestingLibraryConsistentDataTestIDOptions, error) {
   var opts testingLibraryConsistentDataTestIDOptions
-  if err := decodeRuleOptions(raw, &opts); err != nil {
-    return decodedTestingLibraryConsistentDataTestIDOptions{}, err
+  if decodeRuleOptions(raw, &opts) != nil {
+    return decodedTestingLibraryConsistentDataTestIDOptions{}, nil
   }
   var names []string
-  if len(opts.TestIDAttribute) != 0 {
-    if err := textOrListOption(&names)(opts.TestIDAttribute); err != nil {
-      return decodedTestingLibraryConsistentDataTestIDOptions{}, fmt.Errorf(`option "testIdAttribute" must be %w`, err)
-    }
+  if textOrListOption(&names)(opts.TestIDAttribute) != nil {
+    names = nil
   }
   attrs := make(map[string]bool, len(names))
   for _, name := range names {
@@ -884,7 +879,6 @@ var testingLibraryConsistentDataTestIDOptionsCache = newRuleOptionsCache(func(ra
   return decodedTestingLibraryConsistentDataTestIDOptions{
     testIDPattern: opts.TestIDPattern,
     attrs:         attrs,
-    customMessage: opts.CustomMessage,
   }, nil
 })
 
@@ -892,8 +886,8 @@ func reportInconsistentDataTestIDs(ctx *Context) {
   if !fileHasNodeOf(ctx, shimast.KindJsxAttribute) {
     return
   }
-  decoded, err := testingLibraryConsistentDataTestIDOptionsCache.getForContext(ctx)
-  if err != nil || decoded.testIDPattern == "" {
+  decoded, _ := testingLibraryConsistentDataTestIDOptionsCache.getForContext(ctx)
+  if decoded.testIDPattern == "" {
     return
   }
   pattern, compile := decoded.testIDPattern, ctx.compileUserPattern
@@ -917,14 +911,13 @@ func reportInconsistentDataTestIDs(ctx *Context) {
     if value == "" || re.MatchString(value) {
       return
     }
-    ctx.Report(node, cmp.Or(decoded.customMessage, "`"+name+"` value \""+value+"\" does not match `"+pattern+"`."))
+    ctx.Report(node, "`"+name+"` value does not match the configured pattern.")
   })
 }
 
 type testingLibraryConsistentDataTestIDOptions struct {
   TestIDPattern   string          `json:"testIdPattern"`
   TestIDAttribute json.RawMessage `json:"testIdAttribute"`
-  CustomMessage   string          `json:"customMessage"`
 }
 
 // forEachWaitFor visits the callback body of each waitFor with the name that is
@@ -1104,18 +1097,11 @@ func isInsideLifecycleCallback(ctx *Context, node *shimast.Node) bool {
 }
 
 // testingLibraryFileName returns what `{fileName}` stands for: the name of the
-// file without its extensions, or that of its folder for an index file. The name
-// of a route file such as `[id].tsx` is not known before it runs, so it is empty.
+// file up to its first dot.
 func testingLibraryFileName(fileName string) string {
-  directory, base := path.Split(fileName)
-  if strings.ContainsAny(base, "[]") {
-    return ""
-  }
+  base := path.Base(fileName)
   if dot := strings.IndexByte(base, '.'); dot > 0 {
-    base = base[:dot]
-  }
-  if base == "index" {
-    return path.Base(directory)
+    return base[:dot]
   }
   return base
 }
