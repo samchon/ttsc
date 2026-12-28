@@ -7,8 +7,8 @@
  *   implements the compiler's prefix rule without changing the remaining path.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   One predicate owns recognition while resolveConfigDirTemplatePath owns
- *   replacement and native anchoring.
+ *   One predicate tells which values need restating, while
+ *   resolveCompilerOptionPath of ttsc owns replacement and native anchoring.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   The recognized constant is compiler syntax, not a fixture-specific marker.

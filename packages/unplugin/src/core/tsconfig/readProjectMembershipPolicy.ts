@@ -1,4 +1,9 @@
 import path from "node:path";
+import {
+  extendsSpecifiers,
+  jsconfigAllowsJavaScript,
+  resolveCompilerOptionPath,
+} from "ttsc/tsconfig";
 
 import { realpath } from "../observer/realpath";
 import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolicy";
@@ -8,9 +13,7 @@ import { absolutizePathsTarget } from "./absolutizePathsTarget";
 import { findDeclaredFileSpecs } from "./findDeclaredFileSpecs";
 import { findDeclaredValue } from "./findDeclaredValue";
 import { flattenDirectoryExclusionOrigins } from "./flattenDirectoryExclusionOrigins";
-import { jsconfigAllowsJavaScript } from "./jsconfigAllowsJavaScript";
 import { normalizeTypeScriptPathSeparators } from "./normalizeTypeScriptPathSeparators";
-import { resolveConfigDirTemplatePath } from "./resolveConfigDirTemplatePath";
 import { resolveMembershipInputExtensions } from "./resolveMembershipInputExtensions";
 import { resolveRealPath } from "./resolveRealPath";
 
@@ -133,10 +136,13 @@ export function readProjectMembershipPolicy(
           options !== null && typeof options === "object"
             ? options[key]
             : undefined;
-        return key === "allowJs" &&
-          jsconfigAllowsJavaScript(file, parsed, own, resolved)
-          ? true
-          : own;
+        if (key !== "allowJs") return own;
+        // The options of a base are merged, and so are those of a config that
+        // extends one.
+        const { extends: bases } = parsed as { extends?: unknown };
+        const merges =
+          file !== resolved || extendsSpecifiers(bases).length !== 0;
+        return jsconfigAllowsJavaScript(file, own, merges) ? true : own;
       },
       new Set(),
       sources,
@@ -209,10 +215,10 @@ export function readProjectMembershipPolicy(
       configs,
     );
     if (declared !== null) {
-      directoryExclusionOrigins[key] = resolveConfigDirTemplatePath(
+      directoryExclusionOrigins[key] = resolveCompilerOptionPath(
         declared.baseDir,
+        configDir,
         declared.value,
-        path.dirname(resolved),
       );
     }
   }
@@ -257,11 +263,7 @@ export function readProjectMembershipPolicy(
         continue;
       }
       directoryExclusionOrigins.exclude.push(
-        resolveConfigDirTemplatePath(
-          excludeList.baseDir,
-          plain,
-          path.dirname(resolved),
-        ),
+        resolveCompilerOptionPath(excludeList.baseDir, configDir, plain),
       );
     }
   }

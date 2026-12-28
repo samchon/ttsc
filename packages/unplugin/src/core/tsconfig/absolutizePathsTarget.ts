@@ -1,4 +1,4 @@
-import { resolveConfigDirTemplatePath } from "./resolveConfigDirTemplatePath";
+import { resolveCompilerOptionPath } from "ttsc/tsconfig";
 
 /**
  * Anchor a single `paths` target at `baseDir` unless it is already absolute,
@@ -35,6 +35,6 @@ export function absolutizePathsTarget(
   target: string,
   configDir: string = baseDir,
 ): string {
-  const resolved = resolveConfigDirTemplatePath(baseDir, target, configDir);
+  const resolved = resolveCompilerOptionPath(baseDir, configDir, target);
   return resolved.replace(/\\/g, "/");
 }

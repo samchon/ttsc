@@ -1,8 +1,9 @@
+import { resolveCompilerOptionPath } from "ttsc/tsconfig";
+
 import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolicy";
 import { JAVASCRIPT_INPUT_EXTENSIONS } from "./JAVASCRIPT_INPUT_EXTENSIONS";
 import { OUTPUT_DIRECTORY_OPTIONS } from "./OUTPUT_DIRECTORY_OPTIONS";
 import { flattenDirectoryExclusionOrigins } from "./flattenDirectoryExclusionOrigins";
-import { resolveConfigDirTemplatePath } from "./resolveConfigDirTemplatePath";
 import { resolveMembershipInputExtensions } from "./resolveMembershipInputExtensions";
 
 /**
@@ -107,7 +108,8 @@ export function mergeMembershipPolicyOverlay(
     if (value === null) {
       delete directoryExclusionOrigins[key];
     } else if (typeof value === "string") {
-      directoryExclusionOrigins[key] = resolveConfigDirTemplatePath(
+      directoryExclusionOrigins[key] = resolveCompilerOptionPath(
+        baseDir,
         baseDir,
         value,
       );

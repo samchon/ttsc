@@ -1,8 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { parseJsonc, tsconfigExtendsFileCandidates } from "ttsc/tsconfig";
+import {
+  extendsSpecifiers,
+  inheritDeclaration,
+  parseJsonc,
+  tsconfigExtendsFileCandidates,
+} from "ttsc/tsconfig";
 
-import { extendsSpecifiers } from "./extendsSpecifiers";
 import { resolveExtendsConfig } from "./resolveExtendsConfig";
 import { resolveRealPath } from "./resolveRealPath";
 
@@ -249,10 +253,9 @@ export class TsconfigReadTransaction {
    * preserve the parsed inputs and give the same declaration for the same
    * source and path; query reuse does not repeat their incidental effects.
    *
-   * A first query merges options. There a null that a base itself declares also
-   * masks the bases before it, and one that the base only inherited masks
-   * nothing, as in TypeScript-Go's mergeCompilerOptions (#3862). A last query
-   * selects a file list, and ignores a base without a valid one.
+   * What a base passes on is decided by `inheritDeclaration` of ttsc. A first
+   * query asks it for an option and visits no base behind the deciding one. A
+   * last query asks it for a file list.
    *
    * @evidence contracts/common.md#principled-implementation A completed answer is reusable only when its encountered physical identities have the same intersection with current ancestry. That preserves every observed cycle decision, including cuts; own declarations and first/last traversal retain lexical origins and key-specific precedence.
    * @evidence contracts/common.md#clear-and-simple-design A query-local visitor owns selection and contextual completed answers; transaction nodes separately share lexical source, identity and edge observations across keys.
@@ -271,9 +274,8 @@ export class TsconfigReadTransaction {
     order: "first" | "last" = "first",
   ): { baseDir: string; value: T } | null {
     type Selection = {
-      declared: { baseDir: string; value: T } | null;
-      /** Whether the config itself declares null. */
-      cleared: boolean;
+      /** Null where the config itself clears it, undefined without one. */
+      declared: { baseDir: string; value: T } | null | undefined;
       identities: Set<string>;
       blocked: Set<string>;
       sources: Set<string>;
@@ -284,8 +286,7 @@ export class TsconfigReadTransaction {
       const canonical = this.canonicalPath(file);
       if (ancestors.has(canonical))
         return {
-          declared: null,
-          cleared: false,
+          declared: undefined,
           identities: new Set([canonical]),
           blocked: new Set([canonical]),
           sources: new Set(order === "last" ? [file] : []),
@@ -303,41 +304,43 @@ export class TsconfigReadTransaction {
 
       const identities = new Set([canonical]);
       const sources = new Set([file]);
-      let declared: Selection["declared"] = null;
-      let cleared = false;
+      let declared: Selection["declared"];
       const parsed = this.read(file);
-      if (parsed !== null) {
-        const own = select(parsed, file);
-        cleared = own === null;
-        if (own !== undefined) {
-          if (own !== null)
-            declared = { baseDir: path.dirname(file), value: own };
-        } else {
-          const specifiers = extendsSpecifiers(
-            (parsed as { extends?: unknown }).extends,
-          );
-          if (order === "first") specifiers.reverse();
-          ancestors.add(canonical);
-          try {
-            for (const specifier of specifiers) {
-              const edge = this.resolveEdge(file, specifier);
-              if (edge.file === null) {
-                for (const candidate of edge.candidates) sources.add(candidate);
-                continue;
-              }
-              const child = visit(edge.file);
-              for (const identity of child.identities) identities.add(identity);
-              for (const source of child.sources) sources.add(source);
-              if (child.declared !== null) declared = child.declared;
-              if (
-                order === "first" &&
-                (child.declared !== null || child.cleared)
-              )
-                break;
-            }
-          } finally {
-            ancestors.delete(canonical);
+      const own = parsed === null ? undefined : select(parsed, file);
+      if (own === null) declared = null;
+      else if (own !== undefined)
+        declared = { baseDir: path.dirname(file), value: own };
+      else {
+        const specifiers = extendsSpecifiers(
+          (parsed as { extends?: unknown } | null)?.extends,
+        );
+        const inherited = (specifier: string): Selection["declared"] => {
+          const edge = this.resolveEdge(file, specifier);
+          if (edge.file === null) {
+            for (const candidate of edge.candidates) sources.add(candidate);
+            return undefined;
           }
+          const child = visit(edge.file);
+          for (const identity of child.identities) identities.add(identity);
+          for (const source of child.sources) sources.add(source);
+          return child.declared;
+        };
+        ancestors.add(canonical);
+        try {
+          declared =
+            order === "first"
+              ? inheritDeclaration(
+                  undefined,
+                  lazily(specifiers.reverse(), inherited),
+                  "option",
+                )
+              : inheritDeclaration(
+                  undefined,
+                  specifiers.map(inherited).reverse(),
+                  "list",
+                );
+        } finally {
+          ancestors.delete(canonical);
         }
       }
       const blocked = new Set<string>();
@@ -345,7 +348,6 @@ export class TsconfigReadTransaction {
         if (ancestors.has(identity)) blocked.add(identity);
       const selection = {
         declared,
-        cleared,
         identities,
         blocked,
         sources,
@@ -355,8 +357,16 @@ export class TsconfigReadTransaction {
     };
     const result = visit(path.resolve(tsconfig));
     for (const source of result.sources) collect?.add(source);
-    return result.declared;
+    return result.declared ?? null;
   }
+}
+
+/** Ask each item only when the consumer reaches it. */
+function* lazily<Item, Answer>(
+  items: Iterable<Item>,
+  ask: (item: Item) => Answer,
+): Generator<Answer> {
+  for (const item of items) yield ask(item);
 }
 
 /** Native observations shared across option-specific selection queries. */
