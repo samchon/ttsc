@@ -117,10 +117,7 @@ func Foreign() int { return 2 * original.Foreign() }
   if err != nil {
     t.Fatal(err)
   }
-  exports, err := scanShimEnumExports(root, true)
-  if err != nil {
-    t.Fatal(err)
-  }
+  exports, _ := surface.enumExports()
   findings, _ := analyze(surface, map[string]*packages.Package{"core": {Types: pkg}}, exports, exports)
   var got []string
   for _, item := range findings {

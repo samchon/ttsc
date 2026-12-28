@@ -63,14 +63,7 @@ const Delta = innerast.Delta
   if err != nil {
     t.Fatal(err)
   }
-  exports, err := scanShimEnumExports(root, false)
-  if err != nil {
-    t.Fatal(err)
-  }
-  family, err := scanShimEnumExports(root, true)
-  if err != nil {
-    t.Fatal(err)
-  }
+  family, exports := reachable.enumExports()
   findings, _ := analyze(reachable, map[string]*packages.Package{"ast": {Types: pkg}}, exports, family)
   refusal := runFix(findings, root)
   if refusal == nil || !strings.Contains(refusal.Error(), "ast.Delta") {

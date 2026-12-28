@@ -38,9 +38,39 @@ func TestIsReachable(t *testing.T) {
   for _, unnamed := range []types.Type{
     types.NewMap(types.NewPointer(named), types.Typ[types.Int]),
     types.NewMap(types.Typ[types.Int], types.NewPointer(named)),
+    types.NewArray(named, 2),
+    types.NewChan(types.SendRecv, named),
+    types.NewSignatureType(nil, nil, nil, types.NewTuple(types.NewParam(token.NoPos, pkg, "value", named)), nil, false),
   } {
     if isReachable(unnamed, reachable{}, fresh()) || !isReachable(unnamed, exposed, fresh()) {
-      t.Errorf("%s must follow both its key and its element", unnamed)
+      t.Errorf("%s must follow every type it holds", unnamed)
     }
+  }
+
+  outside := func(path, name string) types.Type {
+    pkg := types.NewPackage(path, "outside")
+    return types.NewNamed(types.NewTypeName(token.NoPos, pkg, name, nil), types.NewStruct(nil, nil), nil)
+  }
+  parameter := types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, "T", nil), types.NewInterfaceType(nil, nil))
+  for _, item := range []struct {
+    name string
+    typ  types.Type
+    want bool
+  }{
+    {"the public type of another module", outside("io", "Writer"), true},
+    {"the private type of another module", outside("io", "writer"), false},
+    {"a compiler package without a bridge", outside(internalPrefix+"unbridged", "Foo"), false},
+    {"a type parameter", parameter, false},
+    {"a struct without a name", types.NewStruct(nil, nil), false},
+    {"an interface without a name", types.NewInterfaceType(nil, nil), true},
+    {"a predeclared type", types.Universe.Lookup("error").Type(), true},
+  } {
+    if got := isReachable(item.typ, exposed, fresh()); got != item.want {
+      t.Errorf("%s is reachable: %v, want %v", item.name, got, item.want)
+    }
+  }
+  // A type that is being examined adds no requirement of its own.
+  if !isReachable(named, reachable{}, map[types.Type]bool{named: true}) {
+    t.Error("a type inside itself must not decide")
   }
 }

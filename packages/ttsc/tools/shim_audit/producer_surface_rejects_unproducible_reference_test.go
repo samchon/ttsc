@@ -1,6 +1,7 @@
 package main
 
 import (
+  "go/parser"
   "go/token"
   "go/types"
   "strings"
@@ -45,13 +46,11 @@ func hidden(value *inner.Hidden) {}
 `
   scanWithInner := func(input string, inner map[string]*packages.Package) []finding {
     surface := newProducerSurface()
-    definitions, err := scanLocalFlowDefinitions([]byte(input), "fixture.go")
+    file, err := parser.ParseFile(token.NewFileSet(), "fixture.go", input, 0)
     if err != nil {
       t.Fatal(err)
     }
-    if err := scanProducerFile([]byte(input), "fixture.go", "fixture", definitions, inner, &surface); err != nil {
-      t.Fatal(err)
-    }
+    scanProducerFile(file, "fixture", scanLocalFlowDefinitions(file), inner, &surface)
     return evaluateProducerSurface(surface, nil).gaps
   }
   scan := func(input string) []finding { return scanWithInner(input, nil) }

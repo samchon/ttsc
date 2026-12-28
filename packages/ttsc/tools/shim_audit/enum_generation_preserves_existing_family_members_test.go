@@ -84,14 +84,7 @@ const ( Alpha Mode = iota; Beta; Delta )
     if err != nil {
       t.Fatal(err)
     }
-    exports, err := scanShimEnumExports(root, false)
-    if err != nil {
-      t.Fatal(err)
-    }
-    family, err := scanShimEnumExports(root, true)
-    if err != nil {
-      t.Fatal(err)
-    }
+    family, exports := reachable.enumExports()
     findings, _ := analyze(reachable, upstream(expanded), exports, family)
     if err := runFix(findings, root); err != nil {
       t.Fatal(err)
@@ -104,10 +97,11 @@ const ( Alpha Mode = iota; Beta; Delta )
   }
   assertMembers := func(expanded bool, expected []string) {
     t.Helper()
-    exports, err := scanShimEnumExports(root, true)
+    reachable, err := scanShimReachable(root)
     if err != nil {
       t.Fatal(err)
     }
+    exports, _ := reachable.enumExports()
     actual := make([]string, 0, len(exports["ast"]))
     for name := range exports["ast"] {
       actual = append(actual, name)
@@ -115,10 +109,6 @@ const ( Alpha Mode = iota; Beta; Delta )
     slices.Sort(actual)
     if !slices.Equal(actual, expected) {
       t.Fatalf("public members = %v, want %v", actual, expected)
-    }
-    reachable, err := scanShimReachable(root)
-    if err != nil {
-      t.Fatal(err)
     }
     findings, _ := analyze(reachable, upstream(expanded), exports, exports)
     for _, finding := range findings {
@@ -173,14 +163,7 @@ const (
     if err != nil {
       t.Fatal(err)
     }
-    exports, err := scanShimEnumExports(root, false)
-    if err != nil {
-      t.Fatal(err)
-    }
-    family, err := scanShimEnumExports(root, true)
-    if err != nil {
-      t.Fatal(err)
-    }
+    family, exports := reachable.enumExports()
     findings, _ := analyze(reachable, upstream(true), exports, family)
     if err := runFix(findings, root); err != nil {
       t.Fatal(err)

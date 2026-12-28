@@ -83,5 +83,13 @@
       "packages/ttsc/internal/lspserver/lsp_project_inputs_meet_changes_in_another_letter_case_test.go"
     ],
     "failures": ["present file: owners [], want an owner: true"]
+  },
+  {
+    "issue": 3808,
+    "tests": [
+      "packages/ttsc/tools/shim_audit/baseline_that_cannot_be_read_keeps_its_reasons_test.go",
+      "packages/ttsc/tools/shim_audit/enum_generation_refuses_output_it_cannot_write_test.go"
+    ],
+    "failures": ["the baseline lost its reason", "refused source was written"]
   }
 ]

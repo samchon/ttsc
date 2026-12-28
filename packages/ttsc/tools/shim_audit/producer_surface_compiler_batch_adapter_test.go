@@ -43,7 +43,11 @@ func TestProducerSurfaceAdmitsOnlyPrivateCompilerBatchAdapter(t *testing.T) {
       if err := os.WriteFile(filepath.Join(compiler, "batch.go"), []byte(source), 0o600); err != nil {
         t.Fatal(err)
       }
-      _, err := scanShimProducerSurface(root, nil)
+      surface, err := scanShimReachable(root)
+      if err != nil {
+        t.Fatal(err)
+      }
+      _, err = surface.producerSurface(nil)
       if tc.allowed {
         if err != nil {
           t.Fatal(err)

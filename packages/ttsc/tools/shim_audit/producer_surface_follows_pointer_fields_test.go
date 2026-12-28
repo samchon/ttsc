@@ -67,9 +67,11 @@ func Unrelated() *inner.Other { return nil }
   } {
     t.Run(test.name, func(t *testing.T) {
       surface := newProducerSurface()
-      if err := scanProducerFile([]byte(bridge+test.producers), "bridge.go", "ast", nil, inner, &surface); err != nil {
+      file, err := parser.ParseFile(fset, "bridge.go", bridge+test.producers, 0)
+      if err != nil {
         t.Fatal(err)
       }
+      scanProducerFile(file, "ast", nil, inner, &surface)
       exposed := reachable{"ast": {"Root": true, "Node": test.exposeNode, "List": true}}
       addExposedMethodFlow(exposed, inner, &surface)
       gaps := evaluateProducerSurface(canonicalizeProducerSurface(surface, inner), nil).gaps
