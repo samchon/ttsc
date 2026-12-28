@@ -101,11 +101,46 @@ func boundClassExpression(binding *shimast.Node) *shimast.Node {
 
 // classExpressionOwner uses the outer binding even for a named expression;
 // its internal class name is private to that expression's body.
+//
+// A destructuring pattern is no symbol, so the first name it declares stands
+// for it, in braces, whether or not the class has a name of its own. A scope
+// declares a name once, which keeps two such classes apart, and no identifier
+// has a brace, which keeps their members apart from those of a type with that
+// name (samchon/ttsc#4050). A pattern that declares nothing names no owner.
 func classExpressionOwner(expression *shimast.Node) string {
   if binding := classExpressionBinding(expression); binding != nil {
     return qualifiedName(binding.Symbol())
   }
-  return ""
+  parent := wrappedParent(expression)
+  if parent.Kind != shimast.KindVariableDeclaration {
+    return ""
+  }
+  symbol := firstPatternSymbol(parent.Name())
+  if symbol == nil {
+    return ""
+  }
+  name := "{" + simpleName(symbol) + "}"
+  if prefix := containerPrefix(symbol); prefix != "" {
+    return prefix + "." + name
+  }
+  return name
+}
+
+// firstPatternSymbol returns the symbol of the first name that a destructuring
+// pattern declares, or nil for a pattern without a name and for no pattern.
+func firstPatternSymbol(name *shimast.Node) *shimast.Symbol {
+  if name == nil || !shimast.IsBindingPattern(name) {
+    return nil
+  }
+  for _, element := range name.AsBindingPattern().Elements.Nodes {
+    if symbol := element.Symbol(); symbol != nil && shimast.SymbolNameOf(symbol) != "" {
+      return symbol
+    }
+    if symbol := firstPatternSymbol(element.Name()); symbol != nil {
+      return symbol
+    }
+  }
+  return nil
 }
 
 // classExpressionBinding preserves the actual declaration behind an owner

@@ -97,14 +97,15 @@ func (w *sourceWalk) statements(statements []*shimast.Node) {
 //
 // A destructuring pattern declares several names and is no node of its own. The
 // module runs its initializer, as it runs a statement without a declaration, and
-// owns every use in it. The members of a class written there keep their nodes.
+// owns every use in it. The members of a class written there keep their nodes,
+// unless the binding has no name that tells them from those of another class.
 func (w *sourceWalk) variable(binding *shimast.Node) {
   id := w.owned(binding, NodeVariable)
   if id == "" {
     w.use(moduleID(w.path), binding)
   }
   held := &sourceWalk{path: w.path}
-  if class := boundClassExpression(binding); class != nil {
+  if class := boundClassExpression(binding); class != nil && classExpressionOwner(class) != "" {
     held.members(id, class)
   }
   held.objectMembers(binding.Initializer())
