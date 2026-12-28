@@ -443,5 +443,17 @@
       "/app and lib/../src/main.ts",
       "/app and src\\main.ts"
     ]
+  },
+  {
+    "issue": 3944,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_trace_audit_counts_only_measured_codex_runs.ts"
+    ],
+    "revert": ["benchmarks/graph/src/TtscBenchmarkGraphTraceAuditor.ts"],
+    "failures": [
+      "a folder of cells",
+      "a suite report",
+      "a cell of Claude Code alone"
+    ]
   }
 ]

@@ -38,6 +38,36 @@ export namespace TtscBenchmarkGraphAgentSample {
     return sample.tokens > 0 && sample.ok !== false;
   }
 
+  /**
+   * Tells whether the trace of one run is a measurement.
+   *
+   * A trace holds no verdict, so the sample of the run in its report decides.
+   * Without that sample the trace counts.
+   */
+  export function isMeasuredTrace(
+    report: unknown,
+    arm: string,
+    run: number,
+  ): boolean {
+    const { isRecord } = TtscBenchmarkObject;
+    const samples =
+      isRecord(report) && isRecord(report.samples)
+        ? report.samples[arm]
+        : undefined;
+    const sample: unknown = Array.isArray(samples)
+      ? samples.find(
+          (candidate) => isRecord(candidate) && candidate.run === run,
+        )
+      : undefined;
+    return (
+      !isRecord(sample) ||
+      isMeasured({
+        ok: sample.ok !== false,
+        tokens: typeof sample.tokens === "number" ? sample.tokens : 0,
+      })
+    );
+  }
+
   /** Returns the median of one metric over the measured samples (#3668). */
   export function median(
     samples: readonly ITtscBenchmarkAgentSample[],

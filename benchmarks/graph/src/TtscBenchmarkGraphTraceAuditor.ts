@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
+import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 
 /**
  * Audits Codex graph-benchmark traces without inventing unavailable reasoning.
@@ -13,6 +14,14 @@ import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
  * trace-audit logic.
  */
 export namespace TtscBenchmarkGraphTraceAuditor {
+  /**
+   * Version of the rules behind the numbers of an audit.
+   *
+   * An audit of older rules is not compared. It is made anew from the reports
+   * that it names. Version 2 leaves failed runs out of the medians.
+   */
+  const SCHEMA_VERSION = 2;
+
   /** Runs the trace-audit command with the arguments of the process. */
   export function main(): void {
     type JsonObject = Record<string, unknown>;
@@ -34,6 +43,8 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       effort: string;
       promptId?: string;
       promptFamily?: string;
+      /** Samples by arm, which say which runs measured something. */
+      samples: unknown;
     }
 
     /** `output_tokens` already contains `reasoning_output_tokens` (#3691). */
@@ -283,6 +294,8 @@ export namespace TtscBenchmarkGraphTraceAuditor {
     type AuditRun = ParsedTrace & {
       arm: string;
       run: number;
+      /** False if the report marks the sample of this trace as failed. */
+      measured: boolean;
       file: string;
     };
     type RunSummary = ReturnType<typeof summarizeRuns>;
@@ -299,6 +312,8 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       promptId?: string;
       promptFamily?: string;
       runs: number;
+      /** Runs whose failed samples the medians leave out. */
+      failedRuns: number;
       summary: RunSummary;
       runsDetail: AuditRun[];
       baseline?: Baseline;
@@ -473,10 +488,11 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         : fs
             .readdirSync(rootDir)
             .filter((file) => file.endsWith(".raw.json"))
-            .map((file) => path.join(rootDir, file));
+            .map((file) => path.join(rootDir, file))
+            .filter((file) => isCodexCell(readJsonObject(file)));
       if (rawReports.length === 0)
         throw new Error(
-          `no Codex cell to audit in ${suiteReport ?? `${rootDir}: no *.raw.json`}`,
+          `no Codex cell to audit in ${suiteReport ?? path.join(rootDir, "*.raw.json")}`,
         );
 
       const baselineIndex =
@@ -487,7 +503,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       const suite = summarizeSuite(cells);
       const reasoningText = summarizeReasoningText(cells);
       return {
-        schemaVersion: 1,
+        schemaVersion: SCHEMA_VERSION,
         generatedAt: new Date().toISOString(),
         source: suiteReport ?? rootDir,
         baselineSource:
@@ -499,10 +515,21 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       };
     }
 
+    /**
+     * Tells whether a cell or its raw report is one of Codex.
+     *
+     * The stream of Claude Code has no `turn.completed`, so its runs would count
+     * as Codex runs without tokens. A report that names no harness is older than
+     * the name (#3934).
+     */
+    function isCodexCell(cell: JsonObject): boolean {
+      return cell.harness === undefined || cell.harness === "codex";
+    }
+
     function rawReportsFromSuiteReport(file: string): string[] {
       const report = readJsonObject(file);
       if (typeof report.traceDir === "string" && report.traceDir !== "") {
-        return [file];
+        return isCodexCell(report) ? [file] : [];
       }
       const cells = objectArray(report.cells);
       if (cells === undefined) {
@@ -510,9 +537,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       }
       return (
         cells
-          .filter(
-            (cell) => cell.harness === undefined || cell.harness === "codex",
-          )
+          .filter(isCodexCell)
           // A cell the suite listed and this audit cannot reach is a failure to
           // report, not one to drop. Silence here was the other half of the
           // zero-cell audit: whatever went wrong, the run exited zero and the
@@ -577,9 +602,16 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         const parsed = parseTrace(
           fs.readFileSync(path.join(traceDir, file), "utf8"),
         );
+        const arm = match?.[1] ?? "unknown";
+        const run = Number(match?.[2] ?? 0);
         return {
-          arm: match?.[1] ?? "unknown",
-          run: Number(match?.[2] ?? 0),
+          arm,
+          run,
+          measured: TtscBenchmarkGraphAgentSample.isMeasuredTrace(
+            report,
+            arm,
+            run,
+          ),
           file: path.relative(process.cwd(), path.join(traceDir, file)),
           ...parsed,
         };
@@ -605,11 +637,13 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         promptId: report.promptId,
         promptFamily: report.promptFamily,
         runs: runs.length,
+        failedRuns: runs.filter((run) => !run.measured).length,
         summary: summarizeRuns(runs),
         runsDetail: runs,
       };
       const baseline = baselineIndex?.get(baselineKey(cell));
-      if (baseline !== undefined) {
+      // The medians of no run are 0, which would read as a saving of 100 %.
+      if (baseline !== undefined && isMeasuredCell(cell)) {
         cell.baseline = baseline;
         cell.savingsVsBaseline = savingsAgainstBaseline(cell.summary, baseline);
       }
@@ -891,8 +925,17 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       };
     }
 
-    function summarizeRuns(runs: AuditRun[]) {
-      const graphArmRuns = runs.filter((run) => run.arm === "graph");
+    function isMeasuredCell(cell: AuditCell): boolean {
+      return cell.failedRuns < cell.runs;
+    }
+
+    /**
+     * The medians count the measured runs. What one call did stays in the lists
+     * of a failed run too, because they show why it failed.
+     */
+    function summarizeRuns(allRuns: AuditRun[]) {
+      const runs = allRuns.filter((run) => run.measured);
+      const graphArmRuns = allRuns.filter((run) => run.arm === "graph");
       return {
         graphArmRuns: graphArmRuns.length,
         graphArmRunsWithoutMcp: graphArmRuns.filter(
@@ -934,10 +977,10 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         medianAssistantMessageEstimatedTokens: median(
           runs.map((run) => run.messages.estimatedTokens),
         ),
-        reasoningTextRuns: runs.filter((run) => run.reasoning.textAvailable)
+        reasoningTextRuns: allRuns.filter((run) => run.reasoning.textAvailable)
           .length,
         totalReasoningTextItems: sum(
-          runs.map((run) => run.reasoning.textItems.length),
+          allRuns.map((run) => run.reasoning.textItems.length),
         ),
         medianToolOutputChars: median(runs.map((run) => run.tools.outputChars)),
         medianEstimatedToolOutputTokens: median(
@@ -996,13 +1039,15 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         medianCandidateOverfetchPromptReplayTokens: median(
           runs.map((run) => run.tools.candidateOverfetchPromptReplayTokens),
         ),
-        commandClassTotals: mergeCounts(runs.map((run) => run.tools.byClass)),
+        commandClassTotals: mergeCounts(
+          allRuns.map((run) => run.tools.byClass),
+        ),
         topCommandHotspots: callHotspots(
-          runs,
+          allRuns,
           (call) => call.kind === "command",
         ),
-        topMcpHotspots: callHotspots(runs, (call) => call.kind === "mcp"),
-        overfetchSignals: runs
+        topMcpHotspots: callHotspots(allRuns, (call) => call.kind === "mcp"),
+        overfetchSignals: allRuns
           .flatMap((run) =>
             run.tools.overfetchSignals.map((signal) => ({
               run: run.run,
@@ -1011,7 +1056,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           )
           .sort((a, b) => b.estimatedOutputTokens - a.estimatedOutputTokens)
           .slice(0, 20),
-        largestOutputs: runs
+        largestOutputs: allRuns
           .flatMap((run) =>
             run.tools.largestOutputs.map((entry) => ({
               run: run.run,
@@ -1023,7 +1068,9 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       };
     }
 
-    function summarizeSuite(cells: AuditCell[]) {
+    /** The medians and the sums of medians count the cells with a measured run. */
+    function summarizeSuite(allCells: AuditCell[]) {
+      const cells = allCells.filter(isMeasuredCell);
       const comparable = cells.filter(
         (
           cell,
@@ -1034,14 +1081,15 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           cell.baseline !== undefined && cell.savingsVsBaseline !== undefined,
       );
       return {
-        cells: cells.length,
-        runs: cells.reduce((sum, cell) => sum + cell.runs, 0),
-        graphArmRuns: sum(cells.map((cell) => cell.summary.graphArmRuns)),
+        cells: allCells.length,
+        runs: sum(allCells.map((cell) => cell.runs)),
+        failedRuns: sum(allCells.map((cell) => cell.failedRuns)),
+        graphArmRuns: sum(allCells.map((cell) => cell.summary.graphArmRuns)),
         graphArmRunsWithoutMcp: sum(
-          cells.map((cell) => cell.summary.graphArmRunsWithoutMcp),
+          allCells.map((cell) => cell.summary.graphArmRunsWithoutMcp),
         ),
         graphArmRunsWithShell: sum(
-          cells.map((cell) => cell.summary.graphArmRunsWithShell),
+          allCells.map((cell) => cell.summary.graphArmRunsWithShell),
         ),
         medianTokens: median(cells.map((cell) => cell.summary.medianTokens)),
         medianCachedInputTokens: median(
@@ -1087,10 +1135,10 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           ),
         ),
         reasoningTextRuns: sum(
-          cells.map((cell) => cell.summary.reasoningTextRuns),
+          allCells.map((cell) => cell.summary.reasoningTextRuns),
         ),
         totalReasoningTextItems: sum(
-          cells.map((cell) => cell.summary.totalReasoningTextItems),
+          allCells.map((cell) => cell.summary.totalReasoningTextItems),
         ),
         medianEstimatedToolOutputTokens: median(
           cells.map((cell) => cell.summary.medianEstimatedToolOutputTokens),
@@ -1318,7 +1366,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
               a.medianEstimatedGraphReplaceableTokens,
           )
           .slice(0, 10),
-        graphRunsWithoutMcpCells: cells
+        graphRunsWithoutMcpCells: allCells
           .filter((cell) => cell.summary.graphArmRunsWithoutMcp > 0)
           .map((cell) => ({
             repo: cell.repo,
@@ -1332,7 +1380,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           }))
           .sort((a, b) => b.graphArmRunsWithoutMcp - a.graphArmRunsWithoutMcp)
           .slice(0, 10),
-        graphRunsWithShellCells: cells
+        graphRunsWithShellCells: allCells
           .filter((cell) => cell.summary.graphArmRunsWithShell > 0)
           .map((cell) => ({
             repo: cell.repo,
@@ -1382,11 +1430,11 @@ export namespace TtscBenchmarkGraphTraceAuditor {
           )
           .slice(0, 10),
         topCommandHotspots: callHotspots(
-          cells.flatMap((cell) => cell.runsDetail),
+          allCells.flatMap((cell) => cell.runsDetail),
           (call) => call.kind === "command",
         ),
         topMcpHotspots: callHotspots(
-          cells.flatMap((cell) => cell.runsDetail),
+          allCells.flatMap((cell) => cell.runsDetail),
           (call) => call.kind === "mcp",
         ),
       };
@@ -1643,6 +1691,10 @@ export namespace TtscBenchmarkGraphTraceAuditor {
     function printSuite(audit: Audit): void {
       const s = audit.suite;
       console.log(`Codex trace audit: ${audit.source}`);
+      if (s.failedRuns > 0)
+        console.log(
+          `${s.failedRuns} of ${s.runs} run(s) failed; the medians and the savings leave them out`,
+        );
       console.log(
         `cells=${s.cells} runs=${s.runs} median tokens=${Math.round(
           s.medianTokens,
@@ -1829,7 +1881,11 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       const resolved = path.resolve(input);
       if (fs.statSync(resolved).isDirectory()) {
         const auditPath = path.join(resolved, "codex-trace-audit.json");
-        if (fs.existsSync(auditPath)) return loadAuditJson(auditPath);
+        if (fs.existsSync(auditPath)) {
+          const stored: unknown = readJsonObject(auditPath);
+          if (isStoredAudit(stored))
+            return { ...stored, source: stored.source ?? auditPath };
+        }
         const reportPath = path.join(resolved, "report.json");
         if (fs.existsSync(reportPath)) {
           return buildAudit({
@@ -1863,17 +1919,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         });
       }
       throw new Error(`cannot compare unknown audit/report shape: ${resolved}`);
-    }
-
-    function loadAuditJson(file: string): Audit {
-      const parsed: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
-      if (!isStoredAudit(parsed)) {
-        throw new Error(`not a codex trace audit: ${file}`);
-      }
-      return {
-        ...parsed,
-        source: parsed.source ?? file,
-      };
     }
 
     function compareAudits(audits: Audit[]): AuditComparison {
@@ -2844,6 +2889,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         effort: requireString(report.effort, `${file}: effort`),
         promptId: optionalString(report.promptId),
         promptFamily: optionalString(report.promptFamily),
+        samples: report.samples,
       };
     }
 
@@ -2897,7 +2943,7 @@ export namespace TtscBenchmarkGraphTraceAuditor {
     function isStoredAudit(value: unknown): value is StoredAudit {
       if (
         !isObject(value) ||
-        typeof value.schemaVersion !== "number" ||
+        value.schemaVersion !== SCHEMA_VERSION ||
         typeof value.generatedAt !== "string" ||
         !(value.source === undefined || typeof value.source === "string") ||
         !(

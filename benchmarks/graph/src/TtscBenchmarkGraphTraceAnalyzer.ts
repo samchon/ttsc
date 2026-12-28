@@ -157,22 +157,6 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
       return "other";
     }
 
-    // A trace holds no verdict, so without a report every trace counts.
-    function isMeasured(arm: string, run: number): boolean {
-      const samples = asJsonRecord(report?.samples)?.[arm];
-      if (!Array.isArray(samples)) return true;
-      const sample = samples
-        .map(asJsonRecord)
-        .find((candidate) => candidate?.run === run);
-      return (
-        sample === undefined ||
-        TtscBenchmarkGraphAgentSample.isMeasured({
-          ok: sample.ok !== false,
-          tokens: numberValue(sample.tokens),
-        })
-      );
-    }
-
     function parseTrace(text: string): ITraceResult {
       const calls: ITraceCall[] = [];
       const claude = new TtscBenchmarkGraphClaudeUsage();
@@ -462,7 +446,11 @@ export namespace TtscBenchmarkGraphTraceAnalyzer {
           : { issues: [], fallbacks: [] };
       (byArm[arm] ??= []).push({
         run: Number(run),
-        measured: isMeasured(arm, Number(run)),
+        measured: TtscBenchmarkGraphAgentSample.isMeasuredTrace(
+          report,
+          arm,
+          Number(run),
+        ),
         tokens: parsed.tokens,
         cached: parsed.cached,
         reasoning: parsed.reasoning,

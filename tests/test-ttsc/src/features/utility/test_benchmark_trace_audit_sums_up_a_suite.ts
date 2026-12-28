@@ -83,6 +83,7 @@ export async function test_benchmark_trace_audit_sums_up_a_suite(): Promise<void
   assert.deepEqual(numbersOf(suite), {
     cells: 2,
     runs: 2,
+    failedRuns: 0,
     graphArmRuns: 2,
     graphArmRunsWithoutMcp: 1,
     graphArmRunsWithShell: 1,
