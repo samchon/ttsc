@@ -361,7 +361,7 @@ func (api *API) getSourceFiles(options Options) Response {
     files := entry.prog.SourceFiles()
     out := make([]string, 0, len(files))
     for _, f := range files {
-      out = append(out, apiOutputKey(entry.cwd, string(f.FileName())))
+      out = append(out, driver.TransformOutputKey(entry.cwd, string(f.FileName())))
     }
     return success(GetSourceFilesResult{Files: out})
   })
@@ -398,7 +398,7 @@ func (api *API) getDiagnostics(options Options) Response {
         if found.File == nil {
           continue
         }
-        rel := apiOutputKey(entry.cwd, *found.File)
+        rel := driver.TransformOutputKey(entry.cwd, *found.File)
         if rel != filter && *found.File != filter {
           continue
         }
@@ -609,7 +609,7 @@ func symbolInfoOf(entry *snapshotEntry, sym *ast.Symbol) *SymbolInfo {
       item := SymbolDeclaration{Pos: d.Pos(), End: d.End()}
       if file := ast.GetSourceFileOfNode(d); file != nil {
         item.Pos = tokenStart(file, d)
-        key := apiOutputKey(entry.cwd, string(file.FileName()))
+        key := driver.TransformOutputKey(entry.cwd, string(file.FileName()))
         item.File = &key
       }
       out = append(out, item)
