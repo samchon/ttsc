@@ -8,7 +8,6 @@ import (
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
-  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
@@ -270,23 +269,8 @@ func canonicalDumpPath(location string) string {
   if !dumpPathUsesHostFilesystem(normalized) {
     return normalized
   }
-  candidate := filepath.Clean(filepath.FromSlash(normalized))
-  suffix := []string{}
-  for {
-    if existing := configevaluations.PhysicalPath(candidate); existing != nil {
-      physical := *existing
-      for index := len(suffix) - 1; index >= 0; index-- {
-        physical = filepath.Join(physical, suffix[index])
-      }
-      return shimtspath.NormalizePath(shimtspath.NormalizeSlashes(physical))
-    }
-    parent := filepath.Dir(candidate)
-    if parent == candidate {
-      return normalized
-    }
-    suffix = append(suffix, filepath.Base(candidate))
-    candidate = parent
-  }
+  physical := pathidentity.Real(filepath.FromSlash(normalized))
+  return shimtspath.NormalizePath(shimtspath.NormalizeSlashes(physical))
 }
 
 func dumpPathUsesHostFilesystem(path string) bool {
