@@ -1025,8 +1025,10 @@ export class WatchTopology {
       if (!this.membershipAwaitsReport && !this.rootListingPending()) return;
     }
     // Every lane a failure left incomplete is registered again below, and
-    // whatever fails again says so.
+    // whatever fails again says so. The answer to this refresh can end the loss
+    // for the caller (`covered`), so a later one is new (samchon/ttsc#3979).
     this.missed = undefined;
+    this.reopening?.told.clear();
     const register = (): void => {
       try {
         this.refreshCompilerInputs(notify, false, false, programFiles, {
@@ -1150,7 +1152,7 @@ export class WatchTopology {
 
   /**
    * Whether a loss was not told yet while closed watches are tried again. No
-   * build read everything since it was told, so the former one still stands.
+   * refresh began since it was told, so the former one still stands.
    */
   private isNewLoss(loss: string): boolean {
     const { reopening } = this;
@@ -1979,7 +1981,6 @@ export class WatchTopology {
     // follow from its end, and would open it again without a pause. A place that
     // is gone was told already, though this build may have read it before.
     if (built) {
-      this.reopening?.told.clear();
       this.expireProjectInputRejections();
       for (const ended of Object.values(this.endedWatches))
         for (const location of ended)
@@ -7951,7 +7952,7 @@ type Reopening = {
   delay: number;
   /** The lanes that tell by a flag of their own whether everything is open. */
   lanes: Set<"plugin" | PendingNotification["lane"]>;
-  /** The locations and errors that were told since the last build. */
+  /** The locations and errors that were told since the last refresh began. */
   told: Set<string>;
   /** Whether an attempt was made, so a failure can be a repeated one. */
   tried: boolean;
