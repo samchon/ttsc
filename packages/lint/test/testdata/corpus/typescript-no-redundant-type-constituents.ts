@@ -1,17 +1,17 @@
-// Positive: union with `any` absorbs every other constituent.
+type Literals = "a" | "b";
+type Anything = any;
+
+// Positive: `any` and `unknown` leave nothing of the others.
 // expect: typescript/no-redundant-type-constituents error
 type WithAny = string | any;
-
-// Positive: union with `unknown` absorbs every other constituent.
+// expect: typescript/no-redundant-type-constituents error
+type WithAlias = Anything & string;
 // expect: typescript/no-redundant-type-constituents error
 type WithUnknown = string | unknown;
 
-// Positive: `never` disappears from a union.
+// Positive: `never` disappears from a union, and an intersection becomes it.
 // expect: typescript/no-redundant-type-constituents error
 type UnionNever = string | never;
-
-// Positive: `T & never` collapses to `never` — both constituents fire.
-// expect: typescript/no-redundant-type-constituents error
 // expect: typescript/no-redundant-type-constituents error
 type InterNever = string & never;
 
@@ -19,28 +19,38 @@ type InterNever = string & never;
 // expect: typescript/no-redundant-type-constituents error
 type InterUnknown = string & unknown;
 
-// Positive: duplicate constituent in a union fires on the second.
+// Positive: a literal adds nothing to its primitive type, nor that type to it.
 // expect: typescript/no-redundant-type-constituents error
-type DupeUnion = string | string;
-
-// Positive: duplicate constituent in an intersection fires on the second.
+type UnionLiteral = string | Literals;
 // expect: typescript/no-redundant-type-constituents error
-type DupeInter = { a: 1 } & { a: 1 };
+type InterLiteral = number & 1;
 
-// Negative: distinct constituents are fine.
-type Ok1 = string | number;
+// Positive: the array takes in the tuple.
+// expect: typescript/no-redundant-type-constituents error
+type Tuple = string[] | [string];
+
+// Negative: every member counts.
+type Ok1 = string | number | null;
 type Ok2 = { a: 1 } & { b: 2 };
+type Ok3 = string[] | [number];
+
+// Negative: a function tells with `never` that it may throw.
+type Ok4 = () => string | never;
 
 // Use every declaration so it survives `isolatedModules` style checks.
 declare const samples: [
   WithAny,
+  WithAlias,
   WithUnknown,
   UnionNever,
   InterNever,
   InterUnknown,
-  DupeUnion,
-  DupeInter,
+  UnionLiteral,
+  InterLiteral,
+  Tuple,
   Ok1,
   Ok2,
+  Ok3,
+  Ok4,
 ];
 JSON.stringify(samples);

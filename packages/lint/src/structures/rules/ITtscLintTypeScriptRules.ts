@@ -553,16 +553,17 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-non-null-assertion"?: TtscLintRuleSetting;
 
   /**
-   * Reject union and intersection type constituents that the type system
-   * absorbs anyway — `string | any` and `T & any` collapse to `any`, `T &
-   * never` collapses to `never`, `T & unknown` collapses to `T`, and repeated
-   * constituents add nothing. `never` in the union that a function returns is
-   * accepted, because it documents that the function may throw.
+   * Reject a member of a union or an intersection that has no effect, or that
+   * leaves none to the others: `string | "a"` is `string`, `string | any` is
+   * `any`, `string & "a"` is `"a"`, and `string[] | [string]` is `string[]`.
    *
-   * AST-only baseline: only the literal `any` / `unknown` / `never` keyword
-   * constituents and duplicates matched by textual identity are reported.
-   * Subset relations such as `string | "foo"` and generic alias resolution
-   * still require the type-aware path.
+   * Type-aware via the Checker, so an alias counts as what it stands for. The
+   * rule knows `any`, `unknown`, `never`, the literals of a primitive type, and
+   * the tuples of an array type. A name that cannot be resolved acts as `any`.
+   *
+   * `never` in the union that a function returns is accepted, because it tells
+   * that the function may throw. A tuple in the constraint of a type parameter
+   * is accepted too, because it makes the compiler infer a tuple.
    *
    * @reference https://typescript-eslint.io/rules/no-redundant-type-constituents
    */

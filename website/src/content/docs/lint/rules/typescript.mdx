@@ -48,7 +48,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-non-null-asserted-nullish-coalescing`](#rule-typescript-no-non-null-asserted-nullish-coalescing): Reject a non-null assertion on the left operand of `??`, as in `x! ?? y`.
 - [`typescript/no-non-null-asserted-optional-chain`](#rule-typescript-no-non-null-asserted-optional-chain): Reject `x?.y!`, the non-null assertion on the result of an optional chain.
 - [`typescript/no-non-null-assertion`](#rule-typescript-no-non-null-assertion): Reject postfix `!` non-null assertions altogether.
-- [`typescript/no-redundant-type-constituents`](#rule-typescript-no-redundant-type-constituents): Reject union and intersection constituents that the type system absorbs anyway.
+- [`typescript/no-redundant-type-constituents`](#rule-typescript-no-redundant-type-constituents): Reject members of unions and intersections that have no effect, or leave none to the others.
 - [`typescript/no-restricted-types`](#rule-typescript-no-restricted-types): Reject the exact type spellings configured in the `types` map.
 - [`typescript/no-require-imports`](#rule-typescript-no-require-imports): Reject `require(...)` calls and `import x = require(...)` declarations.
 - [`typescript/no-this-alias`](#rule-typescript-no-this-alias): Reject aliasing `this` to a local.
@@ -995,13 +995,13 @@ f(1);
 
 ### `typescript/no-redundant-type-constituents`
 
-Reject union and intersection type constituents that the type system absorbs anyway, `string | any` collapses to `any`.
+Reject a member of a union or an intersection that has no effect, or that leaves none to the others: `string | "a"` is `string`, `string | any` is `any`, `string & "a"` is `"a"`, and `string[] | [string]` is `string[]`.
 
-`T & any` collapses to `any`, `T & never` to `never`, `T & unknown` to `T`, and repeated constituents add nothing. `never` in the union that a function returns is accepted, because it documents that the function may throw.
+Type-aware via the Checker, so an alias counts as what it stands for. The rule knows `any`, `unknown`, `never`, the literals of a primitive type, and the tuples of an array type. A name that cannot be resolved acts as `any`.
 
-AST-only baseline: only the literal `any` / `unknown` / `never` keyword constituents and duplicates matched by textual identity are reported.
+`never` in the union that a function returns is accepted, because it tells that the function may throw. A tuple in the constraint of a type parameter is accepted too, because it makes the compiler infer a tuple.
 
-Subset relations such as `string | "foo"` and generic alias resolution still require the type-aware path.
+Unlike upstream, an alias of `boolean` counts as `boolean` in an intersection too.
 
 Example:
 

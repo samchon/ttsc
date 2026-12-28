@@ -174,9 +174,6 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-useless-empty-export", "declare module 'a' { export {}; export { b }; } declare module 'c' { export {}; export = d; }", []string{"export {};", "export {};"}},
     {"typescript/no-useless-empty-export", "declare module 'a' { export const b: 1; import c from 'c'; export {}; } declare namespace d { export const e: 1; export {}; }", nil},
 
-    {"typescript/no-redundant-type-constituents", "type A = B & any; type C = B & any & never; let d: B | never; function f(g: B | never) {}", []string{"B", "B", "any", "never", "never", "never"}},
-    {"typescript/no-redundant-type-constituents", "function a(): B | never {} type C = () => B | never; interface D { e(): B | never; new (): B | never; }", nil},
-
     {"typescript/consistent-generic-constructors", "const a: Map<B, C> = new Map<B, C>();", []string{"new Map<B, C>()"}},
     {"typescript/consistent-generic-constructors", "const a: ReadonlyMap<B, C> = new Map<B, C>(); const d: Map<B, C> = new Map<B, E>(); const f: Map<B, C> = new Map(); const g = new Map<B, C>();", nil},
 

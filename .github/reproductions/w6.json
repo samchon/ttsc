@@ -374,5 +374,12 @@
       "packages/lint/linthost/no_misused_spread_agrees_with_upstream_test.go"
     ],
     "failures": ["reports [], want"]
+  },
+  {
+    "issue": 3799,
+    "tests": [
+      "packages/lint/linthost/no_redundant_type_constituents_agrees_with_upstream_test.go"
+    ],
+    "failures": ["want nothing", "reports nothing"]
   }
 ]
