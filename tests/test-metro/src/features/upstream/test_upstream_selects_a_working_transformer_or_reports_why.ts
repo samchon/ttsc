@@ -20,7 +20,8 @@ import {
  * 1. Select with loaders that offer all, two, one and no candidates, and with an
  *    empty configured path.
  * 2. Load configured modules through the real `require`: two absent ones, one that
- *    throws and one whose dependency is missing.
+ *    throws, one whose dependency is missing and one whose manifest is
+ *    damaged.
  * 3. Make the first candidate throw while later ones load, and assert its failure
  *    surfaces.
  * 4. Locate candidates from a project whose resolver answers, reports each code of
@@ -66,6 +67,7 @@ export async function test_upstream_selects_a_working_transformer_or_reports_why
   // 2. Configured modules through the production loader.
   const root = TestProject.tmpdir("ttsc-metro-upstream-");
   TestProject.writeFiles(root, {
+    "damaged/package.json": "{",
     "missing.cjs": 'require("@@ttsc-metro-absent-dependency@@");\n',
     "throwing.cjs": 'throw new Error("upstream dependency ABI mismatch");\n',
   });
@@ -91,6 +93,7 @@ export async function test_upstream_selects_a_working_transformer_or_reports_why
   for (const [file, diagnostic] of [
     ["throwing.cjs", /^upstream dependency ABI mismatch$/],
     ["missing.cjs", /@@ttsc-metro-absent-dependency@@/],
+    ["damaged", /package\.json/],
   ] as const) {
     const configured = path.join(root, file);
     const error = failure(configured);

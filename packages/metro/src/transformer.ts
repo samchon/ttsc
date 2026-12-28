@@ -212,7 +212,7 @@ export async function transform(
   let transformedMap: { mappings: string; sources: string[] } | undefined;
   let absoluteFilename = params.filename;
   let capturedInputs: TtscWatchInput[] | undefined;
-  let capturedEnvironment: Record<string, string | null> | undefined;
+  let capturedEnvironment: Readonly<Record<string, string | null>> | undefined;
   let wholeEnvironment: string | undefined;
   let capturedVolatile = false;
   {
@@ -258,24 +258,13 @@ export async function transform(
         // The run's key cannot follow a root file that joins or leaves later,
         // so each result proves the root files it was compiled with.
         membership: "apart",
-        addWatchFiles: (inputs, failed, environmentInputs, digest) => {
-          if (digest !== undefined) {
-            if (wholeEnvironment !== undefined && wholeEnvironment !== digest)
-              capturedVolatile = true;
-            wholeEnvironment = digest;
-          }
-          if (failed === true) capturedVolatile = true;
-          const batch = [...project.discoveryInputs, ...inputs];
-          capturedInputs =
-            capturedInputs === undefined
-              ? batch
-              : [...capturedInputs, ...batch];
-          if (environmentInputs !== undefined) {
-            capturedEnvironment = {
-              ...capturedEnvironment,
-              ...environmentInputs,
-            };
-          }
+        // `transformTtsc` hands one batch, of the generation it settled on,
+        // right before it returns or throws. A throw leaves no result to
+        // record evidence for.
+        addWatchFiles: (inputs, _failed, environmentInputs, digest) => {
+          capturedInputs = [...project.discoveryInputs, ...inputs];
+          capturedEnvironment = environmentInputs;
+          wholeEnvironment = digest;
           worker.recorder().record({ project });
         },
         // A volatile declaration means the output depends on non-file inputs
@@ -460,11 +449,8 @@ export function getCacheKey(...args: unknown[]): string {
  * working directory.
  */
 function cacheKeyProjectRoot(args: unknown[]): string | undefined {
-  const first = args[0];
-  if (typeof first !== "object" || first === null) {
-    return undefined;
-  }
-  const projectRoot = (first as Record<string, unknown>).projectRoot;
+  const projectRoot = (args[0] as { projectRoot?: unknown } | undefined)
+    ?.projectRoot;
   return typeof projectRoot === "string" && projectRoot.length !== 0
     ? projectRoot
     : undefined;
@@ -565,11 +551,8 @@ export function shouldTransform(
   return true;
 }
 
+/** A key without the adapter's version would outlive an upgrade. */
 function packageVersion(): string {
-  try {
-    const pkg = nodeRequire("@ttsc/metro/package.json") as { version?: string };
-    return pkg.version ?? "0";
-  } catch {
-    return "0";
-  }
+  return (nodeRequire("@ttsc/metro/package.json") as { version: string })
+    .version;
 }

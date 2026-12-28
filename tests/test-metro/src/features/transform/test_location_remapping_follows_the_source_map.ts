@@ -22,6 +22,7 @@ import { remapAstLocations } from "../../../../../packages/metro/src/core/remapA
  * 3. Remap through segments of several digits and five fields, with ends that are
  *    absent or on other lines.
  * 4. Remap through a map with a character outside the alphabet.
+ * 5. Remap through a map with an empty line and an empty segment.
  *
  * @evidence contracts/testing.md#behavioral-verification remapAstLocations is called on in-memory ASTs against the map "AAAA,KAAK;AAEL;A;ACAA" (generated line 1: columns 0 and 5 to authored line 1 columns 0 and 5; line 2 to authored line 3; line 3 an unmapped segment; line 4 a segment of a second source) and the resulting loc of each node is compared with a literal.
  * @evidence contracts/testing.md#independent-expectations The map is encoded by hand from the Source Map v3 base64 VLQ rules (A=0, K=+5, E=+2, L=-5, C=+1, oB=+20, pB=-20, wlB=+600) and the expected lines and columns are the authored positions those numbers denote plus one for Babel's one-based lines; nothing is computed by the remapper under test.
@@ -118,5 +119,13 @@ export const test_location_remapping_follows_the_source_map = (): void => {
     assert.deepEqual(kept.loc, { start: at(1, 5), end: at(1, 5) });
     assert.equal(lost.loc, null, "a damaged line has no positions");
   }
+
+  // 5. An empty line or segment names nothing and moves no later one.
+  const printed = node(at(1, 0), at(1, 0));
+  const authored = node(at(2, 0), at(2, 5));
+  const sparse = { mappings: ";AAAA,,KAAK;", sources: [file] };
+  remapAstLocations([printed, authored], sparse, file);
+  assert.equal(printed.loc, null, "a generated line has no authored text");
+  assert.deepEqual(authored.loc, { start: at(1, 0), end: at(1, 5) });
   remapAstLocations(null, far, file);
 };
