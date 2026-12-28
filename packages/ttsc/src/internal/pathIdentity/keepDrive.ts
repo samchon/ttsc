@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { resolveFilesystemPath } from "./resolveFilesystemPath";
+
 /**
  * Name a physical path below the drive or folder it was reached by, where
  * Windows named the network share behind it instead.
@@ -14,7 +16,7 @@ import path from "node:path";
  * one physical path.
  *
  * A location that names the share itself keeps the answer, and so does every
- * path without a share.
+ * path without a share. `\\?\Z:\project` names the drive.
  *
  * @param location The path that was resolved.
  * @param physical The answer of Windows for it.
@@ -37,9 +39,10 @@ export function keepDrive(
   platform: NodeJS.Platform = process.platform,
 ): string {
   if (platform !== "win32" || !isNetworkPath(physical)) return physical;
-  const named = path.win32
-    .resolve(location)
-    .replace(/^[a-z]:/, (drive) => drive.toUpperCase());
+  const named = resolveFilesystemPath(location, "win32").replace(
+    /^[a-z]:/,
+    (drive) => drive.toUpperCase(),
+  );
   if (isNetworkPath(named)) return physical;
   const { root } = path.win32.parse(named);
   let folder = root;
