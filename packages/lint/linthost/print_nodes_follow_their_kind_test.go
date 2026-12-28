@@ -14,9 +14,8 @@ import (
 //  2. Print what holds a comment or an unknown part over several lines, below
 //     every kind that has children, and require that it is reported as uncovered,
 //     also to a caller that stops at the first uncovered part.
-//  3. Take a part away from a parsed node, and require its source text. A
-//     property that has no name yet keeps its text, too.
-//  4. Hand each printer no node, and nodes that stand in no source.
+//  3. Print a property that has no name yet, and require its source text.
+//  4. Print no node, and nodes that stand in no source.
 //
 // @evidence contracts/testing.md#behavioral-verification The whole printed text and the coverage flag are compared, on which the format rule bases its edits.
 // @evidence contracts/testing.md#independent-expectations The printed texts are authored by hand in the layout Prettier documents.
@@ -45,12 +44,10 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
   )
   const names = "{\n  alpha,\n  bravo,\n  charlie,\n  delta,\n  echo,\n}"
   const nested = "outer(() => {\n  inner(() => {\n    deep();\n  });\n})"
-  empty := func(list *shimast.NodeList) { list.Nodes = []*shimast.Node{nil} }
   for _, c := range []struct {
     source string
     kind   shimast.Kind
     width  int
-    damage func(*shimast.Node)
     // want is the printed text, or empty for a node that has to be uncovered.
     want string
   }{
@@ -154,27 +151,9 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "switch (a) { case 1: { b(); } break; }", kind: cases, want: "{\n  case 1:\n    {\n      b();\n    }\n    break;\n}"},
     {source: "switch (a) { case 1: b();", kind: cases, want: "{ case 1: b();"},
     {source: "type Alias = number;", kind: shimast.KindTypeAliasDeclaration, want: "type Alias = number;"},
-
-    {source: "x = [a,  b];", kind: array, want: "[a,  b]", damage: func(node *shimast.Node) { node.AsArrayLiteralExpression().Elements = nil }},
-    {source: "x = [a,  b];", kind: array, want: "[a,  b]", damage: func(node *shimast.Node) { empty(node.AsArrayLiteralExpression().Elements) }},
-    {source: "x = { a,  b };", kind: object, want: "{ a,  b }", damage: func(node *shimast.Node) { node.AsObjectLiteralExpression().Properties = nil }},
-    {source: "x = { a,  b };", kind: object, want: "{ a,  b }", damage: func(node *shimast.Node) { empty(node.AsObjectLiteralExpression().Properties) }},
-    {source: "export { a,  b };", kind: exports, want: "{ a,  b }", damage: func(node *shimast.Node) { node.AsNamedExports().Elements = nil }},
-    {source: "export { a,  b };", kind: exports, want: "{ a,  b }", damage: func(node *shimast.Node) { empty(node.AsNamedExports().Elements) }},
-    {source: "import { a,  b } from \"x\";", kind: imports, want: "{ a,  b }", damage: func(node *shimast.Node) { node.AsNamedImports().Elements = nil }},
-    {source: "import { a,  b } from \"x\";", kind: imports, want: "{ a,  b }", damage: func(node *shimast.Node) { empty(node.AsNamedImports().Elements) }},
-    {source: "x = () => { a(); };", kind: block, want: "{ a(); }", damage: func(node *shimast.Node) { node.AsBlock().Statements = nil }},
-    {source: "x = () => { a(); };", kind: block, want: "{ a(); }", damage: func(node *shimast.Node) { empty(node.AsBlock().Statements) }},
-    {source: "x = () => { a(); };", kind: arrow, want: "() => { a(); }", damage: func(node *shimast.Node) { node.AsArrowFunction().Body = nil }},
-    {source: "x = function () { a(); };", kind: function, want: "function () { a(); }", damage: func(node *shimast.Node) { node.AsFunctionExpression().Body = nil }},
-    {source: "x = ( a );", kind: paren, want: "( a )", damage: func(node *shimast.Node) { node.AsParenthesizedExpression().Expression = nil }},
-    {source: "foo( a );", kind: expression, want: "foo( a );", damage: func(node *shimast.Node) { node.AsExpressionStatement().Expression = nil }},
   } {
     file := parseTS(t, c.source+"\n")
     node := firstNodeOfKind(t, file, c.kind)
-    if c.damage != nil {
-      c.damage(node)
-    }
     options := DefaultPrintOptions()
     if c.width != 0 {
       options.PrintWidth = c.width
@@ -195,15 +174,8 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
   }
 
   ctx := NewPrintContext(parseTS(t, "x;\n"), DefaultPrintOptions())
-  for name, print := range map[string]func(*PrintContext, *shimast.Node) (Doc, bool){
-    "any": PrintNode, "array": printArrayLiteral, "arrow": printArrowFunction, "block": printBlock,
-    "exports": printNamedExports, "expression": printExpressionStatement, "function": printFunctionExpression,
-    "import": printImportDeclaration, "imports": printNamedImports, "object": printObjectLiteral,
-    "parenthesized": printParenthesizedExpression, "return": printReturnStatement,
-  } {
-    if doc, covered := print(ctx, nil); !doc.IsNil() || !covered {
-      t.Errorf("%s: a missing node is covered and prints nothing, got kind %d and %v", name, doc.Kind, covered)
-    }
+  if doc, covered := PrintNode(ctx, nil); !doc.IsNil() || !covered {
+    t.Errorf("a missing node is covered and prints nothing, got kind %d and %v", doc.Kind, covered)
   }
   factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
   body := factory.NewBlock(nil, false)

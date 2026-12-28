@@ -51,20 +51,14 @@ import (
 // verbatim prefix is single-line in every realistic arrow, but a
 // pathological multi-line parameter list would still taint coverage.
 func printArrowFunction(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
-  arrow := node.AsArrowFunction()
-  if arrow == nil || arrow.Body == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
-  bare := ctx.arrowBody(arrow.Body)
+  body := node.Body()
+  bare := ctx.arrowBody(body)
   if arrowBodyBreaksAfterArrow(bare) || isPrintedCast(bare) || !ctx.inBody && isChain(bare) {
     // Prettier moves a cast and a chain behind `=>` too, but never hugs an arrow
     // for one.
-    return printArrowWithBreakableExpressionBody(ctx, node, arrow.Body, bare)
+    return printArrowWithBreakableExpressionBody(ctx, node, body, bare)
   }
-  return printFunctionLike(ctx, node, arrow.Body)
+  return printFunctionLike(ctx, node, body)
 }
 
 // arrowBody returns the body of an arrow function without the parentheses that a
@@ -117,25 +111,9 @@ func printBehindArrow(ctx *PrintContext, body, bare *shimast.Node) (Doc, bool) {
   return Indent(ctx.indentUnit(), Line(), doc), covered
 }
 
-// printFunctionExpression renders a `function` expression. Like the
-// arrow printer, the signature is verbatim and only the body reflows.
-// Function expressions always carry a block body, so the body always
-// flows through printBlock.
-//
-// The second return value is the `covered` flag: see PrintNode.
-func printFunctionExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
-  fn := node.AsFunctionExpression()
-  if fn == nil || fn.Body == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
-  return printFunctionLike(ctx, node, fn.Body)
-}
-
-// printFunctionLike is the shared body of the arrow / function-expression
-// printers. It slices the verbatim signature from the node's first byte
+// printFunctionLike renders a `function` expression, whose block body flows
+// through printBlock, and every arrow function and object member that needs no
+// layout of its own. It slices the verbatim signature from the node's first byte
 // up to the body's first byte, dispatches the body, and concatenates
 // the two.
 //
@@ -147,7 +125,7 @@ func printFunctionLike(ctx *PrintContext, node, body *shimast.Node) (Doc, bool) 
   nodeStart := shimscanner.SkipTrivia(ctx.Source, node.Pos())
   bodyStart := shimscanner.SkipTrivia(ctx.Source, body.Pos())
   if nodeStart < 0 || bodyStart < nodeStart || bodyStart > len(ctx.Source) {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    return verbatimNode(ctx, node)
   }
   prefix := verbatimRange(ctx.Source, nodeStart, bodyStart)
   // A signature that itself spans multiple lines is a verbatim slice
@@ -179,7 +157,7 @@ func printObjectMember(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   body := functionLikeBody(node)
   if body == nil {
     // There is nothing to lay out, so the source bytes round-trip.
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    return verbatimNode(ctx, node)
   }
   // A comment between the head and the body would sit inside the verbatim
   // prefix and survive, but one after the body's close brace would not, so the
@@ -199,13 +177,6 @@ func printObjectMember(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
 //
 // The second return value is the `covered` flag: see PrintNode.
 func printParenthesizedExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
-  paren := node.AsParenthesizedExpression()
-  if paren == nil || paren.Expression == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
   // A comment around the parens (`(/* c */ x)`, `(x /* c */)`) would be dropped
   // by the minted `(`/`)` — the parens are not AST children, so a nested
   // ParenthesizedExpression's gap comment slips past the top-level print-width
@@ -217,9 +188,9 @@ func printParenthesizedExpression(ctx *PrintContext, node *shimast.Node) (Doc, b
     return verbatim(ctx, node), false
   }
   if !ctx.inBody && losesParens(ctx.Source, node) {
-    return PrintNode(ctx, paren.Expression)
+    return PrintNode(ctx, node.Expression())
   }
-  inner, covered := PrintNode(ctx, paren.Expression)
+  inner, covered := PrintNode(ctx, node.Expression())
   return Concat(Text("("), inner, Text(")")), covered
 }
 
@@ -250,8 +221,7 @@ func printCast(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
   if !isPrintedCast(node) || listHasInterItemComments(ctx, node) {
     return Doc{}, false, false
   }
-  cast := node.Type()
-  typeDoc, covered := verbatim(ctx, cast), !nodeSpansMultipleLines(ctx, cast)
+  typeDoc, covered := verbatimNode(ctx, node.Type())
   if ctx.drops(covered) {
     return typeDoc, false, true
   }
@@ -293,15 +263,9 @@ func printCast(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
 // has no statements but is *not* an empty block — collapsing it to `{}`
 // would delete the comment, so the printer emits it verbatim instead.
 func printBlock(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
-  block := node.AsBlock()
-  if block == nil || block.Statements == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
-  hasComment := blockHasNonStatementComment(ctx, node, block.Statements.Nodes)
-  if len(block.Statements.Nodes) == 0 {
+  stmts := node.Statements()
+  hasComment := nodeHasNonItemComment(ctx, node, stmts)
+  if len(stmts) == 0 {
     if hasComment {
       // A one-line comment-only block is non-empty to Prettier: keep the
       // comment and give it the same hardline layout as a statement. A
@@ -321,57 +285,19 @@ func printBlock(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     }
     return Text("{}"), true
   }
-  stmts := block.Statements.Nodes
-  covered := !hasComment
-  if ctx.drops(covered) {
+  if ctx.drops(!hasComment) {
     return Text("{"), false
   }
   outer := ctx.inBody
   ctx.inBody = true
   defer func() { ctx.inBody = outer }()
-  items := make([]Doc, 0, len(stmts))
-  for _, stmt := range stmts {
-    if stmt == nil {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-    }
-    doc, childCovered := PrintNode(ctx, stmt)
-    covered = covered && childCovered
-    items = append(items, doc)
-  }
-  // Join statements with a Hardline, preserving a single user-authored
-  // blank line between consecutive statements. The block printer mints
-  // fresh separators, so a bare `Join(Hardline, …)` would silently
-  // delete every blank line in the body on the first reflow. The blank
-  // line is a Literalline — a bare newline with no indent — so the
-  // empty line carries no trailing whitespace. Two or more blank lines
-  // collapse to one, matching Prettier.
-  bodyParts := make([]Doc, 0, len(items)*2)
-  for i, item := range items {
-    if i > 0 {
-      // A lone leading-semicolon ASI guard stays glued to the statement
-      // it protects (`;(expr)`): when the previous statement is an empty
-      // `;` sitting directly against this one in the source, emit no line
-      // break, so the reflow agrees with format/orphan-semi instead of
-      // ping-ponging it back onto two lines every cascade pass.
-      if stmts[i-1].Kind == shimast.KindEmptyStatement &&
-        !rangeHasNewline(ctx.Source, stmts[i-1].End(), shimscanner.SkipTrivia(ctx.Source, stmts[i].Pos())) {
-        bodyParts = append(bodyParts, item)
-        continue
-      }
-      if blankLineBetweenStatements(ctx.Source, stmts[i-1].End(), stmts[i].Pos()) {
-        bodyParts = append(bodyParts, Literalline())
-      }
-      bodyParts = append(bodyParts, Hardline())
-    }
-    bodyParts = append(bodyParts, item)
-  }
-  doc := Concat(
+  items, covered := printNodes(ctx, stmts)
+  return Concat(
     Text("{"),
-    Indent(ctx.indentUnit(), Hardline(), Concat(bodyParts...)),
+    Indent(ctx.indentUnit(), Hardline(), joinPrintedNodes(ctx, stmts, items)),
     Hardline(),
     Text("}"),
-  )
-  return doc, covered
+  ), covered && !hasComment
 }
 
 // rangeHasNewline reports whether src[start:end) contains a newline. Used
@@ -386,8 +312,8 @@ func rangeHasNewline(src string, start, end int) bool {
 
 // blankLineBetweenStatements reports whether the source gap between the
 // end of one block statement and the start of the next contains a blank
-// line — two or more newlines. printBlock uses it to keep a single
-// user-authored blank line between statements. blockHasNonStatementComment
+// line — two or more newlines. joinPrintedNodes uses it to keep a single
+// user-authored blank line between statements. nodeHasNonItemComment
 // has already guaranteed the gap holds no comment when the block is
 // covered, so the gap is pure whitespace and counting newlines suffices.
 func blankLineBetweenStatements(src string, prevEnd, nextPos int) bool {
@@ -430,13 +356,6 @@ func nodeHasNonItemComment(ctx *PrintContext, node *shimast.Node, items []*shima
   return slices.ContainsFunc(items, gaps.commentBefore) || gapHasComment(ctx.Source, gaps.cursor, end)
 }
 
-// blockHasNonStatementComment is the block-specific name retained for callers
-// and focused tests; switch printers use the generalized item-range helper
-// directly for clauses and statements.
-func blockHasNonStatementComment(ctx *PrintContext, node *shimast.Node, stmts []*shimast.Node) bool {
-  return nodeHasNonItemComment(ctx, node, stmts)
-}
-
 // printExpressionStatement renders an `expr;` statement. The expression
 // is dispatched so a callback-body statement that is itself a call or
 // object literal reflows; the trailing `;` is preserved when the source
@@ -450,22 +369,20 @@ func blockHasNonStatementComment(ctx *PrintContext, node *shimast.Node, stmts []
 // printer falls back to verbatim for a comment between the expression and
 // its `;`, which has no carrier slot and would be dropped.
 func printExpressionStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
+  expression := node.Expression()
+  if gapHasComment(ctx.Source, expression.End(), node.End()) {
+    return verbatimNode(ctx, node)
   }
-  stmt := node.AsExpressionStatement()
-  if stmt == nil || stmt.Expression == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
-  if gapHasComment(ctx.Source, stmt.Expression.End(), node.End()) {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
-  exprDoc, covered := PrintNode(ctx, stmt.Expression)
-  parts := []Doc{exprDoc}
+  doc, covered := PrintNode(ctx, expression)
+  return terminated(ctx, node, doc), covered
+}
+
+// terminated puts the `;` behind the printed statement when its author did.
+func terminated(ctx *PrintContext, node *shimast.Node, doc Doc) Doc {
   if sourceHasStatementTerminator(ctx.Source, node.End()) {
-    parts = append(parts, Text(";"))
+    return Concat(doc, Text(";"))
   }
-  return Concat(parts...), covered
+  return doc
 }
 
 // printReturnStatement renders a `return expr;` statement. Like the
@@ -479,28 +396,18 @@ func printExpressionStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool)
 // printer falls back to verbatim for a comment between the expression and
 // its `;`.
 func printReturnStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
-  stmt := node.AsReturnStatement()
-  if stmt == nil || stmt.Expression == nil {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-  }
-  if gapHasComment(ctx.Source, stmt.Expression.End(), node.End()) {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+  expression := node.Expression()
+  if expression == nil || gapHasComment(ctx.Source, expression.End(), node.End()) {
+    return verbatimNode(ctx, node)
   }
   // A comment between `return` and its argument (`return /* c */ x`) lives in
   // the argument's leading trivia and would be dropped by the minted
   // `Text("return ")` — the gap is not an AST child, and a return statement is
   // only reached as a nested child of a block, so the outer print-width and
   // block scans mask it. Bail to verbatim (uncovered) like the round-7 printers.
-  if gapHasComment(ctx.Source, stmt.Expression.Pos(), shimscanner.SkipTrivia(ctx.Source, stmt.Expression.Pos())) {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+  if gapHasComment(ctx.Source, expression.Pos(), shimscanner.SkipTrivia(ctx.Source, expression.Pos())) {
+    return verbatimNode(ctx, node)
   }
-  exprDoc, covered := PrintNode(ctx, stmt.Expression)
-  parts := []Doc{Text("return "), exprDoc}
-  if sourceHasStatementTerminator(ctx.Source, node.End()) {
-    parts = append(parts, Text(";"))
-  }
-  return Concat(parts...), covered
+  doc, covered := PrintNode(ctx, expression)
+  return terminated(ctx, node, Concat(Text("return "), doc)), covered
 }

@@ -130,10 +130,22 @@ func PrintNode(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   ctx.printed++
   doc, covered, ok := dispatchNode(ctx, node)
   if !ok {
-    doc, covered = verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
+    doc, covered = verbatimNode(ctx, node)
   }
   ctx.uncovered = ctx.drops(covered)
   return doc, covered
+}
+
+// printNodes renders each of nodes. They are covered when every one of them is.
+func printNodes(ctx *PrintContext, nodes []*shimast.Node) ([]Doc, bool) {
+  docs := make([]Doc, 0, len(nodes))
+  covered := true
+  for _, node := range nodes {
+    doc, childCovered := PrintNode(ctx, node)
+    covered = covered && childCovered
+    docs = append(docs, doc)
+  }
+  return docs, covered
 }
 
 // drops reports whether nobody will read a Doc of the given coverage, so its
@@ -162,11 +174,8 @@ func dispatchNode(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
   case shimast.KindNewExpression:
     doc, covered := printNewExpression(ctx, node)
     return doc, covered, true
-  case shimast.KindNamedImports:
-    doc, covered := printNamedImports(ctx, node)
-    return doc, covered, true
-  case shimast.KindNamedExports:
-    doc, covered := printNamedExports(ctx, node)
+  case shimast.KindNamedImports, shimast.KindNamedExports:
+    doc, covered := printSpecifiers(ctx, node)
     return doc, covered, true
   case shimast.KindImportDeclaration:
     doc, covered := printImportDeclaration(ctx, node)
@@ -175,7 +184,7 @@ func dispatchNode(ctx *PrintContext, node *shimast.Node) (Doc, bool, bool) {
     doc, covered := printArrowFunction(ctx, node)
     return doc, covered, true
   case shimast.KindFunctionExpression:
-    doc, covered := printFunctionExpression(ctx, node)
+    doc, covered := printFunctionLike(ctx, node, node.Body())
     return doc, covered, true
   case shimast.KindParenthesizedExpression:
     doc, covered := printParenthesizedExpression(ctx, node)
@@ -265,6 +274,12 @@ func verbatim(ctx *PrintContext, node *shimast.Node) Doc {
     return Doc{}
   }
   return Text(ctx.Source[start:end])
+}
+
+// verbatimNode copies node as it was written, and reports the copy as covered
+// when it stands on one line.
+func verbatimNode(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
+  return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
 }
 
 // verbatimRange returns a Text doc holding src[start:end] verbatim.

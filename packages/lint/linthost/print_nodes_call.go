@@ -30,20 +30,12 @@ import (
 // multi-line callee taints coverage just as a multi-line argument does. So do
 // multi-line type arguments (see printTypeArguments).
 func printCallExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
   call := node.AsCallExpression()
-  parts := []Doc{}
-  covered := true
-  if call.Expression != nil {
-    callee, calleeCovered := verbatim(ctx, call.Expression), !nodeSpansMultipleLines(ctx, call.Expression)
-    if breaksInCallee(node) {
-      callee, calleeCovered = printCalleePath(ctx, call.Expression)
-    }
-    parts = append(parts, callee)
-    covered = covered && calleeCovered
+  callee, covered := verbatimNode(ctx, call.Expression)
+  if breaksInCallee(node) {
+    callee, covered = printCalleePath(ctx, call.Expression)
   }
+  parts := []Doc{callee}
   // Question-dot for optional call: `foo?.(x)`. The token byte range
   // lives between Expression.End() and the open paren; copy
   // verbatim if present.
@@ -55,9 +47,6 @@ func printCallExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     doc, typesCovered := printTypeArguments(ctx, node, call.TypeArguments)
     parts = append(parts, doc)
     covered = covered && typesCovered
-  }
-  if hasNilEntry(call.Arguments) {
-    return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
   // A comment in an argument gap (`foo(a, /* c */ b)`) would be dropped by the
   // freshly minted `, ` separators in printArgList. The top-level print-width
@@ -72,13 +61,8 @@ func printCallExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     return verbatim(ctx, node), false
   }
   if joinsArguments(node) {
-    docs := make([]Doc, 0, len(call.Arguments.Nodes))
-    for _, argument := range call.Arguments.Nodes {
-      doc, argumentCovered := PrintNode(ctx, argument)
-      covered = covered && argumentCovered
-      docs = append(docs, doc)
-    }
-    return Concat(append(parts, Text("("), Join(Text(", "), docs), Text(")"))...), covered
+    docs, argumentsCovered := printNodes(ctx, node.Arguments())
+    return Concat(append(parts, Text("("), Join(Text(", "), docs), Text(")"))...), covered && argumentsCovered
   }
   // Prettier never appends a trailing comma inside a dynamic
   // `import(...)`, so the printer's reflow must agree with
@@ -166,16 +150,9 @@ func printCalleePath(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
 //
 // The second return value is the `covered` flag: see PrintNode.
 func printNewExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
-  if node == nil {
-    return Doc{}, true
-  }
   ne := node.AsNewExpression()
-  parts := []Doc{Text("new ")}
-  covered := true
-  if ne.Expression != nil {
-    parts = append(parts, verbatim(ctx, ne.Expression))
-    covered = covered && !nodeSpansMultipleLines(ctx, ne.Expression)
-  }
+  constructor, covered := verbatimNode(ctx, ne.Expression)
+  parts := []Doc{Text("new "), constructor}
   if ne.TypeArguments != nil {
     doc, typesCovered := printTypeArguments(ctx, node, ne.TypeArguments)
     parts = append(parts, doc)
@@ -192,9 +169,6 @@ func printNewExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     return verbatim(ctx, node), false
   }
   if ne.Arguments != nil {
-    if hasNilEntry(ne.Arguments) {
-      return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
-    }
     argDoc, argCovered := printArgList(ctx, ne.Arguments, ctx.allowsCallArgumentTrailingComma(), false, false)
     parts = append(parts, argDoc)
     covered = covered && argCovered
@@ -218,22 +192,6 @@ func printTypeArguments(ctx *PrintContext, node *shimast.Node, list *shimast.Nod
   return doc, node == ctx.target || !hasLineBreak(ctx.Source[start:end])
 }
 
-// hasNilEntry reports whether any entry of `list` is a nil pointer.
-// Per-node printers consult this before delegating to printArgList /
-// printList — a nil child would render as an empty Doc and produce
-// `(a, , b)` in the output. Bailing to verbatim is byte-safe.
-func hasNilEntry(list *shimast.NodeList) bool {
-  if list == nil {
-    return false
-  }
-  for _, n := range list.Nodes {
-    if n == nil {
-      return true
-    }
-  }
-  return false
-}
-
 // printArgList renders an argument node list. The shared printList
 // handles the open-comma-close shape; this helper gathers the
 // per-argument docs and threads each argument's `covered` flag up.
@@ -252,16 +210,7 @@ func hasNilEntry(list *shimast.NodeList) bool {
 // printer would oscillate against format/trailing-comma on every cascade
 // pass (rxjs hit this on ajax.ts and several operators / testing helpers).
 func printArgList(ctx *PrintContext, list *shimast.NodeList, addComma bool, decoratorCall bool, forceHugLast bool) (Doc, bool) {
-  if list == nil {
-    return Text("()"), true
-  }
-  items := make([]Doc, 0, len(list.Nodes))
-  covered := true
-  for _, arg := range list.Nodes {
-    doc, childCovered := PrintNode(ctx, arg)
-    covered = covered && childCovered
-    items = append(items, doc)
-  }
+  items, covered := printNodes(ctx, list.Nodes)
   if isReactHookDepsCall(list.Nodes) {
     // Prettier joins these arguments and offers no other shape: the callback and
     // the dependencies each break inside their own brackets.
@@ -283,7 +232,7 @@ func printArgList(ctx *PrintContext, list *shimast.NodeList, addComma bool, deco
   // unconditionally (it is NOT decorator-gated). The genuine decorator hug
   // (`@OneToMany(() => P, (p) => p.c, { … })`) is 3-arg, so isUseMemoArrowArrayShape
   // already returns false for it; a 2-or-more-callback composition is handled by
-  // argListForcesFunctionBreak, and a block-bodied leading callback by
+  // isFunctionCompositionArgs, and a block-bodied leading callback by
   // anyLeadingItemBreaks.
   hugLast := shouldHugLastArgument(list.Nodes) &&
     !anyLeadingItemBreaks(items) &&
@@ -294,8 +243,8 @@ func printArgList(ctx *PrintContext, list *shimast.NodeList, addComma bool, deco
   // function-composition rule. The sole exception is a decorator hugging a
   // huggable trailing argument (`@OneToMany(() => P, (p) => p.c, { … })`),
   // where the leading arrows stay inline and only the object breaks — so the
-  // gate defers to hugLast off a decorator. See argListForcesFunctionBreak.
-  forceFnBreak := argListForcesFunctionBreak(list.Nodes, decoratorCall)
+  // gate defers to hugLast off a decorator. See callForcesFunctionBreak.
+  forceFnBreak := !decoratorCall && isFunctionCompositionArgs(list.Nodes)
   if forceFnBreak {
     hugLast = false
   }
@@ -365,12 +314,6 @@ func calleeChain(node *shimast.Node) string {
   return identifierText(node)
 }
 
-// testCalleeName reports whether `callee` is one of Prettier's recognized
-// test-framework callees (see testCalleePatterns).
-func testCalleeName(callee *shimast.Node) bool {
-  return testCalleePatterns[calleeChain(callee)]
-}
-
 // isTestCall reports whether `node` is a test-framework call Prettier prints
 // with its callback hugged regardless of width: `it(...)` / `test(...)` /
 // `describe(...)` (and focus/skip variants) called with a string or template
@@ -401,7 +344,7 @@ func isTestCall(node *shimast.Node) bool {
   default:
     return false
   }
-  if !testCalleeName(call.Expression) {
+  if !testCalleePatterns[calleeChain(call.Expression)] {
     return false
   }
   if len(args) == 3 {
@@ -462,35 +405,22 @@ func isFunctionCompositionArgs(args []*shimast.Node) bool {
   return false
 }
 
-// argListForcesFunctionBreak reports whether a call's argument list must
-// explode under Prettier's function-composition rule (see
-// isFunctionCompositionArgs), which fires even when the call would fit on one
-// line. A DECORATOR is exempt entirely: Prettier guards the rule with
-// `path.parent.type !== "Decorator"` (printCallArguments in call-arguments.js),
-// so `@ManyToOne(() => User, (u) => u.addresses)` stays flat when it fits and
-// breaks only on width. Shared by printArgList (which sets ForceBreak) and the
-// print-width rule (whose fit fast-path must not skip such a call when it is
-// written flat in source).
-func argListForcesFunctionBreak(args []*shimast.Node, decoratorCall bool) bool {
-  if decoratorCall {
-    return false
-  }
-  return isFunctionCompositionArgs(args)
-}
-
 // callForcesFunctionBreak reports whether a node is a call OR new expression
-// that the multiple-callback rule forces to explode. Prettier's printCallArguments
-// is shared by NewExpression (its function-composition break is gated only by
-// `path.parent.type !== "Decorator"`, not by call-vs-new), so `new Foo(() => a,
-// () => b)` explodes the same as a call. The print-width rule consults this so
-// its flat-fit fast path does not leave such a call/new inline when the source
-// wrote it on one line.
+// that the multiple-callback rule (see isFunctionCompositionArgs) forces to
+// explode, which it does even when the call would fit on one line. Prettier's
+// printCallArguments is shared by NewExpression (its function-composition break
+// is gated only by `path.parent.type !== "Decorator"`, not by call-vs-new), so
+// `new Foo(() => a, () => b)` explodes the same as a call, while
+// `@ManyToOne(() => User, (u) => u.addresses)` stays flat when it fits and
+// breaks only on width. The print-width rule consults this so its flat-fit fast
+// path does not leave such a call/new inline when the source wrote it on one
+// line.
 func callForcesFunctionBreak(node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindCallExpression:
-    return argListForcesFunctionBreak(node.Arguments(), node.Parent.Kind == shimast.KindDecorator)
+    return node.Parent.Kind != shimast.KindDecorator && isFunctionCompositionArgs(node.Arguments())
   case shimast.KindNewExpression:
-    return argListForcesFunctionBreak(node.Arguments(), false)
+    return isFunctionCompositionArgs(node.Arguments())
   }
   return false
 }
@@ -504,7 +434,7 @@ func callForcesFunctionBreak(node *shimast.Node) bool {
 // is `args.length === 2 && penultimate is ArrowFunctionExpression && last is
 // ArrayExpression`. A block-bodied leading callback is handled independently by
 // anyLeadingItemBreaks (it `willBreak`), and two-or-more callbacks by
-// argListForcesFunctionBreak, so a leading expression-bodied arrow before a
+// isFunctionCompositionArgs, so a leading expression-bodied arrow before a
 // non-array huggable last argument (`f((x) => g(x), { a: 1 })`) must still hug.
 func isUseMemoArrowArrayShape(args []*shimast.Node) bool {
   if len(args) != 2 || args[0] == nil || args[1] == nil {
