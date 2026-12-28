@@ -58,8 +58,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/catch-error-name"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `assert.strictEqual` / `assert.notStrictEqual` over `assert.equal` /
-   * `assert.notEqual` of `node:assert`.
+   * Prefer `assert.ok(value)` over the bare call `assert(value)` of the
+   * function that `node:assert` exports. The fix adds `.ok`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/consistent-assert.md
    */

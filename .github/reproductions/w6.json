@@ -281,5 +281,15 @@
     "failures": [
       "(options {\"targets\":[\"node 22\",null]}), got [Use built-in instead.]"
     ]
+  },
+  {
+    "issue": 3770,
+    "tests": [
+      "packages/lint/linthost/unicorn_consistent_assert_agrees_with_upstream_test.go"
+    ],
+    "failures": [
+      "assert(a);\" reports [], want [\"assert\"]",
+      "assert.equal(a, b); f(assert); new assert(a);\" reports [\"assert.equal(a, b)\"], want []"
+    ]
   }
 ]
