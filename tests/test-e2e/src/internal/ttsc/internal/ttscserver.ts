@@ -590,7 +590,7 @@ export function ttscPackageRoot(): string {
   return path.join(findWorkspaceRoot(process.cwd()), "packages", "ttsc");
 }
 
-export function ttscNativeBinary(): string {
+function ttscNativeBinary(): string {
   const binary = path.join(
     findWorkspaceRoot(process.cwd()),
     "packages",

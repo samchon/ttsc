@@ -11,7 +11,6 @@ import assert from "node:assert/strict";
 import nodeChildProcess from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
@@ -21,13 +20,6 @@ const child_process = { ...nodeChildProcess, ...E2eProcessTrace };
 
 const workspaceRoot = findWorkspaceRoot(process.cwd());
 const requireFromTest = createRequire(path.join(workspaceRoot, "package.json"));
-const __dirname = path.join(
-  workspaceRoot,
-  "tests",
-  "test-ttsc",
-  "src",
-  "internal",
-);
 const ttscBin = path.join(
   workspaceRoot,
   "packages",
@@ -357,19 +349,14 @@ function findWorkspaceRoot(start: string): string {
 }
 
 export {
-  __dirname,
   assert,
   assertNoProjectAbove,
   child_process,
   createFakeNativePreview,
   createProject,
-  createRequire,
   fs,
   nativeBinary,
-  os,
   path,
-  requireFromTest,
-  resolveTsgoBinary,
   spawn,
   spawnWithoutTsgoOverride,
   tsgoBinary,

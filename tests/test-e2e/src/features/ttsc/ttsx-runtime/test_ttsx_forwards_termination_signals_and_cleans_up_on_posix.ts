@@ -173,7 +173,7 @@ export async function runRuntimeSignalSessions(
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each real session receives a fresh ready token. The session owner joins close and cleans its group; this immutable input owns no process or timer.
  * @evidence contracts/e2e.md#preserved-coverage Original handled/unhandled programs, code3, exact output occurrence, native SIGTERM and three directory cleanup assertions remain in runRuntimeSignalSessions; authored input replaces no actual result.
  */
-export function runtimeSignalProgram(handles: boolean): string {
+function runtimeSignalProgram(handles: boolean): string {
   return [
     `declare const process: { env: Record<string, string | undefined>; on(event: string, listener: (signal: string) => void): void; exit(code: number): never };`,
     `declare function setInterval(callback: () => void, ms: number): unknown;`,

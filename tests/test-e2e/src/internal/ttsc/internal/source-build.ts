@@ -13,24 +13,14 @@ import os from "node:os";
 import path from "node:path";
 
 import { PluginBuildLockProtocol } from "../../../../../../packages/ttsc/lib/plugin/internal/source/PluginBuildLockProtocol.js";
-import { SourceBuildCacheLayout } from "../../../../../../packages/ttsc/lib/plugin/internal/source/SourceBuildCacheLayout.js";
-import { acquirePluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/acquirePluginBuildLock.js";
-import { autoQuoteGoModToken } from "../../../../../../packages/ttsc/lib/plugin/internal/source/autoQuoteGoModToken.js";
 import { buildSourcePlugin } from "../../../../../../packages/ttsc/lib/plugin/internal/source/buildSourcePlugin.js";
 import { computeCacheKey } from "../../../../../../packages/ttsc/lib/plugin/internal/source/computeCacheKey.js";
 import { ensureExecutableGoToolchain } from "../../../../../../packages/ttsc/lib/plugin/internal/source/ensureExecutableGoToolchain.js";
-import { formatDuration } from "../../../../../../packages/ttsc/lib/plugin/internal/source/formatDuration.js";
 import { formatGoWorkPath } from "../../../../../../packages/ttsc/lib/plugin/internal/source/formatGoWorkPath.js";
 import { inspectPluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/inspectPluginBuildLock.js";
-import { pruneCacheFileRoot } from "../../../../../../packages/ttsc/lib/plugin/internal/source/pruneCacheFileRoot.js";
 import { pruneGoBuildCacheRoot } from "../../../../../../packages/ttsc/lib/plugin/internal/source/pruneGoBuildCacheRoot.js";
-import { prunePluginCacheRoot } from "../../../../../../packages/ttsc/lib/plugin/internal/source/prunePluginCacheRoot.js";
-import { reclaimPluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/reclaimPluginBuildLock.js";
-import { recordCacheFileUse } from "../../../../../../packages/ttsc/lib/plugin/internal/source/recordCacheFileUse.js";
-import { releasePluginBuildLock } from "../../../../../../packages/ttsc/lib/plugin/internal/source/releasePluginBuildLock.js";
 import { resolvePluginCacheRoot } from "../../../../../../packages/ttsc/lib/plugin/internal/source/resolvePluginCacheRoot.js";
 import { resolveSourceBuildCachePaths } from "../../../../../../packages/ttsc/lib/plugin/internal/source/resolveSourceBuildCachePaths.js";
-import { waitForPluginBinary } from "../../../../../../packages/ttsc/lib/plugin/internal/source/waitForPluginBinary.js";
 import { withGoBuildCacheLease } from "../../../../../../packages/ttsc/lib/plugin/internal/source/withGoBuildCacheLease.js";
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
 
@@ -514,38 +504,24 @@ async function waitForCondition(
 }
 
 export {
-  acquirePluginBuildLock,
   assert,
-  autoQuoteGoModToken,
   buildSourcePlugin,
   child_process,
   computeCacheKey,
   createFakeGoBinary,
   ensureExecutableGoToolchain,
-  fakeGoScript,
   fakeLocalGoEnvironment,
   createSourcePluginWorkerScript,
-  formatDuration,
   formatGoWorkPath,
   fs,
   inspectPluginBuildLock,
   os,
   path,
-  pruneCacheFileRoot,
-  prunePluginCacheRoot,
   pruneGoBuildCacheRoot,
-  reclaimPluginBuildLock,
-  recordCacheFileUse,
-  releasePluginBuildLock,
   resolvePluginCacheRoot,
-  resolveSourceBuildCachePaths,
   shellQuote,
-  spawnNodeWorker,
-  sourceBuildLibraryPath,
   spawnSourcePluginWorker,
   waitForSourcePluginWaiter,
-  SourceBuildCacheLayout,
   waitForCondition,
-  waitForPluginBinary,
   withGoBuildCacheLease,
 };
