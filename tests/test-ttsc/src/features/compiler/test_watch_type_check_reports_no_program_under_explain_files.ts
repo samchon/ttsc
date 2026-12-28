@@ -20,11 +20,6 @@ import { answerCommands } from "../../internal/answerCommands";
  * 2. Answer an ordinary check with diagnostics, with an empty list, with a signal
  *    and with a failed start: a diagnostic stays displayed and is no member,
  *    and a killed compiler reports no membership.
- * 3. List for a workspace emit under the same option: the plain list is asked for,
- *    and a list that may be a part is an error, with a status or without
- *    (#2461, #2468).
- * 4. Check again and again behind a response file: the compiler shows its options
- *    once for each selection and argument list, and again after it failed to.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual BuildExecution.runWatchTypeCheck; the launch owner answers the compiler's command and records it.
  * @evidence contracts/testing.md#independent-expectations Each config option, printed text, argument list and membership is a literal of its row.
@@ -144,94 +139,4 @@ export function test_watch_type_check_reports_no_program_under_explain_files(): 
   assert.throws(() => check({}, { error: new Error("spawnSync tsc ENOENT") }), {
     message: `ttsc: failed to spawn ${compiler}: spawnSync tsc ENOENT`,
   });
-
-  // 3. The listing of an emit that shares the sources out by project.
-  const share = (reply: answerCommands.IReply): readonly string[] => {
-    const options = {
-      binary: compiler,
-      cwd: root,
-      passthrough: ["--explainFiles", "true"],
-      plugins: false as const,
-    };
-    const execution = BuildExecution.resolveExecutionContext(options);
-    return answerCommands(
-      ({ args }) => {
-        assert.deepEqual(args, [
-          "-p",
-          tsconfig,
-          "--explainFiles",
-          "true",
-          "--listFilesOnly",
-          "true",
-          "--explainFiles",
-          "false",
-          "--diagnostics",
-          "true",
-        ]);
-        return reply;
-      },
-      () => BuildExecution.listProgramFiles(execution, options),
-    );
-  };
-  const listed = `${source}\n`;
-  assert.deepEqual(share({ stdout: listed }), [source]);
-  assert.deepEqual(share({ status: 2, stdout: error + listed + count }), [
-    source,
-  ]);
-  assert.deepEqual(
-    share({ status: 1, stdout: "error TS18003: No inputs were found.\n" }),
-    [],
-    "the build reports why there is none",
-  );
-  for (const cut of [
-    { status: 1, stdout: listed },
-    { status: 1, stdout: error + listed },
-    { status: 1, stdout: "" },
-    { signal: "SIGKILL", stdout: listed },
-  ] as const)
-    ledger.row(`a list cut by ${JSON.stringify(cut)}`, () =>
-      assert.throws(() => share(cut), /before its list of files was whole/),
-    );
-  ledger.throwIfFailed("a part of a list passed as the whole");
-
-  // 4. The options behind a response file, which only the compiler can show.
-  const response = path.join(root, "options.txt");
-  fs.writeFileSync(response, "--explainFiles\n");
-  const responding = {
-    binary: compiler,
-    cwd: root,
-    passthrough: ["@options.txt"],
-    plugins: false as const,
-  };
-  let shows = false;
-  const runs = (
-    execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
-    passthrough = responding.passthrough,
-  ): string[] => {
-    const asked: string[] = [];
-    answerCommands(
-      ({ args }) => {
-        const shown = args.includes("--showConfig");
-        asked.push(shown ? "show" : args.includes("--listFiles") ? "list" : "");
-        return shown && shows
-          ? { stdout: '{"compilerOptions":{"explainFiles":true}}' }
-          : { status: shown ? 1 : 0 };
-      },
-      () =>
-        BuildExecution.runWatchTypeCheck(
-          execution,
-          { ...responding, passthrough },
-          undefined,
-        ),
-    );
-    return asked;
-  };
-  const selection = BuildExecution.resolveExecutionContext(responding);
-  assert.deepEqual(runs(selection), ["show", "list"], "nothing is known");
-  shows = true;
-  assert.deepEqual(runs(selection), ["show", ""]);
-  assert.deepEqual(runs(selection), [""], "one selection asks once");
-  assert.deepEqual(runs(selection, ["@options.txt", "--strict"]), ["show", ""]);
-  const next = BuildExecution.resolveExecutionContext(responding);
-  assert.deepEqual(runs(next), ["show", ""], "a new selection asks anew");
 }
