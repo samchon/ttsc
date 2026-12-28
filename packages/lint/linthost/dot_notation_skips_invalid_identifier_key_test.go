@@ -16,7 +16,7 @@ import "testing"
 //
 // @evidence contracts/testing.md#behavioral-verification Engine must emit zero findings for the hyphenated key, distinguishing detection suppression from merely withholding a fix.
 // @evidence contracts/testing.md#independent-expectations not-valid-key cannot be spelled as a JavaScript dot identifier; the independent zero-finding expectation follows that grammar.
-// @evidence contracts/testing.md#distinguishing-cases The hyphenated key owns the invalid-identifier boundary; TestFixDotNotationRewritesBracketToDotForIdentifierKey owns the reportable name-key twin.
+// @evidence contracts/testing.md#distinguishing-cases The hyphenated key owns the invalid-identifier boundary; TestDotNotationOffersReservedWordCollapseAsSuggestion owns the reportable name-key twin.
 // @evidence contracts/testing.md#execution-ownership TestDotNotationSkipsInvalidIdentifierKey owns every assertion and any named table subcases in the shared Go unit population. Parsed-source Engine operations and direct fix application use disposable fixture files where needed, without a consumer install, native build or product host.
 func TestDotNotationSkipsInvalidIdentifierKey(t *testing.T) {
   assertRuleSkipsSource(
