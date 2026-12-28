@@ -10,6 +10,7 @@ import (
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
@@ -29,16 +30,6 @@ type lintCheckGraph struct {
   InputRealpaths            map[string]*string                 `json:"inputRealpaths,omitempty"`
   InputProofFailures        map[string]string                  `json:"inputProofFailures,omitempty"`
   UseCaseSensitiveFileNames bool                               `json:"useCaseSensitiveFileNames"`
-}
-
-// lintInputKey uses relative wire spelling only inside cwd; cross-volume and
-// outside-root paths retain absolute native addresses with slash separators.
-func lintInputKey(cwd, name string) string {
-  relative, err := filepath.Rel(cwd, name)
-  if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-    return filepath.ToSlash(name)
-  }
-  return filepath.ToSlash(relative)
 }
 
 // recordRuleConfigInputs captures resolver-owned file and directory witnesses.
@@ -98,7 +89,7 @@ func (p *program) checkGraph() *lintCheckGraph {
     if file == nil || strings.HasPrefix(string(file.FileName()), "bundled:///") {
       continue
     }
-    key := lintInputKey(p.cwd, string(file.FileName()))
+    key := driver.TransformOutputKey(p.cwd, string(file.FileName()))
     realized[string(file.FileName())] = true
     targets := []string{}
     // The shim returns canonical tspath.PathKey values, not filenames. Preserve
@@ -110,7 +101,7 @@ func (p *program) checkGraph() *lintCheckGraph {
         continue
       }
       realized[string(source.FileName())] = true
-      targets = append(targets, lintInputKey(p.cwd, string(source.FileName())))
+      targets = append(targets, driver.TransformOutputKey(p.cwd, string(source.FileName())))
     }
     sort.Strings(targets)
     graph.Edges[key] = targets
@@ -122,11 +113,11 @@ func (p *program) checkGraph() *lintCheckGraph {
   if p.parsed != nil && p.parsed.ConfigFile != nil {
     if file := p.parsed.ConfigFile.SourceFile; file != nil {
       realized[string(file.FileName())] = true
-      graph.Configs = append(graph.Configs, lintInputKey(p.cwd, string(file.FileName())))
+      graph.Configs = append(graph.Configs, driver.TransformOutputKey(p.cwd, string(file.FileName())))
     }
     for _, file := range p.parsed.ExtendedSourceFiles() {
       realized[string(file)] = true
-      graph.Configs = append(graph.Configs, lintInputKey(p.cwd, string(file)))
+      graph.Configs = append(graph.Configs, driver.TransformOutputKey(p.cwd, string(file)))
     }
   }
   // Conservatively universalize actual compiler predicates. This needs no
@@ -135,7 +126,7 @@ func (p *program) checkGraph() *lintCheckGraph {
   for _, name := range p.inputObserver.Paths() {
     if !strings.HasPrefix(name, "bundled:///") {
       paths[name] = true
-      graph.ResolutionInputs = append(graph.ResolutionInputs, lintInputKey(p.cwd, name))
+      graph.ResolutionInputs = append(graph.ResolutionInputs, driver.TransformOutputKey(p.cwd, name))
     }
   }
   for name := range realized {
@@ -143,7 +134,7 @@ func (p *program) checkGraph() *lintCheckGraph {
   }
   sort.Strings(graph.ResolutionInputs)
   for name := range paths {
-    key := lintInputKey(p.cwd, name)
+    key := driver.TransformOutputKey(p.cwd, name)
     observation, failure := p.inputObserver.Prove(name)
     if failure != "" {
       graph.InputProofFailures[key] = string(failure)
@@ -158,7 +149,7 @@ func (p *program) checkGraph() *lintCheckGraph {
       graph.InputProofFailures[key] = string(failure)
     }
   }
-  projectKey := func(name string) string { return lintInputKey(p.cwd, name) }
+  projectKey := func(name string) string { return driver.TransformOutputKey(p.cwd, name) }
   graph.ResolutionInputs = append(graph.ResolutionInputs, p.attachRulePredicates(graph.InputObservations, graph.InputProofFailures, projectKey)...)
   sort.Strings(graph.ResolutionInputs)
   return graph

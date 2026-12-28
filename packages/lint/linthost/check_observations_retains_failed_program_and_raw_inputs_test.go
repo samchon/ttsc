@@ -208,8 +208,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
     t.Fatalf("raw/compiler queries conflicted: %#v %s", compilerProof, compilerFailure)
   }
   graphAfterListing := prog.checkGraph()
-  listingKey := lintInputKey(prog.cwd, tree)
-  if got := graphAfterListing.InputObservations[listingKey].NativePredicates; len(got) != 1 || got[0].Digest != directory.Digest {
+  if got := graphAfterListing.InputObservations["walk"].NativePredicates; len(got) != 1 || got[0].Digest != directory.Digest {
     t.Fatalf("same-generation publisher lost native listing: %#v", got)
   }
   failureReader := newProjectInputReader(prog.inputObserver)
