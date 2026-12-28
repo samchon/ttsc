@@ -989,12 +989,11 @@ export namespace SourcePluginWorkspace {
 
   /**
    * Discover the installed native compiler/shim module overlays of a compiler
-   * target. Include the ttsc module, its bridges and their public facades.
+   * target. Include the ttsc module, its bridges and their public facades. A
+   * folder that cannot be listed is skipped with what lies below it.
    *
    * @param root Folder of the ttsc package.
-   * @throws The error of the filesystem when a folder of these modules cannot
-   *   be listed.
-   * @evidence contracts/common.md#principled-implementation Every go.mod below ttsc's own module, shims and bridges enters the selection. A folder that cannot be listed is refused, since its modules would be missing without a word.
+   * @evidence contracts/common.md#principled-implementation Every go.mod below ttsc's own module, shims and bridges enters the selection. A folder that cannot be listed concerns only the plugins that import its modules, so it does not stop the others.
    * @evidence contracts/common.md#clear-and-simple-design One recursive walker gathers modules and one sort stabilizes ordering.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No guessed list of shim modules replaces current filesystem discovery.
    * @evidence contracts/common.md#meaningful-documentation Native prose states this operation's authority and delegated boundaries; fields retain separate native comments.
@@ -1018,9 +1017,14 @@ export namespace SourcePluginWorkspace {
 
   function walkForGoMod(dir: string, out: string[]): void {
     OwnedSynchronousProcess.checkpoint();
-    // These folders belong to this package, so one that cannot be listed is an
-    // error: a build without its modules would fail with a puzzling message.
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      // Only a plugin that imports a module below this folder needs it. Go names
+      // the missing package then, and every other plugin still builds.
+      return;
+    }
     if (entries.some((entry) => entry.isFile() && entry.name === "go.mod"))
       out.push(dir);
     for (const entry of entries)

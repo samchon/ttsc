@@ -6,23 +6,23 @@ import { SourcePluginWorkspace } from "../../../../../packages/ttsc/src/plugin/i
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a plugin build gets every Go module of the ttsc package, or an error
- * that names the folder ttsc could not list.
+ * Verifies a plugin build gets the Go modules of the ttsc package from every
+ * folder that can be listed.
  *
- * A skipped folder left its modules out of the build. Go then reported a
- * missing package, which says nothing about the folder.
+ * Only a plugin that imports a module of a closed folder needs that folder. An
+ * error for it would stop every project with a plugin.
  *
  * 1. Find the modules of a package at each depth, and none beside its two trees.
  * 2. Leave out the package's own module, then both trees.
  * 3. Put a file in the place of a tree. Where permissions refuse, also close a
- *    folder below one.
+ *    folder below one. The modules of the other folders are still found.
  *
  * @evidence contracts/testing.md#behavioral-verification findTtscOverlayDirs lists real folders below the package folder it is given.
- * @evidence contracts/testing.md#independent-expectations The modules are the folders this unit gives a go.mod below shim and bridge. The errors are those the system defines for a file and for a closed folder.
- * @evidence contracts/testing.md#distinguishing-cases A folder without a go.mod, a go.mod that is a folder and a module outside both trees stay out. An absent tree is no error, unlike one that cannot be listed.
+ * @evidence contracts/testing.md#independent-expectations The modules are the folders this unit gives a go.mod below shim and bridge. What is left beside a refused folder is written out.
+ * @evidence contracts/testing.md#distinguishing-cases A folder without a go.mod, a go.mod that is a folder and a module outside both trees stay out. An absent tree, a file in its place and a closed folder take only their own modules away.
  * @evidence contracts/testing.md#execution-ownership One unit with its own folder that starts nothing.
  */
-export function test_ttsc_modules_are_all_found_or_the_folder_is_named(): void {
+export function test_ttsc_modules_are_found_in_every_folder_that_can_be_listed(): void {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-own-modules-"),
   );
@@ -46,14 +46,14 @@ export function test_ttsc_modules_are_all_found_or_the_folder_is_named(): void {
   if (process.platform !== "win32" && process.getuid?.() !== 0) {
     fs.chmodSync(at("shim/ast/deep"), 0o000);
     try {
-      assert.throws(find, { code: "EACCES", path: at("shim/ast/deep") });
+      assert.deepEqual(find(), below.slice(0, 2), "a closed folder");
     } finally {
       fs.chmodSync(at("shim/ast/deep"), 0o755);
     }
   }
   fs.rmSync(at("shim"), { recursive: true });
   fs.writeFileSync(at("shim"), "no folder");
-  assert.throws(find, { code: "ENOTDIR", path: at("shim") });
+  assert.deepEqual(find(), below.slice(0, 1), "a file in the place of a tree");
   fs.rmSync(at("shim"));
   fs.rmSync(at("bridge"), { recursive: true });
   assert.deepEqual(find(), []);
