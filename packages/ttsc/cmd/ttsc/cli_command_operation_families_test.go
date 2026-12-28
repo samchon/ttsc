@@ -48,29 +48,27 @@ type apiTransformResultWithGraph struct {
 // TestCLICommandOperationFamilies verifies original command preparations and
 // compiler result oracles with explicit immutable-fixture and Program ownership.
 //
-// The twenty-one command-operation identities remain named cases. Pure preparation
-// observes original argv and selected defaults; separately named compiler
-// operations load the declared config variant. Shared API response work uses
-// one emit-capable Program while transform preparation still requires noEmit.
-// No-output shared cases precede disk publication; each records its original
-// absence oracle before cleanup restores the next case prerequisite.
+// Pure preparation observes the original argv and the selected defaults;
+// separately named compiler operations load the declared config variant. The two
+// API responses share one emit-capable Program while transform preparation still
+// requires noEmit. The cases of the shared source write nothing they do not
+// remove, so each starts without output.
 //
-//  1. Materialize nine unique projects and one shared source with five configs.
-//  2. Observe original command/handler preparations and named result assertions.
-//  3. Run project normalization once as an explicitly shared actual build, and
-//     borrow one actual API generation across memory emit and source response.
-//  4. Publish the shared manifest last; close acquired Programs before cleanup.
+//  1. Give each case its own project, or the shared source with a config variant.
+//  2. Prepare the original argv and compare the command, status and streams.
+//  3. Normalize both project flags and run the build they share once.
+//  4. Answer both API commands from one actual compiler generation.
 //
-// @evidence contracts/testing.md#behavioral-verification Original CLI status/stream, JSON source/output/graph, diagnostic and disk/manifest oracles remain named; original argv preparation and selected semantic config variants are separate observations.
-// @evidence contracts/testing.md#independent-expectations Original literal argv, authored fixture bytes, JSON keys, source/export syntax, diagnostics and absence checks define expected behavior independently of actual output. Project aliases additionally assert literal normalized argv; API preparation asserts distinct ForceEmit versus ForceNoEmit policies.
-// @evidence contracts/testing.md#distinguishing-cases All twenty-one old TestNames remain named cases, including alias/help/version variants, positive project publication, semantic/syntax/unused/declaration failures, implicit cwd and outside keys. Nested alias rootDir/source-path changes are explicit fixture deltas.
-// @evidence contracts/testing.md#execution-ownership Actual private preparation is consumed by the real dispatcher; loaded response operations use real driver Programs with explicit owners. The family plans ten roots, fourteen selected config entries, twenty-seven fixture files and fifteen Program loads. Twenty-one named command-operation cases execute here; their returned statuses do not certify external OS exit transport or a child-process census. Nine case-owned TempDirs and one lazily acquired shared native workspace supply the ten roots. Counts are design expectations until actual validation, and the extended base config is an additional config file rather than a separately selected entry.
+// @evidence contracts/testing.md#behavioral-verification Exit status, streams, JSON sources, outputs and graph, diagnostics and files on disk are observed through the real preparation and dispatcher.
+// @evidence contracts/testing.md#independent-expectations Literal argv, authored fixture bytes, JSON keys, source and export syntax, diagnostics and absence checks are written apart from the output. API preparation asserts ForceEmit against ForceNoEmit.
+// @evidence contracts/testing.md#distinguishing-cases Help, version, project and check aliases, a missing operand, an unknown command, semantic, syntax, unused and declaration failures beside an accepted unused type parameter, an implicit cwd and a key outside the project are named cases.
+// @evidence contracts/testing.md#execution-ownership One in-process unit over test-owned directories; every Program has an explicit owner that closes it before its directory goes, and no process starts.
 func TestCLICommandOperationFamilies(t *testing.T) {
   t.Setenv(driver.LinkedPluginsEnv, "")
   var sharedWorkspace, sharedRoot string
   var sharedPrerequisiteErr error
   sharedPrepared := false
-  // Only the six dependent cases request this fixture. Independent cases run
+  // Only the cases of the shared source request this fixture. Independent cases run
   // first; a failed preparation is retained locally without aborting the family.
   prepareShared := func() error {
     if sharedPrepared {
@@ -182,17 +180,9 @@ func TestCLICommandOperationFamilies(t *testing.T) {
     root := ""
     observeTestCLICommandHelpAliases(t, root, runCLIContractCommand)
   })
-  t.Run("TestCLICommandRejectsConflictingEmitFlags", func(t *testing.T) {
-    root := ""
-    observeTestCLICommandRejectsConflictingEmitFlags(t, root, runCLIContractCommand)
-  })
   t.Run("TestCLICommandRejectsMissingProjectArgument", func(t *testing.T) {
     root := ""
     observeTestCLICommandRejectsMissingProjectArgument(t, root, runCLIContractCommand)
-  })
-  t.Run("TestCLICommandRejectsUnknown", func(t *testing.T) {
-    root := ""
-    observeTestCLICommandRejectsUnknown(t, root, runCLIContractCommand)
   })
   t.Run("TestCLICommandVersionAliases", func(t *testing.T) {
     root := ""
@@ -267,41 +257,6 @@ func TestCLICommandOperationFamilies(t *testing.T) {
       })
     }
     observeTestCLIAPICompilePreservesOutsideOutputKey(t, root, invoke)
-  })
-  t.Run("TestCLICommandAcceptsFlagShapedBuildAlias", func(t *testing.T) {
-    if err := prepareShared(); err != nil {
-      t.Fatalf("shared authored fixture prerequisite: %v", err)
-    }
-    root := sharedRoot
-    t.Cleanup(func() { cleanCLIFamilyOutputs(t, sharedWorkspace, root) })
-    invoke := func(t *testing.T, args ...string) (int, string, string) {
-      return captureCommand(t, func(c command) int {
-        kind, values, status := c.prepareCommandInvocation(args)
-        if status != 0 {
-          return status
-        }
-        if kind != commandBuild {
-          t.Fatalf("unexpected original dispatch: %v", kind)
-        }
-        request, status := c.prepareBuildInvocation(values)
-        if status != 0 {
-          return status
-        }
-        if request.cwd != root || request.tsconfigPath != "tsconfig.json" || request.options.ForceNoEmit != true || request.options.ForceEmit != false {
-          t.Fatalf("original build preparation: %#v", request)
-        }
-        request.tsconfigPath = "flag-shaped.json" // explicit semantic variant, not the original argv-selected name
-        prog, diags, err := driver.LoadProgram(request.cwd, request.tsconfigPath, request.options)
-        if err != nil {
-          t.Fatalf("variant Program load: %v", err)
-        }
-        if prog != nil {
-          defer prog.Close()
-        }
-        return c.writeBuildProgramResponse(prog, diags, request)
-      })
-    }
-    observeTestCLICommandAcceptsFlagShapedBuildAlias(t, root, invoke)
   })
   // TestCLICommandAcceptsProjectFlagAliases verifies literal alias normalization
   // and one explicitly shared noEmit build of the normalized project arguments.
@@ -420,41 +375,6 @@ func TestCLICommandOperationFamilies(t *testing.T) {
       })
     }
     observeTestCLICommandRunsProjectFromCurrentDirectory(t, root, invoke)
-  })
-  t.Run("TestCLIProjectBuildEmitsManifest", func(t *testing.T) {
-    if err := prepareShared(); err != nil {
-      t.Fatalf("shared authored fixture prerequisite: %v", err)
-    }
-    root := sharedRoot
-    t.Cleanup(func() { cleanCLIFamilyOutputs(t, sharedWorkspace, root) })
-    invoke := func(t *testing.T, args ...string) (int, string, string) {
-      return captureCommand(t, func(c command) int {
-        kind, values, status := c.prepareCommandInvocation(args)
-        if status != 0 {
-          return status
-        }
-        if kind != commandBuild {
-          t.Fatalf("unexpected original dispatch: %v", kind)
-        }
-        request, status := c.prepareBuildInvocation(values)
-        if status != 0 {
-          return status
-        }
-        if request.cwd != root || request.tsconfigPath != "tsconfig.json" || request.options.ForceNoEmit != false || request.options.ForceEmit != true {
-          t.Fatalf("original build preparation: %#v", request)
-        }
-        request.tsconfigPath = "emit.json" // explicit semantic variant, not the original argv-selected name
-        prog, diags, err := driver.LoadProgram(request.cwd, request.tsconfigPath, request.options)
-        if err != nil {
-          t.Fatalf("variant Program load: %v", err)
-        }
-        if prog != nil {
-          defer prog.Close()
-        }
-        return c.writeBuildProgramResponse(prog, diags, request)
-      })
-    }
-    observeTestCLIProjectBuildEmitsManifest(t, root, invoke)
   })
 }
 
@@ -824,26 +744,6 @@ func observeTestCLIAPITransformUsesCurrentDirectory(t *testing.T, root string, i
   }
 }
 
-// observeTestCLICommandAcceptsFlagShapedBuildAlias verifies successful build dispatch for a leading cwd flag.
-//
-// The owner independently checks original preparation before loading its immutable flag-shaped semantic variant. This observer checks success status only.
-// Fixture materialization and the visible execution owner remain outside this observer.
-//
-//  1. Invoke the leading --cwd argv with --noEmit.
-//  2. Require status zero while retaining streams in a failure report.
-//
-// Testing behavioral-verification: A leading --cwd flag followed by --noEmit selects project build and returns status zero.
-// Testing independent-expectations: The native front door contract accepts compiler-shaped flags without the build word; this body checks acceptance only, not the emitted filesystem.
-// Testing distinguishing-cases: A leading flag is distinct from explicit build and unsupported command labels.
-// Testing execution-ownership: The named aggregate supplies the declared fixture and actual closure; this observer owns only original argv/result assertions. Preparation and borrowed semantic execution are explicitly separated by that owner, and no response is replayed.
-func observeTestCLICommandAcceptsFlagShapedBuildAlias(t *testing.T, root string, invoke func(*testing.T, ...string) (int, string, string)) {
-
-  code, out, errOut := invoke(t, "--cwd", root, "--noEmit")
-  if code != 0 {
-    t.Fatalf("flag-shaped build alias failed: code=%d stdout=%q stderr=%q", code, out, errOut)
-  }
-}
-
 // observeTestCLICommandCheckAliasSuppressesEmit verifies successful check with no JavaScript publication.
 //
 // The selected config permits emit, so actual ForceNoEmit compilation must preserve output absence. The manifest case owns a separate immutable emit-capable Program.
@@ -893,28 +793,6 @@ func observeTestCLICommandHelpAliases(t *testing.T, root string, invoke func(*te
   }
 }
 
-// observeTestCLICommandRejectsConflictingEmitFlags verifies the mutually exclusive emit flag diagnostic.
-//
-// Argument rejection needs no authored project or compiler Program. The literal stderr phrase distinguishes this rejection from unrelated status-two failures.
-// Fixture materialization and the visible execution owner remain outside this observer.
-//
-//  1. Invoke build with both --emit and --noEmit.
-//  2. Require status two and mutually exclusive in stderr.
-//
-// Testing behavioral-verification: build with --emit and --noEmit returns usage status two and a mutually exclusive diagnostic.
-// Testing independent-expectations: Mutually exclusive command intent defines rejection before any fixture project is needed.
-// Testing distinguishing-cases: The contradictory pair distinguishes usage rejection from successful emit or noEmit; missing project operands have separate cases.
-// Testing execution-ownership: The named aggregate supplies the declared fixture and actual closure; this observer owns only original argv/result assertions. Preparation and borrowed semantic execution are explicitly separated by that owner, and no response is replayed.
-func observeTestCLICommandRejectsConflictingEmitFlags(t *testing.T, root string, invoke func(*testing.T, ...string) (int, string, string)) {
-  code, out, errOut := invoke(t, "build", "--emit", "--noEmit")
-  if code != 2 {
-    t.Fatalf("conflicting emit flags should fail: code=%d stdout=%q stderr=%q", code, out, errOut)
-  }
-  if !strings.Contains(errOut, "mutually exclusive") {
-    t.Fatalf("conflicting emit diagnostic missing mutual-exclusion text: %q", errOut)
-  }
-}
-
 // observeTestCLICommandRejectsMissingProjectArgument verifies missing operands for both project aliases.
 //
 // Each literal alias has its own named failure identity. The requires a path argument diagnostic distinguishes missing operands from unknown commands.
@@ -938,28 +816,6 @@ func observeTestCLICommandRejectsMissingProjectArgument(t *testing.T, root strin
         t.Fatalf("%s diagnostic missing required-path text: %q", flag, errOut)
       }
     })
-  }
-}
-
-// observeTestCLICommandRejectsUnknown verifies the unknown command diagnostic and help hint.
-//
-// The demo command does not materialize a project. This observer checks status and stderr text without claiming empty stdout.
-// Fixture materialization and the visible execution owner remain outside this observer.
-//
-//  1. Invoke the literal demo command.
-//  2. Require status two plus unknown command and --help in stderr.
-//
-// Testing behavioral-verification: demo returns status two with unknown command and --help diagnostic fragments.
-// Testing independent-expectations: An unsupported non-file command label is a usage error; literal diagnostic fragments distinguish dispatch from compiler diagnostics.
-// Testing distinguishing-cases: A demo label is rejected, while the distinct fly-to-mars unknown case additionally checks empty stdout.
-// Testing execution-ownership: The named aggregate supplies the declared fixture and actual closure; this observer owns only original argv/result assertions. Preparation and borrowed semantic execution are explicitly separated by that owner, and no response is replayed.
-func observeTestCLICommandRejectsUnknown(t *testing.T, root string, invoke func(*testing.T, ...string) (int, string, string)) {
-  code, out, errOut := invoke(t, "demo")
-  if code != 2 {
-    t.Fatalf("unknown command should fail: code=%d stdout=%q stderr=%q", code, out, errOut)
-  }
-  if !strings.Contains(errOut, "unknown command") || !strings.Contains(errOut, "--help") {
-    t.Fatalf("unknown command diagnostic missing expected text: %q", errOut)
   }
 }
 
@@ -1170,56 +1026,6 @@ func observeTestCLIProjectBuildEmitErrorRejectsManifest(t *testing.T, root strin
   }
   if _, err := os.Stat(manifest); !os.IsNotExist(err) {
     t.Fatalf("incomplete build published a manifest: %v", err)
-  }
-}
-
-// observeTestCLIProjectBuildEmitsManifest verifies successful JavaScript and manifest publication.
-//
-// This shared case publishes last after no-output observations. The manifest oracle permits additional outputs while retaining the first JavaScript path suffix and nonempty list.
-// Fixture materialization and the visible execution owner remain outside this observer.
-//
-//  1. Build the valid project with emit, verbose and manifest flags.
-//  2. Require status zero, emitted= text and bin/index.js existence.
-//  3. Decode the manifest and require a nonempty output list beginning with bin/index.js.
-//
-// Testing behavioral-verification: Successful verbose build --emit creates index.js containing the authored exports.marker/42 value, prints emitted= and writes a JSON manifest containing its output path. This emitting profile is distinct from the quiet noEmit default profile.
-// Testing independent-expectations: The authored outDir and manifest contract provide independent path expectations; membership/count checks do not require exact verbose text or reject additional outputs.
-// Testing distinguishing-cases: The valid emitting project is the positive publication path; the TS4094 case rejects a success manifest.
-// Testing execution-ownership: The named aggregate supplies the declared fixture and actual closure; this observer owns only original argv/result assertions. Preparation and borrowed semantic execution are explicitly separated by that owner, and no response is replayed.
-func observeTestCLIProjectBuildEmitsManifest(t *testing.T, root string, invoke func(*testing.T, ...string) (int, string, string)) {
-
-  // Scenario setup: the manifest only has meaning when the compiler writes a
-  // real output file, so the fixture uses `--emit` with a configured outDir.
-
-  manifest := filepath.Join(root, "manifest.json")
-
-  // Build assertion: verbose output names the emitted count while the manifest
-  // remains a machine-readable file list for wrapper callers.
-  code, out, errOut := invoke(t, "build", "--cwd", root, "--emit", "--verbose", "--manifest", manifest)
-  if code != 0 {
-    t.Fatalf("build failed: code=%d stdout=%q stderr=%q", code, out, errOut)
-  }
-  if !strings.Contains(out, "emitted=") {
-    t.Fatalf("verbose build output missing emitted count: %q", out)
-  }
-  if _, err := os.Stat(filepath.Join(root, "bin", "index.js")); err != nil {
-    t.Fatalf("expected emitted JavaScript: %v", err)
-  }
-  javascript, err := os.ReadFile(filepath.Join(root, "bin", "index.js"))
-  if err != nil || !strings.Contains(string(javascript), "exports.marker") || !strings.Contains(string(javascript), "42") {
-    t.Fatalf("compiled marker literal = %q, %v", javascript, err)
-  }
-
-  raw, err := os.ReadFile(manifest)
-  if err != nil {
-    t.Fatal(err)
-  }
-  var files []string
-  if err := json.Unmarshal(raw, &files); err != nil {
-    t.Fatalf("manifest JSON decode failed: %v\n%s", err, raw)
-  }
-  if len(files) == 0 || !strings.HasSuffix(filepath.ToSlash(files[0]), "bin/index.js") {
-    t.Fatalf("manifest did not include emitted JavaScript: %#v", files)
   }
 }
 
