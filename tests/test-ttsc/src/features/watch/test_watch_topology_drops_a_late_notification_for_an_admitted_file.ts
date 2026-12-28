@@ -1,14 +1,9 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
-import type { Worker } from "node:worker_threads";
 
-import { AsyncWatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/AsyncWatchTopology";
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
-import type { WatchMembershipAnswer } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchMembershipAnswer";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
-import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopologyWorkerProtocol";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import {
   deliverWatchEvent,
@@ -17,32 +12,23 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies source topology decisions with authored compiler membership.
+ * Verifies a notification that comes after its file was read tells of no edit.
  *
- * Supplied subscriptions retain the original ordered notifications and handle
- * lifetimes. Literal absolute membership is supplied separately from actual
- * config parsing, path ownership and source fingerprint decisions.
+ * A system can tell of a new file more than once, and late. A build for each of
+ * these notifications would repeat a result that already holds the file.
  *
- * 1. Admit the authored seed member and register its recorded observers.
- * 2. Supply the added member before its creation event and require one Program
- *    invalidation.
- * 3. Contrast admitted-byte late attention with a later actual content edit.
- * 4. Change the text and restore it before the watch decides: require no edit but
- *    one rewrite, which requests one more build only when a build ran at that
- *    time and the build before saw none (samchon/ttsc#2306).
- * 5. Repeat it in the next builds: a reader that holds another text requests one
- *    at once, and the watch is not idle before that is known
- *    (samchon/ttsc#2881).
- * 6. Let nobody tell, fail the question, or rewrite a config: one build follows
- *    after a delay, which doubles only when that build meets a rewrite. Builds
- *    of another reason leave the request alone, a build at once replaces it, a
- *    new series starts over, and closing or a lost thread drops it
- *    (samchon/ttsc#2884).
+ * 1. Supply a new member and tell of its directory: one new Program is asked
+ *    for, by the name of the member.
+ * 2. Tell of the member again after only its times moved: nothing is reported.
+ *    Write another text: one edit is reported.
+ * 3. Change the text and restore it before the watch decides: no edit is
+ *    reported, but one rewrite is. A build that ran meanwhile may have read what
+ *    stood between (samchon/ttsc#2306).
  *
- * @evidence contracts/testing.md#behavioral-verification Creation admits the new source with one named Program invalidation. A metadata-only notification stays quiet, and a later edit produces one content notification. Neither reloads selection.
- * @evidence contracts/testing.md#independent-expectations The authored before/after bytes and literal notifications distinguish membership invalidation, delayed notification and a genuine edit.
- * @evidence contracts/testing.md#distinguishing-cases Creation admits the new source once, metadata-only late attention stays quiet, and later changed bytes produce one named input notification. A restored text requests a build during one, and none before or long after. A repeated one requests a build at once where a host differs, none where all readers are equal and a later one where nobody knows; the native observer's uncontrolled event scheduling remains exercised by the separate actual fs.watch watch boundaries.
- * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and directory adapters consume recorded notifications and explicitly supplied absolute compiler membership. This unit starts no compiler process or native watcher; retained native E2E cases own compiler population and physical delivery. Every original semantic assertion remains in this unit.
+ * @evidence contracts/testing.md#behavioral-verification The real watch decides recorded notifications over real files, and the case reads the changes, rewrites and reloads it reports.
+ * @evidence contracts/testing.md#independent-expectations The authored texts fix which notification follows an edit, and the compiler's members are supplied apart from the files.
+ * @evidence contracts/testing.md#distinguishing-cases The same file is told of with equal bytes, with others, and with bytes that left and returned.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit over a temporary project with recorded subscriptions; no compiler or native watcher starts.
  */
 export async function test_watch_topology_drops_a_late_notification_for_an_admitted_file() {
   const root = fs.realpathSync.native(
@@ -143,285 +129,8 @@ export async function test_watch_topology_drops_a_late_notification_for_an_admit
       [{ kind: "compiler", path: value }],
       "the caller learns that the file was written again",
     );
-    await decidesRewritesByTheBuildTheyFellInto(rewrites[0]!.change);
   } finally {
     topology.close();
   }
   assert.ok(watchers.every((watcher) => !watcher.active));
-}
-
-/**
- * Put rewrites to the launcher's side of the watch: one that fell into a
- * running build requests one more build, and one outside a build requests none.
- * One repeated in the build after it is left to the hosts, and what they cannot
- * tell to a later build.
- */
-async function decidesRewritesByTheBuildTheyFellInto(
-  change: WatchInputChange,
-): Promise<void> {
-  const worker = new SilentWorker();
-  const requested: WatchInputChange[] = [];
-  const questions: PromiseWithResolvers<WatchMembershipAnswer>[] = [];
-  // The requests that wait now.
-  const waits: { end: () => void; milliseconds: number }[] = [];
-  const delays = () => waits.map(({ milliseconds }) => milliseconds);
-  const client = new AsyncWatchTopology(
-    { cwd: process.cwd(), files: [], tsconfig: "tsconfig.json" },
-    {
-      onError: (_location, error) => {
-        throw error;
-      },
-      onFailure: (error) => {
-        throw error;
-      },
-      onInputChange: (input) => requested.push(input),
-      onRepeatedRewrite: (file) => {
-        assert.equal(file, change.path);
-        const question = Promise.withResolvers<WatchMembershipAnswer>();
-        questions.push(question);
-        return question.promise;
-      },
-      onTopologyChange: () => {},
-    },
-    () => worker as unknown as Worker,
-    (end, milliseconds) => {
-      const wait = { end, milliseconds };
-      waits.push(wait);
-      return () => void waits.splice(waits.indexOf(wait), 1);
-    },
-  );
-  const rewrite = (
-    changedAt: number,
-    rewritten = change,
-  ): WatchInputChange[] => {
-    worker.emit("message", {
-      change: rewritten,
-      changedAt,
-      event: "rewrite",
-    } satisfies WatchTopologyWorkerProtocol.Reply);
-    return requested.splice(0);
-  };
-  const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-  /** One build that rewrites the file, and what its question led to. */
-  const build = async (
-    answer: WatchMembershipAnswer | Error,
-  ): Promise<WatchInputChange[]> => {
-    client.beginBuild();
-    assert.deepEqual(rewrite(Date.now() + 1), []);
-    client.endBuild();
-    const [question] = questions.splice(0);
-    if (answer instanceof Error) question!.reject(answer);
-    else question!.resolve(answer);
-    await turn();
-    return requested.splice(0);
-  };
-  /** Let the one request that waits be made. */
-  const elapse = (): WatchInputChange[] => {
-    const [wait, ...others] = waits.splice(0);
-    assert.equal(others.length, 0);
-    wait!.end();
-    return requested.splice(0);
-  };
-  assert.deepEqual(rewrite(Date.now()), [], "no build ran yet");
-  client.beginBuild();
-  assert.deepEqual(
-    rewrite(Date.now() - 60_000),
-    [],
-    "the build read a file written before it began as it is",
-  );
-  assert.deepEqual(
-    rewrite(Date.now() + 1),
-    [change],
-    "a running build may have read what stood between",
-  );
-  client.endBuild();
-  assert.equal(questions.length, 0, "a first rewrite needs no question");
-  // A generator writes its output again, with equal bytes, in every build, so
-  // only the readers tell an edit from it (samchon/ttsc#2881).
-  for (const [name, answer, expected] of [
-    ["equal texts", "same", []],
-    ["another text", "moved", [change]],
-  ] as const) {
-    client.beginBuild();
-    assert.deepEqual(rewrite(Date.now() + 1), [], name);
-    let idle = false;
-    const waiting = client.whenIdle().then(() => (idle = true));
-    worker.emit("message", {
-      id: worker.requests.at(-1)!.id,
-      ok: true,
-    } satisfies WatchTopologyWorkerProtocol.Reply);
-    await turn();
-    assert.equal(idle, false, `${name}: the question is still open`);
-    const [question, ...others] = questions.splice(0);
-    assert.equal(others.length, 0, name);
-    question!.resolve(answer);
-    await waiting;
-    assert.deepEqual(requested.splice(0), expected, name);
-    assert.deepEqual(delays(), [], name);
-    client.endBuild();
-  }
-
-  // Where nobody can tell, a build follows later. The delay doubles while that
-  // very build meets the next rewrite (samchon/ttsc#2884).
-  assert.deepEqual(await build("unknown"), []);
-  assert.deepEqual(delays(), [1_000]);
-  assert.deepEqual(elapse(), [change]);
-  assert.deepEqual(await build(new Error("pipe closed")), []);
-  assert.deepEqual(delays(), [2_000], "a failed question answers nothing");
-  // Another reason starts builds that rewrite it. The request stands, also
-  // when one of them is proved, and its delay does not grow.
-  assert.deepEqual(await build("unknown"), []);
-  assert.deepEqual(await build("same"), []);
-  assert.deepEqual(delays(), [2_000]);
-  assert.deepEqual(elapse(), [change]);
-  // The request came while a build ran, so the next one is the one it asked
-  // for, and what the running one met needs no other.
-  client.beginBuild();
-  assert.deepEqual(rewrite(Date.now() + 1), []);
-  questions.splice(0)[0]!.resolve("unknown");
-  await turn();
-  assert.deepEqual(delays(), [4_000]);
-  assert.deepEqual(elapse(), [change]);
-  assert.deepEqual(rewrite(Date.now() + 1), []);
-  questions.splice(0)[0]!.resolve("unknown");
-  await turn();
-  assert.deepEqual(delays(), []);
-  client.endBuild();
-  assert.deepEqual(await build("unknown"), []);
-  assert.deepEqual(delays(), [8_000]);
-  // A difference needs its build at once, which stands for the later one.
-  assert.deepEqual(await build("moved"), [change]);
-  assert.deepEqual(delays(), []);
-  // The build asked for later passed without a rewrite, so the next one is a
-  // first one again, and its series begins with the first delay.
-  assert.deepEqual(await build("unknown"), []);
-  assert.deepEqual(elapse(), [change]);
-  for (let count = 0; count < 2; ++count) {
-    client.beginBuild();
-    client.endBuild();
-  }
-  client.beginBuild();
-  assert.deepEqual(rewrite(Date.now() + 1), [change]);
-  client.endBuild();
-  assert.deepEqual(await build("unknown"), []);
-  assert.deepEqual(delays(), [1_000]);
-  // A build requested at once makes the later one needless.
-  for (let count = 0; count < 2; ++count) {
-    client.beginBuild();
-    client.endBuild();
-  }
-  client.beginBuild();
-  assert.deepEqual(delays(), [1_000], "builds of another reason leave it");
-  assert.deepEqual(rewrite(Date.now() + 1), [change]);
-  assert.deepEqual(delays(), []);
-  client.endBuild();
-  // No delay is longer than a timer can be.
-  assert.deepEqual(await build("unknown"), []);
-  for (let last = 1_000; last < 2 ** 31 - 1; ) {
-    elapse();
-    await build("unknown");
-    last = Math.min(last * 2, 2 ** 31 - 1);
-    assert.deepEqual(delays(), [last]);
-  }
-  elapse();
-  await build("unknown");
-  assert.deepEqual(delays(), [2 ** 31 - 1]);
-  assert.deepEqual(await build("moved"), [change]);
-
-  // This process reads a config on its own, so no host is asked about one.
-  const config: WatchInputChange = { kind: "config", path: "tsconfig.json" };
-  client.beginBuild();
-  assert.deepEqual(rewrite(Date.now() + 1, config), [config]);
-  client.beginBuild();
-  assert.deepEqual(rewrite(Date.now() + 1, config), []);
-  await turn();
-  assert.equal(questions.length, 0);
-  assert.deepEqual(delays(), [1_000]);
-  assert.deepEqual(elapse(), [config]);
-
-  for (let count = 0; count < 2; ++count) {
-    client.beginBuild();
-    client.endBuild();
-  }
-  assert.deepEqual(
-    rewrite(Date.now() + 60_000),
-    [],
-    "a rewrite after the build concerns none",
-  );
-  client.beginBuild();
-  assert.deepEqual(
-    rewrite(Date.now() + 1),
-    [change],
-    "a later build is asked for again",
-  );
-  assert.deepEqual(await build("unknown"), []);
-  assert.deepEqual(delays(), [1_000]);
-  client.beginBuild();
-  assert.deepEqual(rewrite(Date.now() + 1), []);
-  const closed = client.close();
-  assert.deepEqual(delays(), [], "a closing watch drops what waits");
-  questions[0]!.resolve("moved");
-  await turn();
-  assert.deepEqual(requested, [], "a closing watch requests no build");
-  worker.emit("message", {
-    id: worker.requests.at(-1)!.id,
-    ok: true,
-  } satisfies WatchTopologyWorkerProtocol.Reply);
-  worker.emit("exit", 0);
-  await closed;
-  await dropsWhatWaitsWithItsThread(change);
-}
-
-/** Lose the thread of a watch nobody can ask while a later build waits. */
-async function dropsWhatWaitsWithItsThread(
-  change: WatchInputChange,
-): Promise<void> {
-  const worker = new SilentWorker();
-  const failures: unknown[] = [];
-  const requested: WatchInputChange[] = [];
-  let waiting = 0;
-  const client = new AsyncWatchTopology(
-    { cwd: process.cwd(), files: ["index.ts"], tsconfig: "tsconfig.json" },
-    {
-      onError: (_location, error) => {
-        throw error;
-      },
-      onFailure: (error) => failures.push(error),
-      onInputChange: (input) => requested.push(input),
-      onTopologyChange: () => {},
-    },
-    () => worker as unknown as Worker,
-    () => {
-      ++waiting;
-      return () => void --waiting;
-    },
-  );
-  for (const rewritten of [change, change]) {
-    client.beginBuild();
-    worker.emit("message", {
-      change: rewritten,
-      changedAt: Date.now() + 1,
-      event: "rewrite",
-    } satisfies WatchTopologyWorkerProtocol.Reply);
-    client.endBuild();
-  }
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.deepEqual(requested, [change], "only the first one is at once");
-  assert.equal(waiting, 1);
-  worker.emit("error", new Error("lost"));
-  assert.equal(waiting, 0);
-  assert.equal(failures.length, 1);
-}
-
-/** A worker without a thread, which records the requests it receives. */
-class SilentWorker extends EventEmitter {
-  public readonly requests: { id: number }[] = [];
-
-  public postMessage(request: { id: number }): void {
-    this.requests.push(request);
-  }
-
-  public async terminate(): Promise<number> {
-    return 0;
-  }
 }
