@@ -189,11 +189,15 @@ func (s *editorLintState) lintEngineFor(rules RuleResolver, generation uint64, c
 // while both the rules and the format defaults of the document stand.
 //
 // target is the editor's document even when cwd is a temporary copy, because
-// the defaults follow the settings beside the document.
-func (s *editorLintState) formatEngineFor(rules RuleResolver, generation uint64, target string, cwd string) *Engine {
-  resolver := newFormatCommandResolver(rules, filepath.Dir(target), vscodeLanguageID(target))
+// the defaults follow the settings beside the document. The error is that of a
+// settings file which cannot be read.
+func (s *editorLintState) formatEngineFor(rules RuleResolver, generation uint64, target string, cwd string) (*Engine, error) {
+  resolver, err := newFormatCommandResolver(rules, filepath.Dir(target), vscodeLanguageID(target))
+  if err != nil {
+    return nil, err
+  }
   if s == nil || generation == 0 {
-    return newDocumentEngine(resolver, true, cwd)
+    return newDocumentEngine(resolver, true, cwd), nil
   }
   if s.formatEngine == nil || s.formatGen != generation ||
     !equalRuleOptions(s.formatOptions, resolver.defaultOptions) {
@@ -201,7 +205,7 @@ func (s *editorLintState) formatEngineFor(rules RuleResolver, generation uint64,
     s.formatGen = generation
     s.formatOptions = resolver.defaultOptions
   }
-  return s.formatEngine
+  return s.formatEngine, nil
 }
 
 func equalRuleOptions(left, right RuleOptionsMap) bool {
@@ -226,7 +230,9 @@ func commandEngine(opts *lspCommandOptions, target string) (RuleResolver, *Engin
   }
   var engine *Engine
   if format {
-    engine = opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd)
+    if engine, err = opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd); err != nil {
+      return nil, nil, err
+    }
   } else {
     engine = opts.resident.editor.lintEngineFor(rules, generation, opts.cwd)
   }

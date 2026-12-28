@@ -2,9 +2,11 @@ package linthost
 
 import (
   "bytes"
+  "io"
   "os"
   "path/filepath"
   "slices"
+  "strings"
   "testing"
   "time"
 )
@@ -15,12 +17,14 @@ import (
 //
 //  1. Format an unterminated statement with an ordinary project rule enabled, an
 //     import that leaves the project, two neighbors with a syntax error and a
-//     script that uses `await` as a name. The project also lists a missing file
-//     and a JavaScript file it does not allow.
+//     script that uses `await` as a name. The project also lists a missing file,
+//     a folder that is named like a source and a JavaScript file it does not
+//     allow.
 //  2. Require the authored edits, zero project callbacks, no Program, four
 //     loaded files, one parse for each second pass and one for each text that is no valid module.
 //     The imported, the broken and the JavaScript file keep their text, and the
-//     errors come in path order.
+//     errors come in path order. The folder cannot be read and is reported, but
+//     the missing file is not.
 //  3. Format the settled project and require the same bytes, the same write
 //     timestamp and a single walk for each valid file.
 //
@@ -43,7 +47,10 @@ func TestCommandFormatSkipsUnusedProjectChecks(t *testing.T) {
   legacy := filepath.Join(root, "src", "legacy.js")
   writeFile(t, script, "run(await)\n")
   writeFile(t, legacy, outsideText)
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["src/unclosed.ts","src/script.ts","src/main.ts","src/legacy.js","src/missing.ts","src/broken.ts"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["src/unclosed.ts","src/script.ts","src/main.ts","src/legacy.js","src/missing.ts","src/folder.ts","src/broken.ts"]}`)
+  if err := os.Mkdir(filepath.Join(root, "src", "folder.ts"), 0o755); err != nil {
+    t.Fatal(err)
+  }
   var work formatWork
   opts := &subcommandOpts{cwd: root, tsconfig: "tsconfig.json", process: &lintProcess{formatWork: &work}}
   rules, err := collectConfigStore(map[string]any{
@@ -75,6 +82,11 @@ func TestCommandFormatSkipsUnusedProjectChecks(t *testing.T) {
     }
     if unparsed = slices.Compact(unparsed); !slices.Equal(unparsed, []string{"broken.ts", "unclosed.ts"}) {
       t.Fatalf("syntax errors of %v, want both broken files in path order", unparsed)
+    }
+    var report bytes.Buffer
+    if code := (formatOutcome{unreadable: outcome.unreadable}).report(opts, io.Discard, &report); code != 2 ||
+      len(outcome.unreadable) != 1 || !strings.Contains(report.String(), "folder.ts") {
+      t.Fatalf("unreadable files: code=%d report=%q, want 2 and the folder alone", code, report.String())
     }
     assertFileText(t, file, "import \"../outside\";\nconst value = 1;\n")
     assertFileText(t, outside, outsideText)

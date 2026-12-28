@@ -2,7 +2,9 @@ package linthost
 
 import (
   "maps"
+  "os"
   "path/filepath"
+  "strings"
   "testing"
 )
 
@@ -17,7 +19,8 @@ import (
 //  2. Require the exact options, and none from a file or value that is unusable.
 //     Require the `format` block to take each result, since the default options
 //     of an editor are expanded without a place to report a refusal.
-//  3. Require the nearest settings file to decide, even when it is broken.
+//  3. Require the nearest settings file to decide, even when it is broken. Put a
+//     folder in its place, and require an error from the command and the editor.
 //  4. Require the language of every source extension.
 //
 // @evidence contracts/testing.md#behavioral-verification Each settings text is read from its real place by the function both the command and the editor call.
@@ -151,9 +154,9 @@ func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
     if c.plain {
       language = ""
     }
-    got := editorFormatOverrides(source, language)
-    if !maps.Equal(got, c.want) {
-      t.Errorf("%s: %v, want %v", c.name, got, c.want)
+    got, err := editorFormatOverrides(source, language)
+    if err != nil || !maps.Equal(got, c.want) {
+      t.Errorf("%s: %v (%v), want %v", c.name, got, err, c.want)
     }
     if _, err := expandFormatBlock(got); err != nil {
       t.Errorf("%s: the format block refuses %v: %v", c.name, got, err)
@@ -163,12 +166,25 @@ func TestEditorFormatOverridesFollowVSCode(t *testing.T) {
   writeFile(t, filepath.Join(root, ".vscode", "settings.json"), `{"editor.tabSize":8}`)
   for settings, want := range map[string]options{`{"files.eol":"\n"}`: {"endOfLine": "lf"}, `{`: nil} {
     writeFile(t, filepath.Join(root, "packages", ".vscode", "settings.json"), settings)
-    if got := editorFormatOverrides(source, "typescript"); !maps.Equal(got, want) {
-      t.Errorf("nearest settings %s: %v, want %v", settings, got, want)
+    if got, err := editorFormatOverrides(source, "typescript"); err != nil || !maps.Equal(got, want) {
+      t.Errorf("nearest settings %s: %v (%v), want %v", settings, got, err, want)
     }
   }
-  if got := editorFormatOverrides("src", "typescript"); len(got) != 0 {
-    t.Errorf("a relative folder names no place to search, got %v", got)
+  unreadable := filepath.Join(source, ".vscode", "settings.json")
+  if err := os.MkdirAll(unreadable, 0o755); err != nil {
+    t.Fatal(err)
+  }
+  if got, err := editorFormatOverrides(source, "typescript"); err == nil || !strings.Contains(err.Error(), "@ttsc/lint: read "+unreadable) {
+    t.Errorf("settings that cannot be read: %v (%v), want an error that names them", got, err)
+  }
+  if _, err := newFormatEngine(RuleConfig{}, source); err == nil {
+    t.Error("the format command starts without the settings beside it")
+  }
+  if _, err := (*editorLintState)(nil).formatEngineFor(RuleConfig{}, 0, filepath.Join(source, "main.ts"), root); err == nil {
+    t.Error("the editor formats without the settings beside its document")
+  }
+  if got, err := editorFormatOverrides("src", "typescript"); err != nil || len(got) != 0 {
+    t.Errorf("a relative folder names no place to search, got %v (%v)", got, err)
   }
 
   for _, c := range []struct {

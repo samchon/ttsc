@@ -4,6 +4,7 @@ import (
   "bytes"
   "encoding/json"
   "errors"
+  "fmt"
   "io"
   "os"
   "path/filepath"
@@ -50,14 +51,17 @@ func loadFormatRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error
 // explicit tabSize/insertSpaces are honored as written. A relative startDir is
 // ignored (returns no overrides) so unit tests that format from a bare cwd stay
 // hermetic and never walk up into a real workspace's .vscode directory.
-func editorFormatOverrides(startDir string, language string) map[string]any {
+//
+// A settings file that exists and cannot be read is an error, since the format
+// would otherwise write the layout of another folder's settings.
+func editorFormatOverrides(startDir string, language string) (map[string]any, error) {
   out := map[string]any{}
   if !filepath.IsAbs(startDir) {
-    return out
+    return out, nil
   }
-  settings, ok := loadNearestVSCodeSettings(startDir)
-  if !ok {
-    return out
+  settings, ok, err := loadNearestVSCodeSettings(startDir)
+  if err != nil || !ok {
+    return out, err
   }
   // Top-level keys first, then matching combined language sections in source
   // order. VS Code holds an exact single-language section aside and applies it
@@ -76,7 +80,7 @@ func editorFormatOverrides(startDir string, language string) map[string]any {
     }
     applyEditorSettings(out, exact)
   }
-  return out
+  return out, nil
 }
 
 // applyEditorSettings reads the recognized editor keys from a settings object
@@ -180,22 +184,27 @@ type vscodeLanguageSection struct {
 // `.vscode/settings.json`, returning the first one found decoded as a JSONC
 // document. It returns ok=false when none exists or the file cannot be parsed,
 // so a broken settings file degrades to the format defaults instead of breaking
-// the formatter.
-func loadNearestVSCodeSettings(startDir string) (vscodeSettings, bool) {
+// the formatter. A file that cannot be read is an error, because the settings of
+// a folder further up are not the nearest ones.
+func loadNearestVSCodeSettings(startDir string) (vscodeSettings, bool, error) {
   dir := startDir
   for {
     candidate := filepath.Join(dir, ".vscode", "settings.json")
-    if data, err := os.ReadFile(candidate); err == nil {
+    data, err := os.ReadFile(candidate)
+    if err == nil {
       data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
       parsed, err := decodeVSCodeSettings(stripJSONC(data))
       if err == nil {
-        return parsed, true
+        return parsed, true, nil
       }
-      return vscodeSettings{}, false
+      return vscodeSettings{}, false, nil
+    }
+    if !absentInput(err) {
+      return vscodeSettings{}, false, fmt.Errorf("@ttsc/lint: read %s: %w", candidate, err)
     }
     parent := filepath.Dir(dir)
     if parent == dir {
-      return vscodeSettings{}, false
+      return vscodeSettings{}, false, nil
     }
     dir = parent
   }

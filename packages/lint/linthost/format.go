@@ -93,7 +93,11 @@ func runFormat(opts *subcommandOpts, stdout, stderr io.Writer) int {
 // a `format` block get the documented defaults, under the editor settings that
 // hold for every language.
 func newFormatEngine(rules RuleResolver, cwd string) (*Engine, error) {
-  engine := newDocumentEngine(newFormatCommandResolver(rules, cwd, ""), true, cwd)
+  resolver, err := newFormatCommandResolver(rules, cwd, "")
+  if err != nil {
+    return nil, err
+  }
+  engine := newDocumentEngine(resolver, true, cwd)
   return engine, engine.ConfigError()
 }
 
@@ -175,6 +179,14 @@ func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
   for _, file := range prog.projectSourceFiles() {
     outcome.unparsed = append(outcome.unparsed, file.Diagnostics()...)
   }
+  for _, name := range formattableFileNames(prog.parsed.FileNames(), prog.parsed.CompilerOptions().GetAllowJS()) {
+    if prog.tsProgram.GetSourceFile(name) != nil {
+      continue
+    }
+    if _, _, err := readSelectedSource(name); err != nil {
+      outcome.unreadable = append(outcome.unreadable, err)
+    }
+  }
   return outcome, 0
 }
 
@@ -219,13 +231,19 @@ func newConfiguredFormatCommandResolver(inner RuleResolver) formatCommandResolve
 // the nearest .vscode/settings.json under startDir override the indentation/eol
 // keys. language scopes the settings.json language section ("" skips sections,
 // e.g. the project-wide CLI path). A configured `format` block leaves
-// defaultOptions nil so the block stays authoritative.
-func newFormatCommandResolver(inner RuleResolver, startDir string, language string) formatCommandResolver {
+// defaultOptions nil so the block stays authoritative. The error is that of a
+// settings file which cannot be read.
+func newFormatCommandResolver(inner RuleResolver, startDir string, language string) (formatCommandResolver, error) {
   r := newConfiguredFormatCommandResolver(inner)
-  if !hasInnerFormatRules(inner) {
-    r.defaultOptions = defaultFormatOptions(editorFormatOverrides(startDir, language))
+  if hasInnerFormatRules(inner) {
+    return r, nil
   }
-  return r
+  overrides, err := editorFormatOverrides(startDir, language)
+  if err != nil {
+    return r, err
+  }
+  r.defaultOptions = defaultFormatOptions(overrides)
+  return r, nil
 }
 
 // hasInnerFormatRules reports whether inner already carries format-rule options,

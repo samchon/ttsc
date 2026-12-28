@@ -18,6 +18,8 @@ JSDoc comments keep their types as you wrote them. In JavaScript files the compi
 
 `ttsc format` leaves a file with a syntax error unchanged, prints the error and exits with code 2. It still formats the other files. `ttsc fix` and the editor's fix and format commands leave such a file unchanged too.
 
+`ttsc format` also names each selected file it cannot read and exits with code 2.
+
 ## When a rule fails
 
 Built-in format rules change only layout, commas, semicolons, parentheses and quotes. The import and export rules also reorder and merge declarations, and the JSDoc rule renames and sorts tags. If formatting changes anything else, `ttsc format` leaves the file unchanged, prints the rules and the first difference, and exits with code 2. The rule of a plugin may change more than that, but no rule may break the syntax of a file.
@@ -100,7 +102,7 @@ format: { severity: "off" }
 
 Formatting is configured **only** through the `format` block. The `rules` map is for lint rules; a `format/*` id placed there is ignored with a warning. Turn a behavior off through its `format` key (for example `trailingComma: "none"`), not a `rules` entry.
 
-When no `format` block is present, VS Code format-on-save reads `editor.tabSize`, `editor.insertSpaces`, and `files.eol` from the nearest `.vscode/settings.json`. Top-level values apply first, matching combined language sections apply in source order, and an exact single-language section such as `[typescript]` takes precedence over combined sections such as `[javascript][typescript]`. A value the formatter cannot use, such as a tab size of zero, is ignored. A configured `format` block remains authoritative.
+When no `format` block is present, VS Code format-on-save reads `editor.tabSize`, `editor.insertSpaces`, and `files.eol` from the nearest `.vscode/settings.json`. Top-level values apply first, matching combined language sections apply in source order, and an exact single-language section such as `[typescript]` takes precedence over combined sections such as `[javascript][typescript]`. A value the formatter cannot use, such as a tab size of zero, is ignored. A settings file that exists but cannot be read ends the command with an error. A configured `format` block remains authoritative.
 
 ## Individual format keys
 

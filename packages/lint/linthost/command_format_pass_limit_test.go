@@ -73,6 +73,8 @@ func (r alternatingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node
 //     and a lint rule that panics there is not.
 //  4. Let a format rule break the syntax of a fourth file in every pass of the
 //     cascade. Require its source and one report.
+//  5. List a folder that is named like a source and a missing file, too. Require
+//     a report of the folder alone.
 //
 // @evidence contracts/testing.md#behavioral-verification Both pass loops of the format command run a public contributor, and the outcome's own report gives the status and the message.
 // @evidence contracts/testing.md#independent-expectations Ten toggles restore zero and ten insertions yield eleven ones. Only the toggle repeats, and its last two passes belong to different rules. The failure must identify each pass's rule, excluding the semicolon rule that settles earlier. An unclosed parenthesis is a syntax error by the grammar.
@@ -151,7 +153,10 @@ func TestCommandFormatPassLimit(t *testing.T) {
   broken := filepath.Join(root, "broken.ts")
   writeFile(t, broken, brokenText)
   writeFile(t, filepath.Join(root, "panics.ts"), "const panics = 1;\n")
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noLib":true},"files":["broken.ts","growing.ts","main.ts","panics.ts"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noLib":true},"files":["broken.ts","folder.ts","growing.ts","main.ts","missing.ts","panics.ts"]}`)
+  if err := os.Mkdir(filepath.Join(root, "folder.ts"), 0o755); err != nil {
+    t.Fatal(err)
+  }
   var stderr bytes.Buffer
   outcome, code := formatCascade(&subcommandOpts{cwd: root, tsconfig: "tsconfig.json", process: fixtureProcess}, engine, &stderr)
   if code != 0 {
@@ -170,7 +175,10 @@ func TestCommandFormatPassLimit(t *testing.T) {
   if text, err := os.ReadFile(broken); err != nil || string(text) != brokenText {
     t.Errorf("the refused file holds %q (%v), want %q", text, err, brokenText)
   }
-  outcome.failures, outcome.corrupted = nil, nil
+  if len(outcome.unreadable) != 1 || !strings.Contains(outcome.unreadable[0].Error(), "folder.ts") {
+    t.Errorf("the cascade cannot read %v, want the folder and not the missing file", outcome.unreadable)
+  }
+  outcome.failures, outcome.corrupted, outcome.unreadable = nil, nil, nil
   report(outcome)
   for _, file := range files {
     assertFileText(t, file.path, file.want)

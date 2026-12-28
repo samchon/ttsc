@@ -609,7 +609,10 @@ func lspFindings(opts *lspCommandOptions, lint bool, format bool) (lspDocumentFi
   }
   var lintEngine, formatEngine *Engine
   if format {
-    formatEngine = opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd)
+    if formatEngine, err = opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd); err != nil {
+      fmt.Fprintln(stderr, err)
+      return found, nil, nil, 2
+    }
   }
   formatRunsLint := format && formatEngine.hasContributorFileRules
   if lint && !formatRunsLint {
@@ -1064,7 +1067,10 @@ func lspWorkspaceEditForSeededCommand(
   // engine of the copy serves this command alone.
   rules = copied.rules(rules)
   if opts.command == commandFormatDocument {
-    engine = (*editorLintState)(nil).formatEngineFor(rules, 0, target, copied.root)
+    if engine, err = (*editorLintState)(nil).formatEngineFor(rules, 0, target, copied.root); err != nil {
+      fmt.Fprintln(stderr, err)
+      return nil, 2
+    }
   } else {
     engine = newDocumentEngine(rules, false, copied.root)
   }
