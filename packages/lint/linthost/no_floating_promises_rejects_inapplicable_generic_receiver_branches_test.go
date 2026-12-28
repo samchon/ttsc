@@ -184,7 +184,7 @@ function checkUncertainArray<U>(
   }
   _, _, findings := runRuleFindingsSnapshot(t, "typescript/no-floating-promises", source, nil)
   if len(findings) != len(lintMarkers) {
-    t.Fatalf("expected %d raw generic applicability findings, got %d: %+v", len(lintMarkers), len(findings), findings)
+    t.Errorf("expected %d raw generic applicability findings, got %d: %+v", len(lintMarkers), len(findings), findings)
   }
   for _, marker := range lintMarkers {
     offset := strings.Index(source, marker)
@@ -205,7 +205,7 @@ function checkUncertainArray<U>(
       }
     }
     if !found {
-      t.Fatalf("missing raw generic applicability finding for %q on [%d, %d): %+v", marker, lineStart, lineEnd, findings)
+      t.Errorf("missing raw generic applicability finding for %q on [%d, %d): %+v", marker, lineStart, lineEnd, findings)
     }
   }
   root := seedLintProject(t, source)
@@ -238,7 +238,7 @@ function checkUncertainArray<U>(
       }
     }
     if !found {
-      t.Fatalf("missing independent TS2349 rejection for %q at offset %d: %+v", marker, offset, compilerDiagnostics)
+      t.Errorf("missing independent TS2349 rejection for %q at offset %d: %+v", marker, offset, compilerDiagnostics)
     }
   }
   expectedRuleLines := make([]int, 0, len(lintMarkers))

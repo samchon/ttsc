@@ -1,8 +1,6 @@
 package linthost
 
 import (
-  "path/filepath"
-  "strings"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -25,22 +23,9 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Mixed-receiver analysis must leave canonical call-resolution and contextual type caches unchanged.
 // @evidence contracts/testing.md#independent-expectations Authored safe/unsafe/incompatible outcomes are asserted separately; before/after signature and type pointers must remain identical, and cached/uncached twin declarations, targets and flags must match.
 // @evidence contracts/testing.md#distinguishing-cases Safe, unsafe, failed calls and nested arrow/function contexts exercise both cache orderings and repeated analysis. State identity preservation is the oracle, not a snapshot claiming the original behavior correct.
-// @evidence contracts/testing.md#execution-ownership TestNoFloatingPromisesPreservesCanonicalCallResolution invokes loadProgram, analyzeFloatingPromise and direct Checker canonical signature/contextual type queries in the shared Go unit population. All original input/options/assertions stay owned here; no compiler child, installation or native artifact build executes.
+// @evidence contracts/testing.md#execution-ownership TestNoFloatingPromisesPreservesCanonicalCallResolution calls analyzeFloatingPromise on a program in memory and asks its Checker for canonical signatures and contextual types in the shared Go unit population; no compiler child, installation or native artifact build executes.
 func TestNoFloatingPromisesPreservesCanonicalCallResolution(t *testing.T) {
-  root := t.TempDir()
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": {
-    "skipDefaultLibCheck": true,
-    "target": "ES2022",
-    "module": "commonjs",
-    "strict": true,
-    "rootDir": "src",
-    "outDir": "dist"
-  },
-  "files": ["src/main.ts"]
-}
-`)
-  writeFile(t, filepath.Join(root, "src", "main.ts"), `interface SafeCatch {
+  fixture := loadFloatingPromiseFixture(t, map[string]string{"main.ts": `interface SafeCatch {
   catch(onRejected: (reason: unknown) => void): undefined;
 }
 interface UnsafeCatch {
@@ -70,56 +55,23 @@ declare const nestedFunctionCached: Promise<void> | SafeCatch;
 declare const nestedFunctionUncached: Promise<void> | SafeCatch;
 contextual(function () { return nestedFunctionCached.catch(() => undefined); });
 contextual(function () { return nestedFunctionUncached.catch(() => undefined); });
-`)
+`})
+  ctx, checker := fixture.ctx, fixture.ctx.Checker
 
-  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
-    needsRuleChecker: true,
-  })
-  if err != nil {
-    t.Fatal(err)
-  }
-  if len(diags) != 0 {
-    t.Fatalf("unexpected configuration diagnostics: %#v", diags)
-  }
-  defer prog.close()
-  if prog.checker == nil {
-    t.Fatal("loadProgram did not acquire a checker")
-  }
-  files := prog.userSourceFiles()
-  if len(files) != 1 {
-    t.Fatalf("expected one source file, got %d", len(files))
-  }
-  file := files[0]
-  callAt := func(marker string) *shimast.Node {
-    t.Helper()
-    offset := strings.Index(file.Text(), marker)
-    if offset < 0 {
-      t.Fatalf("source marker %q not found", marker)
-    }
-    node := shimast.GetNodeAtPosition(file, offset, false)
-    for node != nil && node.Kind != shimast.KindCallExpression {
-      node = node.Parent
-    }
-    if node == nil {
-      t.Fatalf("no call expression at %q", marker)
-    }
-    return node
-  }
-
-  cachedSafe := callAt("cachedSafe.catch")
-  uncachedSafe := callAt("uncachedSafe.catch")
-  cachedUnsafe := callAt("cachedUnsafe.catch")
-  uncachedUnsafe := callAt("uncachedUnsafe.catch")
-  cachedFailed := callAt("cachedFailed.catch")
-  uncachedFailed := callAt("uncachedFailed.catch")
-  nestedCached := callAt("nestedCached.catch")
-  nestedUncached := callAt("nestedUncached.catch")
-  contextualCached := callAt("contextual(() => nestedCached")
-  contextualUncached := callAt("contextual(() => nestedUncached")
-  nestedFunctionCached := callAt("nestedFunctionCached.catch")
-  nestedFunctionUncached := callAt("nestedFunctionUncached.catch")
-  contextualFunctionCached := callAt("contextual(function () { return nestedFunctionCached")
-  contextualFunctionUncached := callAt("contextual(function () { return nestedFunctionUncached")
+  cachedSafe := fixture.callAt("cachedSafe.catch").AsNode()
+  uncachedSafe := fixture.callAt("uncachedSafe.catch").AsNode()
+  cachedUnsafe := fixture.callAt("cachedUnsafe.catch").AsNode()
+  uncachedUnsafe := fixture.callAt("uncachedUnsafe.catch").AsNode()
+  cachedFailed := fixture.callAt("cachedFailed.catch").AsNode()
+  uncachedFailed := fixture.callAt("uncachedFailed.catch").AsNode()
+  nestedCached := fixture.callAt("nestedCached.catch").AsNode()
+  nestedUncached := fixture.callAt("nestedUncached.catch").AsNode()
+  contextualCached := fixture.callAt("contextual(() => nestedCached").AsNode()
+  contextualUncached := fixture.callAt("contextual(() => nestedUncached").AsNode()
+  nestedFunctionCached := fixture.callAt("nestedFunctionCached.catch").AsNode()
+  nestedFunctionUncached := fixture.callAt("nestedFunctionUncached.catch").AsNode()
+  contextualFunctionCached := fixture.callAt("contextual(function () { return nestedFunctionCached").AsNode()
+  contextualFunctionUncached := fixture.callAt("contextual(function () { return nestedFunctionUncached").AsNode()
 
   type canonical struct {
     signature  *shimchecker.Signature
@@ -127,11 +79,11 @@ contextual(function () { return nestedFunctionUncached.catch(() => undefined); }
   }
   remember := func(node *shimast.Node) canonical {
     t.Helper()
-    signature := prog.checker.GetResolvedSignature(node)
+    signature := checker.GetResolvedSignature(node)
     if signature == nil {
       t.Fatalf("canonical signature is nil at %q", shimast.NodeText(node))
     }
-    returnType := prog.checker.GetReturnTypeOfSignature(signature)
+    returnType := checker.GetReturnTypeOfSignature(signature)
     if returnType == nil {
       t.Fatalf("canonical return type is nil at %q", shimast.NodeText(node))
     }
@@ -142,11 +94,11 @@ contextual(function () { return nestedFunctionUncached.catch(() => undefined); }
   }
   assertCanonical := func(node *shimast.Node, want canonical) {
     t.Helper()
-    signature := prog.checker.GetResolvedSignature(node)
+    signature := checker.GetResolvedSignature(node)
     if signature != want.signature {
       t.Fatalf("canonical signature changed at %q", shimast.NodeText(node))
     }
-    if got := prog.checker.GetReturnTypeOfSignature(signature); got != want.returnType {
+    if got := checker.GetReturnTypeOfSignature(signature); got != want.returnType {
       t.Fatalf("canonical return type changed at %q", shimast.NodeText(node))
     }
   }
@@ -175,7 +127,7 @@ contextual(function () { return nestedFunctionUncached.catch(() => undefined); }
   }
   contextualCachedArrow := contextualCachedCall.Arguments.Nodes[0]
   contextualUncachedArrow := contextualUncachedCall.Arguments.Nodes[0]
-  contextualCachedArrowType := prog.checker.GetTypeAtLocation(contextualCachedArrow)
+  contextualCachedArrowType := checker.GetTypeAtLocation(contextualCachedArrow)
   if contextualCachedArrowType == nil {
     t.Fatal("cached contextual arrow has no type")
   }
@@ -189,11 +141,10 @@ contextual(function () { return nestedFunctionUncached.catch(() => undefined); }
   }
   contextualFunctionCachedArgument := contextualFunctionCachedCall.Arguments.Nodes[0]
   contextualFunctionUncachedArgument := contextualFunctionUncachedCall.Arguments.Nodes[0]
-  contextualFunctionCachedType := prog.checker.GetTypeAtLocation(contextualFunctionCachedArgument)
+  contextualFunctionCachedType := checker.GetTypeAtLocation(contextualFunctionCachedArgument)
   if contextualFunctionCachedType == nil {
     t.Fatal("cached contextual function expression has no type")
   }
-  ctx := &Context{File: file, Checker: prog.checker, CurrentDirectory: root}
   options := noFloatingPromisesOptions{}
 
   if result := analyzeFloatingPromise(ctx, uncachedSafe, options); result.unhandled {
@@ -216,9 +167,9 @@ contextual(function () { return nestedFunctionUncached.catch(() => undefined); }
   }
   nestedUncachedCanonical := remember(nestedUncached)
   contextualUncachedCanonical := remember(contextualUncached)
-  contextualUncachedArrowType := prog.checker.GetTypeAtLocation(contextualUncachedArrow)
+  contextualUncachedArrowType := checker.GetTypeAtLocation(contextualUncachedArrow)
   if contextualUncachedArrowType == nil ||
-    prog.checker.TypeToString(contextualUncachedArrowType) != prog.checker.TypeToString(contextualCachedArrowType) {
+    checker.TypeToString(contextualUncachedArrowType) != checker.TypeToString(contextualCachedArrowType) {
     t.Fatal("uncached contextual arrow did not retain the canonical generic behavior")
   }
   assertSameCanonicalShape("uncached nested call", nestedUncachedCanonical, nestedCachedCanonical)
@@ -228,9 +179,9 @@ contextual(function () { return nestedFunctionUncached.catch(() => undefined); }
   }
   nestedFunctionUncachedCanonical := remember(nestedFunctionUncached)
   contextualFunctionUncachedCanonical := remember(contextualFunctionUncached)
-  contextualFunctionUncachedType := prog.checker.GetTypeAtLocation(contextualFunctionUncachedArgument)
+  contextualFunctionUncachedType := checker.GetTypeAtLocation(contextualFunctionUncachedArgument)
   if contextualFunctionUncachedType == nil ||
-    prog.checker.TypeToString(contextualFunctionUncachedType) != prog.checker.TypeToString(contextualFunctionCachedType) {
+    checker.TypeToString(contextualFunctionUncachedType) != checker.TypeToString(contextualFunctionCachedType) {
     t.Fatal("uncached contextual function expression did not retain canonical generic behavior")
   }
   assertSameCanonicalShape(
@@ -274,10 +225,10 @@ contextual(function () { return nestedFunctionUncached.catch(() => undefined); }
   assertCanonical(nestedFunctionUncached, nestedFunctionUncachedCanonical)
   assertCanonical(contextualFunctionCached, contextualFunctionCachedCanonical)
   assertCanonical(contextualFunctionUncached, contextualFunctionUncachedCanonical)
-  if got := prog.checker.GetTypeAtLocation(contextualCachedArrow); got != contextualCachedArrowType {
+  if got := checker.GetTypeAtLocation(contextualCachedArrow); got != contextualCachedArrowType {
     t.Fatal("cached contextual arrow type changed after mixed-receiver analysis")
   }
-  if got := prog.checker.GetTypeAtLocation(contextualFunctionCachedArgument); got != contextualFunctionCachedType {
+  if got := checker.GetTypeAtLocation(contextualFunctionCachedArgument); got != contextualFunctionCachedType {
     t.Fatal("cached contextual function-expression type changed after mixed-receiver analysis")
   }
 

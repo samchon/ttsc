@@ -89,7 +89,7 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
       json.RawMessage(options),
     )
     if len(findings) != 2 {
-      t.Fatalf("%s: want two findings, got %+v", options, findings)
+      t.Errorf("%s: want two findings, got %+v", options, findings)
     }
     for _, finding := range findings {
       if strings.Contains(finding.Message, "`void`") != escape {
