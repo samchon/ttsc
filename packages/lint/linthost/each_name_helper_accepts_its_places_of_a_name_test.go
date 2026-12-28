@@ -86,8 +86,9 @@ func TestEachNameHelperAcceptsItsPlacesOfAName(t *testing.T) {
     {"let a: x.B;", "WRBFT"},
     {"let a: B.x;", "F"},
     {"let a: typeof x;", "WRBFT"},
-    {"class A implements x {}", "WRBFT"},
-    {"interface A extends x {}", "WRBFT"},
+    {"class A implements x {}", "RBFT"},
+    {"class A implements x.B {}", "WRBFT"},
+    {"interface A extends x {}", "RBFT"},
     {"type A = { [x]: 1 };", "VWRBFT"},
     {"function f(a): x is B {}", "WRBF"},
 
