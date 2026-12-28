@@ -15,8 +15,9 @@ export interface IPlaygroundExample {
   source: string;
 
   /**
-   * Optional grouping bucket. Examples are rendered grouped by this label.
-   * Defaults to "Examples" when omitted.
+   * Optional grouping bucket. Examples are rendered grouped by this label, and
+   * the groups stand in the order of their first examples. Defaults to
+   * "Examples" when omitted.
    */
   group?: string;
 }
