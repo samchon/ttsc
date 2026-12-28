@@ -17,8 +17,8 @@ import { createSandboxRequire } from "../../../../packages/playground/src/sandbo
  *
  * @evidence contracts/testing.md#behavioral-verification createSandboxRequire distinguishes target selection from file loading: selected missing target rejects, invalid array member falls back, inactive nested condition yields outer default and bare/mixed/numeric declarations reject.
  * @evidence contracts/testing.md#independent-expectations Node CommonJS package-target semantics determine valid-selection versus invalid-selection fallback; independent populated fallback/main modules carry distinct literal values so accidental private loading fails.
- * @evidence contracts/testing.md#distinguishing-cases Seven packages separate selected-but-missing, invalid-then-valid, inactive nested condition, invalid bare target, mixed condition/subpath map, a numeric condition key and a digit key too large to be an array index.
- * @evidence contracts/testing.md#execution-ownership This discoverable entry calls the authored sandbox resolver/evaluator on seven in-memory fixture manifests; its CommonJS module strings run directly without a browser, installation or external process.
+ * @evidence contracts/testing.md#distinguishing-cases Each package holds one decision: selected-but-missing, invalid-then-valid and only-invalid targets, an inactive nested condition in an object and in an array, a bare target, a target that climbs out behind tabs, a mixed map, a numeric condition and a digit key too large to be an array index, a key that no request names, conditions without a subpath, a manifest that is no object, and a name that is no specifier.
+ * @evidence contracts/testing.md#execution-ownership This discoverable entry calls the authored sandbox resolver/evaluator on in-memory fixture manifests; its CommonJS module strings run directly without a browser, installation or external process.
  */
 export const test_create_sandbox_require_matches_node_export_target_decisions =
   () => {
