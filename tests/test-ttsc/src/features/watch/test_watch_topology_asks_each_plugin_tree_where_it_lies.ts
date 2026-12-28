@@ -21,8 +21,9 @@ import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers"
  * later one took its answer.
  *
  * 1. Watch a local plugin and a served one on one drive. Name a source of each
- *    before the answer shows its change. The local one is not looked at again.
- *    The served one is, and its change is found.
+ *    before the answer shows its change. The local one is not looked at again,
+ *    and the event of the edit tells it. The served one is, and its change is
+ *    found without another event.
  * 2. Repeat it with the served plugin first.
  * 3. In both sessions the system is asked once for each plugin, and not for the
  *    folders below it.
@@ -121,6 +122,15 @@ async function watch(served: "first" | "second"): Promise<void> {
           await rest(),
           name === served ? [`plugin ${name}`] : [],
           file,
+        );
+        // An event compares the whole plugin. A local system tells of each edit,
+        // so the edit is decided before the next source is named.
+        if (name === served) continue;
+        deliverWatchEvent(recorder.watchers, file, "change");
+        assert.deepEqual(
+          await rest(),
+          [`plugin ${path.basename(file)}`],
+          `${file}: its own event tells the edit`,
         );
       }
   } finally {
