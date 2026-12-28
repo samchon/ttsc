@@ -9,9 +9,31 @@ import { runLookup } from "./runLookup";
 
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
-/** Where a code question enters the graph, before anything around it is read. */
+/**
+ * Where a code question enters the graph, before anything around it is read.
+ *
+ * @evidence contracts/common.md#principled-implementation Two sources give a start: the ranked matches of the words, and the handles that the question writes. They stay apart, because only the second names its symbol.
+ * @evidence contracts/common.md#clear-and-simple-design Entrypoints and a tour enter through one search and show a node in one form, so the same question starts both at the same symbols.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No question or symbol is special. Lookup ranks, the handle resolver resolves, and a handle that names nothing is not replaced by a guess.
+ * @evidence contracts/common.md#meaningful-documentation The headline states where the step stands in a request, and each member states what it returns.
+ * @evidence contracts/performance.md#efficient-algorithms A question costs one lookup and one resolution for each handle in it.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work No answer is kept, because a request reads its question once; the indexes belong to the graph.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The namespace holds no state, and its results belong to the caller.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation It reads the graph and the question in memory; no file, path or process.
+ */
 export namespace EntryHandles {
-  /** The symbols that a question matches and those that it writes out. */
+  /**
+   * The symbols that a question matches and those that it writes out.
+   *
+   * @evidence contracts/common.md#principled-implementation Matches and written handles are separate lists, since a rank is a guess and a written handle is not.
+   * @evidence contracts/common.md#clear-and-simple-design Both lists have the types of the published entrypoints result, so no caller converts them.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The mark says when the limit left a match out, so a cut list never passes for a whole one.
+   * @evidence contracts/common.md#meaningful-documentation Each member states what it lists and when it is set.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms data shape only: it contains no loop or algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work data shape only: it computes nothing another request could share.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources data shape only: it holds no handle, task or retained state.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation data shape only: it touches no file, path or process.
+   */
   export interface IHandles {
     /** Best matches of the words of the question. */
     hits: ITtscGraphEntrypoints["hits"];
