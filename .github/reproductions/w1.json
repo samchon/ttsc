@@ -106,15 +106,6 @@
     "failures": ["a program without a stamped version answers"]
   },
   {
-    "issue": 3921,
-    "tests": ["packages/ttsc/cmd/ttsc-cache/main_test.go"],
-    "revert": ["packages/ttsc/cmd/ttsc-cache/main.go"],
-    "failures": [
-      "[tuple go plan]: expected \"supply only -tuple and -go\"",
-      "[prepare root manifest manifest-sha256 packs go]: expected \"supply -root\""
-    ]
-  },
-  {
     "issue": 3923,
     "tests": [
       "packages/ttsc/cmd/ttscgraph/serve_refuses_one_request_or_ends_the_stream_test.go"

@@ -313,7 +313,7 @@ func writeMergedPack(directory, urlBase, name string, ids []string, bodies map[s
     return pack, err
   }
   filename := name + "-" + digest.digest + ".zip"
-  if err := publishPack(stage.Name(), filename, digest); err != nil {
+  if err := publishPack(stage.Name(), filename, digest, "existing merged pack differs from verified bytes"); err != nil {
     return pack, err
   }
   return packageartifacts.Pack{

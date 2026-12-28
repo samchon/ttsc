@@ -204,7 +204,7 @@ func TestMergeRefusals(t *testing.T) {
   if err := errors.Join(os.Remove(manifest), os.WriteFile(packs[0], []byte("other"), 0600)); err != nil {
     t.Fatal(err)
   }
-  refused(t, merge(t, output, release, alpha, beta), "differs from the finished one")
+  refused(t, merge(t, output, release, alpha, beta), "existing merged pack differs from verified bytes")
   if err := merge(t, filepath.Join(packs[0], "merged"), release, alpha, beta); err == nil {
     t.Error("a merge wrote below a file")
   }

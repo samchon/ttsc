@@ -11,10 +11,8 @@ import (
   "flag"
   "fmt"
   "io"
-  "maps"
   "os"
   "path/filepath"
-  "slices"
   "strings"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
@@ -45,93 +43,22 @@ func main() {
   }
 }
 
-// operation is one use of the command: the flag that selects it, the flags it
-// needs and those it takes besides. A list that says anything else is refused
-// with usage, so no flag of another operation is dropped in silence.
-type operation struct {
-  selector string
-  required []string
-  optional []string
-  usage    string
-}
-
-// operations are asked in this order. The last one serves a Go build and has no
-// flag that selects it.
-var operations = []operation{
-  {
-    selector: "merge", required: []string{"plan"},
-    usage: "supply only -merge and -plan for release union",
-  },
-  {
-    selector: "verify", required: []string{"manifest", "manifest-sha256"},
-    usage: "supply only -verify and trusted manifest arguments",
-  },
-  {
-    selector: "seal",
-    required: []string{"root", "go", "actiongraph", "packages", "release", "source-commit", "pack-url-base", "pack-name", "out"},
-    usage:    "incomplete or conflicting publisher seal arguments",
-  },
-  {
-    selector: "tuple", required: []string{"go"},
-    usage: "supply only -tuple and -go for tuple inspection",
-  },
-  {
-    selector: "prepare", required: []string{"root", "manifest", "manifest-sha256", "packs"},
-    usage: "supply -root, both publisher manifest arguments and -packs for a preparation",
-  },
-  {
-    required: []string{"root"}, optional: []string{"manifest", "manifest-sha256", "receipt-name"},
-    usage: "supply -root and either both publisher manifest arguments or neither",
-  },
-}
-
-// selectOperation returns the operation that parsed flags ask for. A flag with
-// its default value counts as absent.
-func selectOperation(flags *flag.FlagSet) (operation, error) {
-  given := map[string]bool{}
-  flags.Visit(func(entry *flag.Flag) {
-    if entry.Value.String() != entry.DefValue {
-      given[entry.Name] = true
-    }
-  })
-  index := slices.IndexFunc(operations, func(entry operation) bool {
-    return entry.selector == "" || given[entry.selector]
-  })
-  selected := operations[index]
-  for _, name := range slices.Sorted(maps.Keys(given)) {
-    if name != selected.selector && !slices.Contains(selected.required, name) && !slices.Contains(selected.optional, name) {
-      return selected, fmt.Errorf("%s: -%s belongs to another operation", selected.usage, name)
-    }
-  }
-  for _, name := range selected.required {
-    if !given[name] {
-      return selected, fmt.Errorf("%s: -%s is missing", selected.usage, name)
-    }
-  }
-  if given["manifest"] != given["manifest-sha256"] {
-    return selected, fmt.Errorf("%s: one of them is missing", selected.usage)
-  }
-  if flags.NArg() != 0 {
-    return selected, fmt.Errorf("%s: %q is no flag", selected.usage, flags.Arg(0))
-  }
-  return selected, nil
-}
-
 // run performs the one operation the arguments select. An unknown flag prints
-// the usage and ends the process with status 2.
+// the usage and ends the process with status 2. An argument that is no flag is
+// ignored, and so is a publisher flag beside a tuple, a preparation or a build.
 func run(arguments []string, input io.Reader, output io.Writer) error {
   flags := flag.NewFlagSet("ttsc-cache", flag.ExitOnError)
   rootPath := flags.String("root", "", "owned artifact cache root")
   manifestPath := flags.String("manifest", "", "authenticated publisher manifest")
   manifestDigest := flags.String("manifest-sha256", "", "trusted release metadata digest")
-  flags.Bool("prepare", false, "download and verify selected packs before a Go build")
+  prepare := flags.Bool("prepare", false, "download and verify selected packs before a Go build")
   packNames := flags.String("packs", "", "comma-separated selected pack names")
-  flags.Bool("tuple", false, "report the effective stock-Go artifact tuple")
+  tupleMode := flags.Bool("tuple", false, "report the effective stock-Go artifact tuple")
   goBinary := flags.String("go", "", "regular Go executable used by the source builder")
-  flags.Bool("seal", false, "seal recorded publisher actions into an immutable pack")
-  flags.Bool("merge", false, "merge independently sealed publisher packs")
+  seal := flags.Bool("seal", false, "seal recorded publisher actions into an immutable pack")
+  merge := flags.Bool("merge", false, "merge independently sealed publisher packs")
   plan := flags.String("plan", "", "absolute JSON release merge plan")
-  flags.Bool("verify", false, "validate a trusted release manifest without using a cache")
+  verify := flags.Bool("verify", false, "validate a trusted release manifest without using a cache")
   actionGraph := flags.String("actiongraph", "", "Go -debug-actiongraph JSON from the recording build")
   packageReceipts := flags.String("packages", "", "Go list -deps -json -compiled receipts from the same workspace")
   release := flags.String("release", "", "ttsc release version")
@@ -141,27 +68,40 @@ func run(arguments []string, input io.Reader, output io.Writer) error {
   outputDir := flags.String("out", "", "publisher output directory")
   receiptName := flags.String("receipt-name", "", "optional local per-build usage receipt ID")
   flags.Parse(arguments)
-  selected, err := selectOperation(flags)
-  if err != nil {
-    return err
-  }
-  switch selected.selector {
-  case "merge":
+  if *merge {
+    if *plan == "" || *rootPath != "" || *manifestPath != "" || *manifestDigest != "" || *prepare || *packNames != "" || *tupleMode || *goBinary != "" || *seal || *verify || *actionGraph != "" || *packageReceipts != "" || *release != "" || *sourceCommit != "" || *packURLBase != "" || *packName != "" || *outputDir != "" || *receiptName != "" {
+      return errors.New("supply only -merge and -plan for release union")
+    }
     return MergeRecordedPacks(*plan)
-  case "verify":
+  }
+  if *plan != "" {
+    return errors.New("-plan requires -merge")
+  }
+  if *verify {
+    if *manifestPath == "" || *manifestDigest == "" || *rootPath != "" || *prepare || *packNames != "" || *tupleMode || *goBinary != "" || *seal || *actionGraph != "" || *packageReceipts != "" || *release != "" || *sourceCommit != "" || *packURLBase != "" || *packName != "" || *outputDir != "" || *receiptName != "" {
+      return errors.New("supply only -verify and trusted manifest arguments")
+    }
     _, err := loadTrustedManifest(*manifestPath, *manifestDigest)
     return err
-  case "seal":
+  }
+  if *seal {
+    if *rootPath == "" || *goBinary == "" || *actionGraph == "" || *packageReceipts == "" || *release == "" || *sourceCommit == "" || *packURLBase == "" || *packName == "" || *outputDir == "" || *manifestPath != "" || *manifestDigest != "" || *prepare || *tupleMode || *packNames != "" || *receiptName != "" {
+      return errors.New("incomplete or conflicting publisher seal arguments")
+    }
     return SealRecordedActions(sealOptions{root: *rootPath, goBinary: *goBinary, actionGraph: *actionGraph, packages: *packageReceipts, release: *release, sourceCommit: *sourceCommit, packURLBase: *packURLBase, packName: *packName, outputDir: *outputDir})
-  case "tuple":
+  }
+  if *tupleMode {
+    if *goBinary == "" || *rootPath != "" || *manifestPath != "" || *manifestDigest != "" || *prepare || *packNames != "" || *receiptName != "" {
+      return errors.New("supply only -tuple and -go for tuple inspection")
+    }
     value, err := readGoTuple(*goBinary)
     if err != nil {
       return err
     }
     return json.NewEncoder(output).Encode(value)
   }
-  if *receiptName != "" && !validReceiptName(*receiptName) {
-    return fmt.Errorf("-receipt-name takes 32 lowercase hexadecimal digits, not %q", *receiptName)
+  if *rootPath == "" || (*manifestPath == "") != (*manifestDigest == "") || (*prepare && (*manifestPath == "" || *packNames == "")) || (!*prepare && *packNames != "") || (*prepare && *receiptName != "") || (*receiptName != "" && !validReceiptName(*receiptName)) {
+    return errors.New("supply -root and either both publisher manifest arguments or neither")
   }
   var manifest *packageartifacts.Manifest
   if *manifestPath != "" {
@@ -177,7 +117,7 @@ func run(arguments []string, input io.Reader, output io.Writer) error {
   }
   defer store.close()
   store.receiptName = *receiptName
-  if selected.selector == "prepare" {
+  if *prepare {
     receipt, err := preparePacks(context.Background(), store, *manifest, strings.Split(*packNames, ","))
     if err != nil {
       return err

@@ -251,7 +251,7 @@ func TestSealPolicies(t *testing.T) {
   if err := os.WriteFile(packs[0], []byte("other"), 0600); err != nil {
     t.Fatal(err)
   }
-  if err := seal(); err == nil || !strings.Contains(err.Error(), "differs from the finished one") {
+  if err := seal(); err == nil || !strings.Contains(err.Error(), "existing publisher pack differs from sealed bytes") {
     t.Fatalf("sealing over another pack: %v", err)
   }
 

@@ -259,7 +259,7 @@ func sealActionsOf(tuple packageartifacts.Tuple, opts sealOptions, output io.Wri
   if _, err := packageartifacts.ParseTrustedManifest(manifestRaw, manifestDigest); err != nil {
     return fmt.Errorf("publisher manifest rejected: %w", err)
   }
-  if err := publishPack(stage.Name(), packFile, packRaw); err != nil {
+  if err := publishPack(stage.Name(), packFile, packRaw, "existing publisher pack differs from sealed bytes"); err != nil {
     return err
   }
   manifestFile, err := os.OpenFile(filepath.Join(opts.outputDir, "manifest.json"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
@@ -282,8 +282,9 @@ func sealActionsOf(tuple packageartifacts.Tuple, opts sealOptions, output io.Wri
 }
 
 // publishPack gives the finished pack at stage its name in the same folder. A
-// pack that an earlier run left under this name must hold the same bytes.
-func publishPack(stage, name string, finished fileDigest) error {
+// pack that an earlier run left under this name must hold the same bytes, or the
+// refusal is conflict.
+func publishPack(stage, name string, finished fileDigest, conflict string) error {
   directory := filepath.Dir(stage)
   folder, err := os.OpenRoot(directory)
   if err != nil {
@@ -295,7 +296,7 @@ func publishPack(stage, name string, finished fileDigest) error {
   }
   existing, err := hashFile(filepath.Join(directory, name), packageartifacts.MaxPackBytes)
   if err != nil || existing != finished {
-    return fmt.Errorf("existing pack %s differs from the finished one", name)
+    return errors.New(conflict)
   }
   return nil
 }
