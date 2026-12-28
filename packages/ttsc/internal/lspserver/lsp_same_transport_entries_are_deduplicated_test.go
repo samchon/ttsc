@@ -14,7 +14,7 @@ import (
 // duplicate diagnostics, inputs, completion hints, and command discovery.
 //
 // @evidence contracts/testing.md#behavioral-verification Two supplied entries with one binary and different names select the first representative, yield one literal input-owner key, aggregate one stored diagnostic and select one failed project-diagnostics query. Completion hints, command discovery, actual child argv and successful native output are not observed.
-// @evidence contracts/testing.md#independent-expectations Literal counts one, the first supplied name and an independently authored owner key establish deduplication. Diagnostic aggregation asserts count only, not every field. The missing shared binary is explicitly checked before failed native starts.
+// @evidence contracts/testing.md#independent-expectations Literal counts one, the first supplied name and an independently authored owner key establish deduplication. Diagnostic aggregation asserts count only, not every field. refusingPluginProcesses refuses the shared program, which makes the query incomplete.
 // @evidence contracts/testing.md#distinguishing-cases Identical binary and effective context mode under different names are exercised across selection, stored input ownership, stored diagnostics and failed-query selection. Distinct binaries/context modes are outside this case.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit; refusingPluginProcesses stands for a system without the plugin programs, so it starts no process.
 func TestLSPSameTransportEntriesAreDeduplicated(t *testing.T) {
