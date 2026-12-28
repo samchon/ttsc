@@ -8,23 +8,23 @@ Tests, fixtures, CI, wiring, dependencies and generated baselines are specificat
 
 ## Layout
 
-A TypeScript source file exports one symbol named after it, right after the imports. Helpers of one concern become one namespace.
+- Follow the dependency order. `packages/ttsc` imports no other package of this repository. `lint`, `banner`, `strip`, `paths`, `graph`, `unplugin`, `vscode` and `wasm` build on it, `evidence` on `lint`, `metro` on `unplugin` and `playground` on `wasm`. `factory` stands alone.
+- Import other packages only at public entry points. Promote helpers needed by higher layers to the lower package's public API instead of copying them.
+- Export one symbol per TypeScript source file, named after it, right after the imports. Helpers of one concern become one namespace.
+- Give each folder and each Go package one responsibility. Keep what no other module may import in an `internal/` folder.
 
-## Inputs
+## Declarations
 
-Trust declared types; callers match the contract. Never test a typed value for its type, shape or `NaN`. Decode external input by its grammar alone.
+- Name object types. Give each object variant in a union a literal discriminant.
+- Write each signature once.
+- Place default parameters last and merge duplicate imports from one module.
 
-Branch at runtime only to:
+## Results and errors
 
-- narrow a declared union;
-- choose an integer-dependent calculation;
-- enforce a domain condition the types cannot express.
-
-## Algorithms
-
-Each algorithm has one owner, so search for it before writing a helper.
-
-Port each algorithm whole from its paper or from MIT, BSD, Apache-2.0, zlib or ISC source. Design one only when no paper or permissive source solves the problem, and record the searches that came up empty. Copy no source under any other license. Keep the upstream reference and required attribution beside the adapted source.
+- Report missed limits and refused inputs with the values that decided them.
+- Propagate upstream errors and warnings whenever an operation composes or caches another.
+- Distinguish an absent input from an unreadable one. Never swallow a failure or treat it as an empty answer.
+- Report all independent static errors at each offending input's source in deterministic order. Skip only checks with failed prerequisites.
 
 ## Documents
 
@@ -34,6 +34,8 @@ A package README gives what the package is, when to use it, installation, the sm
 
 ## Comments
 
-Write doc comments under the [writing rules](../prompting/documentation.md). A maintained declaration's doc comment answers its [contracts](../contracts/SKILL.md).
+Follow the [writing rules](../prompting/documentation.md) in public and private declarations alike. A maintained declaration's doc comment answers its [contracts](../contracts/SKILL.md).
 
-Comment non-obvious logic with why it takes that approach. Record the assumptions, invariants and cost bounds future changes must preserve, with the issue that set each one.
+Open with one short line. After a blank line, detail only what the name, type and signature leave unsaid, such as units, clocks, ownership, the derivation of a constant or tolerance, effects and failures.
+
+Comment non-obvious logic with why it takes that approach. Record the assumptions, invariants and cost bounds future changes must preserve, with the issue that set each one. Record a decided exclusion, with its reopening condition, at the closest declaration.

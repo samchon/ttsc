@@ -1,6 +1,6 @@
 # Tests
 
-`tests/` holds one test program per package, named `test-<package>`, and the shared `utils`. A program runs every `test_*.ts` file under its `src/features/`. `test-e2e` holds the E2E tests. Go unit tests live beside their packages. How a case is written and run belongs to [testing](../.agents/skills/development/testing.md).
+`tests/` holds one test program per package, named `test-<package>`, and the shared `utils`. A program runs every `test_*.ts` file under its `src/features/`. `test-e2e` holds the E2E tests. Go unit tests live beside their packages. How a case is written and run belongs to [testing](../.agents/skills/development/testing/SKILL.md).
 
 ## Cases
 
