@@ -54,6 +54,7 @@ import { PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "./PLUGIN_DESCRIPTOR_SHIM_SOURCE";
 import { PluginDescriptorAdmission } from "./PluginDescriptorAdmission";
 import { PluginDescriptorEvaluationCache } from "./PluginDescriptorEvaluationCache";
 import { PluginPackageResolution } from "./PluginPackageResolution";
+import { PluginWatchReports } from "./PluginWatchReports";
 import { ProjectPluginEntries } from "./ProjectPluginEntries";
 import { allocateEvaluationDirectory } from "./allocateEvaluationDirectory";
 import { composeNativeHosts } from "./composeNativeHosts";
@@ -346,109 +347,34 @@ export namespace loadProjectPlugins {
     const additionalProjectRoots = projectConsumerRoots(
       projectSnapshot.project.identity,
     );
-    const publish = options.onWatchInputs;
-    const observations: PluginBuildEnvironmentWitness.Record = new Map();
-    const record =
-      publish === undefined
-        ? undefined
-        : (witness: PluginBuildEnvironmentWitness.Record): void =>
-            PluginBuildEnvironmentWitness.retainForRecovery(
-              observations,
-              witness,
-            );
-    let selected: Parameters<TtscPluginSourceInputsHandler> | undefined;
-    let handoffFailed = false;
-    // What the descriptors read so far. The load empties it once each of them
-    // named its source.
-    const reads =
-      options.onProjectInputs === undefined ? undefined : new Set<string>();
+    const reports = new PluginWatchReports(
+      projectSnapshot.project.root,
+      options,
+    );
+    const observe = reports.observe;
     const sequence = stepsForProject(
-      publish === undefined
-        ? options
-        : {
-            ...options,
-            onWatchInputs: (
-              ...args: Parameters<TtscPluginSourceInputsHandler>
-            ) => {
-              selected = args;
-              try {
-                return publish(args[0], args[1], args[2], args[3]);
-              } catch (error) {
-                handoffFailed = true;
-                throw error;
-              }
-            },
-          },
+      options,
       callerEnv,
       projectSnapshot,
       additionalProjectRoots,
-      record,
-      reads,
+      observe,
+      reports,
     );
     const scoped = <T>(step: () => T): T =>
       OwnedSynchronousProcess.withProjectRoots(additionalProjectRoots, () =>
-        GoEnvironmentReading.withRecoveryObservations(record, step),
+        GoEnvironmentReading.withRecoveryObservations(observe, step),
       );
     try {
       return yield* {
         [Symbol.iterator]: () => ({
           next: () => scoped(() => sequence.next()),
-          throw: (error: unknown) => {
-            handoffFailed = true;
-            return scoped(() => sequence.throw(error));
-          },
+          throw: (error: unknown) => scoped(() => sequence.throw(error)),
           return: (result: ReturnType<typeof loadProjectPlugins>) =>
             scoped(() => sequence.return(result)),
         }),
       };
     } catch (error) {
-      if (
-        !handoffFailed &&
-        publish !== undefined &&
-        selected !== undefined &&
-        observations.size !== 0
-      ) {
-        const moved = new Set<string>();
-        const retry = new Map(
-          PluginBuildEnvironmentWitness.retryBaseline(observations, (key) =>
-            moved.add(key),
-          ),
-        );
-        const workspace = PluginBuildEnvironmentWitness.watchInputs(
-          [retry],
-          projectSnapshot.project.root,
-        );
-        const repaired = Object.entries(workspace)
-          .filter(([, { entries }]) => entries.some(([key]) => moved.has(key)))
-          .map(([anchor]) => anchor);
-        try {
-          yield publish(selected[0], selected[1], workspace, repaired);
-        } catch (publicationError) {
-          throw unpublished(
-            error,
-            "Go workspace recovery inputs",
-            publicationError,
-          );
-        }
-      }
-      if (!handoffFailed && reads !== undefined && reads.size !== 0) {
-        const files = [...reads].sort();
-        try {
-          yield options.onProjectInputs!({
-            files,
-            globs: [],
-            reloadFiles: files,
-            root: projectSnapshot.project.root,
-          });
-        } catch (publicationError) {
-          throw unpublished(
-            error,
-            "the files that repair a descriptor",
-            publicationError,
-          );
-        }
-      }
-      throw error;
+      return yield* reports.failed(error);
     }
   }
 
@@ -461,7 +387,7 @@ export namespace loadProjectPlugins {
     onWorkspaceFailure: Parameters<
       typeof buildSourcePlugin
     >[0]["onWorkspaceFailure"],
-    reads: Set<string> | undefined,
+    reports: PluginWatchReports,
   ): WatchInputPublication.Sequence<ReturnType<typeof loadProjectPlugins>> {
     const { project } = projectSnapshot;
     const projectHostInputs = projectSnapshot.hostInputs;
@@ -483,8 +409,7 @@ export namespace loadProjectPlugins {
       );
       const taken = (): EntryLookup["inputs"] => {
         const inputs = recorder.takeInputs();
-        if (reads !== undefined)
-          for (const input of inputs) reads.add(input.resolved);
+        reports.read(inputs.map((input) => input.resolved));
         return inputs;
       };
       let selection: ReturnType<
@@ -527,7 +452,7 @@ export namespace loadProjectPlugins {
             },
           ).filter((entry) => entry.config.enabled !== false);
     if (configured.length === 0) {
-      yield options.onWatchInputs?.([], undefined, {});
+      yield* reports.sources([], undefined, {});
       const finalPhase = HostInputObservationPhase.create();
       return {
         ...collectHostInputSnapshot(
@@ -612,7 +537,7 @@ export namespace loadProjectPlugins {
       version: ttscBuildLabel(),
       print: options.print,
       additionalProjectRoots,
-      reads,
+      reports,
     };
     const evaluated = withPluginLoaderEnv(
       () =>
@@ -786,8 +711,7 @@ export namespace loadProjectPlugins {
         ...candidate,
         ...resolvePluginGoModule(candidate.source, candidate.label),
       }));
-    // From here on the plugins' own sources are what a failure is repaired in.
-    reads?.clear();
+    reports.described();
     // One reading of each source directory, shared by package selection and
     // every build below and reported as the state the binaries were keyed on.
     const sourceDigests = cache.sourceDigests;
@@ -857,7 +781,7 @@ export namespace loadProjectPlugins {
       );
     } catch (error) {
       if (compilerDeclaration !== undefined)
-        yield options.onWatchInputs?.(
+        yield* reports.sources(
           sourceWatchInputs(
             candidates.map((candidate) => candidate.moduleRoot),
           ),
@@ -931,7 +855,7 @@ export namespace loadProjectPlugins {
         .filter((row) => row.moduleRelative === undefined)
         .map((row) => row.directory);
     };
-    if (options.onWatchInputs !== undefined) {
+    if (reports.takesSources) {
       // The prospective context reads the admitted module layout and anchors its
       // tool there before kind exists. Keep both possible final-root baselines:
       // a linked package keeps packageDir, and an executable keeps moduleRoot.
@@ -952,10 +876,7 @@ export namespace loadProjectPlugins {
       // read every source the load proves from records a moment later.
       // A worker owns the watch baseline now. Complete this handoff before Go
       // metadata or source proof consumes the roots, preserving #1728 (#1758).
-      yield options.onWatchInputs(
-        sourceWatchInputs(interests),
-        sourceIdentities,
-      );
+      yield* reports.sources(sourceWatchInputs(interests), sourceIdentities);
       const initialSize = interests.size;
       for (const candidate of candidates) {
         // Nested source-only proposals replace the outer root manifests. Do not
@@ -972,10 +893,7 @@ export namespace loadProjectPlugins {
       // selects the module and the physical directory supplies its bytes.
       for (const link of replacementLinks) interests.add(link);
       if (interests.size !== initialSize)
-        yield options.onWatchInputs(
-          sourceWatchInputs(interests),
-          sourceIdentities,
-        );
+        yield* reports.sources(sourceWatchInputs(interests), sourceIdentities);
     }
     const proposals = NativeSourcePackages.propose(
       candidates.map((candidate) => ({
@@ -1117,19 +1035,15 @@ export namespace loadProjectPlugins {
       .sort();
     // Admission can now narrow the provisional interests without restamping the
     // retained package/module baselines. Final host errors still keep these roots.
-    const selectedWatchInputs =
-      options.onWatchInputs === undefined
-        ? undefined
-        : sourceWatchInputs(
-            replacementLinks.size === 0
-              ? buildDirectories
-              : new Set([...buildDirectories, ...replacementLinks]),
-          );
+    const selectedWatchInputs = !reports.takesSources
+      ? undefined
+      : sourceWatchInputs(
+          replacementLinks.size === 0
+            ? buildDirectories
+            : new Set([...buildDirectories, ...replacementLinks]),
+        );
     if (selectedWatchInputs !== undefined) {
-      yield options.onWatchInputs?.(
-        selectedWatchInputs,
-        effectiveSourceIdentities,
-      );
+      yield* reports.sources(selectedWatchInputs, effectiveSourceIdentities);
       readings.currentWitnessReadings.clear();
     }
     const keyedDirectories = new Set(buildDirectories);
@@ -1451,7 +1365,7 @@ export namespace loadProjectPlugins {
     const workspaceInputs = environment();
     if (selectedWatchInputs !== undefined) {
       reportReadings = undefined;
-      yield options.onWatchInputs?.(
+      yield* reports.sources(
         !sourcesQualified
           ? sourceWatchInputs(
               new Set([...keyedDirectories, ...replacementLinks]),
@@ -1833,9 +1747,7 @@ function loadPluginEntry(
     effectiveEnv,
     descriptorCache,
   );
-  if (descriptorCache.reads !== undefined)
-    for (const input of loaded.inputs)
-      descriptorCache.reads.add(path.resolve(input));
+  descriptorCache.reports?.read(loaded.inputs);
   const plugin = PluginDescriptorAdmission.descriptor(
     loaded.descriptor,
     specifier,
@@ -1925,8 +1837,8 @@ interface DescriptorCacheOptions {
   /** Receives what an evaluation printed; standard error by default. */
   print?: (output: Buffer) => void;
 
-  /** Receives what the evaluations read, for a watch that waits for a repair. */
-  reads?: Set<string>;
+  /** Takes what the evaluations read, for a watch that waits for a repair. */
+  reports?: PluginWatchReports;
 
   /** This ttsc build's version. */
   version: string;
@@ -2496,15 +2408,14 @@ function omitUnstableHostInputHashes(
  * settles, so the records stand however it ended.
  */
 function rememberFailedReads(
-  { reads }: DescriptorCacheOptions,
+  { reports }: DescriptorCacheOptions,
   request: string,
   out: string,
   inputsOut: string,
 ): void {
-  if (reads === undefined) return;
-  const { inputs } = readTtsxDescriptorInputs(inputsOut, request, undefined);
-  for (const file of [...inputs, ...readPluginDescriptorFailure(out).inputs])
-    reads.add(path.resolve(file));
+  if (reports?.takesReads !== true) return;
+  reports.read(readTtsxDescriptorInputs(inputsOut, request, undefined).inputs);
+  reports.read(readPluginDescriptorFailure(out).inputs);
 }
 
 function commonJsDescriptorProcessFailure(
@@ -2880,18 +2791,6 @@ function readTtsxDescriptorInputs(
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** Join the failure of a load with that of telling a watch what repairs it. */
-function unpublished(
-  error: unknown,
-  what: string,
-  publicationError: unknown,
-): AggregateError {
-  return new AggregateError(
-    [error, publicationError],
-    `${errorMessage(error)}\nttsc: could not publish ${what}: ${errorMessage(publicationError)}`,
-  );
 }
 
 function withPluginLoaderEnv<T>(
