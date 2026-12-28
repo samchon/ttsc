@@ -2,7 +2,7 @@ package linthost
 
 import "testing"
 
-// TestRuleCorpusUnicornConsistentDestructuringSkipsValidForms verifies the
+// TestRuleCorpusUnicornConsistentDestructuringSkipsValidForms verifies
 // the authored non-reporting matrix: its writable, unstable, differently
 // scoped and syntax-exempt forms must produce zero findings.
 //

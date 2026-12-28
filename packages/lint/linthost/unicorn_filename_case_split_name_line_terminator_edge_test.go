@@ -25,7 +25,7 @@ func TestUnicornFilenameCaseSplitNameLineTerminatorEdge(t *testing.T) {
   if leading != "__" || len(words) != 1 || words[0].word != "fooBar" {
     t.Fatalf("__fooBar: want leading __ + [fooBar], got %q %+v", leading, words)
   }
-  for _, name := range []string{"_foo\nbar", "_foo\rbar", "_foo bar", "_foo bar"} {
+  for _, name := range []string{"_foo\nbar", "_foo\rbar", "_foo\u2028bar", "_foo\u2029bar"} {
     leading, words := unicornFilenameCaseSplitName(name)
     if leading != "" {
       t.Fatalf("%q: leading underscores must stay unextracted, got leading %q", name, leading)

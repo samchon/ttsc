@@ -64,10 +64,7 @@ consume(typed);
   }
   for index, finding := range findings {
     want := expectations[index]
-    text := want.text
-    if strings.HasSuffix(text, ",") {
-      text = strings.TrimSuffix(text, ",")
-    }
+    text := strings.TrimSuffix(want.text, ",")
     start := strings.Index(source, want.text)
     if start < 0 {
       t.Fatalf("expectation %d text %q not in source", index, want.text)
