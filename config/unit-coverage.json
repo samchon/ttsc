@@ -1,5 +1,10 @@
 {
   "typescript": {},
   "go": {},
-  "programs": {}
+  "programs": {
+    "packages/lint/plugin": 2,
+    "packages/lint/tools/graphemegen": 3,
+    "packages/lint/tools/rulecodes": 4,
+    "website/compiler/cmd/playground": 1
+  }
 }
