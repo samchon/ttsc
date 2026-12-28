@@ -78,11 +78,17 @@ export namespace AuthoredWatchLoop {
   ) {
     const source = path.join(root, "src");
     const at = (file: string) => path.join(source, file);
-    const members = () =>
+    const members = (directory: string = source): string[] =>
       fs
-        .readdirSync(source)
+        .readdirSync(directory)
         .sort()
-        .map((file) => at(file));
+        .map((name) => path.join(directory, name))
+        .flatMap((location) =>
+          // The compiler also lists what lies behind a linked folder.
+          fs.statSync(location, { throwIfNoEntry: false })?.isDirectory()
+            ? members(location)
+            : [location],
+        );
 
     // The process: its channel to the parent, its streams and its signals.
     const output: string[] = [];
