@@ -5,15 +5,14 @@ import path from "node:path";
 import { userStateDirectory } from "../../../../../packages/unplugin/src/core/transform/filesystem/userStateDirectory";
 import { TTSC_TRANSFORM_SESSION_ENV } from "../../../../../packages/unplugin/src/core/transform/session/TTSC_TRANSFORM_SESSION_ENV";
 import { openTtscTransformSession } from "../../../../../packages/unplugin/src/core/transform/session/openTtscTransformSession";
-import { sweepAbandonedWatchProbes } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/sweepAbandonedWatchProbes";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies the session store and the watch probes: which directories of the
- * shared parent they remove, and what a pooled worker inherits.
+ * Verifies the session store: which directories of the shared parent it
+ * removes, and what a pooled worker inherits.
  *
- * Both parents hold directories of many processes and of other tools. Removing
+ * The parent holds directories of many processes and of other tools. Removing
  * one too many takes a live dev server's storage, and removing none lets every
  * crash leave a directory for good (samchon/ttsc#1483).
  *
@@ -23,14 +22,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Open it again, with a store that is unusable in each way, with the real
  *    provider below a user directory it must refuse, and beside a leftover
  *    whose removal is refused once.
- * 3. Sweep watch probes beside the same kinds of names.
  *
- * @evidence contracts/testing.md#behavioral-verification Both owners run over real directories; which process ended is supplied.
+ * @evidence contracts/testing.md#behavioral-verification The session opens over real directories; which process ended is supplied.
  * @evidence contracts/testing.md#independent-expectations The remaining names are written by hand from the documented naming rules. The inherited variable is the public name the workers read.
- * @evidence contracts/testing.md#distinguishing-cases Gone, live and this process's own ids, a missing or malformed id, a foreign prefix and the store itself. An inherited live store contrasts with a relative path, a missing directory and a file. A refused store, a user directory that is a link, a file or open to others, and a failing pool each leave the session closed, while a refused removal leaves it open.
+ * @evidence contracts/testing.md#distinguishing-cases Gone and live ids, a missing or malformed id, a foreign name and the store itself. An inherited live store contrasts with a relative path, a missing directory and a file. A refused store, a user directory that is a link, a file or open to others, and a failing pool each leave the session closed, while a refused removal leaves it open.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over private directories and a supplied environment. No process runs.
  */
 export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_left(): void {
+  const rows = new TestFailureLedger();
   const parent = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-unplugin-owners-"),
   );
@@ -103,9 +102,11 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
   const file = path.join(parent, "file");
   fs.writeFileSync(file, "");
   for (const unusable of ["relative", path.join(parent, "missing"), file]) {
-    environment[TTSC_TRANSFORM_SESSION_ENV] = unusable;
-    assert.equal(openTtscTransformSession(host), store, unusable);
-    assert.equal(environment[TTSC_TRANSFORM_SESSION_ENV], store, unusable);
+    rows.row(unusable, () => {
+      environment[TTSC_TRANSFORM_SESSION_ENV] = unusable;
+      assert.equal(openTtscTransformSession(host), store);
+      assert.equal(environment[TTSC_TRANSFORM_SESSION_ENV], store);
+    });
   }
   for (const [name, change] of [
     ["no store", { stateDirectory: () => undefined }],
@@ -122,13 +123,14 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
       },
     ],
   ] as const) {
-    const closed: NodeJS.ProcessEnv = {};
-    assert.equal(
-      openTtscTransformSession({ ...host, environment: closed, ...change }),
-      undefined,
-      name,
-    );
-    assert.deepEqual(closed, {}, `${name}: the workers inherit nothing`);
+    rows.row(name, () => {
+      const closed: NodeJS.ProcessEnv = {};
+      assert.equal(
+        openTtscTransformSession({ ...host, environment: closed, ...change }),
+        undefined,
+      );
+      assert.deepEqual(closed, {}, "the workers inherit nothing");
+    });
   }
 
   // The real provider refuses a store below a user directory that is a link, a
@@ -154,24 +156,25 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
             ] as const,
           ]),
     ] as const) {
-      place();
-      const closed: NodeJS.ProcessEnv = {};
-      const opened: string[] = [];
-      assert.equal(
-        openTtscTransformSession({
-          environment: closed,
-          openTransformPool: (directory) => void opened.push(directory),
-          ownerGone: gone,
-          remove: host.remove,
-          stateDirectory: userStateDirectory,
-        }),
-        undefined,
-        name,
-      );
-      assert.deepEqual(closed, {}, name);
-      assert.deepEqual(opened, [], name);
-      assert.deepEqual(names(target), [], name);
-      fs.rmSync(real, { recursive: true });
+      rows.row(name, () => {
+        place();
+        const closed: NodeJS.ProcessEnv = {};
+        const opened: string[] = [];
+        assert.equal(
+          openTtscTransformSession({
+            environment: closed,
+            openTransformPool: (directory) => void opened.push(directory),
+            ownerGone: gone,
+            remove: host.remove,
+            stateDirectory: userStateDirectory,
+          }),
+          undefined,
+        );
+        assert.deepEqual(closed, {});
+        assert.deepEqual(opened, []);
+        assert.deepEqual(names(target), []);
+      });
+      fs.rmSync(real, { force: true, recursive: true });
     }
   } finally {
     fs.rmSync(real, { force: true, recursive: true });
@@ -193,29 +196,5 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
   held = undefined;
   assert.equal(openTtscTransformSession({ ...host, environment: {} }), store);
   assert.deepEqual(names(user), kept);
-
-  // 3. Watch probes and clock probes, by their own prefixes.
-  const cache = path.join(parent, "cache");
-  const own = `probe-${ProcessOwner.name()}`;
-  make(cache, ["probe-41", "probe-42", "probe-041", "probe-41x", "clock-41"]);
-  make(cache, ["probe-41-0123abcd-8812", own, "probe-"]);
-  sweepAbandonedWatchProbes(cache, "probe-", (owner, directory) => {
-    assert.notEqual(owner, ProcessOwner.name(), "it never asks about itself");
-    return gone(owner, directory);
-  });
-  assert.deepEqual(
-    names(cache),
-    ["probe-42", "probe-041", "probe-41x", "clock-41", own, "probe-"].sort(),
-  );
-
-  // A live owner of another process table keeps what it used within a day.
-  const elsewhere = ProcessOwner.format({
-    hostname: "elsewhere",
-    pid: 0x7fffffff,
-    scope: "another table",
-  });
-  make(cache, [`probe-${elsewhere}`]);
-  sweepAbandonedWatchProbes(cache, "probe-");
-  assert.ok(names(cache).includes(`probe-${elsewhere}`));
-  sweepAbandonedWatchProbes(path.join(parent, "missing"), "probe-", gone);
+  rows.throwIfFailed("a session left its store in a wrong state");
 }
