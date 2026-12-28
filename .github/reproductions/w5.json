@@ -111,5 +111,15 @@
       "react/exhaustive-deps on",
       "React Hook has missing dependencies: \\\"p.size\\\"."
     ]
+  },
+  {
+    "issue": 3688,
+    "tests": [
+      "packages/lint/linthost/regexp_useless_quantifier_and_class_report_every_documented_form_test.go"
+    ],
+    "failures": [
+      "regexp/no-useless-quantifier has 0 findings for /(?:a+|b*)?/, want 1",
+      "regexp/no-useless-character-class has 0 findings for /a[.]b/, want 1"
+    ]
   }
 ]

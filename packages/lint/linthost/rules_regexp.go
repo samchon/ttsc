@@ -232,7 +232,7 @@ func regexpRuleMessage(name string) string {
   case "regexp/no-empty-lookarounds-assertion":
     return "Unexpected empty lookaround assertion."
   case "regexp/no-useless-character-class":
-    return "Unexpected character class with one character."
+    return "Unexpected character class with one member."
   case "regexp/no-useless-flag":
     return "Unexpected useless regular expression flag."
   case "regexp/no-useless-quantifier":
@@ -354,8 +354,90 @@ func regexpQuantifierIsTwoNums(quantifier regexpQuantifier) bool {
   return quantifier.hasComma && quantifier.min == quantifier.max && quantifier.min >= 0
 }
 
+// regexpQuantifierIsUseless reports a constant-one count, `{1}` or `{1,1}`.
 func regexpQuantifierIsUseless(quantifier regexpQuantifier) bool {
-  return !quantifier.hasComma && quantifier.min == 1 && quantifier.max == -1
+  return quantifier.min == 1 && (!quantifier.hasComma || quantifier.max == 1)
+}
+
+// regexpHasUselessQuantifier reports a quantifier without which the literal
+// matches the same text.
+func regexpHasUselessQuantifier(parts regexpLiteralParts) bool {
+  return scanRegexpQuantifiers(parts, regexpQuantifierIsUseless) || regexpHasNode(regexpRepeatsForNothing)(parts)
+}
+
+// regexpRepeatsForNothing reports a repetition of an element that can only match
+// the empty string, and a greedy `?` on an element that already falls back to it.
+// An element that only asserts, as in `(?:\b)+`, needs a quantifier just to become
+// optional.
+func regexpRepeatsForNothing(node regexNode) bool {
+  repetition, ok := node.(*regexRepetitionNode)
+  if !ok {
+    return false
+  }
+  from, to, bounded := regexExtractFromTo(repetition.Quantifier)
+  element := regexpEmptinessOf(repetition.Expression)
+  return element.always ||
+    from >= 1 && element.zeroLength ||
+    from == 0 && bounded && to == 1 && repetition.Quantifier.Greedy && element.last
+}
+
+// regexpEmptiness tells how a part of a pattern matches the empty string.
+type regexpEmptiness struct {
+  // always holds when every path matches it and asserts nothing.
+  always bool
+  // zeroLength holds when no path consumes a character. It may assert.
+  zeroLength bool
+  // possible holds when some path may consume no character. It may assert.
+  possible bool
+  // last holds when the path tried last matches it, asserts nothing, and is the
+  // only one to consume no character. A greedy `?` adds just such a path.
+  last bool
+}
+
+func regexpEmptinessOf(node regexNode) regexpEmptiness {
+  empty := regexpEmptiness{always: true, zeroLength: true, possible: true, last: true}
+  switch n := node.(type) {
+  case nil:
+    return empty
+  case *regexGroupNode:
+    return regexpEmptinessOf(n.Expression)
+  case *regexAssertionNode:
+    return regexpEmptiness{zeroLength: true, possible: true}
+  case *regexBackreferenceNode:
+    return regexpEmptiness{possible: true}
+  case *regexAlternativeNode:
+    whole := empty
+    for _, expression := range n.Expressions {
+      part := regexpEmptinessOf(expression)
+      whole.always = whole.always && part.always
+      whole.zeroLength = whole.zeroLength && part.zeroLength
+      whole.possible = whole.possible && part.possible
+      whole.last = whole.last && part.last
+    }
+    return whole
+  case *regexDisjunctionNode:
+    left, right := regexpEmptinessOf(n.Left), regexpEmptinessOf(n.Right)
+    always := left.always && right.always
+    return regexpEmptiness{
+      always:     always,
+      zeroLength: left.zeroLength && right.zeroLength,
+      possible:   left.possible || right.possible,
+      last:       always || !left.possible && right.last,
+    }
+  case *regexRepetitionNode:
+    from, to, bounded := regexExtractFromTo(n.Quantifier)
+    if bounded && to == 0 {
+      return empty
+    }
+    element := regexpEmptinessOf(n.Expression)
+    return regexpEmptiness{
+      always:     element.always,
+      zeroLength: element.zeroLength,
+      possible:   from == 0 || element.possible,
+      last:       element.always || n.Quantifier.Greedy && (from == 0 || element.last),
+    }
+  }
+  return regexpEmptiness{}
 }
 
 func regexpQuantifierIsPlus(quantifier regexpQuantifier) bool {
@@ -626,14 +708,91 @@ func regexpHasDuplicateClassCharacter(parts regexpLiteralParts) bool {
   return duplicate
 }
 
+// regexpHasUselessCharacterClass reports a class whose one member means the same
+// without the brackets. As upstream does by default, it leaves `[=]` alone, since
+// `/=` at the start of a literal reads as an operator.
 func regexpHasUselessCharacterClass(parts regexpLiteralParts) bool {
-  return walkRegexpCharacterClasses(parts.pattern, func(content string) bool {
-    if len(content) != 1 {
-      return false
+  pattern := []rune(parts.pattern)
+  unicodeMode := strings.ContainsAny(parts.flags, "uv")
+  return regexpHasNode(func(node regexNode) bool {
+    switch class := node.(type) {
+    case *regexClassSetNode:
+      return regexpSetNestsOneCharacter(class.Raw)
+    case *regexClassNode:
+      if class.Negative || len(class.Expressions) != 1 {
+        return false
+      }
+      member := class.Expressions[0]
+      if span, ok := member.(*regexClassRangeNode); ok {
+        if span.From.codePointIsNaN() || span.To.codePointIsNaN() || span.From.CodePoint != span.To.CodePoint {
+          return false
+        }
+        member = span.From
+      }
+      if character, ok := member.(*regexCharNode); ok && !regexpLeavesClass(character, unicodeMode) {
+        return false
+      }
+      text := regexGeneratePattern(member)
+      if regexSingleCharShouldEscape(text) {
+        text = "\\" + text
+      }
+      return !regexpFuses(string(pattern[:class.LocStart]), text) &&
+        !regexpFuses(text, string(pattern[class.LocEnd:]))
     }
-    ch := content[0]
-    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
-  })
+    return false
+  })(parts)
+}
+
+// regexpLeavesClass reports whether a class member keeps its meaning outside the
+// brackets. `[\b]` is a backspace, `[\1]` is no backreference and `[\c]` holds two
+// characters. Without a Unicode flag, a character beyond U+FFFF is two members, and
+// with one, half of a surrogate pair would join the other half beside it.
+func regexpLeavesClass(character *regexCharNode, unicodeMode bool) bool {
+  switch {
+  case character.Value == "\\b", character.Value == "\\c":
+    return false
+  case character.Kind == "decimal", character.Kind == "oct":
+    return strings.HasPrefix(character.Value, "\\0")
+  case character.codePointIsNaN():
+    return true
+  }
+  if unicodeMode {
+    return character.CodePoint != '=' && !isHighSurrogate(character.CodePoint) && !isLowSurrogate(character.CodePoint)
+  }
+  return character.CodePoint != '=' && character.CodePoint <= 0xffff
+}
+
+// regexpFuses reports whether a token that `before` leaves open would take in the
+// start of `after`, as `\1` takes in the `0` of `\1[0]` once the brackets are gone.
+func regexpFuses(before, after string) bool {
+  if after == "" || !regexpOpenToken.MatchString(before) {
+    return false
+  }
+  next := rune(after[0])
+  return isASCIILetter(next) || next >= '0' && next <= '9' || strings.ContainsRune("{},<", next)
+}
+
+// regexpOpenToken matches an escape or a count quantifier at the end of a text
+// that a following character can extend.
+var regexpOpenToken = regexp.MustCompile(
+  `(?:^|[^\\])(?:\\\\)*(?:\\(?:c|x[0-9A-Fa-f]?|u[0-9A-Fa-f]{0,3}|[0-9]+|k(?:<\w*)?)|\{[0-9]*,?[0-9]*)$`,
+)
+
+// regexpSetNestsOneCharacter reports a letter or digit that stands alone in a
+// class nested in a `v`-mode class. The parser keeps such a class as text.
+func regexpSetNestsOneCharacter(raw string) bool {
+  for i := 1; i+2 < len(raw); i++ {
+    switch raw[i] {
+    case '\\':
+      i++
+    case '[':
+      member := rune(raw[i+1])
+      if raw[i+2] == ']' && (isASCIILetter(member) || member >= '0' && member <= '9') {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 // scanRegexpPattern visits the unescaped bytes outside character classes until
@@ -1072,7 +1231,7 @@ func init() {
   })
   Register(regexpSourceRule{
     name:   "regexp/no-useless-quantifier",
-    check:  regexpQuantifierCheck(regexpQuantifierIsUseless),
+    check:  regexpHasUselessQuantifier,
     repair: regexpQuantifierRepair(regexpQuantifierIsUseless, regexpQuantifierDrop),
   })
   Register(regexpSourceRule{
