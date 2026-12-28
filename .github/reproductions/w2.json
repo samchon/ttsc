@@ -149,6 +149,18 @@
     ]
   },
   {
+    "issue": 3997,
+    "os": ["linux", "darwin"],
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_a_watch_of_an_unreadable_folder_failed_and_is_not_gone.ts"
+    ],
+    "failures": [
+      "unreadable: a source folder",
+      "unreadable: a plugin source",
+      "unreadable: the project inputs"
+    ]
+  },
+  {
     "issue": 4022,
     "os": ["linux", "darwin"],
     "tests": [

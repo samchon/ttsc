@@ -3287,7 +3287,7 @@ export class WatchTopology {
         return;
       }
     } else {
-      const gone = this.endedWithDirectory(watcher);
+      const gone = this.endedWithDirectory(watcher, error);
       this.reopenLater();
       if (this.reopensEnded("file", location) || gone)
         this.attempt(() => {
@@ -3835,16 +3835,27 @@ export class WatchTopology {
    * names, and nothing is missed. Told as an error, it would make every later
    * edit load the whole Program (samchon/ttsc#2996).
    *
+   * A directory that cannot be read may still stand, and its edits go unheard.
+   * Its watch failed like any other (samchon/ttsc#3997).
+   *
    * @param watcher The handle that ended, after leaving the live registry.
+   * @param error What it ended with. Windows can refuse to read a directory
+   *   whose removal is not finished, and an end for a missing path then tells
+   *   that it went.
    */
-  private endedWithDirectory(watcher: DirectoryWatcher): boolean {
+  private endedWithDirectory(
+    watcher: DirectoryWatcher,
+    error: unknown,
+  ): boolean {
+    const removed = isMissingPathError(error);
     const opened = this.watchedDirectories.get(watcher);
-    if (opened === undefined) return false;
-    const { identity, location, parent } = opened;
-    return (
-      (identity !== undefined && directoryIdentity(location) !== identity) ||
-      (parent?.identity !== undefined &&
-        directoryIdentity(parent.location) !== parent.identity)
+    return [opened, opened?.parent].some(
+      (directory) =>
+        directory?.identity !== undefined &&
+        directoryIdentity(
+          directory.location,
+          removed ? undefined : directory.identity,
+        ) !== directory.identity,
     );
   }
 
@@ -4037,7 +4048,7 @@ export class WatchTopology {
         return;
       }
     } else {
-      const gone = this.endedWithDirectory(watcher);
+      const gone = this.endedWithDirectory(watcher, error);
       if (this.debugs)
         this.reportWatch("ended", {
           error: String(error),
@@ -6125,7 +6136,7 @@ export class WatchTopology {
       // The decision opens it again before it compares the input.
       // An input has several watches, which end together with it, and one
       // decision stands for all of them.
-      const gone = this.endedWithDirectory(watcher);
+      const gone = this.endedWithDirectory(watcher, error);
       this.reopenLater("plugin");
       if (this.reopensEnded("plugin", location) || gone) {
         this.beginLexicalTransaction();
