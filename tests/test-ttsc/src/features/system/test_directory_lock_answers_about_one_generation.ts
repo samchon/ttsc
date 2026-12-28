@@ -14,8 +14,9 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * Verifies that a look at a lock and a release concern the generation they
  * found first, although the lock changes hands while its files are read.
  *
- * A look reads several files, and each can belong to another holder. Mixed, they
- * would tell that a live successor ended, and a waiter would build beside it.
+ * A look reads several files, and each can belong to another holder. Mixed,
+ * they would tell that a live successor ended, and a waiter would build beside
+ * it.
  *
  * 1. Refuse the id for four reads: the fifth one answers. Refuse it once and hand
  *    the lock over meanwhile: the look names the successor, and the late
@@ -84,7 +85,9 @@ function atReads(
   return AuthoredLock.files({
     openSync: (file, flags, mode) => {
       if (file !== id) return fs.openSync(file, flags, mode);
-      if (act.refuse?.(++reads) === true) throw AuthoredLock.refusal("EBUSY");
+      // Counted apart: without `refuse` the call skips its argument as well.
+      const read = ++reads;
+      if (act.refuse?.(read) === true) throw AuthoredLock.refusal("EBUSY");
       return (opened = fs.openSync(file, flags, mode));
     },
     closeSync: (descriptor) => {
