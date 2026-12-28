@@ -14,6 +14,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver/configloader"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // commandCopy is the temporary copy of a project for a fix or format command
@@ -174,39 +175,43 @@ func (f commandCopyFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPat
 // either: a link without a target, as an editor leaves beside an unsaved
 // document, a file removed during the walk, or a directory of another account.
 func copyProjectTree(src string, dst string, work *lspCommandWork) error {
-  active := map[string]struct{}{}
-  return filepath.WalkDir(src, func(current string, entry fs.DirEntry, walkErr error) error {
-    if walkErr != nil {
-      return unlessUnreadable(walkErr)
-    }
-    if current == src {
-      return nil
-    }
-    // WalkDir joins the name of every entry to src.
-    target := filepath.Join(dst, strings.TrimPrefix(current, src))
-    if !isUncopiedDirectory(entry.Name()) {
-      return copyProjectEntry(current, target, active, work)
-    }
-    if parent := filepath.Dir(current); parent != src && entry.Name() == "node_modules" {
-      if err := linkPackageModules(parent, filepath.Dir(target)); err != nil {
-        return err
-      }
-    }
-    if entry.IsDir() {
-      return filepath.SkipDir
-    }
-    return nil
-  })
+  tree := projectTreeCopy{root: src, active: map[string]struct{}{}, work: work}
+  return tree.directory(src, dst)
 }
 
-// copyProjectEntry copies one entry. A plain directory is created empty, because
-// WalkDir descends into it. WalkDir enters no link, so the content of a linked
-// directory is copied here, under the logical name (samchon/ttsc#614).
-//
-// active holds the directories that the links around this entry name. A link
-// back to one of them ends there, while two links to one directory each get its
-// content.
-func copyProjectEntry(src string, dst string, active map[string]struct{}, work *lspCommandWork) error {
+// projectTreeCopy is one walk through a project and through the links in it.
+type projectTreeCopy struct {
+  root string
+  // active holds the physical directories that the links around the current
+  // entry name. A link back to one of them ends there, while two links to one
+  // directory each get its content.
+  active map[string]struct{}
+  work   *lspCommandWork
+}
+
+// directory copies what src holds. The node_modules of the project itself is
+// left to the caller.
+func (c *projectTreeCopy) directory(src string, dst string) error {
+  entries, err := os.ReadDir(src)
+  if err != nil {
+    return unlessUnreadable(err)
+  }
+  for _, entry := range entries {
+    if !isUncopiedDirectory(entry.Name()) {
+      err = c.entry(entry, filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()))
+    } else if entry.Name() == "node_modules" && src != c.root {
+      err = linkPackageModules(src, dst)
+    }
+    if err != nil {
+      return err
+    }
+  }
+  return nil
+}
+
+// entry copies a file, or a directory with its content. A linked directory gets
+// the content of its target under the logical name (samchon/ttsc#614).
+func (c *projectTreeCopy) entry(entry fs.DirEntry, src string, dst string) error {
   info, err := os.Stat(src)
   if err != nil {
     // The entry was listed, so it is a link that leads nowhere or gone.
@@ -217,43 +222,29 @@ func copyProjectEntry(src string, dst string, active map[string]struct{}, work *
     if err != nil {
       return unlessUnreadable(err)
     }
-    work.copyFile()
+    c.work.copyFile()
     return os.WriteFile(dst, text, info.Mode().Perm()|0o200)
   }
   if !info.IsDir() {
     return nil
   }
-  // The copy of a read-only directory still receives its files.
-  mode := info.Mode().Perm() | 0o700
   // Go reports a junction as ModeSymlink on current toolchains and as
   // ModeIrregular on older ones.
-  if link, err := os.Lstat(src); err != nil || link.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
-    return os.MkdirAll(dst, mode)
+  if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+    // The text of a link counts from the place of the link, which another link
+    // can hold under many names. Only the physical path is the same for all.
+    physical := pathidentity.Location(src)
+    if _, around := c.active[physical]; around {
+      return nil
+    }
+    c.active[physical] = struct{}{}
+    defer delete(c.active, physical)
   }
-  physical := resolveDirLink(src)
-  if _, around := active[physical]; around {
-    return nil
-  }
-  active[physical] = struct{}{}
-  defer delete(active, physical)
-  entries, err := os.ReadDir(src)
-  if err != nil {
-    return unlessUnreadable(err)
-  }
-  if err := os.MkdirAll(dst, mode); err != nil {
+  // The copy of a read-only directory still receives its files.
+  if err := os.MkdirAll(dst, info.Mode().Perm()|0o700); err != nil {
     return err
   }
-  for _, entry := range entries {
-    if !isUncopiedDirectory(entry.Name()) {
-      err = copyProjectEntry(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name()), active, work)
-    } else if entry.Name() == "node_modules" {
-      err = linkPackageModules(src, dst)
-    }
-    if err != nil {
-      return err
-    }
-  }
-  return nil
+  return c.directory(src, dst)
 }
 
 // linkPackageModules links the node_modules of a package below the project into
