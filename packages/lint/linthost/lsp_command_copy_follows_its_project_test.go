@@ -49,7 +49,7 @@ func TestLSPCommandCopyFollowsItsProject(t *testing.T) {
     }
   })
   const source = `import { hoisted } from "hoisted";
-import { shared } from "../../shared/src/index";
+import { shared } from "../../../shared/src/index";
 var first = shared;
 var second = hoisted;
 JSON.stringify([first, second]);
