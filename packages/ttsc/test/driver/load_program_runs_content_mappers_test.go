@@ -13,11 +13,10 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/test/contentmapper"
 )
 
-// TestLoadProgramRunsContentMappersUnderRunExternalCode verifies that on the
-// TypeScript 7.1 target a driver Program reads a content-mapped file through
-// the project's content mapper when `--runExternalCode` is forwarded, keeps
-// that mapper across a resident session's edit of the mapped file, and stops
-// it on Close.
+// TestLoadProgramRunsContentMappersUnderRunExternalCode verifies that a driver
+// Program reads a content-mapped file through the project's content mapper when
+// `--runExternalCode` is forwarded, keeps that mapper across a resident
+// session's edit of the mapped file, and stops it on Close.
 //
 // The mapper speaks the compiler's mapper protocol inside the test process; the
 // end-to-end suite runs a mapper as the process a project declares.

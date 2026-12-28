@@ -7,9 +7,9 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// TestReportRejectedConfigCandidatesRecordsEachInItsOwnState Verifies the two
-// halves of a host-input observation are reported together and in the state the
-// supplied candidate kind and current filesystem state.
+// TestReportRejectedConfigCandidatesRecordsEachInItsOwnState Verifies
+// that the hash and the real path of a rejected candidate are reported in the
+// state that its supplied kind and the filesystem give it.
 //
 // A consumer needs both: with only the hash it cannot attach the observation to
 // a physical target and declines narrow reuse, and with only the path it has no

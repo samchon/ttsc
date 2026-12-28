@@ -106,8 +106,7 @@ type pathsCaseFixtureFS struct {
 }
 
 // UseCaseSensitiveFileNames and CaseSensitivity report the fixture policy to
-// the 7.0 and 7.1 compilers, so the embedded host filesystem's policy never
-// leaks through on either target.
+// the compiler, so the embedded host filesystem's policy never leaks through.
 func (fs *pathsCaseFixtureFS) UseCaseSensitiveFileNames() bool { return fs.sensitive }
 func (fs *pathsCaseFixtureFS) CaseSensitivity() shimtspath.CaseSensitivity {
   if fs.sensitive {

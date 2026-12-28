@@ -18,7 +18,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real public shim traversal follows factory-built parent links and must return the exact containing statement after all three hops.
 // @evidence contracts/testing.md#independent-expectations Explicitly retained initializer, declaration, list and statement pointers establish each expected endpoint independently of traversal output.
 // @evidence contracts/testing.md#distinguishing-cases First and second declarations distinguish the attachment boundary, while a detached initializer and statement root distinguish nil termination from unbounded ancestry.
-// @evidence contracts/testing.md#execution-ownership The existing shim/ast/test source-unit runner executes the actual AST factory, parent wiring and traversal in one Go process with no filesystem fixture or compiler producer.
+// @evidence contracts/testing.md#execution-ownership This Go unit in the test package beside the ast bridge executes the actual AST factory, parent wiring and traversal in one Go process with no filesystem fixture or compiler producer.
 func TestNextJSDocCommentLocationReachesVariableStatement(t *testing.T) {
   factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
   firstInitializer := factory.NewNumericLiteral("1", shimast.TokenFlagsNone)
