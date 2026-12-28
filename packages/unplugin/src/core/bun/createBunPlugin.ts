@@ -10,7 +10,6 @@ import type { TtscTransformCache } from "../transform/cache/TtscTransformCache";
 import { beginTtscTransformBuild } from "../transform/cache/beginTtscTransformBuild";
 import { transformTtsc } from "../transform/transformTtsc";
 import { inlineSourceMap } from "../transform/utils/inlineSourceMap";
-import type { BunLikeBuild } from "./BunLikeBuild";
 import type { BunLikePlugin } from "./BunLikePlugin";
 import type { BunLoader } from "./BunLoader";
 import type { TtscBunLoaderOptions } from "./TtscBunLoaderOptions";

@@ -7,7 +7,6 @@ import { collectProjectInputHashes } from "../../../../../packages/unplugin/src/
 import { isProjectWalkPath } from "../../../../../packages/unplugin/src/core/transform/project/isProjectWalkPath";
 import { mergeMembershipPolicyOverlay } from "../../../../../packages/unplugin/src/core/tsconfig/mergeMembershipPolicyOverlay";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
-import { TestProject } from "../../../../utils/src/TestProject";
 import { createSourcePolicyProject } from "../../internal/source-policy/createSourcePolicyProject";
 
 /**

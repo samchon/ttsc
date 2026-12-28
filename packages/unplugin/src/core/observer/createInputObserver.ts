@@ -3,7 +3,6 @@ import { CallbackScope } from "ttsc/internal/callback-scope";
 import {
   createCaseSensitivityObservations,
   createFilesystemPathIdentityContext,
-  filesystemPathIdentityKey,
 } from "ttsc/path-identity";
 import {
   PluginBuildEnvironmentWitness,
