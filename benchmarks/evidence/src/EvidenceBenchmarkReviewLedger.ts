@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { EvidenceBenchmarkSpawn } from "./EvidenceBenchmarkSpawn";
 import { EvidenceBenchmarkToolchain } from "./EvidenceBenchmarkToolchain";
 import type { ITtscEvidenceBenchmarkGoalRecord } from "./structures/ITtscEvidenceBenchmarkGoalRecord";
 import type {
@@ -1354,19 +1355,18 @@ export namespace EvidenceBenchmarkReviewLedger {
     const timeoutMs: number =
       command === "build-sdk" ? 10 * 60_000 : 5 * 60_000;
     const outputLimit: number = 4 * 1024 * 1024;
-    return new Promise<ICommandResult>((resolve, reject) => {
-      const child = spawn(invocation.binary, invocation.args, {
+    const child = await EvidenceBenchmarkSpawn.start(() =>
+      spawn(invocation.binary, invocation.args, {
         cwd: backend,
         env: process.env,
         detached: process.platform !== "win32",
         shell: false,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
-      });
-      if (child.pid === undefined) {
-        reject(new Error("Runner-owned backend command omitted its PID."));
-        return;
-      }
+      }),
+    );
+    const processId: number = child.pid!;
+    return new Promise<ICommandResult>((resolve, reject) => {
       const stdout: Buffer[] = [];
       const stderr: Buffer[] = [];
       let outputBytes = 0;
@@ -1382,7 +1382,7 @@ export namespace EvidenceBenchmarkReviewLedger {
         if (stopping) return cleanup;
         stopping = true;
         cleanupForced = true;
-        cleanup = terminateProcessTree(child.pid!);
+        cleanup = terminateProcessTree(processId);
         return cleanup;
       };
       const abort = (): void => {
@@ -1424,7 +1424,7 @@ export namespace EvidenceBenchmarkReviewLedger {
       child.stdout!.on("data", (chunk: Buffer) => append(stdout, chunk));
       child.stderr!.on("data", (chunk: Buffer) => append(stderr, chunk));
       child.once("error", reject);
-      void Promise.resolve(onStarted(child.pid)).catch(
+      void Promise.resolve(onStarted(processId)).catch(
         async (error: unknown) => {
           await stop();
           reject(error);

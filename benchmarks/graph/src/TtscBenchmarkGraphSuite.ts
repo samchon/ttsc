@@ -346,7 +346,7 @@ export namespace TtscBenchmarkGraphSuite {
         let err = "";
         child.stdout?.on("data", (data: Buffer | string) => (out += data));
         child.stderr?.on("data", (data: Buffer | string) => (err += data));
-        child.on("close", (code) => {
+        const settle = (code: number | null): void => {
           // A killed harness leaves its login copies behind.
           TtscBenchmarkGraphAgentRoot.sweep();
           if (out) fs.writeFileSync(childOut, out);
@@ -366,7 +366,15 @@ export namespace TtscBenchmarkGraphSuite {
                 : ""),
           );
           resolve({ exitCode: code, prompt, report, samples });
+        };
+        // A refused start fails this prompt and leaves the others alone
+        // (#3701). The error comes before any `close`, which it replaces.
+        child.once("error", (error) => {
+          child.off("close", settle);
+          err += error.message;
+          settle(null);
         });
+        child.once("close", settle);
       });
     }
 
