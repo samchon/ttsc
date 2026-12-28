@@ -214,11 +214,14 @@ func sealActionsOf(tuple packageartifacts.Tuple, opts sealOptions, output io.Wri
     }
     hash := sha256.New()
     count, copyErr := io.CopyN(io.MultiWriter(entry, hash), body, value.Size)
-    closeErr := body.Close()
-    if copyErr != nil || closeErr != nil || count != value.Size || hex.EncodeToString(hash.Sum(nil)) != outputID {
+    failure := errors.Join(copyErr, body.Close())
+    if failure == nil && hex.EncodeToString(hash.Sum(nil)) != outputID {
+      failure = errBodyDamaged
+    }
+    if failure != nil {
       writer.Close()
       stage.Close()
-      return fmt.Errorf("recorded body %s failed verification: %w", outputID, errors.Join(copyErr, closeErr))
+      return fmt.Errorf("recorded body %s failed verification: %w", outputID, failure)
     }
     decodedBytes += count
     if decodedBytes > packageartifacts.MaxPackDecodedBytes {

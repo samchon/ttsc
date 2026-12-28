@@ -51,5 +51,14 @@
       "tests/test-ttsc/src/features/utility/test_coverage_case_counts_no_call_from_before_its_count.ts"
     ],
     "failures": ["the count holds calls from before it"]
+  },
+  {
+    "issue": 3748,
+    "tests": ["packages/ttsc/cmd/ttsc-cache/merge_refusal_test.go"],
+    "with": ["packages/ttsc/cmd/ttsc-cache/merge_policy_test.go"],
+    "failures": [
+      "a refused merge left an output",
+      "failed verification: artifact body differs from its record"
+    ]
   }
 ]
