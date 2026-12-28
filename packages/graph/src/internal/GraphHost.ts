@@ -58,10 +58,6 @@ export namespace GraphHost {
     atExit: (task) => {
       edge.process.once("exit", () => task());
     },
-    schedule: (task, milliseconds) => {
-      const timer = setTimeout(task, milliseconds);
-      return () => clearTimeout(timer);
-    },
     get stdin() {
       return edge.process.stdin;
     },

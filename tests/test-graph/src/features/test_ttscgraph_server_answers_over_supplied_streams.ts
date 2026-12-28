@@ -194,7 +194,11 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
     for (const started of [1, 2]) {
       const answer = await dead.call("details", model);
       assert.equal(answer.isError, true);
-      assert.match(JSON.stringify(answer), /native session failed/u);
+      // The broken pipe comes first, and the signal is the cause.
+      assert.match(
+        JSON.stringify(answer),
+        /native session exited \(code=null, signal=SIGKILL\)/u,
+      );
       assert.equal(dead.supplied.started.length, started);
     }
     for (const { input, supplied } of [dying, dead]) {

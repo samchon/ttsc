@@ -139,7 +139,7 @@ export async function test_ttscgraph_session_states_its_artifacts_on_every_reque
     await assert.rejects(left, /cancelled/);
     assert.equal(asked, 5);
     assert.equal(port.live, true);
-    assert.deepEqual(port.retirement, []);
+    assert.equal(port.closed, 0);
   } finally {
     await session.close();
   }

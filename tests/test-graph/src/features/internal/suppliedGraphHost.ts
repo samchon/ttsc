@@ -99,7 +99,7 @@ export class SuppliedChild extends EventEmitter {
 
 /**
  * A graph host whose machine is decided by the test: it records every request
- * and gives the supplied answers, on a clock the test moves.
+ * and gives the supplied answers.
  */
 export function suppliedGraphHost(supplied: {
   temporary: string;
@@ -124,13 +124,11 @@ export function suppliedGraphHost(supplied: {
   const written = { stdout: "", stderr: "" };
   const statuses: number[] = [];
   const exits: number[] = [];
-  const tasks = new Set<{ due: number; task: () => void }>();
   /** The projects a temporary directory was asked for. */
   const placed: string[] = [];
   /** The tasks left for the end of the process. */
   const leaving: (() => void)[] = [];
   const released = { proofs: 0, resolvers: 0 };
-  let now = 0;
   const plugins = () => supplied.plugins?.() ?? [];
   const host: IGraphHost = {
     env: supplied.env ?? {},
@@ -207,11 +205,6 @@ export function suppliedGraphHost(supplied: {
     atExit: (task) => {
       leaving.push(task);
     },
-    schedule: (task, milliseconds) => {
-      const entry = { due: now + milliseconds, task };
-      tasks.add(entry);
-      return () => tasks.delete(entry);
-    },
     stdin: new PassThrough(),
     stdout: new PassThrough(),
     write: (stream, text) => {
@@ -234,14 +227,6 @@ export function suppliedGraphHost(supplied: {
     released,
     placed,
     leaving,
-    /** The times, from now, at which a task is due. */
-    due: () => [...tasks].map((entry) => entry.due - now),
-    /** Move the clock and run what became due, in order. */
-    elapse: (milliseconds: number) => {
-      now += milliseconds;
-      for (const entry of [...tasks].sort((a, b) => a.due - b.due))
-        if (entry.due <= now && tasks.delete(entry)) entry.task();
-    },
   };
 }
 

@@ -81,7 +81,7 @@ The unit suites must stop every defect as if this package did not exist (#2350).
 | --- | --- |
 | Executable bit of the compiler and of the graph's program | `test_native_programs_are_made_executable_before_they_start` |
 | Graph program of an installation, and the HTTP view | `test_ttscgraph_binary_resolves_from_the_graph_installation` and `test_ttscgraph_view_serves_until_it_is_interrupted` |
-| Graph child and publisher lifetimes | `test_ttscgraph_line_peer_owns_its_program_to_the_end` and `test_graph_cold_public_actor_owns_completion_and_shutdown` |
+| Graph child and publisher lifetimes | `test_ttscgraph_peer_owns_its_program_to_the_end` and `test_graph_cold_public_actor_owns_completion_and_shutdown` |
 | Permission of content mappers, and graph arguments | `test_graph_entrypoints_forward_explicit_external_code_permission` and `test_ttscgraph_launcher_rejects_malformed_arguments` |
 | Missing Go, and a missing export condition | `test_plugin_load_names_every_source_before_a_build_can_fail` and `test_plugin_export_targets_preserve_selection_and_rejection` |
 | Check host over a sibling source without `rootDir` | `test_plugin_free_build_arguments_preserve_configured_emit_and_final_guards` |

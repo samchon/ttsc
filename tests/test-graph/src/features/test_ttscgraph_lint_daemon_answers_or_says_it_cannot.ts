@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 
-import type { TtscGraphLinePeer } from "../../../../packages/graph/src/model/TtscGraphLinePeer";
 import { TtscGraphNativeArguments } from "../../../../packages/graph/src/model/TtscGraphNativeArguments";
+import type { TtscGraphPeer } from "../../../../packages/graph/src/model/TtscGraphPeer";
 import { TtscLintDaemonState } from "../../../../packages/graph/src/model/TtscLintDaemonState";
 
 /** Declared port recordings only; input lines/events are supplied by each case. */
 const fixture = (retirement?: Promise<void>) => {
   const ports: {
-    events: TtscGraphLinePeer.Events;
+    events: TtscGraphPeer.Events;
     writes: { verb: string; invalidate: boolean }[];
     closed: number;
   }[] = [];
@@ -19,15 +19,14 @@ const fixture = (retirement?: Promise<void>) => {
     };
     ports.push(port);
     return {
+      exit: undefined,
       stderr: "",
-      write: (line, done) => {
+      write: (line) => {
         port.writes.push(JSON.parse(line));
-        done();
       },
-      close: (terminate) => {
-        // A detached reader alone would leave the process running.
-        if (terminate) port.closed++;
-        return retirement;
+      close: async () => {
+        port.closed++;
+        await retirement;
       },
     };
   });
@@ -57,7 +56,7 @@ const admitted = async (
  *
  * 1. Ask two supported verbs and check each reply's content, the invalidate flag
  *    written for each, and the whole lint argv with and without a context.
- * 2. Decline a verb, or end or fail the transport without a reply; require pending
+ * 2. Decline a verb, or lose the sidecar without a reply; require pending
  *    and later asks to wait for its end, joined or refused, then return null
  *    with no new port. Ask two verbs at once and require the second request
  *    line to be written only after the first reply arrives. Reply with no
@@ -72,7 +71,7 @@ const admitted = async (
  * @evidence contracts/testing.md#behavioral-verification TtscLintDaemonState.ask returns parsed supported code-0 replies and literal invalidate flags, while a code-1 reply retires once and yields null. An unsupported-sidecar exit(2, null) keeps pending and queued fallback asks unsettled until release settles either way, then yields null without another port. Concurrent supported asks write one at a time. The lint argv is lsp-serve with the given directory, config, plugins and, when there is one, context.
  * @evidence contracts/testing.md#independent-expectations Verbs, servedBy marker, flags, reply/exit codes, null results, opener/close count one and unchanged write count one are authored literals. Deferred release and its refusal are declared transport inputs; replies are authored JSON lines, not daemon output. Null is the owning fallback signal, not proof of actual direct-command execution.
  * @evidence contracts/testing.md#distinguishing-cases Served, declined, malformed, no-numeric-code and concurrent replies remain covered. Exit without a reply contrasts a delayed joined release with a refused one; neither publishes fallback nor writes a queued ask before it settles. A separate retirement decision case qualifies zero/nonzero, signal, forced, unknown and transport-error coordinates. A failed start, a failed write, a JSON null and a line no request waits for are rows of their own.
- * @evidence contracts/testing.md#execution-ownership Runs TtscLintDaemonState and TtscGraphNativeArguments.lint in the test process against recorded line ports that the test feeds JSON lines and exit events through the declared events; no lint sidecar process, direct-command fallback or real transport is involved.
+ * @evidence contracts/testing.md#execution-ownership Runs TtscLintDaemonState and TtscGraphNativeArguments.lint in the test process against recorded line ports that the test feeds JSON lines and losses through the declared events; no lint sidecar process, direct-command fallback or real transport is involved.
  */
 export async function test_ttscgraph_lint_daemon_answers_or_says_it_cannot(): Promise<void> {
   const errors: unknown[] = [];
@@ -173,7 +172,7 @@ async function verifyRejectedVerb(): Promise<void> {
 
 async function verifyMissingServe(): Promise<void> {
   const failures: Error[] = [];
-  for (const outcome of ["joined", "transport", "unjoined"] as const) {
+  for (const outcome of ["joined", "unjoined"] as const) {
     let release!: () => void;
     let refuse!: (error: Error) => void;
     const retirement = new Promise<void>((resolve, reject) => {
@@ -190,9 +189,7 @@ async function verifyMissingServe(): Promise<void> {
         settlements++;
       };
       for (const ask of [first, later]) void ask.then(settled, settled);
-      if (outcome === "transport")
-        port.events.error(new Error("authored read failure"));
-      else port.events.exit(2, null);
+      port.events.failed(new Error("authored end"));
       // A shutdown meanwhile waits for the same end.
       if (outcome === "unjoined") void daemon.close().then(settled, settled);
       for (let turn = 0; turn < 20; turn++) await Promise.resolve();
@@ -282,7 +279,7 @@ async function verifyReplaced(): Promise<void> {
         await admitted(ports, 2);
       }
       // Idle, it ends in the moment of its answer.
-      port.events.exit(null, "SIGKILL");
+      port.events.failed(new Error("authored end"));
       assert.deepEqual(await first, { result: "1" });
       const next = daemon.ask("project-inputs", true);
       for (let turn = 0; turn < 20; turn++) await Promise.resolve();
@@ -292,13 +289,13 @@ async function verifyReplaced(): Promise<void> {
       if (left !== undefined) assert.equal(await left, null);
       const second = await admitted(ports, 1, 1);
       port.events.line('{"code":0,"result":"from the dead"}');
-      port.events.exit(null, "SIGKILL");
+      port.events.failed(new Error("authored end"));
       second.events.line('{"code":0,"result":2}');
       assert.deepEqual(await next, { result: "2" });
 
-      second.events.exit(1, null);
+      second.events.failed(new Error("authored end"));
       const last = daemon.ask("project-inputs", true);
-      (await admitted(ports, 1, 2)).events.exit(1, null);
+      (await admitted(ports, 1, 2)).events.failed(new Error("authored end"));
       assert.equal(await last, null);
       assert.equal(await daemon.ask("graph-nodes", false), null);
       assert.deepEqual(
@@ -377,23 +374,20 @@ async function verifyLostTransport(): Promise<void> {
   for (const outcome of [new Error("authored write failure"), null]) {
     let written = 0;
     let closed = 0;
-    let events!: TtscGraphLinePeer.Events;
-    const daemon = new TtscLintDaemonState((supplied) => {
-      events = supplied;
-      return {
-        stderr: "",
-        write: (_line, done) => {
-          written++;
-          done(outcome);
-          // Only the first line answers; the one after it belongs to no one.
-          if (outcome === null) events.line('{"code":0}');
-          events.line('{"code":0,"result":"late"}');
-        },
-        close: () => {
-          closed++;
-        },
-      };
-    });
+    const daemon = new TtscLintDaemonState((events) => ({
+      exit: undefined,
+      stderr: "",
+      write: () => {
+        written++;
+        if (outcome !== null) events.failed(outcome);
+        // Only the first line answers; the one after it belongs to no one.
+        else events.line('{"code":0}');
+        events.line('{"code":0,"result":"late"}');
+      },
+      close: async () => {
+        closed++;
+      },
+    }));
     const answer = await daemon.ask("project-inputs", true);
     if (outcome === null) assert.deepEqual(answer, { result: "null" });
     else {

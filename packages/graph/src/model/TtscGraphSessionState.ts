@@ -1,14 +1,14 @@
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { ITtscGraphSnapshot } from "../structures/ITtscGraphSnapshot";
-import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
 import { TtscGraphMemory } from "./TtscGraphMemory";
+import type { TtscGraphPeer } from "./TtscGraphPeer";
 import { TtscGraphShardStore } from "./TtscGraphShardStore";
 import { DUMP_SCHEMA_VERSION } from "./loadGraph";
 
 const GRAPH_SNAPSHOT_PROTOCOL_VERSION = 1;
 
 interface Pending {
-  child: TtscGraphLinePeer.Connection;
+  child: TtscGraphPeer;
   resolve: (response: ITtscGraphSnapshot) => void;
   reject: (error: Error) => void;
   signal?: AbortSignal;
@@ -30,10 +30,10 @@ interface Pending {
  * @evidenceExclude contracts/performance.md#efficient-algorithms graph/receive/close own admission, frame processing and retirement; this declaration groups their retained state.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work graph/receive/close establish continued peer/model reuse, not the class descriptor independently.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources graph/receive/close control acquisition and release; the class declaration adds no separate lifecycle transition.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation keeps queue and pending-request state in memory and reaches the process only through the Host and Connection operations it is given.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation keeps queue and pending-request state in memory and reaches the process only through the Host and the peer it is given.
  */
 export class TtscGraphSessionState {
-  private child: TtscGraphLinePeer.Connection | undefined;
+  private child: TtscGraphPeer | undefined;
   private nextId = 0;
   private readonly pending = new Map<number, Pending>();
   private queue: Promise<void> = Promise.resolve();
@@ -145,9 +145,9 @@ export class TtscGraphSessionState {
    * @evidence contracts/common.md#clear-and-simple-design The explicit close path reuses failChild/failPending cleanup instead of a second cancellation implementation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Disposing a session cannot trigger a compensating respawn or pretend outstanding requests succeeded.
    * @evidence contracts/common.md#meaningful-documentation Native prose documents idempotence, pending rejection and queued-request behavior.
-   * @evidence contracts/performance.md#efficient-algorithms Shutdown invokes the artifact host once and visits pending owners once; the actual peer adapter owns any native kill timer.
+   * @evidence contracts/performance.md#efficient-algorithms Shutdown invokes the artifact host once and visits pending owners once; the peer owns every limit of the child's end.
    * @evidence contracts/performance.md#reuse-equivalent-work Closure ends this owner's permission to reuse native Program, model and sidecars; subsequent graph calls reject.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The host retires artifact sidecars, pending listeners are removed, current model/shards are cleared and peer.close transfers reader/process disposal to its actual adapter.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The host retires artifact sidecars, pending listeners are removed, current model/shards are cleared and the peer's close releases the process with its streams.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation marks the state closed and calls the injected host and peer close operations; the process work lives there.
    */
   public close(): Promise<void> {
@@ -336,8 +336,9 @@ export class TtscGraphSessionState {
         signal.addEventListener("abort", pending.abort, { once: true });
       }
       this.pending.set(id, pending);
+      // A failed write is a loss of the peer, which settles this request.
       child.write(
-        `${JSON.stringify({
+        JSON.stringify({
           id,
           graphSnapshotVersion: GRAPH_SNAPSHOT_PROTOCOL_VERSION,
           // The store derives what grows with the project instead of reading
@@ -349,25 +350,15 @@ export class TtscGraphSessionState {
           // this client has no opinion. Omitted only before a child exists,
           // which no request reaches.
           artifacts: this.host.artifacts(),
-        })}\n`,
-        (error) => {
-          if (error === null || error === undefined) return;
-          if (this.pending.get(id) !== pending) return;
-          this.failChild(
-            child,
-            new LostPeerError(
-              `@ttsc/graph: could not request native snapshot: ${error.message}`,
-            ),
-          );
-        },
+        }),
       );
     });
   }
 
-  private ensureChild(): TtscGraphLinePeer.Connection {
+  private ensureChild(): TtscGraphPeer {
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
-    // A dead peer is retired by its exit or its failed write, never replaced
-    // here: its generation would outlive it.
+    // A dead peer is retired when its loss is told, never replaced here: its
+    // generation would outlive it.
     if (this.child !== undefined) return this.child;
     const child = this.host.open({
       line: (line) => {
@@ -377,20 +368,7 @@ export class TtscGraphSessionState {
           this.failChild(child, asError(error));
         }
       },
-      error: (error) =>
-        this.failChild(
-          child,
-          new LostPeerError(
-            `@ttsc/graph: native session failed: ${error.message}`,
-          ),
-        ),
-      exit: (code, signal) =>
-        this.failChild(
-          child,
-          new LostPeerError(
-            `@ttsc/graph: native session exited (code=${String(code)}, signal=${String(signal)})${stderrSuffix(child)}`,
-          ),
-        ),
+      failed: (error) => this.failChild(child, lossOf(child, error)),
     });
     this.child = child;
     return child;
@@ -412,10 +390,7 @@ export class TtscGraphSessionState {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Settlement removes exactly one pending entry and its abort listener; mismatch retirement clears this peer's current model/store and fails its pending owners.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation correlates a decoded envelope with its pending request in memory.
    */
-  public receive(
-    child: TtscGraphLinePeer.Connection,
-    response: ITtscGraphSnapshot,
-  ): void {
+  public receive(child: TtscGraphPeer, response: ITtscGraphSnapshot): void {
     if (this.child !== child) return;
     // The envelope's version is not the body's, and only the envelope has been
     // held to one so far. A producer can speak this protocol and still carry a
@@ -451,24 +426,21 @@ export class TtscGraphSessionState {
     this.settlePending(response.id, pending, response);
   }
 
-  private failChild(child: TtscGraphLinePeer.Connection, error: Error): void {
+  private failChild(child: TtscGraphPeer, error: Error): void {
     if (this.child !== child) return;
     this.child = undefined;
     this.current = undefined;
     this.shardStore = new TtscGraphShardStore();
-    child.close(false);
+    // Nothing of it is heard any more. Even an exited process must join its
+    // stdio before release is known.
+    const retirement = child.close();
     this.failPending(error, child);
-    // Even an exited process must join its stdio before release is known.
-    const retirement = Promise.resolve(child.close(true));
     this.retirements.add(retirement);
     const forget = () => void this.retirements.delete(retirement);
     void retirement.then(forget, forget);
   }
 
-  private failPending(
-    error: Error,
-    child?: TtscGraphLinePeer.Connection,
-  ): void {
+  private failPending(error: Error, child?: TtscGraphPeer): void {
     for (const [id, pending] of this.pending) {
       if (child === undefined || pending.child === child) {
         this.settlePending(id, pending, error);
@@ -543,7 +515,7 @@ export namespace TtscGraphSessionState {
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource itself; its actual implementation and state close control lifetime.
      * @evidenceExclude contracts/portability.md#os-neutral-implementation signature only: the implementer owns any path or process work.
      */
-    open(events: TtscGraphLinePeer.Events): TtscGraphLinePeer.Connection;
+    open(events: TtscGraphPeer.Events): TtscGraphPeer;
 
     /**
      * Decode one complete line with the installed generated envelope validator.
@@ -646,9 +618,21 @@ function abortDetail(reason: unknown): string {
   }
 }
 
-function stderrSuffix(child: TtscGraphLinePeer.Connection): string {
-  const stderr = child.stderr.trim();
-  return stderr === "" ? "" : `: ${stderr}`;
+/** Why a peer was lost, as a caller of this session reads it. */
+function lossOf(child: TtscGraphPeer, error: Error): LostPeerError {
+  const { exit } = child;
+  if (exit !== undefined) {
+    const stderr = child.stderr.trim();
+    return new LostPeerError(
+      `@ttsc/graph: native session exited (code=${String(exit.code)}, signal=${String(exit.signal)})${stderr === "" ? "" : `: ${stderr}`}`,
+    );
+  }
+  // A line that could not be written carries the error of the pipe.
+  return new LostPeerError(
+    error.cause instanceof Error
+      ? `@ttsc/graph: could not request native snapshot: ${error.cause.message}`
+      : `@ttsc/graph: native session failed: ${error.message}`,
+  );
 }
 
 function asError(error: unknown): Error {

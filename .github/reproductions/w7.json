@@ -492,5 +492,18 @@
       "prepare answers otherwise about --tsgo-args",
       "ttsc forwards --tsgo-args, which the compiler does not know"
     ]
+  },
+  {
+    "issue": 4047,
+    "tests": [
+      "tests/test-graph/src/features/test_ttscgraph_peer_hears_every_reply_whole.ts"
+    ],
+    "moved": {
+      "packages/graph/src/model/TtscGraphPeer.ts": "import { TtscGraphLinePeer } from \"./TtscGraphLinePeer\";\nexport const TtscGraphPeer = {\n  open: ({ args, binary }, { failed, line }, host) => {\n    const peer = TtscGraphLinePeer.open(\n      binary,\n      args,\n      { error: failed, exit: () => failed(new Error(\"exited\")), line },\n      { stderr: \"capture\" },\n      host,\n    );\n    return { write: (text) => peer.write(text, () => undefined) };\n  },\n};"
+    },
+    "failures": [
+      "a reply behind the exit came too late",
+      "a reply was cut in two"
+    ]
   }
 ]

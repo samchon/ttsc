@@ -12,20 +12,18 @@ import {
 import { GraphHost } from "../../../../packages/graph/src/internal/GraphHost";
 import { GraphProcessTrace } from "../../../../packages/graph/src/internal/GraphProcessTrace";
 import { TestProject } from "../../../utils/src/TestProject";
-import { expireTimer } from "../../../utils/src/internal/expireTimer";
 import { SuppliedChild } from "./internal/suppliedGraphHost";
 
 /**
  * Verifies the graph's own host is the process it runs in, and changes nothing
  * of what that process is asked for or answers.
  *
- * Every other case supplies its host, so a fault of this thin adapter, such as
- * a timer that cannot be withdrawn, would reach only installed programs.
+ * Every other case supplies its host, so a fault of this thin adapter would
+ * reach only installed programs.
  *
  * 1. Compare what the host states with Node's own values and the package's files.
- * 2. Schedule two tasks, withdraw one and end the period of the other. Ask for the
- *    temporary directory of a project beside the system's own, and of one that
- *    holds it.
+ * 2. Ask for the temporary directory of a project beside the system's own, and of
+ *    one that holds it.
  * 3. Put the host over a supplied process: start programs that run, end, fail late
  *    and cannot start, leave a task for the exit, write to each stream, record
  *    a status and exit.
@@ -34,8 +32,8 @@ import { SuppliedChild } from "./internal/suppliedGraphHost";
  *    start nothing over the process's own edge.
  *
  * @evidence contracts/testing.md#behavioral-verification The production host and its process observer run over a supplied edge, down to the two calls that start a program.
- * @evidence contracts/testing.md#independent-expectations Node's process object, the page in the package's source, the timer order and the supplied objects themselves state each expected value.
- * @evidence contracts/testing.md#distinguishing-cases A withdrawn task was scheduled before the one that runs, so it would run in its place. A start that throws, a child that reports an error, one a signal ends and one that exits each reach the caller unchanged, whatever the observer does.
+ * @evidence contracts/testing.md#independent-expectations Node's process object, the page in the package's source and the supplied objects themselves state each expected value.
+ * @evidence contracts/testing.md#distinguishing-cases A start that throws, a child that reports an error, one a signal ends and one that exits each reach the caller unchanged, whatever the observer does.
  * @evidence contracts/testing.md#execution-ownership Runs in the test process, whose own listeners, status and streams stay untouched. No program is started, and the observer writes below a temporary directory.
  */
 export async function test_graph_native_host_is_this_process(): Promise<void> {
@@ -55,13 +53,6 @@ export async function test_graph_native_host_is_this_process(): Promise<void> {
   assert.ok(first instanceof CapabilityPluginResolver);
   assert.notEqual(first, second);
   await Promise.all([first.close(), second.close()]);
-
-  const ran: string[] = [];
-  const withdraw = native.schedule(() => ran.push("withdrawn"), 5);
-  native.schedule(() => ran.push("due"), 5);
-  withdraw();
-  await expireTimer(5);
-  assert.deepEqual(ran, ["due"]);
 
   const project = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-graph-native-host-"),

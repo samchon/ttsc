@@ -13,7 +13,7 @@ import type {
 /**
  * Everything the graph launchers, loader and sessions ask of the machine they
  * run on. `GraphHost.NATIVE` answers with this process; a caller that supplies
- * another host decides every program's answer, the platform and the clock.
+ * another host decides every program's answer and the platform.
  *
  * @evidence contracts/common.md#principled-implementation Each member is one outside effect an entry point performs, so no decision about its result is made here.
  * @evidence contracts/common.md#clear-and-simple-design One value carries the whole edge from an entry point to the owners that use it.
@@ -120,20 +120,6 @@ export interface IGraphHost {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns what its task holds until the exit.
    */
   readonly atExit: (task: () => void) => void;
-
-  /**
-   * Run a task later, and return how to withdraw it.
-   *
-   * @evidence contracts/common.md#principled-implementation Every limit of a session is a scheduled task, so one clock decides all of them.
-   * @evidence contracts/common.md#clear-and-simple-design The withdrawal is the result itself, so no timer type crosses the edge.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The delay is the caller's and is passed on unchanged.
-   * @evidence contracts/common.md#meaningful-documentation The comment states the effect and the meaning of the result.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation A delay in milliseconds has no form of a platform.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only and chooses no strategy.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only and shares no work.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The result withdraws the task, so its owner can release it before it runs.
-   */
-  readonly schedule: (task: () => void, milliseconds: number) => () => void;
 
   /** The input an MCP client writes its requests to. */
   readonly stdin: Readable;

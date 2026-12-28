@@ -37,8 +37,11 @@
   {
     "issue": 3626,
     "tests": [
-      "tests/test-graph/src/features/test_ttscgraph_line_peer_owns_its_program_to_the_end.ts"
+      "tests/test-graph/src/features/test_ttscgraph_peer_tells_a_refused_start.ts"
     ],
+    "moved": {
+      "packages/graph/src/model/TtscGraphPeer.ts": "import { TtscGraphLinePeer } from \"./TtscGraphLinePeer\";\nexport const TtscGraphPeer = {\n  open: ({ args, binary }, { failed, line }, host) => {\n    const peer = TtscGraphLinePeer.open(\n      binary,\n      args,\n      { error: failed, exit: () => failed(new Error(\"exited\")), line },\n      { stderr: \"capture\" },\n      host,\n    );\n    return { write: (text) => peer.write(text, () => undefined) };\n  },\n};"
+    },
     "failures": ["a refused start ended its caller"]
   },
   {

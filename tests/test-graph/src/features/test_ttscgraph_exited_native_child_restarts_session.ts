@@ -59,11 +59,11 @@ export async function test_ttscgraph_exited_native_child_restarts_session(): Pro
           const active = session.graph();
           void active.catch(() => undefined);
           const port = await admitted(ports);
-          port.events.exit(code, signal);
+          port.die(code, signal);
           await assert.rejects(active, {
             message: `@ttsc/graph: native session exited (code=${code}, signal=${signal})`,
           });
-          assert.deepEqual(port.retirement, [false, true]);
+          assert.equal(port.closed, 1);
           const recovered = session.graph();
           let settled = false;
           void recovered.then(
@@ -88,17 +88,17 @@ export async function test_ttscgraph_exited_native_child_restarts_session(): Pro
   for (const [name, die, message] of [
     [
       "a crash",
-      (port) => port.events.exit(null, "SIGSEGV"),
+      (port) => port.die(null, "SIGSEGV"),
       "@ttsc/graph: native session exited (code=null, signal=SIGSEGV)",
     ],
     [
       "a broken pipe",
-      (port) => port.events.error(new Error("write EPIPE")),
+      (port) => port.events.failed(new Error("write EPIPE")),
       "@ttsc/graph: native session failed: write EPIPE",
     ],
     [
       "a refused write",
-      (port) => port.written(new Error("write EPIPE")),
+      (port) => port.unwritten(new Error("write EPIPE")),
       "@ttsc/graph: could not request native snapshot: write EPIPE",
     ],
   ] as [string, (port: StatePort) => void, string][])
@@ -151,7 +151,7 @@ export async function test_ttscgraph_exited_native_child_restarts_session(): Pro
     );
     const active = session.graph();
     void active.catch(() => undefined);
-    (await admitted(ports)).events.exit(1, null);
+    (await admitted(ports)).die(1, null);
     await assert.rejects(active);
     const waiting = session.graph();
     void waiting.catch(() => undefined);
@@ -171,7 +171,7 @@ export async function test_ttscgraph_exited_native_child_restarts_session(): Pro
       const active = session.graph();
       void active.catch(() => undefined);
       const dead = await admitted(ports);
-      dead.events.exit(1, null);
+      dead.die(1, null);
       await assert.rejects(active);
       let settled = false;
       const next = session.graph().finally(() => (settled = true));

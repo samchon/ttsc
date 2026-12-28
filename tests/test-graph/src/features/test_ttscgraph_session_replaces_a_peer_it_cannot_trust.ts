@@ -24,15 +24,14 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  *    contradicting envelopes, bodies of another schema, refused transactions, a
  *    refused delta on a committed generation, a line that is not JSON, a failed
  *    write, transport or process, and an abort.
- * 2. Require the failure's own message and the port retired (reader detached, then
- *    stdio joined).
+ * 2. Require the failure's own message and the port retired once.
  * 3. Request again, answer the second port with a sequence-one transaction, and
  *    require an empty node list and exactly two opened ports.
  * 4. For a well-formed error reply, require the "boom" rejection, the port still
  *    live with no retirement, and the next request answered on the same port.
  *
- * @evidence contracts/testing.md#behavioral-verification TtscGraphSessionState must reject graph() with each row's literal message, retire that port as close(false) then close(true) with live false, open a second port for the next graph() and resolve it from a sequence-one transaction to a model with no nodes. A mode "error" envelope carrying an error and no body must reject graph() with "@ttsc/graph: boom" while the port stays live with no retirement and answers the next graph().
- * @evidence contracts/testing.md#independent-expectations The envelopes, corrupted fields, the non-JSON line and the reason whose toString throws are authored from the serve response grammar; messages, the retirement sequence [false, true], the empty node list and the port counts are literals. Digests and generations of the transactions are pinned literals in sessionTransactions, so no product hasher decides which check fires.
+ * @evidence contracts/testing.md#behavioral-verification TtscGraphSessionState must reject graph() with each row's literal message, close that port once, open a second port for the next graph() and resolve it from a sequence-one transaction to a model with no nodes. A mode "error" envelope carrying an error and no body must reject graph() with "@ttsc/graph: boom" while the port stays live with no retirement and answers the next graph().
+ * @evidence contracts/testing.md#independent-expectations The envelopes, corrupted fields, the non-JSON line and the reason whose toString throws are authored from the serve response grammar; messages, the one close, the empty node list and the port counts are literals. Digests and generations of the transactions are pinned literals in sessionTransactions, so no product hasher decides which check fires.
  * @evidence contracts/testing.md#distinguishing-cases Each transaction row corrupts one field and leaves every earlier check valid: the generation, one upsert digest, a config the universe lists twice, and a manifest key a delta repeats. That delta follows a committed generation, so its successor's sequence one is accepted only by a reset store. The changed response in unchanged mode and the error beside a snapshot are valid in every other member, so each isolates one check. The abort lands after the write, where a queued one would not retire the peer; the unprintable reason must not stop the cleanup. The two foreign schemas differ from a valid body in that number alone. An unknown request id, a queued abort and the release of an exited child belong to siblings.
  * @evidence contracts/testing.md#execution-ownership This exported src/features entry runs the owning session state and shard store with recorded line ports in the test process, without a native child, installation or product serializer. Only the non-JSON line passes TtscGraphProtocol.decode, which it fails at JSON.parse; the other rows deliver typed envelopes to receive.
  */
@@ -177,19 +176,19 @@ export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): 
     [
       "request that could not be written",
       /could not request native snapshot: write EPIPE/,
-      ({ port }) => port.written(new Error("write EPIPE")),
+      ({ port }) => port.unwritten(new Error("write EPIPE")),
     ],
     [
       "transport failure",
       /native session failed: spawn ENOENT/,
-      ({ port }) => port.events.error(new Error("spawn ENOENT")),
+      ({ port }) => port.events.failed(new Error("spawn ENOENT")),
     ],
     [
       "exit with last words",
       /native session exited \(code=null, signal=SIGKILL\): out of memory$/,
       ({ port }) => {
         port.diagnostic = "out of memory\n";
-        port.events.exit(null, "SIGKILL");
+        port.die(null, "SIGKILL");
       },
     ],
     [
@@ -255,10 +254,8 @@ export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): 
         error: "boom",
       });
       await assert.rejects(active, /@ttsc\/graph: boom/);
-      // The outcome of a write whose request was answered decides nothing.
-      port.written(new Error("write EPIPE"));
       assert.equal(port.live, true);
-      assert.deepEqual(port.retirement, []);
+      assert.equal(port.closed, 0);
       const next = session.graph();
       void next.catch(() => undefined);
       await admitted(ports, 2);
