@@ -20,8 +20,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * A real project of two sources whose compiler is supplied. The compiler marks
  * each source it reads, and the project records every request for it.
+ * `observed` replaces operations through which the project is read.
  */
-export function createSuppliedCompilerProject() {
+export function createSuppliedCompilerProject(
+  observed: Partial<TtscTransformFilesystemOperations> = {},
+) {
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-unplugin-generation-"),
   );
@@ -90,6 +93,7 @@ export function createSuppliedCompilerProject() {
     watch: () => {
       throw new Error("no notifications");
     },
+    ...observed,
   };
   const caches: TtscTransformCache[] = [];
   /** One host process: a cache of its own and what it is asked for. */
