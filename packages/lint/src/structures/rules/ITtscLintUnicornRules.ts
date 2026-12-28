@@ -101,8 +101,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/consistent-existence-index-check"?: TtscLintRuleSetting;
 
   /**
-   * Hoist function declarations to the highest scope that does not capture any
-   * outer variables.
+   * Report a function that captures nothing from the scope around it and can
+   * move out of it.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/consistent-function-scoping.md
    */
@@ -135,15 +135,17 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Require a non-empty `message` argument when constructing a built-in
-   * `Error`.
+   * `Error`. A message that is an array, an object or a constant other than a
+   * text is reported too.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/error-message.md
    */
   "unicorn/error-message"?: TtscLintRuleSetting;
 
   /**
-   * Require consistent case for escape sequences (`\xA9` over `\xa9`, `\u00B5`
-   * over `\u00b5`).
+   * Require uppercase values in the escape sequences of strings, templates and
+   * regular expressions (`\xA9` over `\xa9`, `\u00B5` over `\u00b5`). A regular
+   * expression also has control letters (`\cJ` over `\cj`).
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/escape-case.md
    */
@@ -338,7 +340,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-for-loop"?: TtscLintRuleSetting;
 
   /**
-   * Prefer Unicode escape (`\u00A9`) over hexadecimal escape (`\xA9`).
+   * Prefer Unicode escape (`\u00A9`) over hexadecimal escape (`\xA9`) in
+   * strings, templates and regular expressions.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-hex-escape.md
    */
@@ -652,9 +655,10 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Report `Promise.resolve` / `Promise.reject` calls that an async function
-   * returns or an async generator yields, also as the body of an arrow. The
-   * suggestion does not certify scheduling, overridden Promise methods or
-   * rejection-reason equivalence.
+   * returns or an async generator yields, also as the body of an arrow. A
+   * callback written in `then`, `catch` or `finally` counts like an async
+   * function. The suggestion does not certify scheduling, overridden Promise
+   * methods or rejection-reason equivalence.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/no-useless-promise-resolve-reject.md
    */
@@ -719,8 +723,11 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-add-event-listener"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Array#find` over `filter(...)[0]`. A `filter` of a library such as
-   * lodash, or with an argument that is no callback, is ignored.
+   * Prefer `Array#find` over a `filter(...)` of which one element is read. It
+   * reports `[0]`, `at(0)` and `shift()`, `at(-1)` and `pop()` in favor of
+   * `findLast`, the destructuring `[x] = list.filter(f)`, and a variable whose
+   * every use reads the first element. A `filter` of a library such as lodash,
+   * or with an argument that is no callback, is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-array-find.md
    */
@@ -752,17 +759,22 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `Array#some` over `filter(...).length > 0` or a nonzero-length
-   * comparison. The always-true `length >= 0` is excluded. So is a `filter` of
-   * a library such as lodash, or with an argument that is no callback.
+   * comparison, over a `find(...)` or `findLast(...)` that is only tested or
+   * compared with `undefined`, and over a comparison of `findIndex(...)` or
+   * `findLastIndex(...)` with `-1` or `0` that only asks for the presence. The
+   * always-true `length >= 0` is excluded. So is a method of a library such as
+   * lodash, or with an argument that is no callback.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-array-some.md
    */
   "unicorn/prefer-array-some"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Array#at` / `String#at` over index arithmetic from the end. A write
-   * and the lists without such a method, `arguments`, `children` and
-   * `childNodes`, are ignored.
+   * Prefer `Array#at` / `String#at` over index arithmetic from the end, as in
+   * `list[list.length - 1]` and `text.charAt(text.length - 1)`, over one
+   * element of a slice from the end, as in `list.slice(-1)[0]`, and over
+   * `_.last(list)`. A write and the lists without such a method, `arguments`,
+   * `children` and `childNodes`, are ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-at.md
    */
@@ -798,7 +810,8 @@ export interface ITtscLintUnicornRules {
   /**
    * Prefer `Element#classList.toggle(name, condition)` over manual `add` /
    * `remove` branches of an `if` or a conditional expression. Both have to read
-   * the same element and class without a call.
+   * the same element and class without a call. The choice of the method,
+   * `classList[on ? "add" : "remove"](name)`, is reported too.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-classlist-toggle.md
    */
@@ -813,7 +826,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-code-point"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Date.now()` over `new Date().getTime()` / `+new Date()`.
+   * Prefer `Date.now()` over `new Date().getTime()` / `+new Date()` and over
+   * every other conversion of a `new Date()` to a number: `valueOf()`,
+   * `Number()`, `BigInt()`, unary `-` and the operators `-`, `*`, `/`, `%` and
+   * `**`.
    *
    * Only zero-argument Date construction is considered. Explicit arguments
    * select another instant and are retained.
@@ -840,8 +856,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-dom-node-append"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Element#dataset` over `getAttribute` / `setAttribute` for `data-*`
-   * attributes.
+   * Prefer `Element#dataset` over `getAttribute`, `setAttribute`,
+   * `removeAttribute` and `hasAttribute` for `data-*` attributes. An awaited
+   * `getAttribute`, which belongs to a browser driver, is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-dom-node-dataset.md
    */
@@ -855,7 +872,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-dom-node-remove"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Node#textContent` over `HTMLElement#innerText`.
+   * Prefer `Node#textContent` over `HTMLElement#innerText`, also in a
+   * destructuring such as `const { innerText } = element`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-dom-node-text-content.md
    */
@@ -892,8 +910,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-global-this"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `import.meta.dirname` / `import.meta.filename` over `fileURLToPath`
-   * workarounds.
+   * Prefer `import.meta.dirname` / `import.meta.filename` over
+   * `fileURLToPath(import.meta.url)`, `fileURLToPath(new URL(".",
+   * import.meta.url))` and `path.dirname(...)` of the file name of the module.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-import-meta-properties.md
    */
@@ -901,7 +920,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `String#includes` / `Array#includes` over comparisons of
-   * `indexOf(...)` with `-1` or `0`. `_.indexOf(list, x)` is ignored.
+   * `indexOf(...)` or `lastIndexOf(...)` with `-1` or `0`, and over `some(x =>
+   * x === value)`. `_.indexOf(list, x)` is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-includes.md
    */
@@ -924,10 +944,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-keyboard-event-key"?: TtscLintRuleSetting;
 
   /**
-   * Suggest logical operators for `a ? a : b` shapes. This textual baseline
-   * does not prove stable reads: a logical operator evaluates a once, while the
-   * ternary can evaluate it twice. Authors choose truthiness or nullish
-   * behavior; no edit is supplied.
+   * Suggest logical operators for `a ? a : b` and `!a ? b : a` shapes. This
+   * textual baseline does not prove stable reads: a logical operator evaluates
+   * a once, while the ternary can evaluate it twice. Authors choose truthiness
+   * or nullish behavior; no edit is supplied.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-logical-operator-over-ternary.md
    */
@@ -977,7 +997,9 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer the bare `String` / `Number` / `Boolean` / `BigInt` functions over
-   * `x => String(x)` arrow wrappers.
+   * `x => String(x)` and every other function that only wraps one. A callback
+   * `x => x` of `filter`, `find`, `some` and the other testing methods is
+   * reported in favor of `Boolean`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-native-coercion-functions.md
    */
@@ -989,15 +1011,18 @@ export interface ITtscLintUnicornRules {
    *
    * The length must belong to the same structural receiver. The indexes are
    * both arguments of slice/subarray and the first one of splice/toSpliced/at.
-   * For offsets larger than length, authors must check their intended bounds
-   * because the two spellings can select different positions.
+   * A borrowed method, as in `Array.prototype.slice.call(arr, arr.length - 1)`,
+   * is reported too. For offsets larger than length, authors must check their
+   * intended bounds because the two spellings can select different positions.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-negative-index.md
    */
   "unicorn/prefer-negative-index"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `node:fs` / `node:path` / etc. over the bare Node builtin specifier.
+   * Prefer `node:fs` / `node:path` / etc. over the bare Node builtin specifier
+   * in imports, exports, `import(...)` as a call or a type, `require(...)` and
+   * `process.getBuiltinModule(...)`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-node-protocol.md
    */
@@ -1098,8 +1123,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-simple-condition-first"?: TtscLintRuleSetting;
 
   /**
-   * Prefer a single `push` / `unshift` with multiple arguments over consecutive
-   * calls. EventTarget listener methods are not variadic and are excluded.
+   * Prefer a single `push`, `unshift`, `classList.add`, `classList.remove` or
+   * `importScripts` with multiple arguments over consecutive calls. A `push` of
+   * a stream is ignored. EventTarget listener methods are not variadic and are
+   * excluded.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-single-call.md
    */
@@ -1158,8 +1185,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-string-trim-start-end"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `structuredClone(x)` over `JSON.parse(JSON.stringify(x))` for deep
-   * cloning.
+   * Prefer `structuredClone(x)` over `JSON.parse(JSON.stringify(x))` and
+   * `_.cloneDeep(x)` for deep cloning.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-structured-clone.md
    */
@@ -1176,18 +1203,19 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer a ternary over `if` / `else` whose two branches differ only in the
-   * right-hand side of a common assignment, `return`, or `throw`. An `else if`
-   * chain and a branch that already holds a ternary are ignored.
+   * right-hand side of a common assignment or in the value of a `return`,
+   * `throw`, `await` or `yield`. An `else if` chain and a branch that already
+   * holds a ternary are ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-ternary.md
    */
   "unicorn/prefer-ternary"?: TtscLintRuleSetting;
 
   /**
-   * Prefer top-level `await` over `.then` chains, async IIFEs and bare calls of
-   * an async function of the file in ES modules. A promise that is awaited,
-   * kept in a variable, discarded by `void`, or passed to `Promise.all` and its
-   * siblings is ignored.
+   * Prefer top-level `await` over `.then`, `.catch` and `.finally` chains,
+   * async IIFEs and bare calls of an async function of the file in ES modules.
+   * A promise that is awaited, kept in a variable, discarded by `void`, or
+   * passed to `Promise.all` and its siblings is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/prefer-top-level-await.md
    */
@@ -1271,8 +1299,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/string-content"?: TtscLintRuleOptionsSetting<ITtscLintUnicornStringContentRuleOptions>;
 
   /**
-   * Enforce a consistent presence/absence of `{}` braces around `case` clauses
-   * inside `switch`.
+   * Require `{}` braces around the statements of a `case` or `default` clause,
+   * and reject them in an empty one.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/v64.0.0/docs/rules/switch-case-braces.md
    */

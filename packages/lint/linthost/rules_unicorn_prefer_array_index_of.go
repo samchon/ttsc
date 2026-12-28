@@ -24,8 +24,8 @@ func (unicornPreferArrayIndexOf) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornPreferArrayIndexOf) Check(ctx *Context, node *shimast.Node) {
-  callee, arguments := node.Expression(), node.Arguments()
-  if callee.Kind != shimast.KindPropertyAccessExpression || len(arguments) != 1 || hasQuestionDot(node) {
+  callee := node.Expression()
+  if callee.Kind != shimast.KindPropertyAccessExpression {
     return
   }
   method := identifierText(callee.Name())
@@ -38,45 +38,50 @@ func (unicornPreferArrayIndexOf) Check(ctx *Context, node *shimast.Node) {
   default:
     return
   }
-  fn := stripParens(arguments[0])
-  switch fn.Kind {
-  case shimast.KindArrowFunction:
-  case shimast.KindFunctionExpression:
-    if fn.AsFunctionExpression().AsteriskToken != nil {
-      return
-    }
-  default:
-    return
+  if unicornSearchesForOneValue(ctx, node) {
+    ctx.Report(node, "Prefer `Array#"+replacement+"()` over `Array#"+method+"(x => x === value)`.")
   }
-  if hasModifier(fn, shimast.KindAsyncKeyword) || len(fn.Parameters()) != 1 {
-    return
+}
+
+// unicornSearchesForOneValue reports whether the only argument of call is a
+// callback that compares its parameter by `===` with a value from outside it.
+func unicornSearchesForOneValue(ctx *Context, call *shimast.Node) bool {
+  arguments := call.Arguments()
+  if len(arguments) != 1 || hasQuestionDot(call) {
+    return false
+  }
+  fn := stripParens(arguments[0])
+  if fn.Kind != shimast.KindArrowFunction && fn.Kind != shimast.KindFunctionExpression || isGeneratorFunction(fn) ||
+    hasModifier(fn, shimast.KindAsyncKeyword) || len(fn.Parameters()) != 1 {
+    return false
   }
   parameter := fn.Parameters()[0].AsParameterDeclaration()
   name := identifierText(parameter.Name())
   if name == "" || parameter.DotDotDotToken != nil || parameter.Initializer != nil {
-    return
+    return false
   }
-  comparison := unicornPreferArrayIndexOfBodyExpression(fn.Body())
-  if comparison == nil || comparison.OperatorToken.Kind != shimast.KindEqualsEqualsEqualsToken {
-    return
+  body := unicornOnlyReturnedValue(fn.Body())
+  if body == nil || body.Kind != shimast.KindBinaryExpression {
+    return false
+  }
+  comparison := body.AsBinaryExpression()
+  if comparison.OperatorToken.Kind != shimast.KindEqualsEqualsEqualsToken {
+    return false
   }
   value := comparison.Right
   if identifierText(stripParens(comparison.Left)) != name {
     if identifierText(stripParens(value)) != name {
-      return
+      return false
     }
     value = comparison.Left
   }
-  if unicornReadsItsCallback(ctx, value, fn) {
-    return
-  }
-  ctx.Report(node, "Prefer `Array#"+replacement+"()` over `Array#"+method+"(x => x === value)`.")
+  return !unicornReadsItsCallback(ctx, value, fn)
 }
 
-// unicornPreferArrayIndexOfBodyExpression normalizes the function body to
-// the comparison expression: a concise arrow body returns its expression,
-// a block body with a single `return expr;` returns the expression.
-func unicornPreferArrayIndexOfBodyExpression(body *shimast.Node) *shimast.BinaryExpression {
+// unicornOnlyReturnedValue returns the value of a function body that does
+// nothing but return it: the expression body of an arrow, or the value of the
+// `return` that is alone in a block. It returns nil for any other body.
+func unicornOnlyReturnedValue(body *shimast.Node) *shimast.Node {
   if body == nil {
     return nil
   }
@@ -87,11 +92,7 @@ func unicornPreferArrayIndexOfBodyExpression(body *shimast.Node) *shimast.Binary
     }
     body = statements[0].AsReturnStatement().Expression
   }
-  body = stripParens(body)
-  if body == nil || body.Kind != shimast.KindBinaryExpression {
-    return nil
-  }
-  return body.AsBinaryExpression()
+  return stripParens(body)
 }
 
 // unicornReadsItsCallback reports whether value, an expression in the body of

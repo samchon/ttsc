@@ -7,7 +7,8 @@
 //
 // AST-only: visit each `CallExpression`, match `JSON.parse(arg)` whose
 // single `arg` is itself a `JSON.stringify(x)` call with no replacer. Both
-// gates lock the receiver to the global `JSON`.
+// gates lock the receiver to the global `JSON`. `_.cloneDeep(x)` and
+// `lodash.cloneDeep(x)` are found by these names.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-structured-clone.md
 package linthost
 
@@ -22,6 +23,14 @@ func (unicornPreferStructuredClone) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornPreferStructuredClone) Check(ctx *Context, node *shimast.Node) {
+  if receiver, method, ok := propertyAccessParts(node.Expression()); ok && method == "cloneDeep" {
+    arguments := node.Arguments()
+    if name := identifierText(stripParens(receiver)); (name == "_" || name == "lodash") && len(arguments) == 1 &&
+      arguments[0].Kind != shimast.KindSpreadElement && !hasQuestionDot(node) {
+      ctx.Report(node, "Prefer `structuredClone(x)` over `_.cloneDeep(x)`.")
+    }
+    return
+  }
   text := plainJSONArgument(ctx, node, "parse")
   if text == nil || plainJSONArgument(ctx, text, "stringify") == nil {
     return

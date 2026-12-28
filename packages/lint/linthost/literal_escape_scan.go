@@ -23,8 +23,8 @@ package linthost
 
 // literalEscape is one numeric escape sequence found in raw literal source.
 // `Prefix` is the character introducing it (`x` for `\xHH`, `u` for both
-// `\uHHHH` and `\u{HEX...}`) and `Digits` is its hex payload with the `\u{`
-// / `}` brackets stripped.
+// `\uHHHH` and `\u{HEX...}`, `c` for `\cX`) and `Digits` is its payload with
+// the `\u{` / `}` brackets stripped.
 type literalEscape struct {
   Prefix byte
   Digits string
@@ -69,13 +69,18 @@ func hasActiveLiteralEscape(text string, match func(escape literalEscape) bool) 
 // literalEscapeAt parses the escape sequence opened at `text[0]`, the byte
 // right after an active backslash. It recognizes exactly the three numeric
 // forms of upstream's `x[\dA-Fa-f]{2}|u[\dA-Fa-f]{4}|u{[\dA-Fa-f]+}`
-// alternation; any other escape (`\n`, `\\`, `\$`, a line continuation, an
-// identifier escape) is not a numeric escape and fails the parse.
+// alternation, and the control letter `c[A-Za-z]`, which is an escape only in a
+// regular expression. Any other escape (`\n`, `\\`, `\$`, a line continuation,
+// an identifier escape) fails the parse.
 func literalEscapeAt(text string) (literalEscape, bool) {
   if text == "" {
     return literalEscape{}, false
   }
   switch text[0] {
+  case 'c':
+    if len(text) > 1 && (text[1]|0x20) >= 'a' && (text[1]|0x20) <= 'z' {
+      return literalEscape{Prefix: 'c', Digits: text[1:2]}, true
+    }
   case 'x':
     if digits, ok := literalEscapeDigits(text[1:], 2); ok {
       return literalEscape{Prefix: 'x', Digits: digits}, true

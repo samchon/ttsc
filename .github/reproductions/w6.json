@@ -183,5 +183,35 @@
     ],
     "revert": ["website/compiler/cmd/playground/typia_plugin.go"],
     "failures": ["relative: status 0"]
+  },
+  {
+    "issue": 3716,
+    "tests": [
+      "packages/lint/linthost/unicorn_rules_report_every_form_of_their_upstream_test.go"
+    ],
+    "failures": [
+      "unicorn/escape-case on",
+      "unicorn/error-message on",
+      "unicorn/no-hex-escape on",
+      "unicorn/no-useless-promise-resolve-reject on",
+      "unicorn/prefer-array-find on",
+      "unicorn/prefer-array-some on",
+      "unicorn/prefer-at on",
+      "unicorn/prefer-classlist-toggle on",
+      "unicorn/prefer-date-now on",
+      "unicorn/prefer-dom-node-dataset on",
+      "unicorn/prefer-dom-node-text-content on",
+      "unicorn/prefer-import-meta-properties on",
+      "unicorn/prefer-includes on",
+      "unicorn/prefer-logical-operator-over-ternary on",
+      "unicorn/prefer-native-coercion-functions on",
+      "unicorn/prefer-negative-index on",
+      "unicorn/prefer-node-protocol on",
+      "unicorn/prefer-single-call on",
+      "unicorn/prefer-structured-clone on",
+      "unicorn/prefer-ternary on",
+      "unicorn/prefer-top-level-await on",
+      "unicorn/switch-case-braces on"
+    ]
   }
 ]

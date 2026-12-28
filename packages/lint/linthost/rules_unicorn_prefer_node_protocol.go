@@ -5,7 +5,8 @@
 // enforces explicit built-in spelling supported by modern Node releases.
 //
 // AST-only: visit imports, `export … from`, `import x = require(...)`,
-// `import(...)` and `require(...)`. All reduce to a
+// `import(...)`, the type `import("...")`, `require(...)` and
+// `process.getBuiltinModule(...)`. All reduce to a
 // single string-literal specifier compared against the allowlist of
 // Node built-in module names; matching specifiers (without the
 // `node:` prefix) fire on the literal node itself so the diagnostic
@@ -82,6 +83,7 @@ func (unicornPreferNodeProtocol) Visits() []shimast.Kind {
     shimast.KindImportDeclaration,
     shimast.KindExportDeclaration,
     shimast.KindExternalModuleReference,
+    shimast.KindImportType,
     shimast.KindCallExpression,
   }
 }
@@ -94,11 +96,15 @@ func (unicornPreferNodeProtocol) Check(ctx *Context, node *shimast.Node) {
     specifier = node.AsExportDeclaration().ModuleSpecifier
   case shimast.KindExternalModuleReference:
     specifier = node.Expression()
+  case shimast.KindImportType:
+    if argument := node.AsImportTypeNode().Argument; argument != nil && argument.Kind == shimast.KindLiteralType {
+      specifier = argument.AsLiteralTypeNode().Literal
+    }
   case shimast.KindCallExpression:
     arguments := node.Arguments()
     callee := node.Expression()
     if len(arguments) == 0 || callee.Kind != shimast.KindImportKeyword &&
-      (!readsRequire(callee) || len(arguments) != 1) {
+      (len(arguments) != 1 || !readsRequire(callee) && !unicornReadsGetBuiltinModule(ctx, node)) {
       return
     }
     specifier = arguments[0]
@@ -107,6 +113,14 @@ func (unicornPreferNodeProtocol) Check(ctx *Context, node *shimast.Node) {
     return
   }
   ctx.Report(specifier, "Prefer `node:` protocol when importing Node built-ins.")
+}
+
+// unicornReadsGetBuiltinModule reports whether call is
+// `process.getBuiltinModule(…)`.
+func unicornReadsGetBuiltinModule(ctx *Context, call *shimast.Node) bool {
+  callee := stripParens(call.Expression())
+  receiver, method, ok := propertyAccessParts(callee)
+  return ok && method == "getBuiltinModule" && !hasQuestionDot(call) && !hasQuestionDot(callee) && readsProcess(ctx, receiver)
 }
 
 func init() {

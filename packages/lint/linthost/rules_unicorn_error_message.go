@@ -5,11 +5,13 @@
 // a non-empty message.
 //
 // AST-only: visit each `new Error(...)` and `Error(...)`, match the callee
-// against the built-in Error allowlist, then inspect the message argument:
-// the second one of `AggregateError`, whose first holds the errors, and the
-// first one of every other. A missing message fires, and so does an empty
-// string literal (`new Error("")`). A dynamic message and a spread before it
-// are out of scope because the rule cannot prove what they hold.
+// against the built-in Error allowlist, then inspect the message argument: the
+// second one of `AggregateError`, whose first holds the errors, the third one of
+// `SuppressedError`, which follows two errors, and the first one of every other.
+// A missing message fires, and so does one that the file shows to be empty or no
+// string: a literal, an array, an object, `undefined`, or a name that stands for
+// such a constant. A dynamic message and a spread before it are out of scope
+// because the rule cannot prove what they hold.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/error-message.md
 package linthost
 
@@ -20,14 +22,15 @@ import (
 )
 
 var unicornErrorMessageBuiltinNames = map[string]struct{}{
-  "Error":          {},
-  "TypeError":      {},
-  "RangeError":     {},
-  "SyntaxError":    {},
-  "ReferenceError": {},
-  "EvalError":      {},
-  "URIError":       {},
-  "AggregateError": {},
+  "Error":           {},
+  "TypeError":       {},
+  "RangeError":      {},
+  "SyntaxError":     {},
+  "ReferenceError":  {},
+  "EvalError":       {},
+  "URIError":        {},
+  "AggregateError":  {},
+  "SuppressedError": {},
 }
 
 type unicornErrorMessage struct{}
@@ -42,8 +45,11 @@ func (unicornErrorMessage) Check(ctx *Context, node *shimast.Node) {
     return
   }
   index := 0
-  if name == "AggregateError" {
+  switch name {
+  case "AggregateError":
     index = 1
+  case "SuppressedError":
+    index = 2
   }
   // `new Error` has no argument list at all.
   arguments := node.Arguments()
@@ -52,13 +58,24 @@ func (unicornErrorMessage) Check(ctx *Context, node *shimast.Node) {
   }) {
     return
   }
-  if index < len(arguments) {
-    message := stripParens(arguments[index])
-    if !isStringLikeLiteral(message) || stringLiteralText(message) != "" {
-      return
-    }
+  if index < len(arguments) && !unicornIsNoErrorMessage(ctx, arguments[index]) {
+    return
   }
   ctx.Report(node, "Pass an error message to the `Error` constructor.")
+}
+
+// unicornIsNoErrorMessage reports whether the file shows that message is empty
+// or no string.
+func unicornIsNoErrorMessage(ctx *Context, message *shimast.Node) bool {
+  switch unwrapReferenceExpression(message).Kind {
+  case shimast.KindArrayLiteralExpression, shimast.KindObjectLiteralExpression:
+    return true
+  }
+  if readsUndefined(message) {
+    return true
+  }
+  text, kind, known := constantValue(ctx, message)
+  return known && (kind != "string" || text == "")
 }
 
 func init() {

@@ -1,8 +1,9 @@
 // unicorn/prefer-ternary: when the two branches of an `if`/`else` differ only
-// in the value they return, throw or assign to one target, `return cond ? a : b`
-// says it once.
+// in the value they return, throw, await, yield or assign to one target,
+// `return cond ? a : b` says it once.
 //
-// AST-only: each branch must be one such statement, bare or alone in a block.
+// AST-only: each branch must be one such statement, bare or alone in a block,
+// where an empty statement does not count.
 // An assignment needs the same target and the same operator, and a target that
 // has to be evaluated, such as `f().a`, is not the same twice. An `else if`
 // chain and a branch or condition that already holds a ternary would become
@@ -41,6 +42,10 @@ func (unicornPreferTernary) Check(ctx *Context, node *shimast.Node) {
     }
   case shimast.KindExpressionStatement:
     left, right := stripParens(then.Expression()), stripParens(otherwise.Expression())
+    if unicornWaitsAlike(left, right) {
+      ctx.Report(node, "Use a ternary instead of `if`/`else` whose branches differ only in the awaited or yielded value.")
+      return
+    }
     if !isAssignmentExpression(left) || !isAssignmentExpression(right) {
       return
     }
@@ -52,16 +57,41 @@ func (unicornPreferTernary) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
+// unicornWaitsAlike reports whether both expressions are an `await`, or both a
+// `yield` of the same kind, of a value that a ternary can hold.
+func unicornWaitsAlike(left, right *shimast.Node) bool {
+  if left.Kind != right.Kind {
+    return false
+  }
+  switch left.Kind {
+  case shimast.KindAwaitExpression:
+    return isTernaryBranch(left.Expression()) && isTernaryBranch(right.Expression())
+  case shimast.KindYieldExpression:
+    first, second := left.AsYieldExpression(), right.AsYieldExpression()
+    return (first.AsteriskToken == nil) == (second.AsteriskToken == nil) &&
+      isTernaryBranch(first.Expression) && isTernaryBranch(second.Expression)
+  }
+  return false
+}
+
 // onlyStatementOf returns the branch itself, or the statement alone in its
-// block, or nil when the block holds another number of statements.
+// block, or nil when the block holds another number of statements. An empty
+// statement in a block does nothing and does not count.
 func onlyStatementOf(branch *shimast.Node) *shimast.Node {
   if branch.Kind != shimast.KindBlock {
     return branch
   }
-  if statements := branch.Statements(); len(statements) == 1 {
-    return statements[0]
+  var only *shimast.Node
+  for _, statement := range branch.Statements() {
+    if statement.Kind == shimast.KindEmptyStatement {
+      continue
+    }
+    if only != nil {
+      return nil
+    }
+    only = statement
   }
-  return nil
+  return only
 }
 
 // isTernaryBranch reports whether value exists and is not a ternary itself.

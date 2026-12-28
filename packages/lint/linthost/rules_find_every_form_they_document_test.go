@@ -71,7 +71,7 @@ func TestRulesFindEveryFormTheyDocument(t *testing.T) {
     {"unicorn/prefer-classlist-toggle", "a ? b.classList.add(c) : b.classList.remove(c); const d = a ? (b.classList.remove('e')) : b.classList.add('e');", []string{
       "a ? b.classList.add(c) : b.classList.remove(c)", "a ? (b.classList.remove('e')) : b.classList.add('e')",
     }},
-    {"unicorn/prefer-classlist-toggle", "a ? b.classList.add(c) : b.classList.remove(d); a ? b.classList.add(c) : d; a ? b.classList.add(c) : b.classList?.remove(c); b.classList[a ? 'add' : 'remove'](c);", nil},
+    {"unicorn/prefer-classlist-toggle", "a ? b.classList.add(c) : b.classList.remove(d); a ? b.classList.add(c) : d; a ? b.classList.add(c) : b.classList?.remove(c);", nil},
   } {
     engine, err := newRuleSnapshotEngine(row.rule, nil)
     if err != nil {

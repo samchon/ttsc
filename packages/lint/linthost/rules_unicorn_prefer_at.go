@@ -4,13 +4,18 @@
 // repeating the receiver and the subtraction. The rule pushes authors
 // toward the built-in.
 //
-// AST-only: visit each `ElementAccessExpression`. The index expression
-// must be a `BinaryExpression` whose operator is `-`, whose left side is
-// `PropertyAccess(_, length)`, and whose right side is a positive
-// numeric literal. The `.length` receiver must be structurally equivalent to
-// the indexed receiver; otherwise recommending `.at(-N)` would change which
-// index is selected. The shared reference comparator ignores runtime-neutral
-// TypeScript wrappers while rejecting effectful repeated expressions.
+// AST-only. The rule reports
+//
+//   - `x[x.length - N]` and `x.charAt(x.length - N)`. The receiver of `.length`
+//     must be structurally equivalent to the indexed one; otherwise recommending
+//     `.at(-N)` would change which index is selected. The shared reference
+//     comparator ignores runtime-neutral TypeScript wrappers while rejecting
+//     effectful repeated expressions.
+//   - the one element taken from a slice that starts at a negative index:
+//     `x.slice(-1)[0]`, `.shift()` or `.pop()`, and `x.slice(-3, end)[0]` or
+//     `.shift()`. `.pop()` takes the same element only from a slice of one, as
+//     `x.slice(-3, -2)` is.
+//   - `_.last(x)`, by the usual names of lodash and underscore.
 //
 // An assignment, an update and a `delete` pass, since `.at()` only reads. So do
 // `arguments` and the lists of the DOM, which have no such method.
@@ -23,45 +28,67 @@ type unicornPreferAt struct{}
 
 func (unicornPreferAt) Name() string { return "unicorn/prefer-at" }
 func (unicornPreferAt) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindElementAccessExpression}
+  return []shimast.Kind{shimast.KindElementAccessExpression, shimast.KindCallExpression}
 }
 func (unicornPreferAt) Check(ctx *Context, node *shimast.Node) {
-  access := node.AsElementAccessExpression()
-  if access == nil || access.ArgumentExpression == nil {
+  if node.Kind == shimast.KindElementAccessExpression {
+    receiver, index := node.Expression(), stripParens(node.AsElementAccessExpression().ArgumentExpression)
+    if target, _ := outsideWrappers(node); index == nil || isWrittenReference(target) {
+      return
+    }
+    if unicornCountsFromLengthOf(receiver, index) && !unicornPreferAtHasNoAt(receiver) {
+      ctx.Report(node, "Prefer `Array#at(-N)` / `String#at(-N)` over `arr[arr.length - N]`.")
+    } else if unicornPreferIncludesIsZero(index) && !hasQuestionDot(node) && unicornSlicesFromTheEnd(receiver, false) {
+      ctx.Report(node, "Prefer `.at(-N)` over one element of `.slice(-N)`.")
+    }
     return
   }
-  index := stripParens(access.ArgumentExpression)
-  if index == nil || index.Kind != shimast.KindBinaryExpression {
+  arguments := node.Arguments()
+  receiver, method, ok := propertyAccessParts(node.Expression())
+  if !ok || hasQuestionDot(node) {
     return
   }
-  bin := index.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil ||
-    bin.OperatorToken.Kind != shimast.KindMinusToken {
-    return
+  switch method {
+  case "charAt":
+    if len(arguments) == 1 && unicornCountsFromLengthOf(receiver, stripParens(arguments[0])) {
+      ctx.Report(node, "Prefer `String#at(-N)` over `text.charAt(text.length - N)`.")
+    }
+  case "shift", "pop":
+    if len(arguments) == 0 && !hasQuestionDot(stripParens(node.Expression())) && unicornSlicesFromTheEnd(receiver, method == "pop") {
+      ctx.Report(node, "Prefer `.at(-N)` over one element of `.slice(-N)`.")
+    }
+  case "last":
+    if len(arguments) == 1 && arguments[0].Kind != shimast.KindSpreadElement && unicornNamesLodash(receiver) &&
+      !unicornPreferAtHasNoAt(arguments[0]) {
+      ctx.Report(node, "Prefer `.at(-1)` over `_.last(...)`.")
+    }
   }
-  left := stripParens(bin.Left)
-  if left == nil || left.Kind != shimast.KindPropertyAccessExpression {
-    return
+}
+
+// unicornSlicesFromTheEnd reports whether node is a `slice` that starts at a
+// negative index and whose first element, or last one, is the one there.
+func unicornSlicesFromTheEnd(node *shimast.Node, last bool) bool {
+  node = stripParens(node)
+  if node.Kind != shimast.KindCallExpression || hasQuestionDot(node) {
+    return false
   }
-  prop := left.AsPropertyAccessExpression()
-  if prop == nil || identifierText(prop.Name()) != "length" {
-    return
+  _, method, ok := propertyAccessParts(node.Expression())
+  arguments := node.Arguments()
+  if !ok || method != "slice" || len(arguments) == 0 || len(arguments) > 2 {
+    return false
   }
-  if !sameReferenceExpression(access.Expression, prop.Expression) {
-    return
+  start, negative := unicornNegativeInteger(arguments[0])
+  if !negative {
+    return false
   }
-  right := stripParens(bin.Right)
-  if right == nil || right.Kind != shimast.KindNumericLiteral {
-    return
+  if len(arguments) == 1 {
+    return start == 1
   }
-  text := numericLiteralText(right)
-  if !unicornPreferAtIsPositiveInteger(text) {
-    return
+  if !last {
+    return true
   }
-  if target, _ := outsideWrappers(node); isWrittenReference(target) || unicornPreferAtHasNoAt(access.Expression) {
-    return
-  }
-  ctx.Report(node, "Prefer `Array#at(-N)` / `String#at(-N)` over `arr[arr.length - N]`.")
+  end, negative := unicornNegativeInteger(arguments[1])
+  return negative && end == start-1
 }
 
 // unicornPreferAtHasNoAt reports whether an indexed value is by its spelling one

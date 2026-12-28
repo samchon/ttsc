@@ -7,8 +7,8 @@
 // AST-only: visit `IfStatement` and `ConditionalExpression`, and match when
 // both branches are a single `X.classList.add(arg)` and
 // `X.classList.remove(arg)` (in either order), with the same `X.classList` and
-// the same argument. `X.classList[a ? "add" : "remove"](arg)` has one call and
-// no branches to join, so it passes. Element and argument have to be
+// the same argument. `X.classList[a ? "add" : "remove"](arg)` makes the same
+// choice inside one call, and the call is reported. Element and argument have to be
 // references that read the same twice, so the branches `next().classList.add(a)`
 // and `next().classList.remove(a)` pass. So do a spread, which `toggle` has no
 // place for, and an optional `classList?.add`.
@@ -21,9 +21,15 @@ type unicornPreferClasslistToggle struct{}
 
 func (unicornPreferClasslistToggle) Name() string { return "unicorn/prefer-classlist-toggle" }
 func (unicornPreferClasslistToggle) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindIfStatement, shimast.KindConditionalExpression}
+  return []shimast.Kind{shimast.KindIfStatement, shimast.KindConditionalExpression, shimast.KindCallExpression}
 }
 func (unicornPreferClasslistToggle) Check(ctx *Context, node *shimast.Node) {
+  if node.Kind == shimast.KindCallExpression {
+    if unicornChoosesClasslistMethod(node) {
+      ctx.Report(node, "Prefer `classList.toggle(name, condition)` over choosing between `add` and `remove`.")
+    }
+    return
+  }
   var thenCall, elseCall *shimast.Node
   if node.Kind == shimast.KindConditionalExpression {
     conditional := node.AsConditionalExpression()
@@ -50,6 +56,24 @@ func (unicornPreferClasslistToggle) Check(ctx *Context, node *shimast.Node) {
     return
   }
   ctx.Report(node, "Prefer `classList.toggle(name, condition)` over manual `add`/`remove` branches.")
+}
+
+// unicornChoosesClasslistMethod reports whether call is
+// `X.classList[a ? "add" : "remove"](arg)`, in either order.
+func unicornChoosesClasslistMethod(call *shimast.Node) bool {
+  callee, arguments := stripParens(call.Expression()), call.Arguments()
+  if callee.Kind != shimast.KindElementAccessExpression || len(arguments) != 1 ||
+    arguments[0].Kind == shimast.KindSpreadElement || hasQuestionDot(call) || hasQuestionDot(callee) {
+    return false
+  }
+  method := stripParens(callee.AsElementAccessExpression().ArgumentExpression)
+  _, name, ok := propertyAccessParts(callee.Expression())
+  if !ok || name != "classList" || method == nil || method.Kind != shimast.KindConditionalExpression {
+    return false
+  }
+  choice := method.AsConditionalExpression()
+  first, second := stringLiteralText(stripParens(choice.WhenTrue)), stringLiteralText(stripParens(choice.WhenFalse))
+  return first == "add" && second == "remove" || first == "remove" && second == "add"
 }
 
 // classlistToggleSingleCall returns the single CallExpression inside a
