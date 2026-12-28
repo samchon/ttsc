@@ -483,8 +483,8 @@ export class WatchTopology {
   private projectInputMatchKeys = new Map<string, string>();
   private projectInputMatchHolders = new Map<string, Set<string>>();
 
-  /** Whether a membership change made or freed an output among the matches. */
-  private projectInputOutputsMoved = false;
+  /** The outputs the matches still stand on, after a scan of them failed. */
+  private unreconciledOutputs: CompilerOutputs | undefined;
 
   /** Where each exact declaration was last observed, by declaration key. */
   private projectInputWatchPlans = new Map<string, ProjectInputWatchPlan>();
@@ -1690,6 +1690,11 @@ export class WatchTopology {
       );
     }
     const previousFiles = this.files;
+    const previousOutputs: CompilerOutputs = this.unreconciledOutputs ?? {
+      compilerInputs: previousFiles,
+      outputFiles: this.outputFiles,
+      outputs: this.outputs,
+    };
     this.analysisOnly = next.analysisOnly;
     this.files = next.files;
     if (previousFiles !== next.files) this.reviseMemberIndexes(previousFiles);
@@ -1717,10 +1722,6 @@ export class WatchTopology {
         built || firstListing ? addedChangedAt : undefined,
       );
     }
-    this.projectInputOutputsMoved ||= this.movesProjectInputOutputs(
-      previousFiles,
-      next,
-    );
     const heardDirectories = this.directories;
     this.directories = next.directories;
     if (previousFiles !== next.files)
@@ -1732,6 +1733,11 @@ export class WatchTopology {
       for (const key of this.announcedConfigStates.keys())
         if (!next.reloadFiles.has(key)) this.announcedConfigStates.delete(key);
     this.reloadFiles = next.reloadFiles;
+    if (this.movesProjectInputOutputs(previousOutputs))
+      this.reconcileProjectInputOutputs(
+        previousOutputs,
+        built ? (report.startedAt ?? reportSince) : undefined,
+      );
     const projectInputProgramReload =
       projectInputProgramOverlap.length === 0
         ? false
@@ -1965,39 +1971,150 @@ export class WatchTopology {
   }
 
   /**
-   * Whether a new membership can change which declared inputs are compiler
+   * Whether the current membership can change which project inputs are compiler
    * outputs, and so are passed over: another output directory, a member that
-   * came to or left one, or an output that is itself declared.
+   * came to or left one, or an output that is itself an input.
    */
-  private movesProjectInputOutputs(
-    previousFiles: ReadonlyMap<string, string>,
-    next: ResolvedWatchTopology,
-  ): boolean {
-    if (!WatchPaths.mapsEqual(this.outputs, next.outputs)) return true;
-    const differs = (
-      left: ReadonlyMap<string, string>,
-      right: ReadonlyMap<string, string>,
-      concerns: (location: string) => boolean,
+  private movesProjectInputOutputs(previous: CompilerOutputs): boolean {
+    const globs = this.projectInputDeclarations("glob");
+    if (
+      globs.length === 0 &&
+      (["file", "reload", "reload-directory"] as const).every(
+        (kind) => this.projectInputDeclarations(kind).length === 0,
+      )
+    )
+      return false;
+    if (!WatchPaths.mapsEqual(previous.outputs, this.outputs)) return true;
+    const missing = (
+      from: ReadonlyMap<string, string>,
+      to: ReadonlyMap<string, string>,
+      concerns: (location: string, key: string) => boolean,
     ): boolean => {
-      if (left === right) return false;
-      for (const [key, location] of left)
-        if (!right.has(key) && concerns(location)) return true;
-      for (const [key, location] of right)
-        if (!left.has(key) && concerns(location)) return true;
+      if (from === to) return false;
+      for (const [key, location] of from)
+        if (!to.has(key) && concerns(location, key)) return true;
       return false;
     };
     const index = this.declaredInputIndex();
-    return (
-      differs(this.outputFiles, next.products.files, (location) =>
-        index.declares(location),
-      ) ||
-      (next.outputs.size !== 0 &&
-        differs(previousFiles, next.files, (location) =>
-          [...next.outputs.values()].some((output) =>
-            this.lexicalIdentities.lexicalIsWithin(output, location),
-          ),
-        ))
+    const globbed = createProjectInputMatcher(
+      { files: [], globs, root: this.projectInputs.root },
+      this.projectInputIdentities(),
     );
+    let matched: Set<string> | undefined;
+    const matches = (key: string): boolean =>
+      (matched ??= new Set(
+        [...this.projectInputMatches]
+          .filter(([input]) => this.projectInputGlobKeys.has(input))
+          .map(([, location]) => this.pathKey(location)),
+      )).has(key);
+    const emitted = (location: string): boolean =>
+      [...this.outputs.values()].some((output) =>
+        this.lexicalIdentities.lexicalIsWithin(output, location),
+      );
+    return (
+      missing(
+        previous.outputFiles,
+        this.outputFiles,
+        (location) => index.declares(location) || globbed(location),
+      ) ||
+      // A glob names a new output only where it matched that file already.
+      missing(
+        this.outputFiles,
+        previous.outputFiles,
+        (location, key) => index.declares(location) || matches(key),
+      ) ||
+      (this.outputs.size !== 0 &&
+        (missing(previous.compilerInputs, this.files, emitted) ||
+          missing(this.files, previous.compilerInputs, emitted)))
+    );
+  }
+
+  /**
+   * Apply the current compiler outputs to the matched project inputs
+   * (samchon/ttsc#3765).
+   *
+   * An input that was an output was passed over. Once nothing emits it, it is
+   * data, and only a match lets its deletion be told. An input that became an
+   * output leaves without a report. Whatever else moved is left to its own
+   * event, which still has to be told. A failed scan is tried again by the next
+   * refresh.
+   *
+   * @param since When the build began whose report moved the outputs. An input
+   *   freed by it that changed later was heard as an output or not yet, so it
+   *   is decided as if its event arrived now.
+   */
+  private reconcileProjectInputOutputs(
+    previous: CompilerOutputs,
+    since: number | undefined,
+  ): void {
+    this.unreconciledOutputs = previous;
+    try {
+      const identities = this.projectInputIdentities();
+      const { matches, globKeys } = this.collectProjectInputMatches(identities);
+      const cache: typeof this.projectInputOutputs = new WeakMap();
+      const freed = new Map<string, string>();
+      for (const [key, location] of matches) {
+        if (
+          this.projectInputMatches.has(key) ||
+          !projectInputCompilerOutputContains({
+            ...previous,
+            cache,
+            identities,
+            location,
+            projectRoot: this.projectInputs.root,
+          })
+        )
+          continue;
+        if (
+          since === undefined ||
+          changedBeforeRead(
+            WatchFileSnapshot.changedAt(this.snapshots.stat(location)),
+            since,
+          )
+        )
+          freed.set(key, location);
+        else
+          this.deferNotification({
+            changed: location,
+            gap: false,
+            lane: "project-input",
+            location: path.dirname(location),
+            rename: true,
+          });
+      }
+      const { fingerprints, snapshots } = fingerprintProjectInputMatches(
+        freed,
+        this.readDirectory,
+        this.snapshots,
+        { named: undefined, snapshots: new Map() },
+        this.matchedDirectoryEntries(globKeys),
+      );
+      const readAt = Date.now();
+      for (const [key, location] of freed) {
+        this.projectInputMatches.set(key, location);
+        if (globKeys.has(key)) this.projectInputGlobKeys.add(key);
+        this.projectInputFingerprints.set(key, fingerprints.get(key)!);
+        this.projectInputReadAt.set(key, readAt);
+        const snapshot = snapshots.get(key);
+        if (snapshot !== undefined)
+          this.projectInputFileSnapshots.set(key, snapshot);
+      }
+      for (const [key, location] of this.projectInputMatches) {
+        if (
+          matches.has(key) ||
+          !this.isProjectInputCompilerOutput(location, identities)
+        )
+          continue;
+        this.projectInputMatches.delete(key);
+        this.projectInputGlobKeys.delete(key);
+        this.projectInputFingerprints.delete(key);
+        this.projectInputReadAt.delete(key);
+        this.projectInputFileSnapshots.delete(key);
+      }
+      this.unreconciledOutputs = undefined;
+    } catch (error) {
+      this.lose(this.projectInputs.root, error);
+    }
   }
 
   /**
@@ -5898,8 +6015,7 @@ export class WatchTopology {
     contentEvent: boolean,
     identities: ProjectInputPathIdentityContext,
   ): RelatedProjectInputs | undefined {
-    if (!this.projectInputWatchersReady || this.projectInputOutputsMoved)
-      return undefined;
+    if (!this.projectInputWatchersReady) return undefined;
     const previous = this.projectInputMatches;
     const selected = this.declaredInputIndex().select(
       changed,
@@ -6478,7 +6594,6 @@ export class WatchTopology {
     identities: ProjectInputPathIdentityContext,
   ): Map<string, string> {
     const matches = new Map<string, string>();
-    this.projectInputOutputsMoved = false;
     this.projectInputMatchKeys.clear();
     this.projectInputMatchHolders.clear();
     // Both spellings are scanned, and each is resolved here rather than when
@@ -6990,6 +7105,13 @@ type ResolvedWatchTopology = {
   outputs: Map<string, string>;
   reloadFiles: Map<string, string>;
   members: WatchTopologyMembers;
+};
+
+/** What decides whether a project input is a compiler output. */
+type CompilerOutputs = {
+  compilerInputs: ReadonlyMap<string, string>;
+  outputFiles: ReadonlyMap<string, string>;
+  outputs: ReadonlyMap<string, string>;
 };
 
 /** What the next topology needs to key only the members that moved (#2149). */

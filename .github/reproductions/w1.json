@@ -60,5 +60,12 @@
       "a refused merge left an output",
       "failed verification: artifact body differs from its record"
     ]
+  },
+  {
+    "issue": 3765,
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_watch_topology_hears_an_output_nothing_emits_any_more.ts"
+    ],
+    "failures": ["the deletion of a freed output is not heard"]
   }
 ]
