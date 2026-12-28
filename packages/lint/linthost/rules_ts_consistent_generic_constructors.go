@@ -50,9 +50,9 @@ func (consistentGenericConstructors) ValidateOptions(raw json.RawMessage) error 
   return err
 }
 
-// NeedsTypeChecker gives the rule the compiler options, which only a rule with a
-// checker may read. It asks for no type.
-func (consistentGenericConstructors) NeedsTypeChecker() bool { return true }
+// ReadsExternalState tells the engine that a finding rests on a compiler option.
+// The rule asks for no type.
+func (consistentGenericConstructors) ReadsExternalState() bool { return true }
 func (consistentGenericConstructors) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration, shimast.KindParameter}
 }
@@ -78,7 +78,7 @@ func (consistentGenericConstructors) Check(ctx *Context, node *shimast.Node) {
   }
   reference := withoutTypeParens(annotation)
   if side != "constructor" || created.TypeArguments != nil || reference.Kind != shimast.KindTypeReference ||
-    ctx.compiler.isolatedDeclarations() {
+    ctx.isolatedDeclarations() {
     return
   }
   typed := reference.AsTypeReferenceNode()

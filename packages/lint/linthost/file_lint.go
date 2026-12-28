@@ -258,7 +258,8 @@ func (f *fileLint) observedStands() bool {
   if entry.observedUnwatched || entry.observedIndex != index {
     return false
   }
-  if !f.lint.modules.stand(f.file, entry.observedModules) {
+  if !f.lint.modules.stand(f.file, entry.observedModules) ||
+    entry.observedIsolated != nil && *entry.observedIsolated != f.lint.modules.isolatedDeclarations() {
     return false
   }
   if entry.observedVersion == index.version {
@@ -293,6 +294,7 @@ func (f *fileLint) recordObserved(findings []*Finding) {
     entry.observedTargets = append(entry.observedTargets, target)
   }
   entry.observedModules = f.lint.modules.answers(f.file, external.modules)
+  entry.observedIsolated = external.isolatedDeclarations
 }
 
 // run walks the file once with the rules of passes. Binding and assembling stay

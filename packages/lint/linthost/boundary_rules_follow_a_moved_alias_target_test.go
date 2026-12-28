@@ -1,8 +1,6 @@
 package linthost
 
 import (
-  "bytes"
-  "encoding/json"
   "os"
   "path/filepath"
   "strings"
@@ -34,74 +32,11 @@ func TestBoundaryRulesFollowAMovedAliasTarget(t *testing.T) {
     {"type":"first","pattern":"src/first/**"},
     {"type":"second","pattern":"src/second/**"}
   ]}]}}`
-  // A driver returns a check of project that names the changed file. It answers
-  // the report and the number of files whose rules ran.
-  type check func(t *testing.T, changed ...string) (string, int)
-  for name, driver := range map[string]func(t *testing.T, root, project string) check{
-    "resident project": func(t *testing.T, _, project string) check {
-      opts, err := parseFixtureFlags("check-serve", []string{"--cwd", project, "--plugins-json", lintManifest(t)}, nil, nil)
-      if err != nil {
-        t.Fatal(err)
-      }
-      state := &residentCheckState{}
-      t.Cleanup(state.close)
-      return func(t *testing.T, changed ...string) (string, int) {
-        before := state.fileCache.observedRuns.Load()
-        reply := state.run(opts, state.apply(serveCheckRequest{Changed: changed, Complete: true}))
-        return reply.Stderr, int(state.fileCache.observedRuns.Load() - before)
-      }
-    },
-    "resident workspace package": func(t *testing.T, root, project string) check {
-      consumer := filepath.Join(root, "consumer")
-      writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [consumer, project]\n")
-      writeFile(t, filepath.Join(consumer, "package.json"), `{"name":"consumer","devDependencies":{"@ttsc/lint":"*"}}`)
-      writeFile(t, filepath.Join(consumer, "lint.config.json"), `{"rules":{"no-var":"error"}}`)
-      writeFile(t, filepath.Join(consumer, "tsconfig.json"), `{"compilerOptions":{`+compiler+`,"paths":{"lib/*":["../project/src/first/*","../project/src/second/*"]}},"include":["src"]}`)
-      writeFile(t, filepath.Join(consumer, "src", "main.ts"), "import \"../../project/src/app/moving\";\nimport \"../../project/src/app/staying\";\nimport \"../../project/src/app/relative\";\n")
-      opts, err := parseFixtureFlags("check-serve", []string{"--cwd", consumer, "--plugins-json", lintManifest(t), "--workspace-projects"}, nil, nil)
-      if err != nil {
-        t.Fatal(err)
-      }
-      state := workspaceCheckState()
-      t.Cleanup(state.close)
-      runs := func() int64 {
-        if sibling := state.siblings[filepath.Join(project, "tsconfig.json")]; sibling != nil {
-          return sibling.fileCache.observedRuns.Load()
-        }
-        return 0
-      }
-      return func(t *testing.T, changed ...string) (string, int) {
-        before := runs()
-        reply := state.run(opts, state.apply(serveCheckRequest{Changed: changed, Complete: true}))
-        return reply.Stderr, int(runs() - before)
-      }
-    },
-    "one-shot checks": func(t *testing.T, _, project string) check {
-      kept := t.TempDir()
-      return func(t *testing.T, _ ...string) (string, int) {
-        observations := filepath.Join(t.TempDir(), "observations.json")
-        var stdout, stderr bytes.Buffer
-        fixtureProcess.checkProject([]string{
-          "--cwd=" + project,
-          "--tsconfig=tsconfig.json",
-          "--plugins-json=" + lintManifest(t),
-          "--check-observations-json=" + observations,
-          "--check-incremental-dir=" + kept,
-        }, &stdout, &stderr, suppliedPackages(), nil)
-        raw, err := os.ReadFile(observations)
-        if err != nil {
-          t.Fatalf("%v\n%s", err, stderr.String())
-        }
-        var observed struct {
-          LintedFiles int `json:"lintedFiles"`
-        }
-        if err := json.Unmarshal(raw, &observed); err != nil {
-          t.Fatal(err)
-        }
-        return stderr.String(), observed.LintedFiles
-      }
-    },
-  } {
+  consumer := keptFindingsConsumer{
+    options: compiler + `,"paths":{"lib/*":["../project/src/first/*","../project/src/second/*"]}`,
+    main:    "import \"../../project/src/app/moving\";\nimport \"../../project/src/app/staying\";\nimport \"../../project/src/app/relative\";\n",
+  }
+  for name, driver := range keptFindingsHosts(consumer) {
     t.Run(name, func(t *testing.T) {
       t.Parallel()
       root := realProjectPath(t.TempDir())
@@ -118,7 +53,7 @@ func TestBoundaryRulesFollowAMovedAliasTarget(t *testing.T) {
       if err := os.MkdirAll(path("src/first"), 0o755); err != nil {
         t.Fatal(err)
       }
-      run := driver(t, root, project)
+      run := driver(t, root)
       create := func(name string) { writeFile(t, path(name), "export {};\n") }
       remove := func(name string) {
         if err := os.Remove(path(name)); err != nil {

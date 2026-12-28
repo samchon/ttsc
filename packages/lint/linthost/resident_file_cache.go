@@ -62,6 +62,10 @@ type cachedFileLint struct {
   observedTargets  []*importTarget
   // observedModules holds what the Program resolved the asked specifiers to.
   observedModules []moduleAnswer
+  // observedIsolated is what a rule heard about `isolatedDeclarations`. A check
+  // that took the findings from disk holds none, because the hash of its settings
+  // covers every compiler option.
+  observedIsolated *bool
   // observedIndex and observedVersion name the import target index and its
   // version when the findings were made or their targets last confirmed.
   observedIndex     *importTargets
@@ -306,6 +310,7 @@ func (c *residentFileLintCache) updateObserved(file *shimast.SourceFile, entry c
     current.observedFindings = entry.observedFindings
     current.observedTargets = entry.observedTargets
     current.observedModules = entry.observedModules
+    current.observedIsolated = entry.observedIsolated
     current.observedIndex, current.observedVersion = entry.observedIndex, entry.observedVersion
     current.observedUnwatched = entry.observedUnwatched
     c.entries[file] = current

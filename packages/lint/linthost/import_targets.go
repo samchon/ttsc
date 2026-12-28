@@ -539,6 +539,8 @@ type externalReads struct {
   targets map[string]*importTarget
   // modules holds the text of each specifier the Program was asked for.
   modules map[string]struct{}
+  // isolatedDeclarations is the answer about that option, if a rule asked.
+  isolatedDeclarations *bool
   // unwatched marks a read nothing confirms between cycles, such as of a
   // manifest or the clock, so the rules that made it run in every cycle.
   unwatched bool

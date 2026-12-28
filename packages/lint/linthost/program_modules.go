@@ -5,9 +5,10 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 )
 
-// programModules answers which file a Program resolved a module specifier to.
-// The compiler resolved all of them when it loaded the Program, so an answer
-// needs no checker. The zero value has no Program and knows no file.
+// programModules answers which file a Program resolved a module specifier to, and
+// what else a rule may ask the Program without a checker. The compiler resolved
+// all of them when it loaded the Program. The zero value has no Program and knows
+// no file.
 type programModules struct{ program *shimcompiler.Program }
 
 // moduleAnswer is the file that one specifier of a source named, or an empty
@@ -83,4 +84,20 @@ func (c *Context) moduleFile(specifier *shimast.Node) (string, bool) {
   }
   path := c.modules.path(c.File, specifier)
   return path, path != ""
+}
+
+// isolatedDeclarations reports whether the Program asks every exported
+// declaration to spell its type.
+func (m programModules) isolatedDeclarations() bool {
+  return m.program != nil && m.program.Options().IsolatedDeclarations.IsTrue()
+}
+
+// isolatedDeclarations answers for the Program of the file. The findings of the
+// file then last as long as that answer.
+func (c *Context) isolatedDeclarations() bool {
+  answer := c.modules.isolatedDeclarations()
+  if c.external != nil {
+    c.external.isolatedDeclarations = &answer
+  }
+  return answer
 }

@@ -11,7 +11,8 @@ import shimcore "github.com/microsoft/typescript-go/shim/core"
 // between two checks are withdrawn when such an option moves, but not when an
 // output path does (see lintIncrementalConfigHash). For the same reason only a
 // rule with a checker gets the value: a finding that depends on the text alone
-// outlives every change of the options.
+// outlives every change of the options. A rule without a checker asks its Context
+// instead, which records the answer (see Context.isolatedDeclarations).
 type ruleCompilerOptions struct {
   options *shimcore.CompilerOptions
 }
@@ -34,10 +35,4 @@ func (o ruleCompilerOptions) strictNullChecks() bool {
 // an index signature gives the type of `a` the key `b`.
 func (o ruleCompilerOptions) noPropertyAccessFromIndexSignature() bool {
   return o.source().NoPropertyAccessFromIndexSignature.IsTrue()
-}
-
-// isolatedDeclarations reports whether an exported declaration has to spell its
-// type.
-func (o ruleCompilerOptions) isolatedDeclarations() bool {
-  return o.source().IsolatedDeclarations.IsTrue()
 }
