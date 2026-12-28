@@ -468,5 +468,15 @@
     "failures": [
       "a link to the project: \"\", false; want \"src/unsaved.ts\""
     ]
+  },
+  {
+    "issue": 3982,
+    "tests": [
+      "tests/test-ttsc/src/features/source-plugin/test_a_watch_follows_the_folders_that_a_plugin_is_built_from.ts"
+    ],
+    "failures": [
+      "a watch of ttsc follows folders outside its Go module",
+      "a watch of ttsc and its key read other folders"
+    ]
   }
 ]

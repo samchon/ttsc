@@ -17,10 +17,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    literal folders from the key, the copy and the watch.
  * 2. Put a link into it. The key refuses it by its path, and the copy and the
  *    watch pass over it.
+ * 3. Ask about ttsc's own package, of which only the Go module is built. Require
+ *    its four folders at the top, and below them the folders of the key.
  *
- * @evidence contracts/testing.md#behavioral-verification Asks the three operations that a build, its key and a watch use about one source tree.
- * @evidence contracts/testing.md#independent-expectations The folders are literals of the laid tree, and no answer is taken from another one.
- * @evidence contracts/testing.md#distinguishing-cases An empty folder, a folder with the name of a backup and folders of test data stand beside each excluded name, at the top and deeper. The link shows the one question that the three answer differently.
+ * @evidence contracts/testing.md#behavioral-verification Asks the three operations that a build, its key and a watch use about one source tree, and two of them about the real package root.
+ * @evidence contracts/testing.md#independent-expectations The folders of the laid tree and the top folders of ttsc are literals. Only the folders below those four are compared between two operations.
+ * @evidence contracts/testing.md#distinguishing-cases The package root holds `src`, `shim` and `lib` beside its module, while a foreign module keeps folders of such names. An empty folder, a folder with the name of a backup and folders of test data stand beside each excluded name, at the top and deeper. The link shows the one question that the three answer differently.
  * @evidence contracts/testing.md#execution-ownership One in-process case over a temporary folder. Which files enter the key, and which bytes a copy holds, belong to the unit of the source copy.
  */
 export function test_a_watch_follows_the_folders_that_a_plugin_is_built_from(): void {
@@ -81,6 +83,22 @@ export function test_a_watch_follows_the_folders_that_a_plugin_is_built_from(): 
   );
   failures.row("the watch at a link", () =>
     assert.deepEqual(followed(source), folders),
+  );
+
+  const ttsc = path.join(TestProject.WORKSPACE_ROOT, "packages", "ttsc");
+  failures.row("the watch of ttsc", () =>
+    assert.deepEqual(
+      [...new Set(followed(ttsc).map((folder) => folder.split("/", 1)[0]))],
+      ["", "cmd", "driver", "internal", "utility"],
+      "a watch of ttsc follows folders outside its Go module",
+    ),
+  );
+  failures.row("the key and the watch of ttsc", () =>
+    assert.deepEqual(
+      followed(ttsc),
+      keyed(ttsc),
+      "a watch of ttsc and its key read other folders",
+    ),
   );
   failures.throwIfFailed("the folders of a plugin differ");
 }

@@ -11,8 +11,9 @@ import path from "node:path";
  * JavaScript and a second copy of every shim into each cold build, and an edit
  * of one TypeScript file rebuilt every host (samchon/ttsc#2604).
  *
- * The digest and the copy of a directory both ask this, so the copy of the
- * package root has the digest its build was keyed on.
+ * `walkPluginSource` asks this for the digest, the copy and the watch of a
+ * directory. So the copy of the package root has the digest its build was keyed
+ * on, and a watch follows no folder that no build reads.
  *
  * WARNING: a new top-level directory with Go packages must be named here, or no
  * host finds it.
