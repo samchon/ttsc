@@ -237,5 +237,14 @@
       "an optional edge takes the name of a package that was left out",
       "a later optional range that has a version is installed"
     ]
+  },
+  {
+    "issue": 3745,
+    "tests": [
+      "tests/test-playground/src/features/test_create_sandbox_require_matches_node_export_target_decisions.ts"
+    ],
+    "failures": [
+      "invalid package configuration for unnamed: invalid exports subpath key"
+    ]
   }
 ]

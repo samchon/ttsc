@@ -392,14 +392,7 @@ function classifyExportsObject(
       `invalid package configuration for ${mount}: exports cannot mix subpath and condition keys`,
     );
   }
-  if (subpathKeys.length !== 0) {
-    if (subpathKeys.some((key) => key !== "." && !key.startsWith("./"))) {
-      throw new InvalidPackageConfigError(
-        `invalid package configuration for ${mount}: invalid exports subpath key`,
-      );
-    }
-    return "subpaths";
-  }
+  if (subpathKeys.length !== 0) return "subpaths";
   validateConditionKeys(mount, keys);
   return "conditions";
 }

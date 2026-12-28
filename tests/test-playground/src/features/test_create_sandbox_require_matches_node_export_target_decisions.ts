@@ -10,7 +10,8 @@ import { createSandboxRequire } from "../../../../packages/playground/src/sandbo
  * through merely because its file is missing. Conditional objects continue
  * after an active nested branch resolves to no target.
  *
- * 1. Exercise missing, invalid, nested-condition, mixed-map, and numeric cases.
+ * 1. Exercise missing, invalid, nested-condition, mixed-map, and numeric cases, a
+ *    key that no request can name, and targets that are no path.
  * 2. Require each package through the same public sandbox entry point.
  * 3. Assert selection fallback occurs only where Node permits it.
  *
@@ -56,6 +57,32 @@ export const test_create_sandbox_require_matches_node_export_target_decisions =
           exports: { 4294967295: "./never.cjs", default: "./default.cjs" },
         }),
         "ordered/default.cjs": "module.exports = 'inactive condition';",
+        // Node keeps the other keys of a map with a key that no request names.
+        "unnamed/package.json": JSON.stringify({
+          exports: { ".": "./index.cjs", ".x": "./x.cjs" },
+        }),
+        "unnamed/index.cjs": "module.exports = 'named';",
+        "unnamed/x.cjs": "module.exports = 'unnamed';",
+        "conditions/package.json": JSON.stringify({
+          exports: { require: "./index.cjs" },
+        }),
+        "conditions/index.cjs": "module.exports = 'main';",
+        "@scope/deep/lib/part.js": "module.exports = 'scoped part';",
+        "unmatched/package.json": JSON.stringify({
+          exports: {
+            require: [{ browser: "./browser.cjs" }],
+            default: "./default.cjs",
+          },
+        }),
+        "unmatched/default.cjs": "module.exports = 'after the array';",
+        "only-invalid/package.json": JSON.stringify({
+          exports: ["bare-target", 7],
+        }),
+        // A URL drops the tabs, so these segments climb out of the package.
+        "tabs/package.json": JSON.stringify({ exports: "./.\t./secret.cjs" }),
+        "list/package.json": "[]",
+        "broken/package.json": "{",
+        "bad%name/package.json": JSON.stringify({ exports: "./index.cjs" }),
       },
       { console },
     );
@@ -71,4 +98,28 @@ export const test_create_sandbox_require_matches_node_export_target_decisions =
     assert.throws(() => require("mixed"), /cannot mix subpath and condition/);
     assert.throws(() => require("numeric"), /numeric exports condition/);
     assert.equal(require("ordered"), "inactive condition");
+    assert.equal(require("unnamed"), "named");
+    assert.throws(() => require("unnamed/x"), /is not available/);
+    assert.equal(require("conditions"), "main");
+    assert.throws(
+      () => require("conditions/index.cjs"),
+      /is not available/,
+      "conditions alone export the package and none of its files",
+    );
+    assert.equal(require("@scope/deep/lib/part"), "scoped part");
+    assert.equal(require("unmatched"), "after the array");
+    assert.throws(
+      () => require("only-invalid"),
+      /invalid package target for only-invalid: expected a relative/,
+      "the last invalid member decides",
+    );
+    assert.throws(() => require("tabs"), /invalid package target for tabs/);
+    for (const name of ["list", "broken"])
+      assert.throws(
+        () => require(name),
+        new RegExp(`invalid package configuration in ${name}/package\\.json`),
+      );
+    assert.throws(() => require("bad%name"), /invalid module specifier/);
+    for (const name of ["./unnamed", "@scope"])
+      assert.throws(() => require(name), /is not available/, name);
   };
