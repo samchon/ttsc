@@ -28,8 +28,8 @@
       "packages/ttsc/internal/lspserver/lsp_completion_scope_classifies_regex_statement_and_operator_boundaries_test.go"
     ],
     "failures": [
-      "regex after export default: scope = jsdoc, want code",
-      "division after a non-null assertion: scope = code, want jsdoc"
+      "regex after export default: scope = 3, want 0",
+      "division after a non-null assertion: scope = 0, want 3"
     ]
   },
   {
