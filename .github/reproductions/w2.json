@@ -244,5 +244,13 @@
       "folders that changed after the files",
       "one file that was written last"
     ]
+  },
+  {
+    "issue": 4054,
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_watch_loop_answers_for_every_part_it_joins.ts"
+    ],
+    "revert": ["packages/ttsc/src/launcher/internal/watch/WatchBatch.ts"],
+    "failures": ["a burst of 620 ms took 2 builds"]
   }
 ]

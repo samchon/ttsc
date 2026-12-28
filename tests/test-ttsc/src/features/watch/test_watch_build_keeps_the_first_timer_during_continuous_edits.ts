@@ -9,13 +9,13 @@ import { WatchBatch } from "../../../../../packages/ttsc/src/launcher/internal/w
  * 1. Open batches that waited during a build for none, a part, all and more than
  *    all of the 60 ms, and one that waited all but 5 ms.
  * 2. Hear edits before the last step, during it and during its delivery.
- * 3. Hear one in every step: the batch ends about 500 ms after it began, and the
+ * 3. Hear one in every step: the batch ends about 1000 ms after it began, and the
  *    next one has its own steps.
  * 4. Count time spent behind a build toward the limit. Close a waiting batch.
  *
  * @evidence contracts/testing.md#behavioral-verification The batch itself starts the timers of the case, which record what they were asked for, and the case runs them.
- * @evidence contracts/testing.md#independent-expectations Issue #2117 requires that edits cannot starve a build. Issue #3443 states the 60 ms, the steps of 20 ms and the limit of about 500 ms.
- * @evidence contracts/testing.md#distinguishing-cases A late arrival during the timer or delivery extends the wait. Delays of 480, 490 and 500 ms leave 20, 10 and zero milliseconds respectively. The first timer fires at 495 or 510 ms with five or zero milliseconds left to schedule. A late reply also counts toward the deadline. A new batch has its own allowance.
+ * @evidence contracts/testing.md#independent-expectations Issue #2117 requires that edits cannot starve a build. Issue #3443 states the 60 ms and the steps of 20 ms, and issue #4054 the limit of 1000 ms.
+ * @evidence contracts/testing.md#distinguishing-cases A late arrival during the timer or delivery extends the wait. Delays of 980, 990 and 1000 ms leave 20, 10 and zero milliseconds respectively. The first timer fires at 995 or 1010 ms with five or zero milliseconds left to schedule. A late reply also counts toward the deadline. A new batch has its own allowance.
  * @evidence contracts/testing.md#execution-ownership In-process unit; the timer is a function of the case, so no time passes and no global changes.
  */
 export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
@@ -79,12 +79,12 @@ export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
     assert.equal(deliveries, 3);
 
     for (const [elapsed, remaining] of [
-      [0, 500],
-      [480, 20],
-      [490, 10],
-      [500, 0],
-      [710, 0],
-      [0, 500],
+      [0, 1000],
+      [980, 20],
+      [990, 10],
+      [1000, 0],
+      [1210, 0],
+      [0, 1000],
     ] as const) {
       open(elapsed);
       if (elapsed === 0) expire();
@@ -99,10 +99,10 @@ export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
       );
     }
 
-    // The first timer arrives at 495 ms. A queued change at the end of
+    // The first timer arrives at 995 ms. A queued change at the end of
     // the five remaining milliseconds cannot extend the wait.
     open(0);
-    expire(455);
+    expire(955);
     batch.hear();
     expire();
     assert.equal(batch.complete(), true);
@@ -110,7 +110,7 @@ export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
 
     // The first timer has already yielded and exhausted the budget.
     open(0);
-    expire(470);
+    expire(970);
     assert.equal(deliveries, 1);
     assert.equal(batch.open, true);
     batch.hear();
@@ -121,7 +121,7 @@ export const test_watch_build_keeps_the_first_timer_during_continuous_edits =
     open(0);
     expire();
     expire();
-    clock += 450;
+    clock += 950;
     batch.hear();
     assert.equal(batch.complete(), true);
     assert.deepEqual(waits, [40, 20]);
