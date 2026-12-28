@@ -5,6 +5,7 @@ import path from "node:path";
 import { type ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { RuntimeFilesystem } from "../runtime/RuntimeFilesystem";
 
 /**
@@ -117,14 +118,7 @@ export namespace LSPProjectInputDigest {
         }
         return Buffer.concat(segments);
       } catch (error) {
-        if (
-          error instanceof Error &&
-          "code" in error &&
-          error.code !== "ENOENT" &&
-          error.code !== "ENOTDIR"
-        ) {
-          throw error;
-        }
+        if (!isMissingPathError(error)) throw error;
         const parent = path.dirname(existing);
         if (parent === existing) return Buffer.from(existing);
         missing.push(Buffer.from(path.basename(existing)));

@@ -5,6 +5,7 @@ import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { ProcessOwnedDirectory } from "./ProcessOwnedDirectory";
 
 /**
@@ -60,10 +61,7 @@ export function resolveRuntimeCleanTargets(cacheRoot: string): {
     physicalRuns = nativeRealpath(runs);
     entries = fs.readdirSync(physicalRuns);
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") {
-      return { kept: [], targets: [runtime] };
-    }
+    if (isMissingPathError(error)) return { kept: [], targets: [runtime] };
     throw error;
   }
   const kept: string[] = [];

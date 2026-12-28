@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { LockFiles } from "../system/lock/LockFiles";
+import { isMissingPathError } from "../system/path/isMissingPathError";
 import { HeldTerminationSignals } from "../system/process/HeldTerminationSignals";
 import { ProcessIdentity } from "../system/process/ProcessIdentity";
 
@@ -119,8 +120,7 @@ export namespace LockRecord {
       try {
         files.statSync(directory);
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (code === "ENOENT" || code === "ENOTDIR") return null;
+        if (isMissingPathError(error)) return null;
       }
       if (attempt === UNREADABLE_LOOKS)
         throw new Error(`${label} has no valid generation: ${directory}`);

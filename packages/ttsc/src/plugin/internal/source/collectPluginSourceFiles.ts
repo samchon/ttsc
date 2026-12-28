@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
 import { takesTtscModuleEntry } from "./takesTtscModuleEntry";
@@ -75,8 +76,7 @@ function walk(
       visit?.(dir);
       return [...readPluginSourceDirectory(dir)];
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code === "ENOENT" || code === "ENOTDIR") return [];
+      if (isMissingPathError(error)) return [];
       throw error;
     }
   })();

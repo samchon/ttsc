@@ -5,6 +5,7 @@ import path from "node:path";
 import { LockRecord } from "../../../internal/LockRecord";
 import { RenewedClaim } from "../../../internal/RenewedClaim";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
@@ -231,7 +232,7 @@ export namespace ProcessOwnedDirectory {
     try {
       admit(directory, process.pid, canChange);
     } catch (error) {
-      if (RuntimeFilesystem.isMissingPathError(error)) return false;
+      if (isMissingPathError(error)) return false;
       throw error;
     }
     return owned();
@@ -302,8 +303,7 @@ export namespace ProcessOwnedDirectory {
       try {
         names = fs.readdirSync(directory);
       } catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        return code === "ENOENT" || code === "ENOTDIR" ? "unowned" : "unknown";
+        return isMissingPathError(error) ? "unowned" : "unknown";
       }
       const records = names.filter(
         (name) =>

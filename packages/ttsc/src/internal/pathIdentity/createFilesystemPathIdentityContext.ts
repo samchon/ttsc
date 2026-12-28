@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { isMissingPathError } from "../../system/path/isMissingPathError";
 import type { FilesystemPathIdentity } from "./FilesystemPathIdentity";
 import type { FilesystemPathIdentityContext } from "./FilesystemPathIdentityContext";
 import type { FilesystemPathIdentityOperations } from "./FilesystemPathIdentityOperations";
@@ -255,7 +256,7 @@ function cachedRealpath(
     }
     return physical;
   } catch (error) {
-    if (throwOnRealpathError && isMissingFilesystemEntry(error) === false) {
+    if (throwOnRealpathError && isMissingPathError(error) === false) {
       throw error;
     }
     cache.set(location, { found: false });
@@ -276,12 +277,4 @@ function cachedCaseSensitivity(
 
 function physicalRealpath(location: string): string {
   return nativeRealpath(location);
-}
-
-function isMissingFilesystemEntry(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error.code === "ENOENT" || error.code === "ENOTDIR")
-  );
 }

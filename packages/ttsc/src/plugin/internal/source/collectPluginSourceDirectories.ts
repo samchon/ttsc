@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { prunesPluginSourceDirectory } from "./prunesPluginSourceDirectory";
 
 /**
@@ -41,7 +42,7 @@ export function collectPluginSourceDirectories(
   try {
     if (!fs.statSync(directory).isDirectory()) return [];
   } catch (error) {
-    if (isVanishedFilesystemEntry(error)) return [];
+    if (isMissingPathError(error)) return [];
     throw error;
   }
   const directories: string[] = [];
@@ -53,7 +54,7 @@ export function collectPluginSourceDirectories(
     try {
       entries = readDirectory(current, { withFileTypes: true });
     } catch (error) {
-      if (isVanishedFilesystemEntry(error)) continue;
+      if (isMissingPathError(error)) continue;
       throw error;
     }
     for (const entry of entries) {
@@ -63,12 +64,4 @@ export function collectPluginSourceDirectories(
     }
   }
   return directories;
-}
-
-function isVanishedFilesystemEntry(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error.code === "ENOENT" || error.code === "ENOTDIR")
-  );
 }

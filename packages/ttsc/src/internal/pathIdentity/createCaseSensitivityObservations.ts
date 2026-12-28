@@ -2,6 +2,7 @@ import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { isMissingPathError } from "../../system/path/isMissingPathError";
 import { runSynchronously } from "../../system/process/runSynchronously";
 import { CommandDeadlineError } from "../CommandDeadlineError";
 import { parseWindowsDirectoryCaseSensitivity } from "../parseWindowsDirectoryCaseSensitivity";
@@ -114,15 +115,14 @@ function filesystemDirectoryIsCaseSensitive(
     try {
       found = operations.lstat(pathApi.join(directory, alternate));
     } catch (error) {
-      if (isMissingFilesystemEntry(error)) {
+      if (isMissingPathError(error)) {
         // Enumeration is not an atomic snapshot. An absent alternate proves
         // sensitivity only if the original spelling still names an entry.
         try {
           operations.lstat(pathApi.join(directory, name));
           return true;
         } catch (originalError) {
-          if (isMissingFilesystemEntry(originalError) === false)
-            throw originalError;
+          if (isMissingPathError(originalError) === false) throw originalError;
         }
         continue;
       }
@@ -146,7 +146,7 @@ function filesystemDirectoryIsCaseSensitive(
       );
       return actual !== alias;
     } catch (error) {
-      if (isMissingFilesystemEntry(error) === false) throw error;
+      if (isMissingPathError(error) === false) throw error;
     }
   }
   if (platform === "darwin") {
@@ -177,7 +177,7 @@ function filesystemDirectoryIsCaseSensitive(
           );
           return actual !== alias;
         } catch (error) {
-          if (isMissingFilesystemEntry(error) === false) throw error;
+          if (isMissingPathError(error) === false) throw error;
         }
       }
       current = parent;
@@ -269,13 +269,5 @@ function alternateCase(value: string): string {
     character === character.toLowerCase()
       ? character.toUpperCase()
       : character.toLowerCase(),
-  );
-}
-
-function isMissingFilesystemEntry(error: unknown): boolean {
-  return (
-    error instanceof Error &&
-    "code" in error &&
-    (error.code === "ENOENT" || error.code === "ENOTDIR")
   );
 }

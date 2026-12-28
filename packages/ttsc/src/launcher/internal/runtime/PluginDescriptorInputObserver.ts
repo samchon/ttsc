@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**
@@ -184,7 +185,7 @@ export namespace PluginDescriptorInputObserver {
           .join(":"),
       };
     } catch (error) {
-      return link === undefined && RuntimeFilesystem.isMissingPathError(error)
+      return link === undefined && isMissingPathError(error)
         ? { kind: "missing" }
         : { kind: "other", link: link !== undefined };
     }

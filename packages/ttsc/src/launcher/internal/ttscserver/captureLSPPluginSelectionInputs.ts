@@ -12,6 +12,7 @@ import { GoSourceInputs } from "../../../plugin/internal/source/GoSourceInputs";
 import { PluginBuildEnvironmentWitness } from "../../../plugin/internal/source/PluginBuildEnvironmentWitness";
 import { collectPluginSourceFiles } from "../../../plugin/internal/source/collectPluginSourceFiles";
 import { pluginSourceStateHolds } from "../../../plugin/internal/source/pluginSourceStateHolds";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { RuntimeFilesystem } from "../runtime/RuntimeFilesystem";
 import type { ILSPPluginSelectionInputs } from "./ILSPPluginSelectionInputs";
 import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
@@ -147,8 +148,7 @@ export function captureLSPPluginSelectionInputs(
     try {
       isDirectory = fs.statSync(resolvedSource).isDirectory();
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+      if (!isMissingPathError(error)) throw error;
     }
     if (!isDirectory) continue;
     for (const file of collectPluginSourceFiles(resolvedSource, (directory) => {

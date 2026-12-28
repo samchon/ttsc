@@ -33,6 +33,7 @@ import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompi
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOptions";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { resolveSingleFileOutput } from "../resolveSingleFileOutput";
 import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
 import { DirectoryReadings } from "./DirectoryReadings";
@@ -4899,7 +4900,7 @@ export class WatchTopology {
       try {
         stats = await reader.lstat(location, { bigint: true });
       } catch (error) {
-        if (!WatchFileSnapshot.vanished(error)) complete = false;
+        if (!isMissingPathError(error)) complete = false;
         return false;
       }
       return (
@@ -4923,7 +4924,7 @@ export class WatchTopology {
             withFileTypes: true,
           });
         } catch (error) {
-          if (!WatchFileSnapshot.vanished(error)) complete = false;
+          if (!isMissingPathError(error)) complete = false;
           return;
         }
         if (!pending()) return;
@@ -7349,7 +7350,7 @@ export class WatchTopology {
         try {
           entries = this.readDirectory(current, { withFileTypes: true });
         } catch (error) {
-          if (WatchFileSnapshot.vanished(error)) continue;
+          if (isMissingPathError(error)) continue;
           throw error;
         }
         for (const entry of entries) {

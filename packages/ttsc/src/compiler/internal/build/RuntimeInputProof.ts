@@ -10,6 +10,7 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { environmentInputMismatch } from "../input/environmentInputMismatch";
 import { listCompilerEntries } from "../input/listCompilerEntries";
@@ -126,7 +127,7 @@ export namespace RuntimeInputProof {
           if (fs.statSync(file).isFile())
             current = compilerInputTextHash(fs.readFileSync(file));
         } catch (error) {
-          if (!missing(error)) return false;
+          if (!isMissingPathError(error)) return false;
         }
         if (current !== expected) return false;
       }
@@ -176,7 +177,7 @@ export namespace RuntimeInputProof {
       entry = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
     } catch (error) {
       // lstatSync still throws ENOTDIR for a regular-file parent on POSIX.
-      if (!missing(error)) throw error;
+      if (!isMissingPathError(error)) throw error;
     }
     if (entry === undefined) return [null, null];
     const beforePhysical = place(file);
@@ -184,7 +185,7 @@ export namespace RuntimeInputProof {
     try {
       if (entry.isSymbolicLink()) before = fs.statSync(file, { bigint: true });
     } catch (error) {
-      if (!missing(error)) throw error;
+      if (!isMissingPathError(error)) throw error;
       if (beforePhysical !== null || place(file) !== null)
         throw new Error("Host input changed during absence observation.");
       return [null, null];
@@ -586,7 +587,7 @@ export namespace RuntimeInputProof {
     try {
       return RuntimeFilesystem.hostInputRealpath(file);
     } catch (error) {
-      if (missing(error)) return null;
+      if (isMissingPathError(error)) return null;
       throw error;
     }
   }
@@ -632,16 +633,6 @@ export namespace RuntimeInputProof {
           (folder) => realpath(folder) ?? "",
           platform,
         ) === answered)
-    );
-  }
-
-  /** Classify only native absent-path errors. */
-  function missing(error: unknown): boolean {
-    return (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      (error.code === "ENOENT" || error.code === "ENOTDIR")
     );
   }
 

@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoToolResolution } from "./GoToolResolution";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
@@ -64,7 +65,7 @@ function survivingPath(scratch: string, file: string): string | undefined {
     try {
       physical = RuntimeFilesystem.realpathWitness(lookup);
     } catch (error) {
-      return RuntimeFilesystem.isMissingPathError(error) ? undefined : file;
+      return isMissingPathError(error) ? undefined : file;
     }
     const raw = RuntimeFilesystem.rawRealpath(physical);
     if (

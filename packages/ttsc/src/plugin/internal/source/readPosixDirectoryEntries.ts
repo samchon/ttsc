@@ -1,5 +1,7 @@
 import fs from "node:fs";
 
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
+
 /**
  * Read POSIX directory names and kinds without decoding the parent or names.
  * Node's typed listing uses a byte parent even for its fallback kind lookup.
@@ -46,10 +48,9 @@ export function readPosixDirectoryEntries(
     try {
       kind = system.kind(Buffer.concat([prefix, name]));
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if (code !== "ENOENT" && code !== "ENOTDIR") throw error;
+      if (!isMissingPathError(error)) throw error;
       if (!fs.statSync(native).isDirectory()) throw error;
-      if (code === "ENOENT") continue;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
       throw new Error("ttsc: POSIX directory entry could not be classified", {
         cause: error,
       });

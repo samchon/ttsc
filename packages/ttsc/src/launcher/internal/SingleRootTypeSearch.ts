@@ -6,6 +6,7 @@ import { nativeRealpath } from "../../internal/pathIdentity/nativeRealpath";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
+import { isMissingPathError } from "../../system/path/isMissingPathError";
 import { RuntimeFilesystem } from "./runtime/RuntimeFilesystem";
 
 /**
@@ -179,7 +180,7 @@ export namespace SingleRootTypeSearch {
       if (!fs.statSync(bytes ?? target).isDirectory()) return undefined;
       return bytes === undefined ? target : candidate;
     } catch (error) {
-      if (!RuntimeFilesystem.isMissingPathError(error)) throw error;
+      if (!isMissingPathError(error)) throw error;
       return undefined;
     }
   }

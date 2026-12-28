@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
@@ -858,12 +859,11 @@ function walkGoRootIdentity(
           entryPhysical = linkTarget;
           topology.push(JSON.stringify([rel, sdkRelative(root, linkTarget)]));
         } catch (error) {
-          const code = (error as NodeJS.ErrnoException).code;
           // A stable dangling target is an observed absence, not unreadable
           // environment state. Go can build packages that do not use it;
           // following-target and link witnesses reject later appearances
           // and retargeting before publication or environment reuse.
-          if (code === "ENOENT" || code === "ENOTDIR")
+          if (isMissingPathError(error))
             topology.push(JSON.stringify([rel, "missing-target"]));
           else state.complete = false;
           continue;

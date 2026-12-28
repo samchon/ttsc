@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { readJsonFile } from "./readJsonFile";
 
 /**
@@ -247,7 +248,7 @@ function isFile(location: string): boolean {
     return fs.statSync(location, { throwIfNoEntry: false })?.isFile() === true;
   } catch (error) {
     // A file stands where a directory of the path would.
-    if ((error as NodeJS.ErrnoException).code === "ENOTDIR") return false;
+    if (isMissingPathError(error)) return false;
     throw error;
   }
 }

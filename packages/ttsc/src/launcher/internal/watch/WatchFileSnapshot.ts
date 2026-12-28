@@ -10,6 +10,7 @@ import {
 } from "node:worker_threads";
 
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 
 /**
  * Capture compiler and project input fingerprints. Large compiler admissions
@@ -43,26 +44,6 @@ export namespace WatchFileSnapshot {
     fingerprint: string;
     owner: string;
   };
-
-  /**
-   * Missing files and missing parent directories have no baseline.
-   *
-   * @evidence contracts/common.md#principled-implementation Only ENOENT and ENOTDIR prove absence for these reads.
-   * @evidence contracts/common.md#clear-and-simple-design Both the directory walk and the descriptor fallback classify native failures here.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Other errors still require observation or propagation.
-   * @evidence contracts/common.md#meaningful-documentation The summary names both absence cases.
-   * @evidence contracts/portability.md#os-neutral-implementation Node supplies the system error codes across platforms.
-   * @evidence contracts/performance.md#efficient-algorithms Two code comparisons consume constant work.
-   * @evidence contracts/performance.md#reuse-equivalent-work The caller supplies the caught error.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources No error is retained.
-   */
-  export function vanished(error: unknown): boolean {
-    return (
-      error instanceof Error &&
-      "code" in error &&
-      (error.code === "ENOENT" || error.code === "ENOTDIR")
-    );
-  }
 
   /**
    * Return bigint metadata or undefined if the path cannot be read.
@@ -243,7 +224,8 @@ export namespace WatchFileSnapshot {
         await handle.close();
       }
     } catch (error) {
-      if (vanished(error)) return { fingerprint: "", stats: undefined };
+      if (isMissingPathError(error))
+        return { fingerprint: "", stats: undefined };
       return { fingerprint: "", stats: await statAsync(location) };
     }
   }
@@ -333,7 +315,8 @@ export namespace WatchFileSnapshot {
         fs.closeSync(descriptor);
       }
     } catch (error) {
-      if (vanished(error)) return { fingerprint: "", stats: undefined };
+      if (isMissingPathError(error))
+        return { fingerprint: "", stats: undefined };
       return { fingerprint: "", stats: stat(location) };
     }
   }

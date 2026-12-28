@@ -3,6 +3,7 @@ import fs from "node:fs";
 
 import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 
 /**
  * Take one workspace input observation of the same kind as `expected`.
@@ -35,8 +36,7 @@ export function observeWorkspaceInput(file: string, expected: string): string {
     const stat = fs.statSync(file);
     return stat.isDirectory() ? "directory" : stat.isFile() ? "file" : "other";
   } catch (error) {
-    const { code } = error as NodeJS.ErrnoException;
-    if (code !== "ENOENT" && code !== "ENOTDIR") return "unavailable";
+    if (!isMissingPathError(error)) return "unavailable";
     return expected.startsWith("entries:")
       ? observeWorkspaceInput(file, "")
       : "missing";

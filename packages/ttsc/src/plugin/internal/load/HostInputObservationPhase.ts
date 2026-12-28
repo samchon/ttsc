@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 
 /**
  * Per-phase filesystem observation memo for host-input hashing and physical
@@ -433,8 +434,7 @@ export namespace HostInputObservationPhase {
       }
       return kind;
     } catch (error) {
-      if (RuntimeFilesystem.isMissingPathError(error))
-        return rememberMissing(resolved, phase);
+      if (isMissingPathError(error)) return rememberMissing(resolved, phase);
       phase.lstats.set(resolved, "error");
       return "error";
     }

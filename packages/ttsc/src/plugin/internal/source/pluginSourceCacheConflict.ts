@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { pluginSourceCovers } from "./pluginSourceCovers";
 
 /**
@@ -40,8 +40,7 @@ export function pluginSourceCacheConflict(
                 .toString("latin1");
       } catch (error) {
         const parent = path.dirname(current);
-        if (parent === current || !RuntimeFilesystem.isMissingPathError(error))
-          throw error;
+        if (parent === current || !isMissingPathError(error)) throw error;
         missing.push(path.basename(current));
         current = parent;
         continue;
