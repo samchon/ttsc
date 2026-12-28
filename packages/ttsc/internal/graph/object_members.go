@@ -125,14 +125,14 @@ func forEachObjectDeclaration(path string, initializer *shimast.Node, fn func(st
   }
 }
 
-// objectMemberSignatureSpan finds the earliest AST boundary after which source
-// belongs to a value body rather than the member outline. It keeps compact
-// scalar initializers such as `real: 1`, but stops before function bodies,
-// arrow expressions, nested object members, and array contents can be copied
-// onto the wire.
+// objectMemberSignatureSpan finds the AST boundary after which source belongs to
+// a value body rather than the member outline. It keeps compact scalar
+// initializers such as `real: 1`, but stops before function bodies, arrow
+// expressions, nested object members, and array contents can be copied onto the
+// wire.
 func objectMemberSignatureSpan(property *shimast.Node) (end int, boundary bool, tokenLen int) {
   end = property.End()
-  candidate, found := sourceBodyBoundary(property)
+  candidate, found := declarationBodyBoundary(property)
   if !found || candidate.end <= property.Pos() || candidate.end > end {
     return end, false, 0
   }
@@ -144,30 +144,67 @@ type signatureBoundary struct {
   tokenLen int
 }
 
-func sourceBodyBoundary(node *shimast.Node) (signatureBoundary, bool) {
-  switch node.Kind {
-  case shimast.KindArrowFunction:
-    return signatureBoundary{end: node.AsArrowFunction().EqualsGreaterThanToken.End()}, true
-  case shimast.KindBlock, shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression:
-    return signatureBoundary{end: node.Pos(), tokenLen: 1}, true
-  case shimast.KindClassExpression:
-    return signatureBoundary{end: node.Pos(), tokenLen: len("class")}, true
-  }
-
-  var boundary signatureBoundary
-  found := false
-  node.ForEachChild(func(child *shimast.Node) bool {
-    candidate, ok := sourceBodyBoundary(child)
-    if ok {
-      boundary = candidate
-      found = true
-      // ForEachChild visits source order, so the first body boundary is the
-      // earliest and later children cannot improve the outline cut.
-      return true
+// declarationBodyBoundary finds where a declaration's own body opens: the block
+// of a function, the brace of a class, or the first body inside the value that a
+// variable, property or parameter starts with. What stands before the body
+// belongs to the head, also an object in a decorator, a default parameter or a
+// class expression in a heritage clause (samchon/ttsc#3839).
+//
+// Interfaces, enums and type aliases have no implementation to leave out, and
+// report no boundary like a function without a body.
+func declarationBodyBoundary(declaration *shimast.Node) (signatureBoundary, bool) {
+  switch declaration.Kind {
+  case shimast.KindFunctionDeclaration, shimast.KindMethodDeclaration, shimast.KindConstructor,
+    shimast.KindGetAccessor, shimast.KindSetAccessor:
+    return blockBoundary(declaration.Body())
+  case shimast.KindClassDeclaration:
+    // The member list starts behind the brace. The parser gives a class without
+    // one a missing list, which starts elsewhere.
+    brace := declaration.AsClassDeclaration().Members.Pos() - 1
+    text := shimast.GetSourceFileOfNode(declaration).Text()
+    if brace < 0 || text[brace] != '{' {
+      return signatureBoundary{}, false
     }
-    return false
+    return signatureBoundary{end: brace, tokenLen: 1}, true
+  case shimast.KindVariableDeclaration, shimast.KindPropertyDeclaration, shimast.KindParameter,
+    shimast.KindPropertyAssignment:
+    if value := declaration.Initializer(); value != nil {
+      return valueBodyBoundary(value)
+    }
+  }
+  return signatureBoundary{}, false
+}
+
+// valueBodyBoundary finds the first body inside an expression. A block appears
+// there only as the body of a function or below a class or an object, so each of
+// those answers for its blocks.
+func valueBodyBoundary(value *shimast.Node) (boundary signatureBoundary, found bool) {
+  switch value.Kind {
+  case shimast.KindArrowFunction:
+    return signatureBoundary{end: value.AsArrowFunction().EqualsGreaterThanToken.End()}, true
+  case shimast.KindFunctionExpression:
+    return blockBoundary(value.Body())
+  case shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression:
+    return signatureBoundary{end: value.Pos(), tokenLen: 1}, true
+  case shimast.KindClassExpression:
+    return signatureBoundary{end: value.Pos(), tokenLen: len("class")}, true
+  }
+  // ForEachChild visits source order, so the first body boundary is the earliest
+  // and later children cannot improve the outline cut.
+  value.ForEachChild(func(child *shimast.Node) bool {
+    boundary, found = valueBodyBoundary(child)
+    return found
   })
   return boundary, found
+}
+
+// blockBoundary is the boundary of a function's body, which an overload, an
+// ambient or an abstract declaration does not have.
+func blockBoundary(body *shimast.Node) (signatureBoundary, bool) {
+  if body == nil {
+    return signatureBoundary{}, false
+  }
+  return signatureBoundary{end: body.Pos(), tokenLen: 1}, true
 }
 
 // objectLiteralInitializer unwraps the transparent expression wrappers a

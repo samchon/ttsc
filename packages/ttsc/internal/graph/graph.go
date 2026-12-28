@@ -152,10 +152,11 @@ type Node struct {
 
   End int
 
-  // SignatureEnd is the earliest usable modeled AST outline boundary. It can
-  // refer to an arrow or nested block/object/array/class expression rather than
-  // the declaration's own body. Zero means no usable cut, which omits the wire
-  // signature rather than treating the whole declaration as a certified head.
+  // SignatureEnd is the offset where the declaration's own body opens. For a
+  // variable or property that is the first body inside its value: an arrow, a
+  // function block, an object, an array or a class expression. Zero means no
+  // usable cut, which omits the wire signature rather than treating the whole
+  // declaration as a certified head.
   SignatureEnd int
 
   ImplementationFile string
