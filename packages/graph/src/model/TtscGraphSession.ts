@@ -259,7 +259,9 @@ export class TtscGraphSession {
         this.host,
       );
       for (const [binary, daemon] of this.daemons) {
-        if (publishers.has(binary)) continue;
+        // One that could not read its configuration is closed for good. The
+        // next publication follows a change of it and opens another.
+        if (publishers.has(binary) && !next.broken.includes(binary)) continue;
         this.daemons.delete(binary);
         this.daemonIdentities.delete(binary);
         await Promise.allSettled([this.retireDaemon(daemon)]);

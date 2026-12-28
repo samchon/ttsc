@@ -25,7 +25,7 @@ import type { TtscLintDaemon } from "./TtscLintDaemon";
  *
  * @evidence contracts/common.md#principled-implementation Every artifact comes from a configured publisher, and its inputs are stated before it is asked.
  * @evidence contracts/common.md#clear-and-simple-design One owner asks and writes; ArtifactInputs states the inputs and ArtifactFreshness judges a set later.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A publisher that gives no answer adds nothing, and nothing is made up for it.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A publisher that gives no answer adds nothing, and nothing is made up for it. Only the files it names itself are watched for its repair.
  * @evidence contracts/common.md#meaningful-documentation The two operations state which caller each one serves.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The namespace groups its operations; each answers for its processes and paths.
  * @evidenceExclude contracts/performance.md#efficient-algorithms Each operation owns its work; the namespace groups them.
@@ -170,7 +170,8 @@ export namespace ArtifactPublication {
     try {
       options.signal?.throwIfAborted();
       const plugins = discovery.plugins;
-      if (plugins.length === 0) return unpublished(options, discovery);
+      if (plugins.length === 0)
+        return { ...unpublished(options, discovery), broken: [] };
       const since = Date.now() - FILE_TIME_SLACK;
       // The first request of a republish drops the daemon's warm Program. The
       // artifacts depend on which sources exist and what they declare — that is
@@ -180,20 +181,19 @@ export namespace ArtifactPublication {
       // stale answer of exactly the kind this whole mechanism removes. What the
       // daemon still saves is the process, the plugin load, and the configuration
       // evaluation, which is most of the cost.
-      const snapshots = (
-        await joinedPublications(
-          plugins.map(async (plugin) =>
-            askVerb(
-              plugin,
-              "project-inputs",
-              invocation,
-              await daemon(plugin, invocation.environment),
-              true,
-              resolver,
-            ),
+      const described = await joinedPublications(
+        plugins.map(async (plugin) =>
+          askVerb(
+            plugin,
+            "project-inputs",
+            invocation,
+            await daemon(plugin, invocation.environment),
+            true,
+            resolver,
           ),
-        )
-      ).map((answer) => answer?.result ?? null);
+        ),
+      );
+      const snapshots = described.map((answer) => answer?.result ?? null);
       const inputs = ArtifactInputs.read(snapshots, options);
       // The states recorded here spare the next request a second reading.
       const fingerprint = ArtifactInputs.fingerprint(
@@ -219,13 +219,18 @@ export namespace ArtifactPublication {
       // The next publication drops the Program unread, as this one did. The
       // answer does not wait for its release.
       for (const sidecar of sidecars) void sidecar.release();
-      const published = assemble(
-        invocation,
-        inputs,
-        fingerprint,
-        outputs.map((answer) => answer?.result ?? null),
-        discovery,
-      );
+      const published = {
+        ...assemble(
+          invocation,
+          inputs,
+          fingerprint,
+          outputs.map((answer) => answer?.result ?? null),
+          discovery,
+        ),
+        broken: plugins
+          .filter((_, index) => described[index]?.broken === true)
+          .map((plugin) => plugin.binary),
+      };
       const sources = pendingSources(snapshots, outputs);
       return sources === undefined
         ? published
@@ -247,10 +252,16 @@ export namespace ArtifactPublication {
 /** Coarsest file time in use, FAT's, by which a new file can look older. */
 const FILE_TIME_SLACK = 2_000;
 
+/** One verb's answer, from a resident sidecar or from the direct command. */
+interface IVerbAnswer extends ITtscLintDaemonAnswer {
+  /** The configuration cannot be read; the result names what can repair it. */
+  broken?: true;
+}
+
 /** Join every publisher before releasing a failed publication's proof. */
 async function joinedPublications(
-  outputs: Promise<ITtscLintDaemonAnswer | null>[],
-): Promise<(ITtscLintDaemonAnswer | null)[]> {
+  outputs: Promise<IVerbAnswer | null>[],
+): Promise<(IVerbAnswer | null)[]> {
   const results = await Promise.allSettled(outputs);
   const failures = results.filter(
     (result): result is PromiseRejectedResult => result.status === "rejected",
@@ -261,12 +272,43 @@ async function joinedPublications(
       "@ttsc/graph: artifact publication failed",
     );
   return results.map(
-    (result) =>
-      (result as PromiseFulfilledResult<ITtscLintDaemonAnswer | null>).value,
+    (result) => (result as PromiseFulfilledResult<IVerbAnswer | null>).value,
   );
 }
 
-/** Run one verb as its own process, returning its stdout or `null`. */
+/**
+ * What one run of a verb's own command answered, or `null`.
+ *
+ * A plugin that cannot answer is not a broken graph. A plugin built from an
+ * older source rejects a verb outright, and a project whose config does not
+ * parse has already failed somewhere the user can see. Either way the graph is
+ * the one without these artifacts, and the absent capability claim is what says
+ * the producer got no answer.
+ *
+ * One failure still says something: a sidecar that cannot read its
+ * configuration prints under `recovery` the files whose change can repair it.
+ * They are the inputs of the empty set.
+ */
+function verbAnswer(
+  verb: string,
+  result: { error?: Error; status: number | null; stdout: unknown },
+): IVerbAnswer | null {
+  if (result.error || typeof result.stdout !== "string") return null;
+  if (result.status === 0) return { result: result.stdout };
+  if (verb !== "project-inputs") return null;
+  try {
+    const { recovery } = (JSON.parse(result.stdout) ?? {}) as {
+      recovery?: unknown;
+    };
+    return typeof recovery === "object" && recovery !== null
+      ? { result: JSON.stringify(recovery), broken: true }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Run one verb as its own process, returning its answer's text or `null`. */
 function runVerb(
   plugin: ITtscCapabilityPlugin,
   verb: string,
@@ -302,14 +344,7 @@ function runVerb(
       },
     ),
   );
-  // A plugin that cannot answer is not a broken graph. The verb is new, so a
-  // plugin built from an older source rejects the command outright, and a
-  // project whose config does not parse has already failed somewhere the user
-  // can see. Either way the graph is the one that existed before this, and the
-  // absent capability claim is what says the producer got no answer.
-  if (result.error || result.status !== 0 || typeof result.stdout !== "string")
-    return null;
-  return result.stdout;
+  return verbAnswer(verb, result)?.result ?? null;
 }
 
 /** Ask one verb through a daemon, or as a process when it cannot answer. */
@@ -325,7 +360,7 @@ async function askVerb(
   daemon: Pick<TtscLintDaemon, "ask" | "close"> | undefined,
   invalidate: boolean,
   resolver: Pick<CapabilityPluginResolver, "runCommand">,
-): Promise<ITtscLintDaemonAnswer | null> {
+): Promise<IVerbAnswer | null> {
   options.signal?.throwIfAborted();
   let closing: Promise<void> | undefined;
   const abort = () => {
@@ -366,11 +401,7 @@ async function askVerb(
     { signal: options.signal },
   );
   options.signal?.throwIfAborted();
-  return result.error ||
-    result.status !== 0 ||
-    typeof result.stdout !== "string"
-    ? null
-    : { result: result.stdout };
+  return verbAnswer(verb, result);
 }
 
 /** The nodes one `graph-nodes` output carries; none when it is no answer. */
@@ -386,7 +417,8 @@ function publishedNodes(output: string | null): readonly unknown[] {
 
 /**
  * Whether a `project-inputs` snapshot names documents its rules read, apart
- * from the configuration files every sidecar names.
+ * from the configuration files. A sidecar names those as reload files, and
+ * among all files as well.
  */
 function readsDocuments(output: string | null): boolean {
   if (output === null) return false;
@@ -394,9 +426,12 @@ function readsDocuments(output: string | null): boolean {
     const snapshot = JSON.parse(output) as {
       files?: string[];
       globs?: string[];
+      reloadFiles?: string[];
     };
+    const configuration = new Set(snapshot.reloadFiles);
     return (
-      (snapshot.files ?? []).length > 0 || (snapshot.globs ?? []).length > 0
+      (snapshot.files ?? []).some((file) => !configuration.has(file)) ||
+      (snapshot.globs ?? []).length > 0
     );
   } catch {
     return false;
