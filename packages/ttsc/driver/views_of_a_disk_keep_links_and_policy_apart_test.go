@@ -1,6 +1,7 @@
 package driver
 
 import (
+  "os"
   "strings"
   "testing"
   "unsafe"
@@ -53,6 +54,8 @@ func TestViewsOfADiskKeepLinksAndPolicyApart(t *testing.T) {
     t.Errorf("nothing moved, and the text %q was read again, %v", text, ok)
   }
 
+  // This disk has metadata only where a case states it.
+  disk.times[root+"/lib"] = &compilationSnapshotInfo{Filename: "lib", Bits: os.ModeDir | 0o755}
   observed := newInputObservationFS(disk)
   if info := observed.Stat(tspath.RootedPath(root + "/lib")); info == nil || !info.IsDir() || info.Sys() != nil {
     t.Errorf("the directory answered %v", info)
