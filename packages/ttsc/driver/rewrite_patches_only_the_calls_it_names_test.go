@@ -26,7 +26,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production rewriter patches authored outputs with the compiler's own parser.
 // @evidence contracts/testing.md#independent-expectations Each expected text is authored from the call's meaning in JavaScript and the emitter's import shapes.
-// @evidence contracts/testing.md#distinguishing-cases An optional call or access stands before a plain one, a removed inner call before a kept one, an ambiguous binding beside a single one, another module's binding beside the import's, and calls of one root that differ in method or namespace.
+// @evidence contracts/testing.md#distinguishing-cases An optional call or access stands before a plain one, a removed inner call before a kept one, an ambiguous binding beside a single one, another module's binding beside the import's, a wrapped or computed require beside a plain one, and calls of one root that differ in method or namespace.
 // @evidence contracts/testing.md#execution-ownership An in-process Go unit over authored text. It loads no Program and reads no file.
 func TestRewritePatchesOnlyTheCallsItNames(t *testing.T) {
   t.Parallel()
@@ -52,6 +52,11 @@ func TestRewritePatchesOnlyTheCallsItNames(t *testing.T) {
     {
       name: "a retained default import", source: "import p from \"m\";\n",
       text: "import p from \"m\";\np.run(1);\n", replacements: []string{"A"}, want: "import p from \"m\";\nA;\n",
+    },
+    {
+      name: "a retained namespace import", source: "import * as p from \"m\";\n",
+      text: "import \"side\";\nimport q from f();\nimport * as p from \"m\";\np.run(1);\n", replacements: []string{"A"},
+      want: "import \"side\";\nimport q from f();\nimport * as p from \"m\";\nA;\n",
     },
     {
       name: "another namespace of the same module", source: "import * as p from \"m\";\n",
@@ -85,6 +90,35 @@ func TestRewritePatchesOnlyTheCallsItNames(t *testing.T) {
       text:         "const p_1 = __importDefault(require(\"other\"));\nconst p_2 = __importDefault(require(\"m\"));\np_1.default.run(1);\np_2.default.run(2);\n",
       replacements: []string{"A"},
       want:         "const p_1 = __importDefault(require(\"other\"));\nconst p_2 = __importDefault(require(\"m\"));\np_1.default.run(1);\nA;\n",
+    },
+    {
+      name: "a namespace without its helper, twice", source: "import * as p from \"m\";\n",
+      text:         "const p_1 = require(\"m\");\nconst p_2 = require(\"m\");\np_1.run(1);\n",
+      replacements: []string{"A"}, reason: "tried roots [p]",
+    },
+    {
+      name: "a require in parentheses", source: "import p from \"m\";\n",
+      text:         "const p_1 = (__importDefault)((require(\"m\")));\np_1.default.run(1);\n",
+      replacements: []string{"A"},
+      want:         "const p_1 = (__importDefault)((require(\"m\")));\nA;\n",
+    },
+    {
+      name: "helpers of no import", source: "import p from \"m\";\n",
+      text:         "const p_1 = __importDefault(f(\"m\"));\nconst p_2 = require(m);\nconst p_3 = f()(require(\"m\"));\nconst p_4 = __importDefault(require(\"m\"));\np_1.default.run(1);\np_4.default.run(2);\n",
+      replacements: []string{"A"},
+      want:         "const p_1 = __importDefault(f(\"m\"));\nconst p_2 = require(m);\nconst p_3 = f()(require(\"m\"));\nconst p_4 = __importDefault(require(\"m\"));\np_1.default.run(1);\nA;\n",
+    },
+    {
+      name: "other imports before the root's", source: "import \"side\";\nimport q = N.q;\nimport other = require(\"m\");\nimport p = require(\"m\");\n",
+      text:         "const other = require(\"m\");\nconst p = require(\"m\");\nother.run(1);\np.run(2);\n",
+      replacements: []string{"A"},
+      want:         "const other = require(\"m\");\nconst p = require(\"m\");\nother.run(1);\nA;\n",
+    },
+    {
+      name: "a private member of the same path", source: ambient,
+      text:         "class C { #run() { p.#run(1); p.run(2); } }\n",
+      replacements: []string{"A"},
+      want:         "class C { #run() { p.#run(1); A; } }\n",
     },
     {
       name: "a helper of tslib", source: "import p from \"m\";\n",
