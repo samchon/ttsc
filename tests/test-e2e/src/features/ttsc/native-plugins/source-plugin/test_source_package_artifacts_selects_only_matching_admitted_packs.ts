@@ -174,6 +174,7 @@ export function test_source_package_artifacts_selects_only_matching_admitted_pac
         env: effective,
         goBinary,
         pluginName: "tiny",
+        projectRoot: module,
         ttscVersion: "0.32.1",
       });
     const selected = choose(env);

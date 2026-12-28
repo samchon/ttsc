@@ -14,7 +14,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * objects into a plugin; an error in place of the fallback breaks every build.
  *
  * 1. Prepare the packs of a graph with a standard, a main and a replaced package,
- *    and compare the three commands, the environment and the receipt.
+ *    and compare the three commands, the project that Go's output stays outside
+ *    of, the environment and the receipt.
  * 2. Change one fact at a time, and require the unchanged environment, the reason
  *    and the commands sent until then.
  * 3. Find the helper and the manifest in an installed platform package of either
@@ -31,7 +32,11 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc package artifacts-"),
   );
-  TestProject.writeFiles(root, { helper: "helper", go: "go" });
+  TestProject.writeFiles(root, {
+    helper: "helper",
+    go: "go",
+    "project/source.ts": "",
+  });
   const file = (name: string): string => path.join(root, name);
   const tuple = { goVersion: "go1.27.1", goos: "linux", cgoEnabled: "0" };
   const action = (pack: string, change: object = {}): object => ({
@@ -138,6 +143,7 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
           env,
           goBinary: file("go"),
           pluginName: "packaged",
+          projectRoot: file("project"),
           quiet: true,
           ttscVersion: "1.2.3",
           installed: scene.installed,
@@ -178,6 +184,8 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     ],
   );
   assert.equal(accepted.commands[1]!.cwd, root);
+  // Go runs in the scratch folder, and its output stays outside the project.
+  assert.equal(accepted.commands[1]!.options.projectRoot, file("project"));
   for (const { env, options } of accepted.commands) {
     assert.equal(env.KEPT, "yes");
     // A download or a listing on a loaded machine takes the time it needs, and
@@ -835,6 +843,7 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
           key,
           maximumListingBytes,
           pluginName: "packaged",
+          projectRoot: file("project"),
           ttscVersion: "1.2.3",
         }),
     );
@@ -878,6 +887,7 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
       },
     ],
   );
+  assert.equal(commands[0]!.options.projectRoot, file("project"));
   const packages = path.join(directory, "packages.json");
   assert.equal(fs.readFileSync(packages, "utf8"), '{"ImportPath":"fmt"}\n');
   assert.deepEqual(recording, {
