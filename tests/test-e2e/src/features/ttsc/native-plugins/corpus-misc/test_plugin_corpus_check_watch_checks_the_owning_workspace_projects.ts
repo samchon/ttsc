@@ -24,7 +24,8 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  *    own `lint.config.ts`, reusing the single resident Program throughout.
  * 3. Give the consumer a type error, break a sibling's config, then change the
  *    type error. Require both reports from the resident host after each of the
- *    last two, one reply for each step and no recovery check. Repair them.
+ *    last two, one reply for each step and no recovery check. Remove the
+ *    source, then repair the config.
  * 4. Remove the packages from the workspace manifest (falling back to the
  *    consumer's `no-var`), then restore them.
  *
@@ -196,9 +197,8 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     assert.equal(linkedReplies[0]!.reused, true, raw);
 
     // The host reports its finished type check beside the config error, so no
-    // second compiler checks the Program again (#2136). Each step writes one
-    // file: the events of two writes can be heard so far apart that each starts
-    // a build of its own.
+    // second compiler checks the Program again (#2136). Each step changes one
+    // file: a test that pauses between two changes would get a build for each.
     const failsOnce = (output: string): void => {
       assert.match(output, /\[ttsc\] watch build failed/, output);
       assert.equal(output.match(/TS2322/g)?.length, 1, output);
@@ -225,10 +225,15 @@ export async function test_plugin_corpus_check_watch_checks_the_owning_workspace
     assert.match(edited, /'number' is not assignable to type 'string'/, edited);
     assert.match(edited, /fixture-link[/\\]lint\.config\.ts/, edited);
 
-    const repaired = await cycle(() => {
-      fs.rmSync(path.join(root, "src", "broken.ts"));
-      write("packages/fixture-link/lint.config.ts", lintConfig("off"));
-    });
+    const removed = await cycle(() =>
+      fs.rmSync(path.join(root, "src", "broken.ts")),
+    );
+    assert.match(removed, /\[ttsc\] watch build failed/, removed);
+    assert.doesNotMatch(removed, /TS2322/, removed);
+    assert.match(removed, /fixture-link[/\\]lint\.config\.ts/, removed);
+    const repaired = await cycle(() =>
+      write("packages/fixture-link/lint.config.ts", lintConfig("off")),
+    );
     assert.match(repaired, /\[ttsc\] watch build complete/, repaired);
     assert.doesNotMatch(repaired, /TS2322|\[no-debugger\]/, repaired);
 
