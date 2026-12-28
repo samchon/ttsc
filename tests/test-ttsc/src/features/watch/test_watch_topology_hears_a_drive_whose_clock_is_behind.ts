@@ -23,9 +23,10 @@ const STANDING_MS = 2 * 24 * 60 * 60 * 1_000;
  * another event came.
  *
  * 1. Open a watch on a local disk and on a network drive whose server is ten
- *    seconds behind. Write a new source, and a file that an import waits for, and
- *    lose their names. Both watches ask about the one, report the other and look
- *    at the same entries. Neither asks about a source that stood there for days.
+ *    seconds behind. Write a new source, and a file that an import waits for,
+ *    and lose their names. Both watches ask about the one, report the other and
+ *    look at the same entries. Neither asks about a source that stood there for
+ *    days.
  * 2. Report a build that began after both files. Lose the names again: nobody is
  *    asked, since that build read them.
  * 3. After it opened, no watch asks the system where a directory lies.
@@ -44,7 +45,9 @@ export async function test_watch_topology_hears_a_drive_whose_clock_is_behind():
 /** Take one project through every step, on a disk or on a network drive. */
 async function watch(network: boolean): Promise<{ looks: string[] }> {
   const place = network ? "drive" : "disk";
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-watch-clock-"));
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-clock-"),
+  );
   const main = path.join(root, "main.ts");
   const beside = path.join(root, "beside.ts");
   const standing = {
@@ -107,7 +110,8 @@ async function watch(network: boolean): Promise<{ looks: string[] }> {
           looks.push(path.relative(root, file));
           return told(file, await fs.promises.lstat(file, options));
         },
-        readdir: (directory, options) => fs.promises.readdir(directory, options),
+        readdir: (directory, options) =>
+          fs.promises.readdir(directory, options),
       },
       entryChangedAt: (file) => {
         const stats = fs.lstatSync(file, {
@@ -157,7 +161,8 @@ async function watch(network: boolean): Promise<{ looks: string[] }> {
       { asked: ["fresh.ts"], changes: ["compiler beside.ts"] },
       place,
     );
-    const first = looks.sort();
+    // Copied, since the later look of a network drive still adds to the list.
+    const first = [...looks].sort();
 
     // 2.
     await rest();
