@@ -14,8 +14,8 @@ import "testing"
 //     that declares one, and require the inner name.
 //  2. Require silence between a type and a value, before a declaration that is not
 //     hoisted, and where the inner code cannot read the outer name.
-//  3. Repeat an outer name as an enum member, and require that an initializer of
-//     the enum reads the member.
+//  3. Repeat an outer name as an enum member, with and without quotes, and
+//     require that an initializer of the enum reads the member.
 //  4. Name a function expression like the variable or the parameter that takes it.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs the registered rules on parsed TypeScript, and the reported texts are compared.
@@ -59,6 +59,8 @@ func TestNoShadowComparesTypesMembersAndFunctionNamesAsUpstream(t *testing.T) {
     {rule, "type B<C> = C extends infer A ? C extends D<infer A> ? A : 1 : 2;", []string{"A"}},
 
     {rule, "const A = 1; enum E { A = 2, B }", []string{"A"}},
+    {rule, "const A = 1; enum E { 'A' = 2, B }", []string{"'A'"}},
+    {rule, "const A = 1; enum E { ['A'] = 2, 'B' = 3 }", []string{"['A']"}},
     {rule, "enum A { A }", []string{"A"}},
     {rule, "enum A { B, C = A.B } enum D { B }", nil},
     {rule, "declare module 'm' { type A = 1; } type A = 1; declare global { type A = 2; }", nil},
@@ -66,6 +68,9 @@ func TestNoShadowComparesTypesMembersAndFunctionNamesAsUpstream(t *testing.T) {
     {rule, "type A = 1; namespace B { interface A {} namespace A { let b; } }", []string{"A"}},
     {rule, "interface A {} namespace A { let b; } { type A = 1; }", []string{"A"}},
     {reader, "import assert from 'node:assert'; enum E { assert = 1, B = assert(x) }", nil},
+    {reader, "import assert from 'node:assert'; enum E { 'assert' = 1, B = assert(x) }", nil},
+    {reader, "import assert from 'node:assert'; enum E { ['assert'] = 1, B = assert(x) }", nil},
+    {reader, "import assert from 'node:assert'; enum E { 'asserts' = 1, B = assert(x) }", []string{"assert"}},
     {reader, "import assert from 'node:assert'; enum E { B = assert(x) }", []string{"assert"}},
 
     {rule, "var a = f(function a() {});", []string{"a"}},

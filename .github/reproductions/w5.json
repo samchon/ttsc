@@ -422,5 +422,15 @@
       "no-useless-assignment on \"let x; function f() { x = 1; x = g(); { let x; } }\"",
       "no-useless-assignment on \"function f() { let x; class A { y = x; }"
     ]
+  },
+  {
+    "issue": 3960,
+    "tests": [
+      "packages/lint/linthost/no_shadow_compares_types_members_and_function_names_as_upstream_test.go"
+    ],
+    "failures": [
+      "no-shadow on \"const A = 1; enum E { 'A' = 2, B }\" reports []",
+      "unicorn/consistent-assert on \"import assert from 'node:assert'; enum E { 'assert' = 1, B = assert(x) }\" reports [\"assert\"]"
+    ]
   }
 ]

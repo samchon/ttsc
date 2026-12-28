@@ -38,8 +38,10 @@ func (scope *lexicalScope) declared(name string) *lexicalBinding {
 }
 
 // lexicalBinding is the first declaration of a name in its scope, as a value or as
-// a type.
+// a type. text is the name as the code reads it, which the quotes around the name
+// of an enum member are no part of.
 type lexicalBinding struct {
+  text        string
   name        *shimast.Node
   declaration *shimast.Node
   scope       *lexicalScope
@@ -354,14 +356,19 @@ func (collector *lexicalScopes) declarePattern(pattern, declaration *shimast.Nod
   }
 }
 
-// declare records the first declaration of a name in scope. A namespace merges
-// into a class, function or enum of its name, so it gives way to them.
+// declare records the first declaration of a name in scope.
 func (collector *lexicalScopes) declare(scope *lexicalScope, name, declaration *shimast.Node) {
-  text := identifierText(name)
+  collector.declareAs(scope, identifierText(name), name, declaration)
+}
+
+// declareAs records the first declaration in scope of the name that text spells.
+// A namespace merges into a class, function or enum of its name, so it gives way
+// to them.
+func (collector *lexicalScopes) declareAs(scope *lexicalScope, text string, name, declaration *shimast.Node) {
   if text == "" || text == "this" {
     return
   }
-  binding := &lexicalBinding{name: name, declaration: declaration, scope: scope, meaning: meaningOf(declaration)}
+  binding := &lexicalBinding{text: text, name: name, declaration: declaration, scope: scope, meaning: meaningOf(declaration)}
   if first := scope.names[text]; first != nil {
     // One of several namespaces of a name may hold the code, and one that merges
     // into a class or function gives it the meaning of a namespace.
@@ -397,7 +404,7 @@ func (collector *lexicalScopes) declareType(scope *lexicalScope, name, declarati
   if scope.types == nil {
     scope.types = map[string]*lexicalBinding{}
   }
-  binding := &lexicalBinding{name: name, declaration: declaration, scope: scope, meaning: meaningOf(declaration), isType: true}
+  binding := &lexicalBinding{text: text, name: name, declaration: declaration, scope: scope, meaning: meaningOf(declaration), isType: true}
   scope.types[text] = binding
   collector.record(binding)
 }
@@ -518,7 +525,9 @@ func (collector *lexicalScopes) walk(node *shimast.Node) {
     collector.declare(collector.scope, node.Name(), node)
     outer := collector.open(node, false)
     for _, member := range node.AsEnumDeclaration().Members.Nodes {
-      collector.declare(collector.scope, member.Name(), member)
+      // The initializers read `"a"` as `a` too.
+      text, _ := staticPropertyName(member.Name())
+      collector.declareAs(collector.scope, text, member.Name(), member)
     }
     node.ForEachChild(collector.visitChild)
     collector.scope = outer

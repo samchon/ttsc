@@ -36,7 +36,7 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
     return cmp.Compare(left.name.Pos(), right.name.Pos())
   })
   for _, binding := range bindings {
-    name := identifierText(binding.name)
+    name := binding.text
     // A type that shares its name with a value of its scope counts as that value.
     if binding.declaration.Kind == shimast.KindModuleDeclaration || binding.scope.declared(name) != binding {
       continue
