@@ -22,10 +22,11 @@ import (
 //     statements off before each token and inside of literals, and add tokens
 //     without an end.
 //  2. Lint all of them in one Program with every built-in rule enabled, those of
-//     the formatter at a width that few lines fit.
+//     the formatter at a width that few lines fit and those that do nothing
+//     without options with some.
 //  3. Require no recovered panic, and enough texts with and without an error.
 //
-// @evidence contracts/testing.md#behavioral-verification The production cycle runs each rule with the options the corpus gives it over parsed and bound files, with the checkers it asks for. A panic of a rule reaches the findings as an engine failure.
+// @evidence contracts/testing.md#behavioral-verification The production cycle runs each rule with the options that the corpus or this case gives it over parsed and bound files, with the checkers it asks for. A panic of a rule reaches the findings as an engine failure.
 // @evidence contracts/testing.md#independent-expectations No rule may panic, whatever it reports. The parser decides which texts hold an error.
 // @evidence contracts/testing.md#distinguishing-cases Each kind of syntax loses every one of its tokens once, which leaves out each child a rule can read. A token that ends too early has a text its kind never has otherwise, such as `1e`. JavaScript gives the same syntax other nodes. What a rule reports on whole sources belongs to TestLintFixtureCorpus.
 // @evidence contracts/testing.md#execution-ownership One Go case owns every text. The project stays in memory.
@@ -41,6 +42,18 @@ func TestBuiltInRulesSurviveIncompleteSource(t *testing.T) {
       rules[name] = "error"
     }
   }
+  // The corpus holds no project with elements, without which these rules return
+  // at once. Each kind of text is an element here, and none may use another.
+  elements := []map[string]any{}
+  for _, folder := range []string{"whole", "cut", "script", "token", "unfinished"} {
+    elements = append(elements, map[string]any{"type": folder, "pattern": folder + "/**", "entry": "index.ts", "private": "**"})
+  }
+  for _, name := range []string{"element-types", "external", "entry-point", "no-private", "no-unknown"} {
+    rules["boundaries/"+name] = []any{"error", map[string]any{"elements": elements, "default": "disallow", "disallow": "**"}}
+  }
+  rules["boundaries/dependencies"] = []any{"error", map[string]any{
+    "elements": elements, "checkAllOrigins": true, "checkUnknownLocals": true, "checkInternals": true,
+  }}
   files := map[string]string{}
   for index, entry := range corpus {
     for rule := range entry.Options {
@@ -116,15 +129,23 @@ func TestBuiltInRulesSurviveIncompleteSource(t *testing.T) {
   if broken < 1000 || valid < 1000 {
     t.Errorf("%d broken and %d valid files do not cover the corpora", broken, valid)
   }
+  // One rule can fail for several reasons with one message, so the place of each
+  // failure is printed. A rule that fails on every file would fill the log.
+  const printed = 20
   failures := map[string]int{}
   for _, finding := range prog.runLintCycle(engine) {
     if !finding.engineFailure {
       continue
     }
-    if failures[finding.Rule]++; failures[finding.Rule] > 1 {
+    if failures[finding.Rule]++; failures[finding.Rule] > printed {
       continue
     }
     text := finding.File.Text()
     t.Errorf("%s at %d of %s: %s\nsource %.300q", finding.Rule, finding.Pos, finding.File.FileName(), finding.Message, text[max(0, min(finding.Pos, len(text))-100):])
+  }
+  for rule, count := range failures {
+    if count > printed {
+      t.Errorf("%s fails on %d files, of which %d are printed", rule, count, printed)
+    }
   }
 }
