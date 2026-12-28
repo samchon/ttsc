@@ -46,10 +46,11 @@ func (inputs circlingInputs) WalkDir(name string, visit fs.WalkDirFunc) error {
  * 1. Give the reference a root that is absent, a file, or behind links that end nowhere.
  * 2. Give it an entry and a re-export whose links leave the root or never settle.
  * 3. Require one message with the cause of each, and an obligation without them.
+ * 4. Require that obligation from the Program's copy of the file, which the Program names through the chain.
  *
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over a tree in memory with links, and each row requires its complete list of messages.
- * @evidence contracts/testing.md#independent-expectations Each cause follows from the tree. A chain of 35 links is longer than the 32 that the rule documents and shorter than the 40 that Linux follows.
- * @evidence contracts/testing.md#distinguishing-cases An absent root, a file, an endless chain and two folders that resolve to each other fail before a module is read. An entry linked to another folder differs from a re-export behind the chain. The Program holds a source behind that chain in every row, and the readable root ignores it.
+ * @evidence contracts/testing.md#independent-expectations Each cause follows from the tree. A chain of 35 links is longer than the 32 that the rule documents and shorter than the 40 that Linux follows, so the Program's source behind it is `api/value.ts` with unsaved text.
+ * @evidence contracts/testing.md#distinguishing-cases An absent root, a file, an endless chain and two folders that resolve to each other fail before a module is read. An entry linked to another folder differs from a re-export behind the chain. The Program's copy exports `far` where the disk has `value`.
  * @evidence contracts/testing.md#execution-ownership TestARootedReferenceReadsOnlyWhatItsRootHolds is a Go unit entry that creates no link on the disk.
  */
 func TestARootedReferenceReadsOnlyWhatItsRootHolds(t *testing.T) {
@@ -62,7 +63,7 @@ func TestARootedReferenceReadsOnlyWhatItsRootHolds(t *testing.T) {
     "project/far/value.ts": "export const far = 1;\n",
   }
   for _, c := range []struct{ name, root, files, want string }{
-    {"a readable root", "../api", "value.ts", "Missing acknowledgement for 'value'"},
+    {"a readable root", "../api", "value.ts", "Missing acknowledgement for 'far'"},
     {"an absent root", "../absent", "value.ts", "could not read TypeScript reference root '../absent': "},
     {"a file", "../api/value.ts", "value.ts", "could not read TypeScript reference root '../api/value.ts': the path names a file. Select"},
     {"a chain of links", "../hop34", "value.ts", "found no directory at the end of the typescript root '../hop34'"},
