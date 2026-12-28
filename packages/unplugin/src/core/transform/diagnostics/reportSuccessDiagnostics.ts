@@ -1,4 +1,5 @@
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { admitReport } from "./admitReport";
 import { formatDiagnostics } from "./formatDiagnostics";
 
 /**
@@ -33,14 +34,13 @@ import { formatDiagnostics } from "./formatDiagnostics";
  *   joins locations/messages: work and temporary text scale with diagnostic
  *   count and total rendered text. Stream output adds the message byte cost.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   The generation's fixed diagnostic envelope and mutable reporting fields
+ *   The generation's fixed diagnostic envelope and the record of its reports
  *   skip formatting and writing for repeated requests in the recorded epoch.
- *   Undefined persistent epochs still admit the first attempt because the
- *   boolean is separate. Failed attempts retain suppression rather than
- *   claiming success.
+ *   Undefined persistent epochs still admit the first attempt. Failed attempts
+ *   retain suppression rather than claiming success.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Two scalar reporting fields remain with the generation without per-request
- *   history. Formatted text is not cached here; stderr owns buffered bytes and
+ *   One entry of the generation's record remains, without per-request history.
+ *   Formatted text is not cached here; stderr owns buffered bytes and
  *   backpressure. This reporter acquires no independent handle or running task.
  */
 export function reportSuccessDiagnostics(
@@ -59,14 +59,7 @@ export function reportSuccessDiagnostics(
   ) {
     return;
   }
-  if (
-    cached.diagnosticsReported === true &&
-    cached.diagnosticsEpoch === epoch
-  ) {
-    return;
-  }
-  cached.diagnosticsReported = true;
-  cached.diagnosticsEpoch = epoch;
+  if (!admitReport(cached, "diagnostics", epoch)) return;
   const text = formatDiagnostics(result.diagnostics);
   if (text.length !== 0) {
     notice(`${text}\n`);

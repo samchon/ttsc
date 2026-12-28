@@ -28,7 +28,7 @@ export async function test_a_delivered_text_that_differs_from_the_file_is_report
   const ledger = new TestFailureLedger();
   try {
     assert.equal((await fixture.deliver(modules[0]!))?.code, code);
-    assert.equal(cached.divergentDeliveryReported, undefined);
+    assert.equal(cached.reported?.divergence, undefined);
     for (const round of ["the first time", "again"])
       await ledger.rowAsync(`a rewritten text ${round}`, async () => {
         const output = await fixture.deliver(
@@ -49,7 +49,7 @@ export async function test_a_delivered_text_that_differs_from_the_file_is_report
         assert.equal(output?.code, code);
       });
     ledger.row("the report", () =>
-      assert.deepEqual([...cached.divergentDeliveryReported!], [rewritten]),
+      assert.deepEqual([...cached.reported!.divergence!.keys], [rewritten]),
     );
     ledger.row("the generation", () =>
       assert.equal(cache.get(key), generation, "no delivery replaced it"),

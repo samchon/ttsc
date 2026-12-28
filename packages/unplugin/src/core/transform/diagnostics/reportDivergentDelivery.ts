@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
+import { admitReport } from "./admitReport";
 
 /**
  * Attempt one warning per native resolved spelling and generation when a module
@@ -47,10 +48,8 @@ export function reportDivergentDelivery(
   /** Receives the message; stderr when omitted. */
   notice: (text: string) => void = (text) => void process.stderr.write(text),
 ): void {
-  const reported = (cached.divergentDeliveryReported ??= new Set<string>());
   const key = path.resolve(file);
-  if (reported.has(key)) return;
-  reported.add(key);
+  if (!admitReport(cached, "divergence", undefined, key)) return;
   const name = path.relative(cached.projectRoot, key).split(path.sep).join("/");
   notice(
     `ttsc: ${name} reached ttsc with text that differs from the file on disk. ` +

@@ -192,7 +192,7 @@ async function assertDivergence(): Promise<void> {
     assert.equal(project.asked().length, 1);
     const [generation] = project.cache.values();
     assert.deepEqual(
-      [...((await generation!).divergentDeliveryReported ?? [])],
+      [...((await generation!).reported?.divergence?.keys ?? [])],
       [project.file("a.ts")],
       "the user is told which module it was",
     );
