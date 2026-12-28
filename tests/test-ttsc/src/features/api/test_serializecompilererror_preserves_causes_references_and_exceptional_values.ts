@@ -168,7 +168,24 @@ export function test_serializecompilererror_preserves_causes_references_and_exce
     assert.deepEqual(serializeCompilerError(proxy), {
       $ttscValue: "uninspectable-object",
     });
+    const refusing = new Proxy(
+      {},
+      {
+        ownKeys: () => {
+          throw new Error("no keys");
+        },
+      },
+    );
+    assert.deepEqual(serializeCompilerError(refusing), {
+      $ttscValue: "uninspectable-object",
+    });
     assert.deepEqual(serializeCompilerError({}), {});
+    const traceless = new Error("no trace");
+    delete traceless.stack;
+    assert.deepEqual(serializeCompilerError(traceless), {
+      message: "no trace",
+      name: "Error",
+    });
   });
   assert.equal(
     failures.length,

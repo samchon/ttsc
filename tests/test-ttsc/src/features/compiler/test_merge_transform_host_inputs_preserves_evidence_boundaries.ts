@@ -13,8 +13,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * observations must never acquire authority from another stage.
  *
  * 1. Join six regular files with a missing candidate and duplicate declarations.
- * 2. Edit one file and distinguish content from physical-path evidence.
- * 3. Compare a deferred gap, an ordinary gap and a direct contradiction.
+ * 2. Compare a deferred gap that is filled or stays, an ordinary gap and a direct
+ *    contradiction.
+ * 3. Give one file another physical path, then other bytes. Each ends its own
+ *    evidence alone.
  *
  * @evidence contracts/testing.md#behavioral-verification The join returns ordered paths and separate content and realpath records for the current stage boundary.
  * @evidence contracts/testing.md#independent-expectations SHA256 of authored text, native realpath and explicit null for an absent file supply the expected evidence.
@@ -54,6 +56,23 @@ export function test_merge_transform_host_inputs_preserves_evidence_boundaries()
     mergeHostInputs(gap, stage, "both", [file]).hostInputHashes[file],
     digest,
   );
+  // A deferred proof that no stage supplied stays missing.
+  assert.ok(
+    !Object.hasOwn(
+      mergeHostInputs(gap, {}, "both", [file]).hostInputHashes,
+      file,
+    ),
+  );
+  const moved = mergeHostInputs(
+    {
+      ...stage,
+      hostInputRealpaths: { ...targets, [file]: targets[files[1]!]! },
+    },
+    {},
+    "first",
+  );
+  assert.ok(!Object.hasOwn(moved.hostInputRealpaths, file));
+  assert.equal(moved.hostInputHashes[file], digest);
   const conflict = { ...gap, hostInputHashes: { [file]: "different" } };
   assert.ok(
     !Object.hasOwn(

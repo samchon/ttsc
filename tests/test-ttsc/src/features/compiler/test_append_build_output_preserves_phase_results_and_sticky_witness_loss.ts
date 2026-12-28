@@ -458,6 +458,72 @@ export function test_append_build_output_preserves_phase_results_and_sticky_witn
       );
     },
   );
+  check("checks of another case policy or generation prove nothing", () => {
+    const graph = (
+      input: string,
+      sensitive: boolean,
+      hash: string,
+      target: string,
+    ): NonNullable<TtscBuildResult["graph"]> => ({
+      configs: [],
+      edges: { [input]: [] },
+      globals: [],
+      inputHashes: { shared: hash, [input]: "own" },
+      inputRealpaths: { shared: target },
+      useCaseSensitiveFileNames: sensitive,
+    });
+    const merge = (
+      ...graphs: [ReturnType<typeof graph>, ReturnType<typeof graph>]
+    ) => {
+      const [before, after] = graphs.map((value) => phase({ graph: value }));
+      return appendBuildOutput(before!, after!).graph!;
+    };
+
+    const equal = merge(
+      graph("a.ts", true, "same", "/same"),
+      graph("b.ts", true, "same", "/same"),
+    );
+    assert.deepEqual({ ...equal.inputProofFailures }, {});
+    assert.equal(equal.useCaseSensitiveFileNames, true);
+    assert.deepEqual(
+      { ...equal.inputHashes },
+      { "a.ts": "own", "b.ts": "own", shared: "same" },
+    );
+
+    const policy = merge(
+      graph("a.ts", true, "same", "/same"),
+      graph("b.ts", false, "same", "/same"),
+    );
+    assert.deepEqual(
+      { ...policy.inputProofFailures },
+      {
+        "a.ts": "conflicting-check-case-policy",
+        "b.ts": "conflicting-check-case-policy",
+      },
+    );
+
+    for (const [hash, target] of [
+      ["other", "/same"],
+      ["same", "/other"],
+    ] as const) {
+      const moved = merge(
+        graph("a.ts", true, "same", "/same"),
+        graph("b.ts", true, hash, target),
+      );
+      assert.deepEqual(
+        { ...moved.inputProofFailures },
+        { shared: "conflicting-check-generations" },
+      );
+      assert.equal(
+        moved.inputHashes!.shared,
+        hash === "same" ? "same" : undefined,
+      );
+      assert.equal(
+        moved.inputRealpaths!.shared,
+        target === "/same" ? "/same" : undefined,
+      );
+    }
+  });
   if (failures.length)
     throw new AggregateError(failures, "Build phase merge distinctions failed");
 }

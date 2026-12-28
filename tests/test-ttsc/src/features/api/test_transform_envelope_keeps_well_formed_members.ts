@@ -325,6 +325,8 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
     { accessibleEntries: [] },
     { accessibleEntries: { directories: [1], files: [] } },
     { accessibleEntries: { directories: [] } },
+    { directoryLinks: [] },
+    { accessibleEntries: listing, directoryLinks: ["foreign"] },
     { nativePredicates: [] },
     { nativePredicates: [null] },
     { nativePredicates: [predicate, predicate] },

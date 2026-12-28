@@ -12,6 +12,8 @@ import { serializeCompilerError } from "../../../../../packages/ttsc/src/interna
  * recursion, while exceptional values remain the serializer's descriptions.
  *
  * 1. Serialize and restore shared causes and escaped custom property targets.
+ *    Restore a thrown scalar, and an object that two fields share without a
+ *    marker.
  * 2. Restore a self-referencing aggregate and nested independent error trees.
  * 3. Preserve plain outcome cycles, literal marker metadata and tagged values.
  *
@@ -43,6 +45,17 @@ export function test_restorecompilererror_preserves_shared_circular_and_tagged_d
     received.errors.map((error: Error) => error.message),
     ["native cleanup denied", "independent"],
   );
+  for (const scalar of ["thrown text", 7, null])
+    assert.equal(restoreCompilerError(scalar).message, String(scalar));
+  const once = { message: "sent once", name: "Error" };
+  const unmarked = restoreCompilerError({
+    again: once,
+    cause: once,
+    message: "no marker",
+    name: "Error",
+  }) as Error & { again: unknown };
+  assert.ok(unmarked.cause instanceof Error);
+  assert.equal(unmarked.again, unmarked.cause);
   const circular = new AggregateError([], "circular");
   circular.errors.push(circular, "primitive member");
   circular.cause = circular;
