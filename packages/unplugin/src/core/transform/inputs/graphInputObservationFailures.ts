@@ -6,6 +6,7 @@ import {
 import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
+import type { GRAPH_INPUT_OBSERVATION_FAILURE_KINDS } from "./GRAPH_INPUT_OBSERVATION_FAILURE_KINDS";
 import type { TtscProvenReadHash } from "./TtscProvenReadHash";
 import { compilerInputRealpathObservation } from "./compilerInputRealpathObservation";
 import { compilerStatKind } from "./compilerStatKind";
@@ -41,8 +42,8 @@ export function graphInputObservationFailures(
    * (samchon/ttsc#2163); a read still made must agree with it.
    */
   proven?: TtscProvenReadHash,
-): string[] {
-  const failures: string[] = [];
+): (typeof GRAPH_INPUT_OBSERVATION_FAILURE_KINDS)[number][] {
+  const failures: (typeof GRAPH_INPUT_OBSERVATION_FAILURE_KINDS)[number][] = [];
   for (const predicate of observation.nativePredicates ?? []) {
     if (!nativeInputPredicateMatches(file, predicate, filesystem, identities)) {
       failures.push(`native-${predicate.kind}-changed`);

@@ -132,5 +132,12 @@
       "tests/test-unplugin/src/internal/transform-project-cache/createSuppliedCompilerProject.ts"
     ],
     "failures": ["an excluded module compiles nothing"]
+  },
+  {
+    "issue": 3826,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_every_moved_observation_leaves_a_compiler_snapshot_usable.ts"
+    ],
+    "failures": ["an input that only moved leaves the snapshot usable"]
   }
 ]

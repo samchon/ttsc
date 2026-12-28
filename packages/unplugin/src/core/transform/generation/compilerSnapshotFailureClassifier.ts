@@ -1,7 +1,29 @@
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import { GRAPH_INPUT_OBSERVATION_FAILURE_KINDS } from "../inputs/GRAPH_INPUT_OBSERVATION_FAILURE_KINDS";
 import type { TtscGenerationProofFailure } from "./TtscGenerationProofFailure";
+
+/**
+ * Failures that say an input or the project became newer than the compile. The
+ * replay of the graph names a moved observation as it is, and the snapshot of
+ * the external inputs puts `graph-` in front of it.
+ */
+const FRESHNESS_KINDS: ReadonlySet<string> = new Set([
+  ...GRAPH_INPUT_OBSERVATION_FAILURE_KINDS,
+  ...GRAPH_INPUT_OBSERVATION_FAILURE_KINDS.map((kind) => `graph-${kind}`),
+  "content-changed",
+  "graph-content-changed",
+  "input-content-changed",
+  "input-metadata-changed",
+  "directory-membership-changed",
+  "directory-changed-during-walk",
+  "file-changed-during-read",
+  "project-membership-event",
+  "membership-policy-learned",
+  "snapshot-mismatch",
+  "changed-during-validation",
+]);
 
 /**
  * Index one native snapshot's recorded inputs for streaming freshness
@@ -35,32 +57,8 @@ export function compilerSnapshotFailureClassifier(
       hash,
     ]),
   );
-  const freshnessKinds = new Set([
-    "content-changed",
-    "realpath-changed",
-    "graph-content-changed",
-    "graph-realpath-changed",
-    "accessible-entries-changed",
-    "file-exists-changed",
-    "directory-exists-changed",
-    "stat-changed",
-    "read-file-changed",
-    "native-file-changed",
-    "native-directory-changed",
-    "native-entry-changed",
-    "native-optional-file-changed",
-    "input-content-changed",
-    "input-metadata-changed",
-    "directory-membership-changed",
-    "directory-changed-during-walk",
-    "file-changed-during-read",
-    "project-membership-event",
-    "membership-policy-learned",
-    "snapshot-mismatch",
-    "changed-during-validation",
-  ]);
   return (failure) => {
-    if (!freshnessKinds.has(failure.kind)) return false;
+    if (!FRESHNESS_KINDS.has(failure.kind)) return false;
     if (failure.domain === "project") return true;
     if (failure.path === undefined) return false;
     const file = path.resolve(failure.path);
