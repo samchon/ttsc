@@ -21,7 +21,7 @@ import {
  *
  * @evidence contracts/testing.md#behavioral-verification Uses the normal project reader and Node package exports. Native require selects the declared condition and the lexical proof refuses the non-UTF-8 physical target before inherited options are read.
  * @evidence contracts/testing.md#independent-expectations The native byte target and its valid UTF-8 twin are separately authored. Explicit literals identify the intermediate export and valid result; a different fallback proves which condition selected the file.
- * @evidence contracts/testing.md#distinguishing-cases The ordinary export runs everywhere. Linux distinguishes a raw target without a twin, where Node throws, from one with an equal-content UTF-8 twin, including when a supported local hook adds the selecting condition after the worker already ran. A resolver error supplied by a hook is preserved, also one with the code of Node's failed lookup.
+ * @evidence contracts/testing.md#distinguishing-cases The ordinary export runs everywhere. Linux distinguishes a raw target without a twin, where Node throws, from one with an equal-content UTF-8 twin, including when a supported local hook adds the selecting condition after the worker already ran. A resolver error supplied by a hook is preserved, also one with the form of Node's failed lookup.
  * @evidence contracts/testing.md#execution-ownership The unit owns the package tree and all raw entries. The config reader owns its real Node resolver witness and no Go or compiler host runs.
  */
 export function test_readprojectconfig_keeps_package_extends_lexical_authority(): void {
@@ -111,12 +111,13 @@ export function test_readprojectconfig_keeps_package_extends_lexical_authority()
       assert.throws(() => readProjectConfig({ cwd: root, tsconfig }), {
         message: `ttsc: extended config has no UTF-8 physical path: ${alias}`,
       });
-      // The second one has the code of Node's own failed lookup.
+      // The second one has the form of Node's own failed lookup.
       for (const refused of [
         callerError,
         Object.assign(new Error("caller resolver found nothing"), {
           code: "ENOENT",
           path: alias,
+          syscall: "lstat",
         }),
       ]) {
         callerError = refused;

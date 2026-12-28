@@ -70,9 +70,15 @@
   {
     "issue": 3837,
     "tests": [
-      "tests/test-ttsc/src/features/project/test_readprojectconfig_keeps_package_extends_lexical_authority.ts"
+      "tests/test-ttsc/src/features/project/test_readprojectconfig_keeps_package_extends_lexical_authority.ts",
+      "tests/test-ttsc/src/features/source-plugin/test_bundled_go_package_selection_refuses_a_lossy_native_alias.ts"
     ],
-    "failures": ["raw-settings.json' is not defined"]
+    "failures": [
+      "raw-settings.json' is not defined",
+      "a file has the lossy name",
+      "a link to itself has the lossy name",
+      "the package of the lossy name was removed"
+    ]
   },
   {
     "issue": 3838,

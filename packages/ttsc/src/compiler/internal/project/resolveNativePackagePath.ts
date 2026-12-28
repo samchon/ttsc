@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { registerHooks } from "node:module";
 import path from "node:path";
 
+import { isFilesystemPathIdentityWithin } from "../../../internal/pathIdentity/isFilesystemPathIdentityWithin";
 import { observeLexicalPackagePath } from "./observeLexicalPackagePath";
 import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 
@@ -11,11 +12,14 @@ import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
  * covers ordinary hooks that forward once. The lexical proof cannot replace a
  * different result or an error supplied by the caller.
  *
- * Node follows a found file by its text. Where no file has the lossy name, it
- * throws `ENOENT` for a package that is there (samchon/ttsc#3837). The proof
- * replaces that error when the same lookup of the lexical path fails alike.
+ * Node follows a found file by its text. What stands at the lossy name decides
+ * whether it answers or throws an error of the file system for a package that
+ * is there (samchon/ttsc#3837). It also remembers each step, so it can answer
+ * with a file that is gone, or fail below the name that the system refuses now.
+ * The proof therefore refuses whatever Node reached at or below the end of the
+ * same way.
  *
- * @evidence contracts/common.md#principled-implementation Preserves caller errors. A caller result, or an ENOENT of the lookup behind it, is refused only when an independent lexical resolution leads to the same lossy selection or failure.
+ * @evidence contracts/common.md#principled-implementation Preserves caller errors. A caller result, or the path of a failed file system call behind it, is refused only when it lies at or below the path that the text of the lexical selection leads to.
  * @evidence contracts/common.md#clear-and-simple-design Config inheritance and installed SDK selection share native alias handling without rebuilding Node package search.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A temporary hook delegates unchanged and observes the resulting condition context. That context does not reconstruct an arbitrary hook's provenance. The lossy old spelling is only compared and never opened by the witness.
  * @evidence contracts/common.md#meaningful-documentation States caller authority, observation scope and the refusal case.
@@ -49,15 +53,14 @@ export function resolveNativePackagePath(
         })
       : undefined;
   let selected: string | undefined;
-  let failure: NodeJS.ErrnoException | undefined;
+  let failure: FailedLookup | undefined;
   try {
     selected = resolver.resolve(specifier);
   } catch (error) {
-    // Only the lookup of a found file ends like this. A package that is missing
-    // has a code of its own.
-    if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT")
-      throw error;
-    failure = error as NodeJS.ErrnoException;
+    // The system refuses only the lookup of a found file. A package that is
+    // missing has an error of Node itself.
+    if (!isFailedLookup(error)) throw error;
+    failure = error;
   } finally {
     observer?.deregister();
   }
@@ -68,23 +71,36 @@ export function resolveNativePackagePath(
     } catch (error) {
       // A different path or error of a registered hook is still authoritative.
       if (selected === lexical) throw error;
-      let ordinary: string | undefined;
-      let refused: NodeJS.ErrnoException | undefined;
-      try {
-        ordinary = fs.realpathSync(lexical);
-      } catch (reason) {
-        refused = reason as NodeJS.ErrnoException;
-      }
+      const reached = selected ?? failure?.path;
+      const followed = followText(lexical);
       if (
-        failure === undefined
-          ? ordinary === selected
-          : refused !== undefined &&
-            refused.code === failure.code &&
-            refused.path === failure.path
+        reached !== undefined &&
+        followed !== undefined &&
+        isFilesystemPathIdentityWithin(followed, reached)
       )
         throw error;
     }
   }
   if (selected === undefined) throw failure;
   return selected;
+}
+
+/** An error of the file system, which names the path it was asked for. */
+type FailedLookup = NodeJS.ErrnoException & { path: string };
+
+function isFailedLookup(error: unknown): error is FailedLookup {
+  const { syscall, path: location } = (error ?? {}) as NodeJS.ErrnoException;
+  return typeof syscall === "string" && typeof location === "string";
+}
+
+/**
+ * Where the links of a path lead by their text, or the first path on that way
+ * that the system refuses.
+ */
+function followText(location: string): string | undefined {
+  try {
+    return fs.realpathSync(location);
+  } catch (error) {
+    return isFailedLookup(error) ? error.path : undefined;
+  }
 }
