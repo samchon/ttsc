@@ -125,5 +125,17 @@
     ],
     "with": ["packages/ttsc/internal/graph/source_fixture_test.go"],
     "failures": [" got [\"made "]
+  },
+  {
+    "issue": 4012,
+    "tests": [
+      "packages/ttsc/internal/graph/closures_of_a_class_property_have_nodes_test.go"
+    ],
+    "with": ["packages/ttsc/internal/graph/source_fixture_test.go"],
+    "failures": [
+      "--- FAIL: TestClosuresOfAClassPropertyHaveNodes/a_class_property (",
+      "--- FAIL: TestClosuresOfAClassPropertyHaveNodes/an_asserted_function (",
+      "--- FAIL: TestClosuresOfAClassPropertyHaveNodes/a_property_of_a_bound_class ("
+    ]
   }
 ]

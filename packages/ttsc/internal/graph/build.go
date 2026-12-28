@@ -346,15 +346,24 @@ func ownerName(declaration *shimast.Node) (string, bool) {
   return name, true
 }
 
-// bindingOf returns the variable declaration a function expression is bound to,
-// seeing through the wrappers a codebase writes around one, or nil when the
-// function is anonymous.
+// bindingOf returns the variable or property declaration a function expression is
+// bound to, seeing through the wrappers a codebase writes around one, or nil when
+// the function is anonymous.
 func bindingOf(fn *shimast.Node) *shimast.Node {
-  parent := wrappedParent(fn)
-  if parent.Kind == shimast.KindVariableDeclaration || parent.Kind == shimast.KindPropertyAssignment {
+  if parent := wrappedParent(fn); holdsInitializer(parent) {
     return parent
   }
   return nil
+}
+
+// holdsInitializer reports whether a node names the value of its initializer: a
+// variable, or a property of an object literal or of a class.
+func holdsInitializer(node *shimast.Node) bool {
+  switch node.Kind {
+  case shimast.KindVariableDeclaration, shimast.KindPropertyAssignment, shimast.KindPropertyDeclaration:
+    return true
+  }
+  return false
 }
 
 // isTransparentExpression reports whether a node has the value of the one
@@ -451,15 +460,16 @@ func IsClosure(node *shimast.Node) bool {
 
 // functionBody returns the block body of any function-like declaration — a
 // function, a method, an accessor, a constructor, or a function/arrow expression
-// a variable binds.
+// a variable or property binds.
 func functionBody(declaration *shimast.Node) *shimast.Node {
-  switch declaration.Kind {
-  case shimast.KindVariableDeclaration, shimast.KindPropertyAssignment:
+  if holdsInitializer(declaration) {
     function := unwrapExpression(declaration.Initializer())
     if function == nil || function.Kind != shimast.KindFunctionExpression && function.Kind != shimast.KindArrowFunction {
       return nil
     }
     return function.Body()
+  }
+  switch declaration.Kind {
   case shimast.KindFunctionDeclaration, shimast.KindMethodDeclaration, shimast.KindConstructor,
     shimast.KindGetAccessor, shimast.KindSetAccessor:
     return declaration.Body()
