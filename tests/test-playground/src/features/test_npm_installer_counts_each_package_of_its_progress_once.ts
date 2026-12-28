@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 
 import { installPlaygroundDependencies } from "../../../../packages/playground/src/npm/installPlaygroundDependencies";
 import type { IPlaygroundDependencyInstallOptions } from "../../../../packages/playground/src/structures/IPlaygroundDependencyInstallOptions";
@@ -17,6 +18,7 @@ import { createRegistry } from "../internal/npmFixture";
  *    compare every event with the authored list.
  * 2. Leave out an optional range that no version meets, require the package later,
  *    and compare its steps and the last event.
+ * 3. Report every difference together, since the two counts fail apart.
  *
  * @evidence contracts/testing.md#behavioral-verification The callback of installPlaygroundDependencies records every event, and phase, package, version and both counts are compared.
  * @evidence contracts/testing.md#independent-expectations The lists are written by hand from the authored manifests: a package joins the total when it is found and the completed count when it is done or left out.
@@ -45,7 +47,16 @@ export const test_npm_installer_counts_each_package_of_its_progress_once =
       ]);
     };
 
-    assert.deepEqual(
+    const differences: string[] = [];
+    const compare = (name: string, actual: unknown, expected: unknown) => {
+      if (!isDeepStrictEqual(actual, expected))
+        differences.push(
+          `${name}: ${JSON.stringify(actual)}, not ${JSON.stringify(expected)}`,
+        );
+    };
+
+    compare(
+      "progress events",
       await install(
         ["root"],
         createRegistry({
@@ -82,7 +93,6 @@ export const test_npm_installer_counts_each_package_of_its_progress_once =
         ["skip", "ghost", null, 3, 3],
         ["done", null, null, 3, 3],
       ],
-      "progress events",
     );
 
     const retried = await install(
@@ -99,13 +109,11 @@ export const test_npm_installer_counts_each_package_of_its_progress_once =
         late: { "1.0.0": {} },
       }),
     );
-    assert.deepEqual(
+    compare(
+      "steps of the returned package",
       retried.filter(([, name]) => name === "late").map(([phase]) => phase),
       ["queued", "resolve", "skip", "resolve", "download", "extract", "done"],
     );
-    assert.deepEqual(
-      retried.at(-1),
-      ["done", null, null, 4, 4],
-      "last progress event",
-    );
+    compare("last progress event", retried.at(-1), ["done", null, null, 4, 4]);
+    assert.equal(differences.length, 0, differences.join("\n"));
   };
