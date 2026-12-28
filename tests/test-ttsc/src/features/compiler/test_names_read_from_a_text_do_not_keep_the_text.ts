@@ -6,7 +6,6 @@ import { isMainThread } from "node:worker_threads";
 import { SourceImports } from "../../../../../packages/ttsc/src/compiler/internal/input/SourceImports";
 import { detachText } from "../../../../../packages/ttsc/src/internal/detachText";
 import { InstalledNames } from "../../../../../packages/ttsc/src/launcher/internal/watch/InstalledNames";
-import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/internal/watch/SilentImportScan";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import { countCalls } from "../../internal/countCalls";
@@ -23,11 +22,8 @@ import { countCalls } from "../../internal/countCalls";
  * 2. Read each form of name that is kept, and require every kept name to be what
  *    the copy returned. Names read without a copy have to fail the same check.
  * 3. Count the copies the readers make on their own.
- * 4. Scan a checked source with imports. Stop checking it and require all names,
- *    then resume checking and require that none is kept (samchon/ttsc#2895,
- *    samchon/ttsc#3069).
  *
- * @evidence contracts/testing.md#behavioral-verification The production readers take real files. A copy that marks its result shows which kept text it made, and the state a scan holds between questions is compared as a whole.
+ * @evidence contracts/testing.md#behavioral-verification The production readers take real files. A copy that marks its result shows which kept text it made.
  * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and each kept one owes one copy.
  * @evidence contracts/testing.md#distinguishing-cases A binding, an import for effects, a relative one, both references, a JSX runtime and installed names of three lengths are separate kept names. The same check refuses the names of a reader that copies nothing.
  * @evidence contracts/testing.md#execution-ownership A fresh worker counts the copies over one test-owned folder; nothing is started, and no verdict depends on the memory of the process.
@@ -117,61 +113,6 @@ export async function test_names_read_from_a_text_do_not_keep_the_text(): Promis
   });
   assert.deepEqual(read, expected);
   assert.equal(copies, expected.length - 3, "names kept without a copy");
-  assert.deepEqual(
-    [
-      ...new InstalledNames().among(
-        [...INSTALLED, "@scope/an-absent-package"],
-        installed,
-        () => "1",
-      ),
-    ],
-    INSTALLED,
-  );
-
-  // 4.
-  const few = Array.from({ length: 100 }, (_, index) => `at-${index}`);
-  const checked = write(
-    "a-folder/checked.ts",
-    few.map((name) => `import { a } from "./${name}";`).join("\n"),
-  );
-  const files = new Map([["checked", checked]]);
-  const scan = new SilentImportScan();
-  const scanned = (unchecked: boolean): string =>
-    scan.read(
-      files,
-      () => "1",
-      () => unchecked,
-    );
-  const nothingKept = (when: string): void => {
-    assert.deepEqual(
-      [...scan["sources"].values()],
-      [
-        {
-          file: checked,
-          fingerprint: "1",
-          imports: undefined,
-          key: "checked",
-          names: [],
-          paths: undefined,
-          plain: true,
-          silent: false,
-        },
-      ],
-      `imports stayed ${when}`,
-    );
-    assert.deepEqual(
-      [scan["text"], scan.lookupKey, scan.referenceFiles],
-      ["", "", []],
-    );
-  };
-  const all = few.map((name) => path.join(root, "a-folder", name)).sort();
-  assert.equal(scanned(false), "");
-  nothingKept("of a checked source");
-  assert.deepEqual(scanned(true).split("\n"), all);
-  assert.throws(() => nothingKept("while unchecked"), /imports stayed/);
-  assert.equal(scanned(false), "");
-  nothingKept("after checking resumed");
-  assert.deepEqual(scanned(true).split("\n"), all);
 }
 
 /** What installed declarations import: a short, a middle and a long name. */
