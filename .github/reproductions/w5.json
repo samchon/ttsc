@@ -439,5 +439,15 @@
       "packages/lint/linthost/no_misused_promises_native_array_predicates_test.go"
     ],
     "failures": ["no-misused-promises mismatch: code=2"]
+  },
+  {
+    "issue": 3967,
+    "tests": [
+      "packages/lint/linthost/react_rules_read_every_form_of_an_element_test.go"
+    ],
+    "failures": [
+      "react/jsx-no-script-url on \"<a href={('javascript:a')} />;",
+      "react/jsx-no-target-blank on \"<a target={('_blank')} href='https://a.b' />;"
+    ]
   }
 ]

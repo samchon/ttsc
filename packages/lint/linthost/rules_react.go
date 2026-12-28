@@ -784,7 +784,7 @@ func reactJSXAttrValue(node *shimast.Node) string {
     return "true"
   }
   if node.Kind == shimast.KindJsxExpression {
-    node = node.AsJsxExpression().Expression
+    node = stripParens(node.AsJsxExpression().Expression)
   }
   return stringLiteralText(node)
 }
@@ -794,7 +794,7 @@ func reactJSXAttrValueKnown(node *shimast.Node) bool {
     return true
   }
   if node.Kind == shimast.KindJsxExpression {
-    expression := node.AsJsxExpression().Expression
+    expression := stripParens(node.AsJsxExpression().Expression)
     return expression == nil || isStringLikeLiteral(expression)
   }
   return isStringLikeLiteral(node)

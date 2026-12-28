@@ -77,6 +77,10 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     {"react/button-has-type", "import { createElement as h } from 'react'; import * as R from 'react'; import { createElement } from 'other'; h('button'); R.createElement('button'); createElement('button');", []string{"h('button')", "R.createElement('button')"}},
     {"react/jsx-no-script-url", "<a href=' JavaScript:a' />; <a src={'javascript:b'} />; <form action={`javascript:c`} />; <button formAction='javascript:d' />; <a title='javascript:e' />; <a href={'java' + 'script:f'} />;", []string{"href=' JavaScript:a'", "src={'javascript:b'}", "action={`javascript:c`}", "formAction='javascript:d'"}},
     {"react/jsx-no-script-url", "<a href={'java\\nscript:a'} />; <a href={'\\u0001 j\\ta\\rvascript:b'} />; <a href='java script:c' />; <a href='/javascript:d' />;", []string{"href={'java\\nscript:a'}", "href={'\\u0001 j\\ta\\rvascript:b'}"}},
+    // Parentheses change no value.
+    {"react/jsx-no-script-url", "<a href={('javascript:a')} />; <a href={((`javascript:b`))} />; <a href={(c)} />;", []string{"href={('javascript:a')}", "href={((`javascript:b`))}"}},
+    {"react/jsx-no-target-blank", "<a target={('_blank')} href='https://a.b' />; <a target='_blank' href={('/c')} />; <a target='_blank' href='https://a.b' rel={('noreferrer')} />;", []string{"<a target={('_blank')} href='https://a.b' />"}},
+    {"react/button-has-type", "<button type={('menu')} />; <button type={('reset')} />;", []string{"type={('menu')}"}},
     {"react/no-danger-with-children", "<a dangerouslySetInnerHTML={b} children='c' />; <a dangerouslySetInnerHTML={b}> {/* c */} </a>; <a dangerouslySetInnerHTML={b}>{c}</a>; <a children='c' />;", []string{"dangerouslySetInnerHTML={b}", "dangerouslySetInnerHTML={b}"}},
     {"react/no-string-refs", "<a ref={'b'} />; <a ref={`c`} />; <a ref={d} />; <a ref='' />;", []string{"ref={'b'}", "ref=''"}},
     {"react/no-unescaped-entities", "<a>it's</a>; <a>\"b\"</a>; <a>&gt; c</a>; <a>{'\"'}</a>;", []string{"it's", "\"b\""}},
