@@ -11,6 +11,12 @@ import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 import { ConfigJsonText } from "ttsc/tsconfig";
 
 import {
+  type ConfigEnvironment,
+  digestConfigEnvironment,
+  mergeConfigEnvironments,
+  normalizeConfigEnvironment,
+} from "./internal/configEnvironment";
+import {
   configEvaluatorProcessFailure,
   readConfigEvaluatorFailure,
   withHostInputs,
@@ -185,9 +191,10 @@ export function describeLintPlugin(
       // Rules read the environment only through the host's recorded reads
       // (the browserslist variables), which every check observation lists,
       // and ttsc's own variables and `NODE_PATH`, which key a runtime build
-      // already (samchon/ttsc#1855, samchon/ttsc#1856). An executable lint
-      // config is evaluated under the whole environment; a variable it reads
-      // is outside every proof, and `ttsx --no-cache` is the opt-out.
+      // already (samchon/ttsc#1855, samchon/ttsc#1856). The variables that an
+      // executable lint config asks for by name are listed too. A config that
+      // copies the environment and one that reads it in native code depend on
+      // more than the list holds, and `ttsx --no-cache` is their opt-out.
       environmentInputs: true,
       graphNodes: true,
       lsp: true,
@@ -244,6 +251,7 @@ type ConfigDependencyFingerprint = {
 type ConfigPluginEvaluation = {
   dependencies: ConfigDependencyFingerprint[];
   entries: ConfigPluginEntry[];
+  environment: ConfigEnvironment;
 };
 
 /**
@@ -253,6 +261,7 @@ type ConfigPluginEvaluation = {
 type LintConfigEvaluatorResult = {
   dependencies?: ConfigDependencyFingerprint[];
   entries?: (ConfigPluginEntry | { configFile: string; chain: string[] })[];
+  environment?: ConfigEnvironment;
   value?: Record<string, unknown>;
 };
 
@@ -263,6 +272,12 @@ type LintConfigEvaluator = {
    * sidecar has the same opt-out, `TTSC_LINT_DISABLE_CONFIG_CACHE`.
    */
   cached: boolean;
+
+  /**
+   * The environment that decides whether a kept answer still holds. Without it,
+   * that is the one of this process.
+   */
+  env?: NodeJS.ProcessEnv;
 
   /** Read the entry config without requiring Node types in consumer projects. */
   readConfig?: (file: string) => Uint8Array;
@@ -327,7 +342,7 @@ function resolveConfigFileContributors(
   }
 
   const { file: configPath } = selected;
-  let evaluation: ConfigPluginEvaluation = { dependencies: [], entries: [] };
+  let evaluation = emptyEvaluation();
   let out: TtscPluginContributor[];
   try {
     evaluation = readConfigPluginEntries(selected, context, evaluator);
@@ -692,13 +707,18 @@ function readConfigPluginEntries(
   // were contributors would otherwise depend on a launcher being resolvable and
   // on a compiler accepting one more invocation.
   if (jsonConfigDeclaresNoContributor(selected)) {
-    return { dependencies: [], entries: [] };
+    return emptyEvaluation();
   }
   // Every other config uses the same isolated evaluator. Executable config can
   // name contributor packages whose top-level code writes to stdout, so loading
   // it in this host process would corrupt CLI JSON or preface the first LSP
   // frame.
   return readEvaluatedConfigPlugins(selected, context, evaluator);
+}
+
+/** The evaluation of a config that nothing had to run. */
+function emptyEvaluation(): ConfigPluginEvaluation {
+  return { dependencies: [], entries: [], environment: { reads: [] } };
 }
 
 function jsonConfigDeclaresNoContributor({
@@ -758,8 +778,10 @@ function configMayDeclareContributor(value: unknown): boolean {
  * evaluation of the same unchanged config; simultaneous cold processes may
  * still evaluate it independently. The cache key covers the entry's path and
  * exact contents; the payload also fingerprints every local module reached from
- * that entry. An entry or helper edit therefore re-evaluates cleanly without
- * treating installed packages as project watch inputs. The package that asks is
+ * that entry, and holds a digest of the environment variables that the
+ * evaluation asked for. An entry or helper edit therefore re-evaluates cleanly
+ * without treating installed packages as project watch inputs, and a changed
+ * variable re-evaluates a config that reads it. The package that asks is
  * no part of the key: the evaluator starts in its own scratch directory, and
  * its resolution root only bounds which directories it records.
  */
@@ -769,6 +791,7 @@ function readEvaluatedConfigPlugins(
   evaluator: LintConfigEvaluator,
 ): ConfigPluginEvaluation {
   const { file: configPath, observed } = selected;
+  const { env = process.env } = evaluator;
   const resolutionRoot = path.resolve(pluginConfigBaseDir(context));
   const cacheKey =
     evaluator.cached &&
@@ -777,7 +800,12 @@ function readEvaluatedConfigPlugins(
       ? configCacheKey("plugins", configPath, observed.content)
       : undefined;
   if (cacheKey) {
-    const cached = readConfigPluginCache(cacheKey, configPath, resolutionRoot);
+    const cached = readConfigPluginCache(
+      cacheKey,
+      configPath,
+      resolutionRoot,
+      env,
+    );
     // Re-validate cached entries before trusting them: a contributor's
     // resolved `source` directory may have moved since the entry was
     // written. A stale entry falls through to a fresh evaluation rather
@@ -810,7 +838,7 @@ function readEvaluatedConfigPlugins(
             input.realpath === observed.realpath,
         )
       )
-        writeConfigCache(cacheKey, evaluation, configPath, resolutionRoot);
+        writeConfigCache(cacheKey, evaluation, configPath, resolutionRoot, env);
       return evaluation;
     }
   }
@@ -863,9 +891,10 @@ function evaluateConfigPlugins(
     payload.dependencies,
   );
   const nestedDependencies: ConfigDependencyFingerprint[] = [];
+  const nestedEnvironments: ConfigEnvironment[] = [];
   try {
     const entries = readPluginEntries(configPath, payload, chain, (base) => {
-      const { dependencies, entries } = evaluateConfigPlugins(
+      const { dependencies, entries, environment } = evaluateConfigPlugins(
         base.configFile,
         context,
         evaluator,
@@ -873,11 +902,18 @@ function evaluateConfigPlugins(
         evaluated,
       );
       nestedDependencies.push(...dependencies);
+      nestedEnvironments.push(environment);
       return entries;
     });
     if (dependencies === undefined) {
       throw new Error(
         `@ttsc/lint: lint config ${configPath} evaluator returned malformed dependency fingerprints`,
+      );
+    }
+    const environment = normalizeConfigEnvironment(payload.environment);
+    if (environment === undefined) {
+      throw new Error(
+        `@ttsc/lint: lint config ${configPath} evaluator returned a malformed environment record`,
       );
     }
     // The native host evaluates a typed config the same way, and a JavaScript
@@ -890,8 +926,8 @@ function evaluateConfigPlugins(
       writeNativeConfigCache(
         configPath,
         path.resolve(pluginConfigBaseDir(context)),
-        payload.value,
-        dependencies,
+        { dependencies, environment, value: payload.value },
+        evaluator.env ?? process.env,
       );
     }
     const evaluation = {
@@ -900,6 +936,10 @@ function evaluateConfigPlugins(
         ...nestedDependencies,
       ]),
       entries,
+      environment: mergeConfigEnvironments([
+        environment,
+        ...nestedEnvironments,
+      ]),
     };
     evaluated.set(configPath, evaluation);
     return evaluation;
@@ -1302,7 +1342,7 @@ function listProjectSources(
  * `configCacheVersion`, which reads the records `writeNativeConfigCache`
  * stores; bump both when the shape or evaluator semantics change.
  */
-const CONFIG_CACHE_VERSION = "v15";
+const CONFIG_CACHE_VERSION = "v16";
 
 /**
  * Directory shared by this factory and the Go sidecar for cached lint configs.
@@ -1348,13 +1388,15 @@ function configCacheKey(
 
 /**
  * Returns the cached plugin-entry list for `cacheKey`, or undefined on any miss
- * — a missing file, an unreadable file, or a malformed evaluation envelope.
- * Every failure is a soft miss: the caller re-evaluates.
+ * — a missing file, an unreadable file, a malformed evaluation envelope, or an
+ * evaluation under other values of the variables it asked for. Every failure is
+ * a soft miss: the caller re-evaluates.
  */
 function readConfigPluginCache(
   cacheKey: string,
   configPath: string,
   resolutionRoot: string,
+  env: NodeJS.ProcessEnv,
 ): ConfigPluginEvaluation | undefined {
   const dir = configCacheDir(configPath, resolutionRoot);
   if (dir === undefined) return undefined;
@@ -1378,9 +1420,18 @@ function readConfigPluginCache(
       (parsed as ConfigPluginEvaluation).dependencies,
     );
     if (dependencies === undefined) return undefined;
+    const record = (parsed as { environment?: { digest?: unknown } })
+      .environment;
+    const environment = normalizeConfigEnvironment(record);
+    if (
+      environment === undefined ||
+      record?.digest !== digestConfigEnvironment(environment, env)
+    )
+      return undefined;
     return {
       dependencies,
       entries: (parsed as ConfigPluginEvaluation).entries,
+      environment,
     };
   } catch {
     return undefined;
@@ -1396,8 +1447,12 @@ function readConfigPluginCache(
 function writeNativeConfigCache(
   configPath: string,
   resolutionRoot: string,
-  value: Record<string, unknown>,
-  dependencies: readonly ConfigDependencyFingerprint[],
+  evaluation: {
+    dependencies: readonly ConfigDependencyFingerprint[];
+    environment: ConfigEnvironment;
+    value: Record<string, unknown>;
+  },
+  env: NodeJS.ProcessEnv,
 ): void {
   // A typed base may have been read only by the isolated evaluator. Observe
   // it now so validation and the native key refer to the same bytes.
@@ -1405,28 +1460,34 @@ function writeNativeConfigCache(
   if (
     observed.kind !== "file" ||
     observed.content === undefined ||
-    !configDependenciesAreCurrent(dependencies, { file: configPath, observed })
+    !configDependenciesAreCurrent(evaluation.dependencies, {
+      file: configPath,
+      observed,
+    })
   )
     return;
   writeConfigCache(
     configCacheKey("config-graph", configPath, observed.content),
-    { value, dependencies, dependenciesTracked: true },
+    { ...evaluation, dependenciesTracked: true },
     configPath,
     resolutionRoot,
+    env,
   );
 }
 
 /**
- * Writes `evaluation` to the config cache under `cacheKey`. Best-effort: any
+ * Writes `evaluation` to the config cache under `cacheKey`, with the answer
+ * that `env` gives to its question about the environment. Best-effort: any
  * failure leaves the cache cold rather than aborting plugin discovery. The
  * temp-file + rename keeps a concurrent reader in a sibling `ttsc` process from
  * observing a half-written file.
  */
 function writeConfigCache(
   cacheKey: string,
-  evaluation: object,
+  evaluation: { environment: ConfigEnvironment; [member: string]: unknown },
   configPath: string,
   resolutionRoot: string,
+  env: NodeJS.ProcessEnv,
 ): void {
   try {
     const dir = configCacheDir(configPath, resolutionRoot);
@@ -1437,12 +1498,20 @@ function writeConfigCache(
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
     if (configCacheDir(configPath, resolutionRoot) !== dir) return;
+    const { environment } = evaluation;
+    const record = {
+      ...evaluation,
+      environment: {
+        ...environment,
+        digest: digestConfigEnvironment(environment, env),
+      },
+    };
     const tmp = path.join(
       dir,
       `${cacheKey}.${process.pid}.${randomUUID()}.tmp`,
     );
     try {
-      fs.writeFileSync(tmp, JSON.stringify(evaluation), "utf8");
+      fs.writeFileSync(tmp, JSON.stringify(record), "utf8");
       fs.renameSync(tmp, path.join(dir, `${cacheKey}.json`));
     } finally {
       try {

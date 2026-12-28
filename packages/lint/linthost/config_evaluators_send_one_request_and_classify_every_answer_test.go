@@ -44,7 +44,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Runs both production evaluators to the point where the process would start, and passes what they return for each answer.
 // @evidence contracts/testing.md#independent-expectations Node's and ttsx's command lines, the literal result envelope of config_evaluation.cjs and the authored messages define the contract.
-// @evidence contracts/testing.md#distinguishing-cases A script launcher contrasts with a native one. A status with a reason, one without, one beside a malformed reason, one beside a malformed record and one beside a complete result are separate, as are a missing, truncated, shapeless and unproven result.
+// @evidence contracts/testing.md#distinguishing-cases A script launcher contrasts with a native one. A status with a reason, one without, one beside a malformed reason, one beside a malformed record and one beside a complete result are separate, as are a missing, truncated, shapeless and unproven result and one that does not say what it asked the environment.
 // @evidence contracts/testing.md#execution-ownership The process is a supplied function, so the case starts none. The programs these commands run are evaluated by test_lint_config_loaders_answer_through_their_private_file.
 func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
   shedConfigToolEnvironment(t)
@@ -221,6 +221,7 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
     }
     body, err := json.Marshal(map[string]any{
       "dependencies": []any{dependency, directory},
+      "environment":  map[string]any{"reads": []string{}},
       "value": map[string]any{"rules": map[string]any{
         "no-var":                 "error",
         "unicorn/string-content": []any{"error", json.RawMessage(ordered)},
@@ -230,6 +231,11 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
       t.Fatal(err)
     }
     return string(body)
+  }
+  asking := func(environment string) func(string) string {
+    return func(location string) string {
+      return strings.Replace(envelope(location, nil), `"environment":{"reads":[]}`, `"environment":`+environment, 1)
+    }
   }
   failed := func(envelope string) string {
     return strings.Replace(envelope, `"value":`, `"__ttscLoaderError":"not ready","value":`, 1)
@@ -358,6 +364,12 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
       },
       want: "LABEL LOCATION returned malformed dependency fingerprints",
     },
+    {name: "no environment", body: asking("null"), want: "LABEL LOCATION returned a malformed environment record", recorded: true},
+    {name: "an environment without reads", body: asking(`{}`), want: "LABEL LOCATION returned a malformed environment record", recorded: true},
+    {name: "a read of no name", body: asking(`{"reads":[""]}`), want: "LABEL LOCATION returned a malformed environment record", recorded: true},
+    {name: "a listing without a pattern", body: asking(`{"reads":[],"listing":{"values":true}}`), want: "LABEL LOCATION returned a malformed environment record", recorded: true},
+    {name: "a listing with a broken pattern", body: asking(`{"reads":[],"listing":{"values":true,"unlisted":"("}}`), want: "LABEL LOCATION returned a malformed environment record", recorded: true},
+    {name: "a listing", body: asking(`{"reads":["CI"],"listing":{"values":true,"unlisted":"^PWD$"}}`)},
   } {
     for name, evaluator := range evaluators {
       name = name + " evaluator, " + answer.name

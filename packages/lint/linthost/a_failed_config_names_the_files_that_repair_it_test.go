@@ -119,7 +119,10 @@ func TestAFailedConfigNamesTheFilesThatRepairIt(t *testing.T) {
   }
 
   writeFile(t, rules, "module.exports = {};\n")
-  answer, failure = map[string]any{"value": map[string]any{"rules": map[string]any{"no-var": "error"}}}, nil
+  answer, failure = map[string]any{
+    "environment": map[string]any{"reads": []string{}},
+    "value":       map[string]any{"rules": map[string]any{"no-var": "error"}},
+  }, nil
   processes = 0
   for range 2 {
     resolver, err := load(config)

@@ -90,5 +90,12 @@
       "tests/test-lint/src/features/plugin/test_lint_descriptor_observes_config_discovery_candidates.ts"
     ],
     "failures": ["the refusal does not name what it probed"]
+  },
+  {
+    "issue": 3906,
+    "tests": [
+      "tests/test-lint/src/features/config/test_a_stored_lint_config_is_refused_under_another_variable.ts"
+    ],
+    "failures": ["the first value of the variable answers for the second"]
   }
 ]

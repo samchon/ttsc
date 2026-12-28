@@ -56,6 +56,7 @@ export function test_plain_json_config_keeps_its_discovery_bytes(): void {
           return {
             dependencies: [LintConfigCase.fileRecord(name)],
             entries: [{ namespace: "demo", source }],
+            environment: { reads: [] },
           };
         },
       });
@@ -120,7 +121,11 @@ export function test_plain_json_config_keeps_its_discovery_bytes(): void {
       cached: true,
       evaluate: (name) => {
         fs.writeFileSync(name, plain);
-        return { dependencies: [LintConfigCase.fileRecord(name)], entries: [] };
+        return {
+          dependencies: [LintConfigCase.fileRecord(name)],
+          entries: [],
+          environment: { reads: [] },
+        };
       },
     }),
   );
@@ -133,6 +138,7 @@ export function test_plain_json_config_keeps_its_discovery_bytes(): void {
       evaluate: (name) => ({
         dependencies: [LintConfigCase.fileRecord(name)],
         entries: [{ namespace: "demo", source }],
+        environment: { reads: [] },
       }),
     }),
   );

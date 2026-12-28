@@ -74,6 +74,7 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   const answer = (source: string, ...files: string[]) => ({
     dependencies: [config, helper, ...files].map(LintConfigCase.fileRecord),
     entries: [{ namespace: "demo", source }],
+    environment: { reads: [] },
   });
 
   // An entry of another version is never read.
@@ -136,31 +137,35 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   fs.renameSync(`${second}-moved`, second);
 
   // A record of this version that says less, or something else, is a miss.
-  const current = cachePath("v15", "plugins", config);
+  const current = cachePath("v16", "plugins", config);
   const kept = fs.readFileSync(current, "utf8");
   load(unexpected);
-  const { dependencies, entries } = JSON.parse(kept);
+  const { dependencies, entries, environment } = JSON.parse(kept);
+  const edited = (edit: object): string =>
+    JSON.stringify({ dependencies, entries, environment, ...edit });
+  fs.writeFileSync(current, edited({}));
+  load(unexpected);
   for (const [name, text] of [
     ["truncated", kept.slice(0, -1)],
     ["empty", ""],
     ["null", "null"],
-    ["entries alone", JSON.stringify({ entries })],
-    ["proof alone", JSON.stringify({ dependencies })],
-    ["no proof", JSON.stringify({ dependencies: [], entries })],
+    ["no proof at all", edited({ dependencies: undefined })],
+    ["no entries", edited({ entries: undefined })],
+    ["no proof", edited({ dependencies: [] })],
     [
       "a malformed proof",
-      JSON.stringify({
-        dependencies: [{ ...dependencies[0], digest: "abc" }],
-        entries,
-      }),
+      edited({ dependencies: [{ ...dependencies[0], digest: "abc" }] }),
+    ],
+    ["entries of another shape", edited({ entries: { 0: entries[0] } })],
+    ["a base request as an entry", edited({ entries: [{ configFile: base }] })],
+    ["no environment", edited({ environment: undefined })],
+    [
+      "an environment without an answer",
+      edited({ environment: { reads: [] } }),
     ],
     [
-      "entries of another shape",
-      JSON.stringify({ dependencies, entries: { 0: entries[0] } }),
-    ],
-    [
-      "a base request as an entry",
-      JSON.stringify({ dependencies, entries: [{ configFile: base }] }),
+      "an environment without a question",
+      edited({ environment: { digest: environment.digest } }),
     ],
   ] as const) {
     fs.writeFileSync(current, text);
@@ -278,16 +283,18 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
             { configFile: base, chain: [config, base] },
             { namespace: "own", source: second },
           ],
+          environment: { reads: [] },
           value: { extends: "./base.ts" },
         }
       : {
           dependencies: [LintConfigCase.fileRecord(base)],
           entries: [{ namespace: "typed", source: first }],
+          environment: { reads: [] },
           value: { rules: { "no-var": "error" } },
         };
   fs.writeFileSync(config, '{"extends":"./base.ts","rules":{}}');
   load(typedAnswer, false);
-  const native = cachePath("v15", "config-graph", base);
+  const native = cachePath("v16", "config-graph", base);
   assert.equal(fs.existsSync(native), false, "a disabled cache was written");
   const typed = load(typedAnswer);
   assert.deepEqual(asked, [[config], [config, base]]);
@@ -300,9 +307,11 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
     value: { rules: { "no-var": "error" } },
     dependencies: [LintConfigCase.fileRecord(base)],
     dependenciesTracked: true,
+    // Nothing was asked, so the answer is the digest of no byte.
+    environment: { reads: [], digest: LintConfigCase.sha256("") },
   });
   assert.equal(
-    fs.existsSync(cachePath("v15", "config-graph", config)),
+    fs.existsSync(cachePath("v16", "config-graph", config)),
     false,
     "the native host reads a JSON config itself",
   );
@@ -517,6 +526,23 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
       `two records of one file, one with ${JSON.stringify(edit)}`,
       { dependencies: [proof[0], { ...proof[0], ...edit }], entries: [] },
       malformedProof,
+    ]),
+    ...[
+      undefined,
+      null,
+      {},
+      { reads: "CI" },
+      { reads: [""] },
+      { reads: [1] },
+      { reads: [], listing: null },
+      { reads: [], listing: { values: true } },
+      { reads: [], listing: { unlisted: "^_$" } },
+      { reads: [], listing: { unlisted: "", values: true } },
+      { reads: [], listing: { unlisted: "(", values: true } },
+    ].map((environment): [string, unknown, RegExp] => [
+      `the environment ${JSON.stringify(environment)}`,
+      { dependencies: proof, entries: [], environment },
+      /returned a malformed environment record/,
     ]),
   ] as [string, unknown, RegExp][])
     assert.throws(

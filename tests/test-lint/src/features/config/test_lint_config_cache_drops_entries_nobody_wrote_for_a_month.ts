@@ -81,6 +81,7 @@ export function test_lint_config_cache_drops_entries_nobody_wrote_for_a_month():
           return {
             dependencies: [LintConfigCase.fileRecord(config)],
             entries: [{ namespace: "demo", source }],
+            environment: { reads: [] },
           };
         },
       }),

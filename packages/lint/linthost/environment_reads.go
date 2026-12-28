@@ -5,17 +5,17 @@ import (
   "sync"
 )
 
-// lintEnvironment records every environment variable a lint rule read, with
-// the value the read returned, as an input of the check results this process
-// publishes (samchon/ttsc#1855).
+// lintEnvironment records every environment variable that a lint rule or the
+// lint config read, with the value the read returned, as an input of the check
+// results this process publishes (samchon/ttsc#1855, samchon/ttsc#3906).
 //
 // The browserslist port picks a rule's target browsers from BROWSERSLIST,
-// BROWSERSLIST_ENV, NODE_ENV and their kin, so those variables decide
-// diagnostics. A check observation lists them, and a consumer that reuses a
-// stored check result (`ttsx`, `@ttsc/unplugin`, `@ttsc/metro`) refuses it once
-// a listed value differs, exactly as it does for a linked plugin's
-// PluginContext.Env reads. A rule has no PluginContext, so the reads of rules
-// have this ledger of their own in the same wire shape.
+// BROWSERSLIST_ENV, NODE_ENV and their kin, and a config can choose its rules by
+// CI, so those variables decide diagnostics. A check observation lists them, and
+// a consumer that reuses a stored check result (`ttsx`, `@ttsc/unplugin`,
+// `@ttsc/metro`) refuses it once a listed value differs, exactly as it does for
+// a linked plugin's PluginContext.Env reads. Neither a rule nor a config has a
+// PluginContext, so their reads have this ledger in the same wire shape.
 //
 // The ledger is process-wide and only grows. A process's environment does not
 // change, and a rule result cached in the process (the polyfill target sets)
@@ -45,8 +45,8 @@ func lintGetenv(name string) string {
 }
 
 // lintEnvironmentInputs returns a copy of every recorded read, keyed by name,
-// or nil when no rule read a variable, so an observation that read none keeps
-// its previous shape.
+// or nil when neither a rule nor the config read a variable, so an observation
+// that read none keeps its previous shape.
 func lintEnvironmentInputs() map[string]*string {
   lintEnvironment.Lock()
   defer lintEnvironment.Unlock()

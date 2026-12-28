@@ -32,7 +32,7 @@ func TestConfigLoaderCommandRecordsWhatItObserved(t *testing.T) {
   root := realProjectPath(t.TempDir())
   config := filepath.Join(root, "lint.config.js")
   writeFile(t, config, "module.exports = {};\n")
-  accepted := fmt.Sprintf(`{"dependencies":[{"digest":%q,"identityStable":true,"kind":"file","path":%s,"realpath":%s,"scope":"watch"}],"value":{}}`,
+  accepted := fmt.Sprintf(`{"dependencies":[{"digest":%q,"identityStable":true,"kind":"file","path":%s,"realpath":%s,"scope":"watch"}],"environment":{"reads":[]},"value":{}}`,
     strings.Repeat("0", 64), jsonText(t, config), jsonText(t, config))
   stopped := errors.New("exit status 7")
   for index, run := range []struct {

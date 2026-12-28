@@ -1840,9 +1840,10 @@ func LoadRuleConfig(entry *PluginEntry, cwd, tsconfigPath string) (RuleConfig, e
 // All rules, format options, and contributor plugins live in the config file
 // itself; the tsconfig entry has no inline rule/format/plugin surface.
 //
-// Executable configs are cached against their recorded module dependencies,
-// not arbitrary environment, network or user-performed filesystem reads.
-// Set TTSC_LINT_DISABLE_CONFIG_CACHE for configs that depend on such inputs.
+// Executable configs are cached against their recorded module dependencies and
+// the environment variables they asked for, not arbitrary network or
+// user-performed filesystem reads. Set TTSC_LINT_DISABLE_CONFIG_CACHE for
+// configs that depend on such inputs.
 // Extends chains are bounded to 32 files; dependency tracking is not a sandbox.
 //
 // @evidence contracts/common.md#principled-implementation Explicit or discovered config paths use the project-root channel and extension-specific evaluator; base-first entry collection preserves inheritance and file scope under the documented dependency and depth limits.
@@ -1851,7 +1852,7 @@ func LoadRuleConfig(entry *PluginEntry, cwd, tsconfigPath string) (RuleConfig, e
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain project anchoring, config ownership, cache premises and limits, with a blank comment line before tags.
 // @evidence contracts/portability.md#os-neutral-implementation LoadConfigResolver owns native config discovery/loading through its helpers. The launcher project-root channel wins over wrapper tsconfig origins; filepath preserves native path spelling and discovery probes actual candidates without assuming case policy from OS names. JSON uses native reads, JS uses explicit Node arguments/stdin, and TS uses loader-owned file URLs, argument vectors and platform temp/module-link boundaries rather than shell interpolation.
 // @evidence contracts/performance.md#efficient-algorithms Discovery probes fourteen names per visited ancestor directory across the selected origins. Loading includes config bytes, executable evaluator work when needed, dependency digest validation, recursive extends and parsed entries/rules/options; each extends lineage is capped at thirty-two files, not total branch population. Provenance helpers perform membership scans and sorting of stored paths/directories, so additional work can be quadratic in their population plus comparison/path bytes. Returned store and temporary evaluation space scale with these inputs; no fixed total time or unmeasured speedup is claimed.
-// @evidence contracts/performance.md#reuse-equivalent-work Executable evaluation delegates to a memory/disk cache keyed by version and absolute entry path/content, plus the resolution root for a script config, with recorded dependency fingerprints revalidated on hits. Failed evaluations are not stored; dependency changes cause new work. JSON is read directly, and entry folding is performed for each load. Environment, network and arbitrary user filesystem effects are outside tracked equivalence and require the documented cache opt-out; no single-flight coordination is claimed.
+// @evidence contracts/performance.md#reuse-equivalent-work Executable evaluation delegates to a memory/disk cache keyed by version and absolute entry path/content, plus the resolution root for a script config, with recorded dependency fingerprints revalidated on hits and the digest of the variables the config asked for compared on disk hits. Failed evaluations are not stored; dependency changes cause new work. JSON is read directly, and entry folding is performed for each load. Network and arbitrary user filesystem effects are outside tracked equivalence and require the documented cache opt-out; no single-flight coordination is claimed.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned parsed store owns entries/options and public/resident dependency provenance until its consumer releases it. Loader helpers wait for each evaluator child and defer temporary-directory cleanup on success/error; their background contexts provide no caller deadline or external cancellation, and cleanup errors are not surfaced. Memory evaluation entries live for the process and disk entries have no eviction policy here, growing with distinct versioned content/dependency payloads. This loader imposes no total config-byte, branch-population or evaluator-runtime bound.
 func LoadConfigResolver(entry *PluginEntry, cwd, tsconfigPath string) (RuleResolver, error) {
   return loadConfigResolverForEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
@@ -2268,6 +2269,8 @@ type evaluatedConfigFile struct {
   // directory it does not name counts whole.
   dependencyEntries map[string][]string
   dependencyDigests []configDependencyFingerprint
+  // environment holds the variables the evaluation asked for.
+  environment configEnvironment
   // Private correlation only; cachedConfigEvaluation serializes none of it.
   traceInvocation *lintTraceInvocation
 }
@@ -2277,7 +2280,8 @@ type cachedConfigEvaluation struct {
   Dependencies []configDependencyFingerprint `json:"dependencies"`
   // DependenciesTracked states that Dependencies are complete. A record without
   // it is a miss.
-  DependenciesTracked bool `json:"dependenciesTracked"`
+  DependenciesTracked bool              `json:"dependenciesTracked"`
+  Environment         configEnvironment `json:"environment"`
 }
 
 // loadConfigFileEvaluationWithin loads and deserializes a lint config file at
@@ -2342,7 +2346,8 @@ func loadConfigFileEvaluationWithin(
 // v14 also reads the records the JS plugin factory stores for typed configs, so
 // it must equal CONFIG_CACHE_VERSION in packages/lint/src/createTtscPlugin.ts.
 // v15 records where a failed resolution searched, which older entries lack.
-const configCacheVersion = "v15"
+// v16 holds the variables an evaluation asked for (config_environment.go).
+const configCacheVersion = "v16"
 
 // configEvaluations memoizes evaluated .ts/.js lint config objects for the
 // lifetime of its owner; the on-disk cache (directory) extends the same
@@ -2449,10 +2454,9 @@ func configCacheDirAmong(location, cwd string, candidates []string) string {
   return admit(installation)
 }
 
-// configCacheDisabled reports whether the env opt-out is set — an escape
-// hatch for configs whose behavior depends on state outside their local module
-// graph, such as environment variables, network responses, or arbitrary file
-// reads.
+// configCacheDisabled reports whether the env opt-out is set, an escape hatch
+// for configs whose behavior depends on what no record holds, such as network
+// responses, arbitrary file reads, or variables that native code reads.
 func configCacheDisabled() bool {
   return os.Getenv("TTSC_LINT_DISABLE_CONFIG_CACHE") != ""
 }
@@ -2495,13 +2499,15 @@ func loadCachedConfigEvaluationForRoot(
 // loadCachedConfigEvaluationAs answers for a config through the memory and the
 // disk, in the cache namespace kind. The complete local module graph of the
 // config takes part in the validation. Errors are never cached: a failed
-// evaluation runs again next time.
+// evaluation runs again next time. Whoever answers, the variables that the
+// config asked for become inputs of the check.
 func loadCachedConfigEvaluationAs(
   proofs *configProofs,
   kind string,
   location string,
   eval func(string) (evaluatedConfigFile, error),
-) (evaluatedConfigFile, error) {
+) (evaluated evaluatedConfigFile, err error) {
+  defer func() { evaluated.environment.publish() }()
   if configCacheDisabled() {
     evaluated, err := eval(location)
     evaluated.traceInvocation.record("config-cache-outcome", map[string]any{
@@ -2526,7 +2532,8 @@ func loadCachedConfigEvaluationAs(
 
 // loadKeptConfigEvaluation answers with the kept evaluation of a text while its
 // inputs stand, first from memory and then from the disk, and evaluates the
-// config otherwise.
+// config otherwise. The environment of a process does not change, so memory is
+// asked about the files alone.
 func loadKeptConfigEvaluation(
   proofs *configProofs,
   location, abs, kind, key string,
@@ -2571,6 +2578,7 @@ func loadKeptConfigEvaluation(
         Value:               evaluated.value,
         Dependencies:        append([]configDependencyFingerprint(nil), evaluated.dependencyDigests...),
         DependenciesTracked: true,
+        Environment:         evaluated.environment,
       }
       kept.keep(config, key, cached)
       diskWriteAttempted := kept.writeDisk(abs, key, cached)
@@ -2599,6 +2607,7 @@ func evaluatedConfigFileFromCache(cached cachedConfigEvaluation) evaluatedConfig
     dependencyDirectories: directories,
     dependencyEntries:     entries,
     dependencyDigests:     append([]configDependencyFingerprint(nil), cached.Dependencies...),
+    environment:           cached.Environment,
   }
 }
 
@@ -2727,8 +2736,9 @@ func configEntryKind(
 
 // readDisk returns the evaluation the disk cache holds for `key`, or false on
 // any miss: a missing or unreadable file, content that no longer parses as a
-// config object, or one without the inputs of its evaluation. The caller then
-// evaluates again.
+// config object, one without the inputs of its evaluation, or one that was made
+// under other values of the variables it asked for. The caller then evaluates
+// again.
 func (e *configEvaluations) readDisk(location, key string) (cachedConfigEvaluation, bool) {
   dir := e.directory(location)
   if dir == "" {
@@ -2742,8 +2752,9 @@ func (e *configEvaluations) readDisk(location, key string) (cachedConfigEvaluati
     Value               json.RawMessage               `json:"value"`
     Dependencies        []configDependencyFingerprint `json:"dependencies"`
     DependenciesTracked bool                          `json:"dependenciesTracked"`
+    Environment         *configEnvironment            `json:"environment"`
   }
-  if err := json.Unmarshal(body, &envelope); err != nil || !envelope.DependenciesTracked {
+  if err := json.Unmarshal(body, &envelope); err != nil || !envelope.DependenciesTracked || !envelope.Environment.current() {
     return cachedConfigEvaluation{}, false
   }
   value, err := decodeConfigJSON(envelope.Value)
@@ -2754,7 +2765,12 @@ func (e *configEvaluations) readDisk(location, key string) (cachedConfigEvaluati
   if !ok {
     return cachedConfigEvaluation{}, false
   }
-  return cachedConfigEvaluation{Value: value, Dependencies: dependencies, DependenciesTracked: true}, true
+  return cachedConfigEvaluation{
+    Value:               value,
+    Dependencies:        dependencies,
+    DependenciesTracked: true,
+    Environment:         *envelope.Environment,
+  }, true
 }
 
 // writeDisk stores `cached` under `key`. It is best-effort: a failure to create
@@ -2769,6 +2785,7 @@ func (e *configEvaluations) writeDisk(location, key string, cached cachedConfigE
   }
   // The descriptor reads this record too and compares it with Node's names.
   cached.Dependencies = recordedDependencies(cached.Dependencies, configevaluations.PhysicalPathWitness)
+  cached.Environment = cached.Environment.recorded()
   body, err := json.Marshal(cached)
   if err != nil {
     return false
@@ -2923,11 +2940,15 @@ func settleConfigLoader(
 ) (evaluatedConfigFile, error) {
   var envelope struct {
     Dependencies []configDependencyFingerprint `json:"dependencies"`
+    Environment  *configEnvironment            `json:"environment"`
     Value        json.RawMessage               `json:"value"`
   }
   decodeErr := json.Unmarshal(output, &envelope)
   inputs, recorded := normalizeConfigDependencyFingerprints(envelope.Dependencies)
   evaluated := evaluatedConfigFileFromCache(cachedConfigEvaluation{Dependencies: inputs})
+  if envelope.Environment.valid() {
+    evaluated.environment = *envelope.Environment
+  }
   if failure != nil {
     if reason := configloader.Failure(output); reason != "" {
       return evaluated, fmt.Errorf("@ttsc/lint: load %s %s: %s", label, location, reason)
@@ -2952,6 +2973,9 @@ func settleConfigLoader(
   }
   if !recorded {
     return evaluated, fmt.Errorf("@ttsc/lint: %s %s returned malformed dependency fingerprints", label, location)
+  }
+  if !envelope.Environment.valid() {
+    return evaluated, fmt.Errorf("@ttsc/lint: %s %s returned a malformed environment record", label, location)
   }
   evaluated.value = value
   return evaluated, nil
@@ -3181,6 +3205,7 @@ func loadTypeScriptConfigEvaluationWithin(
   evaluated, err := runConfigLoaderCommand(newLintTraceInvocation(), cmd, run, location, "TypeScript config file", outputPath)
   if err != nil && evaluated.dependencyDigests == nil {
     sources := evaluatedConfigFileFromCache(cachedConfigEvaluation{Dependencies: typedConfigSources(loader, tsconfig)})
+    sources.environment = evaluated.environment
     sources.traceInvocation = evaluated.traceInvocation
     evaluated = sources
   }

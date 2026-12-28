@@ -85,7 +85,14 @@ export async function test_lint_config_loaders_answer_through_their_private_file
   ]);
   assert.equal(good.code, undefined);
   assert.equal(good.stderr, "");
-  assert.deepEqual(Object.keys(good.result), ["dependencies", "value"]);
+  assert.deepEqual(Object.keys(good.result), [
+    "dependencies",
+    "environment",
+    "value",
+  ]);
+  // What a config asks belongs to
+  // test_lint_config_evaluation_observes_the_environment. This one asks nothing.
+  assert.deepEqual(good.result.environment, { reads: [] });
   assert.deepEqual(good.result.value, {
     plugins: { demo: "./plugin.cjs" },
     rules: { "no-var": "error" },
@@ -108,7 +115,7 @@ export async function test_lint_config_loaders_answer_through_their_private_file
   ): void => {
     assert.deepEqual(
       Object.keys(result),
-      ["__ttscLoaderError", "dependencies"],
+      ["__ttscLoaderError", "dependencies", "environment"],
       name,
     );
     assert.equal(
@@ -192,8 +199,11 @@ export async function test_lint_config_loaders_answer_through_their_private_file
     await (
       (await import(pathToFileURL(loader).href)) as { default: Promise<void> }
     ).default;
-    const { entries, value } = JSON.parse(fs.readFileSync(output, "utf8"));
+    const { entries, environment, value } = JSON.parse(
+      fs.readFileSync(output, "utf8"),
+    );
     assert.deepEqual(entries, [{ namespace: "demo", source: root }], name);
+    assert.deepEqual(environment, { reads: [] }, name);
     if (name === "good.cjs") assert.deepEqual(value, good.result.value);
     else assert.equal(value, undefined, "a value JSON cannot hold is left out");
   }

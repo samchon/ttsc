@@ -11,7 +11,12 @@
 const { Buffer } = require("node:buffer");
 const { createHash } = require("node:crypto");
 const fs = require("node:fs");
-const { createRequire, isBuiltin, registerHooks } = require("node:module");
+const {
+  createRequire,
+  isBuiltin,
+  registerHooks,
+  syncBuiltinESMExports,
+} = require("node:module");
 const path = require("node:path");
 const { fileURLToPath, pathToFileURL } = require("node:url");
 
@@ -46,41 +51,55 @@ const SOURCE_MODULE_EXTENSIONS = [
   ".cjs",
 ];
 
+// The variables that no record holds. ttsc sets its own for each process that it
+// starts and gives each a scratch folder, so the plugin factory and the native
+// host never agree about them. Node reads the last one when it loads a module.
+const PRIVATE_VARIABLES = "TTS[CX]_.*|TE?MP|TMPDIR|WATCH_REPORT_DEPENDENCIES";
+// What a package manager and a shell say about the script that runs. The
+// packages of a workspace differ in it, so a listing leaves it out.
+const SCRIPT_VARIABLES =
+  "(?:npm|NPM)_.*|PNPM_PACKAGE_NAME|INIT_CWD|OLDPWD|PWD|SHLVL|_";
+
 module.exports = {
   createDependencyGraph,
+  createEnvironmentRecord,
   evaluateLintConfig,
   runLintConfigLoader,
 };
 
 // runLintConfigLoader is the whole program of a loader process. The result
-// travels through a private file, because user code may write to stdout.
+// travels through a private file, because user code may write to stdout. The
+// last argument tells that the process compiles the modules it loads.
 async function runLintConfigLoader(
   configUrl,
   resolutionRoot,
   configChain,
   outputPath,
+  compiled,
 ) {
   let graph;
+  let environment;
   try {
     graph = createDependencyGraph(configUrl, path.resolve(resolutionRoot));
-    const { dependencies, entries, value } = await evaluateLintConfig(
+    environment = createEnvironmentRecord();
+    const answer = await evaluateLintConfig(
       configUrl,
       resolutionRoot,
       configChain,
-      graph,
+      { compiled, environment, graph },
     );
     let result;
     try {
-      result = JSON.stringify({ dependencies, entries, value });
+      result = JSON.stringify(answer);
     } catch (error) {
       // Contributors are read from live objects, so a caller that asked for
       // them does not depend on what JSON can hold.
-      if (entries === undefined) throw error;
-      result = JSON.stringify({ dependencies, entries });
+      if (answer.entries === undefined) throw error;
+      result = JSON.stringify({ ...answer, value: undefined });
     }
     fs.writeFileSync(outputPath, result, "utf8");
   } catch (error) {
-    reportLoaderFailure(error, graph, outputPath);
+    reportLoaderFailure(error, graph, environment, outputPath);
   }
 }
 
@@ -88,15 +107,34 @@ async function runLintConfigLoader(
 // names the config files whose extends led here, or is null when the caller
 // reads the config alone and resolves neither its contributors nor its bases.
 // The caller reports a config that is no object, so it gets no value. One that
-// needs the inputs of a failure too brings the graph that records them.
+// needs the inputs of a failure too brings the records that hold them.
+//
+// Resolving and compiling a module is no work of the config, so what these ask
+// the environment is not recorded. The load hook is registered only where a
+// module is compiled, because on some releases of plain Node its mere presence
+// changes what an imported CommonJS module can require.
 async function evaluateLintConfig(
   configUrl,
   resolutionRoot,
   configChain,
-  graph = createDependencyGraph(configUrl, path.resolve(resolutionRoot)),
+  {
+    compiled = false,
+    environment = createEnvironmentRecord(),
+    graph = createDependencyGraph(configUrl, path.resolve(resolutionRoot)),
+  } = {},
 ) {
-  const hooks = registerHooks({ resolve: graph.resolve });
+  const quiet = (hook) => (request, context, next) =>
+    environment.quietly(() => hook(request, context, next));
+  const hooks = registerHooks({
+    resolve: quiet(graph.resolve),
+    ...(compiled && {
+      load: quiet((url, context, nextLoad) => nextLoad(url, context)),
+    }),
+  });
   try {
+    process.env = environment.observed;
+    // An import of `env` from node:process holds the object of the last sync.
+    syncBuiltinESMExports();
     const location = fileURLToPath(configUrl);
     const config = await resolveConfig(
       await importConfig(location, configUrl),
@@ -110,8 +148,15 @@ async function evaluateLintConfig(
       isObject(config) && !Array.isArray(config)
         ? toSerializableConfig(config)
         : undefined;
-    return { dependencies: graph.finalizeDependencies(), entries, value };
+    return {
+      dependencies: graph.finalizeDependencies(),
+      entries,
+      environment: environment.finalize(),
+      value,
+    };
   } finally {
+    process.env = environment.original;
+    syncBuiltinESMExports();
     hooks.deregister();
   }
 }
@@ -134,7 +179,7 @@ async function importConfig(location, url) {
 // one the config imports. So the envelope names what was read until then. A
 // failure without a graph, or whose record cannot be finished, has its reason
 // alone (samchon/ttsc#3898).
-function reportLoaderFailure(error, graph, outputPath) {
+function reportLoaderFailure(error, graph, environment, outputPath) {
   // The trailing newline ends the stack as a line of its own. Without it the
   // parent's own message, written to this same stream, starts mid-line.
   process.stderr.write(
@@ -152,6 +197,7 @@ function reportLoaderFailure(error, graph, outputPath) {
         __ttscLoaderError:
           error && error.message ? String(error.message) : String(error),
         dependencies,
+        environment: environment?.finalize(),
       }),
       "utf8",
     );
@@ -318,6 +364,109 @@ function extractPluginSource(value, location) {
   }
   const source = current.source;
   return typeof source === "string" ? source : undefined;
+}
+
+// createEnvironmentRecord observes what one evaluation asks the environment
+// (samchon/ttsc#3906).
+//
+// Its answer is a question, which the process that keeps the evaluation answers
+// from its own environment: the names that were asked for, set or not, and
+// whether the environment was listed. The values stay out, since the config can
+// have written them itself.
+//
+// A copy lists the names and then reads each one, as a spread and a child
+// process without an environment of its own do. It depends on every value, but
+// asks for none by its name. So the reads count by their names until the last
+// one shows a copy. A loop that picks a few names, or a package that lists them
+// without a value, depends on no more than that.
+//
+// Native code, a worker thread and util.inspect reach the variables around this
+// object. Nothing observes them.
+function createEnvironmentRecord(original = process.env) {
+  const unrecorded = new RegExp(
+    "^(?:" + PRIVATE_VARIABLES + ")$",
+    process.platform === "win32" ? "i" : "",
+  );
+  const reads = new Set();
+  let listing;
+  // Of the names of the last listing, those that nothing described and nothing
+  // read since, and those that a read since then recorded.
+  let undescribed = new Set();
+  let unread = new Set();
+  let copied = new Set();
+  let muted = 0;
+  const observed = new Proxy(original, {
+    get(target, name) {
+      if (muted === 0) {
+        const listed = unread.delete(name);
+        if (recordRead(name) && listed) copied.add(name);
+        if (listed && unread.size === 0) {
+          listing.values = true;
+          for (const copy of copied) reads.delete(copy);
+        }
+      }
+      return target[name];
+    },
+    // Without this trap Node refuses the assignment, because it arrives as the
+    // definition of a property that states a value alone.
+    set(target, name, value) {
+      target[name] = value;
+      return true;
+    },
+    has(target, name) {
+      if (muted === 0) recordRead(name);
+      return name in target;
+    },
+    // A listing of the enumerable names describes each of them once.
+    getOwnPropertyDescriptor(target, name) {
+      if (muted === 0 && !undescribed.delete(name)) recordRead(name);
+      return Reflect.getOwnPropertyDescriptor(target, name);
+    },
+    ownKeys(target) {
+      const names = Reflect.ownKeys(target);
+      if (muted === 0) {
+        listing ??= {
+          values: false,
+          unlisted: "^(?:" + PRIVATE_VARIABLES + "|" + SCRIPT_VARIABLES + ")$",
+        };
+        undescribed = new Set(names);
+        unread = new Set(names);
+        copied = new Set();
+      }
+      return names;
+    },
+  });
+  return { finalize, observed, original, quietly };
+
+  // finalize returns the question. `unlisted` matches the names that a listing
+  // leaves out, in the syntax that JavaScript and Go share. On Windows it is
+  // asked about names in upper case.
+  function finalize() {
+    return { reads: [...reads].sort(), listing };
+  }
+
+  // quietly runs work that is not the config's own.
+  function quietly(run) {
+    muted++;
+    try {
+      return run();
+    } finally {
+      muted--;
+    }
+  }
+
+  // recordRead reports whether the name is new to the record.
+  function recordRead(name) {
+    if (
+      typeof name !== "string" ||
+      name === "" ||
+      reads.has(name) ||
+      unrecorded.test(name)
+    )
+      return false;
+    reads.add(name);
+    return true;
+  }
 }
 
 // createDependencyGraph records the module graph one evaluation walks, through
