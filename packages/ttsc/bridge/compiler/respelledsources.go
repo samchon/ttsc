@@ -14,55 +14,30 @@ import (
   innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
 )
 
-// StoredNames compares names with the spelling the disk stores. It serves one
-// batch of paths, because the disk can change before the next one.
+// storedNames compares names with the spelling the disk stores. It serves one
+// batch of paths, because the disk can change before the next one, and lists
+// each folder once for all of them.
 //
 // The spelling comes from the listings of the folders, as the config's file
 // selection reads it. Realpath cannot tell it on every system: macOS repeats
 // the letter case it was asked with (samchon/ttsc#3689, samchon/ttsc#3709).
-//
-// @evidence contracts/common.md#principled-implementation The compiler names a selected file by the listing of its folder, so the same listing decides whether that name still stands.
-// @evidence contracts/common.md#clear-and-simple-design The compiler host, the driver session and the lint host ask one type. Each host decides itself what another spelling means for its Program.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The letter case is read, never guessed from the operating system or the reported path.
-// @evidence contracts/common.md#meaningful-documentation The comment states the lifetime, the source of the spelling and why Realpath is no substitute.
-// @evidence contracts/portability.md#os-neutral-implementation A listing shows the stored spelling on every system.
-// @evidenceExclude contracts/performance.md#efficient-algorithms Differ states the cost of a question.
-// @evidence contracts/performance.md#reuse-equivalent-work Each folder is listed once for all names of the batch.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The listings end with the batch that owns the value.
-type StoredNames struct {
+type storedNames struct {
   disk    innervfs.FS
   project string
   folders map[tspath.RootedDirectoryPath]map[string]struct{}
 }
 
-// NewStoredNames returns the stored names of disk for one batch of a project.
+// newStoredNames returns the stored names of disk for one batch of a project.
 // disk has to answer without a cache of the load.
-//
-// @evidence contracts/common.md#principled-implementation The project folder bounds every later question.
-// @evidence contracts/common.md#clear-and-simple-design Two values describe the batch.
-// @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The constructor decides nothing.
-// @evidence contracts/common.md#meaningful-documentation The comment states the lifetime and what the disk must be.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Both values are the compiler's own types.
-// @evidence contracts/performance.md#efficient-algorithms Nothing is listed until a name is compared.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work StoredNames holds the shared listings.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources StoredNames states the lifetime.
-func NewStoredNames(disk innervfs.FS, project tspath.RootedDirectoryPath) *StoredNames {
-  return &StoredNames{disk: disk, project: strings.TrimSuffix(project.AsString(), "/") + "/"}
+func newStoredNames(disk innervfs.FS, project tspath.RootedDirectoryPath) *storedNames {
+  return &storedNames{disk: disk, project: strings.TrimSuffix(project.AsString(), "/") + "/"}
 }
 
-// Differ reports whether a folder lists name, or a folder of it, in another
+// differ reports whether a folder lists name, or a folder of it, in another
 // letter case alone. The project folder and those above it have the spelling
-// that the caller gave them, whatever the disk says.
-//
-// @evidence contracts/common.md#principled-implementation An exact entry proves the spelling. Only without one can an entry in another letter case be the same file, so an absent file differs from nothing.
-// @evidence contracts/common.md#clear-and-simple-design One walk compares the leaf and its folders in the same way.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts A folder that cannot be listed proves no other spelling.
-// @evidence contracts/common.md#meaningful-documentation The comment states the result and where the walk ends.
-// @evidence contracts/portability.md#os-neutral-implementation The names are the entries of the disk. The caller asks only where the letter case does not count.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per folder between the name and the project. The entries are compared one by one only when the exact name is absent.
-// @evidence contracts/performance.md#reuse-equivalent-work Names of one folder share its listing.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources StoredNames owns the listings.
-func (s *StoredNames) Differ(name tspath.RootedFilePath) bool {
+// that the caller gave them, whatever the disk says. An absent file differs from
+// nothing.
+func (s *storedNames) differ(name tspath.RootedFilePath) bool {
   for current := name.AsPath(); !strings.HasPrefix(s.project, strings.TrimSuffix(current.AsString(), "/")+"/"); {
     folder := current.Directory()
     if folder.AsPath() == current {
@@ -89,7 +64,7 @@ func caselessName(name string) string {
   return tspath.CaseInsensitive.Canonicalize(name)
 }
 
-func (s *StoredNames) list(folder tspath.RootedDirectoryPath) map[string]struct{} {
+func (s *storedNames) list(folder tspath.RootedDirectoryPath) map[string]struct{} {
   names, listed := s.folders[folder]
   if !listed {
     entries := s.disk.GetAccessibleEntries(folder)
@@ -127,7 +102,7 @@ type RespelledSources struct {
   program *Program
   disk    innervfs.FS
   roots   map[tspath.PathKey]tspath.RootedFilePath
-  names   *StoredNames
+  names   *storedNames
   // listed is whether a load would take another name from a listing, once a
   // member needed the answer.
   listed *bool
@@ -145,7 +120,7 @@ type RespelledSources struct {
 // @evidence contracts/performance.md#reuse-equivalent-work The index of the load serves every batch.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources RespelledSources states the lifetime.
 func (m MissedMembers) Respelled(program *Program, disk innervfs.FS) *RespelledSources {
-  return &RespelledSources{program: program, disk: disk, roots: m.roots, names: NewStoredNames(disk, program.CommandLine().BaseDirectory())}
+  return &RespelledSources{program: program, disk: disk, roots: m.roots, names: newStoredNames(disk, program.CommandLine().BaseDirectory())}
 }
 
 // Has reports whether another load would name file otherwise. file is a member
@@ -164,7 +139,7 @@ func (r *RespelledSources) Has(file *innerast.SourceFile) bool {
     return false
   }
   root, lent := r.roots[file.PathKey()]
-  if !r.names.Differ(file.FileName()) && !(lent && r.names.Differ(root)) {
+  if !r.names.differ(file.FileName()) && !(lent && r.names.differ(root)) {
     return false
   }
   if r.listed == nil {

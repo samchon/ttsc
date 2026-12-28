@@ -34,12 +34,12 @@ func (d listedFolders) GetAccessibleEntries(folder tspath.RootedDirectoryPath) v
 //     stores, and require its name to stay.
 //  3. Require the inputs of its resolutions to be the ones it was given.
 //
-// @evidence contracts/testing.md#behavioral-verification Asks the exported comparison, its owner and the input list over an in-memory Program.
+// @evidence contracts/testing.md#behavioral-verification Asks the comparison of stored names, its owner and the input list over an in-memory Program.
 // @evidence contracts/testing.md#independent-expectations Stored and asked names and each verdict are written in the case.
 // @evidence contracts/testing.md#distinguishing-cases The same letter case difference below the project, above it and on another drive separates the walk's two ends. A name with a long s is no other letter case of one with s, although Unicode folds both.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over in-memory disks.
 func TestAProgramWithoutAConfigHasNothingToList(t *testing.T) {
-  names := NewStoredNames(listedFolders{folders: map[tspath.RootedDirectoryPath]vfs.Entries{
+  names := newStoredNames(listedFolders{folders: map[tspath.RootedDirectoryPath]vfs.Entries{
     "c:/project": {Files: []string{"Own.ts", "same.ts", "\u017Ftays.ts"}},
     "d:/":        {Directories: []string{"lib", "Moved"}},
     "d:/lib":     {Files: []string{"Item.ts", "same.ts"}},
@@ -55,7 +55,7 @@ func TestAProgramWithoutAConfigHasNothingToList(t *testing.T) {
     "d:/lib/absent.ts":    false,
     "d:/moved/same.ts":    true,
   } {
-    if got := names.Differ(name); got != want {
+    if got := names.differ(name); got != want {
       t.Errorf("%s differs from its stored name: %v, want %v", name, got, want)
     }
   }
@@ -70,7 +70,7 @@ func TestAProgramWithoutAConfigHasNothingToList(t *testing.T) {
   if main == nil || main.FileName() != "/project/main.ts" {
     t.Fatalf("the command line loaded %v", program.GetSourceFiles())
   }
-  if !NewStoredNames(disk, "/project").Differ(main.FileName()) {
+  if !newStoredNames(disk, "/project").differ(main.FileName()) {
     t.Fatal("the disk does not store another name")
   }
   respelled := MissedLookups{}.Members(program, disk).Respelled(program, disk)

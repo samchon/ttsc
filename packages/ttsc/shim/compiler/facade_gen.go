@@ -165,10 +165,6 @@ func NewResidentCompilation(p0 tsccompiler.ResidentCompilationOptions) *tsccompi
   return tsccompiler.NewResidentCompilation(p0)
 }
 
-func NewStoredNames(p0 tscvfs.FS, p1 tsctspath.RootedDirectoryPath) *tsccompiler.StoredNames {
-  return tsccompiler.NewStoredNames(p0, p1)
-}
-
 type OutputPaths = tsccompiler.OutputPaths
 
 // OutputPathsFor holds the bridge function: its signature uses a type no bridge
@@ -288,8 +284,6 @@ type SourceMapHost = tsccompiler.SourceMapHost
 func SourceResolutionTasks(p0 *tsccompiler.Program, p1 map[*tscast.SourceFile]struct{}) []tsccompiler.ProgramResolutionTask {
   return tsccompiler.SourceResolutionTasks(p0, p1)
 }
-
-type StoredNames = tsccompiler.StoredNames
 
 func TargetedEmitOptions(p0 *tscast.SourceFile, p1 tsccompiler.WriteFile) tsccompiler.EmitOptions {
   return tsccompiler.TargetedEmitOptions(p0, p1)
