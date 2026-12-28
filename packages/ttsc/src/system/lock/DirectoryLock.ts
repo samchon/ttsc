@@ -828,7 +828,10 @@ export namespace DirectoryLock {
 
     /**
      * The directory carries no file that names its kind. Set for the locks of
-     * `ttsx`, whose directories never had one. They create missing parents.
+     * `ttsx`, whose directories never had one, and for the compaction lock of
+     * Metro, whose name tells the kind. Such a lock creates missing parents,
+     * and it can still be taken after a removal that stopped halfway. A marked
+     * directory that lost its file cannot.
      */
     unmarked?: true;
 
