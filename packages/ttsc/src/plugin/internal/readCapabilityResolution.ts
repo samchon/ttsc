@@ -14,13 +14,12 @@ import { realpathHostInputPaths } from "./load/realpathHostInputPaths";
 import { PluginBinaryUse } from "./source/PluginBinaryUse";
 import { PluginContentIdentities } from "./source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./source/SourceBuildCacheLayout";
-import { acquirePluginBuildLock } from "./source/acquirePluginBuildLock";
+import { pluginBuildLock } from "./source/pluginBuildLock";
 import { pluginSourceCacheConflict } from "./source/pluginSourceCacheConflict";
 import { pluginSourceFilesSignature } from "./source/pluginSourceFilesSignature";
 import { pluginSourceStateHolds } from "./source/pluginSourceStateHolds";
 import type { processPluginBuildEnvironment } from "./source/processPluginBuildEnvironment";
 import { recordCacheFileUse } from "./source/recordCacheFileUse";
-import { releasePluginBuildLock } from "./source/releasePluginBuildLock";
 
 /**
  * Read the recorded answer for a project, or `null` when there is none that is
@@ -188,15 +187,15 @@ function reserveBinary(
   if (PluginBinaryUse.holds(directory)) return true;
   // Collection can win between validation and acquisition. Never recreate
   // an entry on this path or register a reader through a redirected key.
-  const lock = `${directory}.lock`;
-  const lease = acquirePluginBuildLock(lock);
-  if (lease === null) return false;
+  const lock = pluginBuildLock(directory);
+  const lease = lock.acquire();
+  if (typeof lease === "string") return false;
   try {
     if (!admitted()) return false;
     PluginBinaryUse.retain(directory);
     return true;
   } finally {
-    releasePluginBuildLock(lock, lease);
+    pluginBuildLock.release(lock, lease);
   }
 }
 

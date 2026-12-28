@@ -77,12 +77,13 @@ if (args[0] === "build") {
     const root = process.env.TTSC_TEST_GO_FAIL_RELEASE_ROOT;
     const held = fs.readdirSync(root)
       .filter((entry) => entry.endsWith(".lock.v3"))
-      .map((entry) => path.join(root, entry, "current"))
-      .filter((entry) => fs.existsSync(entry));
+      .map((entry) => path.join(root, entry))
+      .filter((lock) => fs.existsSync(path.join(lock, "current")));
     assert.equal(held.length, 1, "poison only this private request's held generation");
-    const marker = path.join(held[0], "task-complete");
-    fs.mkdirSync(marker);
-    fs.writeFileSync(path.join(marker, "owned-fault"), "completion cannot replace a directory\n");
+    const generation = fs.readFileSync(path.join(held[0], "current", "generation"), "utf8").trim();
+    const tombstone = path.join(held[0], "retired", generation);
+    fs.mkdirSync(tombstone);
+    fs.writeFileSync(path.join(tombstone, "owned-fault"), "a rename cannot replace a directory with contents\n");
     poisonedRelease = true;
   }
 }

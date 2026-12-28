@@ -3,9 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SourceBuildCachePreparation } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCachePreparation";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
-import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
 
 /**
@@ -44,8 +43,8 @@ export function test_plugin_publication_requires_its_lease(): void {
       const key = fs.readdirSync(plugins).find((name) => !name.includes("."));
       assert.ok(key);
       entry = path.join(plugins, key);
-      const lock = `${entry}.lock`;
-      const marker = path.join(`${lock}.v3`, "current", "generation");
+      const lock = pluginBuildLock(entry);
+      const marker = path.join(lock.directory, "current", "generation");
       if (mode === "key") {
         fs.renameSync(entry, target);
         fs.mkdirSync(entry);
@@ -60,10 +59,9 @@ export function test_plugin_publication_requires_its_lease(): void {
         assert.ok(capture && fs.existsSync(capture));
         cache.handoff = () => {
           assert.equal(fs.existsSync(capture), false);
-          assert.ok(reclaimPluginBuildLock(lock, { generation }));
-          const next = acquirePluginBuildLock(lock);
-          assert.ok(next);
-          release = () => releasePluginBuildLock(lock, next);
+          assert.equal(lock.reclaim(generation), "retired");
+          const next = AuthoredLock.acquire(lock);
+          release = () => lock.release(next);
           assert.notEqual(next.generation, generation);
         };
       } else {

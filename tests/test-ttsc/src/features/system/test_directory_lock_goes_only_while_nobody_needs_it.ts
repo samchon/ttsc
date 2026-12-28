@@ -27,7 +27,9 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *    the lock over from the removal. Both locks stay, and the second one stays
  *    held.
  * 4. Let a contender arrive right after the directory moved aside: it gets a lock
- *    of its own, which the removal does not touch.
+ *    of its own, which the removal does not touch. Let one arrive right before
+ *    each of the three steps: the move, the end of the signs and the deletion.
+ *    It keeps the lock it got, or gets it after the removal.
  * 5. Refuse the move: the lock stays and is free.
  * 6. Follow the file that proves the holder alive. On POSIX it is open until the
  *    directory has moved (samchon/ttsc#2909). Windows would refuse to move an
@@ -174,6 +176,37 @@ export function test_directory_lock_goes_only_while_nobody_needs_it(): void {
     assert.deepEqual(siblings(directory), ["entry.lock"]);
     assert.equal(peer.release(contender!), true);
   });
+  for (const step of [1, 2, 3])
+    row(`a contender before step ${step} of the removal`, (directory, lock) => {
+      lock.release(acquire(lock));
+      const peer = lockOf(directory);
+      let steps = 0;
+      let contender: DirectoryLock.Lease | undefined;
+      const arrive = (): void => {
+        if (++steps === step) contender = peer.take();
+      };
+      const removal = lockOf(directory, {
+        renameSync: (from, to) => {
+          if (from === directory) arrive();
+          fs.renameSync(from, to);
+        },
+        rmSync: (place, options) => {
+          if (
+            String(place).startsWith(`${directory}.candidate-`) ||
+            path.basename(String(place)).startsWith("holder-")
+          )
+            arrive();
+          fs.rmSync(place, options);
+        },
+      });
+      removal.remove();
+      assert.ok(steps >= step, `the removal has ${steps} steps`);
+      if (step === 3) assert.equal(steps, 3, "the removal has a later step");
+      // One that was refused finds the lock free after the removal.
+      contender ??= acquire(peer);
+      assert.equal(holder(peer), contender.generation);
+      assert.equal(peer.release(contender), true);
+    });
   row("a refused move", (directory, lock) => {
     lock.release(acquire(lock));
     const removal = lockOf(directory, {

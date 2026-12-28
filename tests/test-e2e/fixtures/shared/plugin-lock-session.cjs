@@ -2,34 +2,39 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 
-// Two existing adapter residents retain their own actual lease/fence state.
+// Two existing adapter residents retain their own actual lease/generation state.
 // The separate seed exits without releasing, establishing the dead-owner edge.
 const sessions = new Map();
 function operation(input) {
   const { root, api, action } = input;
-  const { acquirePluginBuildLock: acquire } = require(path.join(api, "acquirePluginBuildLock.js"));
-  const { inspectPluginBuildLock: inspect } = require(path.join(api, "inspectPluginBuildLock.js"));
-  const { reclaimPluginBuildLock: reclaim } = require(path.join(api, "reclaimPluginBuildLock.js"));
-  const { releasePluginBuildLock: release } = require(path.join(api, "releasePluginBuildLock.js"));
-  const lock = path.join(root, "entry.lock");
   let state = sessions.get(root);
-  if (!state) { state = { lock, release }; sessions.set(root, state); }
+  if (!state) {
+    const { pluginBuildLock } = require(path.join(api, "pluginBuildLock.js"));
+    state = { lock: pluginBuildLock(path.join(root, "entry")) };
+    sessions.set(root, state);
+  }
+  const { lock } = state;
+  // Keep the lease here, and answer with the generation that a reply can carry.
+  const acquire = () => {
+    const lease = lock.acquire();
+    state.held = typeof lease === "string" ? undefined : lease;
+    return typeof lease === "string" ? lease : { generation: lease.generation };
+  };
   if (action === "seed") {
-    const held = acquire(lock);
-    assert.notEqual(held, null);
-    return held;
+    const lease = acquire();
+    assert.notEqual(state.held, undefined);
+    return lease;
   }
   if (action === "capture") {
-    const observed = inspect(lock);
+    const observed = lock.inspect();
     assert.equal(observed.state, "abandoned");
-    state.captured = observed.fence;
+    state.captured = observed.generation;
     return observed;
   }
   if (action === "reclaim-acquire") {
     assert.ok(state.captured);
-    const reclaimed = reclaim(lock, state.captured);
-    state.held = acquire(lock);
-    return { reclaimed, lease: state.held, current: inspect(lock) };
+    const reclaimed = lock.reclaim(state.captured);
+    return { reclaimed, lease: acquire(), current: lock.inspect() };
   }
   if (action === "publish") {
     assert.ok(state.held);
@@ -41,21 +46,21 @@ function operation(input) {
   }
   if (action === "reuse") return { built: false, bytes: fs.readFileSync(path.join(root, "plugin.bin"), "utf8") };
   if (action === "successor") {
-    state.held = acquire(lock);
-    assert.notEqual(state.held, null);
-    return { lease: state.held, current: inspect(lock) };
+    const lease = acquire();
+    assert.notEqual(state.held, undefined);
+    return { lease, current: lock.inspect() };
   }
   if (action === "finalize") {
     assert.ok(state.held);
-    const released = release(lock, state.held);
+    const released = lock.release(state.held);
     state.held = undefined;
-    return { released, current: inspect(lock) };
+    return { released, current: lock.inspect() };
   }
   throw new Error("unknown plugin lock transition " + action);
 }
 function close() {
   for (const state of sessions.values()) if (state.held) {
-    state.release(state.lock, state.held);
+    state.lock.release(state.held);
     state.held = undefined;
   }
 }

@@ -5,9 +5,9 @@ import path from "node:path";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { PluginLoadAnswers } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginLoadAnswers";
 import { SourceBuildCachePreparation } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCachePreparation";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/writeCapabilityResolution";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
 
 /**
@@ -140,9 +140,8 @@ export function test_plugin_cache_rejects_redirected_payloads(): void {
   // replaced path, but no reader record or timestamp may follow it.
   const binary = fixture.build();
   const entry = path.dirname(binary);
-  const lock = `${entry}.lock`;
-  const lease = acquirePluginBuildLock(lock);
-  assert.ok(lease);
+  const lock = pluginBuildLock(entry);
+  const lease = AuthoredLock.acquire(lock);
   fs.rmSync(binary);
   const target = path.join(root, "foreign");
   fs.mkdirSync(target);
@@ -152,7 +151,7 @@ export function test_plugin_cache_rejects_redirected_payloads(): void {
     () =>
       fixture.build({
         wait: () => {
-          assert.equal(releasePluginBuildLock(lock, lease), true);
+          assert.equal(lock.release(lease), true);
           fs.renameSync(entry, path.join(root, "retired"));
           fs.symlinkSync(target, entry, kind);
           return { outcome: "released" };

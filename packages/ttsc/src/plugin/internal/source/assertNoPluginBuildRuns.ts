@@ -2,9 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { LockHolder } from "../../../internal/LockHolder";
+import { LockRecord } from "../../../internal/LockRecord";
+import { DirectoryLock } from "../../../system/lock/DirectoryLock";
 import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
-import { PluginBuildLockOwner } from "./PluginBuildLockOwner";
-import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
+import { pluginBuildLock } from "./pluginBuildLock";
 
 /**
  * Refuse to clean `directory` while a process of this machine builds a plugin
@@ -42,16 +43,11 @@ export function assertNoPluginBuildRuns(directory: string): void {
         !(entry.isSymbolicLink() && lockDir === plugins)
       )
         continue;
-      if (!entry.name.endsWith(".lock.v3")) {
+      if (!entry.name.endsWith(pluginBuildLock.SUFFIX)) {
         pending.push(lockDir);
         continue;
       }
-      const owner = PluginBuildLockOwner.read(
-        path.join(
-          lockDir,
-          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
-        ),
-      );
+      const owner = LockRecord.owner(path.join(lockDir, DirectoryLock.CURRENT));
       if (
         owner?.generation === undefined ||
         ProcessIdentity.observe(owner).result === "remote" ||
@@ -64,7 +60,7 @@ export function assertNoPluginBuildRuns(directory: string): void {
       )
         continue;
       throw new Error(
-        `ttsc: refusing to clean cache directory ${JSON.stringify(directory)} because ${PluginBuildLockOwner.describe(owner)} is building a plugin in it; wait for that build or stop it`,
+        `ttsc: refusing to clean cache directory ${JSON.stringify(directory)} because ${LockRecord.describe(owner)} is building a plugin in it; wait for that build or stop it`,
       );
     }
   }

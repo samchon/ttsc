@@ -29,6 +29,12 @@ import { ProcessIdentity } from "../system/process/ProcessIdentity";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The operations hold a descriptor only while they read.
  */
 export namespace LockRecord {
+  /** File inside a generation that holds its id. */
+  export const GENERATION = "generation";
+
+  /** File inside a generation, an observer or a reader naming its process. */
+  export const OWNER = "owner.json";
+
   /**
    * The generation id recorded in `directory`, or `null` when it is missing,
    * unreadable or malformed.
@@ -111,11 +117,9 @@ export namespace LockRecord {
     directory: string,
     label: string,
     files: LockFiles = fs,
-    look: (directory: string) => string | null = (place) =>
-      generation(place, files),
   ): string | null {
     for (let attempt = 0; ; ++attempt) {
-      const id = look(directory);
+      const id = generation(directory, files);
       if (id !== null) return id;
       try {
         files.statSync(directory);
@@ -271,13 +275,7 @@ export namespace LockRecord {
   }
 }
 
-/** File inside a generation that holds its id. */
-const GENERATION = "generation";
-
-/** File inside a generation, an observer or a reader that names its process. */
-const OWNER = "owner.json";
-
 const EMPTIED = /^\0*$/;
 
-/** The plugin lock's inspection budget also applies at release (#3387). */
+/** Looks after the first one, for a look and for a release alike (#3387). */
 const UNREADABLE_LOOKS = 20;

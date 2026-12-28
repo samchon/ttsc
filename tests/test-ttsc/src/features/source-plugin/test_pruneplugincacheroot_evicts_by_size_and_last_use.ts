@@ -202,7 +202,7 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   const publish = (name: string, size: number, age: number): string[] =>
     count("grown", seed("grown", name, size, age));
   const counted = ["resolve"];
-  const collected = ["resolve", "snapshot"];
+  const collected = ["resolve", "snapshot", "locks"];
   assert.deepEqual(publish("first", 30, 9 * minute), collected, "no pass yet");
   assert.deepEqual(publish("second", 30, 8 * minute), counted);
   assert.deepEqual(publish("third", 40, 7 * minute), counted, "the limit");
@@ -248,14 +248,11 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
 
   // Another build publishes and passes after this pass read the entries.
   const first = seed("busy", "first", 40, 9 * minute);
-  fs.mkdirSync(path.join(root, "busy", "gone.lock.v3", "retired"), {
-    recursive: true,
-  });
   let meanwhile: string[] = [];
   count("busy", first, {
-    acquireRoot: () => {
-      meanwhile = count("busy", seed("busy", "second", 30, 8 * minute));
-      return null;
+    onWork: (kind) => {
+      if (kind === "locks")
+        meanwhile = count("busy", seed("busy", "second", 30, 8 * minute));
     },
   });
   assert.deepEqual(meanwhile, collected);

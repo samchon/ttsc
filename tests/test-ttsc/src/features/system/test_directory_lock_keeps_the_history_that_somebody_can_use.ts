@@ -108,6 +108,7 @@ export function test_directory_lock_keeps_the_history_that_somebody_can_use(): v
       holder: { ...gone, generation: "0".repeat(32) },
       kept: true,
     },
+    "damaged id": { holder: gone, note: "generation", kept: true },
     // Another writer's file says nothing about who can still act.
     "file for all observers": { holder: gone, note: "observers", kept: true },
     "file for one observer": {

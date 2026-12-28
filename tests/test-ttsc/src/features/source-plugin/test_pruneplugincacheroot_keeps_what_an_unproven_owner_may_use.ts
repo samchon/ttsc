@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { prunePluginCacheRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/prunePluginCacheRoot";
-import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import type { DirectoryLock } from "../../../../../packages/ttsc/src/system/lock/DirectoryLock";
 import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies the plugin cache collector removes a month-old binary, or the
@@ -19,7 +19,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    it names (samchon/ttsc#3986). A held lock keeps the binary and stays with
  *    its holder. A build whose lock was taken from it keeps the binary until it
  *    reports its end. A lock whose holder ended, or whose living holder
- *    released it, keeps nothing.
+ *    released it, keeps nothing and goes with its entry.
  * 2. A retired generation whose record names another generation, or that is a
  *    link, proves nothing: it stays, and so does the binary. So does a history
  *    that is gone, or that holds something else than a generation. The entry
@@ -57,11 +57,8 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     );
     return entry;
   };
-  const acquire = (entry: string) => {
-    const lease = acquirePluginBuildLock(`${entry}.lock`);
-    assert.ok(lease, `${path.basename(entry)} is free`);
-    return lease;
-  };
+  const acquire = (entry: string): DirectoryLock.Lease =>
+    AuthoredLock.acquire(pluginBuildLock(entry));
   /** Change the owner record of a generation. */
   const record = (generation: string, change: object): void => {
     const file = path.join(generation, "owner.json");
@@ -113,28 +110,25 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   const held = seed("held", 31);
   const holding = acquire(held);
   const completed = seed("completed", 31);
-  assert.equal(
-    releasePluginBuildLock(`${completed}.lock`, acquire(completed)),
-    true,
-  );
+  const completedLock = pluginBuildLock(completed);
+  assert.equal(completedLock.release(acquire(completed)), true);
 
   // A build whose lock another process took, such as after a stop.
   const robbed = seed("robbed", 31);
   const lost = acquire(robbed);
-  assert.equal(
-    reclaimPluginBuildLock(`${robbed}.lock`, { generation: lost.generation }),
-    true,
-  );
+  const robbedLock = pluginBuildLock(robbed);
+  assert.equal(robbedLock.reclaim(lost.generation), "retired");
   // A holder that ended without a release.
   const abandoned = seed("abandoned", 31);
-  acquire(abandoned);
-  record(path.join(`${abandoned}.lock.v3`, "current"), { pid: ABSENT_PID });
+  record(acquire(abandoned).directory, { pid: ABSENT_PID });
 
   // 2. A record of another generation.
+  /** Take a lock from its holder, which lives, and return its generation. */
   const retire = (entry: string): string => {
-    const lease = acquire(entry);
-    assert.equal(releasePluginBuildLock(`${entry}.lock`, lease), true);
-    return path.join(`${entry}.lock.v3`, "retired", lease.generation);
+    const { generation } = acquire(entry);
+    const lock = pluginBuildLock(entry);
+    assert.equal(lock.reclaim(generation), "retired");
+    return path.join(lock.directory, "retired", generation);
   };
   const mismatched = seed("mismatched", 31);
   const foreign = retire(mismatched);
@@ -147,14 +141,13 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   fs.renameSync(link, path.join(outside, "generation"));
   fs.symlinkSync(path.join(outside, "generation"), link, "junction");
 
-  // The history of released locks, lost or beside a stranger.
+  // The history of a lock, lost or with a stranger alone.
   const lostHistory = seed("lost-history", 31);
-  retire(lostHistory);
-  fs.rmSync(path.join(`${lostHistory}.lock.v3`, "retired"), {
-    recursive: true,
-  });
+  fs.rmSync(path.dirname(retire(lostHistory)), { recursive: true });
   const stranger = seed("stranger", 31);
-  const strange = path.join(path.dirname(retire(stranger)), "notes");
+  const spent = retire(stranger);
+  record(spent, { pid: ABSENT_PID });
+  const strange = path.join(path.dirname(spent), "notes");
   fs.mkdirSync(strange);
   const emptyRoot = path.join(root, "nothing.lock.v3");
   fs.mkdirSync(emptyRoot);
@@ -188,7 +181,7 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     aside,
     held,
     completed,
-    completedLock: `${completed}.lock.v3`,
+    completedLock: completedLock.directory,
     robbed,
     abandoned,
     mismatched,
@@ -210,7 +203,10 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   const tombstone = (observe?: (observers: string) => void): string => {
     const location = retire(fresh);
     record(location, { pid: ABSENT_PID });
-    observe?.(path.join(location, "observers"));
+    const observers = path.join(location, "observers");
+    // Whoever took the lock left it empty.
+    fs.rmdirSync(observers);
+    observe?.(observers);
     return location;
   };
   const observer = (text: string) => (observers: string) => {
@@ -226,7 +222,7 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     age(path.join(location, "owner.json"), days);
     return location;
   };
-  // A machine that crashed after a release can lose the record's contents.
+  // A machine that crashed after a takeover can lose the record's contents.
   const emptied = retire(fresh);
   fs.writeFileSync(path.join(emptied, "generation"), "\0\0");
   // What a process killed during an acquisition or a tried rename leaves.
@@ -279,7 +275,6 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     "secondRecent",
     "formerFile",
     "held",
-    "completedLock",
     "robbed",
     "mismatched",
     "foreign",
@@ -293,7 +288,7 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     "emptyRoot",
   ]);
   // The release finds the generation only while the holder still has its lock.
-  assert.equal(releasePluginBuildLock(`${held}.lock`, holding), true);
+  assert.equal(pluginBuildLock(held).release(holding), true);
   assert.equal(fs.existsSync(fresh), true);
   assert.deepEqual(present(history), [
     "living",
@@ -309,10 +304,9 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   assert.equal(fs.existsSync(holder), false, "the holder file goes with it");
 
   // The build that lost its lock reports its end.
-  assert.equal(releasePluginBuildLock(`${robbed}.lock`, lost), false);
+  assert.equal(robbedLock.release(lost), false);
   prune();
   assert.equal(fs.existsSync(robbed), false);
 }
 
-/** A pid no system gives to a process. */
-const ABSENT_PID = 2_147_483_646;
+const { ABSENT_PID } = AuthoredLock;

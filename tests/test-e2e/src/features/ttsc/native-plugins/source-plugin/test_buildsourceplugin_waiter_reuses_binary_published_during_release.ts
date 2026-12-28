@@ -21,19 +21,19 @@ import {
  *
  * 1. Start a holder worker whose fake `go build` writes a barrier file and blocks;
  *    start a waiter on the same cache key once the barrier exists.
- * 2. Release the holder after the waiter records its fence for the held
- *    generation. The holder publishes and exits 0.
+ * 2. Release the holder after the waiter tells that it found the key held. The
+ *    holder publishes and exits 0.
  * 3. Assert both workers exit 0 and print the same binary path.
  * 4. Assert the holder built once and the waiter did not build or report an
  *    abandoned lock.
  *
  * @evidence contracts/testing.md#behavioral-verification Both real workers must succeed and return one binary path with the literal published bytes; the waiter must have no build invocation, cold-build banner or abandoned-lock diagnostic.
- * @evidence contracts/testing.md#independent-expectations The fixture prescribes the same literal published bytes for the two processes. The unmodified protocol records both process identities and the observed held generation. The two invocation logs expose an extra build even when the pathname matches.
+ * @evidence contracts/testing.md#independent-expectations The fixture prescribes the same literal published bytes for the two processes. The lock records the identity of the holder and its generation, and the waiter tells its own pid when the builder makes it wait. The two invocation logs expose an extra build even when the pathname matches.
  * @evidence contracts/testing.md#distinguishing-cases Publication during normal release is the positive handoff, with negative build/banner/abandonment/invalid-age controls; the failure-side twin separately owns reacquisition after a failed payload.
  * @evidence contracts/testing.md#execution-ownership runNativePluginBoundary invokes this named async export on Linux x64 (7.1) via runCandidateBoundaries, starting real holder/waiter processes invoking the built workspace builder and scripted Go admission fixture, then observing actual statuses/signals and publication bytes; real Go semantics/packed installation are not certified.
  * @evidence contracts/e2e.md#necessary-boundary Cross-process publication visibility must connect ordinary lease release to the waiting builder without misclassifying abandonment or duplicating payload work; pure result equality cannot establish the no-build process behavior.
  * @evidence contracts/e2e.md#shared-execution One source tree, worker script, cache key and fixture compiler serve both roles; only the holder produces the binary, and the waiter process is the consumer whose absence of build is asserted.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A private cache and release barrier hold the exact generation until the waiter records its fence. Body, release and worker failures aggregate. Worker results settle on direct close. A separate unknown-close deadline leaves owned inputs retained and establishes no descendant closure.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity A private cache and release barrier hold the exact generation until the waiter has found the key held. Body, release and worker failures aggregate. Worker results settle on direct close. A separate unknown-close deadline leaves owned inputs retained and establishes no descendant closure.
  * @evidence contracts/e2e.md#preserved-coverage Same path, literal bytes, both statuses and every negative waiter log/diagnostic assertion remain here; the invocation log, not pathname equality alone, distinguishes reuse from rebuilding.
  */
 export const test_buildsourceplugin_waiter_reuses_binary_published_during_release =

@@ -70,7 +70,12 @@ export function test_cache_collection_asks_the_marker_before_any_other_work(): v
         if (last === undefined) fs.rmSync(file, { force: true });
         else fs.writeFileSync(file, last);
         collect(path.join(root, name));
-        assert.deepEqual(work.splice(0), ["resolve", "snapshot"]);
+        assert.deepEqual(work.splice(0), [
+          "resolve",
+          "snapshot",
+          // Only the binaries have locks beside them.
+          ...(name === "plugins" ? ["locks"] : []),
+        ]);
         assert.equal(fs.readFileSync(file, "utf8"), `${now}\n`);
       });
 
@@ -103,5 +108,8 @@ export function test_cache_collection_asks_the_marker_before_any_other_work(): v
   );
   prunePluginCacheRoot(path.join(root, "plugins"), limits);
   assert.deepEqual(plugins.map(fs.existsSync), [false, false, false, true]);
-  assert.deepEqual(work, ["resolve", "snapshot", "resolve", "snapshot"]);
+  assert.deepEqual(work, [
+    ...["resolve", "snapshot"],
+    ...["resolve", "snapshot", "locks"],
+  ]);
 }

@@ -163,6 +163,10 @@
       "tests/test-ttsc/src/features/source-plugin/test_inspectpluginbuildlock_ends_only_an_owner_proven_dead.ts",
       "tests/test-ttsc/src/features/source-plugin/test_resolveplugincacheroot_prunes_stale_cache_entries.ts"
     ],
+    "with": ["tests/test-ttsc/src/internal/AuthoredLock.ts"],
+    "moved": {
+      "packages/ttsc/src/plugin/internal/source/pluginBuildLock.ts": "import { inspectPluginBuildLock } from \"./inspectPluginBuildLock\";\nexport const pluginBuildLock = (entry) => ({\n  inspect: () => inspectPluginBuildLock(`${entry}.lock`),\n});"
+    },
     "failures": [
       "the forms before 0.31",
       "a lock of a former version protects no binary"

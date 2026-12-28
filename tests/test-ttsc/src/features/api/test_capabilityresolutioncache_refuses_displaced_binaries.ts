@@ -6,10 +6,10 @@ import path from "node:path";
 import { CapabilityResolutionFormat } from "../../../../../packages/ttsc/src/plugin/internal/CapabilityResolutionFormat";
 import { readCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/readCapabilityResolution";
 import { PluginBinaryUse } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBinaryUse";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/writeCapabilityResolution";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies a capability answer cannot reserve another request's binary when the
@@ -95,11 +95,10 @@ export function test_capabilityresolutioncache_refuses_displaced_binaries(): voi
   assert.equal(a.read(true), null, "changed capability flag");
 
   assert.ok(b.write());
-  const lock = `${b.directory}.lock`;
-  const lease = acquirePluginBuildLock(lock);
-  assert.ok(lease, "nobody holds the lock of the key");
+  const lock = pluginBuildLock(b.directory);
+  const lease = AuthoredLock.acquire(lock);
   assert.equal(b.read(true), null, "a locked key");
-  assert.equal(releasePluginBuildLock(lock, lease), true);
+  assert.equal(lock.release(lease), true);
   const unkeyed = request("z");
   assert.equal(unkeyed.read(true), null, "a name that is no key");
   const plugins = path.join(cache, "plugins");

@@ -151,7 +151,7 @@ export function test_cache_collections_pass_over_what_they_may_not_read():
     });
     return work;
   };
-  assert.deepEqual(count("first"), ["resolve", "snapshot"]);
+  assert.deepEqual(count("first"), ["resolve", "snapshot", "locks"]);
   assert.deepEqual(count("second"), ["resolve"]);
   write("sizes/third/nested/data");
   closed({ "sizes/third/nested": 0 }, () => {
@@ -161,7 +161,7 @@ export function test_cache_collections_pass_over_what_they_may_not_read():
       force: false,
       onWork: (kind) => void work.push(kind),
     });
-    assert.deepEqual(work, ["resolve", "snapshot"]);
+    assert.deepEqual(work, ["resolve", "snapshot", "locks"]);
   });
 
   // 4. A history that cannot be listed.

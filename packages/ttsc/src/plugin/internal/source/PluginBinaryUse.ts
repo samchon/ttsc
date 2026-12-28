@@ -5,8 +5,6 @@ import path from "node:path";
 import { LockRecord } from "../../../internal/LockRecord";
 import { createFilesystemPathIdentityContext } from "../../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
-import { PluginBuildLockOwner } from "./PluginBuildLockOwner";
-import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 
 /**
  * Process-owned read reservations, one per returned binary cache key, and when
@@ -109,7 +107,7 @@ export namespace PluginBinaryUse {
     fs.mkdirSync(token);
     try {
       fs.writeFileSync(
-        path.join(token, PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE),
+        path.join(token, LockRecord.OWNER),
         JSON.stringify(owner),
         { flag: "wx", encoding: "utf8" },
       );
@@ -157,10 +155,7 @@ export namespace PluginBinaryUse {
 
   /** Reject redirected or replaced reader records before reuse or renewal. */
   function ownsToken(token: string): boolean {
-    const record = path.join(
-      token,
-      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
-    );
+    const record = path.join(token, LockRecord.OWNER);
     const options = { throwIfNoEntry: false } as const;
     if (
       !fs.lstatSync(path.dirname(token), options)?.isDirectory() ||
@@ -168,7 +163,7 @@ export namespace PluginBinaryUse {
       !fs.lstatSync(record, options)?.isFile()
     )
       return false;
-    const owner = PluginBuildLockOwner.read(token);
+    const owner = LockRecord.owner(token);
     return owner !== null && tokenName(owner) === path.basename(token);
   }
 
@@ -191,11 +186,7 @@ export namespace PluginBinaryUse {
   function renew(token: string, now: number): void {
     try {
       const time = new Date(now);
-      fs.lutimesSync(
-        path.join(token, PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE),
-        time,
-        time,
-      );
+      fs.lutimesSync(path.join(token, LockRecord.OWNER), time, time);
     } catch {
       // Only readers of other process tables ever judge the record's age.
     }
@@ -230,21 +221,17 @@ export namespace PluginBinaryUse {
           continue;
         }
         const token = path.join(root, entry.name);
-        const record = fs.lstatSync(
-          path.join(
-            token,
-            PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
-          ),
-          { throwIfNoEntry: false },
-        );
+        const record = fs.lstatSync(path.join(token, LockRecord.OWNER), {
+          throwIfNoEntry: false,
+        });
         // Registration runs under the lease held here, so a token without a
         // record, or with an empty one, was left by a process that was killed
         // while registering, or by a machine that crashed.
         const unfinished = record === undefined || LockRecord.lost(token);
-        const owner = unfinished ? null : PluginBuildLockOwner.read(token);
+        const owner = unfinished ? null : LockRecord.owner(token);
         if (
           !unfinished &&
-          (owner === null || !PluginBuildLockOwner.expired(owner, token))
+          (owner === null || !LockRecord.expired(owner, token))
         )
           protectedOwner = true;
         else fs.rmSync(token, { recursive: true, force: true });

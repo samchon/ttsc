@@ -4,11 +4,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
-import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies a build lock is free only when no generation holds it, and abandoned
@@ -24,14 +23,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    without a version or of the second one (samchon/ttsc#3986): both are free,
  *    and what stands there is not touched.
  * 3. Look at a held lock without an owner, without one for two minutes, with a
- *    torn record, and with a live, an ended and a foreign owner.
+ *    torn record, with one that names nobody, and with a live, an ended and a
+ *    foreign owner.
  *
- * @evidence contracts/testing.md#behavioral-verification The shipped inspector reads real leases and directories; its whole state and the owner or reason it names are compared.
- * @evidence contracts/testing.md#independent-expectations Signal zero proves the pid absent apart from the inspector, and this process is alive. States and labels are literals.
+ * @evidence contracts/testing.md#behavioral-verification The shipped lock reads real leases and directories; its whole state and the owner or reason it names are compared.
+ * @evidence contracts/testing.md#independent-expectations Signal zero proves the pid absent apart from the lock, and this process is alive. States and labels are literals.
  * @evidence contracts/testing.md#distinguishing-cases Neither age nor a torn record ends an owner. The ended pid is abandoned in this process table and active in another one, as is this process's own. An old form names a live owner and still holds nothing.
  * @evidence contracts/testing.md#execution-ownership A unit over private directories that releases its leases and starts no process. The silence of another process table belongs to test_inspectpluginbuildlock_keeps_other_host_owner_active.
  */
 export function test_inspectpluginbuildlock_ends_only_an_owner_proven_dead(): void {
+  const { ABSENT_PID } = AuthoredLock;
   assert.throws(() => process.kill(ABSENT_PID, 0), { code: "ESRCH" });
   const root = TestProject.tmpdir("ttsc-lock-observe-");
   const ledger = new TestFailureLedger();
@@ -43,13 +44,13 @@ export function test_inspectpluginbuildlock_ends_only_an_owner_proven_dead(): vo
   });
 
   ledger.row("no lock", () =>
-    assert.deepEqual(inspectPluginBuildLock(path.join(root, "missing.lock")), {
+    assert.deepEqual(pluginBuildLock(path.join(root, "missing")).inspect(), {
       state: "released",
     }),
   );
   ledger.row("the forms before 0.31", () => {
-    const lock = path.join(root, "former.lock");
-    const directories = [lock, path.join(`${lock}.v2`, "current")];
+    const former = path.join(root, "former.lock");
+    const directories = [former, path.join(`${former}.v2`, "current")];
     for (const directory of directories) {
       fs.mkdirSync(directory, { recursive: true });
       fs.writeFileSync(
@@ -57,7 +58,9 @@ export function test_inspectpluginbuildlock_ends_only_an_owner_proven_dead(): vo
         JSON.stringify(owner(process.pid)),
       );
     }
-    assert.deepEqual(inspectPluginBuildLock(lock), { state: "released" });
+    assert.deepEqual(pluginBuildLock(path.join(root, "former")).inspect(), {
+      state: "released",
+    });
     for (const directory of directories)
       assert.deepEqual(fs.readdirSync(directory), ["owner.json"]);
     const names = fs.readdirSync(root);
@@ -78,6 +81,7 @@ export function test_inspectpluginbuildlock_ends_only_an_owner_proven_dead(): vo
     ["no owner", undefined, false, "active", unconfirmed],
     ["no owner for two minutes", undefined, true, "active", unconfirmed],
     ["a torn record", "{not json", true, "active", unconfirmed],
+    ["a record that names nobody", {}, true, "active", unconfirmed],
     [
       "a live owner",
       owner(process.pid),
@@ -109,13 +113,11 @@ export function test_inspectpluginbuildlock_ends_only_an_owner_proven_dead(): vo
   ];
   for (const [index, [name, record, old, state, label]] of rows.entries())
     ledger.row(name, () => {
-      const lock = path.join(root, `${index}.lock`);
-      const lease = acquirePluginBuildLock(lock);
-      assert.ok(lease);
-      const { generation } = lease;
+      const lock = pluginBuildLock(path.join(root, `${index}`));
+      const lease = AuthoredLock.acquire(lock);
+      const { directory: current, generation } = lease;
       // Its own process leaves the lock, so only the record speaks for it.
-      LockHolder.drop(`${lock}.v3`, generation);
-      const current = path.join(`${lock}.v3`, "current");
+      LockHolder.drop(lock.directory, generation);
       const file = path.join(current, "owner.json");
       if (record === undefined) fs.rmSync(file);
       else
@@ -129,15 +131,12 @@ export function test_inspectpluginbuildlock_ends_only_an_owner_proven_dead(): vo
         const past = new Date(Date.now() - 120_000);
         fs.utimesSync(current, past, past);
       }
-      const seen = inspectPluginBuildLock(lock);
-      assert.ok(seen.state !== "released");
+      const seen = lock.inspect();
       assert.equal(seen.state, state);
+      assert.ok(seen.state === "active" || seen.state === "abandoned");
       assert.match(seen.state === "active" ? seen.owner : seen.reason, label);
-      assert.deepEqual(seen.fence, { generation });
-      assert.equal(releasePluginBuildLock(lock, lease), true);
+      assert.equal(seen.generation, generation);
+      assert.equal(lock.release(lease), true);
     });
   ledger.throwIfFailed("a lock was judged by something that proves nothing");
 }
-
-/** A pid no system gives to a process. */
-const ABSENT_PID = 2_147_483_646;

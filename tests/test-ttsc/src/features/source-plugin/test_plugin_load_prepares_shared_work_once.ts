@@ -11,14 +11,14 @@ import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/inte
 import { GoToolRuns } from "../../../../../packages/ttsc/src/plugin/internal/source/GoToolRuns";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { SourceBuildCachePreparation } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCachePreparation";
-import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/internal/source/buildSourcePlugin";
-import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { pluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginBuildLock";
 import type { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { runCoverageCase } from "../../../../utils/src/internal/runCoverageCase";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
+import { AuthoredLock } from "../../internal/AuthoredLock";
 
 /**
  * Verifies an unchanged load prepares what its plugins share as often for three
@@ -433,16 +433,15 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     );
     assert.equal(cache.prepare(), shared, "a stored binary keeps the sharing");
     fs.rmSync(binary);
-    const lock = `${path.dirname(binary)}.lock`;
-    const lease = acquirePluginBuildLock(lock);
-    assert.ok(lease);
+    const lock = pluginBuildLock(path.dirname(binary));
+    const lease = AuthoredLock.acquire(lock);
     let waits = 0;
     const waited = observed(() =>
       assert.equal(
         build(({ binaryPath }) => {
           ++waits;
           fs.writeFileSync(binaryPath, "holder");
-          assert.equal(releasePluginBuildLock(lock, lease), true);
+          assert.equal(lock.release(lease), true);
           return { outcome: "released" };
         }),
         binary,
@@ -460,14 +459,13 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     for (const named of [undefined, file("caller")]) {
       const stored = build(alone, named);
       const top = path.dirname(path.dirname(path.dirname(stored)));
-      const key = `${path.dirname(stored)}.lock`;
+      const key = pluginBuildLock(path.dirname(stored));
       fs.rmSync(stored);
-      const holder = acquirePluginBuildLock(key);
-      assert.ok(holder);
+      const holder = AuthoredLock.acquire(key);
       const before = builds;
       assert.equal(
         build(() => {
-          assert.equal(releasePluginBuildLock(key, holder), true);
+          assert.equal(key.release(holder), true);
           fs.rmSync(top, { recursive: true });
           return { outcome: "released" };
         }, named),

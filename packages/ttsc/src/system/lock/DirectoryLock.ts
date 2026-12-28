@@ -1050,11 +1050,7 @@ export namespace DirectoryLock {
       };
 }
 
-/** File inside a generation that holds its id. */
-const GENERATION = "generation";
-
-/** File inside a generation or an observer that names its process. */
-const OWNER = "owner.json";
+const { GENERATION, OWNER } = LockRecord;
 
 /** File inside a retired generation whose holder is done. */
 const COMPLETED = "task-complete";

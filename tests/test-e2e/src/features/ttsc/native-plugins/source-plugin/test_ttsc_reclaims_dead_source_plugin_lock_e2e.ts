@@ -11,8 +11,8 @@ import {
 import {
   assert,
   fs,
-  inspectPluginBuildLock,
   path,
+  pluginBuildLock,
 } from "../../../../internal/ttsc/internal/source-build";
 
 const child_process = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
@@ -73,19 +73,20 @@ export function test_ttsc_reclaims_dead_source_plugin_lock_e2e(prepared?: {
       assert.equal(binaries.length, 1, "the seed run built one source plugin");
       return binaries[0]!;
     })();
-  const lockDir = path.dirname(binary) + ".lock";
+  const entry = path.dirname(binary);
+  const lock = pluginBuildLock(entry);
   fs.unlinkSync(binary);
-  fs.rmSync(lockDir + ".v3", { force: true, recursive: true });
+  fs.rmSync(lock.directory, { force: true, recursive: true });
   const exited = child_process.spawnSync(
     process.execPath,
     [
       "-e",
-      "if (!require(process.argv[1]).acquirePluginBuildLock(process.argv[2])) process.exit(3);",
+      'if (typeof require(process.argv[1]).pluginBuildLock(process.argv[2]).acquire() === "string") process.exit(3);',
       path.join(
         TestProject.WORKSPACE_ROOT,
-        "packages/ttsc/lib/plugin/internal/source/acquirePluginBuildLock.js",
+        "packages/ttsc/lib/plugin/internal/source/pluginBuildLock.js",
       ),
-      lockDir,
+      entry,
     ],
     { encoding: "utf8", windowsHide: true },
   );
@@ -94,12 +95,12 @@ export function test_ttsc_reclaims_dead_source_plugin_lock_e2e(prepared?: {
   assert.equal(exited.status, 0, exited.stderr);
   assert.ok(Number.isSafeInteger(exited.pid) && exited.pid > 0);
   assert.throws(() => process.kill(exited.pid, 0), { code: "ESRCH" });
-  const owner = path.join(lockDir + ".v3", "current", "owner.json");
+  const owner = path.join(lock.directory, "current", "owner.json");
   assert.equal(JSON.parse(fs.readFileSync(owner, "utf8")).pid, exited.pid);
 
   const result = check();
   assert.match(result.stderr, /reclaiming abandoned source plugin/);
   assert.match(result.stderr, /building source plugin "go-source-plugin"/);
   assert.ok(fs.statSync(binary).isFile());
-  assert.deepEqual(inspectPluginBuildLock(lockDir), { state: "released" });
+  assert.deepEqual(lock.inspect(), { state: "released" });
 }
