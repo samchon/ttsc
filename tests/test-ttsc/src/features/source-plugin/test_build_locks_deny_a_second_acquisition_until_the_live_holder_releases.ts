@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
@@ -22,8 +21,8 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * 1. Acquire each protocol's lease and assert a second acquisition is denied.
  *    Release each holder. Assert each protocol admits a new lease and release
  *    those controls.
- * 2. Retire a plugin generation, then reject its stale release/reclaim and a
- *    vanished legacy fence while a successor remains active.
+ * 2. Retire a plugin generation, then reject its stale release and reclaim while a
+ *    successor remains active.
  * 3. Let a successor take the lock between the two looks of one observation, and
  *    require the successor. An id that stays invalid is refused. Then let the
  *    generation, or the whole root, vanish while an observer writes its record:
@@ -38,9 +37,9 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *    agree on its fence, the key must be free after one reclamation, and the
  *    other must not touch the successor (samchon/ttsc#2297).
  *
- * @evidence contracts/testing.md#behavioral-verification Actual plugin and dependency lock admission refuse while a live generation occupies current, then admit post-release leases. Plugin-only reclamation retires one observed generation; its delayed release and second captured fence cannot retire the successor. A removed legacy path's fence likewise leaves a v3 successor active.
- * @evidence contracts/testing.md#independent-expectations Owning leases establish current occupancy. Literal true/false retirement results, exact successor fence, released classification and both retained generation paths distinguish ownership from pathname reuse. A real current-PID legacy record establishes the separate namespace input; no filesystem errors are injected.
- * @evidence contracts/testing.md#distinguishing-cases Both protocols cover occupied and released current. Plugin-only rows cover two captured fences, stale finalizer/reclaimer denial, normal successor release and legacy disappearance before v3 acquisition. A holder file that is held, missing or free, with one live pid, separates the holder from a later process. Either record or both are emptied, without contents or with NUL bytes. These ordered same-process rows do not prove two-process contention, departed-owner classification, worker barriers/close or single artifact publication/reuse. The source classifier unit separately owns errno distinctions.
+ * @evidence contracts/testing.md#behavioral-verification Actual plugin and dependency lock admission refuse while a live generation occupies current, then admit post-release leases. Plugin-only reclamation retires one observed generation; its delayed release and second captured fence cannot retire the successor.
+ * @evidence contracts/testing.md#independent-expectations Owning leases establish current occupancy. Literal true/false retirement results, exact successor fence, released classification and both retained generation paths distinguish ownership from pathname reuse. No filesystem errors are injected.
+ * @evidence contracts/testing.md#distinguishing-cases Both protocols cover occupied and released current. Plugin-only rows cover two captured fences, stale finalizer/reclaimer denial and normal successor release. A holder file that is held, missing or free, with one live pid, separates the holder from a later process. Either record or both are emptied, without contents or with NUL bytes. These ordered same-process rows do not prove two-process contention, departed-owner classification, worker barriers/close or single artifact publication/reuse. The source classifier unit separately owns errno distinctions.
  * @evidence contracts/testing.md#execution-ownership This named source unit imports the authored plugin/dependency lock owners and exercises admission/release directly over distinct temporary paths. No child process, native producer or consumer installation runs; both initial and control leases are released.
  */
 export async function test_build_locks_deny_a_second_acquisition_until_the_live_holder_releases(): Promise<void> {
@@ -101,7 +100,7 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
     assert.equal(second.state, "active");
     if (first.state !== "active" || second.state !== "active")
       assert.fail("expected two captured active plugin fences");
-    const originalFence = { protocol: "v3", generation: original.generation };
+    const originalFence = { generation: original.generation };
     assert.deepEqual(first.fence, originalFence);
     assert.deepEqual(second.fence, originalFence);
     assert.equal(reclaimPluginBuildLock(fencedLock, first.fence), true);
@@ -114,7 +113,6 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
     const current = inspectPluginBuildLock(fencedLock);
     assert.equal(current.state, "active");
     assert.deepEqual(current.state === "active" ? current.fence : null, {
-      protocol: "v3",
       generation: successor.generation,
     });
     assert.equal(releasePluginBuildLock(fencedLock, successor), true);
@@ -146,7 +144,6 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
   });
   assert.ok(next);
   assert.deepEqual(between.state === "active" ? between.fence : between, {
-    protocol: "v3",
     generation: (next as { generation: string }).generation,
   });
   fs.writeFileSync(
@@ -176,41 +173,6 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
     const left = fs.readdirSync(collected ? root : `${vanishing}.v3`);
     for (const name of left)
       assert.doesNotMatch(name, /^(observer-candidate|vanishing-true)-/);
-  }
-
-  const legacyLock = path.join(root, "legacy-plugin.lock");
-  fs.mkdirSync(legacyLock);
-  fs.writeFileSync(
-    path.join(legacyLock, "owner.json"),
-    JSON.stringify({
-      hostname: os.hostname(),
-      pid: process.pid,
-      startedAt: new Date().toISOString(),
-    }),
-    "utf8",
-  );
-  const legacy = inspectPluginBuildLock(legacyLock);
-  assert.equal(legacy.state, "active");
-  if (legacy.state !== "active") assert.fail("expected active legacy owner");
-  assert.equal(legacy.fence.protocol, "legacy");
-  // This owned fixture models normal legacy pathname removal, not process exit.
-  fs.rmSync(legacyLock, { recursive: true });
-  const legacySuccessor = acquirePluginBuildLock(legacyLock);
-  assert.notEqual(legacySuccessor, null);
-  if (legacySuccessor === null)
-    assert.fail("expected v3 successor after legacy removal");
-  try {
-    assert.equal(reclaimPluginBuildLock(legacyLock, legacy.fence), false);
-    const current = inspectPluginBuildLock(legacyLock);
-    assert.equal(current.state, "active");
-    assert.deepEqual(current.state === "active" ? current.fence : null, {
-      protocol: "v3",
-      generation: legacySuccessor.generation,
-    });
-    assert.equal(releasePluginBuildLock(legacyLock, legacySuccessor), true);
-    assert.deepEqual(inspectPluginBuildLock(legacyLock), { state: "released" });
-  } finally {
-    releasePluginBuildLock(legacyLock, legacySuccessor);
   }
 
   // Here this process stands for a later one that received the holder's pid.
@@ -298,13 +260,13 @@ export async function test_build_locks_deny_a_second_acquisition_until_the_live_
       const inspect = (): { state: string; generation?: string } => {
         if (!plugin) return ttsxLock(lock).inspect();
         const seen = inspectPluginBuildLock(lock);
-        return seen.state !== "abandoned" || seen.fence.protocol !== "v3"
+        return seen.state !== "abandoned"
           ? { state: seen.state }
           : { state: seen.state, generation: seen.fence.generation };
       };
       const reclaim = (generation: string): boolean =>
         plugin
-          ? reclaimPluginBuildLock(lock, { protocol: "v3", generation })
+          ? reclaimPluginBuildLock(lock, { generation })
           : ttsxLock(lock).reclaim(generation) === "retired";
 
       const crashed = acquire();

@@ -14,13 +14,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * history of a lock, only once everyone who may still use it has provably
  * ended.
  *
- * 1. Old entries: a lock of the previous protocol keeps its binary while its owner
- *    lives or its generation cannot be read, and not after its owner ended. The
- *    same holds for a lock of the oldest protocol, which goes a month after it
- *    was moved aside. A lock without an owner record keeps it, and so does a
- *    held one, which stays with its holder. A build whose lock was taken from
- *    it keeps the binary until it reports its end. A lock whose holder ended,
- *    or whose living holder released it, keeps nothing.
+ * 1. Old entries: a lock of a version before 0.31 keeps no binary, because no
+ *    later version shares its key, and its directory goes after a month whoever
+ *    it names (samchon/ttsc#3986). A held lock keeps the binary and stays with
+ *    its holder. A build whose lock was taken from it keeps the binary until it
+ *    reports its end. A lock whose holder ended, or whose living holder
+ *    released it, keeps nothing.
  * 2. A retired generation whose record names another generation, or that is a
  *    link, proves nothing: it stays, and so does the binary. So does a history
  *    that is gone, or that holds something else than a generation. The entry
@@ -88,36 +87,27 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   const present = (locations: Record<string, string>): string[] =>
     Object.keys(locations).filter((name) => fs.existsSync(locations[name]!));
 
-  // 1. The previous protocol.
-  const previous = (name: string, owner: object, generation: string) => {
-    const entry = seed(name, 31);
-    const current = path.join(`${entry}.lock.v2`, "current");
-    fs.mkdirSync(current, { recursive: true });
-    fs.writeFileSync(path.join(current, "generation"), `${generation}\n`);
+  // 1. The forms before 0.31. Each names a living owner.
+  const former = (form: string, days: number): string => {
+    const directory = path.join(root, `former-${days}${form}`);
+    fs.mkdirSync(directory);
     fs.writeFileSync(
-      path.join(current, "owner.json"),
-      JSON.stringify({ ...owner, generation }),
+      path.join(directory, "owner.json"),
+      JSON.stringify(living),
     );
-    return entry;
+    age(directory, days);
+    return directory;
   };
-  const free = seed("previous-free", 31);
-  fs.mkdirSync(`${free}.lock.v2`);
-
-  // The oldest protocol, and a lock of it that was moved aside a month ago.
-  const oldest = (name: string, owner: object): string => {
-    const entry = seed(name, 31);
-    fs.mkdirSync(`${entry}.lock`);
-    fs.writeFileSync(
-      path.join(`${entry}.lock`, "owner.json"),
-      JSON.stringify(owner),
-    );
-    return entry;
-  };
+  // An entry whose key has both forms beside it.
+  const formerEntry = seed("former-29", 31);
+  // A lock of the first form that was moved aside a month ago.
   const aside = path.join(root, `past.lock.retired-${"3".repeat(32)}`);
   fs.mkdirSync(aside);
   age(aside, 31);
-  const ownerless = seed("ownerless", 31);
-  fs.mkdirSync(`${ownerless}.lock`);
+  // What the name of an old form can also be.
+  const formerFile = path.join(root, "file.lock");
+  fs.writeFileSync(formerFile, "");
+  age(formerFile, 31);
 
   // A build that runs, and one that ended in a process that lives on.
   const held = seed("held", 31);
@@ -132,10 +122,7 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   const robbed = seed("robbed", 31);
   const lost = acquire(robbed);
   assert.equal(
-    reclaimPluginBuildLock(`${robbed}.lock`, {
-      protocol: "v3",
-      generation: lost.generation,
-    }),
+    reclaimPluginBuildLock(`${robbed}.lock`, { generation: lost.generation }),
     true,
   );
   // A holder that ended without a release.
@@ -172,10 +159,6 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   const emptyRoot = path.join(root, "nothing.lock.v3");
   fs.mkdirSync(emptyRoot);
 
-  // Its lock cannot be asked. Windows calls what lies below a file missing.
-  const previousRefusing = seed("previous-refusing", 31);
-  fs.writeFileSync(`${previousRefusing}.lock.v2`, "");
-
   // A reader of another process table, such as another container.
   const read = (name: string, days: number): string => {
     const entry = seed(name, 31);
@@ -196,14 +179,13 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
   });
 
   const entries = {
-    previousLiving: previous("previous-living", living, "1".repeat(32)),
-    previousUnreadable: previous("previous-unreadable", ended, "unreadable"),
-    previousEnded: previous("previous-ended", ended, "2".repeat(32)),
-    oldestLiving: oldest("oldest-living", living),
-    oldestEnded: oldest("oldest-ended", ended),
+    formerEntry,
+    firstOld: former(".lock", 31),
+    firstRecent: former(".lock", 29),
+    secondOld: former(".lock.v2", 31),
+    secondRecent: former(".lock.v2", 29),
+    formerFile,
     aside,
-    ownerless,
-    free,
     held,
     completed,
     completedLock: `${completed}.lock.v3`,
@@ -213,7 +195,6 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     foreign,
     linked,
     link,
-    previousRefusing,
     returned,
     readLately: read("read-lately", 29),
     readLongAgo: read("read-long-ago", 31),
@@ -294,10 +275,9 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
 
   prune();
   assert.deepEqual(present(entries), [
-    "previousLiving",
-    "previousUnreadable",
-    "oldestLiving",
-    "ownerless",
+    "firstRecent",
+    "secondRecent",
+    "formerFile",
     "held",
     "completedLock",
     "robbed",
@@ -305,7 +285,6 @@ export function test_pruneplugincacheroot_keeps_what_an_unproven_owner_may_use()
     "foreign",
     "linked",
     "link",
-    ...(process.platform === "win32" ? [] : ["previousRefusing"]),
     "returned",
     "readLately",
     "lostHistory",

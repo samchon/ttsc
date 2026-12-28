@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import type { Worker } from "node:worker_threads";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
 import { ttsxLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ttsxLock";
-import type { PluginBuildLockLease } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockLease";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { buildUnderPluginLock } from "../../../../../packages/ttsc/src/plugin/internal/source/buildUnderPluginLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
@@ -38,7 +36,7 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *
  * @evidence contracts/testing.md#behavioral-verification buildUnderPluginLock runs whole with the production acquisition, wait, reclamation and release on real directories; the holder's step runs inside the wait it is given.
  * @evidence contracts/testing.md#independent-expectations The holder and the waiter write different literal bytes, so the binary shows who built it; the reports are literal patterns, and Node itself reports each thread.
- * @evidence contracts/testing.md#distinguishing-cases A release without and with a binary, and a binary published before the wait, during it and after it answered; a holder that lives after its publication against one that ended; an ended owner of the old layout against a released one, the same with a quiet caller, and one another waiter reclaimed first; a registered reader alone against one beside a holder; a failed build with and without a failed release.
+ * @evidence contracts/testing.md#distinguishing-cases A release without and with a binary, and a binary published before the wait, during it and after it answered; a holder that lives after its publication against one that ended; an owner that ended before the wait against a released one, the same with a quiet caller, and one another waiter reclaimed first; a registered reader alone against one beside a holder; a failed build with and without a failed release.
  * @evidence contracts/testing.md#execution-ownership One thread plays both builds, so every order is fixed; no process starts and each holder is released by its row.
  */
 export async function test_a_waiting_build_continues_from_what_its_holder_left(): Promise<void> {
@@ -101,8 +99,8 @@ function playBuilds(): number {
   const report =
     /^ttsc: reclaiming abandoned plugin "unit" cache lock at .*2147483646.* is no longer running\)\n$/;
   for (const [name, row] of Object.entries<{
-    /** The holder's lock is of the old layout and its owner ended. */
-    legacy?: boolean;
+    /** The holder ended before the build asked for the key. */
+    ended?: boolean;
     quiet?: boolean;
     /** What the holder does before the wait reads the lock. */
     before?: (step: IStep) => void;
@@ -137,18 +135,14 @@ function playBuilds(): number {
       after: publish,
       binary: "holder",
     },
-    "an ended owner of the old layout": {
-      legacy: true,
-      binary: "waiter",
-      reported: true,
-    },
+    "an ended owner": { ended: true, binary: "waiter", reported: true },
     "an ended owner and a quiet caller": {
-      legacy: true,
+      ended: true,
       quiet: true,
       binary: "waiter",
     },
     "an ended owner another waiter reclaimed": {
-      legacy: true,
+      ended: true,
       after: ({ lockDir }) => {
         const seen = inspectPluginBuildLock(lockDir);
         assert.ok(seen.state === "abandoned");
@@ -161,27 +155,15 @@ function playBuilds(): number {
     const lockDir = `${cacheDir}.lock`;
     const binary = path.join(cacheDir, "plugin");
     fs.mkdirSync(cacheDir);
-    let lease: PluginBuildLockLease | null = null;
-    if (row.legacy) {
-      fs.mkdirSync(lockDir);
-      fs.writeFileSync(
-        path.join(lockDir, "owner.json"),
-        JSON.stringify({
-          hostname: os.hostname(),
-          pid: 2_147_483_646,
-          startedAt: new Date().toISOString(),
-        }),
-      );
-    } else {
-      lease = acquirePluginBuildLock(lockDir);
-      assert.ok(lease, name);
-    }
+    const lease = acquirePluginBuildLock(lockDir);
+    assert.ok(lease, name);
     const step: IStep = {
       binary,
       lockDir,
       release: () =>
-        assert.equal(releasePluginBuildLock(lockDir, lease!), true, name),
+        assert.equal(releasePluginBuildLock(lockDir, lease), true, name),
     };
+    if (row.ended) end(step);
     let waits = 0;
     let builds = 0;
     let adoptions = 0;

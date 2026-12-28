@@ -5,7 +5,6 @@ import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
 import { createLockPause } from "../../../internal/createLockPause";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
-import type { PluginBuildLockFence } from "./PluginBuildLockFence";
 
 /**
  * The on-disk layout of the source-plugin build lock and the primitives every
@@ -15,9 +14,8 @@ import type { PluginBuildLockFence } from "./PluginBuildLockFence";
  * on the selected inputs and toolchain cache. When a program fans out into many
  * processes (a `pnpm -r` running suites in parallel, a benchmark, a worker
  * pool), each inherits the same cold cache and would otherwise build the same
- * cache key at the same instant. Cooperating v3 consumers serialize build
- * ownership while waiters observe publication or fail their admission budget;
- * this does not serialize old-protocol clients.
+ * cache key at the same instant. Cooperating consumers serialize build ownership
+ * while waiters observe publication or fail their admission budget.
  *
  * V3 lives in `<lockDir>.v3`. A complete generation is published at `current/`
  * and retired by renaming it to `retired/<generation>`. Its holder shows signs
@@ -28,15 +26,14 @@ import type { PluginBuildLockFence } from "./PluginBuildLockFence";
  * completion in the exact retired generation after the payload callback ends;
  * timeout retirement cannot supply that witness.
  *
- * Old v2 clients use a separate namespace and cannot retire v3 generations. The
- * pre-v2 legacy protocol held `<lockDir>` itself; its captured fence preserves
- * the original directory mtime but cannot add atomic cooperation to old
- * executables that remove and recreate that path.
+ * Versions before 0.31 held `<lockDir>` itself or `<lockDir>.v2`. The version is
+ * part of the cache key, so none of them builds the key of a v3 lock, and
+ * nothing asks for their directories (samchon/ttsc#3986).
  *
  * @evidence contracts/common.md#principled-implementation Nonempty publication and deterministic retirement destinations establish generation ownership; recorded observers preserve the fencing premise after the original holder dies.
  * @evidence contracts/common.md#clear-and-simple-design One namespace owns layout constants, validation and native retirement adapters shared by acquisition, observation, release and reclamation.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Protocol-defined filenames and time budgets express supported coordination; v3 is isolated from old clients instead of assuming their unregistered capabilities expired.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain layout, observer-protected history, persistent roots and old-protocol limits; members document their purpose separately from their tags.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Protocol-defined filenames and time budgets express supported coordination.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain layout, observer-protected history, persistent roots and why older layouts are not asked for; members document their purpose separately from their tags.
  * @evidence contracts/portability.md#os-neutral-implementation Protocol names remain fixed spelling while path.join and Node filesystem abstractions carry native paths and the rename helper handles observed Windows sharing refusals.
  *
  * @evidenceExclude contracts/performance.md#efficient-algorithms This namespace groups protocol operations; individual functions own their computation strategies.
@@ -66,12 +63,6 @@ export namespace PluginBuildLockProtocol {
   /** File inside a generation directory holding its hex id. */
   export const PLUGIN_BUILD_LOCK_GENERATION_FILE = "generation";
 
-  /** Directory recording the fence of a captured legacy lock. */
-  export const PLUGIN_BUILD_LOCK_LEGACY_FENCE_DIR = "legacy-generation";
-
-  /** File inside the legacy fence directory holding its generation and mtime. */
-  export const PLUGIN_BUILD_LOCK_LEGACY_FENCE_RECORD = "fence.json";
-
   /** Directory name of the held v3 generation. */
   export const PLUGIN_BUILD_LOCK_CURRENT_DIR = "current";
 
@@ -90,12 +81,13 @@ export namespace PluginBuildLockProtocol {
   export const PLUGIN_BUILD_LOCK_PROTOCOL = "ttsc-plugin-build-lock-v3\n";
 
   /**
-   * The persistent v3 coordination path derived from a legacy lock path.
+   * The persistent v3 coordination path of a lock, whose name is that of its
+   * cache entry with `.lock` at the end.
    *
-   * @evidence contracts/common.md#principled-implementation Appending the version suffix separates new ownership and tombstones from old v2 clients without changing the caller's cache-key identity.
+   * @evidence contracts/common.md#principled-implementation The version suffix keeps ownership and tombstones apart from the directories of older versions without changing the caller's cache-key identity.
    * @evidence contracts/common.md#clear-and-simple-design One derivation supplies the same coordination namespace to every lock operation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The suffix is a protocol discriminant, not a machine or consumer-specific pathname exception.
-   * @evidence contracts/common.md#meaningful-documentation Native prose identifies persistent coordination and its legacy-path input before the tags.
+   * @evidence contracts/common.md#meaningful-documentation Native prose identifies persistent coordination and the name it is derived from before the tags.
    * @evidence contracts/portability.md#os-neutral-implementation The suffix changes a path component's spelling without choosing native separators or assuming filesystem case policy.
    * @evidence contracts/performance.md#efficient-algorithms A single string concatenation costs time and space proportional to the input path length.
    *
@@ -275,74 +267,6 @@ export namespace PluginBuildLockProtocol {
     return (
       (code === "EACCES" || code === "EPERM") && fs.existsSync(destination)
     );
-  }
-
-  /**
-   * A legacy fence and the original directory mtime expected by older readers.
-   *
-   * @evidence contracts/common.md#principled-implementation Captured generation and original mtime preserve the legacy record shape older readers require; this mtime does not prove that an unrecorded task ended.
-   * @evidence contracts/common.md#clear-and-simple-design The record carries only captured identity and age origin; inspection and retirement retain their own responsibilities.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Observational absence is not encoded as an infinite age and fence publication does not fabricate a fresh legacy creation time.
-   * @evidence contracts/common.md#meaningful-documentation Native prose and separated member comments distinguish legacy record compatibility from actual process-absence proof.
-   * @evidence contracts/portability.md#os-neutral-implementation The record uses protocol identity and filesystem mtime milliseconds rather than parsing platform-specific stat output.
-   *
-   * @evidenceExclude contracts/performance.md#efficient-algorithms The record stores captured values and chooses no processing algorithm.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The record represents one capture and does not coordinate shared computation.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The container owns no lock directory or running task; capture and collection own their lifetimes.
-   */
-  export interface LegacyPluginBuildLockFence {
-    /** The fence handed to the reclaimer, tagged as the legacy protocol. */
-    fence: PluginBuildLockFence;
-
-    /**
-     * The legacy lock directory's mtime when the fence was first captured. An
-     * older reader may measure ownerless age from it, because recording the
-     * fence advances the directory's mtime. This metadata remains for record
-     * compatibility; current inspection never treats elapsed age as task
-     * death.
-     */
-    legacyMtimeMs: number;
-  }
-
-  /**
-   * Read a captured legacy fence, or null when missing, unreadable or
-   * malformed.
-   *
-   * @evidence contracts/common.md#principled-implementation Validating a 128-bit generation and finite nonnegative mtime preserves the exact identity and age data required for a captured legacy fence.
-   * @evidence contracts/common.md#clear-and-simple-design The reader parses one record and leaves liveness classification and retirement to their owning operations.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid metadata remains unconfirmed rather than being coerced to an infinite age or a made-up generation.
-   * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes missing, unreadable and malformed records before the nullable reader's tags.
-   * @evidence contracts/portability.md#os-neutral-implementation path.join and Node UTF-8 reads use native paths while generation and millisecond mtime remain platform-independent protocol values.
-   * @evidence contracts/performance.md#efficient-algorithms A single JSON file read and parse costs time and temporary space proportional to that record's bytes.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A fence pathname may move with retirement or disappear, so the caller requires a fresh identity observation.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The synchronous read returns data without retaining a descriptor or historical cache.
-   */
-  export function readLegacyPluginBuildLockFence(
-    fenceDir: string,
-  ): LegacyPluginBuildLockFence | null {
-    try {
-      const parsed = JSON.parse(
-        fs.readFileSync(
-          path.join(fenceDir, PLUGIN_BUILD_LOCK_LEGACY_FENCE_RECORD),
-          "utf8",
-        ),
-      ) as Record<string, unknown>;
-      if (
-        !isPluginBuildLockGeneration(parsed.generation) ||
-        typeof parsed.legacyMtimeMs !== "number" ||
-        !Number.isFinite(parsed.legacyMtimeMs) ||
-        parsed.legacyMtimeMs < 0
-      ) {
-        return null;
-      }
-      return {
-        fence: { protocol: "legacy", generation: parsed.generation },
-        legacyMtimeMs: parsed.legacyMtimeMs,
-      };
-    } catch {
-      return null;
-    }
   }
 
   /**

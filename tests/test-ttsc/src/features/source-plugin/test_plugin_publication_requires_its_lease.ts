@@ -60,8 +60,7 @@ export function test_plugin_publication_requires_its_lease(): void {
         assert.ok(capture && fs.existsSync(capture));
         cache.handoff = () => {
           assert.equal(fs.existsSync(capture), false);
-          const fence = { protocol: "v3", generation } as const;
-          assert.ok(reclaimPluginBuildLock(lock, fence));
+          assert.ok(reclaimPluginBuildLock(lock, { generation }));
           const next = acquirePluginBuildLock(lock);
           assert.ok(next);
           release = () => releasePluginBuildLock(lock, next);

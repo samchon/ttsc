@@ -14,18 +14,19 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * last-used metadata is older than the 30-day retention window. Scoped to the
  * project cache root only — never a shared/global location.
  *
- * 1. Seed evictable, fresh and legacy-protected entries with lock artifacts, and a
- *    future-dated GC marker hard-linked to an external sentinel.
+ * 1. Seed two old entries and a fresh one. Put locks of versions before 0.31 beside
+ *    one old entry, and hard-link a future-dated GC marker to an external
+ *    sentinel.
  * 2. Resolve the default plugin cache root with no cache directory override.
- * 3. Assert the unprotected old entry is removed, an ownerless legacy lock
- *    protects its binary, old version-two coordination remains and the external
- *    sentinel is unchanged.
+ * 3. Assert both old entries are removed. The month-old lock goes too, the locks
+ *    made just now remain (samchon/ttsc#3986), and the external sentinel is
+ *    unchanged.
  * 4. Point another default plugin-cache leaf at an external directory through a
  *    junction and assert opportunistic GC never follows it.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls resolvePluginCacheRoot on owned filesystem fixtures and asserts stale eviction, fresh and uncertain-lock retention, unchanged external hardlink contents and no traversal through the cache-root link.
+ * @evidence contracts/testing.md#behavioral-verification Calls resolvePluginCacheRoot on owned filesystem fixtures and asserts stale eviction, retention of the fresh entry and of fresh locks of former versions, unchanged external hardlink contents and no traversal through the cache-root link.
  * @evidence contracts/testing.md#independent-expectations The 30-day retention and owned default-root contracts independently specify the authored old/fresh dates and protected external sentinel bytes.
- * @evidence contracts/testing.md#distinguishing-cases Evictable old entry versus a fresh entry and an old entry held by an ownerless legacy lock (kept), version-two coordination and a retired-lock directory left in place, a future-dated GC marker hard-linked to an outside file (that file must not change), and a plugins directory replaced by a junction to an outside cache whose stale entry must survive. No live lock holder or build process is exercised.
+ * @evidence contracts/testing.md#distinguishing-cases Two old entries, one beside locks of former versions, versus a fresh entry; a month-old lock without a version versus a version-two one and a retired one made just now; a future-dated GC marker hard-linked to an outside file (that file must not change), and a plugins directory replaced by a junction to an outside cache whose stale entry must survive. No live lock holder or build process is exercised.
  * @evidence contracts/testing.md#execution-ownership A unit test calling resolvePluginCacheRoot (which runs the opportunistic prune) over disposable workspaces under the temp directory, with an explicitly supplied empty invocation environment; global process.env remains unchanged. No consumer is installed, no native code is built and no host is started.
  */
 export const test_resolveplugincacheroot_prunes_stale_cache_entries = () => {
@@ -60,6 +61,7 @@ export const test_resolveplugincacheroot_prunes_stale_cache_entries = () => {
     const now = Date.now();
     const abandoned = new Date(now - 31 * 24 * 60 * 60 * 1000);
     fs.utimesSync(lock, abandoned, abandoned);
+    assert.ok(fs.statSync(v2Lock).mtimeMs > abandoned.getTime());
     fs.writeFileSync(
       path.join(stale, ".last-used"),
       `${now - 31 * 24 * 60 * 60 * 1000}\n`,
@@ -81,14 +83,14 @@ export const test_resolveplugincacheroot_prunes_stale_cache_entries = () => {
       fs.realpathSync.native(pluginCache),
     );
     assert.equal(fs.existsSync(evictable), false);
-    assert.equal(fs.existsSync(stale), true);
-    assert.equal(fs.existsSync(fresh), true);
     assert.equal(
-      fs.existsSync(lock),
-      true,
-      "unconfirmed legacy ownership protects its binary and lock",
+      fs.existsSync(stale),
+      false,
+      "a lock of a former version protects no binary",
     );
-    assert.equal(fs.existsSync(v2Lock), true);
+    assert.equal(fs.existsSync(fresh), true);
+    assert.equal(fs.existsSync(lock), false, "31 days old");
+    assert.equal(fs.existsSync(v2Lock), true, "made just now");
     assert.equal(fs.existsSync(retiredLegacy), true);
     assert.equal(
       fs.readFileSync(externalMarker, "utf8"),

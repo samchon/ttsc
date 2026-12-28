@@ -6,6 +6,7 @@ import { LockRecord } from "../../../internal/LockRecord";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import { removeLockLeftovers } from "../../../internal/removeLockLeftovers";
+import { ProcessIdentity } from "../../../system/process/ProcessIdentity";
 import { CachePrunePolicy } from "./CachePrunePolicy";
 import type { IPluginCachePruneOptions } from "./IPluginCachePruneOptions";
 import { PluginBinaryUse } from "./PluginBinaryUse";
@@ -39,37 +40,38 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * the limit (samchon/ttsc#2794). A build killed between its publication and
  * this call leaves its binary uncounted until the daily pass.
  *
- * Payload deletion acquires the same v3 per-key lease as a builder. A task
- * retired while it was still running remains protected until its exact
- * release-owned completion or proven process absence. Old v2 clients use an
- * independent namespace, so their liveness check is conservative observation
- * rather than atomic cross-version serialization. Returned binaries have
- * independent process-reader reservations. Deletion inspects them under its key
- * lease and preserves live or unknown consumers, including after a producer has
- * completed and released its build lease.
+ * Payload deletion acquires the same per-key lease as a builder. A task retired
+ * while it was still running remains protected until its exact release-owned
+ * completion or proven process absence. Returned binaries have independent
+ * process-reader reservations. Deletion inspects them under its key lease and
+ * preserves live or unknown consumers, including after a producer has completed
+ * and released its build lease.
  *
- * Binary eviction preserves coordination roots. A v3 retired generation is
+ * Binary eviction preserves coordination roots. A retired generation is
  * reclaimed only after its holder and every registered observer ended; their
  * tokens may otherwise still act on that generation. A later pass removes the
  * root itself, once its binary entry is gone and its history is empty, so a
- * superseded key leaves nothing behind. Older v2 generations have no observer
- * registry and remain untouched; current versions add none.
+ * superseded key leaves nothing behind.
+ *
+ * Versions before 0.31 locked a key in `<entry>.lock` or `<entry>.lock.v2`.
+ * Their version is part of the key, so no build of this version uses their
+ * entries. These directories are removed by age alone (samchon/ttsc#3986).
  *
  * Owners of another process table, such as a removed container, cannot be
  * probed. Their records stop protecting payloads and history after a month
  * (`PluginBuildLockOwner.expired`). Work that a killed process never published
  * goes at the same age (`removeLockLeftovers`, `removeStagingLeftovers`).
  *
- * @evidence contracts/common.md#principled-implementation Binary deletion acquires a v3 per-key lease and rechecks old v2 plus unfinished retired-task ownership; completed payload work and reusable fence history have distinct proofs, under the cooperating protocol's lifetime premises.
+ * @evidence contracts/common.md#principled-implementation Binary deletion acquires a per-key lease and rechecks unfinished retired-task ownership; completed payload work and reusable fence history have distinct proofs, under the cooperating protocol's lifetime premises.
  * @evidence contracts/common.md#clear-and-simple-design Binary accounting and generation-history reclamation remain separate phases because their ownership lifetimes differ.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Old v2 capabilities are not assumed expired; unknown ownership defers reclamation instead of hiding protocol uncertainty under a timeout.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown ownership of a lock this version uses defers reclamation instead of hiding protocol uncertainty under a timeout; only forms no build of this version uses go by age.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish target-sized recent protection, retry behavior and the later end of a coordination root.
  * @evidence contracts/portability.md#os-neutral-implementation Root and history-child lstat/realpath checks and payload Dirent selection use observed native kinds and spelling; these sequential observations do not pin pathnames against replacement. Native deletion failures defer eviction without assuming volume case policy.
  * @evidence contracts/performance.md#efficient-algorithms A root whose marker is recent costs one marker read, and after a build the size of one entry and one small record. Otherwise the age and size phases share one recursive payload metadata snapshot; two entry sorts add O(E log E) comparisons. Work includes entry/path text, native size/timestamp observations, explicit exclusions and repeated per-key owner/generation/observer/reader JSON and liveness scans, plus recursive deletion contents. Binary bytes are not read, but inaccessible size observations can undercount. Delegated lock inspection/retirement can retry without a deadline.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Producers and build locks establish valid binary reuse; this operation selects reclamation candidates.
  *
- * @evidence contracts/performance.md#bound-retention-and-release-resources Each deletion attempt owns one v3 lease with finally release/reporting; cleanup failure may retain ownership, and eligible native retries can block indefinitely. Inspection can publish process-lifetime observer records. Removal of payload/history is attempted, not guaranteed: live/unknown readers, protected entries, failures and old v2 history can retain bytes without a finite bound, while an unused coordination root ends with a later pass. Backdated markers only enable a later invocation.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each deletion attempt owns one lease with finally release/reporting; cleanup failure may retain ownership, and eligible native retries can block indefinitely. Inspection can publish process-lifetime observer records. Removal of payload/history is attempted, not guaranteed: live/unknown readers, protected entries and failures can retain bytes without a finite bound, while an unused coordination root ends with a later pass and a lock of an older form after a month. Backdated markers only enable a later invocation.
  */
 export function prunePluginCacheRoot(
   root: string,
@@ -245,22 +247,6 @@ function prunePluginCacheEntries(
 }
 
 /**
- * Protect an old v2 current owner unless its absence is established. Old
- * clients do not share the v3 acquisition transaction, so this observation
- * cannot provide atomic exclusion against a later old-client acquisition.
- */
-function pluginCacheEntryHasLiveV2Build(entry: PluginCacheEntry): boolean {
-  const current = path.join(`${entry.dir}.lock.v2`, "current");
-  try {
-    fs.lstatSync(current);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ENOENT";
-  }
-  const generation = LockRecord.generation(current);
-  return generation === null || !isPluginCacheTaskEnded(current, generation);
-}
-
-/**
  * Protect payloads of retired tasks that may still publish or delete.
  *
  * Exact release-owned completion ends payload activity without revoking the
@@ -403,7 +389,6 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
     lease = acquireForRemoval(lockDir);
     if (
       lease === null ||
-      pluginCacheEntryHasLiveV2Build(entry) ||
       pluginCacheEntryHasUnfinishedRetiredTask(lockDir) ||
       PluginBinaryUse.hasLiveOwners(entry.dir)
     ) {
@@ -426,12 +411,12 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
 }
 
 /**
- * Reclaim v3 tombstones only when their owner and every registered observer
- * ended, with the holder file a killed release may have left. Missing,
- * malformed or unreadable ownership is retained. v2 has no observer registry
- * and cannot supply this proof. Unpublished work of killed processes goes with
- * them, and so does a root nobody needs any more
- * ({@link removeUnusedLockRoot}).
+ * Reclaim tombstones only when their owner and every registered observer ended,
+ * with the holder file a killed release may have left. Missing, malformed or
+ * unreadable ownership is retained. Unpublished work of killed processes goes
+ * with them, and so does a root nobody needs any more
+ * ({@link removeUnusedLockRoot}). A directory of an older form goes once it is
+ * a month old, whatever it holds (`ProcessIdentity.outlived`).
  */
 function pruneLockRoots(
   root: string,
@@ -445,9 +430,19 @@ function pruneLockRoots(
     return;
   }
   for (const name of names) {
-    if (!name.endsWith(".lock.v3")) continue;
+    const form = /\.lock(?:\.v[23])?$/.exec(name)?.[0];
+    if (form === undefined) continue;
     const protocolRoot = path.join(root, name);
     if (!isOrdinaryCacheChild(root, protocolRoot)) continue;
+    if (form !== ".lock.v3") {
+      try {
+        if (ProcessIdentity.outlived(protocolRoot))
+          fs.rmSync(protocolRoot, { force: true, recursive: true });
+      } catch {
+        // Left for the next pass.
+      }
+      continue;
+    }
     pruneRetiredLockGenerations(protocolRoot);
     removeUnusedLockRoot(protocolRoot, options);
   }
@@ -604,9 +599,8 @@ function removeUnusedLockRoot(
 
 /**
  * Acquire a key to delete what it protects. One generation whose qualified
- * holder ended may be retired before one acquisition retry, and so may a lock
- * of the oldest protocol, as a build does. A deadline or missing owner never
- * authorizes GC stealing.
+ * holder ended may be retired before one acquisition retry, as a build does. A
+ * deadline or missing owner never authorizes GC stealing.
  */
 function acquireForRemoval(lockDir: string): PluginBuildLockLease | null {
   const lease = acquirePluginBuildLock(lockDir);

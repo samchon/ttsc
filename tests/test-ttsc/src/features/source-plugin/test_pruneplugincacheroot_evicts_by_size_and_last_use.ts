@@ -20,9 +20,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    after the recent window instead of a day later. An entry whose removal is
  *    refused does not save the next one. Date entries without a use record by
  *    their binary, or by their directory when there is none.
- * 3. Leave coordination directories to their own rules, however old they are. Name
- *    an entry in use that lies outside the cache or is a link: the pass removes
- *    nothing and records no pass.
+ * 3. Leave coordination directories to their own rules, though the cache may hold
+ *    nothing. Name an entry in use that lies outside the cache or is a link:
+ *    the pass removes nothing and records no pass.
  * 4. Publish binaries within a day of a pass: the entries are read again only once
  *    the sum passes the limit or its record is damaged, and the binary just
  *    published stays, though it is the oldest (samchon/ttsc#2794). Cut, empty
@@ -148,12 +148,22 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   ]);
 
   // 3. Coordination directories are no binaries.
-  const coordination = ["gone.lock", "gone.lock.v2", "gone.lock.other"].map(
-    (name) => directory("locks", name),
-  );
-  for (const location of coordination) date(location, 31 * day);
+  const coordination = (
+    [
+      ["gone.lock", 29 * day],
+      ["gone.lock.v2", 29 * day],
+      ["gone.lock.other", 31 * day],
+    ] as const
+  ).map(([name, age]) => {
+    const location = directory("locks", name);
+    date(location, age);
+    return location;
+  });
   prune("locks", { maxBytes: 0, targetBytes: 0 });
-  assert.deepEqual(coordination.map(fs.existsSync), [true, true, true]);
+  assert.deepEqual(
+    coordination.map((location) => fs.existsSync(location)),
+    [true, true, true],
+  );
 
   // An entry in use that this cache does not hold.
   const outside = directory("elsewhere", "entry");

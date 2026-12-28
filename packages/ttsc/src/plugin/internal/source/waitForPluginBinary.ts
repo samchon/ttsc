@@ -62,6 +62,9 @@ export function waitForPluginBinary(
   },
   inspect: typeof inspectPluginBuildLock = inspectPluginBuildLock,
 ): PluginBinaryWaitResult {
+  const protocolDir = PluginBuildLockProtocol.pluginBuildLockProtocolDir(
+    opts.lockDir,
+  );
   const startedAt = time.now();
   const idle = opts.idle ?? { lastProgressAt: startedAt };
   let nextStatusAt = startedAt + PLUGIN_BUILD_LOCK_STATUS_MS;
@@ -102,7 +105,7 @@ export function waitForPluginBinary(
     if (clock - idle.lastProgressAt >= opts.timeoutMs) {
       throw new Error(
         `ttsc: timed out after ${formatDuration(clock - idle.lastProgressAt)} waiting for ` +
-          `${opts.lockInfo.label} "${opts.lockInfo.pluginName}" at ${opts.lockDir}; ` +
+          `${opts.lockInfo.label} "${opts.lockInfo.pluginName}" at ${protocolDir}; ` +
           `${lock.owner} may still be running`,
       );
     }
@@ -111,7 +114,7 @@ export function waitForPluginBinary(
         describePluginLockWait({
           binaryPath: opts.binaryPath,
           elapsedMs: clock - startedAt,
-          lockDir: opts.lockDir,
+          lockDir: protocolDir,
           lockInfo: opts.lockInfo,
           owner: lock.owner,
         }),

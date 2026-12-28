@@ -1,6 +1,5 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
-const os = require("node:os");
 const path = require("node:path");
 
 // Two existing adapter residents retain their own actual lease/fence state.
@@ -15,16 +14,6 @@ function operation(input) {
   const lock = path.join(root, "entry.lock");
   let state = sessions.get(root);
   if (!state) { state = { lock, release }; sessions.set(root, state); }
-  if (action === "legacy") {
-    fs.mkdirSync(lock);
-    fs.writeFileSync(path.join(lock, "owner.json"), JSON.stringify({ hostname: os.hostname(), pid: process.pid, startedAt: new Date().toISOString() }));
-    state.legacy = inspect(lock);
-    return state.legacy;
-  }
-  if (action === "legacy-release") {
-    fs.rmSync(lock, { recursive: true });
-    return inspect(lock);
-  }
   if (action === "seed") {
     const held = acquire(lock);
     assert.notEqual(held, null);
@@ -61,10 +50,6 @@ function operation(input) {
     const released = release(lock, state.held);
     state.held = undefined;
     return { released, current: inspect(lock) };
-  }
-  if (action === "stale-legacy") {
-    assert.equal(state.legacy?.state, "active");
-    return { reclaimed: reclaim(lock, state.legacy.fence), current: inspect(lock) };
   }
   throw new Error("unknown plugin lock transition " + action);
 }

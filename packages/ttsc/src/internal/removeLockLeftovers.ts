@@ -9,9 +9,8 @@ import { ProcessIdentity } from "../system/process/ProcessIdentity";
  * observer record that was never published, a file that asked for the
  * filesystem's clock, an empty directory that tried a rename
  * (`retireLockDirectory`), a holder file whose generation nobody can name any
- * more because its record was lost (`LockRecord`), and a lock of the oldest
- * protocol that was moved aside because its owner had ended
- * (`reclaimPluginBuildLock`).
+ * more because its record was lost (`LockRecord`), and a lock without a version
+ * that an earlier ttsc moved aside because its owner had ended.
  *
  * Each has a random name. The unpublished ones live for milliseconds, a holder
  * that works for long renews its file, and nobody looks at a lock moved aside

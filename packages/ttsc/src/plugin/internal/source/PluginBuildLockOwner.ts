@@ -164,25 +164,6 @@ export namespace PluginBuildLockOwner {
   }
 
   /**
-   * Whether the holder provably can no longer act: its process belongs to the
-   * table this one sees and is absent from it (`ProcessIdentity.observe`).
-   * Every other answer is inconclusive and must not authorize reclamation.
-   *
-   * @evidence contracts/common.md#principled-implementation Only the shared observation's absence is proof; presence, another process table and probe failures are not.
-   * @evidence contracts/common.md#clear-and-simple-design One predicate names the proof a held legacy lock requires.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unexpected probe failures are not converted to a dead-owner special case or hidden behind retries.
-   * @evidence contracts/common.md#meaningful-documentation The prose states the proof and what every other answer means before the tags.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation The shared observation owns the platform differences.
-   * @evidence contracts/performance.md#efficient-algorithms One observation, without enumerating native processes.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness is a time-sensitive observation; a previously absent or present PID cannot be cached as proof for a later reclamation.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query owns no retained handle or running task and returns only its immediate proof decision.
-   */
-  export function gone(owner: IRecord): boolean {
-    return ProcessIdentity.observe(owner).result === "absent";
-  }
-
-  /**
    * Whether the process recorded in `directory` can be given up where its
    * record only protects history or a payload: a tombstone, an observer or a
    * reader of a binary (`ProcessIdentity.expired`). A held v3 generation is

@@ -20,13 +20,11 @@ import { waitForPluginBinary } from "./waitForPluginBinary";
  * reading; the lock serializes each attempt rather than promising one build for
  * the key's entire lifetime.
  *
- * `<cacheDir>.lock.v3` is a persistent coordination directory. The adjacent
- * legacy `.lock` and older `.lock.v2` paths are separate namespaces: an old
- * holder or reclaimer cannot remove a v3 successor. A contender writes a
- * non-empty candidate and atomically renames it to `current`; only one rename
- * wins. The winner builds and publishes while every loser polls and reuses the
- * resulting binary. A loser distinguishes two ways a generation stops
- * blocking:
+ * `<cacheDir>.lock.v3` is a persistent coordination directory. A contender
+ * writes a non-empty candidate and atomically renames it to `current`; only one
+ * rename wins. The winner builds and publishes while every loser polls and
+ * reuses the resulting binary. A loser distinguishes two ways a generation
+ * stops blocking:
  *
  * - `released`: the holder retired `current` itself — it published, or its build
  *   threw and its `finally` freed the key. The loser simply retries the
@@ -111,7 +109,7 @@ export function buildUnderPluginLock(props: {
     if (remaining <= 0) {
       throw new Error(
         `ttsc: timed out waiting for ${lockInfo.label} "${lockInfo.pluginName}" ` +
-          `at ${lockDir}; no active generation was retired`,
+          `at ${protocolDir}; no active generation was retired`,
       );
     }
     // Registration must serialize with the public collector even when its
@@ -143,7 +141,7 @@ export function buildUnderPluginLock(props: {
       )
         write(
           `ttsc: reclaiming abandoned ${lockInfo.label} "${lockInfo.pluginName}" ` +
-            `cache lock at ${lockDir}; binary=${binaryPath} (${waited.reason})\n`,
+            `cache lock at ${protocolDir}; binary=${binaryPath} (${waited.reason})\n`,
         );
       // "released" needs no repair: the holder freed the key normally (its
       // build published or failed), so retry the ordinary atomic acquisition.
@@ -209,7 +207,7 @@ export function buildUnderPluginLock(props: {
         props.onReleaseFailure(buildFailure);
         write(
           `ttsc: could not finish cleanup for the ${lockInfo.label} "${lockInfo.pluginName}" ` +
-            `cache lock at ${lockDir} (${error instanceof Error ? error.message : String(error)}); ` +
+            `cache lock at ${protocolDir} (${error instanceof Error ? error.message : String(error)}); ` +
             `unconfirmed ownership or completion may defer later cache work\n`,
         );
       },

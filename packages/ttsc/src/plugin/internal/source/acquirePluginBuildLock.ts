@@ -14,9 +14,9 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  *
  * A non-empty candidate is renamed to `current`. Directory rename cannot
  * replace a non-empty `current`, so exactly one contender wins without an
- * empty-owner publication window. `null` means admission was unavailable: a
- * legacy path, contention or a missing rename pathname can produce it. It does
- * not identify which peer won or prove another producer completed.
+ * empty-owner publication window. `null` means admission was unavailable:
+ * contention or a missing rename pathname can produce it. It does not identify
+ * which peer won or prove another producer completed.
  *
  * The caller releases the returned lease in finally after its actual payload
  * callback ends. Its independent completion nonce qualifies that task's marker.
@@ -24,15 +24,13 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * minutes, such as a build, calls `LockHolder.sustain` before that work, so
  * that waiters on another process table do not take the lock from it. The
  * protocol root and retired identities outlive the binary cache entry until
- * nobody can act on them any more (`prunePluginCacheRoot`). Old v2 clients use
- * another namespace and do not share this version's build serialization. Legacy
- * clients also cannot provide a cross-path compare-and-swap.
+ * nobody can act on them any more (`prunePluginCacheRoot`).
  *
  * Opt-in diagnostics retain the already-observed destination and v3-layout
  * decisions when initialization rename fails. They perform no extra filesystem
  * query and do not classify an unknown layout as a successful peer.
  *
- * @param lockDir The legacy path of the lock.
+ * @param lockDir The path of the lock without its version.
  * @param prepare Makes the coordination directory exist. The collector may
  *   remove an unused one right after that, which this call answers with
  *   `null`.
@@ -42,10 +40,10 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * @evidence contracts/common.md#principled-implementation Publishing a complete nonempty candidate by directory rename gives one v3 contender ownership; another nonempty current cannot be replaced by that rename.
  * @evidence contracts/common.md#clear-and-simple-design Acquisition owns complete metadata publication and candidate cleanup; the caller owns building and finally release through the returned lease.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost publication race returns null; it never force-removes a holder or substitutes uncoordinated success for failed acquisition.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain atomic publication, null, lease cleanup and the actual older-version serialization limits before the tags.
- * @evidence contracts/portability.md#os-neutral-implementation Node paths and directory operations preserve native naming, reject symlink legacy lock paths and distinguish rename contention through the platform error adapter.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain atomic publication, null and lease cleanup before the tags.
+ * @evidence contracts/portability.md#os-neutral-implementation Node paths and directory operations preserve native naming and distinguish rename contention through the platform error adapter.
  * @evidence contracts/performance.md#efficient-algorithms Acquisition is a fixed set of lock operations; it neither scans sibling generations nor enumerates processes. Work includes native path construction/resolution, protocol marker bytes and host/PID/generation JSON construction and writes; initialization and attempt cleanup recursively remove their candidate contents.
- * @evidence contracts/performance.md#reuse-equivalent-work A cache-key lock selects one producer among v3 consumers; binary identity and under-lock publication rechecking remain the build caller's responsibility, not assumptions made by a matching lock path.
+ * @evidence contracts/performance.md#reuse-equivalent-work A cache-key lock selects one producer among its consumers; binary identity and under-lock publication rechecking remain the build caller's responsibility, not assumptions made by a matching lock path.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Candidates have finally-based removal, which can fail or override the result. Successful return transfers a winning generation to the caller, whose signs of life end with its retirement; cleanup failure after publication can leave ownership without a returned lease. A root remains for fencing until the collector finds its key unused.
  */
 export function acquirePluginBuildLock(
@@ -53,12 +51,6 @@ export function acquirePluginBuildLock(
   prepare: (protocolDir: string) => void = ensurePluginBuildLockProtocol,
   recreate?: () => void,
 ): PluginBuildLockLease | null {
-  // A legacy holder owns the old path. Never publish v3 ownership into that
-  // deletable namespace; wait until the legacy generation is released or
-  // reclaimed, then use the orthogonal persistent v3 directory.
-  if (pluginBuildLockPathExists(lockDir)) {
-    return null;
-  }
   const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
   for (let removals = 0; ; ++removals) {
@@ -75,12 +67,6 @@ export function acquirePluginBuildLock(
         throw error;
       recreate();
     }
-  }
-  // Close the initialization window as far as the legacy protocol permits. A
-  // legacy holder that appeared while v3 was initialized still blocks this
-  // acquisition. (A legacy executable cannot provide a true cross-path CAS.)
-  if (pluginBuildLockPathExists(lockDir)) {
-    return null;
   }
 
   const generation = crypto.randomBytes(16).toString("hex");
@@ -122,7 +108,7 @@ export function acquirePluginBuildLock(
       throw error;
     }
     LockHolder.hold(protocolDir, generation);
-    return { protocol: "v3", generation, completionNonce };
+    return { generation, completionNonce };
   } finally {
     // The candidate name contains this process's random generation and can
     // never alias `current` or another contender's candidate.
@@ -228,17 +214,4 @@ function writePluginBuildLockOwner(
     )}\n`,
     "utf8",
   );
-}
-
-function pluginBuildLockPathExists(lockDir: string): boolean {
-  try {
-    const stats = fs.lstatSync(lockDir);
-    if (!stats.isDirectory() || stats.isSymbolicLink()) {
-      throw new Error(`ttsc: unsafe plugin build lock path: ${lockDir}`);
-    }
-    return true;
-  } catch (error) {
-    if (PluginBuildLockProtocol.isMissingPathError(error)) return false;
-    throw error;
-  }
 }

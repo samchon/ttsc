@@ -127,6 +127,17 @@
     ]
   },
   {
+    "issue": 3986,
+    "tests": [
+      "tests/test-ttsc/src/features/source-plugin/test_inspectpluginbuildlock_ends_only_an_owner_proven_dead.ts",
+      "tests/test-ttsc/src/features/source-plugin/test_resolveplugincacheroot_prunes_stale_cache_entries.ts"
+    ],
+    "failures": [
+      "the forms before 0.31",
+      "a lock of a former version protects no binary"
+    ]
+  },
+  {
     "issue": 4022,
     "os": ["linux", "darwin"],
     "tests": [

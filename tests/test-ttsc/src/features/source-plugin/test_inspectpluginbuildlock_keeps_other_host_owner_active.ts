@@ -84,7 +84,6 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
   assert.equal(silent.watch(1), "abandoned");
   assert.equal(
     reclaimPluginBuildLock(silent.lock, {
-      protocol: "v3",
       generation: silent.lease.generation,
     }),
     true,

@@ -79,13 +79,13 @@ function copyDirectory(from: string, to: string): void {
  * excluding the lock-coordination directories `buildSourcePlugin` leaves beside
  * them.
  *
- * A source-plugin build creates the PERSISTENT `<key>.lock.v2` coordination
- * directory (and can leave `<key>.lock` / `<key>.lock.retired-*` tombstones) as
- * SIBLINGS of the `<key>` binary directory. ttsc's own cache GC
- * (`prunePluginCacheRoot.ts::collectPluginCacheEntries`) skips exactly these
- * when it enumerates cache entries, so a test that counts cache entries must do
- * the same. Otherwise the persistent v2 lock directory is miscounted as a
- * second content-keyed binary and a one-plugin build looks like two.
+ * A source-plugin build creates the PERSISTENT `<key>.lock.v3` coordination
+ * directory as a SIBLING of the `<key>` binary directory. ttsc's own cache GC
+ * (`prunePluginCacheRoot.ts::collectPluginCacheEntries`) skips every name of
+ * the `.lock` family when it enumerates cache entries, so a test that counts
+ * cache entries must do the same. Otherwise the persistent lock directory is
+ * miscounted as a second content-keyed binary and a one-plugin build looks like
+ * two.
  */
 function pluginCacheEntryDirs(pluginCacheRoot: string): string[] {
   return fs
