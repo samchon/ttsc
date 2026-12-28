@@ -18,13 +18,14 @@ import (
 // number.
 //
 //  1. Measure a project of two files, one of which calls the other.
-//  2. Name a config that is absent and one that is malformed.
+//  2. Name a config that is absent, one that is malformed and one that the
+//     compiler refuses. Require the cause.
 //  3. Ask for help, and give a flag that does not exist.
 //  4. Refuse the output.
 //
 // @evidence contracts/testing.md#behavioral-verification The whole command runs over a real project, and its exit code and both streams are read.
 // @evidence contracts/testing.md#independent-expectations The fixture has two files, two functions and one call between the files, so both files are covered. The exit codes are the documented ones.
-// @evidence contracts/testing.md#distinguishing-cases A measured project, an absent config, a malformed one, a request for help, a refused flag and a refused output each end in their own way.
+// @evidence contracts/testing.md#distinguishing-cases A measured project, an absent config, a malformed one, a refused one, a request for help, a refused flag and a refused output each end in their own way.
 // @evidence contracts/testing.md#execution-ownership The command runs in this process over a temporary project; the refused output is a writer of the test.
 func TestRunReportsAMeasurementOrItsAbsence(t *testing.T) {
   t.Parallel()
@@ -32,6 +33,7 @@ func TestRunReportsAMeasurementOrItsAbsence(t *testing.T) {
   for name, content := range map[string]string{
     "tsconfig.json": `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs"},"files":["a.ts","b.ts"]}`,
     "invalid.json":  "{ invalid",
+    "refused.json":  `{"compilerOptions":{"nope":true},"files":["a.ts"]}`,
     "a.ts":          "export function callee(): void {}\n",
     "b.ts":          "import { callee } from \"./a\";\nexport function caller(): void { callee(); }\n",
   } {
@@ -54,20 +56,25 @@ func TestRunReportsAMeasurementOrItsAbsence(t *testing.T) {
   }
 
   for _, row := range []struct {
-    name string
-    args []string
-    code int
-    want string
+    name  string
+    args  []string
+    code  int
+    want  string
+    cause string
   }{
-    {"an absent config", []string{"--cwd", root, "--tsconfig", "absent.json"}, 1, "graphbench: could not load "},
-    {"a malformed config", []string{"--cwd", root, "--tsconfig", "invalid.json"}, 1, "graphbench: could not load "},
-    {"help", []string{"--help"}, 0, "Usage of graphbench"},
-    {"an unknown flag", []string{"--nope"}, 2, "flag provided but not defined: -nope"},
+    {"an absent config", []string{"--cwd", root, "--tsconfig", "absent.json"}, 1, "graphbench: could not load ", "tsconfig not found: "},
+    {"a malformed config", []string{"--cwd", root, "--tsconfig", "invalid.json"}, 1, "graphbench: could not load ", "error"},
+    {"a refused config", []string{"--cwd", root, "--tsconfig", "refused.json"}, 1, "graphbench: could not load ", "Unknown compiler option 'nope'"},
+    {"help", []string{"--help"}, 0, "Usage of graphbench", ""},
+    {"an unknown flag", []string{"--nope"}, 2, "flag provided but not defined: -nope", ""},
   } {
     stdout.Reset()
     stderr.Reset()
     if code := run(row.args, &stdout, &stderr); code != row.code || stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), row.want) {
       t.Errorf("%s ended with %d, %q and %q", row.name, code, stdout.String(), stderr.String())
+    }
+    if !strings.Contains(stderr.String(), row.cause) {
+      t.Errorf("%s does not say %q: %q", row.name, row.cause, stderr.String())
     }
   }
 

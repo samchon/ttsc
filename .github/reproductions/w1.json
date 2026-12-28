@@ -113,5 +113,12 @@
       "[tuple go plan]: expected \"supply only -tuple and -go\"",
       "[prepare root manifest manifest-sha256 packs go]: expected \"supply -root\""
     ]
+  },
+  {
+    "issue": 3922,
+    "tests": [
+      "packages/ttsc/cmd/graphdump/run_reports_an_unloadable_project_without_printing_a_dump_test.go"
+    ],
+    "failures": ["does not say \"Unknown compiler option 'nope'\""]
   }
 ]

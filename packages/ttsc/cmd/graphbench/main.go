@@ -61,7 +61,7 @@ func run(args []string, stdout, stderr io.Writer) int {
   }
 
   loadStart := time.Now()
-  prog, _, err := driver.LoadProgram(*cwd, *tsconfig, driver.LoadProgramOptions{})
+  prog, diagnostics, err := driver.LoadProgram(*cwd, *tsconfig, driver.LoadProgramOptions{})
   loadMs := time.Since(loadStart).Seconds() * 1000
   if err != nil {
     fmt.Fprintf(stderr, "graphbench: could not load %s/%s: %v\n", *cwd, *tsconfig, err)
@@ -69,6 +69,7 @@ func run(args []string, stdout, stderr io.Writer) int {
   }
   if prog == nil {
     fmt.Fprintf(stderr, "graphbench: could not load %s/%s\n", *cwd, *tsconfig)
+    driver.WritePrettyDiagnostics(stderr, diagnostics, *cwd)
     return 1
   }
   defer func() { _ = prog.Close() }()
