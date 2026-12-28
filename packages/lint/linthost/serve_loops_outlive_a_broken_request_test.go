@@ -146,15 +146,16 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
     broken bool
     code   int
     want   string
+    // empty wants the document and the project, both without a finding. The
+    // package registers project rules, so the project always answers.
+    empty bool
   }{
     {line: "{", code: 2, want: "lsp-serve: invalid request: "},
     {line: `{"verb":"lsp-unknown"}`, code: 2, want: `lsp-serve: unknown verb \"lsp-unknown\"`},
     {broken: true, code: 2, want: "lsp-serve: request panicked: broken host"},
     {want: "no-var"},
     {text: "export const a = 1;\n", broken: true, code: 2, want: "lsp-serve: request panicked: broken host"},
-    // The project rules of the package are registered, so their empty answer
-    // stands beside the document's.
-    {want: `"result":{"document":[]`},
+    {empty: true},
   } {
     line := step.line
     if line == "" {
@@ -180,6 +181,13 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
     }
     if answer.Code != step.code || !strings.Contains(out.String(), step.want) {
       t.Errorf("editor request %d: %q, want code %d with %q", index, out.String(), step.code, step.want)
+    }
+    if step.empty {
+      var result lspDiagnosticsResult
+      if err := json.Unmarshal(answer.Result, &result); err != nil || result.Document == nil || len(result.Document) != 0 ||
+        result.Project == nil || result.Project.Diagnostics == nil || len(result.Project.Diagnostics) != 0 {
+        t.Errorf("editor request %d: %s (%v), want an empty document and an empty project", index, answer.Result, err)
+      }
     }
   }
 }
