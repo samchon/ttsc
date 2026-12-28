@@ -33,15 +33,18 @@ import (
 //     Require the bound of the wait for the streams of such a process.
 //  2. Give each evaluator every class of answer, from a complete result to a
 //     killed process that left one, and require the value, its options in their
-//     authored order, or the exact failure.
-//  3. Require that the private directory is gone after each.
+//     authored order, or the exact failure with the inputs that a repair may
+//     touch (samchon/ttsc#3898).
+//  3. Break a module that a typed config imports and require both files from a
+//     process that answered nothing, as ttsx does for a syntax error.
+//  4. Require that the private directory is gone after each.
 //
 // The units of driver/configloader prove how the launcher, the compiler, the
 // modules and the project of a typed config are found.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs both production evaluators to the point where the process would start, and passes what they return for each answer.
 // @evidence contracts/testing.md#independent-expectations Node's and ttsx's command lines, the literal result envelope of config_evaluation.cjs and the authored messages define the contract.
-// @evidence contracts/testing.md#distinguishing-cases A script launcher contrasts with a native one. A status with a reason, one without, one beside a malformed reason and one beside a complete result are separate, as are a missing, truncated, shapeless and unproven result.
+// @evidence contracts/testing.md#distinguishing-cases A script launcher contrasts with a native one. A status with a reason, one without, one beside a malformed reason, one beside a malformed record and one beside a complete result are separate, as are a missing, truncated, shapeless and unproven result.
 // @evidence contracts/testing.md#execution-ownership The process is a supplied function, so the case starts none. The programs these commands run are evaluated by test_lint_config_loaders_answer_through_their_private_file.
 func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
   shedConfigToolEnvironment(t)
@@ -228,6 +231,9 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
     }
     return string(body)
   }
+  failed := func(envelope string) string {
+    return strings.Replace(envelope, `"value":`, `"__ttscLoaderError":"not ready","value":`, 1)
+  }
   status := errors.New("exit status 7")
   const absent = "\x00"
   for _, answer := range []struct {
@@ -237,6 +243,8 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
     status error
     // want is the failure after "@ttsc/lint: ", or empty for success.
     want string
+    // recorded tells that a failure still names the two inputs of envelope.
+    recorded bool
   }{
     {name: "a complete result", body: func(location string) string { return envelope(location, nil) }},
     {
@@ -244,6 +252,27 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
       body:   func(string) string { return `{"__ttscLoaderError":" extends cycle detected \n"}` },
       status: status,
       want:   "load LABEL LOCATION: extends cycle detected",
+    },
+    {
+      name:     "a failure with its reason and what it read",
+      body:     func(location string) string { return failed(envelope(location, nil)) },
+      status:   status,
+      want:     "load LABEL LOCATION: not ready",
+      recorded: true,
+    },
+    {
+      name: "a failure with its reason and a malformed record",
+      body: func(location string) string {
+        return failed(envelope(location, func(dependency map[string]any) { dependency["path"] = "lint.config.ts" }))
+      },
+      status: status,
+      want:   "load LABEL LOCATION: not ready",
+    },
+    {
+      name:   "a failure with its reason and a record of another shape",
+      body:   func(string) string { return `{"__ttscLoaderError":"not ready","dependencies":7}` },
+      status: status,
+      want:   "load LABEL LOCATION: not ready",
     },
     {
       name:   "a failure without a file",
@@ -264,10 +293,11 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
       want:   "load LABEL LOCATION: exit status 7",
     },
     {
-      name:   "a failure after a complete result",
-      body:   func(location string) string { return envelope(location, nil) },
-      status: status,
-      want:   "load LABEL LOCATION: exit status 7",
+      name:     "a failure after a complete result",
+      body:     func(location string) string { return envelope(location, nil) },
+      status:   status,
+      want:     "load LABEL LOCATION: exit status 7",
+      recorded: true,
     },
     {name: "no file", body: func(string) string { return absent }, want: "read LABEL LOCATION result: "},
     {name: "an empty file", body: func(string) string { return "" }, want: "parse LABEL LOCATION output: "},
@@ -293,6 +323,14 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
       name: "a value that is no config",
       body: func(string) string { return `{"dependencies":[],"value":[{}]}` },
       want: "config file LOCATION must export an ITtscLintConfig object",
+    },
+    {
+      name: "a value that is no config beside what it read",
+      body: func(location string) string {
+        return strings.Replace(envelope(location, nil), `"value":{`, `"value":[],"other":{`, 1)
+      },
+      want:     "config file LOCATION must export an ITtscLintConfig object",
+      recorded: true,
     },
     {
       name: "no proof",
@@ -340,8 +378,26 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
         if err == nil || !strings.HasPrefix(err.Error(), want) || (!strings.HasSuffix(want, ": ") && err.Error() != want) {
           t.Errorf("%s: failure %v, want %s", name, err, want)
         }
-        if evaluated.value != nil || evaluated.dependencyDigests != nil {
+        if evaluated.value != nil {
           t.Errorf("%s: a failure still returned %v", name, evaluated.value)
+        }
+        // What a repair may touch. A typed config that left no record is watched
+        // by the files of its project, and those prove nothing.
+        var watched []string
+        if answer.recorded || evaluator.location == typed {
+          watched = []string{evaluator.location}
+        }
+        proven, proofs := 0, 0
+        if answer.recorded {
+          proven = 2
+        }
+        for _, dependency := range evaluated.dependencyDigests {
+          if dependency.Digest != "" {
+            proofs++
+          }
+        }
+        if !slices.Equal(evaluated.dependencies, watched) || proofs != proven {
+          t.Errorf("%s: watches %q with %d proofs, want %q with %d", name, evaluated.dependencies, proofs, watched, proven)
         }
         continue
       }
@@ -363,5 +419,22 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
         t.Errorf("%s: watches %v, %v and %v", name, evaluated.dependencies, evaluated.dependencyDirectories, evaluated.dependencyEntries)
       }
     }
+  }
+
+  // A package and a declaration are no part of the watched graph.
+  broken, declared := filepath.Join(project, "rules.ts"), filepath.Join(project, "declared.d.ts")
+  writeFile(t, typed, "import rules from \"./rules\";\nimport \"./declared\";\nimport \"installed\";\nexport default { rules };\n")
+  writeFile(t, broken, "export default {;\n")
+  writeFile(t, declared, "export {};\n")
+  writeFile(t, filepath.Join(modules, "installed", "package.json"), `{"name":"installed","types":"index.ts"}`)
+  writeFile(t, filepath.Join(modules, "installed", "index.ts"), "export {};\n")
+  private := ""
+  evaluated, err := loadTypeScriptConfigEvaluationWithin(typed, resolution, func(cmd *exec.Cmd) error {
+    private = filepath.Dir(loaderOf(cmd))
+    return status
+  })
+  gone("a syntax error", private)
+  if !errors.Is(err, status) || !slices.Equal(evaluated.dependencies, []string{typed, broken}) || len(evaluated.dependencyDirectories) != 0 {
+    t.Errorf("a syntax error returned %v and watches %q, want %q", err, evaluated.dependencies, []string{typed, broken})
   }
 }

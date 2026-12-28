@@ -769,7 +769,6 @@ function assertExecutableConfigRules(
   let evaluated: Record<string, unknown> | undefined;
   for (const result of results) {
     assert.equal(result.data?.readOutcome, "complete");
-    assert.equal(result.data?.normalizationAttempted, true);
     assert.equal(result.data?.normalizationAccepted, true);
     assert.equal(typeof result.data?.dependenciesTracked, "boolean");
     assert.equal(result.data?.success, true);

@@ -93,7 +93,7 @@ func TestConfigLoaderCommandRecordsWhatItObserved(t *testing.T) {
     raw, _ := result["raw"].(map[string]any)
     failure, _ := result["error"].(string)
     if result["readOutcome"] != run.read || raw["outcome"] != run.capture || result["success"] != (err == nil) || result["dependenciesTracked"] != (err == nil) ||
-      result["normalizationAttempted"] != (err == nil) || result["normalizationAccepted"] != (err == nil) || !strings.HasPrefix(failure, run.failure) {
+      result["normalizationAccepted"] != (err == nil) || !strings.HasPrefix(failure, run.failure) {
       t.Errorf("%s: the result is %v", run.name, result)
     }
     if payload, ok := raw["path"].(string); ok {

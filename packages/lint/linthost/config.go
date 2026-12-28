@@ -1603,13 +1603,10 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
       store.resolutionRoot,
       proofs,
     )
+    appendConfigEvaluation(store, location, evaluated)
     if err != nil {
-      store.cache.dependencies = append(store.cache.dependencies, evaluated.dependencyDigests...)
       return err
     }
-    appendConfigPaths(store, evaluated.dependencies)
-    appendConfigDirectories(store, evaluated.dependencyDirectories, evaluated.dependencyEntries)
-    appendResidentConfigEvaluation(store, location, evaluated)
     if err := collectConfigObject(store, evaluated.value, filepath.Dir(location), path+".extends", extendedChain, proofs); err != nil {
       return err
     }
@@ -1973,7 +1970,7 @@ func loadConfigResolver(
   evaluated, err := loadConfigFileEvaluationWithin(location, resolutionRoot, proofs)
   if err != nil {
     store := &ConfigStore{paths: []string{location}}
-    store.cache.dependencies = evaluated.dependencyDigests
+    appendConfigEvaluation(store, location, evaluated)
     appendConfigDiscovery(store, origins, filepath.Dir(location))
     return nil, failedConfig(store, err)
   }
@@ -1984,21 +1981,23 @@ func loadConfigResolver(
     resolutionRoot,
     proofs,
   )
-  appendConfigPaths(store, evaluated.dependencies)
-  appendConfigDirectories(store, evaluated.dependencyDirectories, evaluated.dependencyEntries)
+  appendConfigEvaluation(store, location, evaluated)
   appendConfigDiscovery(store, origins, filepath.Dir(location))
-  appendResidentConfigEvaluation(store, location, evaluated)
   if err != nil {
     return nil, failedConfig(store, err)
   }
   return store, nil
 }
 
-func appendResidentConfigEvaluation(
+// appendConfigEvaluation adds what the evaluation of the config at location
+// read, for a watch and for the resident memo. A failed one has inputs too.
+func appendConfigEvaluation(
   store *ConfigStore,
   location string,
   evaluated evaluatedConfigFile,
 ) {
+  appendConfigPaths(store, evaluated.dependencies)
+  appendConfigDirectories(store, evaluated.dependencyDirectories, evaluated.dependencyEntries)
   for _, dependency := range evaluated.dependencyDigests {
     dependency.Realpath = cloneConfigDependencyRealpath(dependency.Realpath)
     store.cache.dependencies = append(store.cache.dependencies, dependency)
@@ -2564,7 +2563,7 @@ func loadKeptConfigEvaluation(
         "location": location, "key": key, "attempt": attempt + 1,
         "outcome": "evaluation-error", "error": err.Error(),
       })
-      return evaluatedConfigFile{}, err
+      return evaluated, err
     }
     if len(evaluated.dependencyDigests) != 0 &&
       configDependencyDigestsAreCurrent(evaluated.dependencyDigests) {
@@ -2819,11 +2818,10 @@ func loadJSONConfigEvaluation(location string) (evaluatedConfigFile, error) {
   return evaluated, nil
 }
 
-// runConfigLoaderCommand runs a prepared config-loader subprocess (`cmd`),
-// then turns its result into a parsed config object. It owns the shared tail
-// of both subprocess-backed loaders: discarding user stdout, streaming user
-// stderr through, reading the private result file, JSON-parsing its envelope,
-// and rejecting a non-object result. `location` is the config file
+// runConfigLoaderCommand runs a prepared config-loader subprocess (`cmd`) and
+// settles its result (settleConfigLoader). It owns the shared tail of both
+// subprocess-backed loaders: discarding user stdout, streaming user stderr
+// through and reading the private result file. `location` is the config file
 // path for error messages; `label` is the human-readable subject (e.g. "config
 // file" or "TypeScript config file") spliced into the load/parse error
 // prefixes so each loader keeps its own wording.
@@ -2846,20 +2844,17 @@ func runConfigLoaderCommand(
   cmd.Stderr = os.Stderr
   var rawCapture map[string]any
   readOutcome := "not-read"
-  normalizationAttempted := false
-  normalizationAccepted := false
   if observation != nil {
     defer func() {
       data := map[string]any{
-        "location":               location,
-        "label":                  label,
-        "raw":                    rawCapture,
-        "readOutcome":            readOutcome,
-        "normalizationAttempted": normalizationAttempted,
-        "normalizationAccepted":  normalizationAccepted,
-        "dependencies":           evaluated.dependencyDigests,
-        "dependenciesTracked":    resultErr == nil,
-        "success":                resultErr == nil,
+        "location":              location,
+        "label":                 label,
+        "raw":                   rawCapture,
+        "readOutcome":           readOutcome,
+        "normalizationAccepted": evaluated.dependencyDigests != nil,
+        "dependencies":          evaluated.dependencyDigests,
+        "dependenciesTracked":   resultErr == nil,
+        "success":               resultErr == nil,
       }
       if resultErr != nil {
         data["error"] = resultErr.Error()
@@ -2900,65 +2895,66 @@ func runConfigLoaderCommand(
     }
     observation.record("process-result", data)
   }
-  if err != nil {
-    // The loader's stack already reached the user's stderr as it was written.
-    // What it could not put there is a reason a caller can act on, so that
-    // arrives through the result file instead.
-    if reason := loaderFailureReason(outputPath, func(raw []byte, readErr error) {
-      if observation != nil {
-        readOutcome = "complete"
-        if readErr != nil {
-          readOutcome = "IO-failed"
-        }
-        rawCapture = observation.capture("loader-raw", raw)
-      }
-    }); reason != "" {
-      return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: load %s %s: %s", label, location, reason)
-    }
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: load %s %s: %w", label, location, err)
-  }
-  output, err := os.ReadFile(outputPath)
+  output, readErr := os.ReadFile(outputPath)
   if observation != nil {
     readOutcome = "complete"
-    if err != nil {
+    if readErr != nil {
       readOutcome = "IO-failed"
     }
     rawCapture = observation.capture("loader-raw", output)
   }
-  if err != nil {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: read %s %s result: %w", label, location, err)
-  }
+  return settleConfigLoader(output, readErr, err, location, label)
+}
+
+// settleConfigLoader turns the result file of an ended loader process into its
+// evaluation. failure is how the process ended, and readErr how the read did.
+//
+// The stack of a failed config already reached the user's stderr as it was
+// written. What it could not put there is a reason a caller can act on, so that
+// arrives through the file. An error comes with the inputs the loader recorded,
+// since a watch waits for one of them to change (samchon/ttsc#3898). A record
+// that is malformed names nothing and never hides the reason.
+func settleConfigLoader(
+  output []byte,
+  readErr error,
+  failure error,
+  location string,
+  label string,
+) (evaluatedConfigFile, error) {
   var envelope struct {
     Dependencies []configDependencyFingerprint `json:"dependencies"`
     Value        json.RawMessage               `json:"value"`
   }
-  if err := json.Unmarshal(output, &envelope); err != nil {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: parse %s %s output: %w", label, location, err)
+  decodeErr := json.Unmarshal(output, &envelope)
+  inputs, recorded := normalizeConfigDependencyFingerprints(envelope.Dependencies)
+  evaluated := evaluatedConfigFileFromCache(cachedConfigEvaluation{Dependencies: inputs})
+  if failure != nil {
+    if reason := configloader.Failure(output); reason != "" {
+      return evaluated, fmt.Errorf("@ttsc/lint: load %s %s: %s", label, location, reason)
+    }
+    return evaluated, fmt.Errorf("@ttsc/lint: load %s %s: %w", label, location, failure)
+  }
+  if readErr != nil {
+    return evaluated, fmt.Errorf("@ttsc/lint: read %s %s result: %w", label, location, readErr)
+  }
+  if decodeErr != nil {
+    return evaluated, fmt.Errorf("@ttsc/lint: parse %s %s output: %w", label, location, decodeErr)
   }
   var value any
   if len(envelope.Value) != 0 {
-    value, err = decodeConfigJSON(envelope.Value)
-    if err != nil {
-      return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: parse %s %s output: %w", label, location, err)
+    var err error
+    if value, err = decodeConfigJSON(envelope.Value); err != nil {
+      return evaluated, fmt.Errorf("@ttsc/lint: parse %s %s output: %w", label, location, err)
     }
   }
   if !isConfigObject(value) {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: config file %s must export an ITtscLintConfig object", location)
+    return evaluated, fmt.Errorf("@ttsc/lint: config file %s must export an ITtscLintConfig object", location)
   }
-  normalized, ok := normalizeConfigDependencyFingerprints(envelope.Dependencies)
-  normalizationAttempted = true
-  normalizationAccepted = ok
-  if !ok {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: %s %s returned malformed dependency fingerprints", label, location)
+  if !recorded {
+    return evaluated, fmt.Errorf("@ttsc/lint: %s %s returned malformed dependency fingerprints", label, location)
   }
-  dependencies, directories, entries := configWatchInputs(normalized)
-  return evaluatedConfigFile{
-    value:                 value,
-    dependencies:          dependencies,
-    dependencyDirectories: directories,
-    dependencyEntries:     entries,
-    dependencyDigests:     normalized,
-  }, nil
+  evaluated.value = value
+  return evaluated, nil
 }
 
 // normalizeConfigDependencyFingerprints accepts the inputs an evaluation or a
@@ -3182,7 +3178,44 @@ func loadTypeScriptConfigEvaluationWithin(
   defer cancel()
   cmd := configloader.Command(ctx, anchors, args...)
   cmd.Env = configloader.Environment(location)
-  return runConfigLoaderCommand(newLintTraceInvocation(), cmd, run, location, "TypeScript config file", outputPath)
+  evaluated, err := runConfigLoaderCommand(newLintTraceInvocation(), cmd, run, location, "TypeScript config file", outputPath)
+  if err != nil && evaluated.dependencyDigests == nil {
+    sources := evaluatedConfigFileFromCache(cachedConfigEvaluation{Dependencies: typedConfigSources(loader, tsconfig)})
+    sources.traceInvocation = evaluated.traceInvocation
+    evaluated = sources
+  }
+  return evaluated, err
+}
+
+// typedConfigSources names the files that the project of loader compiles, for a
+// typed config that failed without a record.
+//
+// ttsx starts no loader while one of them has a syntax error, and a watch has to
+// know that file (samchon/ttsc#3898). The evaluation did not read them, so each
+// is watched by its path and proves nothing. Installed packages and declarations
+// are left out, as they are no part of the watched graph of a config that runs.
+func typedConfigSources(loader, tsconfig string) []configDependencyFingerprint {
+  prog, _, err := loadProgram(filepath.Dir(loader), tsconfig, loadProgramOptions{forceNoEmit: true, tsgoArgs: []string{}})
+  if err != nil || prog == nil {
+    return nil
+  }
+  defer prog.close()
+  var sources []configDependencyFingerprint
+  for _, file := range prog.tsProgram.SourceFiles() {
+    source := filepath.FromSlash(string(file.FileName()))
+    if file.IsDeclarationFile || source == loader || hasNodeModulesDirectory(source, true) {
+      continue
+    }
+    sources = append(sources, configDependencyFingerprint{
+      Path:  source,
+      Kind:  configDependencyFile,
+      Scope: configDependencyWatch,
+    })
+  }
+  slices.SortFunc(sources, func(left, right configDependencyFingerprint) int {
+    return strings.Compare(left.Path, right.Path)
+  })
+  return sources
 }
 
 // isConfigObject reports whether `value` is a top-level config object. A lint
@@ -3571,16 +3604,4 @@ func (c RuleConfig) Severity(name string) Severity {
     }
   }
   return SeverityOff
-}
-
-// loaderFailureReason reads the reason that a config loader left in its private
-// result file. The file answers here instead of the standard output, which a
-// config may print to. observe receives the bytes and the error of the same read.
-func loaderFailureReason(outputPath string, observe func([]byte, error)) string {
-  raw, err := os.ReadFile(outputPath)
-  observe(raw, err)
-  if err != nil {
-    return ""
-  }
-  return configloader.Failure(raw)
 }

@@ -60,11 +60,14 @@ async function runLintConfigLoader(
   configChain,
   outputPath,
 ) {
+  let graph;
   try {
+    graph = createDependencyGraph(configUrl, path.resolve(resolutionRoot));
     const { dependencies, entries, value } = await evaluateLintConfig(
       configUrl,
       resolutionRoot,
       configChain,
+      graph,
     );
     let result;
     try {
@@ -77,16 +80,21 @@ async function runLintConfigLoader(
     }
     fs.writeFileSync(outputPath, result, "utf8");
   } catch (error) {
-    reportLoaderFailure(error, outputPath);
+    reportLoaderFailure(error, graph, outputPath);
   }
 }
 
 // evaluateLintConfig imports a config and resolves what it exports. The chain
 // names the config files whose extends led here, or is null when the caller
 // reads the config alone and resolves neither its contributors nor its bases.
-// The caller reports a config that is no object, so it gets no value.
-async function evaluateLintConfig(configUrl, resolutionRoot, configChain) {
-  const graph = createDependencyGraph(configUrl, path.resolve(resolutionRoot));
+// The caller reports a config that is no object, so it gets no value. One that
+// needs the inputs of a failure too brings the graph that records them.
+async function evaluateLintConfig(
+  configUrl,
+  resolutionRoot,
+  configChain,
+  graph = createDependencyGraph(configUrl, path.resolve(resolutionRoot)),
+) {
   const hooks = registerHooks({ resolve: graph.resolve });
   try {
     const location = fileURLToPath(configUrl);
@@ -121,18 +129,29 @@ async function importConfig(location, url) {
 // as data through the result file the parent already reads. Only a well-formed
 // envelope is honoured there, so a partially written or unrelated file leaves
 // the process status to speak for itself.
-function reportLoaderFailure(error, outputPath) {
+//
+// A failure stands until one of its inputs changes, and the broken file can be
+// one the config imports. So the envelope names what was read until then. A
+// failure without a graph, or whose record cannot be finished, has its reason
+// alone (samchon/ttsc#3898).
+function reportLoaderFailure(error, graph, outputPath) {
   // The trailing newline ends the stack as a line of its own. Without it the
   // parent's own message, written to this same stream, starts mid-line.
   process.stderr.write(
     (error && error.stack ? error.stack : String(error)) + "\n",
   );
+  let dependencies;
+  try {
+    dependencies = graph?.finalizeDependencies();
+  } catch {
+  }
   try {
     fs.writeFileSync(
       outputPath,
       JSON.stringify({
         __ttscLoaderError:
           error && error.message ? String(error.message) : String(error),
+        dependencies,
       }),
       "utf8",
     );

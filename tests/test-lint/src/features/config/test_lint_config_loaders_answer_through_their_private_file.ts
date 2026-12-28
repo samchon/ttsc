@@ -20,11 +20,12 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *    Node would pass, the stdin sentinel included.
  * 2. Take the loader the factory writes for a config, and run it.
  * 3. Require the config's own view of `process.argv`, the result file and an exit
- *    only after a failure, whose reason is in the file and stack on stderr.
+ *    only after a failure, whose reason and inputs are in the file and whose
+ *    stack is on stderr.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the complete text of each program, from its first statement to the file it leaves.
  * @evidence contracts/testing.md#independent-expectations The authored config values, the documented `__ttscLoaderError` envelope and Node's argument order define each file.
- * @evidence contracts/testing.md#distinguishing-cases A config that evaluates contrasts with one that throws an error, a text or null, and with a value JSON cannot hold beside contributors it can. The stdin program returns no contributors, and the loader returns them.
+ * @evidence contracts/testing.md#distinguishing-cases A config that evaluates contrasts with one that throws an error, a text or null, with one whose required module throws, with one that is not there, and with a value JSON cannot hold beside contributors it can. The stdin program returns no contributors, and the loader returns them.
  * @evidence contracts/testing.md#execution-ownership Both programs run in the test process. The stdin program gets a process object of its own, so its exit is observed and not taken.
  */
 export async function test_lint_config_loaders_answer_through_their_private_file(): Promise<void> {
@@ -36,6 +37,8 @@ export async function test_lint_config_loaders_answer_through_their_private_file
     "bad.cjs": 'throw new Error("authored reason");\n',
     "text.cjs": 'throw "authored text";\n',
     "null.cjs": "throw null;\n",
+    "imported.cjs": 'module.exports = require("./helper.cjs");\n',
+    "helper.cjs": 'throw new Error("not ready");\n',
     "circular.cjs":
       "const rules = {}; rules.self = rules; module.exports = { plugins: { demo: { source: __dirname } }, rules };\n",
   });
@@ -95,9 +98,36 @@ export async function test_lint_config_loaders_answer_through_their_private_file
     LintConfigCase.fileRecord(path.join(root, "good.cjs")),
   );
 
+  // A repair touches one of the files that were read until the failure
+  // (samchon/ttsc#3898).
+  const failed = (
+    result: { dependencies: LintConfigCase.Dependency[] },
+    reason: string,
+    files: string[],
+    name: string,
+  ): void => {
+    assert.deepEqual(
+      Object.keys(result),
+      ["__ttscLoaderError", "dependencies"],
+      name,
+    );
+    assert.equal(
+      (result as unknown as { __ttscLoaderError: string }).__ttscLoaderError,
+      reason,
+      name,
+    );
+    for (const file of files)
+      assert.deepEqual(
+        result.dependencies.find(
+          (dependency) => dependency.path === path.join(root, file),
+        ),
+        LintConfigCase.fileRecord(path.join(root, file)),
+        `${name} names ${file}`,
+      );
+  };
   const bad = await plain("bad.cjs");
   assert.equal(bad.code, 1);
-  assert.deepEqual(bad.result, { __ttscLoaderError: "authored reason" });
+  failed(bad.result, "authored reason", ["bad.cjs"], "bad.cjs");
   assert.match(
     bad.stderr,
     /^Error: authored reason\n[\s\S]*bad\.cjs[\s\S]*\n$/,
@@ -110,9 +140,25 @@ export async function test_lint_config_loaders_answer_through_their_private_file
   ] as const) {
     const thrown = await plain(name);
     assert.equal(thrown.code, 1, name);
-    assert.deepEqual(thrown.result, { __ttscLoaderError: reason }, name);
+    failed(thrown.result, reason, [name], name);
     assert.equal(thrown.stderr, `${reason}\n`, name);
   }
+
+  // The file to repair is the one that the config requires.
+  const imported = await plain("imported.cjs");
+  assert.equal(imported.code, 1);
+  failed(
+    imported.result,
+    "not ready",
+    ["imported.cjs", "helper.cjs"],
+    "imported.cjs",
+  );
+
+  // Without a config there is nothing to record, and the reason stays.
+  const absent = await plain("absent.cjs");
+  assert.equal(absent.code, 1);
+  assert.deepEqual(Object.keys(absent.result), ["__ttscLoaderError"]);
+  assert.match(absent.result.__ttscLoaderError, /ENOENT/);
 
   const circular = await plain("circular.cjs");
   assert.equal(circular.code, 1);
