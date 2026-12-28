@@ -2,7 +2,9 @@
 
 Architecture-boundary rules that enforce import direction and module visibility between configured source-path _elements_ (layers, features, apps in a monorepo).
 
-Every rule operates on the _resolved source file_ of an import. Relative imports are followed to the real `.ts`/`.tsx`/`.d.ts` file before classification. That includes a dotted name such as `./user.service` and a JavaScript extension such as `./index.js` that stands for `index.ts`.
+`element-types`, `entry-point`, `no-private` and `no-unknown` check the relative specifiers of `import` and `export ... from` declarations. They follow each one to the real `.ts`/`.tsx`/`.d.ts` file before classification. That includes a dotted name such as `./user.service` and a JavaScript extension such as `./index.js` that stands for `index.ts`. `external` checks the specifiers that are not relative. `dependencies` reads both and more forms of an import.
+
+`element-types`, `no-private` and `dependencies` check only files that belong to a configured element.
 
 In watch mode, the standalone lint host checks the directories behind cached relative imports. Two files that import the same folder share one lookup. Once the last file drops that import or disables the rule, later checks stop reading directories used only by that import.
 

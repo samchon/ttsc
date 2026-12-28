@@ -279,12 +279,12 @@ export interface ITtscLintCoreRules {
   "no-alert"?: TtscLintRuleSetting;
 
   /**
-   * Reject identifier-based Array calls with zero or multiple arguments in
-   * favor of array literals. Single-argument and explicit-type-argument forms
-   * are exempt.
+   * Reject `Array(...)` and `new Array(...)` calls with no argument or several,
+   * in favor of array literals.
    *
-   * `Array(n)` and `[n]` behave differently for a single numeric argument, and
-   * the array literal is uniformly clearer.
+   * A call with a single argument is left alone, because `Array(n)` makes `n`
+   * empty places while `[n]` holds one number. So is a call with type
+   * arguments.
    *
    * @reference https://eslint.org/docs/latest/rules/no-array-constructor
    */
@@ -302,11 +302,16 @@ export interface ITtscLintCoreRules {
   "no-async-promise-executor"?: TtscLintRuleSetting;
 
   /**
-   * Reject `await` expressions evaluated inside a loop body. The loop runs
-   * strictly serially because each iteration blocks on the previous one's
-   * microtask hop; independent operations may instead be started concurrently.
-   * The rule intentionally exempts `for await … of` because the awaitable
-   * iterator is the loop's whole reason for existing.
+   * Reject `await` expressions, and the implicit awaits of `for await ... of`
+   * and `await using`, in a repeated position of a loop: its body, test or
+   * update.
+   *
+   * The loop runs strictly serially. Independent operations may instead be
+   * started concurrently.
+   *
+   * The body of a `for await ... of` is exempt, because its iterations are
+   * asynchronous by intent. The statement itself is reported inside another
+   * loop.
    *
    * @reference https://eslint.org/docs/latest/rules/no-await-in-loop
    */
@@ -459,11 +464,14 @@ export interface ITtscLintCoreRules {
   "no-dupe-args"?: TtscLintRuleSetting;
 
   /**
-   * Reject two declarations of the same member on a single class. The later
-   * declaration silently overwrites the earlier one at runtime; the syntax
-   * permits it but the result is never what the author intended. A getter and a
-   * setter for the same property coexist; an instance member and a static
-   * member with the same name coexist.
+   * Reject two declarations of the same member on a single class.
+   *
+   * The later declaration silently overwrites the earlier one at runtime; the
+   * syntax permits it but the result is never what the author intended.
+   *
+   * A getter and a setter for the same property coexist; an instance member and
+   * a static member with the same name coexist. Overload signatures and
+   * computed names that are not literals are not checked.
    *
    * @reference https://eslint.org/docs/latest/rules/no-dupe-class-members
    */
@@ -515,8 +523,11 @@ export interface ITtscLintCoreRules {
   "no-else-return"?: TtscLintRuleOptionsSetting<ITtscLintCoreNoElseReturnRuleOptions>;
 
   /**
-   * Reject empty, uncommented blocks and switches. Set `allowEmptyCatch` to
-   * accept an uncommented empty catch clause; its default is `false`.
+   * Reject empty, uncommented blocks and switches. The bodies of functions and
+   * static blocks belong to `no-empty-function` and `no-empty-static-block`.
+   *
+   * Set `allowEmptyCatch` to accept an uncommented empty catch clause; its
+   * default is `false`.
    *
    * @reference https://eslint.org/docs/latest/rules/no-empty
    */
@@ -1256,8 +1267,11 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject unnecessary escape sequences in strings and regex literals, such as
-   * `"\."` or `/\,/`. Autofixable, except where the text without the backslash
-   * would mean something else.
+   * `"\."` or `/\,/`. Tagged templates and JSX attribute strings are not
+   * checked.
+   *
+   * Autofixable, except where the text without the backslash would mean
+   * something else.
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-escape
    */
@@ -1374,9 +1388,11 @@ export interface ITtscLintCoreRules {
 
   /**
    * Prefer `Object.hasOwn(obj, key)` over
-   * `Object.prototype.hasOwnProperty.call(obj, key)`. The new helper is
-   * shorter, less error-prone, and matches the form linters elsewhere
-   * recommend.
+   * `Object.prototype.hasOwnProperty.call(obj, key)`, and over the same call
+   * through `Object.hasOwnProperty` or `{}.hasOwnProperty`.
+   *
+   * The new helper is shorter, less error-prone, and matches the form linters
+   * elsewhere recommend.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-object-has-own
    */

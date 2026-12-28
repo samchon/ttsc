@@ -30,10 +30,12 @@ export interface ITtscLintBoundariesRules {
    * element types.
    *
    * Element entries declare type labels and matching paths. The separate rules
-   * list selects source types and allowed or rejected target types.
+   * list selects source types and allowed or rejected target types. Imports
+   * that fall outside the allow-list are reported.
    *
-   * Imports that fall outside the allow-list are reported. An import within one
-   * element is not a dependency between elements and is never checked.
+   * An import within one element is not a dependency between elements and is
+   * never checked, and neither is a file of no element. Only relative
+   * specifiers of `import` and `export ... from` declarations are checked.
    *
    * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/element-types.md
    */
@@ -43,6 +45,9 @@ export interface ITtscLintBoundariesRules {
    * Require imports that cross element boundaries to target the importee
    * element's configured public entry files (typically `index.ts`), so the
    * public surface of each element is explicit.
+   *
+   * Only relative specifiers of `import` and `export ... from` declarations are
+   * checked.
    *
    * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/entry-point.md
    */
@@ -59,10 +64,12 @@ export interface ITtscLintBoundariesRules {
   "boundaries/external"?: TtscLintRuleOptionsSetting<ITtscLintBoundariesExternalRuleOptions>;
 
   /**
-   * Reject imports of files declared _private_ by a parent element from outside
-   * that element.
+   * Reject imports of files declared _private_ by an element from outside that
+   * element.
    *
-   * Combines with `element-types` to keep implementation details hidden.
+   * Combines with `element-types` to keep implementation details hidden. Only
+   * relative specifiers of `import` and `export ... from` declarations are
+   * checked.
    *
    * @reference https://github.com/javierbrea/eslint-plugin-boundaries/blob/master/docs/rules/no-private.md
    */
