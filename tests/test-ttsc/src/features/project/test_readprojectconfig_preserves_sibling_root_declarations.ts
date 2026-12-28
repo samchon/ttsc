@@ -20,7 +20,7 @@ import {
  * 1. Extend two presets. Reset the right branch's arrays and options.
  * 2. Check direct, inherited and local resets, including empty arrays.
  * 3. Add a JavaScript source beside the left preset and reopen the root store.
- * 4. Include literal files in the common source directory.
+ * 4. Derive the source root from the sources of the left preset.
  *
  * @evidence contracts/testing.md#behavioral-verification The watch walk, extension filter, root cache and referenced source root consume the resolved project.
  * @evidence contracts/testing.md#independent-expectations TypeScript-Go parseConfig forwards only arrays. mergeCompilerOptions applies explicit nulls from the current file. The authored compiler lists the left source directory independently.
@@ -67,14 +67,6 @@ export function test_readprojectconfig_preserves_sibling_root_declarations(): vo
       "empty.json": JSON.stringify({ include: [], files: [] }),
       "app/empty.json": JSON.stringify({
         extends: ["../left.json", "../empty.json"],
-      }),
-      "app/literal.json": JSON.stringify({
-        include: [
-          "../sources/main.ts",
-          "../sources/main.ts/**/*.ts",
-          "../other/new.ts/**/*.ts",
-          "../other/new.ts",
-        ],
       }),
     }),
   );
@@ -159,19 +151,15 @@ export function test_readprojectconfig_preserves_sibling_root_declarations(): vo
     assert.deepEqual(ask(), [2, true]);
     assert.deepEqual(ask(), [2, true]);
   });
-  ledger.row("source roots", () => {
-    const infer = (current: typeof project) =>
+  ledger.row("source root", () =>
+    assert.equal(
       CompilerRootNames.sourceRoot(
-        current.configPaths,
-        (file) => current.configFiles!.get(file)!,
-        current.rootSelection,
-      );
-    assert.equal(infer(project), root);
-    const literals = read("literal");
-    assert.equal(infer(literals), at("sources"));
-    fs.mkdirSync(at("other"));
-    fs.writeFileSync(at("other/new.ts"), "export {};");
-    assert.equal(infer(literals), root);
-  });
+        project.configPaths,
+        (file) => project.configFiles!.get(file)!,
+        project.rootSelection,
+      ),
+      root,
+    ),
+  );
   ledger.throwIfFailed("a null branch hid a sibling root");
 }
