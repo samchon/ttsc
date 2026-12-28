@@ -582,6 +582,12 @@ export async function runCandidateBoundaries(
           await import("../boundaries/test_metro_worker_preserves_compiler_project_roots");
         await test_metro_worker_preserves_compiler_project_roots();
       });
+      // After the Metro cases, whose plugin builds compiled its Go packages.
+      await run("compiler.mapped-drive-config", async () => {
+        const { case_compiler_mapped_drive_config } =
+          await import("../boundaries/case_compiler_mapped_drive_config");
+        return case_compiler_mapped_drive_config();
+      });
     }
     if (selected === "linux-x64-typescript-7.1") {
       await group(async () => {

@@ -81,6 +81,10 @@
           "lane": "companion"
         },
         {
+          "id": "compiler.mapped-drive-config",
+          "lane": "companion"
+        },
+        {
           "id": "graph.transport"
         },
         {
