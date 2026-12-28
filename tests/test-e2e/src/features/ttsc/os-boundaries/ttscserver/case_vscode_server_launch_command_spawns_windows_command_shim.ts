@@ -11,13 +11,13 @@ const { spawnSync } = E2eProcessTrace;
  * Verifies VS Code `ttsc.serverPath` launches a Windows `.cmd`/`.bat` shim.
  *
  * `createServerLaunchCommand` encodes a Windows command shim as one fully
- * quoted `cmd.exe /d /s /c` payload, but without `windowsVerbatimArguments`
- * Node escapes that payload a second time and cmd.exe rejects it before the
- * language server starts. This pins the fix at the `createServerExecutable`
- * boundary (the exact command/args/options the extension hands
- * `vscode-languageclient`), not just the quoted string: the `.cmd`/`.bat` shim
- * must receive every LSP argument verbatim, while the negative twin — the same
- * command without the flag — must not.
+ * quoted `cmd.exe` payload, but without `windowsVerbatimArguments` Node escapes
+ * that payload a second time and cmd.exe rejects it before the language server
+ * starts. This pins the fix at the `createServerExecutable` boundary (the exact
+ * command/args/options the extension hands `vscode-languageclient`), not just
+ * the quoted string: the `.cmd`/`.bat` shim must receive every LSP argument
+ * verbatim, while the negative twin — the same command without the flag — must
+ * not.
  *
  * 1. Build launcher, cwd, and tsconfig paths containing spaces, `&`, `%`, and `^`.
  * 2. Assert only the `.cmd`/`.bat` executables carry `windowsVerbatimArguments`.

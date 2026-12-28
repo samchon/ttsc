@@ -3,6 +3,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { resolveTsgo } from "ttsc/binary";
+import { WindowsCommandLine } from "ttsc/internal/process";
 import {
   type FilesystemPathIdentityContext,
   type FilesystemPathIdentityOperations,
@@ -386,17 +387,19 @@ export function createResolutionCandidates(
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   CLI arguments are assembled once. Launcher-kind branches only choose the
- *   executable representation; the Windows helper owns quoting and placeholders.
+ *   executable representation. The Windows helper owns the placeholders, and
+ *   ttsc owns the quoting.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   No launcher or global process method is patched.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
- *   The Windows command boundary selects ComSpec, cmd /d /s /c, quotes each
- *   argument and sets windowsVerbatimArguments. POSIX and Windows native
- *   executables use separate argument arrays; JavaScript uses
- *   process.execPath. Unicode, spaces and metacharacters remain argument
- *   values.
+ *   The Windows command boundary selects ComSpec, takes the switches and the
+ *   quotes of ttsc and sets windowsVerbatimArguments. The switches turn
+ *   delayed expansion off, so a name between two exclamation marks stays
+ *   (samchon/ttsc#4030). POSIX and Windows native executables use separate
+ *   argument arrays; JavaScript uses process.execPath. Unicode, spaces and
+ *   metacharacters remain argument values.
  *
  * @evidence contracts/common.md#meaningful-documentation
  *   JSDoc explains JS/native/Windows-shim command preparation, the
@@ -439,7 +442,7 @@ export function createServerLaunchCommand(
     const commandShim = createWindowsCommandShim([launcher, ...args]);
     return {
       command: env.ComSpec || "cmd.exe",
-      args: ["/d", "/s", "/c", commandShim.payload],
+      args: [...WindowsCommandLine.SWITCHES, commandShim.payload],
       commandShimEnvironment: commandShim.environment,
       windowsVerbatimArguments: true,
     };
@@ -1165,7 +1168,7 @@ function createWindowsCommandShim(args: readonly string[]): {
 } {
   const prefix = "TTSC_VSCODE_COMMAND_SHIM_ARG_";
   const environment = Object.fromEntries(
-    args.map((arg, index) => [prefix + index, quoteWindowsArg(arg)]),
+    args.map((arg, index) => [prefix + index, WindowsCommandLine.quote(arg)]),
   );
   return {
     environment,
@@ -1174,12 +1177,6 @@ function createWindowsCommandShim(args: readonly string[]): {
     // not expand again and their quotes continue to protect shell metacharacters.
     payload: `"${args.map((_, index) => `%${prefix}${index}%`).join(" ")}"`,
   };
-}
-
-function quoteWindowsArg(arg: string): string {
-  return `"${String(arg)
-    .replace(/(\\*)"/g, '$1$1\\"')
-    .replace(/(\\*)$/, "$1$1")}"`;
 }
 
 /**

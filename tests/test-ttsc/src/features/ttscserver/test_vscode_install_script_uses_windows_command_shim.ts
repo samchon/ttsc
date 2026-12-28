@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { WindowsCommandLine } from "../../../../../packages/ttsc/src/system/process/WindowsCommandLine";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -15,7 +16,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Build the command: POSIX starts `code` with the arguments themselves, and
  *    Windows starts `cmd.exe`, which reads each argument quoted from its own
- *    environment slot, a quote and the backslashes around it included.
+ *    environment slot, a quote and the backslashes around it included. The
+ *    quotes and the switches are those of ttsc, and `/v:off` keeps a name
+ *    between two exclamation marks (samchon/ttsc#4030).
  * 2. Look for `code.cmd`: each installed place is chosen when those before it are
  *    absent, and what `where.exe` reports comes last. Without any of them, or
  *    when `where.exe` fails, the bare `code.cmd` is left.
@@ -72,13 +75,14 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
     existsSync: () => false,
     spawnSync: () => ({ stdout: "" }),
   };
+  const cmdSwitches = ["/d", "/v:off", "/s", "/c"];
   const payload =
     '"%TTSC_VSCODE_COMMAND_SHIM_ARG_0% %TTSC_VSCODE_COMMAND_SHIM_ARG_1% %TTSC_VSCODE_COMMAND_SHIM_ARG_2% %TTSC_VSCODE_COMMAND_SHIM_ARG_3%"';
   assert.deepEqual(
     mod.createCodeCommand(args, "win32", { ComSpec: "cmd" }, noCodeCmd),
     {
       command: "cmd",
-      args: ["/d", "/s", "/c", payload],
+      args: [...cmdSwitches, payload],
       options: {
         env: {
           ComSpec: "cmd",
@@ -91,6 +95,8 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
       },
     },
   );
+
+  assert.deepEqual([...WindowsCommandLine.SWITCHES], cmdSwitches);
 
   const codeCmd =
     "C:\\Users\\sam\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd";
@@ -105,7 +111,7 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
   assert.equal(mod.findWindowsCodeCommand(env, deps), codeCmd);
   assert.deepEqual(mod.createCodeCommand(args, "win32", env, deps), {
     command: "cmd",
-    args: ["/d", "/s", "/c", payload],
+    args: [...cmdSwitches, payload],
     options: {
       env: {
         ...env,
@@ -141,12 +147,23 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
   );
   assert.equal(lookup(places.slice(3), new Error("ENOENT")), "code.cmd");
 
-  // Backslashes before a quote and at the end would end the quoting early.
-  assert.equal(
-    mod.createCodeCommand(['a\\"b\\'], "win32", env, deps).options.env!
-      .TTSC_VSCODE_COMMAND_SHIM_ARG_1,
-    '"a\\\\\\"b\\\\"',
-  );
+  // Backslashes before a quote and at the end would end the quoting early. The
+  // script cannot import the rule of ttsc, so both answer the same cases.
+  for (const [argument, expected] of [
+    ["", '""'],
+    ["a b", '"a b"'],
+    ["C:\\a\\b", '"C:\\a\\b"'],
+    ["C:\\!name!\\", '"C:\\!name!\\\\"'],
+    ['a\\"b\\', '"a\\\\\\"b\\\\"'],
+  ] as const)
+    assert.deepEqual(
+      [
+        mod.createCodeCommand([argument], "win32", env, deps).options.env!
+          .TTSC_VSCODE_COMMAND_SHIM_ARG_1,
+        WindowsCommandLine.quote(argument),
+      ],
+      [expected, expected],
+    );
 
   // The script answers with the status of the last command.
   const run = (props: {
@@ -225,13 +242,13 @@ export const test_vscode_install_script_uses_windows_command_shim = () => {
     [
       { argv: ["uninstall"], platform: "win32", answers: [{ status: 4 }] },
       4,
-      [`cmd.exe /d /s /c ${payload.replace(/ %[^ ]*3%/, "")}`],
+      [`cmd.exe /d /v:off /s /c ${payload.replace(/ %[^ ]*3%/, "")}`],
       /^"samchon\.ttsc"\nVS Code CLI exited with status 4\.$/,
     ],
     [
       { argv: ["uninstall"], platform: "win32", answers: [missing] },
       1,
-      [`cmd.exe /d /s /c ${payload.replace(/ %[^ ]*3%/, "")}`],
+      [`cmd.exe /d /v:off /s /c ${payload.replace(/ %[^ ]*3%/, "")}`],
       /not found on PATH(?![^]*exited with status)/,
     ],
     [{ argv: ["remove"] }, 1, [], /^Usage: /],
