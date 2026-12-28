@@ -496,8 +496,8 @@ export class AsyncWatchTopology {
    * when nobody can tell (samchon/ttsc#2884).
    *
    * The clock of a server can be behind or ahead of this one. `seenAt` alone
-   * therefore proves that the writing came before the build, and only both times
-   * together prove that it came after.
+   * therefore proves that the writing came before the build, and only both
+   * times together prove that it came after.
    */
   private decideRewrite(
     change: WatchInputChange,

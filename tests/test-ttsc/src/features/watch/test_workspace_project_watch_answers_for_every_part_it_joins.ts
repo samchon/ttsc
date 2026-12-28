@@ -31,8 +31,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    every part stands again, one more check loads everything and its result is
  *    repeated as before (samchon/ttsc#3642). A watch that compared every input
  *    keeps the result for one cycle, or names the edit the next check takes
- *    (samchon/ttsc#3905). If the check of a recovered project fails, the next one
- *    selects the execution again. Closing, waiting, the questions for a
+ *    (samchon/ttsc#3905). If the check of a recovered project fails, the next
+ *    one selects the execution again. Closing, waiting, the questions for a
  *    resident session and a terminal failure reach the part or the owner they
  *    are for. A session is asked nothing after a check that ran once in its
  *    place. A lost plugin watch requires a fresh execution. A retired

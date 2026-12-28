@@ -31,7 +31,12 @@ export function test_attempteach_visits_every_member_and_throws_afterwards(): vo
     ["2. the first step", { first: one }, ["first", "a", "b", "c"], [one]],
     ["2. a member", { a: one }, ["first", "a", "b", "c"], [one]],
     ["2. the last member", { c: one }, ["first", "a", "b", "c"], [one]],
-    ["3. two members", { a: two, c: one }, ["first", "a", "b", "c"], [two, one]],
+    [
+      "3. two members",
+      { a: two, c: one },
+      ["first", "a", "b", "c"],
+      [two, one],
+    ],
     [
       "3. the first step and a member",
       { first: one, b: two },
@@ -65,10 +70,7 @@ export function test_attempteach_visits_every_member_and_throws_afterwards(): vo
         throw error;
       }),
     );
-    assert.equal(
-      (joined as Error).message,
-      "ttsc: 3 failures: one; text; two",
-    );
+    assert.equal((joined as Error).message, "ttsc: 3 failures: one; text; two");
   });
   failures.row("5. a member added meanwhile", () => {
     const group = new Set(["a"]);

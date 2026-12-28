@@ -209,10 +209,10 @@ export namespace ProcessTree {
    * `taskkill` finds the descendants by their parents, and below a child that
    * ended it finds none, so nothing happens then.
    *
-   * A system gives an id to another process once nobody has it: on Windows after
-   * the end of the child, on POSIX after the end of the last member of its
-   * group. Nothing tells here whether a POSIX group still has members, so call
-   * this at the end of the child and not later.
+   * A system gives an id to another process once nobody has it: on Windows
+   * after the end of the child, on POSIX after the end of the last member of
+   * its group. Nothing tells here whether a POSIX group still has members, so
+   * call this at the end of the child and not later.
    *
    * It returns without waiting for an end, so an `exit` listener can use it.
    *

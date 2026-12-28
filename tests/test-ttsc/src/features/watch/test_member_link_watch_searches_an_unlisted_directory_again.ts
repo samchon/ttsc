@@ -6,8 +6,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { authorMemberLinks } from "../../internal/authorMemberLinks";
 
 /**
- * Verifies a directory of packages that stands and cannot be listed is told, and
- * is searched again until its links are known (samchon/ttsc#3897).
+ * Verifies a directory of packages that stands and cannot be listed is told,
+ * and is searched again until its links are known (samchon/ttsc#3897).
  *
  * A process without a free file descriptor cannot list one. Taken for an empty
  * directory, it would hide a link that an install points elsewhere later.
@@ -42,7 +42,7 @@ const refusal = Object.assign(new Error("too many open files"), {
   code: "EMFILE",
 });
 
-/** 1. and 2. */
+/** Steps 1 and 2. */
 async function refusesBuilds(): Promise<void> {
   const { at, link, members, open, point, store } = await authorMemberLinks();
   let refusing = true;

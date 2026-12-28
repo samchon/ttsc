@@ -158,7 +158,8 @@ export class PendingResidentCheckWatchChanges {
    * read. What it found was pushed before this call.
    *
    * @param answered Whether the comparison reached every input. The next batch
-   *   is then an ordinary one, and the loss decides the batches after it again.
+   *   is then an ordinary one, and the loss decides the batches after it
+   *   again.
    * @evidence contracts/common.md#principled-implementation A completed comparison names every change that a missing watch did not, so the batch that follows it is complete. The watch is still missing, so the answer covers no later batch.
    * @evidence contracts/common.md#clear-and-simple-design One flag stands beside the loss, and take reads both.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An incomplete comparison withdraws an earlier answer instead of keeping it.

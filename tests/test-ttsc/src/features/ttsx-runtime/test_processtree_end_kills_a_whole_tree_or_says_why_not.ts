@@ -7,19 +7,19 @@ import { StartedChild } from "../../../../../packages/ttsc/src/system/process/St
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
- * Verifies `ProcessTree.end` reaches every process of a tree by the means of its
- * system, and returns each refusal instead of dropping it.
+ * Verifies `ProcessTree.end` reaches every process of a tree by the means of
+ * its system, and returns each refusal instead of dropping it.
  *
  * A program that is no Node process keeps its children when it is killed alone.
  * They go on writing into folders that their owner removes next.
  *
  * 1. POSIX: the group of the child is killed, also when the child has ended,
  *    because the rest of the group can still run.
- * 2. POSIX without a group: the child alone is killed while it runs, and an
- *    ended one is left alone. Neither is a refusal.
+ * 2. POSIX without a group: the child alone is killed while it runs, and an ended
+ *    one is left alone. Neither is a refusal.
  * 3. Windows: `taskkill` ends the tree while the child runs. An id without a
- *    process is no refusal. After the child ended nothing is asked, since its id
- *    can belong to another process.
+ *    process is no refusal. After the child ended nothing is asked, since its
+ *    id can belong to another process.
  * 4. A system that refuses: the child itself is still killed, and the reason is
  *    returned.
  * 5. A child that never started has nothing to end.
