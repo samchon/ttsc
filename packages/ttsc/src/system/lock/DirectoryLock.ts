@@ -190,7 +190,8 @@ export class DirectoryLock {
    * still stands after that end was seen.
    *
    * A holder without a usable owner record names nobody who could be asked. It
-   * is judged like one of another process table, by its signs of life.
+   * is judged like one of another process table, by its signs of life, unless
+   * the use keeps it. A record that a machine crash emptied proves its end.
    *
    * @returns `"invalid"` with its reason when the place is no ordinary
    *   directory or could not be read for another reason than its absence.
@@ -237,6 +238,8 @@ export class DirectoryLock {
           : LockRecord.describe(owner);
       // Its watch must begin with signs of this generation, not a successor's.
       if (!stands()) return { state: "released" };
+      if (owner === undefined && this.use.keepsUnnamed === true)
+        return { state: "active", owner: label, generation };
       const ended = LockHolder.ended({
         files,
         generation,
@@ -338,7 +341,8 @@ export class DirectoryLock {
    * collection must not fail what started it.
    *
    * @returns `"empty"` when no former holder and nobody inside `reclaim` is
-   *   left. The lock itself may be held, also by the caller.
+   *   left. The lock itself may be held, also by the caller. A history that is
+   *   no ordinary directory is `"kept"` and not looked into.
    * @evidence contracts/common.md#principled-implementation It takes what the next user would take, by the same observation. An age counts only where the use allows it.
    * @evidence contracts/common.md#clear-and-simple-design Recovery, leftovers and history are three calls to their owners.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What cannot be proven to be over is kept and told.
@@ -368,6 +372,8 @@ export class DirectoryLock {
       )
         this.reclaim(held);
       removeLockLeftovers(this.directory, `holder-${held}`);
+      // What a link in its place names belongs to somebody else.
+      if (!files.lstatSync(this.retired).isDirectory()) return "kept";
       removeLockLeftovers(this.retired);
       this.clear();
       return files.readdirSync(this.retired).length === 0 ? "empty" : "kept";
@@ -857,6 +863,13 @@ export namespace DirectoryLock {
      * that could show no signs. Its traces then count as signs.
      */
     silence?: { ms: number; beatMs: number; alsoLocal?: true };
+
+    /**
+     * A holder without a usable owner record keeps the lock, however long it is
+     * silent. Set for work that must not run twice and whose user would rather
+     * remove such a lock by hand.
+     */
+    keepsUnnamed?: true;
 
     /**
      * Whether a call may block the thread while another process reads a record.

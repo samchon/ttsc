@@ -19,10 +19,10 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * lock from it, and two builds then run at once.
  *
  * 1. Remove a free lock and one of a killed holder: nothing of them is left.
- * 2. Keep a lock that is held, whose history somebody can use, whose key is in
- *    use, or that is not there. A holder that stood still for forty days keeps
- *    its signs of life. An unpublished generation of that age goes, and a
- *    recent one stays.
+ * 2. Keep a lock that is held, whose history somebody can use or is a link, whose
+ *    key is in use, or that is not there. Nothing behind the link goes. A
+ *    holder that stood still for forty days keeps its signs of life. An
+ *    unpublished generation of that age goes, and a recent one stays.
  * 3. Let a user come and go between the two checks, and let another process take
  *    the lock over from the removal. Both locks stay, and the second one stays
  *    held.
@@ -40,7 +40,7 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *
  * @evidence contracts/testing.md#behavioral-verification The production removal runs over real directories. The other process acts in the check or the operation that the case names.
  * @evidence contracts/testing.md#independent-expectations The case holds or frees each lock itself, so it knows who needs the directory.
- * @evidence contracts/testing.md#distinguishing-cases Four reasons to stay stand beside two locks that go. Another process acts before the second check, after it and after the move. Each system of step 6 fails with the order of the other one. Step 7 meets every reason to stay from the side of the holder.
+ * @evidence contracts/testing.md#distinguishing-cases Five reasons to stay stand beside two locks that go. Another process acts before the second check, after it and after the move. Each system of step 6 fails with the order of the other one. Step 7 meets every reason to stay from the side of the holder.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary folder and starts no process.
  */
 export function test_directory_lock_goes_only_while_nobody_needs_it(): void {
@@ -101,6 +101,20 @@ export function test_directory_lock_goes_only_while_nobody_needs_it(): void {
     assert.deepEqual(fs.readdirSync(path.join(directory, "retired")), [
       generation,
     ]);
+  });
+  row("a history that is a link", (directory, lock) => {
+    lock.release(acquire(lock));
+    const outside = path.join(path.dirname(directory), "outside");
+    const foreign = path.join(outside, `candidate-${"a".repeat(32)}`);
+    fs.mkdirSync(foreign, { recursive: true });
+    const old = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
+    fs.utimesSync(foreign, old, old);
+    const retired = path.join(directory, "retired");
+    fs.rmdirSync(retired);
+    fs.symlinkSync(outside, retired, "junction");
+    assert.equal(lock.collect(), "kept");
+    assert.equal(lock.remove(), false);
+    assert.deepEqual([directory, foreign].map(fs.existsSync), [true, true]);
   });
   row("a key in use", (directory, lock) => {
     lock.release(acquire(lock));

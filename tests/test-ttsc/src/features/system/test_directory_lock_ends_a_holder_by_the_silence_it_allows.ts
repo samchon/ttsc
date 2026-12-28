@@ -19,9 +19,9 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *
  * 1. Look once a second by a clock of the case. A live holder that this process
  *    can ask never ends. One of another process table ends after two minutes,
- *    and so does one whose record names nobody. With `alsoLocal` a live one
- *    ends after the time of the use. A clock that jumps an hour adds one
- *    second.
+ *    and so does one whose record names nobody, unless the use keeps it. With
+ *    `alsoLocal` a live one ends after the time of the use. A clock that jumps
+ *    an hour adds one second.
  * 2. Renew the sign in between: the time starts anew. A renewal that the system
  *    refuses is no error. The release ends the renewal once.
  * 3. Withdraw the promise of signs in another process table. The last trace then
@@ -35,7 +35,7 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *
  * @evidence contracts/testing.md#behavioral-verification The production lock judges real files, whose times the case sets. The clock and the start of the renewal are values that a use may supply.
  * @evidence contracts/testing.md#independent-expectations The first look only starts the watch, so a limit of N seconds needs N + 1 looks one second apart.
- * @evidence contracts/testing.md#distinguishing-cases The same silence meets a holder that can be asked, one that cannot, one without a name and one whose use allows it. Each limit is met from both sides.
+ * @evidence contracts/testing.md#distinguishing-cases The same silence meets a holder that can be asked, one that cannot, one without a name and one whose use allows it. A missing, a torn and a foreign record stay under the use that keeps them, and an emptied record and a silent one with a name end there. Each limit is met from both sides.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary folder, never sleeps, and starts no thread and no process.
  */
 export function test_directory_lock_ends_a_holder_by_the_silence_it_allows(): void {
@@ -75,6 +75,7 @@ export function test_directory_lock_ends_a_holder_by_the_silence_it_allows(): vo
     );
     assert.equal(lock.release(lease), true);
   });
+  row("a holder without a name that its use keeps", keepsUnnamed);
   row("a live holder of work that may run twice", mayRunTwice);
   row("a holder without signs", withoutSigns);
   row("a holder without signs of work that may run twice", refusedSigns);
@@ -145,6 +146,35 @@ function age(file: string, milliseconds: number): void {
 
 function signOf(lock: DirectoryLock, lease: DirectoryLock.Lease): string {
   return path.join(lock.directory, `holder-${lease.generation}`);
+}
+
+/** Only the record of a crashed machine and a name of its own end this one. */
+function keepsUnnamed(directory: string): void {
+  const { lock, looks, reason } = open(directory, { keepsUnnamed: true });
+  const lease = acquire(lock);
+  const record = path.join(lease.directory, "owner.json");
+  const named = fs.readFileSync(record, "utf8");
+  const owner = "lock generation with unconfirmed owner.json";
+  const { generation } = lease;
+  for (const text of [
+    undefined,
+    "{",
+    JSON.stringify({ ...JSON.parse(named), generation: "0".repeat(32) }),
+  ]) {
+    if (text === undefined) fs.rmSync(record);
+    else fs.writeFileSync(record, text);
+    assert.equal(looks(), Infinity, text);
+    assert.deepEqual(lock.inspect(), { state: "active", owner, generation });
+  }
+  fs.writeFileSync(record, "\0\0");
+  assert.equal(reason(), "a machine crash emptied its record");
+  fs.writeFileSync(record, named);
+  AuthoredLock.rewriteOwner(lock, {
+    hostname: "elsewhere",
+    scope: "elsewhere",
+  });
+  assert.equal(looks(), 121);
+  assert.equal(lock.release(lease), true);
 }
 
 function mayRunTwice(directory: string): void {
