@@ -42,9 +42,11 @@ func TestLSPFormatBufferFormatsMissingDiskFile(t *testing.T) {
       "const value = await (\n  Promise.resolve(1)\n);\n",
     },
   } {
-    got := executeLSPFormatBufferAppliedTextForTest(t, root, uri, testCase.buffer, testCase.buffer)
-    if got != testCase.want {
-      t.Fatalf("phantom-file in-memory format mismatch:\nwant %q\ngot  %q", testCase.want, got)
-    }
+    t.Run(testCase.buffer, func(t *testing.T) {
+      got := executeLSPFormatBufferAppliedTextForTest(t, root, uri, testCase.buffer, testCase.buffer)
+      if got != testCase.want {
+        t.Errorf("phantom-file in-memory format mismatch:\nwant %q\ngot  %q", testCase.want, got)
+      }
+    })
   }
 }

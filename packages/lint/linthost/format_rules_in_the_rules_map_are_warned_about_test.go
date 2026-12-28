@@ -17,10 +17,9 @@ import (
 //     follows the block.
 //  3. Take the keys away under a resident check. Require that the next answer
 //     warns no more.
-//  4. Name an unknown lint rule. Require that format, which runs no lint rule,
-//     says nothing.
-//  5. Declare a plugin of the namespace `format`. Require that the key is not
-//     taken for a rule that this binary lacks.
+//  4. Name an unknown lint rule, and require that format, which runs no lint rule,
+//     says nothing. Declare a plugin of the namespace `format`, and require that
+//     the key is not taken for a rule that this binary lacks.
 //
 // @evidence contracts/testing.md#behavioral-verification The three commands and the resident state read one project from disk; their exact stderr and the formatted source are compared.
 // @evidence contracts/testing.md#independent-expectations The warnings and the source with its semicolon are authored. The block asks for the semicolon that the ignored key refuses.

@@ -2,6 +2,7 @@ package linthost
 
 import (
   "context"
+  "fmt"
   "path/filepath"
   "testing"
 
@@ -44,43 +45,44 @@ func TestProgramFileRulesBorrowTheAssignedChecker(t *testing.T) {
     checkers int
     single   bool
   }{{4, false}, {4, true}, {1, false}} {
-    single := pool.single
-    engine := NewEngine(RuleConfig{name: SeverityWarn})
-    prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
-      checkers: pool.checkers, singleThreaded: single, needsRuleChecker: engine.needsStandalone,
-    })
-    if err != nil || len(diags) != 0 || prog == nil {
-      t.Fatalf("load (single=%v): program=%v diagnostics=%v error=%v", single, prog, diags, err)
-    }
-    defer prog.close()
-    if prog.checker != nil {
-      t.Fatal("built-in file rule created a standalone checker")
-    }
-    if got := prog.programDiagnostics(); len(got) != 1 || got[0].Code() != 2322 {
-      t.Fatalf("want only the invalid assignment diagnostic, got %v", got)
-    }
-    files := prog.userSourceFiles()
-    want := make(map[*shimast.SourceFile]*shimchecker.Checker, len(files))
-    for _, file := range files {
-      checker, release := prog.tsProgram.GetTypeCheckerForFileExclusive(context.Background(), file)
-      want[file] = checker
-      release()
-    }
-    for kind, rules := range engine.rules {
-      for i, rule := range rules {
-        if rule.Name() == name {
-          engine.rules[kind][i] = checkerAffinityRule{Rule: rule, t: t, want: want}
+    t.Run(fmt.Sprintf("checkers=%d single=%t", pool.checkers, pool.single), func(t *testing.T) {
+      engine := NewEngine(RuleConfig{name: SeverityWarn})
+      prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
+        checkers: pool.checkers, singleThreaded: pool.single, needsRuleChecker: engine.needsStandalone,
+      })
+      if err != nil || len(diags) != 0 || prog == nil {
+        t.Fatalf("load: program=%v diagnostics=%v error=%v", prog, diags, err)
+      }
+      defer prog.close()
+      if prog.checker != nil {
+        t.Error("built-in file rule created a standalone checker")
+      }
+      if got := prog.programDiagnostics(); len(got) != 1 || got[0].Code() != 2322 {
+        t.Errorf("want only the invalid assignment diagnostic, got %v", got)
+      }
+      files := prog.userSourceFiles()
+      want := make(map[*shimast.SourceFile]*shimchecker.Checker, len(files))
+      for _, file := range files {
+        checker, release := prog.tsProgram.GetTypeCheckerForFileExclusive(context.Background(), file)
+        want[file] = checker
+        release()
+      }
+      for kind, rules := range engine.rules {
+        for i, rule := range rules {
+          if rule.Name() == name {
+            engine.rules[kind][i] = checkerAffinityRule{Rule: rule, t: t, want: want}
+          }
         }
       }
-    }
-    got := prog.runLintCycle(engine)
-    if len(got) != 2 || got[0].File != files[0] || got[1].File != files[2] ||
-      got[0].Rule != name || got[1].Rule != name || got[0].Severity != SeverityWarn || got[1].Severity != SeverityWarn {
-      t.Fatalf("want await warnings in a.ts and c.ts in source order, got %v", got)
-    }
-    for _, file := range files {
-      _, release := prog.tsProgram.GetTypeCheckerForFileExclusive(context.Background(), file)
-      release()
-    }
+      got := prog.runLintCycle(engine)
+      if len(got) != 2 || got[0].File != files[0] || got[1].File != files[2] ||
+        got[0].Rule != name || got[1].Rule != name || got[0].Severity != SeverityWarn || got[1].Severity != SeverityWarn {
+        t.Errorf("want await warnings in a.ts and c.ts in source order, got %v", got)
+      }
+      for _, file := range files {
+        _, release := prog.tsProgram.GetTypeCheckerForFileExclusive(context.Background(), file)
+        release()
+      }
+    })
   }
 }

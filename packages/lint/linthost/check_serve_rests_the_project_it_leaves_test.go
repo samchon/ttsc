@@ -20,9 +20,9 @@ import (
 //  2. Check beta. Alpha must hold another Program over the same files, and no
 //     standalone checker.
 //  3. Check alpha again without a change: no file is checked and no rule runs.
-//  4. Leave alpha before each of two edits. A changed body checks and lints its
-//     own file. A changed type also reaches the importer, where it is an error.
-//  5. Release alpha as the latest project, then check beta.
+//  4. Leave alpha before each of two edits, where a changed body checks and lints
+//     its own file and a changed type also reaches the importer, as an error.
+//     Release alpha as the latest project, then check beta.
 //
 // @evidence contracts/testing.md#behavioral-verification The request handler of the process answers every line. The Program each project holds, the counted checks, the recorded rule runs and the statuses are read after its answers.
 // @evidence contracts/testing.md#independent-expectations One project can be checked at a time, so one set of checkers suffices. The import graph of the fixture names the files that an edit reaches, and a string is no number.

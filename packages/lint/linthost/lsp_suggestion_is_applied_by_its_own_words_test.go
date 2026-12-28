@@ -23,9 +23,9 @@ var lspSuggestionRule = declareFileRule(projectResultFileRuleTestDouble{name: "l
 //     width, beside another finding, and ask for the actions of a cursor there,
 //     of a cursor before it and of one at the other finding.
 //  2. Apply the first one, and require its edit.
-//  3. Change one part of the choice at a time, and require no edit.
-//  4. Choose the suggestion whose edits exclude each other.
-//  5. Save another text of the document while the rule runs again.
+//  3. Change one part of the choice at a time, choose the suggestion whose edits
+//     exclude each other, and save another text of the document while the rule
+//     runs again. Require no edit each time.
 //
 // @evidence contracts/testing.md#behavioral-verification lsp-code-actions makes the choice and lsp-execute-command applies it, and the returned edit or null is compared.
 // @evidence contracts/testing.md#independent-expectations The inserted text and its place are authored in the rule of this test.

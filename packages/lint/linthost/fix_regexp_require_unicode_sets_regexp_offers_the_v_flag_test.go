@@ -39,33 +39,35 @@ func TestFixRegexpRequireUnicodeSetsRegexpOffersTheVFlag(t *testing.T) {
     },
   }
   for _, tc := range cases {
-    _, _, findings := runRuleFindingsSnapshot(
-      t,
-      "regexp/require-unicode-sets-regexp",
-      tc.source,
-      nil,
-    )
-    if len(findings) != 1 {
-      t.Fatalf("%q: findings = %d, want 1", tc.source, len(findings))
-    }
-    finding := findings[0]
-    if len(finding.Fix) != 0 || len(finding.Suggestions) != 1 {
-      t.Fatalf("%q: fixes=%d suggestions=%+v", tc.source, len(finding.Fix), finding.Suggestions)
-    }
-    if finding.Suggestions[0].Title != tc.title {
-      t.Fatalf("%q: title = %q, want %q", tc.source, finding.Suggestions[0].Title, tc.title)
-    }
-    rewritten, applied := applyFindingFixesToText(
-      tc.source,
-      []*Finding{{Fix: finding.Suggestions[0].Edits}},
-    )
-    if applied != 1 || rewritten != tc.result {
-      t.Fatalf("%q: applied=%d\nwant %q\ngot  %q", tc.source, applied, tc.result, rewritten)
-    }
-    automatic, applied := applyFindingFixesToText(tc.source, findings)
-    if applied != 0 || automatic != tc.source {
-      t.Fatalf("%q: automatic edits applied=%d got %q", tc.source, applied, automatic)
-    }
+    t.Run(tc.title, func(t *testing.T) {
+      _, _, findings := runRuleFindingsSnapshot(
+        t,
+        "regexp/require-unicode-sets-regexp",
+        tc.source,
+        nil,
+      )
+      if len(findings) != 1 {
+        t.Fatalf("%q: findings = %d, want 1", tc.source, len(findings))
+      }
+      finding := findings[0]
+      if len(finding.Fix) != 0 || len(finding.Suggestions) != 1 {
+        t.Fatalf("%q: fixes=%d suggestions=%+v", tc.source, len(finding.Fix), finding.Suggestions)
+      }
+      if finding.Suggestions[0].Title != tc.title {
+        t.Errorf("%q: title = %q, want %q", tc.source, finding.Suggestions[0].Title, tc.title)
+      }
+      rewritten, applied := applyFindingFixesToText(
+        tc.source,
+        []*Finding{{Fix: finding.Suggestions[0].Edits}},
+      )
+      if applied != 1 || rewritten != tc.result {
+        t.Errorf("%q: applied=%d\nwant %q\ngot  %q", tc.source, applied, tc.result, rewritten)
+      }
+      automatic, applied := applyFindingFixesToText(tc.source, findings)
+      if applied != 0 || automatic != tc.source {
+        t.Errorf("%q: automatic edits applied=%d got %q", tc.source, applied, automatic)
+      }
+    })
   }
 
   assertRuleSkipsSource(

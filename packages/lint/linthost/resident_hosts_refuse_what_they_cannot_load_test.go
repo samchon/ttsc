@@ -18,15 +18,13 @@ import (
 // load, so the user who repairs the cause needs no restart.
 //
 //  1. Start each host with flags it cannot use.
-//  2. Ask the editor host for its lists and report a change without a file.
-//  3. Send compiler arguments that are no list, and an option that the compiler
-//     does not have. Then remove them, and require the finding of the document.
-//  4. Give both hosts a private config path that is not absolute, and the check
-//     host one that is missing, one the compiler refuses, and the tsconfig itself.
-//  5. Have the check host invalidate a project before its first load, check
-//     another one while the first has no Program, and take a change without a
-//     name. Require each count of loads.
-//  6. Check with the diagnostics flag.
+//  2. Send the editor host compiler arguments that are no list, an option that the
+//     compiler does not have and a private config path that is not absolute.
+//     Repair each, and require the finding of the document.
+//  3. Give the check host each kind of private config that it cannot load, before
+//     its first load and beside another project, then the tsconfig itself.
+//  4. Require each count of loads, also for a change that names no file, and the
+//     summary of the diagnostics flag.
 //
 // @evidence contracts/testing.md#behavioral-verification The loops and the request handlers of both hosts answer authored requests, and their codes, messages and load counts are read.
 // @evidence contracts/testing.md#independent-expectations Each refusal names what the test broke. The authored var declaration gives the finding of a project that loads.

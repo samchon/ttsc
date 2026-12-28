@@ -33,32 +33,32 @@ func TestProjectRuleReportsPerFindingSeverity(t *testing.T) {
     cycle := registry.newEngine(RuleConfig{name: outer}, false).evaluateProject(publicrule.ProjectIdentity{}, nil, nil)
     result := cycle.results.ProjectResult(name)
     if result.Status != publicrule.ProjectRuleFailed || len(result.Findings) != 3 {
-      t.Fatalf("unexpected result: %#v", result)
+      t.Errorf("unexpected result under severity %v: %#v", outer, result)
     }
     expected := map[string]Severity{"inherited": outer, "warning": SeverityWarn, "duplicate": SeverityError}
     seen := map[string]bool{}
     for _, finding := range result.Findings {
       severity, ok := expected[finding.Message]
       if !ok || seen[finding.Message] || Severity(finding.Severity) != severity {
-        t.Fatalf("wrong snapshot severity: %#v", finding)
+        t.Errorf("wrong snapshot severity under severity %v: %#v", outer, finding)
       }
       seen[finding.Message] = true
     }
     finalized := cycle.finalize()
     if len(finalized) != 3 {
-      t.Fatalf("finalization lost or duplicated findings: %+v", finalized)
+      t.Errorf("finalization lost or duplicated findings under severity %v: %+v", outer, finalized)
     }
     seen = map[string]bool{}
     for _, finding := range finalized {
       severity, ok := expected[finding.Message]
       if !ok || seen[finding.Message] || finding.Severity != severity || finding.Rule != name || finding.File != nil || finding.engineFailure {
-        t.Fatalf("wrong finalized severity: %#v", finding)
+        t.Errorf("wrong finalized severity under severity %v: %#v", outer, finding)
       }
       seen[finding.Message] = true
     }
   }
   if findings := registry.newEngine(RuleConfig{name: SeverityOff}, false).Run(nil, nil); len(findings) != 0 {
-    t.Fatalf("off rule reported: %#v", findings)
+    t.Errorf("off rule reported: %#v", findings)
   }
   warning := contributedRegistry(t, nil, projectRuleTestDouble{name: name, check: func(ctx *publicrule.ProjectContext) {
     ctx.ReportSeverity(publicrule.SeverityWarn, "warning only")

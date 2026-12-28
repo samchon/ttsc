@@ -22,10 +22,10 @@ import (
 // from half a project.
 //
 //  1. Copy a tree with linked, looping, nested, sealed and unreadable entries.
-//  2. Compare the names in the copy, and read a nested dependency through it.
-//  3. Occupy the place of an entry in the copy, one at a time.
-//  4. Ask the file system of a copy for paths in it, beside it and above it.
-//  5. Create the copy without any private temporary folder, and of a project whose
+//     Compare the names in the copy, and read a nested dependency through it.
+//  2. Occupy the place of an entry in the copy, one at a time.
+//  3. Ask the file system of a copy for paths in it, beside it and above it.
+//  4. Create the copy without any private temporary folder, and of a project whose
 //     paths leave no room for the longer ones of a copy.
 //
 // @evidence contracts/testing.md#behavioral-verification copyProjectTree, copyCommandProject and commandCopyFS run on an owned tree, and the listing of the copy, the read texts and the errors are compared.

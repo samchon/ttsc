@@ -29,11 +29,11 @@ var lspSettleRules = map[string]*fixtureFileRule{
 // that does not load is reported by the compiler already and ends in silence.
 //
 //  1. Run each command on the overlay and on the copy of one project.
-//  2. Let its rule edit the document again in every pass.
-//  3. Let it report a finding that has no edit.
-//  4. Let the copy lose its document while the rule runs.
-//  5. Select a tsconfig that does not parse, and a document that none selects.
-//  6. Send an unsaved document whose place on disk is a directory.
+//  2. Let its rule edit the document again in every pass, report a finding that has
+//     no edit, or remove the document of the copy.
+//  3. Select a tsconfig that does not parse, a document that none selects, and an
+//     unsaved document whose place on disk is a directory.
+//  4. Require the code, the answer and the message of each, and untouched files.
 //
 // @evidence contracts/testing.md#behavioral-verification lsp-execute-command answers each request with the asserted code, answer and message, and the document on disk is read again.
 // @evidence contracts/testing.md#independent-expectations The rule grows its text without a bound, so only the limit of ten passes ends it. Every message names what the test did.

@@ -78,7 +78,7 @@ func TestCheckServeLoadsSiblingConfigsTogether(t *testing.T) {
     return nil
   })
   if !errors.Is(err, first) || len(loaded) != 1 || loaded[0] != four[0] {
-    t.Fatalf("loaded %d packages with %v, want the first with the error of the second", len(loaded), err)
+    t.Errorf("loaded %d packages with %v, want the first with the error of the second", len(loaded), err)
   }
 
   // A worker can reach an early package after a later one failed.
@@ -100,7 +100,7 @@ func TestCheckServeLoadsSiblingConfigsTogether(t *testing.T) {
       return map[int]error{1: first, 3: second}[i]
     })
     if !errors.Is(err, first) || len(loaded) != 1 || !slices.Equal(asked, row.asked) {
-      t.Fatalf("in the order %v: asked %v, loaded %d packages with %v", row.order, asked, len(loaded), err)
+      t.Errorf("in the order %v: asked %v, loaded %d packages with %v", row.order, asked, len(loaded), err)
     }
   }
 }

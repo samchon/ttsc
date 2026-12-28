@@ -29,7 +29,7 @@ func TestCompilerArgumentsPreserveInvocationContext(t *testing.T) {
   t.Setenv(tsgoArgsEnv, `["@args.rsp"]`)
   t.Setenv(tsgoArgsCwdEnv, a)
   normalized := func(value string) string { return filepath.ToSlash(filepath.Clean(value)) }
-  check := func(options loadProgramOptions, expected string) {
+  check := func(t *testing.T, options loadProgramOptions, expected string) {
     t.Helper()
     prog, diagnostics, err := loadProgram(b, "tsconfig.json", options)
     if err != nil || len(diagnostics) != 0 || prog == nil {
@@ -40,14 +40,16 @@ func TestCompilerArgumentsPreserveInvocationContext(t *testing.T) {
       t.Fatalf("wrong argument/project context: output=%q cwd=%q", prog.parsed.CompilerOptions().OutDir, prog.cwd)
     }
   }
-  check(loadProgramOptions{}, filepath.Join(a, "one"))
-  check(loadProgramOptions{tsgoArgs: []string{}}, filepath.Join(b, "configured"))
+  check(t, loadProgramOptions{}, filepath.Join(a, "one"))
+  check(t, loadProgramOptions{tsgoArgs: []string{}}, filepath.Join(b, "configured"))
   for _, raw := range []string{"[]", "null"} {
-    args, err := decodeTsgoArgs(raw)
-    if err != nil || args == nil {
-      t.Fatalf("explicit suppression %s: %v / %v", raw, args, err)
-    }
-    check(loadProgramOptions{tsgoArgs: args}, filepath.Join(b, "configured"))
+    t.Run("explicit suppression "+raw, func(t *testing.T) {
+      args, err := decodeTsgoArgs(raw)
+      if err != nil || args == nil {
+        t.Fatalf("decoded %v / %v", args, err)
+      }
+      check(t, loadProgramOptions{tsgoArgs: args}, filepath.Join(b, "configured"))
+    })
   }
   cache := newResidentProgramCache()
   defer cache.invalidate()
@@ -96,7 +98,7 @@ func TestCompilerArgumentsPreserveInvocationContext(t *testing.T) {
       }
     }
     if !found {
-      t.Fatalf("response file was omitted from reload declaration: %v", paths)
+      t.Errorf("response file was omitted from reload declaration: %v", paths)
     }
   }
   t.Setenv(tsgoArgsEnv, `["--outDir","three"]`)
@@ -106,7 +108,7 @@ func TestCompilerArgumentsPreserveInvocationContext(t *testing.T) {
     t.Fatal("changed argument/base reused the previous Program")
   }
   t.Setenv(tsgoArgsEnv, "null")
-  check(loadProgramOptions{}, filepath.Join(b, "configured"))
+  check(t, loadProgramOptions{}, filepath.Join(b, "configured"))
   empty := acquire()
   t.Setenv(tsgoArgsCwdEnv, a)
   if acquire() != empty {

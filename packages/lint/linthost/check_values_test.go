@@ -10,8 +10,8 @@ import "testing"
 //
 //  1. Run the rule over a block whose third line is `@access friend` and
 //     expect one finding on line 3.
-//  2. Run the rule over a block with `@access public` and expect none.
-//  3. Repeat for `protected`, `private` and `package` and expect none.
+//  2. Run the rule over a block with each of `public`, `protected`, `private` and
+//     `package` and expect none.
 //
 // @evidence contracts/testing.md#behavioral-verification assertJSDocRuleLines runs the registered jsdoc/check-values rule through NewEngine.Run over a parsed virtual TypeScript file. `@access friend` yields exactly one finding, with that rule at error severity, on line 3; `@access public`, `protected`, `private` and `package` each yield none.
 // @evidence contracts/testing.md#independent-expectations The JSDoc @access vocabulary is public, protected, private and package, so `friend` is invalid and `public` is valid. The literal sources and the expected line 3 follow from that vocabulary; the message text is not asserted.
@@ -24,8 +24,9 @@ func TestRuleJSDocCheckValues(t *testing.T) {
  */
 export const value = 1;
 `, 3)
-  assertJSDocRuleLines(t, "jsdoc/check-values", "/**\n * Explains the declaration.\n * @access public\n */\nexport function value(name: unknown): unknown { return name; }\n")
-  for _, access := range []string{"protected", "private", "package"} {
-    assertJSDocRuleLines(t, "jsdoc/check-values", "/**\n * Explains the declaration.\n * @access "+access+"\n */\nexport function value(name: unknown): unknown { return name; }\n")
+  for _, access := range []string{"public", "protected", "private", "package"} {
+    t.Run(access, func(t *testing.T) {
+      assertJSDocRuleLines(t, "jsdoc/check-values", "/**\n * Explains the declaration.\n * @access "+access+"\n */\nexport function value(name: unknown): unknown { return name; }\n")
+    })
   }
 }

@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "fmt"
   "path/filepath"
   "strings"
   "testing"
@@ -55,20 +56,22 @@ func TestFixReportsHowItsCascadeEnded(t *testing.T) {
       stderr: []string{"@ttsc/lint: fix cascade did not converge after 10 passes;", "another digit"},
     },
   } {
-    writeFile(t, main, "export const x = "+row.before+";\n")
-    args := []string{"fix", "--cwd", root, "--plugins-json", lintManifest(t)}
-    if row.verbose {
-      args = append(args, "--verbose")
-    }
-    code, stdout, stderr := runCommand(t, args)
-    if code != row.code || stdout != row.stdout || (len(row.stderr) == 0 && stderr != "") {
-      t.Errorf("%s verbose=%t: code=%d stdout=%q stderr=%q", row.before, row.verbose, code, stdout, stderr)
-    }
-    for _, part := range row.stderr {
-      if strings.Count(stderr, part) != 1 {
-        t.Errorf("%s: stderr %q does not name %q once", row.before, stderr, part)
+    t.Run(fmt.Sprintf("%s verbose=%t", row.before, row.verbose), func(t *testing.T) {
+      writeFile(t, main, "export const x = "+row.before+";\n")
+      args := []string{"fix", "--cwd", root, "--plugins-json", lintManifest(t)}
+      if row.verbose {
+        args = append(args, "--verbose")
       }
-    }
-    assertFileText(t, main, "export const x = "+row.after+";\n")
+      code, stdout, stderr := runCommand(t, args)
+      if code != row.code || stdout != row.stdout || (len(row.stderr) == 0 && stderr != "") {
+        t.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+      }
+      for _, part := range row.stderr {
+        if strings.Count(stderr, part) != 1 {
+          t.Errorf("stderr %q does not name %q once", stderr, part)
+        }
+      }
+      assertFileText(t, main, "export const x = "+row.after+";\n")
+    })
   }
 }

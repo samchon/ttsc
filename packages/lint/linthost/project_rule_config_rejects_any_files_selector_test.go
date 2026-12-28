@@ -36,11 +36,12 @@ func TestProjectRuleConfigRejectsAnyFilesSelector(t *testing.T) {
   for index, raw := range cases {
     store, err := parseExternalConfigStore(raw, t.TempDir())
     if err != nil {
-      t.Fatalf("case %d parse failed: %v", index, err)
+      t.Errorf("case %d parse failed: %v", index, err)
+      continue
     }
     _, err = store.ResolveProjectRules([]string{name})
     if err == nil || !strings.Contains(err.Error(), "cannot be configured in an entry with files") {
-      t.Fatalf("case %d should reject scoped project rule, got %v", index, err)
+      t.Errorf("case %d should reject scoped project rule, got %v", index, err)
     }
   }
 }

@@ -41,50 +41,55 @@ func TestFixSecurityDetectPseudoRandomBytesProvesAutomaticRename(t *testing.T) {
     "const crypto = require(\"crypto\");\nconst generate = crypto.randomBytes;\nconsole.log(generate);\n",
   )
 
-  for index, source := range []string{
-    "const bytes = crypto.pseudoRandomBytes(16);\nconsole.log(bytes);\n",
-    "let crypto = require(\"crypto\");\ncrypto = other;\ncrypto.pseudoRandomBytes(16);\n",
+  for _, row := range []struct{ name, source, suggested string }{
+    {
+      name:      "unbound",
+      source:    "const bytes = crypto.pseudoRandomBytes(16);\nconsole.log(bytes);\n",
+      suggested: "const bytes = crypto.randomBytes(16);\nconsole.log(bytes);\n",
+    },
+    {
+      name:      "replaced require",
+      source:    "let crypto = require(\"crypto\");\ncrypto = other;\ncrypto.pseudoRandomBytes(16);\n",
+      suggested: "let crypto = require(\"crypto\");\ncrypto = other;\ncrypto.randomBytes(16);\n",
+    },
   } {
-    _, _, findings := runRuleFindingsSnapshot(t, "security/detect-pseudoRandomBytes", source, nil)
-    if len(findings) != 1 {
-      t.Fatalf("findings = %d, want 1 (%+v)", len(findings), findings)
-    }
-    finding := findings[0]
-    if len(finding.Fix) != 0 || len(finding.Suggestions) != 1 {
-      t.Fatalf("fix=%+v suggestions=%+v, want suggestion only", finding.Fix, finding.Suggestions)
-    }
-    if finding.Suggestions[0].Title != "Replace with `crypto.randomBytes`." {
-      t.Fatalf("suggestion title = %q", finding.Suggestions[0].Title)
-    }
-    automatic, applied := applyFindingFixesToText(source, findings)
-    if applied != 0 || automatic != source {
-      t.Fatalf("automatic edits changed source: applied=%d source=%q", applied, automatic)
-    }
-    suggested, applied := applyFindingFixesToText(
-      source,
-      []*Finding{{Fix: finding.Suggestions[0].Edits}},
-    )
-    if applied != 1 || !strings.Contains(suggested, "crypto.randomBytes") {
-      t.Fatalf("suggested edit: applied=%d source=%q", applied, suggested)
-    }
-    exactSuggestion := []string{
-      "const bytes = crypto.randomBytes(16);\nconsole.log(bytes);\n",
-      "let crypto = require(\"crypto\");\ncrypto = other;\ncrypto.randomBytes(16);\n",
-    }[index]
-    if suggested != exactSuggestion {
-      t.Fatalf("suggestion changed unrelated source:\nwant %q\ngot %q", exactSuggestion, suggested)
-    }
-    if !strings.HasSuffix(finding.Message, "Use `crypto.randomBytes` instead.") {
-      t.Fatalf("message = %q", finding.Message)
-    }
+    t.Run(row.name, func(t *testing.T) {
+      _, _, findings := runRuleFindingsSnapshot(t, "security/detect-pseudoRandomBytes", row.source, nil)
+      if len(findings) != 1 {
+        t.Fatalf("findings = %d, want 1 (%+v)", len(findings), findings)
+      }
+      finding := findings[0]
+      if len(finding.Fix) != 0 || len(finding.Suggestions) != 1 {
+        t.Fatalf("fix=%+v suggestions=%+v, want suggestion only", finding.Fix, finding.Suggestions)
+      }
+      if finding.Suggestions[0].Title != "Replace with `crypto.randomBytes`." {
+        t.Errorf("suggestion title = %q", finding.Suggestions[0].Title)
+      }
+      automatic, applied := applyFindingFixesToText(row.source, findings)
+      if applied != 0 || automatic != row.source {
+        t.Errorf("automatic edits changed source: applied=%d source=%q", applied, automatic)
+      }
+      suggested, applied := applyFindingFixesToText(
+        row.source,
+        []*Finding{{Fix: finding.Suggestions[0].Edits}},
+      )
+      if applied != 1 || suggested != row.suggested {
+        t.Errorf("suggested edit: applied=%d\nwant %q\ngot  %q", applied, row.suggested, suggested)
+      }
+      if !strings.HasSuffix(finding.Message, "Use `crypto.randomBytes` instead.") {
+        t.Errorf("message = %q", finding.Message)
+      }
+    })
   }
 
-  for _, source := range []string{
-    "const bytes = crypto.randomBytes(16);\nconsole.log(bytes);\n",
-    "const bytes = weakRandom.pseudoRandomBytes(16);\nconsole.log(bytes);\n",
-    "const crypto = { pseudoRandomBytes: (size: number) => size };\ncrypto.pseudoRandomBytes(16);\n",
-    "import * as crypto from \"node:crypto\";\nfunction generate(crypto: { pseudoRandomBytes(size: number): number }) {\n  return crypto.pseudoRandomBytes(16);\n}\nconsole.log(generate);\n",
+  for _, row := range []struct{ name, source string }{
+    {"successor", "const bytes = crypto.randomBytes(16);\nconsole.log(bytes);\n"},
+    {"another object", "const bytes = weakRandom.pseudoRandomBytes(16);\nconsole.log(bytes);\n"},
+    {"local object", "const crypto = { pseudoRandomBytes: (size: number) => size };\ncrypto.pseudoRandomBytes(16);\n"},
+    {"parameter", "import * as crypto from \"node:crypto\";\nfunction generate(crypto: { pseudoRandomBytes(size: number): number }) {\n  return crypto.pseudoRandomBytes(16);\n}\nconsole.log(generate);\n"},
   } {
-    assertRuleSkipsSource(t, "security/detect-pseudoRandomBytes", source)
+    t.Run(row.name, func(t *testing.T) {
+      assertRuleSkipsSource(t, "security/detect-pseudoRandomBytes", row.source)
+    })
   }
 }

@@ -8,6 +8,13 @@ import (
 // TestLSPBanTsCommentSuggestionPreservesCRLFBlock verifies quickfix.ttsc
 // rewrites only the directive inside a block comment above a real type error.
 //
+// The directive stands on the last line of a block whose lines end in CRLF, so a
+// fix that writes the comment again would lose the header or its line ends.
+//
+//  1. Ask for the quick fixes of the directive's line.
+//  2. Require the one suggestion with its title, kind and command.
+//  3. Execute it, and require the text with the other directive alone.
+//
 // @evidence contracts/testing.md#behavioral-verification Fingerprint-bound quickfix changes only ts-ignore to ts-expect-error in a CRLF block above a real type error.
 // @evidence contracts/testing.md#independent-expectations Authored complete CRLF text retains the header, description, erroneous assignment and stringify call; literal title and command independently constrain discovery.
 // @evidence contracts/testing.md#distinguishing-cases A block directive with a description and CRLF detects whole-comment or line-ending replacement; the suggestion-only fix-all host owns automatic-application rejection.

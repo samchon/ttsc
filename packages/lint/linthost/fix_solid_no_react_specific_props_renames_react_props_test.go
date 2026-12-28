@@ -45,7 +45,7 @@ func TestFixSolidNoReactSpecificPropsRenamesReactProps(t *testing.T) {
   } {
     got, applied := runFixSnapshotFile(t, "solid/no-react-specific-props", "main.tsx", kept)
     if applied != 0 || got != kept {
-      t.Fatalf("%d fixes rewrote %q to %q, want none", applied, kept, got)
+      t.Errorf("%d fixes rewrote %q to %q, want none", applied, kept, got)
     }
   }
 
@@ -61,7 +61,7 @@ func TestFixSolidNoReactSpecificPropsRenamesReactProps(t *testing.T) {
       nil,
     )
     if len(findings) != 0 {
-      t.Fatalf("expected zero findings for %q, got %d (%+v)", negative, len(findings), findings)
+      t.Errorf("expected zero findings for %q, got %d (%+v)", negative, len(findings), findings)
     }
   }
 }

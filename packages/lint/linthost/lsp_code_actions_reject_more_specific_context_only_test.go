@@ -10,9 +10,9 @@ import "testing"
 // `source.fixAll.ttsc` action, so @ttsc/lint must not expose a whole-file edit
 // under a more specific request.
 //
-// 1. Build a context.only payload for a kind below @ttsc/lint's fix-all kind.
-// 2. Ask whether `source.fixAll.ttsc` is accepted.
-// 3. Assert the broader action is rejected.
+//  1. Ask for the kinds above `source.fixAll.ttsc` and for the kind itself, and
+//     require that the action is offered.
+//  2. Ask for a sibling and for a kind below it, and require that it is not.
 //
 // @evidence contracts/testing.md#behavioral-verification acceptsActionKind accepts broad and exact source prefixes while rejecting a deeper requested kind and an unrelated sibling.
 // @evidence contracts/testing.md#independent-expectations Authored true/false prefix expectations follow the LSP directional CodeActionKind contract rather than copying action-filter output.
@@ -25,13 +25,13 @@ func TestLSPCodeActionsRejectMoreSpecificContextOnly(t *testing.T) {
     `{"only":["source.fixAll.ttsc"]}`,
   } {
     if !acceptsActionKind(context, "source.fixAll.ttsc") {
-      t.Fatalf("broader or exact request rejected the owned action: %s", context)
+      t.Errorf("broader or exact request rejected the owned action: %s", context)
     }
   }
   if acceptsActionKind(`{"only":["source.fixAll.other"]}`, "source.fixAll.ttsc") {
-    t.Fatal("unrelated sibling kind admitted the owned action")
+    t.Error("unrelated sibling kind admitted the owned action")
   }
   if acceptsActionKind(`{"only":["source.fixAll.ttsc.extra"]}`, "source.fixAll.ttsc") {
-    t.Fatal("broader source.fixAll.ttsc action was accepted for a more specific request")
+    t.Error("broader source.fixAll.ttsc action was accepted for a more specific request")
   }
 }
