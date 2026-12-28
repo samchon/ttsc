@@ -19,7 +19,6 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
@@ -73,65 +72,40 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     return 2
   }
   engine.SetSerial(opts.singleThreaded)
-  load := loadProgramOptions{
-    needsRuleChecker: engine.needsStandalone,
-    parsedFiles:      shimcompiler.NewParsedFileCache(),
-  }
-  prog, code := loadFixProgram(opts, load, stderr)
-  if code != 0 {
-    return code
-  }
-  defer func() {
-    if prog != nil {
-      prog.close()
-    }
-  }()
-
-  totalFixes := 0
-  state := &LoadedProgramCheckState{}
-
   // `ttsc fix` applies edits from BOTH lint-class rules and
   // format-class rules. The dual `ttsc format` subcommand exists for
   // the format-only path; fix is the "run everything" entry point so
   // users don't have to chain two invocations. The engine emits both
   // kinds of findings in one pass, and fixesOfPass orders them.
-  workers := lintWorkers()
-  if opts.singleThreaded {
-    workers = 1
+  //
+  // Fix reads the whole lint scope because it prints diagnostics once the
+  // cascade settles, and writes only the project's own files: an imported
+  // source reaches the report below, never the disk.
+  cascade, code := openProjectCascade(opts, engine, (*program).runLintCycle, (*program).projectWritableFindings, stderr)
+  if code != 0 {
+    return code
   }
+  defer cascade.close()
+
+  totalFixes := 0
   cascadeConverged := false
   var refused []corruptedFormat
   var finalFindings []*Finding
   for pass := 0; pass < maxFixPasses; pass++ {
-    engine.resetUnknownDirectives()
-    state.prepareLintCycle(prog, engine, nil)
-    // Fix reads the whole lint scope because it prints diagnostics once the
-    // cascade settles, and writes only the project's own files: an imported
-    // source reaches the report below, never the disk.
-    findings := prog.runLintCycle(engine)
-    state.finishLintCycle(prog)
-    // A file with a syntax error keeps its text: its tree is a guess, and the
-    // error is reported below beside its findings.
-    var fixes []*Finding
-    fixes, refused = fixesOfPass(parsedFormatFindings(prog.projectWritableFindings(findings)), workers)
-    fixed, moved, err := applyFindingFixes(fixes, nil)
+    result, err := cascade.pass(nil)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return 3
     }
-    if len(moved) == 0 {
+    refused = result.refused
+    if len(result.moved) == 0 {
       cascadeConverged = true
-      finalFindings = findings
+      finalFindings = result.found
       break
     }
-    totalFixes += fixed
-    state.followChanges(true, moved)
-    if !refreshCascadeProgram(prog, moved) {
-      prog, code = reloadFixProgram(prog, opts, load, stderr)
-      if code != 0 {
-        return code
-      }
-      state.clearResidentLintState()
+    totalFixes += result.edits
+    if code := cascade.follow(result.moved); code != 0 {
+      return code
     }
   }
   if !cascadeConverged {
@@ -153,13 +127,13 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   var astDiags []*shimast.Diagnostic
   var lintDiags []*shimdw.LintDiagnostic
   if cascadeConverged {
-    // The final pass wrote zero edits, so prog and engine state are unchanged
-    // and finalFindings already hold the complete lint diagnostics.
-    astDiags = prog.programDiagnostics()
+    // The final pass wrote zero edits, so the Program and engine state are
+    // unchanged and finalFindings already hold the complete lint diagnostics.
+    astDiags = cascade.prog.programDiagnostics()
     lintDiags = findingsToLintDiagnostics(finalFindings)
   } else {
     engine.resetUnknownDirectives()
-    astDiags, lintDiags = collectDiagnostics(prog, engine)
+    astDiags, lintDiags = collectDiagnostics(cascade.prog, engine)
   }
   warnUnknownRules(stderr, engine.UnknownRules())
   // The report covers the whole Program at the text now on disk, so the
@@ -225,14 +199,6 @@ func loadFixProgram(opts *subcommandOpts, options loadProgramOptions, stderr io.
     return nil, 2
   }
   return prog, 0
-}
-
-// reloadFixProgram closes `current` and loads a fresh program from disk.
-// Used between cascade passes so the engine sees edits applied in the
-// previous pass rather than stale in-memory AST nodes.
-func reloadFixProgram(current *program, opts *subcommandOpts, options loadProgramOptions, stderr io.Writer) (*program, int) {
-  current.close()
-  return loadFixProgram(opts, options, stderr)
 }
 
 // refreshCascadeProgram moves prog to the files this pass found moved. Every

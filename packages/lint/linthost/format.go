@@ -9,8 +9,6 @@ import (
   "slices"
   "sort"
   "sync"
-
-  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 )
 
 // maxFormatPasses bounds the format cascade for the same reason
@@ -105,26 +103,14 @@ func newFormatEngine(rules RuleResolver, cwd string) (*Engine, error) {
 // Such a rule can read types, project results and other files, so every pass
 // lints the project over one Program that holds what the passes before wrote.
 func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (formatOutcome, int) {
-  load := loadProgramOptions{
-    needsRuleChecker: engine.needsStandalone,
-    parsedFiles:      shimcompiler.NewParsedFileCache(),
-  }
-  prog, code := loadFixProgram(opts, load, stderr)
+  editable := func(_ *program, found []*Finding) []*Finding { return filterFormatFindings(found) }
+  cascade, code := openProjectCascade(opts, engine, (*program).runWriteScopedCycle, editable, stderr)
   if code != 0 {
     return formatOutcome{}, code
   }
-  defer func() {
-    if prog != nil {
-      prog.close()
-    }
-  }()
+  defer cascade.close()
 
   outcome := formatOutcome{}
-  workers := lintWorkers()
-  if opts.singleThreaded {
-    workers = 1
-  }
-  state := &LoadedProgramCheckState{}
   var previous map[string]formatWrite
   for pass := 1; pass <= maxFormatPasses; pass++ {
     // A repeated file alone cannot terminate the cascade because a
@@ -133,22 +119,18 @@ func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
     if pass >= maxFormatPasses-1 {
       writes = make(map[string]formatWrite)
     }
-    state.prepareLintCycle(prog, engine, nil)
-    found := prog.runWriteScopedCycle(engine)
-    outcome.failures = formatRuleFailures(found)
+    result, err := cascade.pass(writes)
+    outcome.failures = formatRuleFailures(result.found)
     // A refused file keeps its text, so the last pass names every one of them.
-    var findings []*Finding
-    findings, outcome.corrupted = fixesOfPass(parsedFormatFindings(filterFormatFindings(found)), workers)
-    state.finishLintCycle(prog)
-    fixed, written, err := applyFindingFixes(findings, writes)
+    outcome.corrupted = result.refused
     if err != nil {
       outcome.failed = err
       return outcome, 0
     }
-    if len(written) == 0 {
+    if len(result.moved) == 0 {
       break
     }
-    outcome.edits += fixed
+    outcome.edits += result.edits
     if pass == maxFormatPasses {
       for _, path := range slices.Sorted(maps.Keys(writes)) {
         last, prior := writes[path], previous[path]
@@ -164,15 +146,11 @@ func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
       }
     }
     previous = writes
-    state.followChanges(true, written)
-    if !refreshCascadeProgram(prog, written) {
-      prog, code = reloadFixProgram(prog, opts, load, stderr)
-      if code != 0 {
-        return formatOutcome{}, code
-      }
-      state.clearResidentLintState()
+    if code := cascade.follow(result.moved); code != 0 {
+      return formatOutcome{}, code
     }
   }
+  prog := cascade.prog
   for i := range outcome.corrupted {
     outcome.corrupted[i].path = absoluteProjectPath(opts.cwd, outcome.corrupted[i].path)
   }
