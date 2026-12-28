@@ -618,6 +618,15 @@ export class WatchTopology {
   private readonly inspectDirectory: typeof inspectCreatedDirectory;
 
   /**
+   * What opens every watch. The system calls the listeners, so each of them is
+   * an `attempt`. An event that is lost there can name a config or a plugin
+   * source as well as a member, so its loss reloads all of them
+   * (samchon/ttsc#3978).
+   */
+  private readonly openDirectoryWatch: typeof watchDirectory;
+  private readonly openFileWatch: FilesystemWatch;
+
+  /**
    * A report whose members' links wait to be followed
    * (`followReportedMembers`), with the start of the earliest build among
    * them.
@@ -665,8 +674,8 @@ export class WatchTopology {
   public constructor(
     private readonly options: WatchTopologyOptions,
     private readonly callbacks: WatchTopologyCallbacks,
-    private readonly openDirectoryWatch: typeof watchDirectory = watchDirectory,
-    private readonly openFileWatch: FilesystemWatch = watchFilesystem,
+    openDirectoryWatch: typeof watchDirectory = watchDirectory,
+    openFileWatch: FilesystemWatch = watchFilesystem,
     private readonly readDirectory: typeof fs.readdirSync = fs.readdirSync,
     private readonly getCompilerInputs: typeof listCompilerInputs = listCompilerInputs,
     private readonly observeCaseSensitivity: typeof createCaseSensitivityObservations = createCaseSensitivityObservations,
@@ -680,6 +689,27 @@ export class WatchTopology {
       options.env?.TTSC_WATCH_DEBUG_INPUTS ??
       process.env.TTSC_WATCH_DEBUG_INPUTS,
     );
+    this.openDirectoryWatch = (location, recursive, listener) =>
+      this.hearFailures(
+        location,
+        openDirectoryWatch(location, recursive, (event, filename, gap) =>
+          this.attempt(() => listener(event, filename, gap), location, true),
+        ),
+      );
+    // Text stands for both kinds of names. Nothing here looks at one.
+    this.openFileWatch = ((
+      location: fs.PathLike,
+      options: { persistent: true },
+      listener: (event: string, filename: string | null) => void,
+    ) => {
+      const place = String(location);
+      return this.hearFailures(
+        place,
+        openFileWatch(location, options, (event, filename) =>
+          this.attempt(() => listener(event, filename), place, true),
+        ),
+      );
+    }) as FilesystemWatch;
     this.beginLexicalTransaction();
     const read = snapshots.readEntries;
     this.inspectDirectory =
@@ -1168,18 +1198,35 @@ export class WatchTopology {
    * fail any lookup, so the failure is told as a loss instead of ending the
    * watch (samchon/ttsc#3803).
    *
+   * @param reload Set where what stays unheard can change what a build runs
+   *   with, such as a config or a plugin source.
    * @returns What it decided, or undefined after a failure.
    */
   private attempt<T>(
     decide: () => T,
     location: string = this.options.tsconfig ?? this.options.cwd,
+    reload?: true,
   ): T | undefined {
     try {
       return decide();
     } catch (error) {
-      if (!this.closed) this.lose(location, error);
+      if (!this.closed) this.lose(location, error, reload);
       return undefined;
     }
+  }
+
+  /** The same watch, whose failure is decided in an `attempt` too. */
+  private hearFailures(
+    location: string,
+    watcher: DirectoryWatcher,
+  ): DirectoryWatcher {
+    return {
+      close: () => watcher.close(),
+      on: (event, listener) =>
+        watcher.on(event, (error) =>
+          this.attempt(() => listener(error), location, true),
+        ),
+    };
   }
 
   /**
@@ -6164,18 +6211,24 @@ export class WatchTopology {
     const immediate = setImmediate(() => {
       this.pluginAliasRetry = undefined;
       if (this.closed) return;
-      this.beginLexicalTransaction();
-      // A link move can precede the new subscription and leave no child
-      // entries to replay. Compare the declaration against its old state.
-      for (const input of this.extraInputs)
-        if (aliases.has(input)) this.recordPluginNotification(input, input);
-      if (
-        this.pluginNotificationsScheduled ||
-        this.pendingPluginNotifications.size === 0
-      )
-        return;
-      this.pluginNotificationsScheduled = true;
-      this.decidePluginNotifications(false);
+      this.attempt(
+        () => {
+          this.beginLexicalTransaction();
+          // A link move can precede the new subscription and leave no child
+          // entries to replay. Compare the declaration against its old state.
+          for (const input of this.extraInputs)
+            if (aliases.has(input)) this.recordPluginNotification(input, input);
+          if (
+            this.pluginNotificationsScheduled ||
+            this.pendingPluginNotifications.size === 0
+          )
+            return;
+          this.pluginNotificationsScheduled = true;
+          this.decidePluginNotifications(false);
+        },
+        undefined,
+        true,
+      );
     });
     this.pluginAliasRetry = { aliases, immediate };
   }
@@ -7755,10 +7808,10 @@ export class WatchTopology {
     const doubted = new Set(this.doubtedPlugins);
     this.doubtedPlugins.clear();
     const reported = new Set<string>();
-    for (const input of this.extraInputs) {
+    const decide = (input: string): void => {
       const key = this.pathKey(input);
       const locations = pending.get(key);
-      if (locations === undefined) continue;
+      if (locations === undefined) return;
       const state = pluginInputState(
         input,
         this.pluginInputIdentities,
@@ -7774,13 +7827,17 @@ export class WatchTopology {
         this.lookAgain("plugin", input, () =>
           this.notePluginNotification(input),
         );
-      if (!moved) continue;
+      if (!moved) return;
       for (const location of locations) {
         if (reported.has(location)) continue;
         reported.add(location);
         this.callbacks.onInputChange({ kind: "plugin", path: location });
       }
-    }
+    };
+    // What was noted for an input that fails is gone, so its plugin is loaded
+    // again. The others are still compared.
+    for (const input of this.extraInputs)
+      this.attempt(() => decide(input), input, true);
   }
 
   /**

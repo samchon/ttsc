@@ -138,6 +138,17 @@
     "failures": ["a published answer: value"]
   },
   {
+    "issue": 3978,
+    "tests": [
+      "tests/test-ttsc/src/features/watch/test_a_watch_goes_on_after_the_listener_of_an_event_fails.ts"
+    ],
+    "with": ["tests/test-ttsc/src/internal/openRefusingWatch.ts"],
+    "failures": [
+      "an event of a plugin source",
+      "an ended watch of a plugin source"
+    ]
+  },
+  {
     "issue": 3980,
     "tests": [
       "tests/test-ttsc/src/features/watch/test_a_failed_refresh_names_the_listing_before_a_second_failure.ts"
