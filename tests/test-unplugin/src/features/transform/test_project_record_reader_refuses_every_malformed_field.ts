@@ -61,7 +61,7 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
   const complete = {
     compilerArguments: { identity: hash, runExternalCode: true },
     dependencies: ["/root/lib.d.ts"],
-    environmentInputs: { MODE: null },
+    environmentInputs: { MODE: hash },
     globals: ["/root/env.d.ts"],
     inputs: {
       folder: { identity: "id", missing: true, unavailable: "not-file" },
@@ -156,7 +156,14 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     compilerArguments: dictionary,
     "compilerArguments.runExternalCode": flag,
     dependencies: list,
-    environmentInputs: dictionary,
+    // An older version kept the value itself, or null for an unset variable.
+    environmentInputs: [
+      ...dictionary,
+      { MODE: "production" },
+      { MODE: null },
+      { MODE: hash.toUpperCase() },
+      { "": hash },
+    ],
     globals: list,
     "inputs.gone.unavailable": ["elsewhere", null, true],
     "inputs.host.state": dictionary,

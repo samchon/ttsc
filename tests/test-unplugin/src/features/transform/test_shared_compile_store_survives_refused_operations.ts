@@ -13,12 +13,12 @@ import { createSharedCompileStore } from "../../internal/shared-compile/createSh
  * manifest under the same name would then answer for the newer compile.
  *
  * 1. Refuse the rename of a manifest once, then twice.
- * 2. Damage eight manifests in one way each, and publish another state.
+ * 2. Damage nine manifests in one way each, and publish another state.
  * 3. Claim from a store that is a file.
  *
  * @evidence contracts/testing.md#behavioral-verification Real claims publish into real files. The supplied rename fails as the system would, and the manifests are read from the disk.
  * @evidence contracts/testing.md#independent-expectations Each publication names its publisher by a literal. Each damage breaks one rule of the format that the test spells out.
- * @evidence contracts/testing.md#distinguishing-cases One against two refusals, eight damages against a usable manifest, and a folder against a file.
+ * @evidence contracts/testing.md#distinguishing-cases One against two refusals, nine damages against a usable manifest, and a folder against a file.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over temporary stores. The refused operation is supplied, so every system runs every row.
  */
 export async function test_shared_compile_store_survives_refused_operations(): Promise<void> {
@@ -78,6 +78,7 @@ export async function test_shared_compile_store_survives_refused_operations(): P
       "no object": "null",
       "a list": "[]",
       "another format": JSON.stringify({ ...usable, format: 1 }),
+      "a format with plain values": JSON.stringify({ ...usable, format: 2 }),
       "no result": JSON.stringify({ ...usable, result: null }),
       "a list of texts": JSON.stringify({
         ...usable,

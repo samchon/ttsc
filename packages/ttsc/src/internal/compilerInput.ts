@@ -3,6 +3,7 @@
  * rules that decide which part of an input a compiler result depends on.
  */
 export * from "../compiler/internal/build/runtimeBuildEnvironment";
+export * from "../compiler/internal/input/EnvironmentInputDigests";
 export * from "../compiler/internal/input/compilerIncludeDirectories";
 export * from "../compiler/internal/input/compilerInputTextHash";
 export * from "../compiler/internal/input/environmentInputMismatch";

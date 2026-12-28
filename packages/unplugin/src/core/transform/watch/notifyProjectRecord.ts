@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { EnvironmentInputDigests } from "ttsc/internal/compiler-input";
 
 import { MANAGED_PROJECT_RECORDS } from "../../bridge/MANAGED_PROJECT_RECORDS";
 import { PROJECT_BATCH_MATCHERS } from "../../bridge/PROJECT_BATCH_MATCHERS";
@@ -447,7 +448,9 @@ function recordOf(
       ? {}
       : { compilerArguments: cached.compilerArguments }),
     ...(dependencies.length === 0 ? {} : { dependencies }),
-    ...(environmentInputs === undefined ? {} : { environmentInputs }),
+    ...(environmentInputs === undefined
+      ? {}
+      : { environmentInputs: EnvironmentInputDigests.of(environmentInputs) }),
     // A result without the list leaves the member out, which says it is unknown.
     ...(cached.result.type === "success" &&
     Array.isArray(cached.result.graph?.globals)

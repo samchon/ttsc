@@ -66,11 +66,13 @@ export interface TtscProjectRecord {
 
   /**
    * The environment variables the generation's plugins read through `ctx.Env`
-   * (the envelope's `environmentInputs`), with the value read or null when
-   * unset; absent when they read none. A later process proves each against its
-   * own compiler environment before the record may stand for the output.
+   * (the envelope's `environmentInputs`), each with a digest of the value read;
+   * absent when they read none. The value itself can be a token, so it stays
+   * out of the file (`EnvironmentInputDigests`, samchon/ttsc#3916). A later
+   * process proves each against its own compiler environment before the record
+   * may stand for the output.
    */
-  environmentInputs?: Record<string, string | null>;
+  environmentInputs?: Readonly<Record<string, string>>;
 
   /**
    * The files whose global declarations every module could use, as the

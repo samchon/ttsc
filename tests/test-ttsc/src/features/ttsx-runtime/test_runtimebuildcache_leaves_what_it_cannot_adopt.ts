@@ -169,6 +169,11 @@ export function test_runtimebuildcache_leaves_what_it_cannot_adopt(): void {
       { text: "build 2" },
     ],
     [
+      "the plain value of an environment input",
+      job((value) => (value.result.environmentInputs = { MODE: "on" })),
+      { text: "build 2" },
+    ],
+    [
       "an address no run makes",
       (parked) =>
         fs.renameSync(parked, path.join(path.dirname(parked), "foreign")),

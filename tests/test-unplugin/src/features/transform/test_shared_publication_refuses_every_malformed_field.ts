@@ -76,7 +76,7 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
     environment: "publisher",
     externalInputHashes: { "/lib": "x" },
     externalInputRealpaths: { "/gone": null, "/lib": "/real" },
-    format: 2,
+    format: 3,
     programGeneration: "host-1",
     result: {
       dependencies: { main: ["lib"] },
@@ -176,7 +176,7 @@ export async function test_shared_publication_refuses_every_malformed_field(): P
   const required: Record<string, readonly unknown[]> = {
     externalInputHashes: dictionary,
     externalInputRealpaths: dictionary,
-    format: [1, "2", null],
+    format: [1, 2, "3", null],
     result: dictionary,
     "result.diagnostics.0.category": [...text, "unknown"],
     "result.diagnostics.0.code": [null, {}, false],

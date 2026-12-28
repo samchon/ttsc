@@ -10,9 +10,11 @@ import {
   watchInputEvidenceMatchesBaseline,
 } from "@ttsc/unplugin/api";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import path from "node:path";
-import { windowsEnvironmentNames } from "ttsc/internal/compiler-input";
+import {
+  EnvironmentInputDigests,
+  windowsEnvironmentNames,
+} from "ttsc/internal/compiler-input";
 
 /** Config field carrying the wrapped worker transformer path to the adapter. */
 export const ORIGINAL_WORKER_TRANSFORMER_KEY =
@@ -138,10 +140,6 @@ function nativeEnvironmentName(
   return platform === "win32" ? name.toUpperCase() : name;
 }
 
-function environmentValueDigest(value: string | null): string {
-  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
-}
-
 function environmentDigests(
   environmentInputs: Readonly<Record<string, string | null>> | undefined,
   platform: NodeJS.Platform | undefined,
@@ -150,7 +148,7 @@ function environmentDigests(
   return Object.fromEntries(
     Object.entries(environmentInputs).map(([name, value]) => [
       nativeEnvironmentName(name, platform),
-      environmentValueDigest(value),
+      EnvironmentInputDigests.digest(value),
     ]),
   );
 }
@@ -181,7 +179,7 @@ function currentEnvironmentDigest(
             TTSC_TSGO_ARGS: inherited,
           }).TTSC_TSGO_ARGS
         : inherited;
-    digest = environmentValueDigest(value ?? null);
+    digest = EnvironmentInputDigests.digest(value ?? null);
     round.environment.set(name, digest);
   }
   return digest;

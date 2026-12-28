@@ -6,6 +6,7 @@ import path from "node:path";
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { environmentDigest } from "../../../../utils/src/internal/environmentDigest";
 
 /**
  * Verifies managed adoption walks a parked tree only to move it (#3552).
@@ -105,7 +106,7 @@ export function test_runtimebuildcache_scans_only_adoptable_parks(): void {
       const file = path.join(parked, "job.json");
       const job = JSON.parse(fs.readFileSync(file, "utf8"));
       delete job.checksum;
-      job.result.environmentInputs.MODE = "off";
+      job.result.environmentInputs.MODE = environmentDigest("off");
       job.checksum = crypto
         .createHash("sha256")
         .update(JSON.stringify(job))

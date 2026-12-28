@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
+import { EnvironmentInputDigests } from "ttsc/internal/compiler-input";
 
 import { normalizeGraphInputObservation } from "../transform/envelope/normalizeGraphInputObservation";
 import { InputStateHash } from "../transform/inputs/InputStateHash";
-import { isEnvironmentInputs } from "../transform/validation/isEnvironmentInputs";
 import type { TtscProjectRecord } from "./TtscProjectRecord";
 
 /**
@@ -58,7 +58,7 @@ export function readProjectRecordFile(
     (candidate.dependencies !== undefined &&
       !isStrings(candidate.dependencies)) ||
     (candidate.environmentInputs !== undefined &&
-      !isEnvironmentInputs(candidate.environmentInputs)) ||
+      !EnvironmentInputDigests.is(candidate.environmentInputs)) ||
     (candidate.globals !== undefined && !isStrings(candidate.globals)) ||
     (candidate.recoveryTree !== undefined &&
       !isRecoveryTree(candidate.recoveryTree)) ||

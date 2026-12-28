@@ -2,12 +2,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isMainThread, threadId } from "node:worker_threads";
+import { EnvironmentInputDigests } from "ttsc/internal/compiler-input";
 
 import { normalizeGraphInputObservation } from "../envelope/normalizeGraphInputObservation";
 import { compilerEnvironment } from "../tsconfig/compilerEnvironment";
 import { ProcessOwner } from "../utils/ProcessOwner";
-import { environmentInputMismatch } from "../validation/environmentInputMismatch";
-import { isEnvironmentInputs } from "../validation/isEnvironmentInputs";
 import { SharedCompilePayloads } from "./SharedCompilePayloads";
 import type { TtscSharedCompileClaim } from "./TtscSharedCompileClaim";
 import type { TtscSharedCompilePublication } from "./TtscSharedCompilePublication";
@@ -51,8 +50,12 @@ const KEPT_STORE_PUBLICATIONS = 32;
 /** Maximum extra manifest and payload bytes retained beyond live states. */
 const KEPT_STORE_BYTES = 256 * 1024 * 1024;
 
-/** Store format: a manifest names each module and map by its content key. */
-const FORMAT = 2;
+/**
+ * Store format: a manifest names each module and map by its content key, and
+ * keeps a digest for each environment variable. Format 2 kept the values, so a
+ * prune removes such a manifest like a damaged one (samchon/ttsc#3916).
+ */
+const FORMAT = 3;
 
 /**
  * Publishers mark `<publication>.<owner>`. A lazy reader also inserts the
@@ -343,11 +346,15 @@ export async function claimSharedCompile(
     }
     for (;;) {
       if (options.adopt) {
-        const published = await readPublication(store, publication, io);
+        const published = await readPublication(
+          store,
+          publication,
+          io,
+          options.environment,
+        );
         if (
           published !== undefined &&
           published.fingerprint !== options.rejectedPublication &&
-          environmentHolds(published.value, options.environment) &&
           (await markUsed(store, publication, published))
         ) {
           return {
@@ -371,11 +378,15 @@ export async function claimSharedCompile(
         if (options.adopt) {
           // A holder may have published and released between the read above
           // and the lock.
-          const published = await readPublication(store, publication, io);
+          const published = await readPublication(
+            store,
+            publication,
+            io,
+            options.environment,
+          );
           if (
             published !== undefined &&
             published.fingerprint !== options.rejectedPublication &&
-            environmentHolds(published.value, options.environment) &&
             (await markUsed(store, publication, published))
           ) {
             claim.release();
@@ -421,18 +432,28 @@ export async function claimSharedCompile(
 }
 
 /**
- * Whether the plugins of a publication would read the same variables under the
- * adopter's environment: those they reported, or all where one reports none.
+ * The variables that the plugins of a stored result reported, with the values
+ * they have for the adopter. Undefined when the plugins would read something
+ * else there: in a reported variable, or in any where one reports none.
  */
-function environmentHolds(
-  { environment, result }: TtscSharedCompilePublication,
+function restoreEnvironment(
+  published: unknown,
+  result: StoredResult,
   current: NodeJS.ProcessEnv,
-): boolean {
-  return (
-    environmentInputMismatch(result.environmentInputs, current) === undefined &&
-    (result.environmentReadsUndeclared !== true ||
-      environment === compilerEnvironment.whole(current))
-  );
+): { environmentInputs?: Record<string, string | null> } | undefined {
+  const { environmentInputs: digests } = result;
+  const environmentInputs =
+    digests === undefined
+      ? undefined
+      : EnvironmentInputDigests.restore(digests, current);
+  if (digests !== undefined && environmentInputs === undefined)
+    return undefined;
+  if (
+    result.environmentReadsUndeclared === true &&
+    published !== compilerEnvironment.whole(current)
+  )
+    return undefined;
+  return environmentInputs === undefined ? {} : { environmentInputs };
 }
 
 /**
@@ -1102,6 +1123,7 @@ function payloadKeys(
 /**
  * Store the module texts and source maps of `value` and return the manifest
  * that names them, with the confirmation to run once the manifest is in place.
+ * The manifest holds a digest for the value of each environment variable.
  */
 async function writePayloads(
   store: string,
@@ -1117,11 +1139,18 @@ async function writePayloads(
     result,
     io,
   );
+  const reads = result.environmentInputs;
   return {
     manifest: {
       format: FORMAT,
       ...value,
-      result: { ...result, ...sections },
+      result: {
+        ...result,
+        ...(reads === undefined
+          ? {}
+          : { environmentInputs: EnvironmentInputDigests.of(reads) }),
+        ...sections,
+      },
     },
     confirm,
   };
@@ -1207,14 +1236,16 @@ async function markUsed(
 }
 
 /**
- * Read a publication, or `undefined` when it is absent or unusable or was
- * refused by this process. Marking confirms payload availability. Its texts and
- * maps stay in the store until they are used.
+ * Read a publication, or `undefined` when it is absent or unusable, was refused
+ * by this process or does not hold in the adopter's `environment`. Marking
+ * confirms payload availability. Its texts and maps stay in the store until
+ * they are used.
  */
 async function readPublication(
   store: string,
   file: string,
   io: SharedCompilePayloads.IO,
+  environment: NodeJS.ProcessEnv,
 ): Promise<
   | {
       value: TtscSharedCompilePublication;
@@ -1253,6 +1284,8 @@ async function readPublication(
       return undefined;
     }
     const result = value.result;
+    const reads = restoreEnvironment(value.environment, result, environment);
+    if (reads === undefined) return undefined;
     const refuse = () => {
       let refused = REFUSED.get(store);
       if (refused === undefined) {
@@ -1284,7 +1317,6 @@ async function readPublication(
             "dependenciesComplete",
             "diagnostics",
             "discoveryManifestProjections",
-            "environmentInputs",
             "environmentReadsUndeclared",
             "graph",
             "hostInputs",
@@ -1295,6 +1327,7 @@ async function readPublication(
             "type",
             "volatile",
           ]),
+          ...reads,
           typescript: section(result.typescript, (text) => text),
           ...(result.sourceMaps === undefined
             ? {}
@@ -1457,17 +1490,22 @@ function isPublicationDiagnostic(value: unknown): boolean {
   );
 }
 
+/** A checked result of a manifest, whose environment reads are digests. */
+type StoredResult = Record<string, unknown> & {
+  environmentInputs?: Readonly<Record<string, string>>;
+};
+
 /**
  * Check consumed envelope fields, including the complete environment witness.
  * `payloadKeys` checked the entries of the text and source map sections.
  */
-function isPublicationResult(value: unknown): value is Record<string, unknown> {
+function isPublicationResult(value: unknown): value is StoredResult {
   if (
     !isPublicationRecord(value) ||
     (value.type !== "success" && value.type !== "failure") ||
     !isPublicationRecord(value.typescript) ||
     (value.environmentInputs !== undefined &&
-      !isEnvironmentInputs(value.environmentInputs)) ||
+      !EnvironmentInputDigests.is(value.environmentInputs)) ||
     (value.environmentReadsUndeclared !== undefined &&
       value.environmentReadsUndeclared !== true)
   )

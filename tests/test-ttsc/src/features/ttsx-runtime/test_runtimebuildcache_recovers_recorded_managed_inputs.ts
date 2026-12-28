@@ -7,6 +7,7 @@ import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/int
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { environmentDigest } from "../../../../utils/src/internal/environmentDigest";
 
 /**
  * Verifies a managed backup keeps the inputs recorded at publication (#3545).
@@ -169,7 +170,7 @@ export async function test_runtimebuildcache_recovers_recorded_managed_inputs():
       const job = JSON.parse(fs.readFileSync(file, "utf8"));
       delete job.checksum;
       if (mode === "changed-job") job.result.stdout = "other job";
-      else job.result.environmentInputs.MODE = "off";
+      else job.result.environmentInputs.MODE = environmentDigest("off");
       job.checksum = hash(JSON.stringify(job));
       fs.writeFileSync(file, JSON.stringify(job));
     }
