@@ -270,7 +270,8 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   if !complete || !holds(before) {
     t.Fatalf("the observations before a contradiction: complete = %t, document = %t", complete, holds(before))
   }
-  prog.inputObserver.Observe(document, inputledger.Observation{FileExists: new(false)})
+  exists := false
+  prog.inputObserver.Observe(document, inputledger.Observation{FileExists: &exists})
   after, complete := prog.compilerObservations()
   if complete || holds(after) || len(after) != len(before)-1 {
     t.Fatalf("the observations after a contradiction: complete = %t, document = %t, %d of %d paths", complete, holds(after), len(after), len(before))
