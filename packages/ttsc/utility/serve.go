@@ -1,14 +1,12 @@
 package utility
 
 import (
-  "bufio"
   "encoding/json"
   "errors"
   "fmt"
   "io"
   "os"
   "slices"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
@@ -128,34 +126,15 @@ func serveSources(in io.Reader, out, errOut io.Writer, args []string, linked []a
   if !state.build() {
     return 2
   }
-  // An idle host returns the garbage of its first build and of its answers, as
-  // check-serve does (samchon/ttsc#2334). A return cancels a waiting release.
-  defer memory.BeforeRequest()
+  // The first build leaves garbage as an answer does (samchon/ttsc#2334).
   memory.AfterAnswer()
   encoder := json.NewEncoder(out)
-  // ReadString imposes no line-length limit. An update request carries a whole
-  // file's content on one line, so the line is as large as that content; a
-  // bufio.Scanner cap would be an arbitrary ceiling at which the resident host
-  // dies, and there is no such natural ceiling on source size.
-  reader := bufio.NewReader(in)
-  for {
-    raw, err := reader.ReadString('\n')
-    if line := strings.TrimSpace(raw); line != "" {
-      memory.BeforeRequest()
-      if writeErr := state.handle(line, encoder); writeErr != nil {
-        fmt.Fprintf(errOut, "ttsc utility serve: write error: %v\n", writeErr)
-        return 2
-      }
-      memory.AfterAnswer()
+  return serveLines("serve", in, errOut, memory, func(line string) error {
+    if err := state.handle(line, encoder); err != nil {
+      return fmt.Errorf("write error: %w", err)
     }
-    if err != nil {
-      if err != io.EOF {
-        fmt.Fprintf(errOut, "ttsc utility serve: read error: %v\n", err)
-        return 2
-      }
-      return 0
-    }
-  }
+    return nil
+  })
 }
 
 // serveState is the resident host's committed generation: the transformed

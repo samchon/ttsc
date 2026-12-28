@@ -25,6 +25,7 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
   "github.com/samchon/ttsc/packages/ttsc/driver/hostcommand"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residenthost"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
@@ -1337,9 +1338,6 @@ func (c command) runServe(args []string, host serveHost) int {
 // memory returns the garbage of the answers once the server idles
 // (samchon/ttsc#2329).
 func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
-  // ReadString imposes no line-length limit. A cap would end the session of a
-  // client whose request is long, such as one that names a deep path.
-  reader := bufio.NewReader(c.stdin)
   server := snapshotServer{
     cwd:       cwd,
     tsconfig:  tsconfig,
@@ -1354,21 +1352,7 @@ func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.A
     }
   }()
 
-  var readErr error
-  // The end of the input cancels a release too, since exit returns the memory.
-  // It can follow a last request without a line break.
-  nextRequest := func() (line string, more bool) {
-    if readErr == nil {
-      line, readErr = reader.ReadString('\n')
-    }
-    memory.BeforeRequest()
-    return strings.TrimSpace(line), readErr == nil || line != ""
-  }
-  for line, more := nextRequest(); more; line, more = nextRequest() {
-    if line == "" {
-      memory.AfterAnswer()
-      continue
-    }
+  if err := residenthost.Serve(c.stdin, memory, func(line string) error {
     var request serveRequest
     if err := json.Unmarshal([]byte(line), &request); err != nil {
       // A response is addressed by id, and an unparseable line has no id to
@@ -1381,22 +1365,19 @@ func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.A
       // the stream is not the protocol. Fail it: the exit carries this stderr
       // to the client, which rejects every pending request with it — an
       // outcome, where the dropped frame was silence.
-      fmt.Fprintf(c.stderr, "ttscgraph: unaddressable serve request: %v\n", err)
-      return 1
+      return fmt.Errorf("unaddressable serve request: %w", err)
     }
     started := time.Now()
     response, spent := server.answer(request)
     if err := c.encodeServeResponseWithTrace(response, started, spent); err != nil {
-      fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
-      return 1
+      return fmt.Errorf("write serve response: %w", err)
     }
     if response.Snapshot != nil {
       server.answers.record(server.session, response.Snapshot)
     }
-    memory.AfterAnswer()
-  }
-  if readErr != io.EOF {
-    fmt.Fprintf(c.stderr, "ttscgraph: read serve request: %v\n", readErr)
+    return nil
+  }); err != nil {
+    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
     return 1
   }
   return 0
