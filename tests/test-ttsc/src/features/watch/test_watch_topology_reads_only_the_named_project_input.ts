@@ -9,6 +9,7 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
+  watchHears,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -126,14 +127,9 @@ export async function test_watch_topology_reads_only_the_named_project_input(): 
 
     // 3. A notification that lost its name.
     const unnamed = async (): Promise<void> => {
-      const observers = recorder.watchers.filter((entry) => {
-        const relative = path.relative(entry.location, rewritten);
-        return (
-          entry.active &&
-          !relative.startsWith("..") &&
-          !path.isAbsolute(relative)
-        );
-      });
+      const observers = recorder.watchers.filter((watcher) =>
+        watchHears(watcher, rewritten),
+      );
       assert.notEqual(observers.length, 0, "a watcher observes the documents");
       for (const observer of observers)
         observer.listener("change", null as unknown as string);

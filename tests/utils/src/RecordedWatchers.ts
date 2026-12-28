@@ -202,7 +202,8 @@ export function deliverWatchEvent(
 /**
  * Whether a recorded watch is open and would hear of this path: the watched
  * directory itself, an entry directly in it, or anything below it when the
- * watch is recursive.
+ * watch is recursive. An entry named `..x` lies below its directory; only the
+ * component `..` leaves one.
  *
  * @evidence contracts/common.md#principled-implementation A native watch names its directory's own entries, and a recursive one everything below, so scope and lifetime decide together.
  * @evidence contracts/common.md#clear-and-simple-design Delivery and the cases that look for a covering watch ask this one rule.
@@ -220,7 +221,7 @@ export function watchHears(watcher: IRecordedWatcher, entry: string): boolean {
     relative === "" ||
     relative === path.basename(entry) ||
     (watcher.recursive &&
-      !relative.startsWith("..") &&
+      relative.split(path.sep)[0] !== ".." &&
       !path.isAbsolute(relative))
   );
 }

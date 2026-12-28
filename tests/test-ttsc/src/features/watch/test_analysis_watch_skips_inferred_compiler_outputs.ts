@@ -8,6 +8,7 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
+  watchHears,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -124,18 +125,9 @@ export async function test_analysis_watch_skips_inferred_compiler_outputs(): Pro
   );
   try {
     fs.writeFileSync(inferredProduct, "export const dep = 3;\n", "utf8");
-    const observed = emitting.watchers.some((watcher) => {
-      if (!watcher.active) return false;
-      const relative = path.relative(watcher.location, inferredProduct);
-      return (
-        relative === "" ||
-        relative === path.basename(inferredProduct) ||
-        (watcher.recursive &&
-          !relative.startsWith("..") &&
-          !path.isAbsolute(relative))
-      );
-    });
-    if (observed)
+    if (
+      emitting.watchers.some((watcher) => watchHears(watcher, inferredProduct))
+    )
       deliverWatchEvent(emitting.watchers, inferredProduct, "change");
     await emitting.topology.whenIdle();
     assert.equal(
