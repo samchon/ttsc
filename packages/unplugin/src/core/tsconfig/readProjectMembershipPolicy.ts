@@ -129,22 +129,19 @@ export function readProjectMembershipPolicy(
         const options = (
           parsed as { compilerOptions?: Record<string, unknown> }
         ).compilerOptions;
-        // Boxing null stops inheritance: upstream clears the inherited value.
         const own =
-          options !== null &&
-          typeof options === "object" &&
-          Object.hasOwn(options, key)
-            ? { value: options[key] }
+          options !== null && typeof options === "object"
+            ? options[key]
             : undefined;
         return key === "allowJs" &&
-          jsconfigAllowsJavaScript(file, parsed, own?.value, resolved)
-          ? { value: true }
+          jsconfigAllowsJavaScript(file, parsed, own, resolved)
+          ? true
           : own;
       },
       new Set(),
       sources,
       configs,
-    )?.value.value;
+    )?.value;
   const booleanOption = (key: string): boolean | undefined => {
     const value = option(key);
     return typeof value === "boolean" ? value : undefined;
@@ -205,18 +202,16 @@ export function readProjectMembershipPolicy(
           return undefined;
         }
         const value = options[key];
-        return typeof value === "string" || value === null
-          ? { value }
-          : undefined;
+        return typeof value === "string" || value === null ? value : undefined;
       },
       new Set(),
       sources,
       configs,
     );
-    if (declared !== null && declared.value.value !== null) {
+    if (declared !== null) {
       directoryExclusionOrigins[key] = resolveConfigDirTemplatePath(
         declared.baseDir,
-        declared.value.value,
+        declared.value,
         path.dirname(resolved),
       );
     }

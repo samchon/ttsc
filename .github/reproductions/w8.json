@@ -204,5 +204,12 @@
       "tests/test-unplugin/src/internal/transform-project-cache/createSuppliedCompilerProject.ts"
     ],
     "failures": ["a cold start compiles once"]
+  },
+  {
+    "issue": 3862,
+    "tests": [
+      "tests/test-unplugin/src/features/transform/test_the_adapter_reads_a_config_as_the_launcher_does.ts"
+    ],
+    "failures": ["the adapter: a null that a base only inherited clears nothing"]
   }
 ]

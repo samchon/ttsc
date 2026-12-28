@@ -52,14 +52,14 @@ export function findDeclaredPaths(
       const own = (parsed as { compilerOptions?: { paths?: unknown } })
         .compilerOptions?.paths;
       return typeof own === "object" && !Array.isArray(own)
-        ? { paths: own as Record<string, unknown> | null }
+        ? (own as Record<string, unknown> | null)
         : undefined;
     },
     seen,
     undefined,
     configs,
   );
-  return declared === null || declared.value.paths === null
+  return declared === null
     ? null
-    : { baseDir: declared.baseDir, paths: declared.value.paths };
+    : { baseDir: declared.baseDir, paths: declared.value };
 }

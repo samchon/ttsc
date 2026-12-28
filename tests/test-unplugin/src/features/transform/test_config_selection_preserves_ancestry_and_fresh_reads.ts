@@ -91,12 +91,10 @@ export async function test_config_selection_preserves_ancestry_and_fresh_reads()
       null,
     );
     assert.deepEqual([...seen], [fs.realpathSync(at("base.json"))]);
-    assert.deepEqual(
+    assert.equal(
       findDeclaredValue(at("base.json"), () => null, new Set()),
-      {
-        baseDir: root,
-        value: null,
-      },
+      null,
+      "null clears a value and is none itself",
     );
   });
   check(

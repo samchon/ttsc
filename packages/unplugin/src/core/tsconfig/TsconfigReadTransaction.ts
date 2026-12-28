@@ -242,13 +242,17 @@ export class TsconfigReadTransaction {
    * Select one declaration, preserving its lexical directory and observations.
    *
    * An undefined own selection inherits. Null masks inheritance without
-   * supplying a value, as an invalid own file list does; a parent ignores that
-   * empty result. First queries search later bases first; last queries visit
-   * all bases forward. The caller's physical ancestor set is copied once and
-   * never mutated. A selector also receives the lexical path of the config, for
-   * an option whose default depends on the file name. Selectors must preserve the
-   * parsed inputs and give the same declaration for the same source and path;
-   * query reuse does not repeat their incidental effects.
+   * supplying a value. First queries search later bases first; last queries
+   * visit all bases forward. The caller's physical ancestor set is copied once
+   * and never mutated. A selector also receives the lexical path of the config,
+   * for an option whose default depends on the file name. Selectors must
+   * preserve the parsed inputs and give the same declaration for the same source
+   * and path; query reuse does not repeat their incidental effects.
+   *
+   * A first query merges options. There a null that a base itself declares also
+   * masks the bases before it, and one that the base only inherited masks
+   * nothing, as in TypeScript-Go's mergeCompilerOptions (#3862). A last
+   * query selects a file list, and ignores a base without a valid one.
    *
    * @evidence contracts/common.md#principled-implementation A completed answer is reusable only when its encountered physical identities have the same intersection with current ancestry. That preserves every observed cycle decision, including cuts; own declarations and first/last traversal retain lexical origins and key-specific precedence.
    * @evidence contracts/common.md#clear-and-simple-design A query-local visitor owns selection and contextual completed answers; transaction nodes separately share lexical source, identity and edge observations across keys.
@@ -268,6 +272,8 @@ export class TsconfigReadTransaction {
   ): { baseDir: string; value: T } | null {
     type Selection = {
       declared: { baseDir: string; value: T } | null;
+      /** Whether the config itself declares null. */
+      cleared: boolean;
       identities: Set<string>;
       blocked: Set<string>;
       sources: Set<string>;
@@ -279,6 +285,7 @@ export class TsconfigReadTransaction {
       if (ancestors.has(canonical))
         return {
           declared: null,
+          cleared: false,
           identities: new Set([canonical]),
           blocked: new Set([canonical]),
           sources: new Set(order === "last" ? [file] : []),
@@ -297,9 +304,11 @@ export class TsconfigReadTransaction {
       const identities = new Set([canonical]);
       const sources = new Set([file]);
       let declared: Selection["declared"] = null;
+      let cleared = false;
       const parsed = this.read(file);
       if (parsed !== null) {
         const own = select(parsed, file);
+        cleared = own === null;
         if (own !== undefined) {
           if (own !== null)
             declared = { baseDir: path.dirname(file), value: own };
@@ -319,10 +328,12 @@ export class TsconfigReadTransaction {
               const child = visit(edge.file);
               for (const identity of child.identities) identities.add(identity);
               for (const source of child.sources) sources.add(source);
-              if (child.declared !== null) {
-                declared = child.declared;
-                if (order === "first") break;
-              }
+              if (child.declared !== null) declared = child.declared;
+              if (
+                order === "first" &&
+                (child.declared !== null || child.cleared)
+              )
+                break;
             }
           } finally {
             ancestors.delete(canonical);
@@ -334,6 +345,7 @@ export class TsconfigReadTransaction {
         if (ancestors.has(identity)) blocked.add(identity);
       const selection = {
         declared,
+        cleared,
         identities,
         blocked,
         sources,
