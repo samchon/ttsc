@@ -1126,7 +1126,7 @@ func lspWorkspaceEditForSeededCommand(
     } else {
       findings = filterLintFindings(findings)
     }
-    fixed, err := applyFindingFixes(findings)
+    fixed, _, err := applyFindingFixes(findings, nil)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return nil, 3

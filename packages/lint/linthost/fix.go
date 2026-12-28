@@ -114,7 +114,7 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     // error is reported below beside its findings.
     var fixes []*Finding
     fixes, refused = fixesOfPass(parsedFormatFindings(prog.projectWritableFindings(findings)), workers)
-    fixed, moved, err := applyFindingFixesTracked(fixes)
+    fixed, moved, err := applyFindingFixes(fixes, nil)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return 3
@@ -260,22 +260,6 @@ type fileFixes struct {
   groups []*Finding
 }
 
-// applyFindingFixes groups all fixable findings by file, then applies the edit
-// batches in deterministic order (sorted by path). Returns the total number of edits
-// written to disk.
-func applyFindingFixes(findings []*Finding) (int, error) {
-  fixed, _, err := applyFindingFixesTracked(findings)
-  return fixed, err
-}
-
-// applyFindingFixesTracked applies edits and returns the paths whose text no
-// longer is what the findings were made from: the files this pass wrote, and
-// the files with pending edits that something else saved first. A pass settles
-// a cascade only when it names no path.
-func applyFindingFixesTracked(findings []*Finding) (int, []string, error) {
-  return applyFindingFixesWithTrace(findings, nil)
-}
-
 // A trace records only successful writes near the format pass limit (#2124).
 // Digests describe individual files, never project or checker equivalence.
 type formatWrite struct {
@@ -283,7 +267,15 @@ type formatWrite struct {
   rules         []string
 }
 
-func applyFindingFixesWithTrace(findings []*Finding, trace map[string]formatWrite) (int, []string, error) {
+// applyFindingFixes groups all fixable findings by file, then writes the edit
+// batches in deterministic order (sorted by path), and records them in trace
+// unless it is nil.
+//
+// It returns the number of edits written to disk and the paths whose text no
+// longer is what the findings were made from: the files this pass wrote, and
+// the files with pending edits that something else saved first. A pass settles
+// a cascade only when it names no path.
+func applyFindingFixes(findings []*Finding, trace map[string]formatWrite) (int, []string, error) {
   byFile := map[string]*fileFixes{}
   for _, finding := range findings {
     if len(finding.Fix) == 0 {

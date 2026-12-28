@@ -50,7 +50,7 @@ func TestFindingFixesWriteOnlyWhatChanges(t *testing.T) {
     if row.named {
       want = []string{file}
     }
-    applied, named, err := applyFindingFixesTracked([]*Finding{{File: parseSourceText(t, file, source), Fix: row.edits}})
+    applied, named, err := applyFindingFixes([]*Finding{{File: parseSourceText(t, file, source), Fix: row.edits}}, nil)
     if (err != nil) != (row.failure != "") || err != nil && !strings.HasPrefix(err.Error(), row.failure) {
       t.Errorf("%s: error %v, want %q", row.name, err, row.failure)
     }

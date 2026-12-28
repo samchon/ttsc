@@ -140,7 +140,7 @@ func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
     var findings []*Finding
     findings, outcome.corrupted = fixesOfPass(parsedFormatFindings(filterFormatFindings(found)), workers)
     state.finishLintCycle(prog)
-    fixed, written, err := applyFindingFixesWithTrace(findings, writes)
+    fixed, written, err := applyFindingFixes(findings, writes)
     if err != nil {
       outcome.failed = err
       return outcome, 0
