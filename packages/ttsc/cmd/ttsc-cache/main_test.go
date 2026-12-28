@@ -4,6 +4,7 @@ import (
   "bytes"
   "encoding/base64"
   "encoding/json"
+  "io"
   "net/http"
   "net/http/httptest"
   "os"
@@ -17,6 +18,9 @@ import (
 
 // TestRunArguments verifies which arguments each operation of the command
 // accepts together.
+//
+// The tuple, a preparation and a Go build took flags of the publisher and
+// dropped them, so a mistaken command ran as another one.
 //
 //  1. Run every operation with one argument missing, and with each argument of
 //     another operation added.
@@ -70,11 +74,15 @@ func TestRunArguments(t *testing.T) {
     },
     {
       names: []string{"tuple", "go"}, reason: "supply only -tuple and -go",
-      foreign: []string{"root", "manifest", "manifest-sha256", "prepare", "packs", "receipt-name"},
+      foreign: []string{"root", "manifest", "manifest-sha256", "prepare", "packs", "plan", "actiongraph", "packages", "release", "source-commit", "pack-url-base", "pack-name", "out", "receipt-name"},
     },
     {
-      names: []string{"root", "manifest", "manifest-sha256", "prepare", "packs"}, reason: "supply -root",
-      foreign: []string{"receipt-name"},
+      names: []string{"prepare", "root", "manifest", "manifest-sha256", "packs"}, reason: "supply -root",
+      foreign: []string{"go", "plan", "actiongraph", "packages", "release", "source-commit", "pack-url-base", "pack-name", "out", "receipt-name"},
+    },
+    {
+      names: []string{"root"}, reason: "supply -root",
+      foreign: []string{"packs", "go", "plan", "actiongraph", "packages", "release", "source-commit", "pack-url-base", "pack-name", "out"},
     },
   } {
     t.Run(operation.names[0], func(t *testing.T) {
@@ -90,12 +98,15 @@ func TestRunArguments(t *testing.T) {
       }
     })
   }
-  refuse(t, []string{"plan"}, "-plan requires -merge")
-  refuse(t, nil, "supply -root")
-  refuse(t, []string{"root", "packs"}, "supply -root")
+  refuse(t, []string{"plan"}, "-plan belongs to another operation")
+  refuse(t, []string{"root", "manifest"}, "supply -root")
+  refuse(t, []string{"root", "manifest-sha256"}, "supply -root")
   refuse(t, []string{"root", "prepare"}, "supply -root")
   values["receipt-name"] = receipt[1:]
-  refuse(t, []string{"root", "receipt-name"}, "supply -root")
+  refuse(t, []string{"root", "receipt-name"}, "-receipt-name takes")
+  if err := run([]string{"-root", root, "extra"}, strings.NewReader(""), io.Discard); err == nil || !strings.Contains(err.Error(), `"extra" is no flag`) {
+    t.Errorf("an argument that is no flag: %v", err)
+  }
   if _, err := os.Stat(root); !os.IsNotExist(err) {
     t.Fatalf("a refused command created its root: %v", err)
   }
