@@ -12,7 +12,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * Verifies when a compiler request reads its environment (#3491).
  *
  * 1. Choose an explicit compiler, emit, check and run a terminal command.
- * 2. Accept a resident reply and then decline one to require a fresh spawn.
+ * 2. Ask for a resident check without a host. Accept a resident reply and then
+ *    decline one to require a fresh spawn.
  * 3. Show a response file and emit with the same environment. Emit again after the
  *    caller changes its value.
  * 4. Change the value after reporting options for direct and resident checks and a
@@ -85,6 +86,12 @@ export async function test_compiler_environment_is_prepared_only_for_a_command()
   assert.equal(terminal?.status, 0);
   samples.push(reads);
   const checked = { status: 0, diagnostics: [], stdout: "", stderr: "" };
+  const unserved = select(options);
+  assert.equal(
+    await BuildExecution.residentWatchTypeCheck(unserved, options),
+    undefined,
+  );
+  assert.equal(reads, samples.at(-1), "no host is asked, so nothing is read");
   for (const hit of [true, false]) {
     const request: RunBuildOptions = {
       ...options,

@@ -270,6 +270,12 @@ export async function test_plugin_export_targets_preserve_selection_and_rejectio
         { ".": { ttsc: "./.\t./outside.cjs" } },
         invalid,
       ],
+      // Only an invalid target gives way to the next entry of a list.
+      [
+        "an encoded separator before a valid entry",
+        { ".": { ttsc: ["./exact%2Fa.cjs", "./descriptor.cjs"] } },
+        "ERR_INVALID_FILE_URL_PATH",
+      ],
       ["two stars", { "./*/*": descriptorOnly }, hidden, "/plugins/a"],
       [
         "a pattern through every branch",

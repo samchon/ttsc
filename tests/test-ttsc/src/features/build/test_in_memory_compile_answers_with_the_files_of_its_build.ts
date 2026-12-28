@@ -22,7 +22,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the plugin, its load, its discovery and its start.
  * 2. Fail the removal of the private directory after each kind of end.
  * 3. Compile without plugins through ttsc's own host, and end the host in each
- *    way.
+ *    way. Let it answer with malformed owners of its outputs.
  *
  * @evidence contracts/testing.md#behavioral-verification The production compile runs whole; the supplied programs write real files where they were told to.
  * @evidence contracts/testing.md#independent-expectations Output keys and texts are authored; the private directory is known only from what the programs received.
@@ -364,7 +364,22 @@ export function test_in_memory_compile_answers_with_the_files_of_its_build(): vo
       assert.equal(result.processCompletedNormally, completed);
       assert.equal(result.stderr, answer.stderr ?? "");
     });
-  ledger.throwIfFailed("an end of ttsc's own host was read wrong");
+  const emitted = at("dist/a.js");
+  const owned = (emittedSources: unknown) =>
+    compile({ stdout: JSON.stringify({ ...envelope, emittedSources }) });
+  assert.equal(owned({ [emitted]: [at("src/a.ts")] }).result.status, 0);
+  for (const sources of [
+    null,
+    [],
+    { "dist/a.js": [at("src/a.ts")] },
+    { [emitted]: at("src/a.ts") },
+    { [emitted]: ["src/a.ts"] },
+    { [emitted]: [1] },
+  ])
+    ledger.row(`emitted sources ${JSON.stringify(sources)}`, () =>
+      assert.throws(() => owned(sources), /returned invalid emit provenance/),
+    );
+  ledger.throwIfFailed("an answer of ttsc's own host was read wrong");
   assert.throws(
     () => compile({ error: new Error("ENOENT") }),
     /failed to spawn native compiler host .*ttsc: ENOENT/,

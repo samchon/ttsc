@@ -170,6 +170,8 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     { ...reply, hostInputs: ["a.json"] },
     { ...reply, hostInputHashes: { [program]: null } },
     { ...reply, hostInputs: [program], hostInputHashes: { [program]: 1 } },
+    { ...reply, workspaceConfigs: ["tsconfig.json"] },
+    { ...reply, workspaceInputs: { [program]: "newer" } },
   ])
     await ledger.rowAsync(inspect(malformed), async () => {
       const { owner, host } = open(answering(malformed));
