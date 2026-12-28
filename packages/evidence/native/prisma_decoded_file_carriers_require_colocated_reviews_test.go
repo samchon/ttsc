@@ -38,8 +38,7 @@ func TestPrismaDecodedFileCarriersRequireColocatedReviews(t *testing.T) {
     markdown, _ := scanProjectMarkdown("docs/spec.md", document)
     loader := newTypeScriptLoader("", map[string]*artifactInventory{})
     states, problems := materializeClaimStates(anchoredGraph("", config),
-      map[string]*artifactInventory{"docs/spec.md": markdown}, inventories,
-      map[string]*artifactInventory{}, map[string]*artifactInventory{}, loader)
+      graphInventories{Markdown: map[string]*artifactInventory{"docs/spec.md": markdown}, Prisma: inventories}, loader)
     if len(states) != 1 || len(states[0].Hosts) != 1 || len(states[0].Declarations) != 1 ||
       len(states[0].References) != 1 || len(states[0].References[0].Units) != 1 {
       t.Fatalf("each state must retain one model, exclusion and selected section: %#v", states)

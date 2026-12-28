@@ -37,17 +37,11 @@ func TestUnresolvableTypeScriptClaimRootDoesNotBecomeInactive(t *testing.T) {
   if problems := typeScriptBaseProblems(claims, typescript); len(problems) != 1 {
     t.Fatalf("an unresolvable root must produce one problem, got %v", problems)
   }
-  active := activeGraphConfig(
-    config,
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{},
-    typescript,
-  )
+  active := activeGraphConfig(config, graphInventories{TypeScript: typescript})
   if len(active.Claims) != 1 {
     t.Fatal("an unresolvable TypeScript root must remain active for its root diagnostic")
   }
-  healthy := map[string]*artifactInventory{}
-  if active := activeGraphConfig(config, healthy, healthy, healthy); len(active.Claims) != 0 {
+  if active := activeGraphConfig(config, graphInventories{}); len(active.Claims) != 0 {
     t.Fatal("a resolved root that selects no source must deactivate its claim")
   }
 }

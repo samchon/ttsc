@@ -58,10 +58,7 @@ func TestPrismaClaimSelectorRefusesAnUnselectedHost(t *testing.T) {
         Symbols: symbolSet{"h2": true},
       }},
     }}}),
-    map[string]*artifactInventory{"docs/spec.md": document},
-    inventories,
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{},
+    graphInventories{Markdown: map[string]*artifactInventory{"docs/spec.md": document}, Prisma: inventories},
     loader,
   )
   messages := append(problems, evaluateEvidenceGraph(states, loader)...)

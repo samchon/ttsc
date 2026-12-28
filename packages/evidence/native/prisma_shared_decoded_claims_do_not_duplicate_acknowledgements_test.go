@@ -62,8 +62,7 @@ func TestPrismaSharedDecodedClaimsDoNotDuplicateAcknowledgements(t *testing.T) {
       document, _ := scanProjectMarkdown("docs/pricing.md", "## Discounts {#discounts}\n")
       loader := newTypeScriptLoader(root, map[string]*artifactInventory{})
       states, problems := materializeClaimStates(config,
-        map[string]*artifactInventory{"docs/pricing.md": document}, inventories,
-        map[string]*artifactInventory{}, map[string]*artifactInventory{}, loader)
+        graphInventories{Markdown: map[string]*artifactInventory{"docs/pricing.md": document}, Prisma: inventories}, loader)
       if len(states) != 1 || len(states[0].Hosts) != 1 || len(states[0].Declarations) != 1 ||
         len(states[0].References) != 1 || len(states[0].References[0].Units) != 1 {
         t.Fatalf("aliases must retain exactly one host, tag and obligation: %#v", states)

@@ -34,17 +34,11 @@ func TestUnreadableMarkdownClaimRootDoesNotBecomeInactive(t *testing.T) {
   }]}`)
   markdown := map[string]*artifactInventory{}
   recordPopulationFailure(markdown, artifactMarkdown, config.Claims[0].Base)
-  active := activeGraphConfig(
-    config,
-    markdown,
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{},
-  )
+  active := activeGraphConfig(config, graphInventories{Markdown: markdown})
   if len(active.Claims) != 1 {
     t.Fatal("an unreadable Markdown root must remain active for its loader diagnostic")
   }
-  healthy := map[string]*artifactInventory{}
-  if active := activeGraphConfig(config, healthy, healthy, healthy); len(active.Claims) != 0 {
+  if active := activeGraphConfig(config, graphInventories{}); len(active.Claims) != 0 {
     t.Fatal("a root that was read and holds no document must deactivate its claim")
   }
 }

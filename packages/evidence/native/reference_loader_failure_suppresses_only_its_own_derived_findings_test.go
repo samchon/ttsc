@@ -61,14 +61,7 @@ func TestReferenceLoaderFailureSuppressesOnlyItsOwnDerivedFindings(t *testing.T)
     ),
   }
   loader := newTypeScriptLoader(root, typescript)
-  states, messages := materializeClaimStates(
-    config,
-    markdown,
-    map[string]*artifactInventory{},
-    map[string]*artifactInventory{},
-    typescript,
-    loader,
-  )
+  states, messages := materializeClaimStates(config, graphInventories{Markdown: markdown, TypeScript: typescript}, loader)
   messages = append(messages, evaluateEvidenceGraph(states, loader)...)
   if states[0].References[0].Healthy || !states[0].References[1].Healthy {
     t.Fatalf("reference health was not preserved: %+v", states[0].References)

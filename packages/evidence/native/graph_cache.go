@@ -75,10 +75,7 @@ func graphEvaluationDigest(
   severity rule.Severity,
   rawOptions json.RawMessage,
   preDiagnostics graphDiagnostics,
-  typescript map[string]*artifactInventory,
-  markdown map[string]*artifactInventory,
-  prisma map[string]*artifactInventory,
-  swagger map[string]*artifactInventory,
+  inventories graphInventories,
 ) [32]byte {
   hasher := sha256.New()
   writeHashString(hasher, root)
@@ -89,10 +86,10 @@ func graphEvaluationDigest(
     writeHashInt(hasher, int(diagnostic.Severity))
     writeHashString(hasher, diagnostic.Message)
   }
-  writeInventoryMapHash(hasher, typescript)
-  writeInventoryMapHash(hasher, markdown)
-  writeInventoryMapHash(hasher, prisma)
-  writeInventoryMapHash(hasher, swagger)
+  writeInventoryMapHash(hasher, inventories.TypeScript)
+  writeInventoryMapHash(hasher, inventories.Markdown)
+  writeInventoryMapHash(hasher, inventories.Prisma)
+  writeInventoryMapHash(hasher, inventories.Swagger)
   var sum [32]byte
   copy(sum[:], hasher.Sum(nil))
   return sum

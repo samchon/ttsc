@@ -18,10 +18,10 @@ import (
 // 2. Project the corpus population through every reference of one claim.
 // 3. Assert the four targets are offered in tier order.
 //
-// @evidence contracts/testing.md#behavioral-verification selectedCompletionUnits projects hand-authored Markdown, Swagger and Prisma inventories selected by three references of one decoded claim and must return the heading, the file, the operation and the model in that order.
+// @evidence contracts/testing.md#behavioral-verification selectedUnits projects hand-authored Markdown, Swagger and Prisma inventories selected by three references of one decoded claim and must return the heading, the file, the operation and the model in that order.
 // @evidence contracts/testing.md#independent-expectations The expected order is the declared ranking, headings then files then operations then models, written as one literal string of targets; it is not read back from the function or from the order the inventories were built in.
 // @evidence contracts/testing.md#distinguishing-cases Each tier holds one unit, so any transposition of two adjacent tiers or any dropped tier changes the joined output; the units are authored in reverse of the expected order so insertion order cannot pass by accident.
-// @evidence contracts/testing.md#execution-ownership TestHintsRankPrismaModelsAfterOperations is the Go unit entry discovered beside the native package; decodeGraphConfig and selectedCompletionUnits operate on authored inventory objects in one process, and neither the Swagger nor the Prisma bridge is started.
+// @evidence contracts/testing.md#execution-ownership TestHintsRankPrismaModelsAfterOperations is the Go unit entry discovered beside the native package; decodeGraphConfig and selectedUnits operate on authored inventory objects in one process, and neither the Swagger nor the Prisma bridge is started.
 func TestHintsRankPrismaModelsAfterOperations(t *testing.T) {
   config, problems := decodeGraphConfig([]byte(`{"claims":[{
     "type":"typescript",
@@ -87,13 +87,10 @@ func TestHintsRankPrismaModelsAfterOperations(t *testing.T) {
       }},
     },
   }
-  units := selectedCompletionUnits(
-    anchoredGraph("", config),
-    markdown,
-    prisma,
-    swagger,
-    false,
-  )
+  units := graphCorpus{
+    Config:           anchoredGraph("", config),
+    graphInventories: graphInventories{Markdown: markdown, Prisma: prisma, Swagger: swagger},
+  }.selectedUnits(false)
   targets := make([]string, 0, len(units))
   for _, unit := range units {
     targets = append(targets, unit.Target)

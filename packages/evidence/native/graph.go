@@ -107,7 +107,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   // Prisma parses one schema, so the files of a claim are not parsed without the
   // files a reference adds. Only a Prisma claim waits for that parse to know
   // whether it is active.
-  settled := activeGraphConfig(withoutPrismaClaims(config), markdownClaims, nil, typescript)
+  settled := activeGraphConfig(withoutPrismaClaims(config), graphInventories{Markdown: markdownClaims, TypeScript: typescript})
   prismaConfig := prismaPopulationConfig(config, settled)
   prismaSnapshot := newPrismaCapture(config.inputs)
   prismaSnapshot.scans = config.memory.scans
@@ -159,16 +159,8 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   diagnostics = append(diagnostics, prismaProblems...)
   diagnostics = append(diagnostics, swaggerProblems...)
   diagnostics = append(diagnostics, unreadableTypeScriptTags(typescript, governed, declared)...)
-  evalDigest := graphEvaluationDigest(
-    root,
-    ctx.Severity,
-    ctx.Options,
-    diagnostics,
-    typescript,
-    markdown,
-    prisma,
-    swagger,
-  )
+  inventories := graphInventories{Markdown: markdown, Prisma: prisma, Swagger: swagger, TypeScript: typescript}
+  evalDigest := graphEvaluationDigest(root, ctx.Severity, ctx.Options, diagnostics, inventories)
   inputs.base.keepFiles()
   evalDiagnostics, proof, hit := graphEvaluations.lookup(root, evalDigest)
   if !hit || !proof.stands(root, ctx, inputs.base) {
@@ -178,14 +170,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     loader.target = ctx.ResolvedModule
     evalDiagnostics = nil
     trace := inputs.recorded(func() {
-      states, stateProblems := materializeClaimStates(
-        config,
-        markdown,
-        prisma,
-        swagger,
-        typescript,
-        loader,
-      )
+      states, stateProblems := materializeClaimStates(config, inventories, loader)
       evalDiagnostics = append(evalDiagnostics, stateProblems...)
       evalDiagnostics = append(evalDiagnostics, evaluateEvidenceGraph(states, loader)...)
     })
@@ -204,12 +189,8 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     // rule failed once it reports).
     // Setting it unconditionally would not widen the gate; it would only
     // hide where the gate is.
-    cycle.Corpus = graphCorpus{
-      Config:   config,
-      Markdown: markdown,
-      Prisma:   prisma,
-      Swagger:  swagger,
-    }
+    inventories.TypeScript = nil
+    cycle.Corpus = graphCorpus{Config: config, graphInventories: inventories}
   }
 }
 
@@ -382,20 +363,11 @@ func prismaPopulations(config graphConfig) [][2]int {
 // came to be answered with a glob diagnostic.
 func activeGraphConfig(
   config graphConfig,
-  markdown map[string]*artifactInventory,
-  prisma map[string]*artifactInventory,
-  typescript map[string]*artifactInventory,
+  inventories graphInventories,
 ) graphConfig {
   active := make([]claimSpec, 0, len(config.Claims))
   for _, claim := range config.Claims {
-    inventories := inventoriesOf(
-      claim.Type,
-      markdown,
-      prisma,
-      map[string]*artifactInventory{},
-      typescript,
-    )
-    if claimIsInactive(claim, inventories) {
+    if claimIsInactive(claim, inventories.of(claim.Type)) {
       continue
     }
     active = append(active, claim)
@@ -424,17 +396,14 @@ func claimIsInactive(
 
 func materializeClaimStates(
   config graphConfig,
-  markdown map[string]*artifactInventory,
-  prisma map[string]*artifactInventory,
-  swagger map[string]*artifactInventory,
-  typescript map[string]*artifactInventory,
+  materialized graphInventories,
   loader *typeScriptLoader,
 ) ([]claimState, graphDiagnostics) {
   states := make([]claimState, 0, len(config.Claims))
   problems := graphDiagnostics{}
   for _, claim := range config.Claims {
     severity := claim.Level
-    inventories := inventoriesOf(claim.Type, markdown, prisma, swagger, typescript)
+    inventories := materialized.of(claim.Type)
     paths := matchingInventoryPaths(inventories, claim.Base, claim.Files)
     state := claimState{
       Spec:           claim,
@@ -539,13 +508,7 @@ func materializeClaimStates(
     sortUnits(state.Hosts)
     for _, reference := range claim.References {
       severity := reference.Level
-      referenceInventories := inventoriesOf(
-        reference.Type,
-        markdown,
-        prisma,
-        swagger,
-        typescript,
-      )
+      referenceInventories := materialized.of(reference.Type)
       if reference.Type == artifactTypeScript && reference.entrySelected() {
         entryState, entryProblems := materializeEntryReference(
           claim,
@@ -1898,25 +1861,6 @@ func splitCodeCandidates(
     addressable[id] = unit
   }
   return addressable, code
-}
-
-func inventoriesOf(
-  kind artifactKind,
-  markdown map[string]*artifactInventory,
-  prisma map[string]*artifactInventory,
-  swagger map[string]*artifactInventory,
-  typescript map[string]*artifactInventory,
-) map[string]*artifactInventory {
-  switch kind {
-  case artifactMarkdown:
-    return markdown
-  case artifactPrisma:
-    return prisma
-  case artifactSwagger:
-    return swagger
-  default:
-    return typescript
-  }
 }
 
 func matchingReferencePaths(

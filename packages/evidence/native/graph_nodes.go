@@ -83,16 +83,10 @@ func (graphRule) GraphNodes(ctx *rule.GraphContext) []rule.GraphNode {
     }
   }
 
-  selected := selectedCompletionUnits(
-    corpus.Config,
-    corpus.Markdown,
-    corpus.Prisma,
-    corpus.Swagger,
-    false,
-  )
+  selected := corpus.selectedUnits(false)
   nodes := make([]rule.GraphNode, 0, len(selected))
   for _, unit := range selected {
-    // No withdrawal check here on purpose. `selectedCompletionUnits` already
+    // No withdrawal check here on purpose. `selectedUnits` already
     // excludes a unit that named the tag it hid itself behind, so a second check
     // would be a branch nothing can reach — and an unreachable guard reads as a
     // load-bearing one to the next author, who then trusts it instead of the

@@ -25,11 +25,12 @@ import (
 // addressed document within that Check. Hints reflects that captured content;
 // an edit after consumption is observed by a later Check, not by projecting
 // this corpus. Reusable downstream delivery still validates consumed proofs.
+//
+// It holds no TypeScript inventory. Neither Hints nor GraphNodes offers a
+// TypeScript unit, and such an inventory keeps the syntax trees of its Program.
 type graphCorpus struct {
-  Config   graphConfig
-  Markdown map[string]*artifactInventory
-  Prisma   map[string]*artifactInventory
-  Swagger  map[string]*artifactInventory
+  Config graphConfig
+  graphInventories
 }
 
 // graphCycleState is the immutable graph corpus plus the one piece of mutable
@@ -94,13 +95,7 @@ func (graphRule) Hints(ctx *rule.HintContext) []rule.Hint {
     if selectsTypeScriptReference(corpus.Config, position.exclusion) {
       hints = append(hints, typeScriptRouteHint(trigger))
     }
-    for _, unit := range selectedCompletionUnits(
-      corpus.Config,
-      corpus.Markdown,
-      corpus.Prisma,
-      corpus.Swagger,
-      position.exclusion,
-    ) {
+    for _, unit := range corpus.selectedUnits(position.exclusion) {
       hints = append(hints, rule.Hint{
         Insert:  unit.Target,
         Detail:  unit.Readable,
@@ -171,8 +166,9 @@ func selectsTypeScriptReference(config graphConfig, exclusion bool) bool {
   return false
 }
 
-// selectedCompletionUnits collects the units some configured reference selects,
-// in the order they should be offered.
+// selectedUnits collects the units some configured reference selects, in the
+// order they should be offered. With exclusion it leaves out the references that
+// refuse one.
 //
 // Slice order is the corpus's only ranking channel, so it answers what an
 // author cannot supply from memory. A heading's generated anchor is neither
@@ -198,27 +194,15 @@ func selectsTypeScriptReference(config graphConfig, exclusion bool) bool {
 // completes symbols inside `{@link}` against the scope at the cursor, which a
 // corpus built once per Program cannot know — offering one here would duplicate
 // a correct list with a worse one.
-func selectedCompletionUnits(
-  config graphConfig,
-  markdown map[string]*artifactInventory,
-  prisma map[string]*artifactInventory,
-  swagger map[string]*artifactInventory,
-  exclusion bool,
-) []*evidenceUnit {
+func (corpus graphCorpus) selectedUnits(exclusion bool) []*evidenceUnit {
   ranked := map[string][]*evidenceUnit{}
   seen := map[string]bool{}
-  for _, claim := range config.Claims {
+  for _, claim := range corpus.Config.Claims {
     for _, reference := range claim.References {
       if exclusion && reference.Policy.NoExclude {
         continue
       }
-      inventories := inventoriesOf(
-        reference.Type,
-        markdown,
-        prisma,
-        swagger,
-        map[string]*artifactInventory{},
-      )
+      inventories := corpus.of(reference.Type)
       for _, path := range matchingReferencePaths(inventories, reference) {
         inventory := inventories[path]
         for _, unit := range inventory.Units {

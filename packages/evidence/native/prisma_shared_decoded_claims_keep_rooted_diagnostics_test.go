@@ -69,8 +69,7 @@ func TestPrismaSharedDecodedClaimsKeepRootedDiagnostics(t *testing.T) {
         markdown[path], _ = scanProjectMarkdown(path, text)
       }
       loader := newTypeScriptLoader(root, map[string]*artifactInventory{})
-      states, problems := materializeClaimStates(config, markdown, inventories,
-        map[string]*artifactInventory{}, map[string]*artifactInventory{}, loader)
+      states, problems := materializeClaimStates(config, graphInventories{Markdown: markdown, Prisma: inventories}, loader)
       if len(states) != 2 {
         t.Fatalf("both claims must remain materialized: %d", len(states))
       }

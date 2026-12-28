@@ -70,7 +70,7 @@ func TestGraphStagesPrismaModelsAndDTOColumnsIndependently(t *testing.T) {
       assertNoProblems(t, errors)
       loader := newTypeScriptLoader("", typescript)
       states, problems := materializeClaimStates(anchoredGraph("", enabledGraphConfig(config)),
-        markdown, prisma, nil, typescript, loader)
+        graphInventories{Markdown: markdown, Prisma: prisma, TypeScript: typescript}, loader)
       messages := append(problems, evaluateEvidenceGraph(states, loader)...)
       total := 0
       for index, stage := range expected[:prefix] {

@@ -43,7 +43,10 @@ func TestSwaggerEffectiveContractsExpireOperationReviews(t *testing.T) {
   judge := func(inventory *artifactInventory) string {
     host := parseTypeScriptInventory(t, "src/ref.ts", "/**\n * @evidence GET:/a Implements the operation.\n * @evidenceReview GET:/a #"+tokens["GET:/a"]+" Reviewed server and security.\n * @evidence GET:/isolated Implements the isolated operation.\n * @evidenceReview GET:/isolated #"+tokens["GET:/isolated"]+" Reviewed the independent override.\n */\nexport interface Ref {}")
     loader := newTypeScriptLoader("", map[string]*artifactInventory{"src/ref.ts": host})
-    states, diagnostics := materializeClaimStates(anchoredGraph("", config), map[string]*artifactInventory{}, map[string]*artifactInventory{}, map[string]*artifactInventory{"api.json": inventory}, map[string]*artifactInventory{"src/ref.ts": host}, loader)
+    states, diagnostics := materializeClaimStates(anchoredGraph("", config), graphInventories{
+      Swagger:    map[string]*artifactInventory{"api.json": inventory},
+      TypeScript: map[string]*artifactInventory{"src/ref.ts": host},
+    }, loader)
     return strings.Join(problemMessages(append(diagnostics, evaluateEvidenceGraph(states, loader)...)), "\n")
   }
 

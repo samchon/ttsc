@@ -74,14 +74,14 @@ func TestGraphNodesOmitAWithdrawnUnit(t *testing.T) {
     Identity: project.identity(),
     State: &graphCycleState{Corpus: graphCorpus{
       Config: config,
-      Prisma: map[string]*artifactInventory{
+      graphInventories: graphInventories{Prisma: map[string]*artifactInventory{
         "prisma/schema.prisma": {
           Address: "prisma/schema.prisma",
           Path:    "prisma/schema.prisma",
           Type:    artifactPrisma,
           Units:   append(append([]*evidenceUnit{}, withdrawn...), surviving...),
         },
-      },
+      }},
     }},
     Severity: rule.SeverityError,
   })

@@ -43,7 +43,7 @@ func TestPrismaDecodedPopulationControlsActivation(t *testing.T) {
           LoadFailed: scenario.failed,
         },
       }
-      active := activeGraphConfig(config, map[string]*artifactInventory{}, inventories, map[string]*artifactInventory{})
+      active := activeGraphConfig(config, graphInventories{Prisma: inventories})
       if len(active.Claims) != scenario.active {
         t.Fatalf("expected %d active claim(s), got %d", scenario.active, len(active.Claims))
       }

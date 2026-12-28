@@ -51,7 +51,7 @@ func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
     if len(problems) != 0 {
       t.Fatalf("the schema must load cleanly: %v", problems)
     }
-    active := activeGraphConfig(config, map[string]*artifactInventory{}, inventories, map[string]*artifactInventory{})
+    active := activeGraphConfig(config, graphInventories{Prisma: inventories})
     if len(active.Claims) != claims {
       t.Fatalf("expected %d active claim(s), got %d", claims, len(active.Claims))
     }

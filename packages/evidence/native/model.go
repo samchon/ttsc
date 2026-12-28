@@ -472,6 +472,29 @@ type artifactInventory struct {
   HasSemanticHash bool
 }
 
+// graphInventories holds the artifacts of each kind by their address. A kind
+// that nothing loaded is nil.
+type graphInventories struct {
+  Markdown   map[string]*artifactInventory
+  Prisma     map[string]*artifactInventory
+  Swagger    map[string]*artifactInventory
+  TypeScript map[string]*artifactInventory
+}
+
+// of returns the artifacts of one kind.
+func (inventories graphInventories) of(kind artifactKind) map[string]*artifactInventory {
+  switch kind {
+  case artifactMarkdown:
+    return inventories.Markdown
+  case artifactPrisma:
+    return inventories.Prisma
+  case artifactSwagger:
+    return inventories.Swagger
+  default:
+    return inventories.TypeScript
+  }
+}
+
 func (inventory *artifactInventory) recordUnitNode(id string, node *shimast.Node) {
   inventory.UnitNodes[id] = append(inventory.UnitNodes[id], node)
 }
