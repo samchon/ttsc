@@ -151,6 +151,16 @@
     "failures": ["the compiling delivery tells the host"]
   },
   {
+    "issue": 3828,
+    "tests": [
+      "tests/test-unplugin/src/features/adapters/test_a_blocked_fallback_folder_ends_no_next_command.ts"
+    ],
+    "with": [
+      "tests/test-unplugin/src/features/internal/adapter-next/loadNext.ts"
+    ],
+    "failures": ["a Next command must load its config"]
+  },
+  {
     "issue": 3840,
     "tests": [
       "tests/test-unplugin/src/features/transform/test_a_jsconfig_project_compiles_once_on_a_cold_start.ts"

@@ -108,11 +108,12 @@ export function next(
  * Wrap a Next.js config on the given system. `next` documents the result and
  * supplies this process's own system, which its signature does not mention.
  *
- * A stale record that cannot be moved leaves Turbopack's cache valid. This runs
- * for `next start` as well, which reads no such cache and may run where nothing
- * can be written, so it does not fail here. The loader's options change
- * instead, and Turbopack runs every module whose rule this wrapper wrote. The
- * webpack plugin proves the records again and stops its own build.
+ * A stale record that cannot be moved, in the project's own directory or in the
+ * user's fallback, leaves Turbopack's cache valid. This runs for `next start` as
+ * well, which reads no such cache and may run where nothing can be written, so
+ * it does not fail here. The loader's options change instead, and Turbopack runs
+ * every module whose rule this wrapper wrote. The webpack plugin proves the
+ * records of both places again and stops its own build.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The caller names the three effects outside the project: the workers' session,
@@ -163,29 +164,26 @@ export function wrapNextConfig(
     resolveCompilerEnvironment(options?.runExternalCode),
   ).identity;
   let refusedRecords: string | undefined;
-  try {
-    refreshProjectRecordFiles(
-      hostToolDirectory(system.cwd()),
-      undefined,
-      undefined,
-      compilerArguments,
-      false,
-      true,
-    );
-  } catch {
-    refusedRecords = crypto.randomUUID();
+  // The second place holds webpack's records when the first cannot be written
+  // (samchon/ttsc#1480).
+  for (const [toolDirectory, privateStorage] of [
+    [hostToolDirectory(system.cwd()), false],
+    [system.fallbackDirectory(system.cwd()), true],
+  ] as const) {
+    if (toolDirectory === undefined) continue;
+    try {
+      refreshProjectRecordFiles(
+        toolDirectory,
+        undefined,
+        undefined,
+        compilerArguments,
+        privateStorage,
+        true,
+      );
+    } catch {
+      refusedRecords ??= crypto.randomUUID();
+    }
   }
-  // And where webpack's records live when that directory cannot be written
-  // (samchon/ttsc#1480); Turbopack's loader proves its own.
-  const fallback = system.fallbackDirectory(system.cwd());
-  if (fallback !== undefined)
-    refreshProjectRecordFiles(
-      fallback,
-      undefined,
-      undefined,
-      compilerArguments,
-      true,
-    );
   return {
     ...nextConfig,
     turbopack: withTtscTurbopackRules(nextConfig.turbopack, {
