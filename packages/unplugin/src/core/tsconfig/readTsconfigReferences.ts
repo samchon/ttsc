@@ -1,6 +1,4 @@
-import fs from "node:fs";
 import path from "node:path";
-import { parseJsonc } from "ttsc/tsconfig";
 
 import type { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { normalizeTypeScriptPathSeparators } from "./normalizeTypeScriptPathSeparators";
@@ -45,7 +43,7 @@ import { normalizeTypeScriptPathSeparators } from "./normalizeTypeScriptPathSepa
  *   Config bytes, native source lookup and accepted target/anchor spelling
  *   lengths drive work and temporary strings; no target existence scan occurs.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   An optional `TsconfigReadTransaction` shares the already decoded root config
+ *   The `TsconfigReadTransaction` shares the already decoded root config
  *   with sibling readers in the same synchronous read. Cross-call reuse stays
  *   with validated selection entries.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
@@ -53,20 +51,11 @@ import { normalizeTypeScriptPathSeparators } from "./normalizeTypeScriptPathSepa
  */
 export function readTsconfigReferences(
   tsconfig: string,
-  configs?: TsconfigReadTransaction,
+  configs: TsconfigReadTransaction,
 ): string[] {
   const resolvedConfig = path.resolve(tsconfig);
-  let parsed: unknown;
-  if (configs !== undefined) {
-    parsed = configs.read(resolvedConfig);
-  } else {
-    try {
-      parsed = parseJsonc(fs.readFileSync(resolvedConfig, "utf8"));
-    } catch {
-      return [];
-    }
-  }
-  const references = (parsed as { references?: unknown } | null)?.references;
+  const parsed: { references?: unknown } | null = configs.read(resolvedConfig);
+  const references = parsed?.references;
   if (!Array.isArray(references)) return [];
   const directory = path.dirname(resolvedConfig);
   const output: string[] = [];

@@ -102,10 +102,6 @@ export function createAliasPaths(
       );
       continue;
     }
-    const key = alias.find;
-    if (key.length === 0) {
-      continue;
-    }
     const replacement = alias.replacement;
     let targets: string[];
     // Vite's root-relative test is a leading `/`, exactly as `vite:resolve`
@@ -157,12 +153,9 @@ export function createAliasPaths(
     const winner = declarations.find((entry) => {
       if (typeof entry.find === "string")
         return entry.find === key || key.startsWith(`${entry.find}/`);
-      const pattern = clonedPatterns.get(entry);
-      if (pattern !== undefined) {
-        pattern.lastIndex = 0;
-        return pattern.test(key);
-      }
-      return false;
+      const pattern = clonedPatterns.get(entry)!;
+      pattern.lastIndex = 0;
+      return pattern.test(key);
     });
     const targets = winner === undefined ? undefined : translated.get(winner);
     if (targets === undefined || typeof winner?.find !== "string") continue;

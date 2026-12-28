@@ -98,10 +98,9 @@ export namespace BoundedMap {
       return;
     }
     map.set(key, value);
-    while (map.size > cap) {
-      const oldest = map.keys().next();
-      if (oldest.done) break;
-      map.delete(oldest.value);
+    for (const oldest of map.keys()) {
+      if (map.size <= cap) break;
+      map.delete(oldest);
     }
   }
 }

@@ -113,7 +113,6 @@ function mint(
 ): void {
   const references = filesystemClockReferences(filesystem);
   const listings = filesystemListingDevices(filesystem);
-  let minted: bigint | undefined;
   try {
     const probe = path.join(referenceDirectory, name);
     // The probe is recreated rather than rewritten, so the owned directory sees
@@ -138,7 +137,6 @@ function mint(
     fs.writeFileSync(probe, `${process.hrtime.bigint()}\n`);
     const stats = filesystem.lstat(probe);
     if (stats.isFile()) {
-      minted = stats.dev;
       references.set(stats.dev, stats.mtimeNs);
       const moved = parent === undefined ? undefined : directory();
       if (
@@ -152,8 +150,5 @@ function mint(
     }
   } catch {
     // A failed refresh leaves no reference, so content comparison continues.
-    if (minted === undefined) return;
-    references.delete(minted);
-    listings.delete(minted);
   }
 }

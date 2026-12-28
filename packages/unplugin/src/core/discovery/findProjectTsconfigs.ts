@@ -104,7 +104,6 @@ export function findProjectTsconfigs(
       ancestors.delete(current.identity);
       continue;
     }
-    if (ancestors.has(current.identity)) continue;
     ancestors.add(current.identity);
     pending.push({ ...current, exiting: true });
     const directory = current.directory;

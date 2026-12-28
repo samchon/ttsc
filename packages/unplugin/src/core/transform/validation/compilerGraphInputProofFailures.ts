@@ -64,13 +64,10 @@ export function compilerGraphInputProofFailures(
   const state = envelopeDerivation(cached);
   const filesystem = resultFilesystem(cached.result);
   const graph = envelopeGraphIndexes(state, cached);
-  const predicateSpellings = new Set<string>();
-  const predicateConflictSpellings = new Set<string>();
   for (const [spelling, observation] of graph.inputObservations) {
     if (isTransformScratchInput(spelling, cached.scratchDirectory)) {
       continue;
     }
-    predicateSpellings.add(spelling);
     for (const kind of graphInputObservationFailures(
       spelling,
       observation,
@@ -89,8 +86,6 @@ export function compilerGraphInputProofFailures(
     if (isTransformScratchInput(spelling, cached.scratchDirectory)) {
       continue;
     }
-    predicateSpellings.add(spelling);
-    predicateConflictSpellings.add(spelling);
     recordGenerationProofFailure(failures, {
       domain: "graph",
       kind: "proof-conflict",
@@ -103,7 +98,7 @@ export function compilerGraphInputProofFailures(
     if (isTransformScratchInput(spelling, cached.scratchDirectory)) {
       continue;
     }
-    if (predicateConflictSpellings.has(spelling)) {
+    if (graph.inputObservationConflicts.has(spelling)) {
       continue;
     }
     if (graph.inputProofConflicts.has(spelling)) {
@@ -151,15 +146,9 @@ export function compilerGraphInputProofFailures(
       // legacy proof, rather than permission to trust either representation.
       continue;
     }
-    if (
-      graph.speculative.has(spelling) &&
-      predicateSpellings.has(spelling) &&
-      !graph.inputProofFailures.has(spelling)
-    ) {
-      continue;
-    }
-    // A legacy sidecar can report a resolver candidate without a compiler
-    // predicate. Validate it against the generation snapshot instead.
+    // The predicates of a resolver candidate were replayed above. One that a
+    // legacy sidecar reports without any is compared with the generation
+    // snapshot instead.
     if (proof === undefined && graph.speculative.has(spelling)) {
       continue;
     }
@@ -167,7 +156,6 @@ export function compilerGraphInputProofFailures(
       recordGenerationProofFailure(failures, {
         domain: "graph",
         kind: "proof-missing",
-        detail: graph.inputProofFailures.get(spelling),
         path: spelling,
       });
       continue;

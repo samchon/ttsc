@@ -111,20 +111,16 @@ export function matchesRecordedInput(
   if (recorded === undefined) {
     return false;
   }
-  try {
-    const hash = graphInput
-      ? graphInputStateHash(input, filesystem)
-      : current.hash === undefined
-        ? hostInputStateHash(input, filesystem)
-        : current.hash;
-    return (
-      recorded === (hash ?? MISSING_INPUT_STATE) ||
-      // A manifest discovery alone read holds while its members do.
-      (!graphInput &&
-        hash !== null &&
-        discoveryManifestHolds(cached.result, input, filesystem))
-    );
-  } catch {
-    return recorded === MISSING_INPUT_STATE;
-  }
+  const hash = graphInput
+    ? graphInputStateHash(input, filesystem)
+    : current.hash === undefined
+      ? hostInputStateHash(input, filesystem)
+      : current.hash;
+  return (
+    recorded === (hash ?? MISSING_INPUT_STATE) ||
+    // A manifest discovery alone read holds while its members do.
+    (!graphInput &&
+      hash !== null &&
+      discoveryManifestHolds(cached.result, input, filesystem))
+  );
 }
