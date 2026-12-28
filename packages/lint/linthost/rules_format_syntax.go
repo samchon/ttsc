@@ -169,7 +169,7 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
       }
       end = shimscanner.SkipTrivia(src, end) + 1
     } else {
-      end = line.columns.textEnd(end)
+      end = layouts.textEnd(node, end)
     }
     if !line.overflows(end) || layouts.belowReflow(node) || layouts.waits(node) {
       return
@@ -193,7 +193,9 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
       if b.OperatorToken.Kind != root.OperatorToken.Kind {
         break
       }
-      line.split(b.OperatorToken.End(), true)
+      if !layouts.angles.closes(current) {
+        line.split(b.OperatorToken.End(), true)
+      }
       current = b.Left
     }
   case shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement:

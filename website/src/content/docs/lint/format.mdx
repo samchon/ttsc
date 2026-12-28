@@ -244,6 +244,7 @@ The mirror **first-argument hugging** keeps a leading block-bodied callback on t
 - A call with **two or more callback arguments** explodes one per line even when it fits (`promise.then(() => a, () => b)`), Prettier's function-composition rule; decorators are exempt.
 - A **test call** (`it` / `test` / `describe` and their focus/skip variants) keeps its callback hugged even when the description string runs past `printWidth`.
 - A **concisely-printed numeric array** packs as many elements per line as fit (Prettier's fill), and an array whose elements are all same-kind multi-element arrays or objects breaks one element per line even when it fits.
+- A call that **names a module** (`import("…")`, `require("…")`, `require.resolve("…")`) stays on one line, and so do the parentheses of `define([…], () => { … })` as a statement.
 - A trailing arrow whose expression body is a call, conditional, or JSX expression can stay hugged while breaking immediately after `=>`.
 
 A ternary (conditional expression) is reflowed too: Prettier's indented staircase, with a nested ternary in the consequent position parenthesized when the chain stays on one line.
@@ -305,6 +306,7 @@ For every uncovered shape the rule produces zero findings and zero edits.
 - No Prettier magic-trailing-comma hint. Object-wrap preservation, same-kind arrays of arrays or objects, function composition, and non-empty blocks can force a break even when the flat form fits.
 - Long chained call sites like `someLong.chained.call(a, b)` only reflow the argument list. The callee chain is not split, unlike in Prettier.
 - A chain with a comment or a JSX operand only breaks after an operator. It neither moves behind the `=` nor takes parentheses. The same holds for a chain in a run of three or more assignments or in declarations that share a line.
+- A line does not break behind `>`, `>>` or `>>>` when a `<` stands in front, as in `a << b >> c`. TypeScript would read the text between them as type arguments. Prettier avoids this by adding parentheses, and the formatter adds none to an operator.
 - Chains and assigned values in a statement of a callback keep their line while the call around the callback is laid out.
 - A callback body that contains an uncovered multi-line statement makes the enclosing call abstain. The call is left byte-identical rather than half-reflowed.
 - The rule never inserts or removes blank lines between top-level statements.

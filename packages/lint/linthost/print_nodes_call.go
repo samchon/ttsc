@@ -66,6 +66,15 @@ func printCallExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if listHasInterItemComments(ctx, node) {
     return verbatim(ctx, node), false
   }
+  if joinsArguments(node) {
+    docs := make([]Doc, 0, len(call.Arguments.Nodes))
+    for _, argument := range call.Arguments.Nodes {
+      doc, argumentCovered := PrintNode(ctx, argument)
+      covered = covered && argumentCovered
+      docs = append(docs, doc)
+    }
+    return Concat(append(parts, Text("("), Join(Text(", "), docs), Text(")"))...), covered
+  }
   // Prettier never appends a trailing comma inside a dynamic
   // `import(...)`, so the printer's reflow must agree with
   // format/trailing-comma's same exception (see isDynamicImportCall).
@@ -79,6 +88,47 @@ func printCallExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   argDoc, argCovered := printArgList(ctx, call.Arguments, addComma, decoratorCall, isTestCall(node))
   parts = append(parts, argDoc)
   return Concat(parts...), covered && argCovered
+}
+
+// isModuleCall ports the first exception of print/call-expression.js: `import("…")`
+// and the calls of `require` and `resolve` that name one module.
+func isModuleCall(node *shimast.Node) bool {
+  if node.Kind != shimast.KindCallExpression || node.AsCallExpression().QuestionDotToken != nil ||
+    len(node.Arguments()) != 1 || node.Arguments()[0].Kind != shimast.KindStringLiteral {
+    return false
+  }
+  callee := node.Expression()
+  switch calleeChain(callee) {
+  case "require", "require.resolve", "require.resolve.paths":
+    return true
+  }
+  return callee.Kind == shimast.KindImportKeyword ||
+    callee.Kind == shimast.KindPropertyAccessExpression && identifierText(callee.Name()) == "resolve" &&
+      callee.Expression().Kind == shimast.KindMetaProperty && callee.Expression().AsMetaProperty().KeywordToken == shimast.KindImportKeyword
+}
+
+// joinsArguments reports the calls whose arguments Prettier gives no lines of
+// their own: isModuleCall, and those that isCommonsJsOrAMDCall names.
+func joinsArguments(node *shimast.Node) bool {
+  if isModuleCall(node) {
+    return true
+  }
+  if node.AsCallExpression().QuestionDotToken != nil {
+    return false
+  }
+  arguments := node.Arguments()
+  isArray := func(index int) bool { return arguments[index].Kind == shimast.KindArrayLiteralExpression }
+  switch identifierText(node.Expression()) {
+  case "require":
+    return len(arguments) > 1
+  case "define":
+    if node.Parent.Kind != shimast.KindExpressionStatement {
+      return false
+    }
+    return len(arguments) == 1 || len(arguments) == 2 && isArray(0) ||
+      len(arguments) == 3 && arguments[0].Kind == shimast.KindStringLiteral && isArray(1)
+  }
+  return false
 }
 
 // printNewExpression renders a NewExpression. It mirrors the call

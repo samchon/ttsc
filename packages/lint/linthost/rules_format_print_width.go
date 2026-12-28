@@ -149,7 +149,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // replaces only [start, end) and cannot move them, so both the fast
   // path and the layout budget must reserve those columns; otherwise
   // the rule emits a line that overflows by exactly the suffix.
-  tail := columns.textEnd(end)
+  tail := layouts.textEnd(node, end)
   if brace := layouts.attributesBrace(node); brace > 0 {
     tail = brace
   }
@@ -213,7 +213,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  if layouts.waits(node) {
+  if layouts.waits(node) || layouts.statementLineOf(node).moves {
     return
   }
 
@@ -266,6 +266,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   printCtx := NewPrintContext(ctx.File, printOpts)
   printCtx.coveredOnly = true
   printCtx.target = node
+  printCtx.angles = &layouts.angles
   doc, covered := PrintNode(printCtx, node)
   layouts.steps += printCtx.printed
   if doc.IsNil() {

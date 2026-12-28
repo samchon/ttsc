@@ -59,8 +59,25 @@ func (formatStatementSplit) Check(ctx *Context, node *shimast.Node) {
     return
   }
   layout := loadFormatLayout(ctx)
-  src := ctx.File.Text()
   var edits []TextEdit
+  eachStatementSplit(ctx, func(list statementList, _, pos, end int) {
+    edits = append(edits, TextEdit{Pos: pos, End: end, Text: layout.eol + layout.indent(list.depth)})
+  })
+  if len(edits) == 0 {
+    return
+  }
+  ctx.ReportRangeFix(
+    edits[0].Pos,
+    edits[0].End,
+    "Each statement must begin on its own line.",
+    edits...,
+  )
+}
+
+// eachStatementSplit calls split for every statement that gets a line of its own,
+// with its list, its place there, and the blanks that a line break replaces.
+func eachStatementSplit(ctx *Context, split func(list statementList, index, pos, end int)) {
+  src := ctx.File.Text()
   for _, list := range sourceLayoutOf(ctx).lists {
     // The statements of a list share their ancestors, so one of them answers
     // for all.
@@ -76,19 +93,10 @@ func (formatStatementSplit) Check(ctx *Context, node *shimast.Node) {
     }
     for i := range list.statements {
       if pos, end, ok := statementSplitGap(ctx.File, list, i, ceded); ok {
-        edits = append(edits, TextEdit{Pos: pos, End: end, Text: layout.eol + layout.indent(list.depth)})
+        split(list, i, pos, end)
       }
     }
   }
-  if len(edits) == 0 {
-    return
-  }
-  ctx.ReportRangeFix(
-    edits[0].Pos,
-    edits[0].End,
-    "Each statement must begin on its own line.",
-    edits...,
-  )
 }
 
 // statementSplitGap returns the whitespace run before a statement that shares

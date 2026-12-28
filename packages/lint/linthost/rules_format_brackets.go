@@ -38,6 +38,11 @@ type lineLayouts struct {
   signatures map[*shimast.Node]*lineSplitter
   placed     map[*shimast.Node]bool
   regions    map[*shimast.Node]*TextEdit
+  statements map[*shimast.Node]statementLine
+  // shared holds the statements that share a line until format/statement-split and
+  // format/indent part them. It is nil before the first question.
+  shared map[*shimast.Node]statementLine
+  angles angleBrackets
   // steps counts the nodes looked at to find the answers, and those laid out.
   steps int
 }
@@ -60,6 +65,7 @@ func lineLayoutsOf(ctx *Context, opts PrintOptions) *lineLayouts {
     signatures: map[*shimast.Node]*lineSplitter{},
     placed:     map[*shimast.Node]bool{},
     regions:    map[*shimast.Node]*TextEdit{},
+    statements: map[*shimast.Node]statementLine{},
   }
   ctx.setFileValue(key, layouts)
   return layouts
@@ -82,6 +88,66 @@ func (l *lineLayouts) line(start, end int) *lineSplitter {
     layouts: l, ctx: l.ctx, src: l.ctx.File.Text(), columns: lineColumnsOf(l.ctx, l.opts.TabWidth),
     start: start, end: end, width: l.opts.PrintWidth, tabWidth: l.opts.TabWidth,
   }
+}
+
+// statementLine says how a statement shares its line. Each one gets a line of its
+// own in this pass, and a break that is measured on the shared line would stay.
+type statementLine struct {
+  // moves is set while something stands in front of the statement.
+  moves bool
+  // end is where the statement ends when something behind it moves, or zero.
+  end int
+}
+
+// statementLineOf returns how the statement around node shares its line.
+func (l *lineLayouts) statementLineOf(node *shimast.Node) statementLine {
+  parent := node.Parent
+  if parent == nil {
+    return statementLine{}
+  }
+  return answerOnce(l, l.statements, node, func() statementLine {
+    switch parent.Kind {
+    case shimast.KindSourceFile, shimast.KindBlock, shimast.KindModuleBlock, shimast.KindCaseClause, shimast.KindDefaultClause:
+      return l.sharedLines()[node]
+    }
+    return l.statementLineOf(parent)
+  })
+}
+
+func (l *lineLayouts) sharedLines() map[*shimast.Node]statementLine {
+  if l.shared != nil {
+    return l.shared
+  }
+  l.shared = map[*shimast.Node]statementLine{}
+  eachStatementSplit(l.ctx, func(list statementList, index, _, _ int) {
+    moved := list.statements[index]
+    l.shared[moved] = statementLine{moves: true, end: l.shared[moved].end}
+    if index > 0 {
+      before := list.statements[index-1]
+      l.shared[before] = statementLine{moves: l.shared[before].moves, end: before.End()}
+    }
+  })
+  src := l.ctx.File.Text()
+  for _, list := range sourceLayoutOf(l.ctx).lists {
+    last := list.statements[len(list.statements)-1]
+    if brace := shimscanner.SkipTrivia(src, last.End()); brace < len(src) && src[brace] == '}' && !spansLines(l.ctx.File, last.End(), brace) {
+      l.shared[last] = statementLine{moves: l.shared[last].moves, end: last.End()}
+    }
+  }
+  return l.shared
+}
+
+// textEnd is lineColumns.textEnd for the text behind node, without the statements
+// and the brace that leave its line in this pass.
+func (l *lineLayouts) textEnd(node *shimast.Node, end int) int {
+  columns := lineColumnsOf(l.ctx, l.opts.TabWidth)
+  tail := columns.textEnd(end)
+  if columns.at(tail) > l.opts.PrintWidth {
+    if statement := l.statementLineOf(node).end; statement >= end {
+      return min(tail, statement)
+    }
+  }
+  return tail
 }
 
 // belowReflow is hasReflowAncestor for the nodes that the rule breaks itself. A
@@ -207,9 +273,9 @@ func (s *lineSplitter) add(edit *TextEdit) {
 }
 
 // report emits the breaks together. Inside a template or JSX a break would
-// change text or layout.
+// change text or layout, and a statement that moves is laid out in its new place.
 func (s *lineSplitter) report(node *shimast.Node) {
-  if len(s.edits) > 0 && !hasJsxExpressionAncestor(node) && !hasTemplateSubstitutionAncestor(node) {
+  if len(s.edits) > 0 && !s.layouts.statementLineOf(node).moves && !hasJsxExpressionAncestor(node) && !hasTemplateSubstitutionAncestor(node) {
     s.ctx.ReportRangeFix(s.start, s.start, "Break long lines at token boundaries.", s.edits...)
   }
 }
@@ -262,7 +328,8 @@ func opensOverLines(src string, node *shimast.Node) bool {
   open := shimscanner.SkipTrivia(src, node.Pos()) + 1
   switch node.Kind {
   case shimast.KindTypeLiteral, shimast.KindMappedType, shimast.KindObjectLiteralExpression:
-    return src[open] != '}' && sliceContainsNewline(src, open, shimscanner.SkipTrivia(src, open))
+    // A file that is being typed may end behind the brace.
+    return open < len(src) && src[open] != '}' && sliceContainsNewline(src, open, shimscanner.SkipTrivia(src, open))
   }
   return false
 }
@@ -307,7 +374,7 @@ func firstBreakIn(src string, node *shimast.Node) int {
     if pos := firstBreakIn(src, callee); pos < callee.End() {
       return pos
     }
-    if list == nil || len(list.Nodes) == 0 || isRequireCall(node) {
+    if list == nil || len(list.Nodes) == 0 || isRequireCall(node) || isModuleCall(node) {
       return node.End()
     }
     return list.Pos()
@@ -344,8 +411,7 @@ func firstBreakIn(src string, node *shimast.Node) int {
   return node.End()
 }
 
-// isRequireCall reports whether node is the `require("…")` that Prettier never
-// breaks.
+// isRequireCall reports a call of `require`, which stays beside its `=`.
 func isRequireCall(node *shimast.Node) bool {
   return node.Kind == shimast.KindCallExpression && identifierText(node.Expression()) == "require"
 }
@@ -472,7 +538,7 @@ func declaredPatternEnd(line *lineSplitter, declaration *shimast.Node) int {
       return 0
     }
     if isRequireCall(value) || isComplexPattern(declaration.Name()) {
-      return line.columns.textEnd(declaration.End())
+      return line.layouts.textEnd(declaration, declaration.End())
     }
     behind := declaration.Name().End()
     if typ := declaration.Type(); typ != nil && !isJSDocGraft(typ) {
@@ -547,7 +613,10 @@ func (l *lineLayouts) breaksAround(node *shimast.Node) bool {
   case shimast.KindForOfStatement, shimast.KindForInStatement:
     loop := parent.AsForInOrOfStatement()
     if loop.Expression == node && loop.Initializer.Kind == shimast.KindVariableDeclarationList {
-      pattern = loop.Initializer.AsVariableDeclarationList().Declarations.Nodes[0].Name()
+      // The parser accepts `for (const of a)` without a declaration.
+      if declarations := loop.Initializer.AsVariableDeclarationList().Declarations.Nodes; len(declarations) > 0 {
+        pattern = declarations[0].Name()
+      }
     }
   }
   return isPattern(pattern) && l.patternBreaks(pattern) != nil
@@ -839,7 +908,7 @@ func (s *lineSplitter) splitAttributes(attributes *shimast.Node) {
     return
   }
   breaks := s.layouts.bracketBreaks(attributes)
-  if breaks == nil || isLoneTypeAttribute(attributes) || !s.overflows(s.columns.textEnd(attributes.End())) {
+  if breaks == nil || isLoneTypeAttribute(attributes) || !s.overflows(s.layouts.textEnd(attributes, attributes.End())) {
     return
   }
   var clause *shimast.Node

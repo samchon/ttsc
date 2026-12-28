@@ -39,6 +39,16 @@ console.log("aaaa", "bbbb", "cccc", "dddd", "eeee", "ffff");
 `,
     },
     {
+      name: "values_that_fit_once_split",
+      src:  "const first = { a: 1, b: 2 }; const { c, d } = first; const second = { a: 1, b: 2 }; run(first);\n",
+      want: "const first = { a: 1, b: 2 };\nconst { c, d } = first;\nconst second = { a: 1, b: 2 };\nrun(first);\n",
+    },
+    {
+      name: "chain_that_fits_once_the_brace_moves",
+      src:  "function f() {\n  const total = alphaAmount + bravoAmount + charlieAmount + deltaAmount + echos; }\n",
+      want: "function f() {\n  const total = alphaAmount + bravoAmount + charlieAmount + deltaAmount + echos;\n}\n",
+    },
+    {
       name: "statements_in_a_nested_block",
       src:  "function f() {\n  if (x) {\n    const a = 1; const b = 2;\n  }\n}\n",
       want: "function f() {\n  if (x) {\n    const a = 1;\n    const b = 2;\n  }\n}\n",

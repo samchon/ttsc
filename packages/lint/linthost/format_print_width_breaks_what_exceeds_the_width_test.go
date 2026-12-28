@@ -73,8 +73,9 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       want:    "const x = /** value doc */ {\n  aaaa: 1,\n  bbbb: 2,\n  cccc: 3,\n};\n",
     },
     {name: "comment between members", options: `{"printWidth":10}`, src: "const x = { aa: 1, /* keep */ bb: 2 };\n"},
-    {name: "empty object", options: `{"printWidth":1}`, src: "const x = {};\n"},
-    {name: "empty array", options: `{"printWidth":1}`, src: "const x = [];\n"},
+    {name: "empty object at the width", options: `{"printWidth":13}`, src: "const x = {};\n"},
+    {name: "empty object", options: `{"printWidth":1}`, src: "const x = {};\n", want: "const x =\n  {};\n"},
+    {name: "empty array", options: `{"printWidth":1}`, src: "const x = [];\n", want: "const x =\n  [];\n"},
     {
       name:    "array of addresses",
       options: `{"printWidth":40}`,
@@ -395,6 +396,17 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       src:     "const ok = alphaValue + bravoValue || charlieValue;\n",
       want:    "const ok =\n  alphaValue + bravoValue ||\n  charlieValue;\n",
     },
+    // TypeScript reads `a < b >` at the end of a line as type arguments of `a`.
+    {name: "shift behind a shift", options: `{"printWidth":20}`, src: "const a = first << second >> third;\n", want: "const a =\n  first <<\n    second >> third;\n"},
+    {name: "comparison behind a comparison", options: `{"printWidth":20}`, src: "const a = first < second > third;\n", want: "const a =\n  first <\n  second > third;\n"},
+    {
+      name:    "comparison behind an argument",
+      options: `{"printWidth":14}`,
+      src:     "run(first < second, third > fourth);\n",
+      want:    "run(\n  first <\n    second,\n  third > fourth,\n);\n",
+    },
+    {name: "comparison alone", options: `{"printWidth":14}`, src: "a = first > second;\n", want: "a =\n  first >\n  second;\n"},
+    {name: "comment behind a comparison", options: `{"printWidth":14}`, src: "const a = first < /* b */ second > third;\n"},
     {name: "comment behind an operator", options: `{"printWidth":36}`, src: "const ok = firstCondition && /* why */ secondCondition;\n"},
 
     // Inside a template or JSX a break would change text or layout.

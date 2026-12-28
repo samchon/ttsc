@@ -1,6 +1,8 @@
 package linthost
 
 import (
+  "math"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -103,6 +105,68 @@ func keepsRightSide(node *shimast.Node) bool {
     return len(right.Elements()) > 0
   }
   return false
+}
+
+// angleBrackets knows which operators `>`, `>>` and `>>>` have a `<` in front.
+// TypeScript reads `p << q >>` at the end of a line as `p` with type arguments, so
+// such an operator keeps what is behind it on its line. Prettier never writes this
+// case, because it puts parentheses around `p << q`.
+type angleBrackets struct {
+  first  map[*shimast.Node]int
+  opened map[*shimast.Node]bool
+}
+
+// closes reports whether a line break behind the operator of chain could end type
+// arguments. It does not ask whether the text between is a type.
+func (a *angleBrackets) closes(chain *shimast.Node) bool {
+  operator := chain.AsBinaryExpression().OperatorToken
+  switch operator.Kind {
+  case shimast.KindGreaterThanToken, shimast.KindGreaterThanGreaterThanToken, shimast.KindGreaterThanGreaterThanGreaterThanToken:
+    return a.firstIn(chain) < operator.Pos() || a.openedBefore(chain)
+  }
+  return false
+}
+
+// openedBefore reports a `<` in front of node in what encloses it, up to the
+// statement.
+func (a *angleBrackets) openedBefore(node *shimast.Node) bool {
+  parent := node.Parent
+  if parent == nil || parent.Kind >= shimast.KindFirstStatement && parent.Kind <= shimast.KindLastStatement {
+    return false
+  }
+  if opened, ok := a.opened[node]; ok {
+    return opened
+  }
+  opened := a.firstIn(parent) < node.Pos() || a.openedBefore(parent)
+  if a.opened == nil {
+    a.opened = map[*shimast.Node]bool{}
+  }
+  a.opened[node] = opened
+  return opened
+}
+
+// firstIn returns the position of the first operator `<` or `<<` of node that
+// stands in no bracket inside it, or math.MaxInt.
+func (a *angleBrackets) firstIn(node *shimast.Node) int {
+  if first, ok := a.first[node]; ok {
+    return first
+  }
+  first := math.MaxInt
+  node.ForEachChild(func(child *shimast.Node) bool {
+    switch child.Kind {
+    case shimast.KindLessThanToken, shimast.KindLessThanLessThanToken:
+      first = min(first, child.Pos())
+    case shimast.KindBinaryExpression, shimast.KindConditionalExpression, shimast.KindArrowFunction,
+      shimast.KindAsExpression, shimast.KindSatisfiesExpression, shimast.KindYieldExpression:
+      first = min(first, a.firstIn(child))
+    }
+    return false
+  })
+  if a.first == nil {
+    a.first = map[*shimast.Node]int{}
+  }
+  a.first[node] = first
+  return first
 }
 
 // isJsx reports an element or a fragment.
@@ -310,7 +374,10 @@ func printChainParts(ctx *PrintContext, node *shimast.Node, inHead bool) ([]Doc,
   start := shimscanner.SkipTrivia(ctx.Source, chain.OperatorToken.Pos())
   operator := Text(ctx.Source[start:chain.OperatorToken.End()])
   part := Concat(operator, Line(), right)
-  if keepsRightSide(node) {
+  if ctx.angles == nil {
+    ctx.angles = &angleBrackets{}
+  }
+  if keepsRightSide(node) || ctx.angles.closes(node) {
     part = Concat(operator, Text(" "), right)
   }
   // A lone operator breaks by itself, so a short last operand such as `- 1` does

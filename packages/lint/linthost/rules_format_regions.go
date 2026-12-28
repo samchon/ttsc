@@ -45,7 +45,7 @@ func (l *lineLayouts) findRegion(node *shimast.Node) *TextEdit {
   }
   columns := lineColumnsOf(l.ctx, l.opts.TabWidth)
   if region.tail == 0 {
-    region.tail = columns.textEnd(region.end)
+    region.tail = l.textEnd(node, region.end)
   }
   if spansLines(file, region.start, region.tail) || columns.at(region.tail) <= l.opts.PrintWidth ||
     !l.keepsLine(node) || l.belowReflow(node) || l.waits(node) || keepsTokens(src, region.chain) {
@@ -53,6 +53,7 @@ func (l *lineLayouts) findRegion(node *shimast.Node) *TextEdit {
   }
   ctx := NewPrintContext(file, l.opts)
   ctx.coveredOnly = true
+  ctx.angles = &l.angles
   doc, covered := region.print(ctx)
   l.steps += ctx.printed
   if !covered {
@@ -179,6 +180,12 @@ func (l *lineLayouts) headRegion(node *shimast.Node) lineRegion {
   case shimast.KindSwitchStatement:
     body = node.AsSwitchStatement().CaseBlock
   case shimast.KindDoStatement:
+    // format/brace-continuation places the keyword first.
+    clause := node.AsDoStatement().Statement
+    keyword := shimscanner.SkipTrivia(src, clause.End())
+    if beginsLine(l.ctx.File, keyword) == (clause.Kind == shimast.KindBlock) && !gapHasComment(src, clause.End(), keyword) {
+      return lineRegion{}
+    }
     region.tail = 0
   }
   if body != nil && (body.Kind == shimast.KindBlock || body.Kind == shimast.KindCaseBlock) &&
@@ -316,7 +323,7 @@ func (l *lineLayouts) valueRegion(node, name *shimast.Node) lineRegion {
     }
     doc, covered := PrintNode(ctx, bare)
     columns := lineColumnsOf(l.ctx, l.opts.TabWidth)
-    behind := Text(src[region.end:columns.textEnd(region.end)])
+    behind := Text(src[region.end:l.textEnd(node, region.end)])
     if layout == valueFlows && restFits(
       []printFrame{{mode: modeBreak, doc: behind}, {mode: modeBreak, doc: doc}},
       l.opts.PrintWidth-columns.at(region.start)-1,

@@ -527,9 +527,14 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
   }
   testCall(true, "test", "`"+long+"`", "() =>", "")
   testCall(true, "test", "`"+long+"${a}`", "function ()", "")
-  testCall(false, "test", "NAME + `"+long+"`", "() =>", "")
   testCall(true, "test", `"`+long+`"`, "function (done)", "2500")
   testCall(false, "test", `"`+long+`"`, "function (a, b)", "2500")
   testCall(false, "test", `"`+long+`"`, "() =>", "LIMIT")
+  // A description that is no literal makes no test call, and breaks like any chain.
+  cases = append(cases, formatCase{
+    name: "test(NAME + description)",
+    src:  "test(NAME + `" + long + "`, () => {\n  run();\n});\n",
+    want: "test(\n  NAME +\n    `" + long + "`,\n  () => {\n    run();\n  },\n);\n",
+  })
   assertFormatCases(t, map[string]any{}, cases)
 }

@@ -48,19 +48,13 @@ func valueLayoutOf(ctx *PrintContext, value *shimast.Node, shortKey bool) valueL
     inner = operand
   }
   switch {
-  case inner.Kind == shimast.KindStringLiteral, isLongImport(inner), breaksPoorly(ctx, inner):
+  case inner.Kind == shimast.KindStringLiteral, isModuleCall(inner), breaksPoorly(ctx, inner):
     return valueMoves
   case value.Kind == shimast.KindObjectLiteralExpression, value.Kind == shimast.KindArrayLiteralExpression,
     value.Kind == shimast.KindConditionalExpression, isChain(value), isJudged(inner):
     return valueFlows
   }
   return valueStays
-}
-
-// isLongImport reports `import("…")`, which never breaks inside its parentheses.
-func isLongImport(node *shimast.Node) bool {
-  return node.Kind == shimast.KindCallExpression && node.Expression().Kind == shimast.KindImportKeyword &&
-    len(node.Arguments()) == 1 && node.Arguments()[0].Kind == shimast.KindStringLiteral
 }
 
 // isJudged reports a value whose possible breaks this printer knows: a name, and a

@@ -30,8 +30,9 @@ const two = prepareHumanArmSweepEnds(shape)(
 ` + fit,
     want: `const one =
   prepareHumanArmSweepEnds(shape)(swept)[swept.from === m ? 0 : 1];
-const two =
-  prepareHumanArmSweepEnds(shape)(swept)[swept.from === m ? 0 : 1];
+const two = prepareHumanArmSweepEnds(shape)(swept)[swept.from === m
+  ? 0
+  : 1];
 ` + fit,
   }})
 

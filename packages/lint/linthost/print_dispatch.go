@@ -70,6 +70,9 @@ type PrintContext struct {
   // plainStart and plainEnd span the text that isPlain read last and accepted.
   plainStart, plainEnd int
 
+  // angles answers for the operators of the file, or is nil.
+  angles *angleBrackets
+
   // target is the node whose own range the caller replaces, or nil. Its first
   // line keeps its place, so text it copies keeps its columns.
   target *shimast.Node

@@ -840,6 +840,14 @@
     "source": "const helper = require(\"./a/longer/path/than/the/line\");\nconst text = `a template that is longer than the line`;\nconst edge = firstAmount + secondAmount;\nconst run = (alpha) => ({\n  alpha,\n});\n"
   },
   {
+    "name": "calls that name a module",
+    "format": {
+      "printWidth": 40
+    },
+    "source": "const lazy = import(\"./a/longer/path/than/the/line\");\nconst found = require.resolve(\"./a/longer/path/than/the/line\");\nimport.meta.resolve(\"./a/longer/path/than/the/line\");\nrequire(\"./a/longer/path/than/the/line/here\");\nrequire(\"./alpha/module/path\", onceItIsLoaded);\ndefine([\"alpha/module\", \"bravo/module\"], (one) => {\n  run(one);\n});\nconst made = define(firstArgument, secondArgument);\nrequire(`./a/longer/path/than/${theLine}`);\n",
+    "expected": "const lazy =\n  import(\"./a/longer/path/than/the/line\");\nconst found =\n  require.resolve(\"./a/longer/path/than/the/line\");\nimport.meta.resolve(\"./a/longer/path/than/the/line\");\nrequire(\"./a/longer/path/than/the/line/here\");\nrequire(\"./alpha/module/path\", onceItIsLoaded);\ndefine([\n  \"alpha/module\",\n  \"bravo/module\",\n], (one) => {\n  run(one);\n});\nconst made = define(\n  firstArgument,\n  secondArgument,\n);\nrequire(\n  `./a/longer/path/than/${theLine}`,\n);\n"
+  },
+  {
     "name": "members behind a colon",
     "format": {
       "printWidth": 40
