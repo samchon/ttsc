@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { nativeRealpath } from "ttsc/path-identity";
 import { ConfigJsonText } from "ttsc/tsconfig";
 
 import { fallbackToolDirectoryLocation } from "../bridge/fallbackToolDirectoryLocation";
@@ -482,7 +483,7 @@ function isResolvedTtscLoader(
   }
   let resolvedFile: string;
   try {
-    resolvedFile = fs.realpathSync.native(file);
+    resolvedFile = nativeRealpath(file);
     if (!fs.statSync(resolvedFile).isFile()) {
       resolvedLoaderResults.set(identity, false);
       return false;

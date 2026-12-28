@@ -20,10 +20,10 @@ import { unpluginState } from "ttsc/internal/unplugin-state";
  * only this user may write either: the root is checked where the temporary
  * directory is shared, as `/tmp` is, and so is every directory below it. A
  * platform without user ids checks directory kind but leaves access control to
- * its native temporary-directory policy. The long spelling
- * (`fs.realpathSync.native`) keeps a Windows host watching a record from
- * meeting the short name the temporary directory routinely has
- * (`C:\Users\RUNNER~1\...`), on which libuv's backend aborts.
+ * its native temporary-directory policy. The long spelling (`nativeRealpath`)
+ * keeps a Windows host watching a record from meeting the short name the
+ * temporary directory routinely has (`C:\Users\RUNNER~1\...`), on which libuv's
+ * backend aborts.
  *
  * @param segment A trusted child name below the root, created and checked.
  * @param projectRoot The host project that must remain outside temporary state.

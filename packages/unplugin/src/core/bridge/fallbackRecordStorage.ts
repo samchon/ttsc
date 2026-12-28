@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { unpluginState } from "ttsc/internal/unplugin-state";
+import { nativeRealpath } from "ttsc/path-identity";
 
 import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
 
@@ -67,7 +68,8 @@ function inspect(
   )
     return undefined;
   try {
-    if (fs.realpathSync.native(temporary) !== temporary) return "blocked";
+    // The parent was selected as a physical path that keeps a mapped drive.
+    if (nativeRealpath(temporary) !== temporary) return "blocked";
     let prior = temporary;
     for (const component of [state, hosts, tool, directory]) {
       let stat = fs.lstatSync(component, { throwIfNoEntry: false });
