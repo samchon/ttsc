@@ -216,5 +216,12 @@
     "failures": [
       "promise/always-return on \"p.then(() => { switch (a) { case 1: break; default: process.exit(); } });"
     ]
+  },
+  {
+    "issue": 3785,
+    "tests": [
+      "packages/lint/linthost/no_floating_promises_matches_specifiers_by_name_and_type_test.go"
+    ],
+    "failures": ["typescript/no-floating-promises: invalid snapshot findings"]
   }
 ]

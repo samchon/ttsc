@@ -1959,6 +1959,10 @@ func promiseValueNameAndSymbol(
       return staticName, checker.GetPropertyOfType(checker.GetTypeAtLocation(access.Expression), staticName)
     }
   }
+  if nameNode == nil {
+    // A called function, call result or computed member has no name.
+    return "", nil
+  }
   symbol := checker.GetSymbolAtLocation(nameNode)
   if symbol != nil && shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias != 0 {
     symbol = checker.GetAliasedSymbol(symbol)
