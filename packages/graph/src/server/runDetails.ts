@@ -586,6 +586,10 @@ export function docOf(
   const block: string[] = [];
   for (; index >= 0; index--) {
     const line = (lines[index] ?? "").trim();
+    // An earlier comment ends here, so code stands between it and the end of
+    // the one this began with.
+    if ((block.length === 0 ? line.slice(0, -2) : line).includes("*/"))
+      return undefined;
     block.unshift(line);
     if (line.startsWith("/**")) break;
     if (line.startsWith("/*")) return undefined;

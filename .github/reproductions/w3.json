@@ -91,5 +91,12 @@
     ],
     "with": ["packages/ttsc/internal/graph/source_fixture_test.go"],
     "failures": ["mapped inconsistently to"]
+  },
+  {
+    "issue": 3786,
+    "tests": [
+      "tests/test-graph/src/features/test_ttscgraph_doc_of_returns_the_first_sentence_of_the_adjacent_jsdoc.ts"
+    ],
+    "failures": ["a comment behind documented code"]
   }
 ]
