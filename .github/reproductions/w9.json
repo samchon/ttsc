@@ -68,6 +68,7 @@
     "tests": [
       "tests/test-ttsc/src/features/utility/test_benchmark_review_edits_keep_dollar_signs.ts"
     ],
+    "with": ["tests/test-ttsc/src/internal/AuthoredBackendReview.ts"],
     "failures": ["the edit expanded the agent's text"]
   },
   {
