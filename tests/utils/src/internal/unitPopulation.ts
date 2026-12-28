@@ -19,7 +19,14 @@ export const unitPopulation: {
       "win32",
       "darwin",
     ],
+    test_ownedtempdirectory_leaves_what_the_system_will_not_remove: ["win32"],
     test_runtime_clean_handler_refuses_a_denied_run_index: ["win32"],
+
+    // Only Linux reaches an entry through an open folder, past the path limit.
+    test_pruneplugincacheroot_goes_on_past_an_entry_it_cannot_look_up: [
+      "win32",
+      "darwin",
+    ],
 
     // Only Windows has junctions.
     TestReloadFingerprintsReadAJunctionAsALink: ["linux", "darwin"],
