@@ -849,7 +849,7 @@ export namespace TtscBenchmarkGraphCodexAgent {
       runNumber: number,
     ): Promise<ITtscBenchmarkAgentSample> {
       const start = Date.now();
-      const result = await spawnAsync(
+      const result = await root.run(
         "codex",
         [
           "exec",
@@ -889,39 +889,6 @@ export namespace TtscBenchmarkGraphCodexAgent {
         parsed.error = oneLine(stderr).slice(0, 160);
       }
       return parsed;
-    }
-
-    // spawnAsync runs a child to completion and resolves its captured stdout/stderr,
-    // so many runs can be in flight at once via Promise.all instead of blocking the
-    // loop the way spawnSync would.
-    function spawnAsync(
-      command: string,
-      commandArgs: string[],
-      { input, ...spawnOpts }: TtscBenchmarkProcess.ISpawnOptions,
-    ): Promise<TtscBenchmarkProcess.ISpawnResult> {
-      return new Promise<TtscBenchmarkProcess.ISpawnResult>((resolve) => {
-        // The harness ends an agent with its descendants, which takes a process
-        // group of its own on POSIX.
-        const child = cp.spawn(command, commandArgs, {
-          ...spawnOpts,
-          detached: process.platform !== "win32",
-        });
-        root.track(child);
-        let stdout = "";
-        let stderr = "";
-        child.stdout?.setEncoding("utf8");
-        child.stderr?.setEncoding("utf8");
-        child.stdout?.on("data", (data: string) => (stdout += data));
-        child.stderr?.on("data", (data: string) => (stderr += data));
-        child.on("error", (error) => resolve({ error, stdout, stderr }));
-        child.on("close", (status, signal) =>
-          resolve({ stdout, stderr, status, signal }),
-        );
-        if (input) {
-          child.stdin?.write(input);
-          child.stdin?.end();
-        }
-      });
     }
 
     interface ICodexStreamItem {

@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import type { ITtscBenchmarkGraphAgentHost } from "./structures/ITtscBenchmarkGraphAgentHost.ts";
+import type { TtscBenchmarkProcess } from "./structures/TtscBenchmarkProcess.ts";
 
 /**
  * Owns the temporary directory, the agent homes and the agents of one harness.
@@ -80,6 +81,59 @@ export class TtscBenchmarkGraphAgentRoot {
     } catch {
       // Reported by close().
     }
+  }
+
+  /**
+   * Runs an agent to its end and captures its output.
+   *
+   * It never blocks the loop as `spawnSync` would, so every arm and run can be in
+   * flight at once.
+   *
+   * @param command Agent program.
+   * @param args Arguments of the program.
+   * @param options Options of the start, the input and the limits.
+   */
+  public run(
+    command: string,
+    args: string[],
+    {
+      input,
+      inputDelayMs = 0,
+      timeout,
+      ...options
+    }: TtscBenchmarkProcess.ISpawnOptions,
+  ): Promise<TtscBenchmarkProcess.ISpawnResult> {
+    return new Promise<TtscBenchmarkProcess.ISpawnResult>((resolve) => {
+      // The harness ends an agent with its descendants, which takes a process
+      // group of its own on POSIX.
+      const child = cp.spawn(command, args, {
+        ...options,
+        detached: process.platform !== "win32",
+      });
+      this.track(child, timeout);
+      let stdout = "";
+      let stderr = "";
+      child.stdout?.setEncoding("utf8");
+      child.stderr?.setEncoding("utf8");
+      child.stdout?.on("data", (data: string) => (stdout += data));
+      child.stderr?.on("data", (data: string) => (stderr += data));
+      child.on("error", (error) => resolve({ error, stdout, stderr }));
+      child.on("close", (status, signal) =>
+        resolve({ stdout, stderr, status, signal }),
+      );
+      // Nobody speaks the instant a client opens. Claude Code spawns its stdio
+      // MCP servers when the CLI starts but only opens the session when the
+      // first message arrives, so the question can be held back to let the
+      // servers finish booting first.
+      const writeInput = () => {
+        if (!child.stdin || child.stdin.destroyed || !child.stdin.writable)
+          return;
+        if (input) child.stdin.write(input);
+        child.stdin.end();
+      };
+      if (input && inputDelayMs > 0) setTimeout(writeInput, inputDelayMs);
+      else writeInput();
+    });
   }
 
   /**

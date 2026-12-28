@@ -708,27 +708,30 @@ export namespace TtscBenchmarkGraphClaudeAgent {
       ];
       const base = `${armName}-run-${runNumber}`;
       const claudeHome = prepareClaudeHome(base);
-      const result = await spawnAsync("claude", claudeArgs, {
-        cwd: repoDir,
-        env: {
-          ...process.env,
-          HOME: claudeHome,
-          USERPROFILE: claudeHome,
-          // Claude Code 2.1.207 defers MCP tool schemas behind a `ToolSearch` call
-          // by default. A model that has not searched yet holds a tool name and no
-          // schema, and it answers the question from the shell instead — which is a
-          // property of the client, not of the tool being measured, and it lands on
-          // whichever server is slowest to connect. Every arm therefore runs with
-          // the schemas loaded upfront, which is what the tool sees in a session a
-          // person opens and keeps.
-          ENABLE_TOOL_SEARCH: "false",
-        },
-        input: delayedInput ? streamJsonUserInput(question) : question,
-        inputDelayMs: delayedInput ? claudeStartupGraceMs : 0,
-        windowsHide: true,
-        shell: true,
-        timeout: claudeRunTimeoutMs,
-      }).finally(() => root.removeHome(claudeHome));
+      const result = await root
+        .run("claude", claudeArgs, {
+          cwd: repoDir,
+          env: {
+            ...process.env,
+            HOME: claudeHome,
+            USERPROFILE: claudeHome,
+            // Claude Code 2.1.207 defers MCP tool schemas behind a `ToolSearch` call
+            // by default. A model that has not searched yet holds a tool name and no
+            // schema, and it answers the question from the shell instead — which is a
+            // property of the client, not of the tool being measured, and it lands on
+            // whichever server is slowest to connect. Every arm therefore runs with
+            // the schemas loaded upfront, which is what the tool sees in a session a
+            // person opens and keeps.
+            ENABLE_TOOL_SEARCH: "false",
+          },
+          input: delayedInput ? streamJsonUserInput(question) : question,
+          // Every MCP arm gets the same wait.
+          inputDelayMs: delayedInput ? claudeStartupGraceMs : 0,
+          windowsHide: true,
+          shell: true,
+          timeout: claudeRunTimeoutMs,
+        })
+        .finally(() => root.removeHome(claudeHome));
       if (result.error) throw result.error;
       const stdout = result.stdout ?? "";
       const stderr = result.stderr ?? "";
@@ -793,58 +796,6 @@ export namespace TtscBenchmarkGraphClaudeAgent {
       // shell-explores the repo before it discovers the server at all — every graph
       // cell but one opened with two Bash calls before its first graph call.
       return `${baseQuestion}\n\n${TtscBenchmarkGraph.TOOL_NUDGE}`;
-    }
-
-    // spawnAsync runs a child to completion and resolves its captured stdout/stderr,
-    // so many runs can be in flight at once via Promise.all. An async spawn never
-    // blocks the loop the way spawnSync would, which is what lets every arm and run
-    // fire concurrently.
-    function spawnAsync(
-      command: string,
-      commandArgs: string[],
-      {
-        input,
-        inputDelayMs = 0,
-        timeout,
-        ...spawnOpts
-      }: TtscBenchmarkProcess.ISpawnOptions,
-    ): Promise<TtscBenchmarkProcess.ISpawnResult> {
-      return new Promise<TtscBenchmarkProcess.ISpawnResult>((resolve) => {
-        // The harness ends an agent with its descendants, which takes a process
-        // group of its own on POSIX.
-        const child = cp.spawn(command, commandArgs, {
-          ...spawnOpts,
-          detached: process.platform !== "win32",
-        });
-        root.track(child, timeout);
-        let stdout = "";
-        let stderr = "";
-        child.stdout?.setEncoding("utf8");
-        child.stderr?.setEncoding("utf8");
-        child.stdout?.on("data", (data: string) => (stdout += data));
-        child.stderr?.on("data", (data: string) => (stderr += data));
-        child.on("error", (error) => resolve({ error, stdout, stderr }));
-        child.on("close", () => resolve({ stdout, stderr }));
-        if (input) {
-          // Nobody speaks the instant a client opens. Claude Code spawns its stdio
-          // MCP servers when the CLI starts but only opens the session when the
-          // first message arrives, so the question is held back to let the servers
-          // finish booting first. Every MCP arm gets the same wait.
-          const writeInput = () => {
-            if (!child.stdin || child.stdin.destroyed || !child.stdin.writable)
-              return;
-            child.stdin?.write(input);
-            child.stdin?.end();
-          };
-          if (inputDelayMs > 0) {
-            setTimeout(writeInput, inputDelayMs);
-            return;
-          }
-          writeInput();
-        } else {
-          child.stdin?.end();
-        }
-      });
     }
 
     function codegraphServerConfig(
