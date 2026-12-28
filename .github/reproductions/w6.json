@@ -427,5 +427,21 @@
     ],
     "revert": ["benchmarks/graph/src/TtscBenchmarkGraphReduceCommand.ts"],
     "failures": ["graph dump must contain valid nodes and edges"]
+  },
+  {
+    "issue": 4016,
+    "tests": [
+      "tests/test-playground/src/features/test_playground_places_findings_under_every_spelling_of_the_entry.ts"
+    ],
+    "revert": [
+      "packages/playground/src/compiler/internal/isSameVirtualPath.ts",
+      "packages/playground/src/compiler/internal/joinUnder.ts",
+      "packages/playground/src/compiler/pickEmittedJS.ts"
+    ],
+    "failures": [
+      "/work/../app and src/main.ts",
+      "/app and lib/../src/main.ts",
+      "/app and src\\main.ts"
+    ]
   }
 ]

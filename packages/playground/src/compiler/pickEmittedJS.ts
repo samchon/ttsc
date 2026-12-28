@@ -1,3 +1,5 @@
+import { normalizeVirtualPath } from "@ttsc/wasm";
+
 /**
  * Pick the most likely emitted JavaScript file from a compile result's output
  * map. Tries the default playground layout (`rootDir` `src`, `outDir` `dist`,
@@ -15,7 +17,9 @@ export function pickEmittedJS(
   output: Record<string, string>,
   entryFile: string,
 ): string | null {
-  const base = entryFile.replace(/\.([cm]?)tsx?$/i, ".$1js");
+  const base = normalizeVirtualPath(entryFile)
+    .slice(1)
+    .replace(/\.([cm]?)tsx?$/i, ".$1js");
   // `buildTsconfigJSON` roots sources at `src` and emits to `dist`, so the
   // default entry `src/playground.ts` is reported as `dist/playground.js`.
   const underSrcRoot = base.replace(/^src\//, "");

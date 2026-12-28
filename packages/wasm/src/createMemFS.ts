@@ -15,6 +15,7 @@
 // byte input is copied, and readFile returns a copy so callers cannot mutate
 // stored filesystem state by keeping a reference.
 import { MemFSError } from "./MemFSError";
+import { normalizeVirtualPath as normalize } from "./normalizeVirtualPath";
 import type { IFileStats } from "./structures/IFileStats";
 import type { IMemFSHost } from "./structures/IMemFSHost";
 import type { IWasmExecFS } from "./structures/IWasmExecFS";
@@ -37,27 +38,6 @@ interface INode {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-
-/**
- * Resolve a path to an absolute, normalized POSIX path.
- *
- * Collapses `.` and `..` segments and converts backslashes. Returns `"/"` for
- * empty input.
- */
-function normalize(p: string): string {
-  if (!p) return "/";
-  const parts = p.replace(/\\/g, "/").split("/").filter(Boolean);
-  const stack: string[] = [];
-  for (const part of parts) {
-    if (part === ".") continue;
-    if (part === "..") {
-      stack.pop();
-      continue;
-    }
-    stack.push(part);
-  }
-  return "/" + stack.join("/");
-}
 
 /**
  * Create an in-memory filesystem suitable for use as `globalThis.fs` inside a
