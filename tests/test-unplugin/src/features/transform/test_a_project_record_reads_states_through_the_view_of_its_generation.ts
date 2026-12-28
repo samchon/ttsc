@@ -109,17 +109,26 @@ export function test_a_project_record_reads_states_through_the_view_of_its_gener
         const hidden = viewed
           ? { disk: false, missing: true, state: "" }
           : present("hidden of the disk");
-        assert.deepEqual(deliver(1), {
-          input: present(`input of the ${place}`),
-          routing: present(`routing of the ${place}`),
-          hidden,
-        });
+        const told = "a record states what its generation read";
+        assert.deepEqual(
+          deliver(1),
+          {
+            input: present(`input of the ${place}`),
+            routing: present(`routing of the ${place}`),
+            hidden,
+          },
+          told,
+        );
         shown.set(at("routing"), "later");
-        assert.deepEqual(deliver(2), {
-          input: present(`input of the ${place}`),
-          routing: present(viewed ? "later" : "routing of the disk"),
-          hidden,
-        });
+        assert.deepEqual(
+          deliver(2),
+          {
+            input: present(`input of the ${place}`),
+            routing: present(viewed ? "later" : "routing of the disk"),
+            hidden,
+          },
+          told,
+        );
       } finally {
         fixture.dispose();
       }

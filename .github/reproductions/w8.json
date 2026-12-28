@@ -259,7 +259,7 @@
     "tests": [
       "tests/test-unplugin/src/features/transform/test_a_project_record_reads_states_through_the_view_of_its_generation.ts"
     ],
-    "failures": ["a record read another file system"]
+    "failures": ["a record states what its generation read"]
   },
   {
     "issue": 4024,
