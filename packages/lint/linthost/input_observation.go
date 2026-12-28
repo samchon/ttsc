@@ -11,6 +11,7 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 const observedDirectoryDigest = configevaluations.DirectoryDigest
@@ -228,7 +229,7 @@ func (fs *inputObservationFS) observationKey(path string) string {
   if !filepath.IsAbs(path) {
     return ""
   }
-  return shimtspath.Canonicalize(fs.caseSensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, fs.caseSensitivity)
 }
 
 // observe merges under the ledger lock and preserves first lexical spelling.

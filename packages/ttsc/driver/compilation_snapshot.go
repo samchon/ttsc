@@ -17,6 +17,7 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/atomicfile"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // compilationSnapshotFS retains the first compiler text, identity and directory
@@ -356,7 +357,7 @@ func (s *compilationSnapshotFS) physicalKey(key string) string {
 }
 
 func (s *compilationSnapshotFS) key(path string) string {
-  return shimtspath.Canonicalize(s.caseSensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, s.caseSensitivity)
 }
 
 func (s *compilationSnapshotFS) realpath(path shimtspath.RootedPath) shimtspath.RootedPath {

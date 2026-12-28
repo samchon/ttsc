@@ -4,6 +4,8 @@ import (
   "path/filepath"
   "runtime"
   "testing"
+
+  "github.com/microsoft/typescript-go/shim/tspath"
 )
 
 // TestContainmentFollowsTheGivenLetterCase verifies that a path lies inside a
@@ -100,10 +102,11 @@ func TestCompilerKeysFoldAsTheCompilerDoes(t *testing.T) {
     {"/work/İ.ts", "/work/İ.ts", "/work/İ.ts"},
     {"bundled:///libs/lib.D.ts", "bundled:///libs/lib.D.ts", "bundled:///libs/lib.d.ts"},
   } {
-    for caseSensitive, want := range map[bool]string{true: row.sensitive, false: row.otherwise} {
-      if got := CompilerKey(row.path, caseSensitive); got != want {
-        t.Errorf("%s, letter case %t: %q, want %q", row.path, caseSensitive, got, want)
-      }
+    if got := CompilerKey(row.path, tspath.CaseSensitive); got != row.sensitive {
+      t.Errorf("%s with its letter case: %q, want %q", row.path, got, row.sensitive)
+    }
+    if got := CompilerKey(row.path, tspath.CaseInsensitive); got != row.otherwise {
+      t.Errorf("%s in any letter case: %q, want %q", row.path, got, row.otherwise)
     }
   }
 }

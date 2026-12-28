@@ -99,8 +99,8 @@ func FromURI(uri string) (string, error) {
 // @evidence contracts/performance.md#efficient-algorithms Two scans of the text. A normalized path in lower case is returned without a copy.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller holds the key with the answer it stands for.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
-func CompilerKey(path string, caseSensitive bool) string {
-  return fold(tspath.NormalizePath(path), caseSensitive)
+func CompilerKey(path string, policy tspath.CaseSensitivity) string {
+  return tspath.Canonicalize(policy, tspath.NormalizePath(path))
 }
 
 // Relative returns what path adds to directory, in the native form: `.` for the

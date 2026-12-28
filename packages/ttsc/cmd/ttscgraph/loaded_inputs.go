@@ -12,6 +12,7 @@ import (
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // loadedInputs holds the filesystem answers one Program was built from, to
@@ -51,7 +52,7 @@ func newLoadedInputs(program *driver.Program) *loadedInputs {
 }
 
 func (l *loadedInputs) key(path string) string {
-  return shimtspath.Canonicalize(l.caseSensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, l.caseSensitivity)
 }
 
 // configQuestions lists the JSON files and directories the load asked about

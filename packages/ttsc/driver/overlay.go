@@ -3,6 +3,8 @@ package driver
 import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // OverlayFS layers in-memory file contents over an inner filesystem. Overridden
@@ -48,7 +50,7 @@ func NewOverlayFS(inner vfs.FS) *OverlayFS {
 // It does not anchor relative paths to the compiler cwd or resolve physical
 // aliases; callers must use compatible spellings when registering and reading.
 func (o *OverlayFS) key(path string) string {
-  return shimtspath.Canonicalize(o.caseSensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, o.caseSensitivity)
 }
 
 // Set records an in-memory override for path.

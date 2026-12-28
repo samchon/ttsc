@@ -19,6 +19,7 @@ import (
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
@@ -251,7 +252,11 @@ func declarationPathMatches(currentDirectory, declarationFile, configuredPath st
   if !filepath.IsAbs(configuredPath) {
     configuredPath = filepath.Join(currentDirectory, configuredPath)
   }
-  return pathidentity.CompilerKey(declarationFile, isCaseSensitive) == pathidentity.CompilerKey(configuredPath, isCaseSensitive)
+  policy := shimtspath.CaseInsensitive
+  if isCaseSensitive {
+    policy = shimtspath.CaseSensitive
+  }
+  return pathidentity.CompilerKey(declarationFile, policy) == pathidentity.CompilerKey(configuredPath, policy)
 }
 
 // declaredInModule reports whether declaration stands in a `declare module` block

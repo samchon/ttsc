@@ -345,7 +345,7 @@ func (s *editorLintState) hold(path, text string, spellings []string) []string {
 }
 
 func (s *editorLintState) overlayKey(path string) string {
-  return shimtspath.Canonicalize(vfs.CaseSensitivityOf(s.overlay), shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, vfs.CaseSensitivityOf(s.overlay))
 }
 
 // Direct buffers own their spelling. Among equal claims the lexically first
@@ -565,7 +565,7 @@ func recordEditorDocuments(fs vfs.FS, config bool) (vfs.FS, *editorDocuments) {
 }
 
 func (d *editorDocuments) key(path string) string {
-  return shimtspath.Canonicalize(d.sensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, d.sensitivity)
 }
 
 // Resolution can skip a candidate without reading it. An unsaved file can

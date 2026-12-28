@@ -9,6 +9,8 @@ import (
   shimtsoptions "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // ProgramResolutionInput is one reported lexical filesystem input from
@@ -391,7 +393,7 @@ func canonicalResolutionPath(path string, caseSensitivity shimtspath.CaseSensiti
   if path == "" {
     return ""
   }
-  return shimtspath.Canonicalize(caseSensitivity, shimtspath.NormalizePath(path))
+  return pathidentity.CompilerKey(path, caseSensitivity)
 }
 
 func compactResolutionInputs(inputs []ProgramResolutionInput) []ProgramResolutionInput {

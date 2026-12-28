@@ -12,6 +12,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // The answers a check-serve host gives about paths outside its Program
@@ -165,7 +166,7 @@ func (s *residentCheckState) membershipAnswer(candidates []string) string {
   current := p.compilerHostFS()
   sensitivity := vfs.CaseSensitivityOf(current)
   canonical := func(path string) string {
-    return shimtspath.Canonicalize(sensitivity, shimtspath.NormalizePath(path))
+    return pathidentity.CompilerKey(path, sensitivity)
   }
   asked := make(map[string]string, len(candidates))
   above := make(map[string]struct{})
