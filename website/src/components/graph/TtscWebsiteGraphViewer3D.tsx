@@ -73,7 +73,17 @@ export default function TtscWebsiteGraphViewer3D({
 }) {
   const [exampleId, setExampleId] = useState<string>(EXAMPLES[0]!.id);
   const [uploadName, setUploadName] = useState<string | null>(null);
-  const [payload, setPayload] = useState<ViewerPayload | null>(null);
+  // The number tells one graph from the next, also when both have one name.
+  const [loaded, setLoaded] = useState<{
+    payload: ViewerPayload;
+    serial: number;
+  } | null>(null);
+  const payload = loaded?.payload ?? null;
+  const setPayload = (next: ViewerPayload) =>
+    setLoaded((former) => ({
+      payload: next,
+      serial: (former?.serial ?? 0) + 1,
+    }));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -345,9 +355,10 @@ export default function TtscWebsiteGraphViewer3D({
         ) : null}
 
         <div className="flex">
-          {sidebarOpen && payload ? (
+          {sidebarOpen && loaded ? (
             <TtscWebsiteGraphViewerSidebar
-              payload={payload}
+              key={loaded.serial}
+              payload={loaded.payload}
               height={HEIGHT}
               tab={tab}
               onTab={setTab}
