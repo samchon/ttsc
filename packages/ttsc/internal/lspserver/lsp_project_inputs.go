@@ -1007,28 +1007,26 @@ func projectInputReloadDirectoryDigest(directory string, names []string) string 
 
 // projectInputReloadDirectoryTopologyDigest hashes the entries that count in a
 // directory: the names given, in order and without the missing ones, or all of
-// them when names is nil. The launcher computes the same digest.
+// them when names is nil. The launcher computes the same digest, so the kinds of
+// a listing come from the listing: a folder may be listed whose entries cannot
+// be reached.
 func projectInputReloadDirectoryTopologyDigest(directory string, names []string) string {
   native := pathidentity.Plain(directory)
-  missing := func() string {
-    digest := sha256.Sum256([]byte("missing\x00"))
-    return fmt.Sprintf("%x", digest[:])
-  }
   digest := sha256.New()
   written := false
-  write := func(name string, info os.FileInfo) {
+  write := func(name string, mode os.FileMode) {
     location := filepath.Join(native, name)
     kind, target := "other", ""
     switch {
-    case projectInputEntryIsLink(location, info.Mode()):
+    case projectInputEntryIsLink(location, mode):
       kind = "symlink"
       var err error
       if target, err = os.Readlink(location); err != nil {
         target = "<unreadable>"
       }
-    case info.IsDir():
+    case mode.IsDir():
       kind = "directory"
-    case info.Mode().IsRegular():
+    case mode.IsRegular():
       kind = "file"
     }
     if written {
@@ -1040,21 +1038,18 @@ func projectInputReloadDirectoryTopologyDigest(directory string, names []string)
   if names != nil {
     for _, name := range names {
       if info, err := os.Lstat(filepath.Join(native, name)); err == nil {
-        write(name, info)
+        write(name, info.Mode())
       }
     }
     return fmt.Sprintf("%x", digest.Sum(nil))
   }
   entries, err := os.ReadDir(native)
   if err != nil {
-    return missing()
+    missing := sha256.Sum256([]byte("missing\x00"))
+    return fmt.Sprintf("%x", missing[:])
   }
   for _, entry := range entries {
-    info, err := entry.Info()
-    if err != nil {
-      return missing()
-    }
-    write(entry.Name(), info)
+    write(entry.Name(), entry.Type())
   }
   return fmt.Sprintf("%x", digest.Sum(nil))
 }

@@ -157,5 +157,13 @@
       "packages/ttsc/cmd/ttscgraph/loaded_inputs_contradict_only_moved_answers_test.go"
     ],
     "failures": ["a folder that was a link: contradiction is not true"]
+  },
+  {
+    "issue": 4021,
+    "os": ["linux", "darwin"],
+    "tests": [
+      "packages/ttsc/internal/lspserver/lsp_reload_directory_that_cannot_be_entered_keeps_its_listing_test.go"
+    ],
+    "failures": ["a directory that cannot be entered has the digest "]
   }
 ]
