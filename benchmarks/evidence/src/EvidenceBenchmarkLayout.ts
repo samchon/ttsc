@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 /**
@@ -27,6 +28,14 @@ export namespace EvidenceBenchmarkLayout {
     "..",
     ...PACKAGE_PATH.map(() => ".."),
   );
+
+  /** Reads the version of this package from its manifest. */
+  export const packageVersion = (): string =>
+    (
+      JSON.parse(
+        fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"),
+      ) as { version: string }
+    ).version;
 
   /**
    * Absolute path of the benchmark's asset tree inside `repository`.

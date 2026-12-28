@@ -5,6 +5,7 @@ import typia from "typia";
 
 import { EvidenceBenchmarkInspection } from "./EvidenceBenchmarkInspection";
 import { EvidenceBenchmarkInstruction } from "./EvidenceBenchmarkInstruction";
+import { EvidenceBenchmarkLayout } from "./EvidenceBenchmarkLayout";
 import { EvidenceBenchmarkRequestTable } from "./EvidenceBenchmarkRequestTable";
 import { EvidenceBenchmarkReviewLedger } from "./EvidenceBenchmarkReviewLedger";
 import { EvidenceBenchmarkRuntime } from "./EvidenceBenchmarkRuntime";
@@ -1114,7 +1115,7 @@ export namespace EvidenceBenchmarkRunner {
       await request("initialize", {
         clientInfo: {
           name: "@ttsc/benchmark-evidence",
-          version: "0.4.4",
+          version: EvidenceBenchmarkLayout.packageVersion(),
         },
         capabilities: {
           experimentalApi: true,
