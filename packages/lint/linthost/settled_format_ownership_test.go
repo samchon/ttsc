@@ -38,15 +38,15 @@ func TestSettledFormatStoreOwnership(t *testing.T) {
       if err := os.Chtimes(target, old, old); err != nil {
         t.Fatal(err)
       }
-      if mode == "file" || mode == "directory" {
-        link := filepath.Join(t.TempDir(), "link")
-        source := target
+      link := filepath.Join(t.TempDir(), "link")
+      switch mode {
+      case "directory":
+        store.path = filepath.Join(link, "own")
+        linkDirectory(t, root, link)
+      case "file":
         store.path = link
-        if mode == "directory" {
-          source, store.path = root, filepath.Join(link, "own")
-        }
-        if err := os.Symlink(source, link); err != nil {
-          t.Skipf("cannot create a link: %v", err)
+        if err := os.Symlink(target, link); err != nil {
+          t.Skipf("cannot create a link to a file: %v", err)
         }
       }
       store.load()

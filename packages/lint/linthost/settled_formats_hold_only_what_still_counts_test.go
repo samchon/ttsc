@@ -204,11 +204,10 @@ func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
   }
   target := t.TempDir()
   link := filepath.Join(t.TempDir(), "formats")
-  if err := os.Symlink(target, link); err == nil {
-    blocked.path = filepath.Join(link, "own")
-    blocked.save(now)
-    if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
-      t.Errorf("a store was written through a link: %v, %v", entries, err)
-    }
+  linkDirectory(t, target, link)
+  blocked.path = filepath.Join(link, "own")
+  blocked.save(now)
+  if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+    t.Errorf("a store was written through a link: %v, %v", entries, err)
   }
 }

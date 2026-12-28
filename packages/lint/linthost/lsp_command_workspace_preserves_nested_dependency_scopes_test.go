@@ -12,7 +12,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Calls copyCommandProject on real root and nested dependency directories, reads each staged package and Node-global declaration, then cleans the staged tree and reads the originals again.
 // @evidence contracts/testing.md#independent-expectations Root/one/two literal module and ambient declaration bytes independently distinguish each dependency scope and cleanup ownership.
-// @evidence contracts/testing.md#distinguishing-cases Root and two nested packages provide the same module names with different values; flattening to the root dependency link gives the wrong nested values. An ordinary nested directory and a real alias exercise both traversals where supported. The first temporary folder lies inside the project, while the actual live staging path must be outside it.
+// @evidence contracts/testing.md#distinguishing-cases Root and two nested packages provide the same module names with different values; flattening to the root dependency link gives the wrong nested values. An ordinary nested directory and a real alias exercise both traversals. The first temporary folder lies inside the project, while the actual live staging path must be outside it.
 // @evidence contracts/testing.md#execution-ownership The test calls the real filesystem staging helper in process and owns its temporary tree; it starts no compiler, editor, Node process or sidecar and does not certify configuration evaluation.
 func TestLSPCommandWorkspacePreservesNestedDependencyScopes(t *testing.T) {
   root := t.TempDir()
@@ -27,8 +27,7 @@ func TestLSPCommandWorkspacePreservesNestedDependencyScopes(t *testing.T) {
     writeFile(t, filepath.Join(root, scope, "node_modules/same/index.js"), label)
     writeFile(t, filepath.Join(root, scope, "node_modules/@types/node/index.d.ts"), "// "+label+"\ndeclare const __dirname: string;\n")
   }
-  alias := filepath.Join(root, "alias-one")
-  aliasAvailable := os.Symlink(filepath.Join(root, "packages/one"), alias) == nil
+  linkDirectory(t, filepath.Join(root, "packages", "one"), filepath.Join(root, "alias-one"))
   ambientTemp := filepath.Join(root, ".tmp")
   if err := os.Mkdir(ambientTemp, 0o700); err != nil {
     t.Fatal(err)
@@ -70,9 +69,7 @@ func TestLSPCommandWorkspacePreservesNestedDependencyScopes(t *testing.T) {
       t.Fatalf("dependency scope was copied or replaced: %s => %s", stagedModules, originalModules)
     }
   }
-  if aliasAvailable {
-    assertFileText(t, filepath.Join(staged, "alias-one/node_modules/same/index.js"), "packages/one")
-  }
+  assertFileText(t, filepath.Join(staged, "alias-one/node_modules/same/index.js"), "packages/one")
   copied.remove()
   if _, err := os.Stat(copied.directory); !os.IsNotExist(err) {
     t.Fatalf("staged workspace remains after cleanup: %v", err)
