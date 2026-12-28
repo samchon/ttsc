@@ -478,6 +478,7 @@
     "issue": 4008,
     "tests": [
       "packages/lint/linthost/rules_refuse_options_they_cannot_decode_test.go",
+      "packages/lint/linthost/rules_refuse_options_they_cannot_use_test.go",
       "packages/lint/linthost/boundaries_dependencies_options_name_the_refused_place_test.go"
     ],
     "failures": [
@@ -486,6 +487,10 @@
       "unicorn/template-indent accepted {\"tags\":[null]}",
       "unicorn/better-regex accepted null",
       "unicorn/no-unnecessary-polyfills accepted null",
+      "testing-library/consistent-data-testid accepted {\"testIdPattern\":\"^a\",\"testIdAttribute\":[\"b\",null]}",
+      "react-perf/jsx-no-new-object-as-prop accepted {\"nativeAllowList\":[\"style\",null]}",
+      "functional/prefer-immutable-types accepted {\"ignoreCodePattern\":[\"A\",null]}",
+      "boundaries/external accepted {\"disallow\":[\"a\",null]}",
       "typescript/no-misused-promises with {\"checksVoidReturn\":null} reports 0 times, want 1"
     ]
   },

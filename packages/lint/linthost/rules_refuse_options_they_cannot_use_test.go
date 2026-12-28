@@ -31,11 +31,12 @@ func TestRulesRefuseOptionsTheyCannotUse(t *testing.T) {
   const boundariesValid = `{"elements":[{"type":"app","pattern":"src/**","entry":"index.ts"}],"default":"disallow"}`
   // Each refused payload is listed with what the error has to name.
   boundariesRefused := map[string]string{
-    `{"default":""}`:         `"default"`,
-    `{"default":"deny"}`:     `"default"`,
-    `{"elements":"app"}`:     `"elements"`,
-    `{"disallow":[1]}`:       "array of strings",
-    `{"rules":[{"from":1}]}`: "array of strings",
+    `{"default":""}`:          `"default"`,
+    `{"default":"deny"}`:      `"default"`,
+    `{"elements":"app"}`:      `"elements"`,
+    `{"disallow":[1]}`:        "array of strings",
+    `{"disallow":["a",null]}`: "array of strings",
+    `{"rules":[{"from":1}]}`:  "array of strings",
   }
   for _, c := range []struct {
     rule    string
@@ -73,9 +74,10 @@ func TestRulesRefuseOptionsTheyCannotUse(t *testing.T) {
     }},
     {"no-promise-executor-return", `{"allowVoid":true}`, map[string]string{`{"allowVoid":"yes"}`: `"allowVoid"`}},
     {"react-perf/jsx-no-new-object-as-prop", `{"nativeAllowList":["style"]}`, map[string]string{
-      `{"nativeAllowList":""}`:      `"nativeAllowList"`,
-      `{"nativeAllowList":"style"}`: `"nativeAllowList"`,
-      `{"nativeAllowList":[1]}`:     `"nativeAllowList"`,
+      `{"nativeAllowList":""}`:             `"nativeAllowList"`,
+      `{"nativeAllowList":"style"}`:        `"nativeAllowList"`,
+      `{"nativeAllowList":[1]}`:            `"nativeAllowList"`,
+      `{"nativeAllowList":["style",null]}`: `"nativeAllowList"`,
     }},
     {"react/only-export-components", `{"allowExportNames":["meta"]}`, map[string]string{`{"allowExportNames":"meta"}`: `"allowExportNames"`}},
 
@@ -102,7 +104,7 @@ func TestRulesRefuseOptionsTheyCannotUse(t *testing.T) {
     {"functional/no-mixed-types", `{"checkInterfaces":false}`, map[string]string{`{"checkInterfaces":"no"}`: `"checkInterfaces"`}},
     {"functional/no-return-void", `{"allowNull":false}`, map[string]string{`{"allowNull":"no"}`: `"allowNull"`}},
     {"functional/no-try-statements", `{"allowCatch":true}`, map[string]string{`{"allowCatch":"yes"}`: `"allowCatch"`}},
-    {"functional/prefer-immutable-types", `{"ignoreCodePattern":["A"]}`, map[string]string{`{"ignoreCodePattern":[1]}`: `"ignoreCodePattern"`}},
+    {"functional/prefer-immutable-types", `{"ignoreCodePattern":["A"]}`, map[string]string{`{"ignoreCodePattern":[1]}`: `"ignoreCodePattern"`, `{"ignoreCodePattern":["A",null]}`: `"ignoreCodePattern"`}},
     {"functional/prefer-readonly-type", `{"ignoreClass":"fieldsOnly"}`, map[string]string{`{"ignoreClass":""}`: `"ignoreClass"`, `{"ignoreClass":"fields"}`: `"ignoreClass"`, `{"ignoreInterface":1}`: `"ignoreInterface"`}},
     {"functional/prefer-tacit", `{"checkMemberExpressions":false}`, map[string]string{`{"checkMemberExpressions":"no"}`: `"checkMemberExpressions"`}},
     {"functional/readonly-type", `{"prefer":"generic"}`, map[string]string{`{"prefer":""}`: `"prefer"`, `{"prefer":"array"}`: `"prefer"`, `{"prefer":1}`: `"prefer"`}},
