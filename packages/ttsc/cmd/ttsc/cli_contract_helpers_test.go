@@ -64,7 +64,7 @@ type cliContractTransformResult struct {
 // Common: Meaningful documentation: Native prose distinguishes owning-private dispatch, real cwd resolution and full byte capture from OS transport.
 // Portability: OS-neutral implementation: Go writers preserve output bytes; os.Getwd and native fixture paths supply real current-directory semantics without a shell.
 // Performance: Efficient algorithms: Each stream is accumulated once with work proportional to its observed bytes; there is no independent buffer size cap.
-// Performance: Reuse equivalent work: This helper executes each supplied full dispatcher invocation once without replay. Separate aggregate closures explicitly own borrowed operations and shared generations; they do not present a cached status as an invocation.
+// Performance: Reuse equivalent work: This helper executes each supplied full dispatcher invocation once without replay.
 // Performance: Bound retention and release resources: Returned stream strings own each invocation's bytes, and t.Setenv restores the manifest after the test. No subprocess or independent command timeout exists here.
 func runCLIContractCommand(t *testing.T, args ...string) (int, string, string) {
   t.Helper()
