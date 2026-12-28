@@ -261,7 +261,8 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
     referring: boolean,
     state: IWalk,
   ): Record<string, unknown> => {
-    const own: Record<string, unknown> = {};
+    // Entries, because an assignment to `__proto__` would make no key.
+    const own: Array<[string, unknown]> = [];
     // The converter writes the attributes a reference does not have as
     // undefined. Such a key says nothing, so it must not override the target's.
     for (const [key, element] of Object.entries(holder)) {
@@ -269,11 +270,11 @@ export const swaggerReferenceResolver = (normalized: INormalizedDocument) => {
       spend(state, key.length);
       if (isData(holder, key)) {
         const data = emptyTally();
-        own[key] = literalValue(element, data);
+        own.push([key, literalValue(element, data)]);
         spend(state, data.size);
-      } else own[key] = walk(element, state);
+      } else own.push([key, walk(element, state)]);
     }
-    return own;
+    return Object.fromEntries(own);
   };
 
   return (value: unknown, tally: ITally): unknown =>
