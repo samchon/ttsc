@@ -34,6 +34,6 @@ export function persist(value: string): string {
   if len(messages) != 2 {
     t.Fatalf("expected two findings, got %d:\n%s", len(messages), strings.Join(messages, "\n"))
   }
-  assertReportedAmong(t, messages, "'wire the persistence layer'")
-  assertReportedAmong(t, messages, "'emit the audit event'")
+  assertProblemContains(t, messages, "'wire the persistence layer'")
+  assertProblemContains(t, messages, "'emit the audit event'")
 }

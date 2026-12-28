@@ -26,7 +26,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestReviewPairsCitationsWithReviews is a selectable native Go unit entry. runReviewRule parses one supplied source and calls reviewRule.Check in-process with a captured reporter; no target artifact, installed consumer or real compiler host is needed.
  */
 func TestReviewPairsCitationsWithReviews(t *testing.T) {
-  assertSilent(t, runReviewRule(t, "src/ISale.ts", `
+  assertNoProblems(t, runReviewRule(t, "src/ISale.ts", `
 import type { IDiscount } from "./IDiscount";
 
 /**

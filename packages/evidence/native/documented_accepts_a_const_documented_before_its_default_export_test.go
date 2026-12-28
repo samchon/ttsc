@@ -19,7 +19,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedAcceptsAConstDocumentedBeforeItsDefaultExport is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedAcceptsAConstDocumentedBeforeItsDefaultExport(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/evidence.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/evidence.ts", `
 /** The exported plugin descriptor. */
 export const evidence = { name: "evidence" };
 export default evidence;

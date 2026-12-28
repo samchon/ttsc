@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestTodoIgnoresLongerTagNames is a selectable native Go unit entry. runTodoRule parses its supplied source and invokes todoRule.Check in-process; source strings and reporter messages remain local to this entry.
  */
 func TestTodoIgnoresLongerTagNames(t *testing.T) {
-  assertSilent(t, runTodoRule(t, "src/persist.ts", `
+  assertNoProblems(t, runTodoRule(t, "src/persist.ts", `
 /** @todos are tracked elsewhere */
 export function persist(value: string): string {
   return value;

@@ -35,6 +35,6 @@ export namespace Orders {
   if len(messages) != 2 {
     t.Fatalf("expected the two bare members, got %d:\n%s", len(messages), strings.Join(messages, "\n"))
   }
-  assertReportedAmong(t, messages, "Missing JSDoc on exported type 'Orders.IInput'")
-  assertReportedAmong(t, messages, "Missing JSDoc on exported property 'Orders.version'")
+  assertProblemContains(t, messages, "Missing JSDoc on exported type 'Orders.IInput'")
+  assertProblemContains(t, messages, "Missing JSDoc on exported property 'Orders.version'")
 }

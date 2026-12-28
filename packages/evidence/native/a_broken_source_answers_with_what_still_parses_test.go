@@ -84,7 +84,7 @@ func TestABrokenSourceAnswersWithWhatStillParses(t *testing.T) {
       assertReported(t, runTodoRule(t, name, source), "Give it a unit.")
       assertReported(t, runSingularRule(t, name, source), "'Whole' (line 2), 'Second' (line 5)")
       assertProblemContains(t, runDocumentedRule(t, name, source, ""), "Missing JSDoc on exported type 'Second'")
-      assertSilent(t, runReviewRule(t, name, source))
+      assertNoProblems(t, runReviewRule(t, name, source))
     })
   }
 }

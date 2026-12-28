@@ -19,7 +19,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedIgnoresNonExportedDeclarations is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedIgnoresNonExportedDeclarations(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/parse.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/parse.ts", `
 const cache = new Map<string, string>();
 function normalize(value: string): string {
   return value.trim();

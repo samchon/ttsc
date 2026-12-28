@@ -26,6 +26,6 @@ func TestDocumentedFindsTheBlockOnAnAliasedDeclaration(t *testing.T) {
 }
 export { Local as Other };
 `
-  assertSilent(t, runDocumentedRule(t, "src/Other.ts", block+rest, ""))
+  assertNoProblems(t, runDocumentedRule(t, "src/Other.ts", block+rest, ""))
   assertReported(t, runDocumentedRule(t, "src/Other.ts", rest, ""), "Missing JSDoc on exported type 'Other'")
 }

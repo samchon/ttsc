@@ -23,7 +23,7 @@ import "testing"
 func TestEvidenceSemanticDocumentedNarrowsToSelectedSymbols(t *testing.T) {
   const source = "/** A sale offered to a customer. */\nexport interface ISale {\n  price: number;\n}\n\nexport function total(sale: ISale): number {\n  return sale.price;\n}\n"
   t.Run("selected_type", func(t *testing.T) {
-    assertSilent(t, runDocumentedRule(t, "src/ISale.ts", source, `{"symbol":"type"}`))
+    assertNoProblems(t, runDocumentedRule(t, "src/ISale.ts", source, `{"symbol":"type"}`))
   })
   t.Run("selected_function", func(t *testing.T) {
     assertReported(t, runDocumentedRule(t, "src/ISale.ts", source, `{"symbol":"function"}`), "Missing JSDoc on exported function 'total'")
@@ -33,7 +33,7 @@ func TestEvidenceSemanticDocumentedNarrowsToSelectedSymbols(t *testing.T) {
     if len(messages) != 2 {
       t.Fatalf("the default selection must report the function and the property: %v", messages)
     }
-    assertReportedAmong(t, messages, "Missing JSDoc on exported function 'total'")
-    assertReportedAmong(t, messages, "Missing JSDoc on exported property 'ISale.price'")
+    assertProblemContains(t, messages, "Missing JSDoc on exported function 'total'")
+    assertProblemContains(t, messages, "Missing JSDoc on exported property 'ISale.price'")
   })
 }

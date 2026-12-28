@@ -20,7 +20,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedAcceptsOneBlockForAVariableStatement is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedAcceptsOneBlockForAVariableStatement(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/limits.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/limits.ts", `
 /** Ceilings applied to a single order. */
 export const maximumItems = 10,
   maximumCoupons = 2;

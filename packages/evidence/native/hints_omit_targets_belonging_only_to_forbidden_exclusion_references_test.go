@@ -35,7 +35,7 @@ export function testContract(): void {}
       "noEvidenceExclude":true
     }
   }]}`)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   positive := targetInserts(targetHintsAt(hints, "@evidence "))
   exclusion := targetInserts(targetHintsAt(hints, "@evidenceExclude "))
   if !contains(positive, "docs/spec.md#contract") {

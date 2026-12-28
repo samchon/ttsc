@@ -34,6 +34,6 @@ export const limit = 1;
 */
 export const other = 2;
 `)
-  assertReportedAmong(t, messages, "Unreadable @evidence at src/contracts.ts:5")
-  assertReportedAmong(t, messages, "Unreadable @evidence at src/contracts.ts:7")
+  assertProblemContains(t, messages, "Unreadable @evidence at src/contracts.ts:5")
+  assertProblemContains(t, messages, "Unreadable @evidence at src/contracts.ts:7")
 }

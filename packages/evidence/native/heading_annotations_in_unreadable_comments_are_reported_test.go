@@ -27,7 +27,7 @@ import (
  */
 func TestHeadingAnnotationsInUnreadableCommentsAreReported(t *testing.T) {
   t.Run("typescript line comment", func(t *testing.T) {
-    assertReportedAmong(t, runUnreadableRule(t, `/** @evidence docs/spec.md#pricing The declaration cites this. */
+    assertProblemContains(t, runUnreadableRule(t, `/** @evidence docs/spec.md#pricing The declaration cites this. */
 export const limit = 1;
 
 // ## @evidence docs/spec.md#pricing

@@ -27,7 +27,7 @@ func TestHintsPublishSelectedHeadings(t *testing.T) {
     "docs/pricing.md": "## Sale Price {#sale-price}\n",
     "src/sale.ts":     hintsSatisfiedSource,
   }, hintsMarkdownConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   cited := targetHintsAt(hints, "@evidence ")
   if !contains(targetInserts(cited), "docs/pricing.md#sale-price") {
     t.Fatalf(

@@ -30,6 +30,6 @@ export const evidence = { name: "evidence" };
     "src/index.mts",
     "src/index.cts",
   } {
-    assertSilent(t, runSingularRule(t, path, source))
+    assertNoProblems(t, runSingularRule(t, path, source))
   }
 }

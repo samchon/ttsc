@@ -18,7 +18,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedAcceptsDocumentedExport is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedAcceptsDocumentedExport(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/parse.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/parse.ts", `
 /** Normalizes a raw input value. */
 export function parse(value: string): string {
   return value;

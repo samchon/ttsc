@@ -39,7 +39,7 @@ func TestGraphNodesNameTheSourcesThatCanCompleteThem(t *testing.T) {
     "src/view/a.ts":    "export const view = 1;\n",
   }
   inactive, messages := runGraphContext(t, files, config)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   if got := sortedAddresses(graphRule{}.GraphNodes(inactive)); !slices.Equal(got, []string{"docs/type.md"}) {
     t.Fatalf("only the active claim's document may be published, got %v", got)
   }
@@ -60,7 +60,7 @@ func TestGraphNodesNameTheSourcesThatCanCompleteThem(t *testing.T) {
 
   files["src/api/a.ts"] = "/** @evidence docs/function.md Implements the documented function. */\nexport function a(): void {}\n"
   complete, messages := runGraphContext(t, files, config)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   if got := sortedAddresses(graphRule{}.GraphNodes(complete)); !slices.Equal(got, []string{"docs/function.md", "docs/type.md"}) {
     t.Fatalf("both documents must be published, got %v", got)
   }

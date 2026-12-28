@@ -19,7 +19,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedAcceptsABlockOnTheFoundingDeclaration is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedAcceptsABlockOnTheFoundingDeclaration(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/Sale.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/Sale.ts", `
 /** A sale offered to a customer. */
 export class Sale {
   /** Price the customer pays. */

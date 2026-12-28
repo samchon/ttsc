@@ -26,7 +26,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestReviewSeparatesTheTwoReviewTags is a selectable native Go unit entry. runReviewRule parses one supplied source and calls reviewRule.Check in-process with a captured reporter; no target artifact, installed consumer or real compiler host is needed.
  */
 func TestReviewSeparatesTheTwoReviewTags(t *testing.T) {
-  assertSilent(t, runReviewRule(t, "src/ISale.ts", `
+  assertNoProblems(t, runReviewRule(t, "src/ISale.ts", `
 /**
  * @evidence docs/spec.md#pricing Derives the sale price from this section.
  * @evidenceReview docs/spec.md#pricing Section caps the rate at 30%; price clamps to 30.

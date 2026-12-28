@@ -31,22 +31,22 @@ export interface ISale {
   price: number;
 }
 `)
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "Add '@evidenceReview docs/spec.md#pricing <what you checked>'",
   )
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "Add '@evidenceExcludeReview docs/spec.md#tax <what you checked>'",
   )
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "The exclusion states that this claim does not cover that target.",
   )
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "The citation states why this declaration answers for that target.",

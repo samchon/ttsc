@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestSingularCountsFunctionOverloadsOnce runs as a Go unit entry in the native package. runSingularRule executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestSingularCountsFunctionOverloadsOnce(t *testing.T) {
-  assertSilent(t, runSingularRule(t, "src/format.ts", `
+  assertNoProblems(t, runSingularRule(t, "src/format.ts", `
 export function format(value: string): string;
 export function format(value: number): string;
 export function format(value: string | number): string {

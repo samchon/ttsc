@@ -25,8 +25,8 @@ func TestSingularStripsModuleExtensionsBeforeMatching(t *testing.T) {
   source := `
 export const handler = (): void => {};
 `
-  assertSilent(t, runSingularRule(t, "src/handler.mts", source))
-  assertSilent(t, runSingularRule(t, "src/handler.cts", source))
+  assertNoProblems(t, runSingularRule(t, "src/handler.mts", source))
+  assertNoProblems(t, runSingularRule(t, "src/handler.cts", source))
   assertReported(t, runSingularRule(t, "src/entry.mts", source), "'entry.mts' declares 'handler'")
   assertReported(t, runSingularRule(t, "src/entry.cts", source), "'entry.cts' declares 'handler'")
 }

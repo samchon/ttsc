@@ -35,7 +35,7 @@ export class Sale {
 }
 `, ""), "Missing JSDoc on exported property 'Sale.prototype.price'")
 
-  assertSilent(t, runDocumentedRule(t, "src/Sale.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/Sale.ts", `
 /** A sale offered to a customer. */
 export class Sale {
   public constructor(

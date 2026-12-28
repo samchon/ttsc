@@ -56,7 +56,7 @@ export interface ILive {}
       "reference":{"type":"markdown","files":["docs/live.md"],"symbol":"h2"}
     }
   ]}`)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   for _, tag := range []string{"@evidence ", "@evidenceExclude "} {
     offered := targetInserts(targetHintsAt(hints, tag))
     if len(offered) != 1 || offered[0] != "docs/live.md#live" {

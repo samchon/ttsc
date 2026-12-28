@@ -41,17 +41,17 @@ export interface ISale {
   price: number;
 }
 `)
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "Malformed @evidenceReview for 'docs/spec.md#pricing'",
   )
-  assertReportedAmong(
+  assertProblemContains(
     t,
     messages,
     "Malformed @evidenceReview for 'docs/spec.md#refunds'",
   )
-  assertReportedAmong(t, messages, "Malformed @evidenceReview on exported type")
+  assertProblemContains(t, messages, "Malformed @evidenceReview on exported type")
   if count := countProblemsContaining(messages, "Orphan @evidenceReview"); count != 0 {
     t.Fatalf("expected no orphan finding beside a malformed one, got %d", count)
   }

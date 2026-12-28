@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestSingularAcceptsNamedDefaultDeclarations runs as a Go unit entry in the native package. runSingularRule executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestSingularAcceptsNamedDefaultDeclarations(t *testing.T) {
-  assertSilent(t, runSingularRule(t, "src/handler.ts", `
+  assertNoProblems(t, runSingularRule(t, "src/handler.ts", `
 export default function handler(): void {}
 `))
 }

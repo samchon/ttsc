@@ -18,7 +18,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedAcceptsAnOverloadSetDocumentedOnItsFirstSignature is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedAcceptsAnOverloadSetDocumentedOnItsFirstSignature(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/format.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/format.ts", `
 /** Renders a value for display. */
 export function format(value: string): string;
 export function format(value: number): string;

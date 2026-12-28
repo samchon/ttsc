@@ -19,7 +19,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedAcceptsAMergedIdentityDocumentedFirst is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedAcceptsAMergedIdentityDocumentedFirst(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/ISale.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/ISale.ts", `
 /** A sale offered to a customer. */
 export interface ISale {
   /** Identifier of the sale. */

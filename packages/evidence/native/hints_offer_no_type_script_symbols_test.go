@@ -26,7 +26,7 @@ func TestHintsOfferNoTypeScriptSymbols(t *testing.T) {
     "src/ledger.ts": hintsSatisfiedLedger,
     "src/sale.ts":   "export interface ISale {\n  price: number;\n}\n",
   }, hintsTypeScriptConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   if !contains(targetInserts(hints), "{@link ") {
     t.Fatal("the corpus must hold the route into TypeScript completion")
   }

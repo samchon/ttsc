@@ -53,7 +53,7 @@ export interface ISale {
   price: number;
 }
 `
-  assertSilent(t, runReviewRule(t, "src/ISale.ts", paired))
+  assertNoProblems(t, runReviewRule(t, "src/ISale.ts", paired))
 
   line := " * @evidenceReview docs/spec.md#pricing Read the cap and the clamp together.\n"
   withoutReview := strings.Replace(paired, line, "", 1)

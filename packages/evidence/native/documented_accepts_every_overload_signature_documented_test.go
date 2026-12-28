@@ -20,7 +20,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedAcceptsEveryOverloadSignatureDocumented is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedAcceptsEveryOverloadSignatureDocumented(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/format.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/format.ts", `
 /** Renders a string for display. */
 export function format(value: string): string;
 /** Renders a number for display. */

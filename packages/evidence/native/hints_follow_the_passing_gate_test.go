@@ -40,7 +40,7 @@ func TestHintsFollowThePassingGate(t *testing.T) {
     "docs/pricing.md": "## Sale Price {#sale-price}\n",
     "src/sale.ts":     hintsSatisfiedSource,
   }, hintsMarkdownConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   if len(satisfied) == 0 {
     t.Fatal("a passing graph must publish a corpus")
   }

@@ -50,7 +50,7 @@ export interface ISale {
   "reference":{"type":"markdown","files":["docs/**"],"symbol":["file","h1","h2"]}
 }]}`
   nodes, messages := runGraphNodes(t, files, config)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
 
   byAddress := map[string]rule.GraphNode{}
   for _, node := range nodes {
@@ -91,7 +91,7 @@ export interface ISale {
   // A heading that changes its text keeps the address and gives a new name.
   files["docs/pricing.md"] = "# Pricing\n\n## Offered Price {#sale-price}\n"
   renamed, messages := runGraphNodes(t, files, config)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   if !slices.Equal(sortedAddresses(renamed), sortedAddresses(nodes)) {
     t.Fatalf("a renamed heading changed the addresses: %v", sortedAddresses(renamed))
   }

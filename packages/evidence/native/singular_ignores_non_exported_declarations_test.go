@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestSingularIgnoresNonExportedDeclarations runs as a Go unit entry in the native package. runSingularRule executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestSingularIgnoresNonExportedDeclarations(t *testing.T) {
-  assertSilent(t, runSingularRule(t, "src/publish.ts", `
+  assertNoProblems(t, runSingularRule(t, "src/publish.ts", `
 const cache = new Map<string, string>();
 function normalize(value: string): string {
   return value.trim();

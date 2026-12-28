@@ -29,6 +29,6 @@ export interface IBeta {
   id: string;
 }
 `, "")
-  assertReportedAmong(t, messages, "exported property 'IAlpha.id'")
-  assertReportedAmong(t, messages, "exported property 'IBeta.id'")
+  assertProblemContains(t, messages, "exported property 'IAlpha.id'")
+  assertProblemContains(t, messages, "exported property 'IBeta.id'")
 }

@@ -28,7 +28,7 @@ func TestHintsRouteIntoTypeScriptCompletion(t *testing.T) {
     "src/ledger.ts": hintsSatisfiedLedger,
     "src/sale.ts":   "export interface ISale {\n  price: number;\n}\n",
   }, hintsTypeScriptConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   cited := targetHintsAt(hints, "@evidence ")
   if len(cited) == 0 {
     t.Fatal("expected a corpus at the citation trigger")

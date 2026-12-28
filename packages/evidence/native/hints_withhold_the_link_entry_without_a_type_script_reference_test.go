@@ -27,7 +27,7 @@ func TestHintsWithholdTheLinkEntryWithoutATypeScriptReference(t *testing.T) {
     "docs/pricing.md": "## Sale Price {#sale-price}\n",
     "src/sale.ts":     hintsSatisfiedSource,
   }, hintsMarkdownConfig)
-  assertSilent(t, messages)
+  assertNoProblems(t, messages)
   if !contains(targetInserts(hints), "docs/pricing.md#sale-price") {
     t.Fatal("the corpus must hold the selected heading")
   }

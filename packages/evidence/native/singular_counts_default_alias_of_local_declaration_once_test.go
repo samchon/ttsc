@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestSingularCountsDefaultAliasOfLocalDeclarationOnce runs as a Go unit entry in the native package. runSingularRule executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestSingularCountsDefaultAliasOfLocalDeclarationOnce(t *testing.T) {
-  assertSilent(t, runSingularRule(t, "src/evidence.ts", `
+  assertNoProblems(t, runSingularRule(t, "src/evidence.ts", `
 export const evidence = { name: "evidence" };
 export default evidence;
 `))
@@ -30,7 +30,7 @@ export default evidence;
 export const handler = (): void => {};
 export default handler;
 `
-  assertSilent(t, runSingularRule(t, "src/handler.ts", handler))
+  assertNoProblems(t, runSingularRule(t, "src/handler.ts", handler))
   messages := runSingularRule(t, "src/handler.ts", handler+"export const second = 2;\n")
   assertReported(t, messages, "declares exactly one public identity")
   assertReported(t, messages, "'second' (line 4)")

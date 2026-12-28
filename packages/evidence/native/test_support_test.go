@@ -310,29 +310,6 @@ func anchoredGraph(root string, config graphConfig) graphConfig {
   return config
 }
 
-func assertSilent[T string | graphDiagnostic](t *testing.T, problems []T) {
-  messages := problemMessages(problems)
-  t.Helper()
-  if len(messages) != 0 {
-    t.Fatalf("expected no diagnostics, got:\n%s", strings.Join(messages, "\n"))
-  }
-}
-
-func assertReportedAmong[T string | graphDiagnostic](t *testing.T, problems []T, expected string) {
-  messages := problemMessages(problems)
-  t.Helper()
-  for _, message := range messages {
-    if strings.Contains(message, expected) {
-      return
-    }
-  }
-  t.Fatalf(
-    "expected one diagnostic containing %q, got:\n%s",
-    expected,
-    strings.Join(messages, "\n"),
-  )
-}
-
 func assertReported[T string | graphDiagnostic](t *testing.T, problems []T, expected string) {
   messages := problemMessages(problems)
   t.Helper()

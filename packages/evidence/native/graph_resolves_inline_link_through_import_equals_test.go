@@ -29,5 +29,5 @@ export function detail(): void {}
     }
   }
   assertNoProblems(t, runIndexRule(t, view(`import questions = require("./../api/questions.js");`), importScopeConfig))
-  assertReportedAmong(t, runIndexRule(t, view(`import questions = Local.api;`), importScopeConfig), "Unimported evidence target '{@link questions.get}'")
+  assertProblemContains(t, runIndexRule(t, view(`import questions = Local.api;`), importScopeConfig), "Unimported evidence target '{@link questions.get}'")
 }

@@ -19,7 +19,7 @@ import "testing"
  * @evidence contracts/testing.md#execution-ownership TestDocumentedAcceptsTagOnlyBlocks is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.
  */
 func TestDocumentedAcceptsTagOnlyBlocks(t *testing.T) {
-  assertSilent(t, runDocumentedRule(t, "src/parse.ts", `
+  assertNoProblems(t, runDocumentedRule(t, "src/parse.ts", `
 /** @evidence docs/spec.md#parse Implements the documented normalization. */
 export function parse(value: string): string {
   return value;

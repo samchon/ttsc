@@ -25,6 +25,6 @@ func TestSingularKeepsEveryPublicAddressOfOneDeclaration(t *testing.T) {
 const value = 1;
 export { value as Alpha, value as Beta };
 `
-  assertSilent(t, runSingularRule(t, "src/Alpha.ts", source))
-  assertSilent(t, runSingularRule(t, "src/Beta.ts", source))
+  assertNoProblems(t, runSingularRule(t, "src/Alpha.ts", source))
+  assertNoProblems(t, runSingularRule(t, "src/Beta.ts", source))
 }
