@@ -6,6 +6,7 @@ import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/
 import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopologyWorkerProtocol";
 import { WorkspaceProjectWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 type Lane = "one-shot" | "resident";
@@ -39,48 +40,54 @@ export async function test_workspace_project_watch_closed_by_any_part_says_nothi
       "tsconfig.json": "{}",
     }),
   );
-  const failures: string[] = [];
+  const ledger = new TestFailureLedger();
   for (const lane of ["resident", "one-shot"] as const) {
     // 1.
-    const whole = await run(root, lane);
-    assert.deepEqual(
-      [...new Set(whole.calls.map((call) => call.split(" ")[1]))].sort(),
-      [
-        "begin",
-        "check",
-        "close",
-        "descriptors",
-        "end",
-        "follow",
-        "inputs",
-        ...(lane === "resident" ? ["leave"] : []),
-        "plugins",
-        "refresh",
-      ],
-      lane,
-    );
-    assert.deepEqual(whole.open, []);
+    let whole: string[] = [];
+    await ledger.rowAsync(`${lane}: without an end`, async () => {
+      const { calls, open } = await run(root, lane);
+      whole = calls;
+      assert.deepEqual(
+        [...new Set(calls.map((call) => call.split(" ")[1]))].sort(),
+        [
+          "begin",
+          "check",
+          "close",
+          "descriptors",
+          "end",
+          "follow",
+          "inputs",
+          ...(lane === "resident" ? ["leave"] : []),
+          "plugins",
+          "refresh",
+        ],
+      );
+      assert.deepEqual(open, []);
+    });
 
     // 2 and 3.
     for (const fails of [false, true])
-      for (const [index, call] of whole.calls.entries()) {
+      for (const [index, call] of whole.entries()) {
         // Releasing a part tells its own failure, and a note cannot fail.
         if (fails && / (?:begin|close|end|leave)$/.test(call)) continue;
-        const { calls, open, told } = await run(root, lane, { fails, index });
-        const later = [
-          ...calls
-            .slice(index + 1)
-            .filter((other) => !/ (?:close|end|leave)$/.test(other)),
-          ...told,
-          ...open.map((part) => `${part} stays open`),
-        ];
-        if (calls[index] !== call || later.length !== 0)
-          failures.push(
-            `${lane}: closed in call ${index} (${call}${fails ? ", which fails" : ""}): ${calls[index]}, then ${later.join(", ")}`,
+        const name = `${lane}: closed in call ${index}, ${call}${fails ? ", which fails" : ""}`;
+        await ledger.rowAsync(name, async () => {
+          const { calls, open, told } = await run(root, lane, { fails, index });
+          assert.equal(calls[index], call);
+          assert.deepEqual(
+            [
+              ...calls
+                .slice(index + 1)
+                .filter((other) => !/ (?:close|end|leave)$/.test(other)),
+              ...told,
+              ...open.map((part) => `${part} stays open`),
+            ],
+            [],
           );
+        });
       }
   }
-  assert.equal(failures.length, 0, failures.join("\n"));
+  ledger.throwIfFailed("a closed watch went on");
 }
 
 /** Run both cycles, and close the watch inside the call of this index. */

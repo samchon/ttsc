@@ -9,6 +9,7 @@ import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/
 import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/internal/parseTtscBuildArgs";
 import { runWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/runWatch";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
 
@@ -69,7 +70,7 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
     JSON.stringify({ include: ["src"] }),
   );
 
-  const failures: Error[] = [];
+  const ledger = new TestFailureLedger();
   for (const [name, row] of [
     ...cycles(root),
     ...requests(root),
@@ -128,20 +129,9 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
     ...bursts(root),
     ...queuedBursts(root),
     ...ends(root),
-  ]) {
-    try {
-      await row();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  }
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      failures
-        .map(({ cause, message }) => `${message}: ${String(cause)}`)
-        .join("\n"),
-    );
+  ])
+    await ledger.rowAsync(name, row);
+  ledger.throwIfFailed("the watch handed a part something else");
 }
 
 type Rows = [name: string, row: () => Promise<void>][];
