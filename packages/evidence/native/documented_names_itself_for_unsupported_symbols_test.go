@@ -14,7 +14,7 @@ import "testing"
  *  2. Run the rule.
  *  3. Assert the message names `evidence/documented`.
  *
- * @evidence contracts/testing.md#behavioral-verification runDocumentedRule runs the documented rule over an exported `parse` function with the options `{"symbol":"h2"}`; assertReported is called twice and requires exactly one diagnostic that contains both `Invalid evidence/documented configuration` and `symbol 'h2' is not supported`.
+ * @evidence contracts/testing.md#behavioral-verification runDocumentedRule runs the documented rule over an undocumented `parse` function with the options `{"symbol":"h2"}`; assertReported is called twice and requires exactly one diagnostic that contains both `Invalid evidence/documented configuration` and `symbol 'h2' is not supported`.
  * @evidence contracts/testing.md#independent-expectations The expected wording is authored from the diagnostic contract: an unsupported symbol value (the Markdown vocabulary decodes as a valid string) must be rejected with the owning rule's name in the message.
  * @evidence contracts/testing.md#distinguishing-cases This covers the symbol-decoder branch of the shared option decoding; the unknown-key branch is covered by the sibling TestDocumentedNamesItselfInConfigurationDiagnostics, so fixing only one would leave the other failing.
  * @evidence contracts/testing.md#execution-ownership TestDocumentedNamesItselfForUnsupportedSymbols is a Go unit entry in the native test process; runDocumentedRule parses the source with the TypeScript parser and calls the documented rule directly, with no consumer install or product host.

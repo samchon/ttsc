@@ -19,9 +19,9 @@ import (
  *  2. Run the whole rule over the scaffold with data-only TypeScript and
  *     H1-only Markdown.
  *  3. Add a function, a heading and a model one at a time, and require each to
- *     fail on its own missing reference.
+ *     fail on its own missing reference and on no other.
  *
- * @evidence contracts/testing.md#behavioral-verification loadPrismaInventories must be clean for both schemas, and activeGraphConfig must drop the scaffold's claim and keep the model's. graphRule.Check over the scaffold yields failed=false and no messages. A function, an H2 or a model yields failed=true and names its own missing reference root.
+ * @evidence contracts/testing.md#behavioral-verification loadPrismaInventories must be clean for both schemas, and activeGraphConfig must drop the scaffold's claim and keep the model's. graphRule.Check over the scaffold yields failed=false and no messages. A function, an H2 or a model yields failed=true and names its own missing reference root and neither of the other two.
  * @evidence contracts/testing.md#independent-expectations A claim that selects no visible unit is inactive, and one selected unit activates it. The scaffold's two generators and datasource declare no model. Claim counts and root names are literals.
  * @evidence contracts/testing.md#distinguishing-cases Each of the three artifact kinds activates alone beside the all-inactive graph, which exposes blanket suppression. TestPrismaDecodedPopulationControlsActivation owns hidden and failed populations.
  * @evidence contracts/testing.md#execution-ownership TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive runs the loader and the rule in the Go test process over authored parsed models. test-evidence's loader case parses the same scaffold and model with the real parser.
@@ -86,8 +86,12 @@ func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
       }
       if scenario.missingRoot == "" {
         assertNoProblems(t, result.messages)
-      } else {
-        assertProblemContains(t, result.messages, scenario.missingRoot)
+      }
+      for _, root := range []string{"missing-typescript-docs", "missing-markdown-prisma", "missing-prisma-docs"} {
+        reported := countProblemsContaining(result.messages, root) != 0
+        if reported != (root == scenario.missingRoot) {
+          t.Errorf("the reference below %q: reported=%v in %v", root, reported, result.messages)
+        }
       }
     })
   }

@@ -21,9 +21,9 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 3. Require documentation invariance and declaration-local invalidation while
  *    unchanged model and sibling declarations retain their digests.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the actual loadPrismaModels source API and asserts the complete two-model field classification, exact documentation and per-declaration digest change or invariance under four independent field edits and one model attribute edit.
+ * @evidence contracts/testing.md#behavioral-verification Calls the actual loadPrismaModels source API and asserts the complete two-model field classification, exact documentation and per-declaration digest change or invariance under five field edits and one model attribute edit.
  * @evidence contracts/testing.md#independent-expectations The literal scalar, foreign-key and list/optional relation table comes from the authored Prisma declarations. Digest comparisons follow the contract that documentation is excluded and each model or field owns its own executable metadata; they do not certify exact hash encoding.
- * @evidence contracts/testing.md#distinguishing-cases A multi-file set includes required scalars, an optional relation with onDelete and its list back-reference. Four separately valid field variants isolate documentation, type, uniqueness and default changes, and one model-level `@@map` variant is the positive arm for the model digest; sibling, field and model controls distinguish overbroad invalidation from a missing change.
+ * @evidence contracts/testing.md#distinguishing-cases A multi-file set includes required scalars, an optional relation with onDelete and its list back-reference. Four separately valid field variants isolate documentation, type, uniqueness and default changes, a fifth changes the type and the default together, and one model-level `@@map` variant is the positive arm for the model digest; sibling, field and model controls distinguish overbroad invalidation from a missing change.
  * @evidence contracts/testing.md#execution-ownership This matching test-evidence feature directly imports the maintained TypeScript source API and invokes its dependency parser in the same process over temporary resolver inputs. It builds no artifact, installs no consumer and launches no Go or Node child. All variant assertion failures are collected before the entry fails.
  */
 export async function test_prisma_source_loader_classifies_sets_and_preserves_declaration_digests(): Promise<void> {
@@ -126,6 +126,14 @@ model Sale {
         schema.replace(
           "price Int @unique @default(0)",
           "price Float @unique @default(0)",
+        ),
+        true,
+      ],
+      [
+        "type and default",
+        schema.replace(
+          "price Int @unique @default(0)",
+          'price String @unique @default("0")',
         ),
         true,
       ],

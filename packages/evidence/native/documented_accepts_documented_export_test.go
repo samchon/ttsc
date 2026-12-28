@@ -5,7 +5,7 @@ import "testing"
 /**
  * Verifies the negative twin: a documented export is silent.
  *
- * Without it TestDocumentedReportsUndocumentedExport is equally satisfied by a rule that reports every
+ * Without it TestEvidenceSemanticDocumentedReportsUndocumentedExport is equally satisfied by a rule that reports every
  * declaration it sees.
  *
  *  1. Export the same function with a JSDoc block.
