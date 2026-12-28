@@ -372,9 +372,6 @@ func fileSystemCaseSensitivity(prog *driver.Program) shimtspath.CaseSensitivity 
 // directory or omit its extension, which CommonJS allows. So any mode that
 // recorded a file answers, and CommonJS answers the rest.
 func resolvedModuleFile(program *shimcompiler.Program, importer *shimast.SourceFile, specifier string) (file string, resolved bool) {
-  if importer == nil {
-    return "", false
-  }
   for _, mode := range []shimcore.ResolutionMode{shimcore.ResolutionModeNone, shimcore.ResolutionModeCommonJS, shimcore.ResolutionModeESM} {
     if module := program.GetResolvedModule(importer, specifier, mode); module.IsResolved() {
       if !module.IsExternalLibraryImport {
@@ -514,9 +511,6 @@ func walkModuleSpecifiers(file *shimast.SourceFile, report func(literal, loader 
   }
   var walk func(node *shimast.Node) bool
   walk = func(node *shimast.Node) bool {
-    if node == nil {
-      return false
-    }
     switch node.Kind {
     case shimast.KindImportDeclaration, shimast.KindJSImportDeclaration:
       // The parser turns an @import tag of a JavaScript file into the second
@@ -571,7 +565,7 @@ func moduleSpecifierCall(call *shimast.CallExpression) (loader *shimast.Node, ok
 // than a parameter, local, or imported binding named require. An unresolved
 // bare require is the runtime CommonJS global; declared loaders are ambient.
 func isModuleLoader(checker *shimchecker.Checker, expression *shimast.Node) bool {
-  if checker == nil || expression == nil {
+  if checker == nil {
     return false
   }
   symbol := checker.GetSymbolAtLocation(expression)
@@ -711,9 +705,6 @@ func (r *rewriter) lookupFile(candidate string) (string, bool) {
   }
   normalized := normalizePath(candidate)
   if source, ok := r.sourceFiles[r.canonicalKey(normalized)]; ok {
-    if isDeclarationSource(source) {
-      return "", false
-    }
     return source, true
   }
   stem := stripKnownSourceExtension(normalized)

@@ -512,10 +512,7 @@ func stripTypeScriptLoaderTsconfig(loader, location, outDir string) string {
       filepath.ToSlash(location),
     },
   }
-  body, err := json.MarshalIndent(content, "", "  ")
-  if err != nil {
-    panic(err)
-  }
+  body, _ := json.MarshalIndent(content, "", "  ")
   return string(body)
 }
 
@@ -555,11 +552,7 @@ func stripConfigModuleOption(location string) string {
 // is created on the same volume as the config file (see stripLoaderTempBase),
 // so its volume root spans both `files` entries.
 func stripLoaderRootDir(outDir string) string {
-  vol := filepath.VolumeName(outDir)
-  if vol == "" {
-    return "/"
-  }
-  return filepath.ToSlash(vol + `\`)
+  return filepath.ToSlash(filepath.VolumeName(outDir) + string(filepath.Separator))
 }
 
 // stripResolveDirLink chases a directory that is itself a symlink or NTFS junction
@@ -912,7 +905,7 @@ func stripLinkNearestNodeModules(tempDir, sourceDir string) error {
   if nodeModules == "" {
     return nil
   }
-  return stripLinkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, stripCreateWindowsJunction)
+  return stripLinkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, windowsjunction.Create)
 }
 
 // stripLinkNodeModules makes link name the directory nodeModules. A Windows account may
@@ -931,11 +924,6 @@ func stripLinkNodeModules(goos, nodeModules, link string, symlink, junction func
     err = fmt.Errorf("%w (junction fallback: %v)", err, jerr)
   }
   return fmt.Errorf("@ttsc/strip: link config node_modules %s: %w", nodeModules, err)
-}
-
-// stripCreateWindowsJunction creates a directory junction on Windows.
-func stripCreateWindowsJunction(link, target string) error {
-  return windowsjunction.Create(link, target)
 }
 
 // stripRelativeImportSpecifier computes the ESM import specifier for location

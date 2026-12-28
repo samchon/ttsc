@@ -231,9 +231,6 @@ func filterChildStatements(node *shimast.Node, strip *stripRewriter) {
   }
   var walk func(*shimast.Node) bool
   walk = func(current *shimast.Node) bool {
-    if current == nil {
-      return false
-    }
     filterEmbeddedStatements(current, strip)
     if current.CanHaveStatements() {
       filterStatements(current.StatementList(), strip)
@@ -390,9 +387,6 @@ func (s *stripRewriter) matchesCallExpression(expr *shimast.Node) bool {
     if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
       prop := callee.AsPropertyAccessExpression()
       name, callee = prop.Name(), prop.Expression
-      if name == nil || callee == nil {
-        return false
-      }
     } else if callee != nil && callee.Kind == shimast.KindIdentifier {
       callee = nil
     } else {

@@ -3506,11 +3506,7 @@ func configModuleOption(location string) string {
 // created on the same volume as the config file (see loaderTempBase), so its
 // volume root spans both `files` entries.
 func loaderRootDir(outDir string) string {
-  vol := filepath.VolumeName(outDir)
-  if vol == "" {
-    return "/"
-  }
-  return filepath.ToSlash(vol + `\`)
+  return filepath.ToSlash(filepath.VolumeName(outDir) + string(filepath.Separator))
 }
 
 func realpathIfPossible(location string) string {
@@ -3859,7 +3855,7 @@ func linkNearestNodeModules(tempDir, sourceDir string) error {
   if nodeModules == "" {
     return nil
   }
-  return linkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, createWindowsJunction)
+  return linkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, windowsjunction.Create)
 }
 
 // linkNodeModules makes link name the directory nodeModules. A Windows account may
@@ -3882,13 +3878,6 @@ func linkNodeModules(goos, nodeModules, link string, symlink, junction func(stri
     err = fmt.Errorf("%w (junction fallback: %v)", err, jerr)
   }
   return fmt.Errorf("@ttsc/lint: link config node_modules %s: %w", nodeModules, err)
-}
-
-// createWindowsJunction creates a directory junction at `link` pointing at
-// `target`. Junctions do not require elevated privileges (unlike symlinks on
-// Windows), making them the right fallback when os.Symlink fails.
-func createWindowsJunction(link, target string) error {
-  return windowsjunction.Create(link, target)
 }
 
 // findNearestNodeModules walks upward from `start` and returns the first

@@ -680,11 +680,7 @@ func configModuleOption(location string) string {
 // is created on the same volume as the config file (see loaderTempBase), so
 // its volume root spans both `files` entries.
 func loaderRootDir(outDir string) string {
-  vol := filepath.VolumeName(outDir)
-  if vol == "" {
-    return "/"
-  }
-  return filepath.ToSlash(vol + `\`)
+  return filepath.ToSlash(filepath.VolumeName(outDir) + string(filepath.Separator))
 }
 
 // resolveDirLink chases a directory that is itself a symlink or NTFS junction
@@ -1019,7 +1015,7 @@ func linkNearestNodeModules(tempDir, sourceDir string) error {
   if nodeModules == "" {
     return nil
   }
-  return linkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, createWindowsJunction)
+  return linkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, windowsjunction.Create)
 }
 
 // linkNodeModules makes link name the directory nodeModules. A Windows account may
@@ -1038,11 +1034,6 @@ func linkNodeModules(goos, nodeModules, link string, symlink, junction func(stri
     err = fmt.Errorf("%w (junction fallback: %v)", err, jerr)
   }
   return fmt.Errorf("@ttsc/banner: link config node_modules %s: %w", nodeModules, err)
-}
-
-// createWindowsJunction creates a directory junction on Windows.
-func createWindowsJunction(link, target string) error {
-  return windowsjunction.Create(link, target)
 }
 
 // findNearestNodeModules walks up from start looking for a node_modules directory.
