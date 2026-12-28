@@ -164,5 +164,16 @@
       "TestNoUnnecessaryTypeConstraintLeavesMappedKeysAndInferredTypes/inferred",
       "typescript/no-unnecessary-type-constraint: expected zero findings, got 1"
     ]
+  },
+  {
+    "issue": 3725,
+    "tests": [
+      "packages/lint/linthost/no_import_type_side_effects_keeps_import_attributes_valid_test.go"
+    ],
+    "failures": [
+      "TestNoImportTypeSideEffectsKeepsImportAttributesValid/json",
+      "TestNoImportTypeSideEffectsKeepsImportAttributesValid/pair",
+      "typescript/no-import-type-side-effects: finding 0 carries a fix"
+    ]
   }
 ]
