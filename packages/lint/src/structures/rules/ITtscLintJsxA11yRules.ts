@@ -71,9 +71,13 @@ export interface ITtscLintJsxA11yRules {
   "jsx-a11y/aria-props"?: TtscLintRuleSetting;
 
   /**
-   * Validate the native subset of boolean, tristate, and numeric ARIA values —
-   * e.g. `aria-checked` must be one of `true`, `false`, `"mixed"`, and
-   * `aria-hidden="yes"` is rejected because the type is boolean.
+   * Validate literal values supplied to ARIA properties against the type the
+   * spec declares for them — e.g. `aria-checked` must be one of `true`,
+   * `false`, `"mixed"`, and `aria-hidden="yes"` is rejected because the type is
+   * boolean.
+   *
+   * A property with a set of tokens, such as `aria-live` or `aria-haspopup`,
+   * takes only those of WAI-ARIA 1.2.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/aria-proptypes.md
    */
@@ -133,8 +137,8 @@ export interface ITtscLintJsxA11yRules {
 
   /**
    * Require `<html>` JSX elements to declare a non-empty `lang` attribute so
-   * screen readers can pick the correct pronunciation. Largely superseded by
-   * `jsx-a11y/lang`, which also validates the tag value.
+   * screen readers can pick the correct pronunciation. `jsx-a11y/lang`
+   * validates the tag value.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/html-has-lang.md
    */
@@ -183,10 +187,11 @@ export interface ITtscLintJsxA11yRules {
   "jsx-a11y/label-has-for"?: TtscLintRuleSetting;
 
   /**
-   * Validate present, statically known html lang values with the pinned Go
-   * language parser, rejecting unsupported literal shapes and surrounding
-   * whitespace. Missing lang is left to html-has-lang; dynamic values are
-   * generally not validated.
+   * Require the `<html lang>` value to be a valid IETF BCP-47 tag (`"en"`,
+   * `"en-US"`, ...).
+   *
+   * A missing `lang` belongs to `jsx-a11y/html-has-lang`, and a computed value
+   * is not checked.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/lang.md
    */

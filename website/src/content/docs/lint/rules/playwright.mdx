@@ -58,7 +58,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 ### Other checks
 
 - [`playwright/expect-expect`](#rule-playwright-expect-expect): Require every Playwright test body to contain at least one `expect(...)` call.
-- [`playwright/max-expects`](#rule-playwright-max-expects): Limit the assertion count inside a single Playwright test body.
+- [`playwright/max-expects`](#rule-playwright-max-expects): Reject more than five `expect(...)` calls inside a single Playwright test body.
 
 ## Rules
 
@@ -83,7 +83,7 @@ test("loads page", async ({ page }) => {
 
 ### `playwright/max-expects`
 
-Limit the assertion count inside a single Playwright test body.
+Reject more than five `expect(...)` calls inside a single Playwright test body. The limit is fixed.
 
 A test packed with assertions usually verifies several user flows at once, making failures ambiguous, splitting per scenario keeps each case diagnostic.
 
@@ -187,7 +187,7 @@ test("marks slow twice", async () => {
 
 ### `playwright/no-element-handle`
 
-Reject the legacy `ElementHandle`-style Playwright API (`page.$`, `page.$$`).
+Reject the legacy `ElementHandle`-style Playwright API: `page.$`, `page.$$`, `elementHandle()` and `elementHandles()`.
 
 Handles snapshot the DOM at query time and bypass Playwright's auto-waiting; locators are the modern retry-aware replacement.
 
@@ -426,7 +426,7 @@ test.slow();
 
 ### `playwright/no-standalone-expect`
 
-Reject `expect(...)` calls outside the body of a Playwright test or lifecycle hook.
+Reject `expect(...)` calls outside the body of a Playwright test or lifecycle hook. A helper function is skipped, since a test may call it.
 
 Top-level assertions execute at module load before any test starts, so failures never attach to a named case in the runner's report.
 
@@ -502,6 +502,8 @@ test("waits explicitly", async ({ page }) => {
 
 Prefer locator-based Playwright APIs (`page.locator(sel).click()`) over page-level convenience methods (`page.click(selector)`).
 
+The rule covers `click`, `dblclick`, `fill`, `check`, `uncheck`, `hover`, `press`, `selectOption`, `setInputFiles`, `textContent`, `innerText`, `innerHTML` and `isVisible`.
+
 Page methods re-resolve the selector each call and skip the retry semantics that make locators robust under animation.
 
 Example:
@@ -538,7 +540,7 @@ test("counts", async ({ page }) => {
 
 ### `playwright/prefer-to-have-length`
 
-Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` directly.
+Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`, `toEqual` or `toStrictEqual`.
 
 The dedicated matcher reports the actual length on failure instead of a bare number mismatch.
 
@@ -612,7 +614,7 @@ test("passes eventually", async () => {
 
 ### `playwright/require-to-throw-message`
 
-Require a message argument on `expect(...).toThrow(...)`.
+Require a message argument on `expect(...).toThrow(...)` and its alias `toThrowError`.
 
 Without a message the assertion only confirms that something threw, so a regression that throws a different error still looks green. `.not.toThrow()` expects no error and needs none.
 

@@ -25,8 +25,8 @@ export interface ITtscLintJestRules {
   "jest/expect-expect"?: TtscLintRuleSetting;
 
   /**
-   * Report more than five recognized expect calls in a Jest test body using the
-   * native callback-body walker; this interface exposes no limit option.
+   * Reject more than five `expect(...)` calls inside a single Jest test body.
+   * The limit is fixed.
    *
    * A test packed with assertions usually verifies several behaviors at once,
    * making failures ambiguous — splitting per scenario keeps each case
@@ -171,7 +171,7 @@ export interface ITtscLintJestRules {
 
   /**
    * Prefer `expect(value).toHaveLength(n)` over asserting on `value.length`
-   * directly with `toBe`.
+   * directly with `toBe`, `toEqual` or `toStrictEqual`.
    *
    * The dedicated matcher reports the actual length on failure instead of a
    * bare number mismatch with no context.
@@ -181,8 +181,11 @@ export interface ITtscLintJestRules {
   "jest/prefer-to-have-length"?: TtscLintRuleSetting;
 
   /**
-   * Require a message argument on `expect(...).toThrow(...)` so a regression
-   * with a different error type still surfaces clearly.
+   * Require a message argument on `expect(...).toThrow(...)` and its alias
+   * `toThrowError` so a regression with a different error type still surfaces
+   * clearly.
+   *
+   * `.not.toThrow()` expects no error and needs none.
    *
    * @reference https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/require-to-throw-message.md
    */

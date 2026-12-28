@@ -59,9 +59,9 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-fallthrough`](#rule-no-fallthrough): Reject `switch` cases that can reach the next label without an intentional `// falls through` comment.
 - [`no-func-assign`](#rule-no-func-assign): Reject reassignment of function declarations.
 - [`no-implicit-coercion`](#rule-no-implicit-coercion): Reject common implicit-coercion idioms.
-- [`no-import-assign`](#rule-no-import-assign): Reject writes to a binding introduced by an `import` declaration, assignment (`x = ...`), compound assignment.
+- [`no-import-assign`](#rule-no-import-assign): Reject writes to an imported binding or to a member of an imported namespace.
 - [`no-inner-declarations`](#rule-no-inner-declarations): Reject block functions with legacy sloppy semantics; `"both"` also checks nested `var` declarations.
-- [`no-invalid-this`](#rule-no-invalid-this): Reject `this` references outside any function-like, class method, or class-static-block context.
+- [`no-invalid-this`](#rule-no-invalid-this): Reject `this` where no function, class field or static block gives it a value.
 - [`no-irregular-whitespace`](#rule-no-irregular-whitespace): Reject irregular whitespace characters in source.
 - [`no-iterator`](#rule-no-iterator): Reject the legacy `__iterator__` property, a SpiderMonkey-only extension predating ES2015 iterators.
 - [`no-labels`](#rule-no-labels): Reject labeled statements.
@@ -80,7 +80,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-new-func`](#rule-no-new-func): Reject `new Function(...)` and `Function(...)` calls.
 - [`no-new-wrappers`](#rule-no-new-wrappers): Reject primitive wrapper constructors `new String(...)`, `new Number(...)`, `new Boolean(...)`.
 - [`no-new-symbol`](#rule-no-new-symbol): Reject `new Symbol(...)`.
-- [`no-obj-calls`](#rule-no-obj-calls): Reject calling global non-callable objects as functions.
+- [`no-obj-calls`](#rule-no-obj-calls): Reject calling or constructing global objects that are no functions, such as `Math`.
 - [`no-object-constructor`](#rule-no-object-constructor): Reject `new Object()` and `Object()` constructor calls.
 - [`no-octal`](#rule-no-octal): Reject legacy octal literals.
 - [`no-octal-escape`](#rule-no-octal-escape): Reject octal escape sequences in string literals.
@@ -88,18 +88,18 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-plusplus`](#rule-no-plusplus): Reject `++` and `--` operators.
 - [`no-promise-executor-return`](#rule-no-promise-executor-return): Reject values returned by global Promise executors.
 - [`no-proto`](#rule-no-proto): Reject access to `obj.__proto__`; use `Object.getPrototypeOf` / `Object.setPrototypeOf`.
-- [`no-prototype-builtins`](#rule-no-prototype-builtins): Reject `obj.hasOwnProperty(key)` and other direct `Object.prototype` builtins on user objects.
+- [`no-prototype-builtins`](#rule-no-prototype-builtins): Reject calling `obj.hasOwnProperty(key)`, `isPrototypeOf` or `propertyIsEnumerable` directly on an object.
 - [`no-redeclare`](#rule-no-redeclare): Reject declaring the same binding more than once in the same scope.
 - [`no-regex-spaces`](#rule-no-regex-spaces): Reject more than one consecutive literal space in a regex.
 - [`no-restricted-imports`](#rule-no-restricted-imports): Reject static imports and re-exports selected by configured exact paths, gitignore-style groups, or regular expressions.
 - [`no-restricted-syntax`](#rule-no-restricted-syntax): Reject only syntax matching configured TypeScript-Go AST selectors.
-- [`no-return-assign`](#rule-no-return-assign): Reject assignment expressions used as the operand of `return` , almost always a typo for `===`.
+- [`no-return-assign`](#rule-no-return-assign): Reject assignment expressions used as the operand of `return`, almost always a typo for `===`.
 - [`no-script-url`](#rule-no-script-url): Reject `javascript:` URLs in string literals, they execute their body as code on browser navigation.
 - [`no-self-assign`](#rule-no-self-assign): Reject `x = x` and destructuring forms.
 - [`no-self-compare`](#rule-no-self-compare): Reject comparing a value to itself.
 - [`no-sequences`](#rule-no-sequences): Reject comma expressions outside the heads of `for` statements.
 - [`no-setter-return`](#rule-no-setter-return): Reject returning a value from a setter, which is ignored.
-- [`no-shadow`](#rule-no-shadow): Reject a variable declaration that shadows a same-name binding in an enclosing scope.
+- [`no-shadow`](#rule-no-shadow): Reject a binding that shadows a same-name binding in an enclosing scope.
 - [`no-shadow-restricted-names`](#rule-no-shadow-restricted-names): Reject redeclaring restricted globals.
 - [`no-sparse-arrays`](#rule-no-sparse-arrays): Reject array literals with elision.
 - [`no-template-curly-in-string`](#rule-no-template-curly-in-string): Reject `${expr}` inside ordinary single- or double-quoted strings, almost always a missing template-literal backtick.
@@ -153,7 +153,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### Validation
 
-- [`valid-typeof`](#rule-valid-typeof): Restrict the right-hand operand of `typeof` to the documented strings.
+- [`valid-typeof`](#rule-valid-typeof): Require `typeof` to be compared with one of the documented strings.
 
 ### Other checks
 
@@ -167,15 +167,15 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`eqeqeq`](#rule-eqeqeq): Require strict equality operators `===` / `!==` over `==` / `!=`.
 - [`for-direction`](#rule-for-direction): Reject `for` statements whose update clause moves the counter away from the termination condition.
 - [`getter-return`](#rule-getter-return): Require a `get` accessor's body to return a value on every reachable exit.
-- [`grouped-accessor-pairs`](#rule-grouped-accessor-pairs): Require the `get` and `set` accessors of a single property.
+- [`grouped-accessor-pairs`](#rule-grouped-accessor-pairs): Require the `get` and `set` accessors of a single property to be adjacent.
 - [`guard-for-in`](#rule-guard-for-in): Require the body of every `for (key in obj)` loop to begin with an `if` statement that can filter inherited keys.
 - [`id-length`](#rule-id-length): Reject identifier names shorter than two characters.
-- [`init-declarations`](#rule-init-declarations): Require every `var` / `let` declaration.
+- [`init-declarations`](#rule-init-declarations): Require every `var` / `let` declaration to be initialized.
 - [`max-classes-per-file`](#rule-max-classes-per-file): Reject a source file that declares more than one class.
-- [`max-depth`](#rule-max-depth): Reject block-statement nesting deeper than four levels inside a function.
+- [`max-depth`](#rule-max-depth): Reject statements nested deeper than four levels.
 - [`max-lines`](#rule-max-lines): Reject a source file whose total line count exceeds three hundred.
 - [`max-lines-per-function`](#rule-max-lines-per-function): Reject a function that spans more than fifty lines.
-- [`max-nested-callbacks`](#rule-max-nested-callbacks): Reject callback nesting deeper than ten inside a single function.
+- [`max-nested-callbacks`](#rule-max-nested-callbacks): Reject callbacks nested deeper than ten levels.
 - [`max-params`](#rule-max-params): Reject functions and function types whose parameter list grows beyond three.
 - [`max-statements`](#rule-max-statements): Reject function bodies whose statement count exceeds ten.
 - [`object-shorthand`](#rule-object-shorthand): Reject `{ foo: foo }` and similar object-literal shorthand candidates.
@@ -183,7 +183,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`radix`](#rule-radix): Require an explicit radix argument for `parseInt(str, radix)`.
 - [`use-isnan`](#rule-use-isnan): Require `Number.isNaN` / `isNaN` for `NaN` checks.
 - [`vars-on-top`](#rule-vars-on-top): Require `var` declarations to be hoisted to the top of their scope by hand, mirroring how the engine treats them.
-- [`yoda`](#rule-yoda): Reject Yoda-style comparisons ; use `if (x === 42)`.
+- [`yoda`](#rule-yoda): Reject Yoda-style comparisons such as `if (42 === x)`; use `if (x === 42)`.
 
 ## Rules
 
@@ -555,7 +555,7 @@ pending = 1;
 
 ### `max-classes-per-file`
 
-Reject a source file that declares more than one class.
+Reject a source file that declares more than one class. Class expressions count.
 
 Example:
 
@@ -578,7 +578,7 @@ class Second {
 
 ### `max-depth`
 
-Reject block-statement nesting deeper than four levels inside a function. An `else if` stays on the level of its `if`.
+Reject statements nested deeper than four levels. Conditions, loops, `switch`, `try` and `with` count. Each function starts at zero, and so do the top level of a file and a static block. An `else if` stays on the level of its `if`.
 
 Example:
 
@@ -662,7 +662,7 @@ function longBody(): number {
 
 ### `max-nested-callbacks`
 
-Reject callback nesting deeper than ten inside a single function.
+Reject callbacks nested deeper than ten levels. A callback is a function written as the argument of a call or called where it stands.
 
 Example:
 
@@ -775,7 +775,7 @@ const a = new Array();
 
 Reject `new Promise(async (resolve, reject) => { ... })`.
 
-Promises thrown asynchronously inside the executor are dropped silently because the constructor has already returned the outer Promise. Use a regular function and call `reject` explicitly.
+An error in an async executor rejects the promise that the executor returns, which the `Promise` constructor ignores. The outer promise then never settles. Use a regular function and call `reject` explicitly.
 
 Example:
 
@@ -1584,7 +1584,9 @@ outer();
 
 ### `no-invalid-this`
 
-Reject `this` references outside any function-like, class method, class field, or class-static-block context. A computed member name and a decorator belong to the code around the class.
+Reject `this` references outside any function, method, accessor, class field or class static block.
+
+An arrow function takes the `this` around it, so it does not count. A computed member name and a decorator belong to the code around the class.
 
 Example:
 
@@ -1597,7 +1599,7 @@ const value = this;
 
 ### `no-irregular-whitespace`
 
-Reject irregular whitespace characters (zero-width space, non-breaking space, etc.) in source, typically copy-paste artifacts from rich-text editors.
+Reject irregular whitespace characters (zero-width space, non-breaking space, etc.) in source, typically copy-paste artifacts from rich-text editors. String literals are left alone, while comments, templates and JSX text are checked.
 
 Example:
 
@@ -1896,7 +1898,7 @@ const bad = new Symbol("desc");
 
 ### `no-obj-calls`
 
-Reject calling global non-callable objects as functions, such as `Math()` or `JSON()`.
+Reject calling or constructing the global objects `Math`, `JSON`, `Reflect`, `Atomics` and `Intl`, as in `Math()` or `new JSON()`.
 
 Example:
 
@@ -2035,7 +2037,7 @@ const prototype = legacyObject.__proto__;
 
 ### `no-prototype-builtins`
 
-Reject `obj.hasOwnProperty(key)` and other direct `Object.prototype` builtins on user objects, since the property may be shadowed.
+Reject calling `obj.hasOwnProperty(key)`, `isPrototypeOf` or `propertyIsEnumerable` directly on an object, since the property may be shadowed.
 
 Use `Object.prototype.hasOwnProperty.call(obj, key)` or `Object.hasOwn`.
 
@@ -2428,7 +2430,7 @@ Reject statements that no path reaches. The statement before them ends every pat
 
 The rule reads the statement lists of files, namespaces, blocks and `switch` clauses, and reports each dead region once.
 
-Hoistable function declarations following the end are exempt because they are hoisted above the unreachable point.
+Hoistable function declarations following the end are exempt because they are hoisted above the unreachable point. Interfaces, type aliases and a `var` without a value do nothing at run time, so they are exempt too.
 
 Example:
 
@@ -3095,7 +3097,7 @@ function f(x: number) {
 
 ### `valid-typeof`
 
-Restrict the right-hand operand of `typeof` to the documented strings (`"number"`, `"object"`, ...) so `typeof x === "undefiend"` typos are caught.
+Require a string compared with `typeof`, on either side, to be one of the documented strings (`"number"`, `"object"`, ...), so `typeof x === "undefiend"` typos are caught. A comparison with the bare `undefined` is reported too, because `typeof` returns a string.
 
 Only equality comparisons (`==`, `===`, `!=`, `!==`) are checked. A relational comparison such as `typeof x < "m"` orders two strings instead of naming a type, so it is left alone.
 
