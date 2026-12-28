@@ -1290,11 +1290,13 @@ export class WatchTopology {
     this.pendingRoots.settle();
   }
 
-  /** `compilerEntryChangedAt` by the clock of this computer. */
+  /** `WatchFileSnapshot.entryChangedAt` by the clock of this computer. */
   private entryChangedAt(location: string): number | undefined {
     return this.entryTimes.changedAt(
       location,
-      (this.snapshots.entryChangedAt ?? compilerEntryChangedAt)(location),
+      (this.snapshots.entryChangedAt ?? WatchFileSnapshot.entryChangedAt)(
+        location,
+      ),
     );
   }
 
@@ -8055,21 +8057,6 @@ function isPackageManifest(location: string): boolean {
  */
 function compilerContentChangedAt(location: string): number | undefined {
   return WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(location));
-}
-
-/**
- * When the entry at `location` itself last changed, as
- * `compilerContentChangedAt` reads it, without following a link: a link's
- * parent watcher hears the link appear or move, never its target change.
- */
-function compilerEntryChangedAt(location: string): number | undefined {
-  try {
-    return WatchFileSnapshot.changedAt(
-      fs.lstatSync(location, { bigint: true, throwIfNoEntry: false }),
-    );
-  } catch {
-    return undefined;
-  }
 }
 
 /** A candidate's metadata and owner from the observation of its kind. */

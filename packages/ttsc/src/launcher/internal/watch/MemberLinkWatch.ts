@@ -323,7 +323,11 @@ export class MemberLinkWatch {
     const raced = (location: string): boolean =>
       since !== undefined &&
       !heard.has(location) &&
-      !this.stoodBefore(location, linkChangedAt(location), since);
+      !this.stoodBefore(
+        location,
+        WatchFileSnapshot.entryChangedAt(location),
+        since,
+      );
     // Links nothing heard that changed after the build began.
     const moved = new Set(
       since === undefined
@@ -904,14 +908,6 @@ function receivesPackages(directory: string): boolean {
     packageNameOf(directory) !== undefined ||
     !directory.split(path.sep).includes("node_modules")
   );
-}
-
-function linkChangedAt(link: string): number | undefined {
-  try {
-    return WatchFileSnapshot.changedAt(fs.lstatSync(link, { bigint: true }));
-  } catch {
-    return undefined;
-  }
 }
 
 /** What a place is compared by. */
