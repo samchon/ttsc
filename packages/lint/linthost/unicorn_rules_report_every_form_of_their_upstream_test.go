@@ -112,6 +112,7 @@ func TestUnicornRulesReportEveryFormOfTheirUpstream(t *testing.T) {
 
     {"unicorn/prefer-structured-clone", "_.cloneDeep(a); lodash.cloneDeep(a.b);", []string{"_.cloneDeep(a)", "lodash.cloneDeep(a.b)"}},
     {"unicorn/prefer-structured-clone", "_.clone(a); _.cloneDeep(a, b); _.cloneDeep(...a); _.cloneDeep?.(a); a.cloneDeep(b); cloneDeep(a);", nil},
+    {"unicorn/prefer-structured-clone", "JSON.parse(JSON.stringify(a)); lodash?.cloneDeep(a); JSON?.parse(JSON.stringify(a)); JSON.parse(JSON?.stringify(a)); JSON.parse?.(JSON.stringify(a));", []string{"JSON.parse(JSON.stringify(a))"}},
 
     {"unicorn/prefer-ternary", "async function f() { if (a) await b(); else await c(); } function* g() { if (a) { yield b; } else { yield c; } if (a) yield* b; else yield* c; } function h() { if (a) { ; return 1; } else { return 2; } }", []string{
       "if (a) await b(); else await c();", "if (a) { yield b; } else { yield c; }", "if (a) yield* b; else yield* c;", "if (a) { ; return 1; } else { return 2; }",

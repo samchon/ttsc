@@ -26,7 +26,7 @@ func (unicornPreferStructuredClone) Check(ctx *Context, node *shimast.Node) {
   if receiver, method, ok := propertyAccessParts(node.Expression()); ok && method == "cloneDeep" {
     arguments := node.Arguments()
     if name := identifierText(stripParens(receiver)); (name == "_" || name == "lodash") && len(arguments) == 1 &&
-      arguments[0].Kind != shimast.KindSpreadElement && !hasQuestionDot(node) {
+      arguments[0].Kind != shimast.KindSpreadElement && !mayCallNothing(node) {
       ctx.Report(node, "Prefer `structuredClone(x)` over `_.cloneDeep(x)`.")
     }
     return
@@ -38,13 +38,19 @@ func (unicornPreferStructuredClone) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "Prefer `structuredClone(x)` over `JSON.parse(JSON.stringify(x))`.")
 }
 
+// mayCallNothing reports whether a `?.` of the call or of its member may give
+// `undefined` without a call.
+func mayCallNothing(call *shimast.Node) bool {
+  return hasQuestionDot(call) || hasQuestionDot(stripParens(call.Expression()))
+}
+
 // plainJSONArgument returns the argument of `JSON.<method>(argument)` on the
 // global `JSON`, or nil. A second argument, which is a reviver, a replacer or an
 // indentation, changes the result, so such a call has none, nor has one that
-// spreads its arguments.
+// spreads its arguments or may not run.
 func plainJSONArgument(ctx *Context, node *shimast.Node, method string) *shimast.Node {
   node = stripParens(node)
-  if node == nil || node.Kind != shimast.KindCallExpression {
+  if node == nil || node.Kind != shimast.KindCallExpression || mayCallNothing(node) {
     return nil
   }
   callee := stripParens(node.Expression())
