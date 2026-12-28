@@ -26,15 +26,6 @@ interface IEdgeRoles {
  * execution. No operation asks a stored edge for it.
  *
  * A new kind does not compile until it has its row here.
- *
- * @evidence contracts/common.md#principled-implementation The record is keyed by the edge vocabulary itself, so the compiler proves that every kind has been decided.
- * @evidence contracts/common.md#clear-and-simple-design One table replaces a list per operation, and each operation asks for the role that it needs.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Roles follow from what the producer records for a kind, not from a project or an expected answer.
- * @evidence contracts/common.md#meaningful-documentation Each role states its meaning, and the prose states the two kinds that need a reason.
- * @evidenceExclude contracts/performance.md#efficient-algorithms A role is one property read.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work A constant computes nothing.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A constant of a fixed size.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation No file, path or process.
  */
 export const edgeRoles: Readonly<Record<TtscGraphEdgeKind, IEdgeRoles>> = {
   contains: { structure: true },
