@@ -121,6 +121,10 @@ func (loader *typeScriptLoader) ensureProgramIndexed() {
   sort.Strings(keys)
   for _, key := range keys {
     inventory := loader.rawProgram[key]
+    if inventory.Path == "" {
+      // The mark of a population that failed to load names no module.
+      continue
+    }
     location := loader.projectPath(inventory.Path)
     identity, _ := loader.moduleIdentity(location)
     if inventory.Address != identity && inventory.Source != nil {
