@@ -73,8 +73,7 @@ func writtenBindings(ctx *Context) map[*lexicalBinding]bool {
 }
 
 // modulePathOf returns the member of a module that node reads through
-// an import, a require, `process.getBuiltinModule`, the variables that hold them
-// and their members, or nil.
+// an import, a require, the variables that hold them and their members, or nil.
 // It follows the declaration of each name, as eslint-plugin-security does.
 func modulePathOf(ctx *Context, node *shimast.Node) *modulePath {
   node = unwrapReferenceExpression(node)
@@ -86,14 +85,6 @@ func modulePathOf(ctx *Context, node *shimast.Node) *modulePath {
   }
   if module, ok := requireExpressionModule(node); ok {
     return &modulePath{module: module}
-  }
-  if node.Kind == shimast.KindCallExpression {
-    if arguments := node.Arguments(); len(arguments) == 1 && readsGetBuiltinModule(ctx, node) {
-      if module := stringLiteralText(arguments[0]); module != "" {
-        return &modulePath{module: module}
-      }
-    }
-    return nil
   }
   member, ok := referenceMemberParts(node)
   if !ok || member.staticKey == nil || member.private {

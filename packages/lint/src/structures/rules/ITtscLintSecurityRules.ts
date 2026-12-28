@@ -37,10 +37,9 @@ export interface ITtscLintSecurityRules {
 
   /**
    * Detect `child_process.exec` calls whose command cannot be resolved as a
-   * static expression, through any import, require, `process.getBuiltinModule`
-   * or variable that holds the module. A `require("child_process")` is reported
-   * when the code neither names the module nor reads a member of it. `execSync`
-   * and `spawn` are not checked.
+   * static expression, through any import, require or variable that holds the
+   * module. A `require("child_process")` is reported when the code neither names
+   * the module nor reads a member of it. `execSync` and `spawn` are not checked.
    *
    * Non-literal commands are the canonical shell-injection sink in Node
    * services.

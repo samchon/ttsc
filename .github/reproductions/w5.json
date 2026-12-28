@@ -187,17 +187,6 @@
     ]
   },
   {
-    "issue": 3731,
-    "tests": [
-      "packages/lint/linthost/modules_of_process_get_builtin_module_are_followed_test.go"
-    ],
-    "failures": [
-      "security/detect-child-process on",
-      "security/detect-non-literal-fs-filename on",
-      "unicorn/prefer-import-meta-properties on"
-    ]
-  },
-  {
     "issue": 3769,
     "tests": [
       "packages/evidence/native/file_links_name_what_keeps_a_declaration_out_test.go"

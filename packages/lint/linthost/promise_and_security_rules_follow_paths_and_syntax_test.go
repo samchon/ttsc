@@ -155,6 +155,8 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"security/detect-child-process", "require('child_process'); f(require('node:child_process')); require('fs'); const a = require('child_process'); b = require('child_process'); require('child_process').spawn(c); const d = require('child_process') as any;", []string{"require('child_process')", "require('node:child_process')"}},
     {"security/detect-child-process", "import a, { exec as b, execSync as c } from 'child_process'; import * as d from 'node:child_process'; import e = require('child_process'); a.exec(x); b(x); d.exec(x); e.exec(x); d['exec'](x); c(x); a.spawn(x); a.exec('ls'); a.exec();", []string{"a.exec(x)", "b(x)", "d.exec(x)", "e.exec(x)", "d['exec'](x)"}},
     {"security/detect-child-process", "const { exec, exec: a, ...b } = require('child_process'); const c = require('child_process').exec; const d = b; exec(x); a(x); b.exec(x); c(x); d.exec(x);", []string{"exec(x)", "a(x)", "b.exec(x)", "c(x)", "d.exec(x)"}},
+    // No import and no require names the module here.
+    {"security/detect-child-process", "process.getBuiltinModule('child_process').exec(x); const { exec } = process.getBuiltinModule('child_process'); exec(x);", nil},
     {"security/detect-child-process", "import a from 'child_process'; function f(a, exec) { a.exec(x); exec(x); } const { [b]: c } = a; c(x); const [d] = a; d.exec(x); const e = e; e.exec(x); g.exec(x); /a/.exec(x);", nil},
 
     {"security/detect-eval-with-expression", "eval(a); eval('b'); eval(); c.eval(a); eval(`b${1}`); eval(`b${a}`);", []string{"eval(a)", "eval(`b${a}`)"}},
