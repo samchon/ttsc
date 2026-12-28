@@ -842,17 +842,12 @@ func parseRequestedLSPRange(raw string) (lspRange, bool) {
   return requested, true
 }
 
+// lspRangesOverlap reports whether two ranges share a place. The end of a range
+// is outside of it, and an empty range is the place at its start.
 func lspRangesOverlap(left lspRange, right lspRange) bool {
-  if compareLSPPositions(left.Start, left.End) == 0 {
-    return compareLSPPositions(left.Start, right.Start) >= 0 &&
-      compareLSPPositions(left.Start, right.End) < 0
-  }
-  if compareLSPPositions(right.Start, right.End) == 0 {
-    return compareLSPPositions(right.Start, left.Start) >= 0 &&
+  return compareLSPPositions(left.Start, right.Start) == 0 ||
+    compareLSPPositions(left.Start, right.End) < 0 &&
       compareLSPPositions(right.Start, left.End) < 0
-  }
-  return compareLSPPositions(left.Start, right.End) < 0 &&
-    compareLSPPositions(right.Start, left.End) < 0
 }
 
 func compareLSPPositions(left lspPosition, right lspPosition) int {
@@ -1014,16 +1009,16 @@ func lspWorkspaceEditForCommand(opts *lspCommandOptions) (*lspWorkspaceEdit, int
   if opts.command == commandFormatDocument && engine.formatsAlone() {
     return lspFormatText(opts, target, original, engine)
   }
-  return lspWorkspaceEditForSeededCommand(opts, target, original, nil, rules, engine)
+  return lspWorkspaceEditForSeededCommand(opts, target, original, false, rules, engine)
 }
 
 // lspWorkspaceEditForSeededCommand runs a command over the whole project while
 // optionally replacing the target with editor-owned text. An engine whose rules
 // all declare a cache scope runs on an overlay. A rule that declares none can
 // read the document from disk, so it gets a temporary copy of the project.
-// original is always the document against which the returned full-document
-// edit is measured. A non-nil sourceOverlay is written only inside the
-// temporary workspace, so type-aware contributor rules receive a real Program
+// original is the text of the document, against which the returned full-document
+// edit is measured. An unsaved one is written only inside the temporary
+// workspace, so type-aware contributor rules receive a real Program
 // and Checker for the dirty document without using or mutating its disk twin as
 // command input. Dirty buffers with syntax errors fail closed before any fix is
 // applied.
@@ -1031,13 +1026,13 @@ func lspWorkspaceEditForSeededCommand(
   opts *lspCommandOptions,
   target string,
   original string,
-  sourceOverlay *string,
+  unsaved bool,
   rules RuleResolver,
   engine *Engine,
 ) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
   if !engine.hasUncacheableRules {
-    return lspOverlayCommand(opts, target, original, sourceOverlay, engine)
+    return lspOverlayCommand(opts, target, original, engine)
   }
   work := opts.process.commands()
   copied, err := copyCommandProject(opts.cwd, systemTemporaryFolders(), work)
@@ -1047,20 +1042,22 @@ func lspWorkspaceEditForSeededCommand(
   }
   defer copied.remove()
   tempTarget := copied.path(opts.cwd, target)
-  if sourceOverlay != nil {
+  if unsaved {
     // The document may never have been saved, nor its directory made.
     err := errors.Join(
       os.MkdirAll(filepath.Dir(tempTarget), 0o755),
-      os.WriteFile(tempTarget, []byte(*sourceOverlay), 0o600),
+      os.WriteFile(tempTarget, []byte(original), 0o600),
     )
     if err != nil {
       fmt.Fprintf(stderr, "@ttsc/lint: seed dirty buffer %s: %v\n", target, err)
       return nil, 2
     }
   }
-  tempTsconfig := opts.tsconfig
-  if filepath.IsAbs(tempTsconfig) {
-    tempTsconfig = copied.path(opts.cwd, tempTsconfig)
+  inCopy := func(config string) string {
+    if filepath.IsAbs(config) {
+      return copied.path(opts.cwd, config)
+    }
+    return config
   }
 
   // The rules are valid, because the engine of the project accepted them. The
@@ -1075,25 +1072,26 @@ func lspWorkspaceEditForSeededCommand(
   if opts.command == commandFormatDocument {
     maxPasses = maxFormatPasses
   }
-  converged := false
   // One Program serves every pass and follows the document each pass wrote.
   work.load()
-  prog, parseDiags, err := loadProgram(copied.root, tempTsconfig, loadProgramOptions{
-    fs:               copied.files(osvfs.FS()),
-    forceNoEmit:      true,
-    needsRuleChecker: engine.needsStandalone,
-    parsedFiles:      shimcompiler.NewParsedFileCache(),
-    projectIdentity:  opts.projectIdentity,
-    process:          opts.process,
+  prog, _, err := loadProgram(copied.root, inCopy(opts.tsconfig), loadProgramOptions{
+    fs:                 copied.files(osvfs.FS()),
+    forceNoEmit:        true,
+    needsRuleChecker:   engine.needsStandalone,
+    parsedFiles:        shimcompiler.NewParsedFileCache(),
+    projectIdentity:    opts.projectIdentity,
+    semanticConfigPath: inCopy(opts.semanticConfigPath),
+    process:            opts.process,
   })
-  defer prog.close()
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return nil, 2
   }
-  if len(parseDiags) > 0 {
+  if prog == nil {
+    // tsgo already owns the diagnostics of the config.
     return nil, 0
   }
+  defer prog.close()
   for pass := 0; pass < maxPasses; pass++ {
     // The command target must resolve to a source file the temp program loaded.
     // A nil here means the temp workspace did not materialize the target under
@@ -1128,8 +1126,7 @@ func lspWorkspaceEditForSeededCommand(
       return nil, 3
     }
     if fixed == 0 {
-      converged = true
-      break
+      return workspaceEditForFullDocument(opts.uri, original, shimast.SourceFileInputText(targetFile)), 0
     }
     before := prog.tsProgram
     prog.applyChange(string(targetFile.FileName()))
@@ -1137,18 +1134,10 @@ func lspWorkspaceEditForSeededCommand(
       work.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
     }
   }
-  if !converged {
-    fmt.Fprintf(stderr,
-      "@ttsc/lint: LSP %s cascade did not converge after %d passes\n",
-      opts.command, maxPasses)
-    return nil, 2
-  }
-  next, ok := readSourceText(tempTarget)
-  if !ok {
-    fmt.Fprintf(stderr, "@ttsc/lint: cannot read cascaded %s\n", tempTarget)
-    return nil, 2
-  }
-  return workspaceEditForFullDocument(opts.uri, original, next), 0
+  fmt.Fprintf(stderr,
+    "@ttsc/lint: LSP %s cascade did not converge after %d passes\n",
+    opts.command, maxPasses)
+  return nil, 2
 }
 
 // lspFormatBuffer formats an in-memory document buffer using only the
@@ -1179,7 +1168,7 @@ func lspFormatBuffer(content string, opts *lspCommandOptions) (*lspWorkspaceEdit
     // files. Seed the dirty text into the temporary project so the checker,
     // findings, fix ranges, and final WorkspaceEdit all describe the same
     // editor document.
-    return lspWorkspaceEditForSeededCommand(opts, target, content, &content, rules, engine)
+    return lspWorkspaceEditForSeededCommand(opts, target, content, true, rules, engine)
   }
   return lspFormatText(opts, target, content, engine)
 }

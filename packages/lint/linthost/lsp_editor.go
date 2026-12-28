@@ -256,9 +256,6 @@ func (s *editorLintState) bindEditorCycle(prog *program, engine *Engine, format 
 // result is false when one of them is not here, so its text is missing. The
 // cached programs follow their sources and the documents they resolved with.
 func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays []serveOverlay, held ...string) bool {
-  if s == nil || s.overlay == nil {
-    return false
-  }
   want := make(map[string]string, len(overlays)+len(held))
   complete := true
   for _, uri := range held {
@@ -302,7 +299,7 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
     }
     changed = append(changed, s.hold(path, text, spellings)...)
   }
-  if len(changed) == 0 || programs == nil {
+  if len(changed) == 0 {
     return complete
   }
   applied := programs.applyKnownSources(changed)
@@ -486,9 +483,6 @@ func (c *residentProgramCache) alignOverlays(s *editorLintState) bool {
 
 // spellings returns the names the cached Programs have for the file at path.
 func (c *residentProgramCache) spellings(path string) []string {
-  if c == nil {
-    return nil
-  }
   c.mu.Lock()
   defer c.mu.Unlock()
   return programSpellings(c.entries, path)
@@ -598,13 +592,7 @@ func (fs editorDocumentFS) ReadFile(path shimtspath.RootedFilePath) (string, boo
 // changedEditorDocument checks only this changed name. A presence probe in
 // one phase cannot stand for a content read in the other.
 func (p *program) changedEditorDocument(path string) bool {
-  if p.editorConfig == nil {
-    return false
-  }
-  name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
-  if !ok {
-    return false
-  }
+  name := shimtspath.RootedFilePathFromAbsolute(path)
   key := p.editorConfig.key(path)
   for _, queries := range []*editorDocuments{p.editorConfig, p.editorModules} {
     before, known := queries.files.Load(key)
@@ -625,9 +613,6 @@ func (p *program) changedEditorDocument(path string) bool {
 // applyKnownSources updates cached programs for sources and inputs that
 // selected their options or modules, even without a JSON import (#3324).
 func (c *residentProgramCache) applyKnownSources(paths []string) []string {
-  if c == nil || len(paths) == 0 {
-    return nil
-  }
   c.mu.Lock()
   defer c.mu.Unlock()
   return c.applyKnownSourcesLocked(paths)
@@ -669,15 +654,10 @@ func lspOverlayCommand(
   opts *lspCommandOptions,
   target string,
   original string,
-  sourceOverlay *string,
   engine *Engine,
 ) (*lspWorkspaceEdit, int) {
   stderr := opts.stderrWriter()
-  start := original
-  if sourceOverlay != nil {
-    start = *sourceOverlay
-  }
-  prog, restore, release, code := borrowOverlayProgram(opts, target, start, engine)
+  prog, restore, release, code := borrowOverlayProgram(opts, target, original, engine)
   if code != 0 || prog == nil {
     return nil, code
   }
@@ -689,7 +669,6 @@ func lspOverlayCommand(
     maxPasses = maxFormatPasses
   }
   state := &LoadedProgramCheckState{}
-  converged := false
   for pass := 0; pass < maxPasses; pass++ {
     state.prepareLintCycle(prog, engine, nil)
     targetFile := prog.findSourceFile(target)
@@ -713,28 +692,17 @@ func lspOverlayCommand(
     }
     next, fixed := applyFindingFixesToText(shimast.SourceFileInputText(targetFile), findings)
     if fixed == 0 {
-      converged = true
-      break
+      return workspaceEditForFullDocument(opts.uri, original, shimast.SourceFileInputText(targetFile)), 0
     }
-    if err := setCommandText(prog, target, next); err != nil {
-      fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
-      return nil, 2
-    }
+    setCommandText(prog, target, next)
     before := prog.tsProgram
     prog.applyChange(target)
     if work := opts.process.commands(); work != nil {
       work.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
     }
   }
-  if !converged {
-    fmt.Fprintf(stderr, "@ttsc/lint: LSP %s cascade did not converge after %d passes\n", opts.command, maxPasses)
-    return nil, 2
-  }
-  file := prog.findSourceFile(target)
-  if file == nil {
-    return nil, 2
-  }
-  return workspaceEditForFullDocument(opts.uri, original, shimast.SourceFileInputText(file)), 0
+  fmt.Fprintf(stderr, "@ttsc/lint: LSP %s cascade did not converge after %d passes\n", opts.command, maxPasses)
+  return nil, 2
 }
 
 // borrowOverlayProgram returns the program a command mutates, a restore that
@@ -794,22 +762,21 @@ func borrowOverlayProgram(
     overlay.Set(path, start)
   }
   opts.process.commands().load()
-  loaded, diags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
-    fs:               overlay,
-    forceNoEmit:      true,
-    needsRuleChecker: engine.needsStandalone,
-    parsedFiles:      shimcompiler.NewParsedFileCache(),
-    projectIdentity:  opts.projectIdentity,
-    process:          opts.process,
+  loaded, _, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
+    fs:                 overlay,
+    forceNoEmit:        true,
+    needsRuleChecker:   engine.needsStandalone,
+    parsedFiles:        shimcompiler.NewParsedFileCache(),
+    projectIdentity:    opts.projectIdentity,
+    semanticConfigPath: opts.semanticConfigPath,
+    process:            opts.process,
   })
   if err != nil {
     fmt.Fprintf(opts.stderrWriter(), "@ttsc/lint: %v\n", err)
     return nil, restore, release, 2
   }
-  if len(diags) > 0 || loaded == nil {
-    if loaded != nil {
-      loaded.close()
-    }
+  if loaded == nil {
+    // tsgo already owns the diagnostics of the config.
     return nil, restore, release, 0
   }
   release = loaded.close
@@ -823,9 +790,6 @@ func lspOverlaySourcePaths(cwd string, target string) []string {
   paths := []string{}
   seen := map[string]struct{}{}
   add := func(path string) {
-    if path == "" {
-      return
-    }
     clean := filepath.Clean(path)
     if _, ok := seen[clean]; ok {
       return
@@ -861,15 +825,9 @@ func overlayPathsForProgram(prog *program, path string) []string {
 
 // setCommandText writes only the temporary compiler view. A spelling with
 // an override may belong to another dirty buffer (#3163).
-func setCommandText(prog *program, path string, text string) error {
-  overlay, ok := prog.sourceFS.(*driver.OverlayFS)
-  if !ok || overlay == nil {
-    return errOverlayMissing
-  }
+func setCommandText(prog *program, path string, text string) {
+  overlay := prog.sourceFS.(*driver.OverlayFS)
   for _, entry := range overlayPathsForProgram(prog, path) {
     overlay.Set(entry, text)
   }
-  return nil
 }
-
-var errOverlayMissing = fmt.Errorf("@ttsc/lint: command program has no overlay filesystem")

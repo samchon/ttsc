@@ -8,7 +8,8 @@ import (
 // TestLSPCodeActionsFailClosedForInvalidQuickfixRange verifies an editor
 // selection is mandatory before the sidecar exposes opt-in source edits.
 //
-//  1. Pin closed-open overlap behavior at a diagnostic's start and end.
+//  1. Pin closed-open overlap behavior at a diagnostic's start and end, and at a
+//     diagnostic without a width.
 //  2. Seed a file with a valid switch suggestion.
 //  3. Require the suggestion for a range on the switch.
 //  4. Request quick fixes with missing, malformed, incomplete, reversed, and
@@ -17,7 +18,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Range parsing and quickfix discovery distinguish closed-open start/inside/end overlap and missing, malformed, reversed, incomplete or non-overlapping selections; invalid requests yield no action.
 // @evidence contracts/testing.md#independent-expectations Literal cursor overlap booleans come from closed-open LSP ranges. Empty action arrays follow the explicit admission contract, independently of diagnostic position calculation.
-// @evidence contracts/testing.md#distinguishing-cases Cursor positions at a diagnostic's start and inside it must overlap while the end position must not; nine malformed or structurally incomplete range strings (empty, empty object, broken JSON, missing end, missing line or character fields, reversed) must both fail parseRequestedLSPRange and yield no quick fixes, and one structurally valid range that does not overlap the finding must also yield none. The same project returns its one action for a range on the switch, so an implementation that always returns nothing fails.
+// @evidence contracts/testing.md#distinguishing-cases Cursor positions at a diagnostic's start and inside it must overlap while the end position must not; an empty diagnostic overlaps a cursor at it and a selection from or around it, and neither a cursor before it nor a selection that ends there; nine malformed or structurally incomplete range strings (empty, empty object, broken JSON, missing end, missing line or character fields, reversed) must both fail parseRequestedLSPRange and yield no quick fixes, and one structurally valid range that does not overlap the finding must also yield none. The same project returns its one action for a range on the switch, so an implementation that always returns nothing fails.
 // @evidence contracts/testing.md#execution-ownership Calls lspRangesOverlap and parseRequestedLSPRange directly and run lsp-code-actions in process for the overlapping and each malformed or non-overlapping range over one temporary project; no editor or built host is started.
 func TestLSPCodeActionsFailClosedForInvalidQuickfixRange(t *testing.T) {
   diagnosticRange := lspRange{
@@ -36,6 +37,23 @@ func TestLSPCodeActionsFailClosedForInvalidQuickfixRange(t *testing.T) {
     cursor := lspRange{Start: tc.at, End: tc.at}
     if got := lspRangesOverlap(cursor, diagnosticRange); got != tc.want {
       t.Fatalf("cursor %s overlap: want %v, got %v", tc.name, tc.want, got)
+    }
+  }
+  // A finding at the end of a document has no width.
+  for _, tc := range []struct {
+    name      string
+    requested lspRange
+    want      bool
+  }{
+    {name: "a cursor there", requested: lspRange{Start: diagnosticRange.End, End: diagnosticRange.End}, want: true},
+    {name: "a cursor before it", requested: lspRange{Start: diagnosticRange.Start, End: diagnosticRange.Start}, want: false},
+    {name: "a selection from it", requested: lspRange{Start: diagnosticRange.End, End: lspPosition{Line: 3}}, want: true},
+    {name: "a selection around it", requested: lspRange{Start: diagnosticRange.Start, End: lspPosition{Line: 3}}, want: true},
+    {name: "a selection up to it", requested: diagnosticRange, want: false},
+  } {
+    empty := lspRange{Start: diagnosticRange.End, End: diagnosticRange.End}
+    if got := lspRangesOverlap(tc.requested, empty); got != tc.want {
+      t.Fatalf("%s overlaps an empty range: want %v, got %v", tc.name, tc.want, got)
     }
   }
 

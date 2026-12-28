@@ -299,5 +299,16 @@
       "a read-only directory: no edit, code=2",
       "a forbidden directory: no edit, code=2"
     ]
+  },
+  {
+    "issue": 3806,
+    "tests": [
+      "packages/lint/linthost/lsp_suggestion_is_applied_by_its_own_words_test.go",
+      "packages/lint/linthost/lsp_code_actions_fail_closed_for_invalid_quickfix_range_test.go"
+    ],
+    "failures": [
+      "a cursor at the end is offered \"\", want \"Append a tail, Append two tails\"",
+      "a cursor there overlaps an empty range: want true, got false"
+    ]
   }
 ]
