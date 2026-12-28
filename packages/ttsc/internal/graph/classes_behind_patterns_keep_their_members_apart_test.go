@@ -22,8 +22,18 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The swapped and moved row tells a name from an offset or an order of the build. A namespace, an interface with the name of the variable, two classes with one name of their own and patterns without a name each give another chance to share a node.
 // @evidence contracts/testing.md#execution-ownership Each Program is loaded and closed in this process, in the test's temporary directory.
 func TestClassesBehindPatternsKeepTheirMembersApart(t *testing.T) {
-  const first = "export const { a } = class { /** The first. */ static a(): void {} };\n"
-  const second = "export const { a: b } = class { /** The second. */ static a(): void {} };\n"
+  // The compiler takes a comment on the line of the brace before it for no
+  // documentation of the member, so each comment begins a line.
+  const first = `export const { a } = class {
+  /** The first. */
+  static a(): void {}
+};
+`
+  const second = `export const { a: b } = class {
+  /** The second. */
+  static a(): void {}
+};
+`
   apart := map[string]string{"{a}.a": "The first.", "{b}.a": "The second."}
   for _, row := range []struct {
     name, text string
@@ -38,20 +48,32 @@ func TestClassesBehindPatternsKeepTheirMembersApart(t *testing.T) {
     },
     {
       "beside a type with the name of a variable",
-      "export interface b { /** The type's. */ a(): void }\n" + first + second,
+      "export interface b {\n  /** The type's. */\n  a(): void;\n}\n" + first + second,
       map[string]string{"b": "", "b.a": "The type's.", "{a}.a": "The first.", "{b}.a": "The second."},
     },
     {
       "with one name of their own",
-      `export const { a } = class Same { /** The first. */ static a(): void {} };
-export const { a: b } = class Same { /** The second. */ static a(): void {} };
+      `export const { a } = class Same {
+  /** The first. */
+  static a(): void {}
+};
+export const { a: b } = class Same {
+  /** The second. */
+  static a(): void {}
+};
 `,
       apart,
     },
     {
       "behind patterns without a name",
-      `const {} = class { /** The first. */ static a(): void {} };
-const {} = class { /** The second. */ static a(): void {} };
+      `const {} = class {
+  /** The first. */
+  static a(): void {}
+};
+const {} = class {
+  /** The second. */
+  static a(): void {}
+};
 `,
       map[string]string{},
     },
