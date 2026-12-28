@@ -399,10 +399,10 @@ function formatProjectPath(cwd: string, target: string): string {
  * Read the options of `prepare` or `clean`, or the `--help` or `--version` that
  * replaces the command.
  *
- * Both commands accept the flags of a build, such as `--strict`, and ignore
- * them. They start no compiler, so nobody else would report a token that no
- * build knows either. A mistyped `--cache-dir` must not delete the default
- * caches (samchon/ttsc#3637).
+ * Both commands ignore the options of the compiler and of other ttsc commands.
+ * `clean` refuses an option that nobody knows, and an argument: a mistyped
+ * `--cache-dir` must not delete the default caches (samchon/ttsc#3637).
+ * `prepare` destroys nothing and ignores those as well.
  */
 function parseProjectArgs(
   command: "prepare" | "clean",
@@ -413,11 +413,7 @@ function parseProjectArgs(
     errorPrefix: "ttsc:",
     subcommand: command,
   });
-  const refuse = (token: string): never => {
-    throw new Error(
-      `ttsc: ${command} does not support ${JSON.stringify(token)}`,
-    );
-  };
+  const unknown: string[] = [];
   let terminal: "--help" | "--version" | undefined;
   for (let index = 0; index < result.passthrough.length; ) {
     const token = result.passthrough[index]!;
@@ -433,14 +429,15 @@ function parseProjectArgs(
       if (option.name === "version") terminal ??= "--version";
       continue;
     }
-    const flag = resolveFlagSpec(name);
-    if (
-      token !== "" &&
-      !(flag?.kind === "boolean" && flag.subcommands.includes("build"))
-    )
-      refuse(token);
+    // A bare token here is the value of the option before it, or empty.
+    if (token.startsWith("-") && resolveFlagSpec(name) === undefined)
+      unknown.push(token);
   }
-  for (const token of result.positional) refuse(token);
+  unknown.push(...result.positional);
+  if (command === "clean" && unknown.length !== 0)
+    throw new Error(
+      `ttsc: clean does not support ${JSON.stringify(unknown[0])}`,
+    );
   return {
     terminal,
     binary: getString(result, "--binary"),
@@ -501,7 +498,7 @@ function printHelp(output: IOutput): void {
       "  ttsc cache paths --json    Print source-plugin and Go build cache paths for CI.",
       "  ttsc prepare [options]     Build configured source-plugin binaries into cache.",
       "  ttsc clean [options]       Delete source-plugin cache directories.",
-      "  prepare and clean refuse options and arguments that no build knows.",
+      "  clean refuses arguments, and options that ttsc does not know.",
     ].join("\n"),
   );
   output.stdout.write("\n");

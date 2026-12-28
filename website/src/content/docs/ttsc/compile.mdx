@@ -146,7 +146,7 @@ npx ttsc clean                      # drop the plugin cache
 | `ttsc version` | Print the CLI version. |
 | `ttsc help` | Print help. |
 
-`ttsc prepare` and `ttsc clean` read `--cwd`, `--tsconfig` and `--cache-dir`. `ttsc prepare` also reads `--binary` and builds the plugins for that compiler. Both ignore compiler options and the flags of `ttsc build`. Any other option or argument ends them with status 2 before they build or delete anything.
+`ttsc prepare` and `ttsc clean` read `--cwd`, `--tsconfig` and `--cache-dir`. `ttsc prepare` also reads `--binary` and builds the plugins for that compiler. Both ignore compiler options and the flags of other `ttsc` commands. An argument, or an option that `ttsc` does not know, ends `ttsc clean` with status 2 before it deletes anything. `ttsc prepare` ignores those too.
 
 ## Flags
 

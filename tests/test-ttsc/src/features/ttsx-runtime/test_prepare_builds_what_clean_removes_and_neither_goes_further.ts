@@ -19,16 +19,18 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  *
  * 1. Prepare a project without a plugin, then with one, again, through a link to
  *    the project, once with a source Go refuses and once for another compiler.
- *    Compare the report, the builds and the files.
- * 2. Give both commands an option they do not know, a request for help and an
- *    argument. Clean with a project-wide Go cache directory and with the user's
- *    own cache inside the named directory. The prepared binary must stay.
+ *    Compare the report, the builds and the files. An option or an argument that
+ *    `prepare` does not know changes nothing.
+ * 2. Give both commands a request for help, and `clean` an option it does not know
+ *    and an argument. Clean with a project-wide Go cache directory and with the
+ *    user's own cache inside the named directory. The prepared binary must
+ *    stay.
  * 3. Clean the project and what bundler sessions kept for it in the temporary
  *    directory of the account, then clean again with nothing left.
  *
  * @evidence contracts/testing.md#behavioral-verification The command dispatcher runs whole over a real project and cache; the reported paths are read back from disk.
  * @evidence contracts/testing.md#independent-expectations The binary's bytes, the number of builds and the reports are written out here.
- * @evidence contracts/testing.md#distinguishing-cases No plugin, a cold, an unchanged and a failed build, a working directory in another spelling, a refused and a protected directory, a full and an empty cleanup.
+ * @evidence contracts/testing.md#distinguishing-cases No plugin, a cold, an unchanged and a failed build, a working directory in another spelling, an unknown option that one command refuses and the other ignores, a refused and a protected directory, a full and an empty cleanup.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project; Go and the descriptor runtime are answered here, so no process starts.
  */
 export function test_prepare_builds_what_clean_removes_and_neither_goes_further(): void {
@@ -166,19 +168,37 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
   const chosen = ttsc(["prepare", ...plugin, "--binary", compiler]);
   assert.deepEqual([chosen.status, chosen.builds], [0, 1], chosen.stderr);
   assert.deepEqual([...compilers], [compiler], "the build ignores --binary");
+  for (const unknown of [
+    ["--cache-dirr", "elsewhere"],
+    ["--require", "a.cjs", "--json"],
+    ["."],
+  ]) {
+    const answered = ttsc([
+      "prepare",
+      ...plugin,
+      "--binary",
+      compiler,
+      ...unknown,
+    ]);
+    assert.deepEqual(
+      [answered.status, answered.builds, answered.stdout],
+      [0, 0, chosen.stdout],
+      `prepare does not ignore ${unknown[0]}`,
+    );
+  }
 
   // 2. What clean must not do.
-  for (const [argv, status] of [
-    [["--cache-dirr", "elsewhere"], 2],
-    [["."], 2],
-    [["--help"], 0],
-  ] as const)
-    for (const command of ["clean", "prepare"]) {
-      const answered = ttsc([command, ...plugin, ...argv]);
-      assert.deepEqual([answered.status, answered.builds], [status, 0]);
-      assert.doesNotMatch(answered.stdout, /ttsc: (?:prepared|removed)/);
-      kept(`${command} ${argv[0]} does not start its work`);
-    }
+  for (const [command, argv, status] of [
+    ["clean", ["--cache-dirr", "elsewhere"], 2],
+    ["clean", ["."], 2],
+    ["clean", ["--help"], 0],
+    ["prepare", ["--help"], 0],
+  ] as const) {
+    const answered = ttsc([command, ...plugin, ...argv]);
+    assert.deepEqual([answered.status, answered.builds], [status, 0]);
+    assert.doesNotMatch(answered.stdout, /ttsc: (?:prepared|removed)/);
+    kept(`${command} ${argv[0]} does not start its work`);
+  }
   const project = ttsc(["clean"], { TTSC_GO_CACHE_DIR: root });
   assert.deepEqual([project.status, project.stdout], [2, ""]);
   assert.match(project.stderr, /refusing to clean .* contains project root/);

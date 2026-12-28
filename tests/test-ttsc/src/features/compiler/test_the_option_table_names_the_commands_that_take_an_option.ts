@@ -17,13 +17,14 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  * 1. Require the literal options of the three commands that build nothing.
  * 2. Ask each of them about the options of the table, with an argument behind
  *    that no command takes. The refusal names the option or that argument.
+ *    `prepare` refuses neither, so its options are given without their value.
  * 3. Ask each command that builds about each option it is named for. It refuses
  *    `--build` alone.
  * 4. Require that the compiler knows what `ttsc` and `ttsx` forward to it.
  *
  * @evidence contracts/testing.md#behavioral-verification The dispatcher and the parsers of the commands answer for the rows, and their own refusals and forwarded options are compared.
  * @evidence contracts/testing.md#independent-expectations The options of the commands that build nothing are literals. What a build forwards is judged by the option declarations of the compiler, which know no command of the table.
- * @evidence contracts/testing.md#distinguishing-cases A command that takes an option refuses the argument behind it, and one that does not refuses the option itself. `--build` is named for every command that builds and refused by each.
+ * @evidence contracts/testing.md#distinguishing-cases A command that takes an option refuses the argument behind it, and one that does not refuses the option itself. Only a command that takes an option misses its value. `--build` is named for every command that builds and refused by each.
  * @evidence contracts/testing.md#execution-ownership Every request is refused or only parsed, so nothing is built, cleaned or started. What a native host takes belongs to the units of the hosts.
  */
 export function test_the_option_table_names_the_commands_that_take_an_option(): void {
@@ -54,23 +55,23 @@ export function test_the_option_table_names_the_commands_that_take_an_option(): 
     );
     for (const flag of FLAG_SCHEMA) {
       const listed = flag.subcommands.includes(command);
-      // The other two read past the switches of a build.
+      // The other two read past the options that they do not take.
       if (!listed && command !== "cache") continue;
       failures.row(`${command} ${flag.name}`, () => {
-        const answered = withCapturedTtscCacheCommand(root, [
-          ...words,
-          ...spelled(flag),
-          "--cwd",
+        const place = ["--cwd", root];
+        const answered = withCapturedTtscCacheCommand(
           root,
-          "stray",
-        ]);
+          command === "prepare"
+            ? [...words, ...place, flag.name]
+            : [...words, ...spelled(flag), ...place, "stray"],
+        );
+        const refusal =
+          command === "prepare"
+            ? `${flag.name} requires a value`
+            : `${words.join(" ")} does not support "${listed ? "stray" : flag.name}"`;
         assert.deepEqual(
           [answered.status, answered.stdout, answered.stderr],
-          [
-            2,
-            "",
-            `ttsc: ${words.join(" ")} does not support "${listed ? "stray" : flag.name}"\n`,
-          ],
+          [2, "", `ttsc: ${refusal}\n`],
           `${command} answers otherwise about ${flag.name}`,
         );
       });
