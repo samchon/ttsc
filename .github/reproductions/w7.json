@@ -30,11 +30,6 @@
     "failures": ["below a regular file withdrew the proof"]
   },
   {
-    "issue": 3606,
-    "tests": ["packages/lint/linthost/format_jsdoc_sorts_tags_test.go"],
-    "failures": ["format/jsdoc: text mismatch"]
-  },
-  {
     "issue": 3596,
     "tests": [
       "packages/lint/linthost/rule_documentation_urls_cover_the_builtin_corpus_test.go"
@@ -396,7 +391,8 @@
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/while_behind_do (",
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/blanks_behind_else (",
       "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_do (",
-      "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_with ("
+      "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_with (",
+      "--- FAIL: TestFormatRulesLayOutEveryControlledBody/long_body_behind_else ("
     ]
   },
   {

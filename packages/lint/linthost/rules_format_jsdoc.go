@@ -6,8 +6,8 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// formatJSDoc gives the tags of a JSDoc block the names, and with `sortTags`
-// the order, of prettier-plugin-jsdoc. It leaves types, descriptions and columns
+// formatJSDoc gives the tags of a JSDoc block the names of
+// prettier-plugin-jsdoc. It leaves their order, types, descriptions and columns
 // as they are. These synonyms are built in:
 //
 //   - @return        →  @returns
@@ -27,7 +27,8 @@ type formatJSDoc struct{ optionsRule }
 
 // formatJSDocOptions mirrors `TtscLintRuleOptions.JSDoc`. The
 // `tagSynonyms` map layers on top of the built-in synonym table so
-// projects can add custom aliases without losing the defaults.
+// projects can add custom aliases without losing the defaults. `sortTags` is
+// accepted and has no effect.
 type formatJSDocOptions struct {
   TagSynonyms map[string]string `json:"tagSynonyms"`
   SortTags    bool              `json:"sortTags"`
@@ -83,18 +84,7 @@ func (formatJSDoc) Check(ctx *Context, node *shimast.Node) {
   }
   src := ctx.File.Text()
   for _, block := range jsdocBlocksOf(ctx) {
-    renames := jsdocTagRenames(src, block, synonyms)
-    if opts.SortTags {
-      renames = sortJSDocTags(ctx, src, block, renames, synonyms)
-    }
-    for _, rename := range renames {
-      ctx.ReportRangeFix(
-        rename.Pos-1,
-        rename.End,
-        "JSDoc tag should use the canonical name.",
-        rename,
-      )
-    }
+    rewriteJSDocTags(ctx, src, block, synonyms)
   }
 }
 
@@ -144,12 +134,12 @@ func findJSDocBlocks(ctx *Context) []jsdocBlock {
   return out
 }
 
-// jsdocTagRenames scans one JSDoc block and returns the edit of each tag name that
-// has a canonical synonym. Tags preceded by a byte other than `*`, whitespace, or a
+// rewriteJSDocTags scans one JSDoc block and emits a fix for each tag that has
+// a canonical synonym. Tags preceded by a byte other than `*`, whitespace, or a
 // newline are treated as inline `@foo` references (not top-level tags) and are
 // left alone. So are Markdown code, a longer name that starts like a synonym,
 // and the body of an `@example`, which ends at the next tag that leads a line.
-func jsdocTagRenames(src string, block jsdocBlock, synonyms map[string]string) (renames []TextEdit) {
+func rewriteJSDocTags(ctx *Context, src string, block jsdocBlock, synonyms map[string]string) {
   example := false
   for i := block.bodyStart; i < block.bodyEnd; i++ {
     if src[i] == '`' || src[i] == '~' {
@@ -177,11 +167,15 @@ func jsdocTagRenames(src string, block jsdocBlock, synonyms map[string]string) (
     }
     example = canonical == "example"
     if canonical != tag {
-      renames = append(renames, TextEdit{Pos: tagStart, End: tagEnd, Text: canonical})
+      ctx.ReportRangeFix(
+        tagStart-1,
+        tagEnd,
+        "JSDoc tag should use the canonical name.",
+        TextEdit{Pos: tagStart, End: tagEnd, Text: canonical},
+      )
     }
     i = tagEnd - 1
   }
-  return renames
 }
 
 // canonicalJSDocTag follows the synonyms of `tag` to the last name. Names that

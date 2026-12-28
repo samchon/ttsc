@@ -277,8 +277,9 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
   // camelCased (jsDoc) to match the other multi-word keys; the emitted rule id
   // stays `format/jsdoc`.
   //
-  // It is on by default so JSDoc tag names normalize without opt-in, matching the
-  // rest of the always-on format set. Sorting the tags is opt-in.
+  // The rule only rewrites tag synonyms (@return → @returns, ...), and `sortTags`
+  // has no effect. It is on by default so JSDoc tag names normalize without
+  // opt-in, matching the rest of the always-on format set.
   jdOpts := map[string]any{}
   jdEnabled := true
   if v, ok := raw["jsDoc"]; ok && v != nil {

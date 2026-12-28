@@ -156,9 +156,9 @@ export interface ITtscLintFormat {
    * JSDoc tag normalization. On by default like the rest of the format set;
    * pass `false` to disable, or an object to customize.
    *
-   * It renames tag synonyms (`@return` → `@returns`, `@arg` → `@param`, ...),
-   * and sorts the tags with {@link ITtscLintFormatJsDoc.sortTags}. Types,
-   * descriptions and columns stay as written.
+   * It only renames tag synonyms (`@return` → `@returns`, `@arg` → `@param`,
+   * ...). The order of the tags, types, descriptions and columns stay as
+   * written.
    *
    * @default true
    */

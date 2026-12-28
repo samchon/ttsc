@@ -1,9 +1,6 @@
 package linthost
 
-import (
-  "cmp"
-  "testing"
-)
+import "testing"
 
 // TestSyntaxChangeFindsWhatAFormatterMayNotDo verifies the comparison that keeps
 // a damaged text from being written, because a comparison that accepts too much
@@ -11,9 +8,8 @@ import (
 //
 //  1. Pair a source with a text that a formatter may give it, and one it may not.
 //  2. Compare the pair without a rule that owns more than the layout.
-//  3. Repeat the reordered, merged, renamed and moved ones with the rule that owns
-//     that. A line that a moved tag left behind, and code that changed beside it,
-//     still count.
+//  3. Repeat the reordered, merged and renamed ones with the rule that owns that.
+//     A tag that moved still counts.
 //
 // @evidence contracts/testing.md#behavioral-verification The comparison that the format command applies to each changed file reads two parsed texts.
 // @evidence contracts/testing.md#independent-expectations Every pair is authored by hand, and the grammar decides whether both texts say the same.
@@ -21,16 +17,10 @@ import (
 // @evidence contracts/testing.md#execution-ownership Each pair costs two parses in this process.
 func TestSyntaxChangeFindsWhatAFormatterMayNotDo(t *testing.T) {
   runBesideOthers(t)
-  const (
-    sorts, tags = "format/sort-imports", "format/jsdoc"
-    moving      = "/**\n * @return a\n * b\n *\n * @arg c\n */\nd"
-    moved       = "/**\n * @param c\n *\n * @returns a\n * b\n */\nd"
-  )
+  const sorts, tags = "format/sort-imports", "format/jsdoc"
   for _, row := range []struct {
     name, before, after, rule string
-    // path is the file, "/a.tsx" when empty.
-    path string
-    same bool
+    same                      bool
   }{
     {name: "layout", before: "a( b,c );", after: "a(\n  b,\n  c,\n)\n", same: true},
     {name: "quotes", before: "a = { 'b': 'it\\'s' }", after: "a = { b: \"it's\" };\n", same: true},
@@ -62,23 +52,9 @@ func TestSyntaxChangeFindsWhatAFormatterMayNotDo(t *testing.T) {
     {name: "tag", before: "/** @return a */\nb", after: "/** @returns a */\nb"},
     {name: "renamed tag", before: "/** @return a */\nb", after: "/** @returns a */\nb", rule: tags, same: true},
     {name: "lost beside a tag", before: "/** @return a */\nb", after: "/** @returns */\nb", rule: tags},
-    {name: "moved tag", before: moving, after: moved, rule: tags, same: true},
-    {name: "moved tag without its rule", before: moving, after: moved},
-    {name: "line of another tag", before: moving, after: "/**\n * @param c\n * b\n *\n * @returns a\n */\nd", rule: tags},
-    {name: "text above moved behind a tag", before: "/**\n * a\n * @see b\n */\nc", after: "/**\n * @see b\n * a\n */\nc", rule: tags},
-    {name: "empty line lost beside a tag", before: moving, after: "/**\n * @param c\n * @returns a\n * b\n */\nd", rule: tags},
-    {
-      name: "moved declaration", path: "/a.js", rule: tags, same: true,
-      before: "/**\n * @typedef {string} A\n * @import { B } from 'c'\n */\nd;", after: "/**\n * @import { B } from 'c'\n * @typedef {string} A\n */\nd;",
-    },
-    {
-      name: "grouping beside a moved declaration", path: "/a.js", rule: tags,
-      before: "/**\n * @typedef {string} A\n * @import { B } from 'c'\n */\nd = (e + f) * g;",
-      after:  "/**\n * @import { B } from 'c'\n * @typedef {string} A\n */\nd = e + f * g;",
-    },
+    {name: "moved tag", before: "/**\n * @return a\n * @arg b\n */\nc", after: "/**\n * @param b\n * @returns a\n */\nc", rule: tags},
   } {
-    path := cmp.Or(row.path, "/a.tsx")
-    change := syntaxChange(parseSourceText(t, path, row.before), parseSourceText(t, path, row.after), map[string]struct{}{row.rule: {}})
+    change := syntaxChange(parseSourceText(t, "/a.tsx", row.before), parseSourceText(t, "/a.tsx", row.after), map[string]struct{}{row.rule: {}})
     if (change == "") != row.same {
       t.Errorf("%s: %q", row.name, change)
     }

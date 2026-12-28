@@ -7,7 +7,6 @@
 package linthost
 
 import (
-  "cmp"
   "fmt"
   "regexp"
   "slices"
@@ -36,10 +35,6 @@ func (n syntaxNode) String() string {
   return fmt.Sprintf("%s at depth %d", n.kind, n.depth)
 }
 
-func compareSyntaxNodes(a, b syntaxNode) int {
-  return cmp.Or(a.depth-b.depth, int(a.kind)-int(b.kind))
-}
-
 // jsdocTagName finds what format/jsdoc may rename inside a comment.
 var jsdocTagName = regexp.MustCompile(`@[A-Za-z]+`)
 
@@ -49,7 +44,7 @@ var jsdocTagName = regexp.MustCompile(`@[A-Za-z]+`)
 // Commas, semicolons and parentheses are the punctuation a formatter owns, so
 // the tree alone answers for them. The rules that sort declarations may reorder
 // and merge whole ones, which leaves the set of the units and nodes. The rule
-// for JSDoc may rename a tag and move it with its text inside the comment.
+// for JSDoc may rename a tag.
 //
 // Only the statements that changed are read. A kept order needs no sorting, so
 // the sets are built for a file whose order did change.
@@ -130,15 +125,15 @@ type syntaxContent struct {
   nodes []syntaxNode
 }
 
-// read returns the content of the part. With tags, the names of JSDoc tags and
-// their order in a comment do not count.
+// read returns the content of the part. With tags, the names of JSDoc tags do
+// not count.
 func (p syntaxPart) read(tags bool) syntaxContent {
-  literals, nodes := p.walk(tags)
+  literals, nodes := p.walk()
   content := syntaxContent{nodes: nodes}
   p.eachUnit(literals, func(unit syntaxUnit) {
     switch {
     case unit.comment && tags:
-      content.texts = append(content.texts, jsdocWithoutTagOrder(jsdocTagName.ReplaceAllString(unit.text, "@")))
+      content.texts = append(content.texts, jsdocTagName.ReplaceAllString(unit.text, "@"))
     case unit.text == "" || !strings.Contains(",;()", unit.text):
       content.texts = append(content.texts, unit.text)
     }
@@ -146,36 +141,15 @@ func (p syntaxPart) read(tags bool) syntaxContent {
   return content
 }
 
-// jsdocWithoutTagOrder sorts the tags of a JSDoc comment by their text. Lines
-// that follow a tag stay behind it. The number of empty lines is kept, and not
-// their places. Other comments are returned as they are.
-func jsdocWithoutTagOrder(comment string) string {
-  body, ok := strings.CutPrefix(comment, "/**")
-  if !ok {
-    return comment
-  }
-  head, tags, empty := "", []string(nil), 0
-  for line := range strings.SplitSeq(strings.TrimSuffix(body, "*/"), "\n") {
-    line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "*"))
-    switch {
-    case line == "":
-      empty++
-    case line[0] == '@':
-      tags = append(tags, line)
-    case len(tags) == 0:
-      head += line + "\n"
-    default:
-      tags[len(tags)-1] += "\n" + line
-    }
-  }
-  slices.Sort(tags)
-  return fmt.Sprintf("/**%s%s%d*/", head, strings.Join(tags, "\n"), empty)
-}
-
 // asSet sorts the content in place and returns it without repetitions.
 func (c syntaxContent) asSet() syntaxContent {
   slices.Sort(c.texts)
-  slices.SortFunc(c.nodes, compareSyntaxNodes)
+  slices.SortFunc(c.nodes, func(a, b syntaxNode) int {
+    if a.depth != b.depth {
+      return a.depth - b.depth
+    }
+    return int(a.kind) - int(b.kind)
+  })
   return syntaxContent{texts: slices.Compact(c.texts), nodes: slices.Compact(c.nodes)}
 }
 
@@ -216,26 +190,13 @@ func firstSyntaxChange[T comparable](name string, before, after []T) string {
 // Grouping parentheses and empty statements are no nodes here, and a property
 // name counts the same with and without quotes. An empty statement that is a
 // body still shows, since the next statement would take its place and its depth.
-//
-// With tags, what the parser copied out of JSDoc comments stands sorted behind
-// the nodes of the code, since the order of the tags decides the order of the
-// copies.
-func (p syntaxPart) walk(tags bool) ([]syntaxUnit, []syntaxNode) {
+func (p syntaxPart) walk() ([]syntaxUnit, []syntaxNode) {
   file, text := p.file, p.file.Text()
   var literals []syntaxUnit
   var nodes []syntaxNode
-  var grafts [][]syntaxNode
   depth := 0
   var visit func(*shimast.Node) bool
   visit = func(node *shimast.Node) bool {
-    if tags && isJSDocGraft(node) && !isJSDocCast(node) {
-      code := nodes
-      nodes, tags = nil, false
-      visit(node)
-      grafts = append(grafts, nodes)
-      nodes, tags = code, true
-      return false
-    }
     outer, kind := depth, node.Kind
     switch kind {
     case shimast.KindParenthesizedExpression, shimast.KindEmptyStatement, shimast.KindSemicolonClassElement:
@@ -277,8 +238,7 @@ func (p syntaxPart) walk(tags bool) ([]syntaxUnit, []syntaxNode) {
     visit(statement)
   }
   slices.SortStableFunc(literals, func(a, b syntaxUnit) int { return a.start - b.start })
-  slices.SortFunc(grafts, func(a, b []syntaxNode) int { return slices.CompareFunc(a, b, compareSyntaxNodes) })
-  return literals, append(nodes, slices.Concat(grafts...)...)
+  return literals, nodes
 }
 
 // eachUnit splits the text of the part into its comments, its given literals,
