@@ -5,7 +5,6 @@ package compiler
 import (
   "slices"
   "strings"
-  "time"
 
   "github.com/microsoft/TypeScript/tsc/internal/ast"
   "github.com/microsoft/TypeScript/tsc/internal/collections"
@@ -225,9 +224,6 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
 // directiveTarget is a type reference's target as a module's. The two fields
 // are all that GetSourceFileForResolvedModule reads.
 func directiveTarget(resolution *module.ResolvedTypeReferenceDirective) *module.ResolvedModule {
-  if resolution == nil {
-    return nil
-  }
   return &module.ResolvedModule{ResolvedFileName: resolution.ResolvedFileName, ResolvedPath: resolution.ResolvedPath}
 }
 
@@ -323,11 +319,7 @@ func ReplayProgramResolutions(tasks []ProgramResolutionTask, filesystem vfs.FS) 
     switch task.Kind {
     case ProgramResolutionKindModule:
       resolution, _, err := resolver.ResolveModuleName(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
-      if err != nil {
-        matches = false
-        continue
-      }
-      actual = moduleResolutionResult(resolution)
+      actual, matches = moduleResolutionResult(resolution), matches && err == nil
     case ProgramResolutionKindTypeReference:
       resolution, _ := resolver.ResolveTypeReferenceDirective(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
       actual = typeReferenceResolutionResult(resolution)
@@ -380,9 +372,6 @@ type projectReferenceResolutionContext struct {
 }
 
 func newProjectReferenceResolutionContext(program *Program) *projectReferenceResolutionContext {
-  if program == nil {
-    return nil
-  }
   outputDtsToProjectReference := map[tspath.PathKey]*tsoptions.SourceOutputAndProjectReference{}
   dtsDirectories := collections.Set[tspath.PathKey]{}
   useSourceOfProjectReference := false
@@ -430,6 +419,9 @@ func (context *projectReferenceResolutionContext) filesystem(filesystem vfs.FS) 
 // projectReferenceResolutionFS mirrors TypeScript-Go's
 // projectReferenceDtsFakingVfs over the caller's observation filesystem.
 type projectReferenceResolutionFS struct {
+  // A resolver asks for nothing beyond the methods below. This stays nil, so
+  // any other request panics rather than reach the caller's disk.
+  vfs.FS
   filesystem                  vfs.FS
   dtsDirectories              collections.Set[tspath.PathKey]
   knownSymlinks               symlinks.KnownSymlinks
@@ -456,36 +448,12 @@ func (fs *projectReferenceResolutionFS) ReadFile(path tspath.RootedFilePath) (st
   return fs.filesystem.ReadFile(path)
 }
 
-func (fs *projectReferenceResolutionFS) WriteFile(tspath.RootedFilePath, string) error {
-  panic("should not be called by resolver")
-}
-
-func (fs *projectReferenceResolutionFS) AppendFile(tspath.RootedFilePath, string) error {
-  panic("should not be called by resolver")
-}
-
-func (fs *projectReferenceResolutionFS) Remove(tspath.RootedPath) error {
-  panic("should not be called by resolver")
-}
-
-func (fs *projectReferenceResolutionFS) Chtimes(tspath.RootedPath, time.Time, time.Time) error {
-  panic("should not be called by resolver")
-}
-
 func (fs *projectReferenceResolutionFS) DirectoryExists(path tspath.RootedDirectoryPath) bool {
   if fs.filesystem.DirectoryExists(path) {
     fs.handleDirectoryCouldBeSymlink(path)
     return true
   }
   return fs.directoryExistsUsingSource(path)
-}
-
-func (fs *projectReferenceResolutionFS) GetAccessibleEntries(tspath.RootedDirectoryPath) vfs.Entries {
-  panic("should not be called by resolver")
-}
-
-func (fs *projectReferenceResolutionFS) Stat(tspath.RootedPath) vfs.FileInfo {
-  panic("should not be called by resolver")
 }
 
 func (fs *projectReferenceResolutionFS) Realpath(path tspath.RootedPath) tspath.RootedPath {
