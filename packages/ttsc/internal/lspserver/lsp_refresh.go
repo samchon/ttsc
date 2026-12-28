@@ -29,9 +29,6 @@ type coalescingRefresh struct {
 // its own goroutine, and a request made while a run is in flight becomes the one
 // queued rerun rather than a second concurrent run.
 func (r *coalescingRefresh) schedule(task func(generation uint64)) {
-  if task == nil {
-    return
-  }
   r.mu.Lock()
   if r.closed {
     r.mu.Unlock()

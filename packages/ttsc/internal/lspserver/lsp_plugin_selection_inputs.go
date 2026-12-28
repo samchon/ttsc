@@ -475,10 +475,8 @@ func projectDiscoveryManifest(
     if err != nil {
       return "", false
     }
-    name, ok := token.(string)
-    if !ok {
-      return "", false
-    }
+    // The decoder takes nothing but a string for a name.
+    name, _ := token.(string)
     var value json.RawMessage
     if err := decoder.Decode(&value); err != nil {
       return "", false

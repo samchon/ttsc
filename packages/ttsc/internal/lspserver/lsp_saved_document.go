@@ -81,10 +81,8 @@ func (p *Proxy) rememberSave(uri string) {
 // always invalidate the save. The editor pump checks each path at most once
 // per batch and never holds the diagnostics lock across a disk read (#3376).
 func (saved savedDocument) matches(uri string) bool {
-  path, local := filePathFromURI(uri)
-  if !local {
-    return false
-  }
+  // Only a local file has a save to match.
+  path, _ := filePathFromURI(uri)
   file, err := os.Stat(path)
   return err == nil &&
     file.Mode().IsRegular() &&

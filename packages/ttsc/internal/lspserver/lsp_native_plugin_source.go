@@ -450,7 +450,7 @@ func NewNativePluginSource(opts NativePluginSourceOptions) (*NativePluginSource,
 // @evidence contracts/performance.md#reuse-equivalent-work Resident requests share sidecar state and carry queued invalidations; actual freshness still depends on caller notifications and producer behavior. Last-good project records have per-producer generation guards, not a common filesystem capture, and document replies are not cached solely by URI.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Per-command output caps do not bound aggregate document/project values or concurrent callers. Last-good project records and their nested payloads have no aggregate age/byte budget and survive Close while the source is reachable; shallow diagnostic copies can share nested data with returned values. Native commands have source cancellation and post-exit/cancellation WaitDelay but no open-session computation deadline; Close does not certify all task or descendant termination.
 func (s *NativePluginSource) Diagnostics(doc LSPDocumentVersion) LSPDiagnosticsResult {
-  if s == nil || doc.URI == "" {
+  if doc.URI == "" {
     return LSPDiagnosticsResult{}
   }
   generation := s.projectDiagnosticsSequence.Add(1)
@@ -516,7 +516,7 @@ func (s *NativePluginSource) CodeActions(uri string, rng LSPRange, ctx LSPCodeAc
 // codeActionsFor is CodeActions for an editor request, which ends without an
 // answer once the editor cancelled it.
 func (s *NativePluginSource) codeActionsFor(request context.Context, uri string, rng LSPRange, ctx LSPCodeActionContext) []LSPCodeAction {
-  if s == nil || uri == "" {
+  if uri == "" {
     return nil
   }
   rangeJSON, _ := json.Marshal(rng)
@@ -585,9 +585,6 @@ func (s *NativePluginSource) ExecuteCommand(command string, args []json.RawMessa
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The provider supplies current state and nothing is reused here.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The source keeps one callback until it is replaced or the source is released.
 func (s *NativePluginSource) SetDocumentOverlayProvider(provider func() []DocumentOverlay) {
-  if s == nil {
-    return
-  }
   s.residentMu.Lock()
   defer s.residentMu.Unlock()
   s.overlayProvider = provider
@@ -659,9 +656,6 @@ func (s *NativePluginSource) ExecuteCommandWithContent(command string, args []js
 // executeCommandFor is ExecuteCommandWithContent for an editor request, which
 // ends with the request's error once the editor cancelled it.
 func (s *NativePluginSource) executeCommandFor(request context.Context, command string, args []json.RawMessage, content string, hasContent bool) (*LSPWorkspaceEdit, error) {
-  if s == nil {
-    return nil, ErrCommandNotHandled
-  }
   plugin, ok := s.owners[command]
   if !ok {
     return nil, ErrCommandNotHandled
@@ -713,7 +707,7 @@ func decodeNativeLSPWorkspaceEdit(plugin NativeLSPPluginEntry, body []byte) (*LS
 // @evidence contracts/performance.md#reuse-equivalent-work Immutable session descriptors authorize sharing the construction-time command list among all callers.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned copy transfers to the caller; source lifetime owns the original list.
 func (s *NativePluginSource) CommandIDs() []string {
-  if s == nil || len(s.commandIDs) == 0 {
+  if len(s.commandIDs) == 0 {
     return nil
   }
   out := make([]string, len(s.commandIDs))
@@ -746,9 +740,6 @@ func (s *NativePluginSource) CommandIDs() []string {
 // @evidence contracts/performance.md#reuse-equivalent-work Callers share a flattened view of per-producer last-good records. Successful stores publish individually, so a response can mix refresh generations; retained data does not certify current inputs after failures or missing notifications.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned slices transfer to the caller and share immutable string bytes with stored records. Corpus publication owns retained data; Close revokes scheduling but does not clear these fields while the source remains reachable.
 func (s *NativePluginSource) CompletionHints() []LSPCompletionHint {
-  if s == nil {
-    return nil
-  }
   s.hintsMu.RLock()
   defer s.hintsMu.RUnlock()
   if len(s.completionHints) == 0 {
@@ -766,9 +757,6 @@ func (s *NativePluginSource) CompletionHints() []LSPCompletionHint {
 // not change it. storeCompletionHints replaces the corpus and never edits a
 // published one, so the reader needs no lock afterwards (#3614).
 func (s *NativePluginSource) publishedCompletionHints() []LSPCompletionHint {
-  if s == nil {
-    return nil
-  }
   s.hintsMu.RLock()
   defer s.hintsMu.RUnlock()
   return s.completionHints
@@ -798,7 +786,7 @@ func (s *NativePluginSource) publishedCompletionHints() []LSPCompletionHint {
 // @evidence contracts/performance.md#reuse-equivalent-work Concurrent notifications share one active cycle and at most one rerun, while successful stores expose the latest producer generation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One worker and one pending rerun bound simultaneous scheduler state, not total cycles or producer runtime. Close rejects schedules and requests native cancellation without joining the running task or observer. Replies have per-producer caps, but retained last-good corpora/string bytes have no aggregate age/byte budget and are not cleared by Close; callback completion also has no deadline here.
 func (s *NativePluginSource) RefreshCompletionHints() {
-  if s == nil || len(s.plugins) == 0 {
+  if len(s.plugins) == 0 {
     return
   }
   s.hintsRefresh.schedule(s.discoverCompletionHints)
@@ -817,9 +805,6 @@ func (s *NativePluginSource) RefreshCompletionHints() {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Refresh scheduling owns coalesced work rather than this callback setter.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One function reference is retained, replaced or cleared under hintsMu, but its captured reachable data has no byte budget imposed here. Previously copied callbacks can still begin or finish after replacement; the setter does not join their execution or cancel their effects.
 func (s *NativePluginSource) SetCompletionHintsObserver(fn func()) {
-  if s == nil {
-    return
-  }
   s.hintsMu.Lock()
   defer s.hintsMu.Unlock()
   s.hintsObserver = fn
@@ -1068,7 +1053,7 @@ func usableNativeCompletionItems(items []LSPCompletionItem) []LSPCompletionItem 
 // @evidence contracts/performance.md#reuse-equivalent-work Immutable session descriptors permit reuse of construction-time capabilities.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned copy transfers ownership; the source owns its original list.
 func (s *NativePluginSource) CodeActionKinds() []string {
-  if s == nil || len(s.codeActionKinds) == 0 {
+  if len(s.codeActionKinds) == 0 {
     return nil
   }
   out := make([]string, len(s.codeActionKinds))
@@ -1152,7 +1137,7 @@ func hasDirectCodeActionEdit(edit json.RawMessage) bool {
 }
 
 func (s *NativePluginSource) log(format string, args ...any) {
-  if s == nil || s.err == nil {
+  if s.err == nil {
     return
   }
   s.logMu.Lock()

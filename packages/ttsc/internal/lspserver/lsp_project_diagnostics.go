@@ -2,7 +2,6 @@ package lspserver
 
 import (
   "encoding/json"
-  "os"
   "path/filepath"
   "strings"
 )
@@ -56,9 +55,6 @@ func (s *NativePluginSource) ProjectDiagnostics() *LSPProjectDiagnostics {
 func (s *NativePluginSource) ProjectDiagnosticsForOwners(
   owners []string,
 ) projectDiagnosticsRefreshResult {
-  if s == nil {
-    return projectDiagnosticsRefreshResult{}
-  }
   selectedOwners := map[string]struct{}{}
   if owners != nil {
     for _, owner := range owners {
@@ -119,9 +115,6 @@ func (s *NativePluginSource) storeProjectDiagnostics(
   generation uint64,
   publication *LSPProjectDiagnostics,
 ) {
-  if publication == nil || publication.URI == "" {
-    return
-  }
   key := pluginKey(plugin, s.projectContextJSON)
   copied := copyProjectDiagnostics(publication)
   s.projectDiagnosticsMu.Lock()
@@ -150,9 +143,6 @@ func (s *NativePluginSource) storeProjectDiagnostics(
 // invisible to it no matter how correct the diagnostics inside are. So the one
 // place the two worlds meet translates back.
 func (s *NativePluginSource) clientProjectURI(uri string) string {
-  if s == nil || uri == "" {
-    return uri
-  }
   client, key := s.clientProjectIdentity()
   if client == "" {
     return uri
@@ -182,21 +172,11 @@ func (s *NativePluginSource) clientProjectIdentity() (string, string) {
       // directory and inherited it, so the process directory is not a guess
       // here — it is the same answer by another route.
       base := projectInputFilesystemPath(strings.TrimSpace(s.clientCwd))
-      if base == "" {
-        working, err := os.Getwd()
-        if err != nil {
-          return
-        }
-        base = working
-      }
-      absolute, err := filepath.Abs(base)
+      absolute, err := filepath.Abs(filepath.Join(base, client))
       if err != nil {
         return
       }
-      client = filepath.Join(absolute, client)
-    }
-    if !filepath.IsAbs(client) {
-      return
+      client = absolute
     }
     s.clientProject = client
     s.clientProjectKey = projectInputPathKey(realProjectInputPath(client))
@@ -244,9 +224,6 @@ func (s *NativePluginSource) projectDiagnosticsSnapshot() *LSPProjectDiagnostics
 func copyProjectDiagnostics(
   publication *LSPProjectDiagnostics,
 ) *LSPProjectDiagnostics {
-  if publication == nil {
-    return nil
-  }
   copied := *publication
   copied.Diagnostics = append(
     []LSPDiagnostic(nil),

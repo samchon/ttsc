@@ -106,9 +106,6 @@ type projectInputRecord struct {
 // @evidence contracts/performance.md#reuse-equivalent-work Callers share the ready aggregate of per-producer retained records. Successful stores can publish individually and failed producers keep prior records; sharing does not certify one capture, complete current declarations or latest native topology.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned slices and maps belong to the caller; source stores own retained aggregates.
 func (s *NativePluginSource) ProjectInputs() LSPProjectInputSnapshot {
-  if s == nil {
-    return LSPProjectInputSnapshot{}
-  }
   s.projectInputsMu.RLock()
   defer s.projectInputsMu.RUnlock()
   return copyProjectInputSnapshot(s.projectInputs)
@@ -138,9 +135,6 @@ func (s *NativePluginSource) reloadInputs() (LSPProjectInputSnapshot, pluginSele
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Current native state must be observed without a filesystem generation token that could validate an earlier observation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Borrowed snapshot references, listing copies and hashing state are invocation-local without a separate population budget. File reads and Windows identity probes acquire deferred-closed handles with close errors ignored; the method adds no read deadline or cancellation. It retains no query history and does not advance the source baseline on equality.
 func (s *NativePluginSource) ProjectInputReloadFingerprintsAreCurrent() bool {
-  if s == nil {
-    return true
-  }
   snapshot, selection := s.reloadInputs()
   return projectInputReloadFingerprintsAreCurrent(snapshot) && selection.current()
 }
@@ -204,7 +198,7 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Native identity may change across calls without an immutable filesystem epoch.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Query path/rune/DP/memo state grows with declaration and path dimensions without an independent cap, then becomes reclaimable. Windows identity helpers acquire read-attribute handles and defer CloseHandle with errors ignored. The method keeps no queried-URI history, owns no producer process and adds no native-query deadline.
 func (s *NativePluginSource) ProjectInputMatchesURI(uri string) bool {
-  return s != nil && s.projectInputView().ProjectInputMatchesURI(uri)
+  return s.projectInputView().ProjectInputMatchesURI(uri)
 }
 
 // ProjectInputReloadMatchesURI reports whether uri names an exact reload file,
@@ -222,9 +216,6 @@ func (s *NativePluginSource) ProjectInputMatchesURI(uri string) bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Physical identities are freshly observed and cannot be cached without native invalidation proof.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Temporary path/key state grows with declared entries and path lengths, with no independent query budget. Windows read-attribute handles are deferred-closed with errors ignored; no query history is stored and no native-query deadline is added.
 func (s *NativePluginSource) ProjectInputReloadMatchesURI(uri string) bool {
-  if s == nil {
-    return false
-  }
   location, ok := filePathFromURI(uri)
   if !ok {
     return false
@@ -277,7 +268,7 @@ func (s *NativePluginSource) ProjectInputReloadMatchesChange(
   uri string,
   changeType *int,
 ) bool {
-  return s != nil && s.projectInputView().ProjectInputReloadMatchesChange(uri, changeType)
+  return s.projectInputView().ProjectInputReloadMatchesChange(uri, changeType)
 }
 
 // ProjectInputOwnersForURI returns the stable plugin keys whose latest
@@ -295,9 +286,6 @@ func (s *NativePluginSource) ProjectInputReloadMatchesChange(
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Native membership has no immutable epoch permitting cross-call memoization.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Local transport/routing/path/DP state and returned key storage grow with descriptors and declaration dimensions without a separate cap. Windows read-attribute handles are deferred-closed with errors ignored; no query deadline or producer process is owned here. Returned strings transfer to callers and no queried-URI history is retained by this method.
 func (s *NativePluginSource) ProjectInputOwnersForURI(uri string) []string {
-  if s == nil {
-    return nil
-  }
   return s.projectInputView().ProjectInputOwnersForURI(uri)
 }
 
@@ -313,9 +301,6 @@ func (s *NativePluginSource) ProjectInputOwnersForURI(uri string) []string {
 // @evidence contracts/performance.md#reuse-equivalent-work Notifications share one active cycle and one rerun. Each publication checks shared directory links once for all declarations and retains them in the snapshot for matching and registration.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One active worker and one queued rerun bound simultaneous scheduling, not total cycles or native runtime. Per-command response caps do not independently bound normalized/retained aggregate entries, path bytes or last-good age. File/Windows normalization probes are deferred-closed with errors ignored; Close requests process cancellation and rejects schedules without joining the running refresh/observer or clearing retained snapshots, and no computation deadline is imposed here.
 func (s *NativePluginSource) RefreshProjectInputs() {
-  if s == nil {
-    return
-  }
   s.projectInputsRefresh.schedule(s.discoverProjectInputs)
 }
 
@@ -335,9 +320,6 @@ func (s *NativePluginSource) RefreshProjectInputs() {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The source scheduler owns shared refresh work.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One callback reference is replaced or cleared under projectInputsMu, but its reachable captures have no imposed byte budget. Previously copied callbacks can still begin or finish after replacement; the setter does not join execution, cancel effects or release source-owned retained snapshots.
 func (s *NativePluginSource) SetProjectInputsObserver(observer func()) {
-  if s == nil {
-    return
-  }
   s.projectInputsMu.Lock()
   s.projectInputsObserver = observer
   s.projectInputsMu.Unlock()
@@ -877,9 +859,6 @@ func preserveProjectInputReloadFingerprints(
   baseline LSPProjectInputSnapshot,
   current *LSPProjectInputSnapshot,
 ) {
-  if current == nil {
-    return
-  }
   for key, link := range current.links {
     if previous := baseline.links[key]; link.reload && previous.reload {
       link.target = previous.target

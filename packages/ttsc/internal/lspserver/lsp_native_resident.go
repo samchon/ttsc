@@ -176,7 +176,7 @@ func (s *NativePluginSource) serveRun(request context.Context, plugin NativeLSPP
 
 // servePrepared sends one already built request through the resident daemon.
 func (s *NativePluginSource) servePrepared(request context.Context, plugin NativeLSPPluginEntry, req serveClientRequest) ([]byte, bool, error) {
-  if s == nil || strings.TrimSpace(plugin.Binary) == "" {
+  if strings.TrimSpace(plugin.Binary) == "" {
     return nil, false, nil
   }
   key := pluginKey(plugin, s.projectContextJSON)
@@ -401,9 +401,6 @@ func (sc *residentSidecar) kill() {
 // @evidence contracts/performance.md#reuse-equivalent-work Pending notifications piggyback on a later read; exact URI-string deduplication is not physical alias merging or proof of fresh Program state. Caller notification coverage and daemon update semantics authorize any retained Program reuse.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Lists/sets are detached when a request is prepared, not after an acknowledged update, or cleared by full invalidation. queuedChangeLimit caps the unique URIs; repeated entries are still processed without accumulating duplicate keys. Detached requests can retain their strings while waiting. Close requests cancellation and resident cleanup rather than certifying all work has terminated.
 func (s *NativePluginSource) InvalidateResidentPrograms(changedURIs ...string) {
-  if s == nil {
-    return
-  }
   s.residentMu.Lock()
   residents := make([]*residentSidecar, 0, len(s.residents))
   for _, sc := range s.residents {
@@ -445,9 +442,6 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   externalURIs []string,
   externalOwners map[string][]string,
 ) {
-  if s == nil {
-    return
-  }
   if len(externalURIs) == 0 {
     // The direct operation treats an empty argument list as a full reload.
     if len(changedURIs) != 0 {
@@ -468,9 +462,6 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   }
   s.residentMu.Unlock()
   remaining := len(residents)
-  if remaining == 0 {
-    return
-  }
   add := func(b *batch, uri string) {
     if b == nil || b.overflow {
       return
@@ -524,9 +515,6 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
     }
     for _, owner := range owners {
       add(byOwner[owner], uri)
-      if remaining == 0 {
-        break
-      }
     }
   }
   var ordinary []string
@@ -605,16 +593,10 @@ func (sc *residentSidecar) queueChanges(ordinary, external []string) {
     return
   }
   if sc.changedSet == nil {
-    sc.changedSet = make(map[string]struct{}, min(queuedChangeLimit, len(sc.changed)+len(ordinary)+len(external)))
-    for _, uri := range sc.changed {
-      sc.changedSet[uri] = struct{}{}
-    }
+    sc.changedSet = make(map[string]struct{}, min(queuedChangeLimit, len(ordinary)+len(external)))
   }
   if len(external) != 0 && sc.externalSet == nil {
-    sc.externalSet = make(map[string]struct{}, min(queuedChangeLimit, len(sc.external)+len(external)))
-    for _, uri := range sc.external {
-      sc.externalSet[uri] = struct{}{}
-    }
+    sc.externalSet = make(map[string]struct{}, min(queuedChangeLimit, len(external)))
   }
   add := func(uri string, names *[]string, seen map[string]struct{}) bool {
     if _, exists := seen[uri]; exists {
@@ -652,9 +634,6 @@ func (sc *residentSidecar) queueInvalidation() {
 // each detached resident's cleanup. Closing protocol pipes does not certify
 // completion of one-shot work, refresh tasks or descendant processes.
 func (s *NativePluginSource) shutdownResidents() {
-  if s == nil {
-    return
-  }
   s.residentMu.Lock()
   s.closed = true
   if s.cancelProcesses != nil {
