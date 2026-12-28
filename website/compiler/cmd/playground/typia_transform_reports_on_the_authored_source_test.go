@@ -2,6 +2,8 @@ package main
 
 import (
   "encoding/json"
+  "os"
+  "path/filepath"
   "slices"
   "strings"
   "testing"
@@ -15,8 +17,8 @@ import (
 //
 //  1. Transform a clean source, one with a type error, and one that typia
 //     refuses; compare the status, the findings and the rewritten files.
-//  2. Set typia options in tsconfig.json, omit them, and set them for another
-//     plugin (#3970).
+//  2. Set typia options in tsconfig.json, omit them, set them for another
+//     plugin (#3970), and leave out all compiler options.
 //  3. Send commands, flags and projects that the plugin cannot serve.
 //
 // @evidence contracts/testing.md#behavioral-verification The registered plugin runs through host.API, as the Worker calls it, and rewrites real projects with the installed typia.
@@ -131,6 +133,16 @@ func TestTypiaTransformReportsOnTheAuthoredSource(t *testing.T) {
     if got := strings.Contains(text, "undefined === value"); got != row.undefined {
       t.Errorf("plugins [%s]: admits an undefined member = %v, want %v", row.plugins, got, row.undefined)
     }
+  }
+
+  // A configuration does not have to hold compiler options.
+  plain := project(t, "export const value = 1;\n", "")
+  if err := os.WriteFile(filepath.Join(plain, "tsconfig.json"), []byte(`{"files":["src/index.ts"]}`), 0o644); err != nil {
+    t.Fatal(err)
+  }
+  if response := request(t, "typia", "transform", plain); response.Code != 0 || response.Stderr != "" ||
+    !strings.Contains(response.Stdout, `"src/index.ts":"export const value = 1;`) {
+    t.Errorf("no compiler options: %#v, want the source as it stands", response)
   }
 
   root := project(t, clean, "")
