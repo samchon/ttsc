@@ -148,6 +148,17 @@ func (c *consultedWorkspaceInputs) snapshot() map[string]string {
   return c.observed
 }
 
+// unreadWorkspaceFile is a file that the system refused while the owner of a
+// source was looked up. The lookup went on as if the file were missing.
+type unreadWorkspaceFile struct {
+  folder string
+  err    error
+  // owner is the sibling config that the source went to, or "" for none. A
+  // source without one is linted by the consumer unless it is skipped.
+  owner   string
+  skipped bool
+}
+
 func workspaceInputFailure(err error) string {
   if err == nil {
     return ""

@@ -159,11 +159,7 @@ func loadSiblings(
     }
     entry, unread, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
     if unread != nil {
-      state := "are not linted"
-      if entry != nil {
-        state = "are linted, but an unread file may name other rules"
-      }
-      prog.workspaceWarnings = append(prog.workspaceWarnings, fmt.Sprintf("the sources of %s %s: %v", config, state, unread))
+      prog.warnUnread(config, entry != nil, unread)
     }
     if entry == nil {
       // Leave the state for finishLintCycle to release with the other
@@ -545,6 +541,7 @@ func resolveSiblingLintPlugin(
   if err != nil {
     return nil, nil, err
   }
+  unread = resolved.unread
   for _, item := range resolved.plugins {
     transform, ok := item.config["transform"].(string)
     if !ok || strings.TrimSpace(transform) == "" {
@@ -725,6 +722,9 @@ type tsconfigPluginItem struct {
 type tsconfigPluginsResult struct {
   pluginsDeclared bool
   plugins         []tsconfigPluginItem
+  // unread is a base, or a path on the way to one, that the system refused and
+  // that could have declared other plugins.
+  unread error
 }
 
 type orderedJSONMap interface {
@@ -770,14 +770,20 @@ func readTsconfigPlugins(
   }
 
   var base tsconfigPluginsResult
-  for _, target := range siblingTsconfigBases(configPath, rootObj["extends"], consulted) {
+  targets, unread := siblingTsconfigBases(configPath, rootObj["extends"], consulted)
+  for _, target := range targets {
     inherited, err := readTsconfigPlugins(target, consulted, active, completed)
     if err != nil {
       return tsconfigPluginsResult{}, err
     }
     if inherited.pluginsDeclared {
       base = inherited
+    } else if base.unread == nil {
+      base.unread = inherited.unread
     }
+  }
+  if base.unread == nil {
+    base.unread = unread
   }
 
   result := base
@@ -811,18 +817,22 @@ func readTsconfigPlugins(
 // The parser gets no config name. With one, it would answer a config that
 // extends itself without asking the cache, and hide the cycle. The empty files
 // list keeps it from listing a directory.
-func siblingTsconfigBases(configPath string, extends any, consulted *consultedWorkspaceInputs) []string {
+//
+// The parser takes a path that the system refuses for a missing one, and unread
+// is the first such path.
+func siblingTsconfigBases(configPath string, extends any, consulted *consultedWorkspaceInputs) (files []string, unread error) {
   if extends == nil {
-    return nil
+    return nil, nil
   }
   bases := &siblingBaseCollector{}
+  disk := &consultedWorkspaceFS{FS: osvfs.FS(), consulted: consulted}
   tsoptions.ParseJsonConfigFileContent(
     map[string]any{"extends": extends, "files": []any{}},
-    tsoptions.NewDefaultParseConfigHost(consultedWorkspaceFS{FS: osvfs.FS(), consulted: consulted}),
+    tsoptions.NewDefaultParseConfigHost(disk),
     shimtspath.RootedFilePath(shimtspath.NormalizePath(configPath)).Directory(),
     nil, "", nil, bases,
   )
-  return bases.files
+  return bases.files, disk.unread
 }
 
 // siblingBaseCollector keeps the bases the compiler resolved and gives it an
@@ -840,33 +850,47 @@ func (c *siblingBaseCollector) GetExtendedConfig(file shimtspath.RootedFilePath,
 }
 
 // consultedWorkspaceFS answers the compiler's config lookup and records every
-// path it asks for.
+// path it asks for. Its answers have no room for a refusal, so unread keeps the
+// first one.
 type consultedWorkspaceFS struct {
   vfs.FS
   consulted *consultedWorkspaceInputs
+  unread    error
 }
 
-func (f consultedWorkspaceFS) FileExists(file shimtspath.RootedFilePath) bool {
-  info, err := f.consulted.Stat(filepath.FromSlash(string(file)))
+func (f *consultedWorkspaceFS) FileExists(file shimtspath.RootedFilePath) bool {
+  name := filepath.FromSlash(string(file))
+  info, err := f.consulted.Stat(name)
+  f.note(name, err)
   return err == nil && info.Mode().IsRegular()
 }
 
-func (f consultedWorkspaceFS) DirectoryExists(directory shimtspath.RootedDirectoryPath) bool {
-  info, err := f.consulted.Stat(filepath.FromSlash(string(directory)))
+func (f *consultedWorkspaceFS) DirectoryExists(directory shimtspath.RootedDirectoryPath) bool {
+  name := filepath.FromSlash(string(directory))
+  info, err := f.consulted.Stat(name)
+  f.note(name, err)
   return err == nil && info.IsDir()
 }
 
-func (f consultedWorkspaceFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
-  data, err := f.consulted.ReadFile(filepath.FromSlash(string(file)))
+func (f *consultedWorkspaceFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
+  name := filepath.FromSlash(string(file))
+  data, err := f.consulted.ReadFile(name)
+  f.note(name, err)
   if err != nil {
     return "", false
   }
   return vfs.DecodeBytes(string(data))
 }
 
+func (f *consultedWorkspaceFS) note(name string, err error) {
+  if f.unread == nil && err != nil && !absentInput(err) {
+    f.unread = fmt.Errorf("read %s: %w", name, err)
+  }
+}
+
 // Realpath keeps the asked path. The base is then read through its link, and
 // the read records both the link and its target.
-func (f consultedWorkspaceFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
+func (f *consultedWorkspaceFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
   return path
 }
 

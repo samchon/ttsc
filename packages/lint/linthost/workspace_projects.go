@@ -12,6 +12,7 @@ import (
   "os/exec"
   "path/filepath"
   "runtime"
+  "slices"
   "sort"
   "strings"
 
@@ -36,6 +37,10 @@ type workspaceProjects struct {
   byDirectory map[string]string
   delegated   map[string]struct{}
   modules     map[string]*workspaceModules
+  // unread has the first file of each folder that the system refused, and taken
+  // counts those that takeUnread has given out.
+  unread []unreadWorkspaceFile
+  taken  int
 }
 
 // discoverWorkspaceProjects looks for ownership beside the physical config.
@@ -121,9 +126,13 @@ func loadWorkspaceProjects(config, configDir, root string, manifest []byte, inpu
 }
 
 // standing prepares a retained index for another check, and reports whether the
-// workspace still has the packages the index was built on.
+// workspace still has the packages the index was built on. An index that passed
+// over a refused file does not stand: the repair may come without an event.
 func (p *workspaceProjects) standing() bool {
   clear(p.delegated)
+  if len(p.unread) != 0 {
+    return false
+  }
   return p.pnpmMembership == nil || p.pnpmMembership.current(p.inputs.next)
 }
 
@@ -411,7 +420,8 @@ type workspaceModules struct {
 
 // installedSource maps actual installed paths back to authored files. Missing
 // or invalid installation metadata keeps the previous lint scope. A mapping
-// whose authored file is absent keeps that installed source in scope too.
+// whose authored file is absent keeps that installed source in scope too. A
+// refused file has the answer of a missing one and stands in p.unread.
 func (p *workspaceProjects) installedSource(physical string) (string, bool) {
   var known bool
   for dir := filepath.Dir(physical); dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
@@ -481,8 +491,15 @@ func (p *workspaceProjects) authoredSource(modules *workspaceModules, physical s
 // readModules indexes the exact package roots in pnpm's layout-5 manifest.
 // This uses install-relative paths and never guesses an encoded store name.
 func (p *workspaceProjects) readModules(directory string) *workspaceModules {
-  contents, err := p.inputs.ReadFile(filepath.Join(directory, ".modules.yaml"))
+  path := filepath.Join(directory, ".modules.yaml")
+  contents, err := p.inputs.ReadFile(path)
   if err != nil {
+    if !absentInput(err) {
+      // A folder of that name is no map either, and it needs no warning.
+      if info, statErr := os.Stat(path); statErr != nil || !info.IsDir() {
+        p.noteUnread(path, err)
+      }
+    }
     return nil
   }
   modules := &workspaceModules{}
@@ -594,10 +611,39 @@ func (p *workspaceProjects) configs() (string, []string) {
 
 // fileExists tests an authored file candidate without reading its
 // contents. Broken links and directories do not establish a project boundary.
+// Neither does a file that the system refuses, which is noted. The package
+// listing observes nothing at all if the system refused it a manifest, so its
+// "missing" is an absent file and is not asked again.
 func (p *workspaceProjects) fileExists(location string) bool {
   if observation, ok := p.observations[location]; ok {
     return observation == "file"
   }
   info, err := p.inputs.Stat(location)
-  return err == nil && info.Mode().IsRegular()
+  if err != nil {
+    if !absentInput(err) {
+      p.noteUnread(location, err)
+    }
+    return false
+  }
+  return info.Mode().IsRegular()
+}
+
+// noteUnread keeps a file that the system refused. One for each folder is
+// enough, since a folder without access refuses every name in it.
+func (p *workspaceProjects) noteUnread(location string, err error) {
+  folder := filepath.Dir(location)
+  if slices.ContainsFunc(p.unread, func(file unreadWorkspaceFile) bool { return file.folder == folder }) {
+    return
+  }
+  p.unread = append(p.unread, unreadWorkspaceFile{folder: folder, err: fmt.Errorf("read %s: %w", location, err)})
+}
+
+// takeUnread returns the refused files noted since the last call.
+func (p *workspaceProjects) takeUnread() []unreadWorkspaceFile {
+  if p == nil {
+    return nil
+  }
+  files := slices.Clone(p.unread[p.taken:])
+  p.taken = len(p.unread)
+  return files
 }

@@ -52,8 +52,8 @@ type program struct {
   workspaceConfigs      []string
   workspaceOwner        string
   workspaceUnknownRules []string
-  // workspaceWarnings has one sentence for each reached sibling of the latest
-  // cycle whose rules an unread file may have named.
+  // workspaceWarnings has one sentence for each sibling and each folder of the
+  // latest cycle whose rules an unread file may have named.
   workspaceWarnings []string
   // workspaceInputs maps each path workspace ownership consulted to its
   // observation; see consultedWorkspaceInputs.

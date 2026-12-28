@@ -16,9 +16,10 @@ import (
 //  2. Resolve the entry. Its configFile names the config that declared it.
 //  3. Require an error for a cycle, an unknown key and a broken own manifest.
 //  4. Require the name of the unread file, and no error, for a broken manifest of
-//     a plugin and for paths that no system looks up. A later entry or a
-//     dependency on @ttsc/lint still answers beside it. No other package names a
-//     file.
+//     a plugin and for plugins and bases that no system looks up. A later entry,
+//     another base or a dependency on @ttsc/lint still answers beside it. No
+//     other package names a file, and neither does one with an own list, which
+//     replaces whatever the unread base declares.
 //
 // @evidence contracts/testing.md#behavioral-verification The resolver reads real files and returns the entry the sibling's rules load from.
 // @evidence contracts/testing.md#independent-expectations Each declaration carries its own configFile, so the answer names the config that won.
@@ -150,6 +151,15 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     }},
     {name: "a path that no system looks up", want: "off", unread: "read ", files: map[string]string{
       "tsconfig.json": `{"compilerOptions":{"plugins":[{"transform":"./tool\u0000"}]}}`,
+    }},
+    {name: "a last base that no system looks up", want: "first", unread: "read ", files: map[string]string{
+      "tsconfig.json": `{"extends":["./first.json","./gone\u0000.json"]}`, "first.json": declares("first"),
+    }},
+    {name: "such a base of a base", want: "none", unread: "read ", files: map[string]string{
+      "tsconfig.json": `{"extends":"./first.json"}`, "first.json": `{"extends":"./gone\u0000.json"}`, "package.json": depends,
+    }},
+    {name: "an own entry over such a base", want: "own", files: map[string]string{
+      "tsconfig.json": `{"extends":"./gone\u0000.json","compilerOptions":{"plugins":[{"transform":"@ttsc/lint","configFile":"own"}]}}`,
     }},
   } {
     directory := filepath.Join(t.TempDir(), "package")

@@ -933,11 +933,34 @@ func warnUnknownRules(w io.Writer, unknown []string) {
   }
 }
 
-// writeWorkspaceWarnings writes one line for each sentence that a cycle has on a
-// sibling package.
+// writeWorkspaceWarnings writes one line for each sentence that a cycle has on
+// the workspace.
 func writeWorkspaceWarnings(w io.Writer, warnings []string) {
   for _, sentence := range warnings {
     fmt.Fprintf(w, "@ttsc/lint: %s\n", sentence)
+  }
+}
+
+// warnUnread says what became of the sources below place, a config or a folder,
+// although the file that unread names may name other rules for them.
+func (p *program) warnUnread(place string, linted bool, unread error) {
+  state := "are not linted"
+  if linted {
+    state = "are linted, but an unread file may name other rules"
+  }
+  p.workspaceWarnings = append(p.workspaceWarnings, fmt.Sprintf("the sources of %s %s: %v", place, state, unread))
+}
+
+// warnUnreadOwnership warns of the files that were refused while the owners of
+// the sources were looked up. It comes after the siblings, since a reached one
+// without lint has left reachedSiblings by then.
+func (p *program) warnUnreadOwnership(files []unreadWorkspaceFile) {
+  for _, file := range files {
+    linted := !file.skipped
+    if file.owner != "" {
+      _, linted = p.reachedSiblings[file.owner]
+    }
+    p.warnUnread(file.folder, linted, file.err)
   }
 }
 
@@ -984,12 +1007,20 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
   var consulted *consultedWorkspaceInputs
   var workspace *workspaceProjects
   var err error
+  var unread []unreadWorkspaceFile
   partition := prog.partitionWorkspaceLintSources(func(physical string, caseSensitive bool) (string, bool) {
     if consulted == nil {
       consulted = newConsultedWorkspaceInputs(reader)
       workspace, err = prog.ownership.acquire(prog.identity.LogicalConfigPath, consulted, prog.discovery)
+      // The lookup of the consumer's own project comes with the index.
+      unread = workspace.takeUnread()
     }
-    return workspace.assignImplicitSource(physical, caseSensitive)
+    owner, skip := workspace.assignImplicitSource(physical, caseSensitive)
+    for _, file := range workspace.takeUnread() {
+      file.owner, file.skipped = owner, skip
+      unread = append(unread, file)
+    }
+    return owner, skip
   })
   if err != nil {
     prog.workspaceInputs = consulted.snapshot()
@@ -1005,6 +1036,7 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
     findings := prog.runCycleOver(engine, partition.consumer)
     prog.workspaceInputs = consulted.snapshot()
     prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
+    prog.warnUnreadOwnership(unread)
     return findings, nil
   }
   findings, unknown, err := runWorkspaceLint(prog, engine, partition.consumer, workspace, consulted, partition.siblings)
@@ -1014,6 +1046,7 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
   }
   prog.workspaceOwner, prog.workspaceConfigs = workspace.configs()
   prog.workspaceUnknownRules = unknown
+  prog.warnUnreadOwnership(unread)
   return findings, nil
 }
 
