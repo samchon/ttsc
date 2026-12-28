@@ -5,7 +5,7 @@ import (
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
-// collectLiterals records the value set of every type alias and enum in file
+// collectLiterals records the value set of every type alias and enum of a source
 // whose declared type resolves to literals, so a consumer asking what values a
 // type admits is answered from the checker rather than from the declaration's
 // source text.
@@ -24,42 +24,22 @@ import (
 // two facts, and they are not the same fact: the value set the enum admits,
 // deduped because a type is a set, and the members it declares, which is the
 // list a caller writes from and which nothing folds.
-func (g *Graph) collectLiterals(checker *shimchecker.Checker, file *shimast.SourceFile) {
-  g.collectLiteralsIn(checker, string(file.FileName()), file.Statements.Nodes)
-}
-
-// collectLiteralsIn walks a statement list — a file's top level, or a namespace
-// body it recurses into — and records the value set of each type alias and enum
-// it holds. It mirrors collectStatements' descent so a `namespace X { type K =
-// … }` is resolved on the node the build pass keyed by its qualified name.
-func (g *Graph) collectLiteralsIn(checker *shimchecker.Checker, path string, statements []*shimast.Node) {
-  for _, statement := range statements {
-    switch statement.Kind {
-    case shimast.KindTypeAliasDeclaration:
-      g.putLiterals(checker, path, statement, NodeTypeAlias)
-    case shimast.KindEnumDeclaration:
-      g.putLiterals(checker, path, statement, NodeEnum)
-    case shimast.KindModuleDeclaration:
-      g.collectLiteralsIn(checker, path, moduleStatements(statement))
+//
+// A declaration whose type has no complete literal answer is left alone rather
+// than given a partial one.
+func (g *Graph) collectLiterals(checker *shimchecker.Checker, walk *sourceWalk) {
+  for _, declaration := range walk.declarations {
+    if declaration.kind != NodeTypeAlias && declaration.kind != NodeEnum {
+      continue
     }
-  }
-}
-
-// putLiterals resolves the declared type of statement's symbol and records its
-// value set on the node the build pass recorded for it. A declaration the graph
-// does not hold a node for, or whose type has no complete literal answer, is
-// left alone rather than given a partial one.
-func (g *Graph) putLiterals(checker *shimchecker.Checker, path string, statement *shimast.Node, kind NodeKind) {
-  node, ok := g.Nodes[topLevelID(path, statement, kind)]
-  if !ok {
-    return
-  }
-  if values, ok := literalValues(shimchecker.Checker_getDeclaredTypeOfSymbol(checker, statement.Symbol())); ok {
-    node.Literals = values
-  }
-  if kind == NodeEnum {
-    // Declarations of one enum share the node, and each adds its members.
-    node.EnumMembers = append(node.EnumMembers, enumMembers(checker, statement)...)
+    node := g.Nodes[declaration.id]
+    if values, ok := literalValues(shimchecker.Checker_getDeclaredTypeOfSymbol(checker, declaration.node.Symbol())); ok {
+      node.Literals = values
+    }
+    if declaration.kind == NodeEnum {
+      // Declarations of one enum share the node, and each adds its members.
+      node.EnumMembers = append(node.EnumMembers, enumMembers(checker, declaration.node)...)
+    }
   }
 }
 

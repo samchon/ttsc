@@ -21,7 +21,7 @@ import (
 // @evidence contracts/common.md#clear-and-simple-design The complete build delegates to BuildFiles with nil selection and releases scratch state at one completion boundary.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler APIs determine declarations and relationships; no model-specific source pattern or expected graph answer is substituted.
 // @evidence contracts/common.md#meaningful-documentation The native comment identifies the producing Program and complete-build responsibility; separated tags follow the documentation skill.
-// @evidence contracts/performance.md#efficient-algorithms Work scales with resident source ASTs, emitted facts and repeated enclosing-container traversals; memoized resolution avoids repeating checker lookups.
+// @evidence contracts/performance.md#efficient-algorithms Work scales with resident source ASTs, emitted facts and the repeated descent into a subtree that several nodes own; one walk per source finds the declarations, and memoized resolution avoids repeating checker lookups.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-build AST resolution, doc-host and edge identity maps share equivalent work only within this immutable Program.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned graph retains emitted facts without a population cap; releaseBuildState drops the explicitly build-only AST-keyed and endpoint scratch fields, while the caller owns the graph and Program lifetimes and other aliases.
 // @evidence contracts/portability.md#os-neutral-implementation Build delegates native source-name classification and the compiler-reported case policy to BuildFiles. Program.SourceFiles may execute pending linked hooks, whose native effects belong to that owner; this wrapper does not prove per-directory physical identity.
@@ -42,15 +42,15 @@ func Build(prog *driver.Program) *Graph {
 // generation and the borrowed base index during the build. Selection uses exact
 // compiler FileName strings, not native alias discovery or case-normalization of
 // the supplied selection. Even a partial build enumerates all resident source
-// files in both passes before limiting declaration and relation work.
+// files once before limiting declaration and relation work.
 //
 // @evidence contracts/common.md#principled-implementation Selected workspace files supply replacement facts while committed base nodes resolve unchanged cross-file endpoints without mutating the previous generation.
 // @evidence contracts/common.md#clear-and-simple-design Selection and base-node context extend the same build pipeline instead of a second graph implementation.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The invalidation owner supplies selected paths; no heuristic file quota, cooldown or fixture exception weakens the replacement set.
 // @evidence contracts/common.md#meaningful-documentation The native comment states partial ownership and committed endpoint reuse, applying documentation-skill spacing to these acknowledgments.
-// @evidence contracts/performance.md#efficient-algorithms Selection indexing and both resident-file enumerations include filename hashing and text classification. Selected files receive declaration and multiple relation traversals, checker resolution and enclosing-container work; endpoint lookup includes key bytes rather than population-only constant cost.
+// @evidence contracts/performance.md#efficient-algorithms Selection indexing and the resident-file enumeration include filename hashing and text classification. Each selected file is walked once for its declarations and the owners of its uses, and the relation passes read that walk. Calls and types still descend each owned subtree, with checker resolution; endpoint lookup includes key bytes rather than population-only constant cost.
 // @evidence contracts/performance.md#reuse-equivalent-work The supplied committed map reuses unchanged endpoints and build-local memoization reuses checker answers within the replacement Program.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Source-list copies, selection and build maps scale with resident/selected populations without a cap. releaseBuildState drops borrowed base-node and explicit scratch fields; emitted facts, ExportedTargets and ImplementationSources remain caller-owned in the returned graph.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Source-list copies, selection, source walks and build maps scale with resident/selected populations without a cap. The walks end with this call. releaseBuildState drops borrowed base-node and explicit scratch fields; emitted facts, ExportedTargets and ImplementationSources remain caller-owned in the returned graph.
 // @evidence contracts/portability.md#os-neutral-implementation Native filename classification and the compiler's reported UseCaseSensitiveFileNames policy are retained, without certifying physical per-directory equivalence. Exact FileName selection is caller-supplied; pending linked-hook native effects remain with Program.SourceFiles.
 func BuildFiles(prog *driver.Program, selected []string, baseNodes map[string]*Node) *Graph {
   selectedFiles := map[string]bool{}
@@ -71,6 +71,7 @@ func BuildFiles(prog *driver.Program, selected []string, baseNodes map[string]*N
     ExportedTargets:       map[string]bool{},
     ImplementationSources: map[string]map[string]bool{},
   }
+  var walks []*sourceWalk
   for _, file := range prog.SourceFiles() {
     if !IsWorkspaceSourceFile(file) {
       continue
@@ -78,10 +79,12 @@ func BuildFiles(prog *driver.Program, selected []string, baseNodes map[string]*N
     if selected != nil && !selectedFiles[string(file.FileName())] {
       continue
     }
+    walk := walkSource(file)
     g.putModuleNode(file)
-    collectDeclarations(g, file)
+    g.putDeclarations(walk)
+    walks = append(walks, walk)
   }
-  g.addEdges(prog, selectedFiles, selected != nil)
+  g.addEdges(prog.Checker, walks)
   g.releaseBuildState()
   return g
 }
@@ -165,100 +168,17 @@ func SourceTextsForFiles(prog *driver.Program, files []string) map[string]string
   return out
 }
 
-// collectDeclarations records a node for each declaration statement in file,
-// plus a method node for each callable member of a class or interface, so
-// method-to-method calls have both endpoints. It descends into namespace bodies
-// so a `namespace X { … }` member is a node too, keyed by its namespace-qualified
-// name. This pass establishes the symbol nodes that cross-file edges connect.
-func collectDeclarations(g *Graph, file *shimast.SourceFile) {
-  collectStatements(g, string(file.FileName()), file.Statements.Nodes)
-}
-
-// collectStatements records a file or namespace statement list. qualifiedName
-// combines compiler symbol ownership with lexical namespaces for private
-// declarations, keeping indexed nodes and later resolved targets consistent.
-func collectStatements(g *Graph, path string, statements []*shimast.Node) {
-  for _, statement := range statements {
-    switch statement.Kind {
-    case shimast.KindFunctionDeclaration:
-      addNode(g, path, statement, NodeFunction)
-      // A function declared inside a function is still a name the runtime calls.
-      // Much of the ecosystem writes its engine as closures inside a factory
-      // (Vue's renderer chain lives inside `baseCreateRenderer`), so skipping
-      // them would leave a blank where the flow the index exists to describe
-      // sits. A closure ranks below the surface it hangs under and never takes a
-      // tour seed; it answers when asked for by name.
-      //
-      // The bodies stay out. A closure is a node with edges, not source text.
-      collectClosures(g, path, statement)
-    case shimast.KindClassDeclaration:
-      addNode(g, path, statement, NodeClass)
-      collectMembers(g, path, statement)
-    case shimast.KindInterfaceDeclaration:
-      addNode(g, path, statement, NodeInterface)
-      collectMembers(g, path, statement)
-    case shimast.KindTypeAliasDeclaration:
-      addNode(g, path, statement, NodeTypeAlias)
-      collectMembers(g, path, statement)
-    case shimast.KindEnumDeclaration:
-      addNode(g, path, statement, NodeEnum)
-    case shimast.KindVariableStatement:
-      collectVariables(g, path, statement)
-    case shimast.KindModuleDeclaration:
-      // `namespace X { … }` — its members are declarations in their own right,
-      // so recurse into the body. The namespace itself is a grouping container,
-      // not a referenceable symbol the graph models as a node.
-      collectStatements(g, path, moduleStatements(statement))
+// putDeclarations records the node of each declaration of a source. It
+// establishes the symbol nodes that cross-file edges connect.
+func (g *Graph) putDeclarations(walk *sourceWalk) {
+  for _, declaration := range walk.declarations {
+    putDeclaredNode(g, walk.path, declaration)
+    if declaration.closure {
+      g.Nodes[declaration.id].Closure = true
     }
-  }
-}
-
-// collectVariables records a variable node for each binding in a top-level
-// variable statement (both bindings of `const a = 1, b = 2`), then the functions
-// declared inside a binding that holds one.
-func collectVariables(g *Graph, path string, statement *shimast.Node) {
-  for _, binding := range variableBindings(statement) {
-    addNode(g, path, binding, NodeVariable)
-    g.collectObjectMembers(path, binding)
-    if expression := boundClassExpression(binding); expression != nil {
-      collectMembers(g, path, expression)
+    if declaration.node.Kind == shimast.KindVariableDeclaration {
+      g.putObjectMembers(declaration)
     }
-    collectClosures(g, path, binding)
-  }
-}
-
-// variableBindings returns the bindings of a variable statement.
-func variableBindings(statement *shimast.Node) []*shimast.Node {
-  return statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList().Declarations.Nodes
-}
-
-// collectClosures records a node for each function a declaration's body declares,
-// and for the functions those declare in turn.
-//
-// A factory that closes over its state and returns local functions is how much of
-// the ecosystem writes its engine: Vue's `patch`, `mountElement`, and
-// `setupRenderEffect` are locals of `baseCreateRenderer`; a curried validator's
-// real parse is a local of the function that binds its error class. Recording only
-// what a file declares at its top level would leave that code out of the graph
-// entirely.
-//
-// Only functions are recorded. A local `const i = 0` is a value, not a place code
-// runs, and the graph would drown in them.
-func collectClosures(g *Graph, path string, declaration *shimast.Node) {
-  for _, closure := range ClosuresIn(declaration) {
-    name, ok := ClosureName(closure)
-    if !ok {
-      continue
-    }
-    kind := NodeFunction
-    if closure.Kind == shimast.KindVariableDeclaration {
-      kind = NodeVariable
-    }
-    putDeclaredNode(g, path, name, kind, closure)
-    if node, ok := g.Nodes[nodeID(path, name, kind)]; ok {
-      node.Closure = true
-    }
-    collectClosures(g, path, closure)
   }
 }
 
@@ -477,41 +397,12 @@ func functionBody(declaration *shimast.Node) *shimast.Node {
   return nil
 }
 
-// addNode records a node for the symbol declared by node under its
-// position-invariant id. A declaration the checker did not bind to a single
-// named symbol (a destructuring pattern) is skipped. Redeclarations keep the
-// first node except callable overload sets, where the implementation body
-// replaces earlier signature-only declarations so graph answers show executable
-// code instead of just the overload header.
-func addNode(g *Graph, path string, node *shimast.Node, kind NodeKind) {
-  symbol := node.Symbol()
-  if symbol == nil || shimast.SymbolNameOf(symbol) == "" {
-    return
-  }
-  putDeclaredNode(g, path, qualifiedName(symbol), kind, node)
-}
-
-// collectMembers records callable and property members of modeled type and
-// class declarations. Structural and lexical owner names are shared with
-// checker-resolved targets, including parameter properties and bound literals.
-func collectMembers(g *Graph, path string, statement *shimast.Node) {
-  for _, member := range classMembers(statement) {
-    name := methodName(member.Symbol())
-    if name == "" {
-      continue
-    }
-    switch {
-    case isMethodMember(member.Kind):
-      putDeclaredNode(g, path, name, NodeMethod, member)
-    case isPropertyMember(member.Kind):
-      putDeclaredNode(g, path, name, NodeVariable, member)
-    }
-    collectClosures(g, path, member)
-  }
-}
-
-func putDeclaredNode(g *Graph, path, name string, kind NodeKind, declaration *shimast.Node) {
-  id := nodeID(path, name, kind)
+// putDeclaredNode records the node of a declaration under its position-invariant
+// id. Redeclarations keep the first node except callable overload sets, where the
+// implementation body replaces earlier signature-only declarations so graph
+// answers show executable code instead of just the overload header.
+func putDeclaredNode(g *Graph, path string, declared sourceDeclaration) {
+  id, kind, declaration := declared.id, declared.kind, declared.node
   // Documentation belongs to the identity, not to whichever declaration of it
   // wins the display span below. An overload run documented on its first
   // signature and implemented underneath returns early from the node branch, so
@@ -532,7 +423,7 @@ func putDeclaredNode(g *Graph, path, name string, kind NodeKind, declaration *sh
   }
   g.Nodes[id] = &Node{
     ID:           id,
-    Name:         name,
+    Name:         declared.name,
     Simple:       simpleName(declaration.Symbol()),
     Doc:          doc,
     Kind:         kind,
@@ -642,27 +533,6 @@ func classMembers(statement *shimast.Node) []*shimast.Node {
   result := make([]*shimast.Node, 0, len(members)+len(extra))
   result = append(result, members...)
   return append(result, extra...)
-}
-
-// isMethodMember reports whether a class/interface member kind is a callable the
-// graph models as a method node.
-func isMethodMember(kind shimast.Kind) bool {
-  switch kind {
-  case shimast.KindMethodDeclaration, shimast.KindMethodSignature,
-    shimast.KindConstructor, shimast.KindGetAccessor, shimast.KindSetAccessor:
-    return true
-  default:
-    return false
-  }
-}
-
-func isPropertyMember(kind shimast.Kind) bool {
-  switch kind {
-  case shimast.KindPropertyDeclaration, shimast.KindPropertySignature, shimast.KindParameter:
-    return true
-  default:
-    return false
-  }
 }
 
 // methodName returns the qualified, printable name of a method symbol

@@ -262,9 +262,9 @@ func (g *Graph) collectDocRefs(checker *shimchecker.Checker, file *shimast.Sourc
 // documented declaration in the project for each one.
 //
 // The edge pass resolves links from exactly the declarations that carry the
-// tags. Its container walk never visits a class, an interface or a namespace as
-// a node of its own, so a link in the documentation of a class would resolve to
-// nothing there. It also hands a property member to the property and to its
+// tags. The uses of a source walk never hold a class, an interface or a
+// namespace as a whole, so a link in the documentation of a class would resolve
+// to nothing there. They also give a property member to the property and to its
 // class, which would make the class name what only its member's documentation
 // mentions.
 type docHost struct {

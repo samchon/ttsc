@@ -7,24 +7,22 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// collectObjectMembers records the direct, statically named members of the
-// object literal bound by declaration on the variable node Build already owns.
-// The AST is the structure oracle: no source text, brace counter, or regex is
-// involved in deciding which properties belong to the outer object.
+// putObjectMembers records the direct, statically named members of the object
+// literal that a variable holds, on the node of the variable. The AST is the
+// structure oracle: no source text, brace counter, or regex is involved in
+// deciding which properties belong to the outer object.
 //
 // A name can be declared twice with `var`. The first declaration alone names the
-// members of the variable, but forEachObjectDeclaration walks the literal of
-// each one, so the properties of each one are nodes.
-func (g *Graph) collectObjectMembers(path string, declaration *shimast.Node) {
+// members of the variable, but the source walk reads the literal of each one, so
+// the properties of each one are nodes.
+func (g *Graph) putObjectMembers(variable sourceDeclaration) {
+  declaration := variable.node
   object := objectLiteralInitializer(declaration.Initializer())
-  if object == nil || declaration.Symbol() == nil {
+  if object == nil {
     return
   }
-  for _, property := range object.Properties.Nodes {
-    collectObjectDeclaration(g, path, property)
-  }
-  node := g.Nodes[nodeID(path, qualifiedName(declaration.Symbol()), NodeVariable)]
-  if node == nil || node.Pos != declaration.Pos() || node.End != declaration.End() {
+  node := g.Nodes[variable.id]
+  if node.Pos != declaration.Pos() || node.End != declaration.End() {
     return
   }
   members := make([]ObjectMember, 0, len(object.Properties.Nodes))
@@ -46,26 +44,6 @@ func (g *Graph) collectObjectMembers(path string, declaration *shimast.Node) {
   }
   if len(members) > 0 {
     node.ObjectMembers = members
-  }
-}
-
-// collectObjectDeclaration indexes each statically named property under its
-// lexical binding. Nested literals use their property as the next owner; a
-// dynamic key or unbound literal supplies no stable declaration identity.
-func collectObjectDeclaration(g *Graph, path string, property *shimast.Node) {
-  name, ok := objectDeclarationName(property)
-  if !ok {
-    return
-  }
-  _, kind, _ := objectMemberIdentity(property)
-  putDeclaredNode(g, path, name, kind, property)
-  collectClosures(g, path, property)
-  if property.Kind == shimast.KindPropertyAssignment {
-    if object := objectLiteralInitializer(property.Initializer()); object != nil {
-      for _, child := range object.Properties.Nodes {
-        collectObjectDeclaration(g, path, child)
-      }
-    }
   }
 }
 
@@ -107,28 +85,6 @@ func appendObjectMemberName(owner, name string) string {
     return owner + `["` + quoted + `"]`
   }
   return owner + "." + name
-}
-
-// forEachObjectDeclaration attributes relationships to the same static members
-// indexed by collectObjectDeclaration. The variable's existing aggregate walk
-// remains available alongside precise member queries.
-func forEachObjectDeclaration(path string, initializer *shimast.Node, fn func(string, *shimast.Node)) {
-  object := objectLiteralInitializer(initializer)
-  if object == nil {
-    return
-  }
-  for _, property := range object.Properties.Nodes {
-    name, ok := objectDeclarationName(property)
-    if !ok {
-      continue
-    }
-    _, kind, _ := objectMemberIdentity(property)
-    fn(nodeID(path, name, kind), property)
-    forEachClosureIn(path, property, fn)
-    if property.Kind == shimast.KindPropertyAssignment {
-      forEachObjectDeclaration(path, property.Initializer(), fn)
-    }
-  }
 }
 
 // objectMemberSignatureSpan finds the AST boundary after which source belongs to

@@ -46,8 +46,8 @@ type Target struct {
 // resolve is Resolve with the graph's memo in front of it.
 //
 // The edge pass walks the same AST more than once by construction: `collectCalls`
-// and `collectTypeRefs` each descend the whole container tree, and a closure's
-// body is walked again for every container that encloses it. Every one of those
+// and `collectTypeRefs` each descend every use of a source, and a closure's body
+// is walked again for every declaration that encloses it. Every one of those
 // visits asked the checker again, and for an identifier that is not a cheap
 // lookup — typescript-go caches a resolved property access on the node, but a
 // plain identifier goes back through `resolveEntityName` and a full scope walk
