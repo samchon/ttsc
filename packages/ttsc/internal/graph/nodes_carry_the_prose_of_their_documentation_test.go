@@ -15,7 +15,8 @@ import (
 // line above. The compiler knows the owner of each comment.
 //
 //  1. Build declarations whose comment stands on the line above, on the same
-//     line, behind an empty line, a line comment and before a decorator.
+//     line, behind an empty line, and before a line comment, a block comment
+//     or a decorator.
 //  2. Give a comment several lines, a link, a tag, only a tag, and a second
 //     comment behind it. Leave others with a comment that documents nothing.
 //  3. Document an overload and not its implementation, both of them, and one
@@ -40,6 +41,10 @@ export const above = 1;
 // A note of the author.
 
 export const gap = 1;
+
+/** Before a block comment. */
+/* A note of the author. */
+export const plain = 1;
 
 /** Before the decorator. */
 @mark
@@ -107,6 +112,7 @@ export const left = 1, right = 2;
     "gap: Behind a gap.",
     "left: Of both.",
     "overloaded: Of the overload.",
+    "plain: Before a block comment.",
     "right: Of both.",
     "twice: Nearest.",
   })
