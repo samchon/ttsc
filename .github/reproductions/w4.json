@@ -4,6 +4,7 @@
     "tests": [
       "packages/ttsc/test/driver/path_references_observe_content_mapper_files_test.go"
     ],
+    "with": ["packages/ttsc/test/contentmapper/contentmapper.go"],
     "failures": ["later.sql is a candidate of index.ts: false, want true"]
   },
   {
