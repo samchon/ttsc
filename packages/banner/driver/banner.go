@@ -606,10 +606,15 @@ createRequire(evaluation)(evaluation).runBannerConfigLoader(
 
 // typeScriptConfigLoaderTsconfig returns the JSON content of a tsconfig that
 // compiles loader and location together so ttsx can execute the loader.
+//
+// The loader reads data out of a config and does not judge its code, so the
+// checks are lenient and JavaScript is admitted, as for a config of lint or strip.
 func typeScriptConfigLoaderTsconfig(loader, location, outDir string) string {
   content := map[string]any{
     "compilerOptions": map[string]any{
       "allowImportingTsExtensions": true,
+      "allowJs":                    true,
+      "checkJs":                    false,
       // The config is a Node module, so Node's rule decides its format: the
       // nearest package.json "type" above it. Hardcoding one answer ran every
       // ambiguous `.ts` config as ESM and broke __dirname in an ordinary
@@ -619,11 +624,12 @@ func typeScriptConfigLoaderTsconfig(loader, location, outDir string) string {
       "module":                          configModuleOption(location),
       "moduleResolution":                "bundler",
       "jsx":                             "preserve",
+      "noImplicitAny":                   false,
       "outDir":                          filepath.ToSlash(filepath.Join(outDir, "out")),
       "rewriteRelativeImportExtensions": true,
       "rootDir":                         loaderRootDir(outDir),
       "skipLibCheck":                    true,
-      "strict":                          true,
+      "strict":                          false,
       "target":                          "ES2022",
       // TypeScript 7 includes no ambient type package unless "types" asks for
       // it, and this Program extends nothing, so without the wildcard a config

@@ -17,7 +17,8 @@ import (
 // (#1069). An explicit .cts or .mts decides for itself later. The compiler
 // rejects an input outside rootDir with TS6059, and "/" contains no
 // drive-letter path, so rootDir is the volume root (#299, #304). Without the
-// wildcard in "types", TypeScript 7 includes no ambient package at all.
+// wildcard in "types", TypeScript 7 includes no ambient package at all. The checks
+// are lenient, because a strict one refuses a config that lint and strip load.
 //
 // 1. Write package scopes that agree with and override their ancestors.
 // 2. Generate the tsconfig for one config per scope and extension.
@@ -59,14 +60,17 @@ func TestTypeScriptConfigLoaderTsconfig(t *testing.T) {
     want := map[string]any{
       "compilerOptions": map[string]any{
         "allowImportingTsExtensions":      true,
+        "allowJs":                         true,
+        "checkJs":                         false,
         "jsx":                             "preserve",
         "module":                          module,
         "moduleResolution":                "bundler",
+        "noImplicitAny":                   false,
         "outDir":                          filepath.ToSlash(directory) + "/out",
         "rewriteRelativeImportExtensions": true,
         "rootDir":                         filepath.ToSlash(filepath.VolumeName(directory)) + "/",
         "skipLibCheck":                    true,
-        "strict":                          true,
+        "strict":                          false,
         "target":                          "ES2022",
         "types":                           []any{"*"},
       },
