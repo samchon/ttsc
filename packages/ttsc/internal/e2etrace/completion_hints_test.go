@@ -12,21 +12,24 @@ import (
 // TestCompletionHintsPublicationPreservesTerminalOutcomes Verifies terminal
 // observation preserves producer identity, generation, empty success and error.
 //
-// 1. Leave observation disabled, then enable an owned existing trace root.
+// 1. Name no trace root and a relative one, then an owned existing one.
 // 2. Emit independent literal successful-empty, failed and superseded outcomes.
 // 3. Decode the actual sink and require each original terminal field.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls the real CompletionHintsPublication emitter and reads its actual JSONL sink. Disabled emission leaves the root empty; enabled records preserve each literal outcome, source cwd, producer, generation, hint count and optional error without creating a process or compiler result.
+// @evidence contracts/testing.md#behavioral-verification Calls the real CompletionHintsPublication emitter and reads its actual JSONL sink. Disabled emission leaves the working directory empty; enabled records preserve each literal outcome, source cwd, producer, generation, hint count and optional error without creating a process or compiler result.
 // @evidence contracts/testing.md#independent-expectations Literal terminal states follow the observer contract: published with zero hints is success, run-failed/decode-failed preserve error text, and a superseded store does not claim publication. Expected values are authored independently of encoding.
-// @evidence contracts/testing.md#distinguishing-cases Contrasts disabled versus enabled observation, empty and nonempty success, run failure, decode failure and superseded store. Native-source and editor cases separately establish the placement of this emission after the actual operation.
-// @evidence contracts/testing.md#execution-ownership Go discovers this direct owning-package unit. It executes the emitter and native filesystem sink with t.TempDir/t.Setenv and no child, installation, plugin build, language server or substituted writer; the test runner owns directory cleanup after synchronous writes close.
+// @evidence contracts/testing.md#distinguishing-cases Contrasts an absent and a relative root with an absolute one, empty and nonempty success, run failure, decode failure and superseded store. Native-source and editor cases separately establish the placement of this emission after the actual operation.
+// @evidence contracts/testing.md#execution-ownership Go discovers this direct owning-package unit. It executes the emitter and native filesystem sink with t.TempDir/t.Chdir/t.Setenv and no child, installation, plugin build, language server or substituted writer; the test runner owns directory cleanup after synchronous writes close.
 func TestCompletionHintsPublicationPreservesTerminalOutcomes(t *testing.T) {
   root := t.TempDir()
-  t.Setenv("TTSC_E2E_TRACE", "")
-  CompletionHintsPublication("project", "producer", 1, "published", 0, nil)
-  entries, err := os.ReadDir(root)
-  if err != nil || len(entries) != 0 {
-    t.Fatalf("disabled observer wrote evidence: %v %v", entries, err)
+  // A sink without an absolute path would land in the working directory.
+  t.Chdir(root)
+  for _, disabled := range []string{"", "."} {
+    t.Setenv("TTSC_E2E_TRACE", disabled)
+    CompletionHintsPublication("project", "producer", 1, "published", 0, nil)
+    if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+      t.Fatalf("observer disabled by %q wrote evidence: %v %v", disabled, entries, err)
+    }
   }
   t.Setenv("TTSC_E2E_TRACE", root)
   for _, entry := range []struct {
@@ -42,7 +45,7 @@ func TestCompletionHintsPublicationPreservesTerminalOutcomes(t *testing.T) {
   } {
     CompletionHintsPublication("project", "producer", 7, entry.outcome, entry.hints, entry.err)
   }
-  entries, err = os.ReadDir(root)
+  entries, err := os.ReadDir(root)
   if err != nil || len(entries) != 1 {
     t.Fatalf("observer sink: %v %v", entries, err)
   }
