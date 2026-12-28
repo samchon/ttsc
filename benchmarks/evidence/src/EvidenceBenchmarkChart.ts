@@ -1,4 +1,3 @@
-import { EvidenceBenchmarkInstruction } from "./EvidenceBenchmarkInstruction";
 import type {
   ITtscEvidenceBenchmarkReport,
   ITtscEvidenceBenchmarkReportCell,
@@ -297,15 +296,12 @@ export namespace EvidenceBenchmarkChart {
 
   const stagePhase = (stage: string): PhaseName => {
     // Supplementation reminders belong to the Review they supplement, however
-    // many of them a scope needed. The bound lives on the instruction module, so
-    // raising it there must not silently drop stages out of a chart here.
-    const supplement =
-      /^(backend|frontend|overall)-remind-([1-9][0-9]*)$/u.exec(stage);
-    if (
-      supplement !== null &&
-      Number(supplement[2]) <=
-        EvidenceBenchmarkInstruction.REVIEW_SUPPLEMENT_LIMIT
-    )
+    // many of them a scope needed. The limit of the instruction module is for new
+    // runs, and a published run may have more (#3995).
+    const supplement = /^(backend|frontend|overall)-remind-[1-9][0-9]*$/u.exec(
+      stage,
+    );
+    if (supplement !== null)
       return `${supplement[1] as "backend" | "frontend" | "overall"}-review`;
     switch (stage) {
       case "backend-start":

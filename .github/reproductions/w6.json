@@ -476,5 +476,13 @@
     ],
     "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
     "failures": ["native: a command that a killed runner left"]
+  },
+  {
+    "issue": 3995,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_chart_draws_every_supplementation.ts"
+    ],
+    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkChart.ts"],
+    "failures": ["Unknown benchmark stage: backend-remind-5"]
   }
 ]
