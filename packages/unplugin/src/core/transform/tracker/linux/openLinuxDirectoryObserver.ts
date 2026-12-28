@@ -69,8 +69,7 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  *   delegates native watch/read/path work. Retirement copies/scans the D-watch
  *   map and compares path text; prune scans D entries, while track examines
  *   path-component prefixes and widening rescans selected directory listings.
- *   Named events add native metadata and listener work. Unnamed bursts share
- *   one notification until the queued microtask clears the coalescing flag.
+ *   Named events add native metadata and listener work.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The observer reuses live directory entries and joins opening readiness;
  *   shared native subscriptions avoid reopening equivalent directory watches.
@@ -237,9 +236,6 @@ export function openLinuxDirectoryObserver(
       else watch(child, false, false, batch);
     }
   };
-  // The helper reports dropped events to every watch at once; the observer
-  // passes the notice on once per burst.
-  let unattributed = false;
   const deliver = (
     directory: string,
     eventType: string,
@@ -247,11 +243,6 @@ export function openLinuxDirectoryObserver(
   ): void => {
     if (closed || failed) return;
     if (filename === null) {
-      if (unattributed) return;
-      unattributed = true;
-      queueMicrotask(() => {
-        unattributed = false;
-      });
       listener(eventType, null);
       return;
     }
