@@ -7,6 +7,8 @@ import (
   "slices"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
 )
 
 // TestNativeReplyPolicies verifies native reply byte retention and decoding
@@ -32,11 +34,11 @@ func TestNativeReplyPolicies(t *testing.T) {
     suffix := `"}]`
     padding := strings.Repeat("x", 4*1024*1024-len(prefix)-len(suffix))
     payload := prefix + padding + suffix
-    buffer := limitedBuffer{limit: nativePluginCommandStdoutLimit}
+    buffer := childprocess.Buffer{Limit: nativePluginCommandStdoutLimit}
     if n, err := buffer.Write([]byte(payload)); n != 4*1024*1024 || err != nil {
       t.Fatalf("exact stdout write = %d, %v", n, err)
     }
-    if buffer.truncated || buffer.Len() != 4*1024*1024 || buffer.String() != payload {
+    if buffer.Exceeded || buffer.Len() != 4*1024*1024 || buffer.String() != payload {
       t.Fatal("exact-limit stdout was truncated or changed")
     }
     result, err := decodeNativeDiagnostics(buffer.Bytes())
@@ -49,28 +51,28 @@ func TestNativeReplyPolicies(t *testing.T) {
     if n, err := buffer.Write([]byte("!")); n != 1 || err != nil {
       t.Fatalf("overflow write = %d, %v", n, err)
     }
-    if !buffer.truncated || buffer.Len() != 4*1024*1024 || buffer.String() != payload {
+    if !buffer.Exceeded || buffer.Len() != 4*1024*1024 || buffer.String() != payload {
       t.Fatal("stdout overflow changed the retained prefix")
     }
   })
   t.Run("stderr_single_write_overflow", func(t *testing.T) {
-    buffer := limitedBuffer{limit: nativePluginCommandStderrLimit}
+    buffer := childprocess.Buffer{Limit: nativePluginCommandStderrLimit}
     payload := strings.Repeat("x", 1024*1024) + "tail"
     if n, err := buffer.Write([]byte(payload)); n != 1024*1024+4 || err != nil {
       t.Fatalf("stderr write = %d, %v", n, err)
     }
-    if !buffer.truncated || buffer.Len() != 1024*1024 || buffer.String() != strings.Repeat("x", 1024*1024) {
+    if !buffer.Exceeded || buffer.Len() != 1024*1024 || buffer.String() != strings.Repeat("x", 1024*1024) {
       t.Fatal("stderr limit did not retain exactly its prefix")
     }
   })
   t.Run("original_oversized_reply_literals", func(t *testing.T) {
     plugin := NativeLSPPluginEntry{Name: "@ttsc/fake"}
-    stdout := limitedBuffer{limit: nativePluginCommandStdoutLimit}
-    stderr := limitedBuffer{limit: nativePluginCommandStderrLimit}
+    stdout := childprocess.Buffer{Limit: nativePluginCommandStdoutLimit}
+    stderr := childprocess.Buffer{Limit: nativePluginCommandStderrLimit}
     if n, err := stdout.Write([]byte(strings.Repeat("x", 6*1024*1024))); n != 6*1024*1024 || err != nil {
       t.Fatalf("6 MiB stdout write = %d, %v", n, err)
     }
-    if !stdout.truncated || stdout.String() != strings.Repeat("x", 4*1024*1024) {
+    if !stdout.Exceeded || stdout.String() != strings.Repeat("x", 4*1024*1024) {
       t.Fatal("6 MiB stdout did not retain its exact 4 MiB prefix")
     }
     if body, err := nativePluginCommandResult(plugin, "lsp-code-actions", nil, &stdout, &stderr); body != nil || err == nil || err.Error() != "ttscserver: @ttsc/fake lsp-code-actions produced more than 4194304 bytes on stdout" {
@@ -79,7 +81,7 @@ func TestNativeReplyPolicies(t *testing.T) {
     if n, err := stderr.Write([]byte(strings.Repeat("x", 2*1024*1024))); n != 2*1024*1024 || err != nil {
       t.Fatalf("2 MiB stderr write = %d, %v", n, err)
     }
-    if !stderr.truncated || stderr.String() != strings.Repeat("x", 1024*1024) {
+    if !stderr.Exceeded || stderr.String() != strings.Repeat("x", 1024*1024) {
       t.Fatal("2 MiB stderr did not retain its exact 1 MiB prefix")
     }
     body, err := nativePluginCommandResult(plugin, "lsp-code-actions", errors.New("exit status 1"), &stdout, &stderr)
@@ -306,8 +308,8 @@ func TestNativeReplyPolicies(t *testing.T) {
   })
   t.Run("result_precedence_and_stderr_format", func(t *testing.T) {
     plugin := NativeLSPPluginEntry{Name: "literal"}
-    stdout := limitedBuffer{limit: nativePluginCommandStdoutLimit}
-    stderr := limitedBuffer{limit: nativePluginCommandStderrLimit}
+    stdout := childprocess.Buffer{Limit: nativePluginCommandStdoutLimit}
+    stderr := childprocess.Buffer{Limit: nativePluginCommandStderrLimit}
     _, _ = stdout.Write([]byte(" \n[]\t"))
     result, err := nativePluginCommandResult(plugin, "lsp-code-actions", nil, &stdout, &stderr)
     if err != nil || string(result) != "[]" {
@@ -323,7 +325,7 @@ func TestNativeReplyPolicies(t *testing.T) {
     if err == nil || err.Error() != expected || len(err.Error()) > 1024*1024+4096 {
       t.Error("failed result stderr prefix/limit/precedence changed")
     }
-    emptyStderr := limitedBuffer{limit: nativePluginCommandStderrLimit}
+    emptyStderr := childprocess.Buffer{Limit: nativePluginCommandStderrLimit}
     if _, err := nativePluginCommandResult(plugin, "lsp-code-actions", errors.New("exit status 7"), &stdout, &emptyStderr); err == nil || err.Error() != "ttscserver: literal lsp-code-actions failed: exit status 7" {
       t.Errorf("empty stderr fallback = %v", err)
     }

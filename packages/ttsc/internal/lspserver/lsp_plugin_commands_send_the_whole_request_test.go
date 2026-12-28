@@ -11,6 +11,8 @@ import (
   "strings"
   "testing"
   "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
 )
 
 // TestPluginCommandsSendTheWholeRequest verifies the one-shot side of the plugin
@@ -23,6 +25,8 @@ import (
 //     has no resident host, and require the complete command of each.
 //  2. End the command in every way a process can end and read the result.
 //  3. Close the source and require that no further command is started.
+//  4. Give the native start a command that cannot start, and require its error
+//     and the bound of the wait for its streams.
 //
 // @evidence contracts/testing.md#behavioral-verification The real source builds the command and reads its writers; only the start of the process is supplied, through the source's own field.
 // @evidence contracts/testing.md#independent-expectations Arguments, directory, input bytes and messages are literals of the plugin protocol.
@@ -46,8 +50,8 @@ func TestPluginCommandsSendTheWholeRequest(t *testing.T) {
   }
   source.processes = pluginProcesses{
     run: func(command *exec.Cmd) error {
-      if command.Dir != "/project root" || !reflect.DeepEqual(command.Env, os.Environ()) || command.WaitDelay != time.Second || command.Cancel == nil {
-        t.Errorf("command environment changed: dir=%q delay=%v cancellable=%v", command.Dir, command.WaitDelay, command.Cancel != nil)
+      if command.Dir != "/project root" || !reflect.DeepEqual(command.Env, os.Environ()) || command.Cancel == nil {
+        t.Errorf("command environment changed: dir=%q cancellable=%v", command.Dir, command.Cancel != nil)
       }
       sent := call{args: command.Args}
       if command.Stdin != nil {
@@ -101,7 +105,6 @@ func TestPluginCommandsSendTheWholeRequest(t *testing.T) {
     {"exit status alone", "[]", "", errors.New("exit status 2"), "ttscserver: @ttsc/lint lsp-command-ids failed: exit status 2"},
     {"signal", "[", "", errors.New("signal: killed"), "ttscserver: @ttsc/lint lsp-command-ids failed: signal: killed"},
     {"missing program", "", "", exec.ErrNotFound, "ttscserver: @ttsc/lint lsp-command-ids failed: executable file not found"},
-    {"descendant holds the output", "[]", "", exec.ErrWaitDelay, "ttscserver: @ttsc/lint lsp-command-ids failed: " + exec.ErrWaitDelay.Error()},
     {"oversized answer", strings.Repeat("x", nativePluginCommandStdoutLimit+1), "", nil, "ttscserver: @ttsc/lint lsp-command-ids produced more than 4194304 bytes on stdout"},
   } {
     t.Run(end.name, func(t *testing.T) {
@@ -124,5 +127,16 @@ func TestPluginCommandsSendTheWholeRequest(t *testing.T) {
   }
   if len(calls) != sent {
     t.Fatal("a command was started without a binary or after the session closed")
+  }
+
+  // The error of the command keeps os/exec from starting anything. A process
+  // that a rule left behind can hold the streams of a real one open.
+  absent := errors.New("no such program")
+  unstarted := &exec.Cmd{Path: "absent", Err: absent, Stdout: &childprocess.Buffer{}, Stderr: &childprocess.Buffer{}}
+  if err := (&NativePluginSource{}).operations().run(unstarted); err != absent {
+    t.Errorf("a program that cannot start returned %v", err)
+  }
+  if unstarted.WaitDelay != time.Second {
+    t.Errorf("a plugin command that has ended is waited for %v, want one second", unstarted.WaitDelay)
   }
 }

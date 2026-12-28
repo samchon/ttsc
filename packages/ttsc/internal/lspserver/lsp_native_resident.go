@@ -10,7 +10,8 @@ import (
   "strings"
   "sync"
   "sync/atomic"
-  "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
 )
 
 // The verbs that load a Program. The resident daemon answers every other read
@@ -350,7 +351,7 @@ func (sc *residentSidecar) spawn(s *NativePluginSource, plugin NativeLSPPluginEn
     return err
   }
   cmd := exec.CommandContext(ctx, plugin.Binary, allArgs...)
-  cmd.WaitDelay = time.Second
+  childprocess.LimitWait(cmd)
   cmd.Dir = s.cwd
   cmd.Env = os.Environ()
   // Drain the child's stderr to the source log so its pipe cannot fill and block

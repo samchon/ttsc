@@ -11,8 +11,8 @@ import (
   "strings"
   "sync"
   "sync/atomic"
-  "time"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
@@ -248,12 +248,6 @@ type NativePluginSource struct {
   processes pluginProcesses
 }
 
-type limitedBuffer struct {
-  buf       bytes.Buffer
-  limit     int
-  truncated bool
-}
-
 // commandContext resolves the source lifetime even for a zero-value source.
 // residentMu also orders lazy initialization against Close.
 func (s *NativePluginSource) commandContext() context.Context {
@@ -285,33 +279,6 @@ func (s *NativePluginSource) commandContext() context.Context {
 func (s *NativePluginSource) Close() error {
   s.shutdownResidents()
   return nil
-}
-
-func (b *limitedBuffer) Write(p []byte) (int, error) {
-  remaining := b.limit - b.Len()
-  if remaining <= 0 {
-    b.truncated = true
-    return len(p), nil
-  }
-  if len(p) > remaining {
-    _, _ = b.buf.Write(p[:remaining])
-    b.truncated = true
-    return len(p), nil
-  }
-  _, _ = b.buf.Write(p)
-  return len(p), nil
-}
-
-func (b *limitedBuffer) Len() int {
-  return b.buf.Len()
-}
-
-func (b *limitedBuffer) String() string {
-  return b.buf.String()
-}
-
-func (b *limitedBuffer) Bytes() []byte {
-  return b.buf.Bytes()
 }
 
 // NewNativePluginSource parses a launcher-produced manifest, discovers command
@@ -1109,22 +1076,20 @@ func (s *NativePluginSource) runWithStdin(plugin NativeLSPPluginEntry, command s
     return nil, fmt.Errorf("ttscserver: %s has no binary", pluginLabel(plugin))
   }
   // Rules have no computation deadline, but session teardown cancels their
-  // processes. WaitDelay bounds pipe draining after exit or cancellation when
-  // a descendant inherited the child's output handles.
+  // processes.
   ctx := s.commandContext()
   if err := ctx.Err(); err != nil {
     return nil, err
   }
   allArgs := nativePluginCommandArgs(plugin, command, s.cwd, s.tsconfig, s.pluginsJSON, s.projectContextJSON, args)
   cmd := exec.CommandContext(ctx, plugin.Binary, allArgs...)
-  cmd.WaitDelay = time.Second
   cmd.Dir = s.cwd
   cmd.Env = os.Environ()
   if stdin != nil {
     cmd.Stdin = stdin
   }
-  stdout := limitedBuffer{limit: nativePluginCommandStdoutLimit}
-  stderr := limitedBuffer{limit: nativePluginCommandStderrLimit}
+  stdout := childprocess.Buffer{Limit: nativePluginCommandStdoutLimit}
+  stderr := childprocess.Buffer{Limit: nativePluginCommandStderrLimit}
   cmd.Stdout = &stdout
   cmd.Stderr = &stderr
   err := s.operations().run(cmd)
