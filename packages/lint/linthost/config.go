@@ -1587,11 +1587,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
     }
   }
 
-  if pluginsValue, hasPlugins := obj["plugins"]; hasPlugins && pluginsValue != nil {
-    pluginsMap, ok := pluginsValue.(map[string]any)
-    if !ok {
-      return fmt.Errorf("@ttsc/lint: %s.plugins must be an object of contributors by namespace, got %T", path, pluginsValue)
-    }
+  if pluginsMap, ok := obj["plugins"].(map[string]any); ok {
     for namespace, rawPlugin := range pluginsMap {
       if namespace == "" {
         continue

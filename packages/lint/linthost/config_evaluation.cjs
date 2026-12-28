@@ -328,10 +328,7 @@ async function collectPluginEntries(value, location, chain, graph) {
       );
     }
   }
-  if (value.plugins !== undefined && value.plugins !== null) {
-    if (!isObject(value.plugins) || Array.isArray(value.plugins)) {
-      throw new Error("plugins must be an object of contributors by namespace");
-    }
+  if (isObject(value.plugins)) {
     for (const [namespace, plugin] of Object.entries(value.plugins)) {
       const source = extractPluginSource(plugin, location);
       if (source === undefined || source.length === 0) {

@@ -122,13 +122,6 @@
     "failures": ["names the modules ["]
   },
   {
-    "issue": 3927,
-    "tests": [
-      "packages/lint/linthost/load_rule_config_rejects_malformed_shapes_test.go"
-    ],
-    "failures": ["{\"plugins\":\"./rules\"} ended with <nil>"]
-  },
-  {
     "issue": 4006,
     "tests": [
       "packages/ttsc/cmd/ttsc/a_relative_project_folder_is_resolved_before_its_use_test.go"
