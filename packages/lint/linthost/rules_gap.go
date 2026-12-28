@@ -123,17 +123,21 @@ func (noDynamicDelete) Name() string           { return "typescript/no-dynamic-d
 func (noDynamicDelete) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindDeleteExpression} }
 func (noDynamicDelete) Check(ctx *Context, node *shimast.Node) {
   target := stripParens(node.Expression())
-  if target.Kind != shimast.KindElementAccessExpression ||
-    isStaticPropertyKey(target.AsElementAccessExpression().ArgumentExpression) {
+  if target.Kind != shimast.KindElementAccessExpression {
+    return
+  }
+  // As upstream, a template literal counts as computed even without a
+  // substitution.
+  key := stripParens(target.AsElementAccessExpression().ArgumentExpression)
+  if key.Kind != shimast.KindNoSubstitutionTemplateLiteral && isStaticPropertyKey(key) {
     return
   }
   ctx.Report(node, "Do not delete dynamically computed property keys.")
 }
 
-// isStaticPropertyKey reports whether node is a literal key that can
-// appear in a delete expression without triggering noDynamicDelete:
-// string literals, no-substitution template literals, and numeric literals,
-// also negative ones.
+// isStaticPropertyKey reports whether the text of a key alone names one
+// property: a string, a template literal without a substitution, or a number,
+// also a negative one.
 func isStaticPropertyKey(node *shimast.Node) bool {
   node = stripParens(node)
   switch node.Kind {

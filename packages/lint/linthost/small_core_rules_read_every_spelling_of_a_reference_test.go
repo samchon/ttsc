@@ -85,7 +85,9 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"typescript/no-unsafe-declaration-merging", "class A {} namespace N { interface A {} class B {} } interface B {} function f() { interface A {} } interface C {} interface C {}", nil},
 
     {"typescript/no-dynamic-delete", "delete a[b]; delete (a[b]); delete a[-b]; delete a[+1]; delete a['b' + c]; delete a[b()];", []string{"delete a[b]", "delete (a[b])", "delete a[-b]", "delete a[+1]", "delete a['b' + c]", "delete a[b()]"}},
-    {"typescript/no-dynamic-delete", "delete a[-1]; delete a[1]; delete a['b']; delete a[`b`]; delete a.b; delete a[b].c;", nil},
+    // Upstream accepts a string or a number literal alone.
+    {"typescript/no-dynamic-delete", "delete a[`b`]; delete a[(`b`)]; delete a[`b${c}`];", []string{"delete a[`b`]", "delete a[(`b`)]", "delete a[`b${c}`]"}},
+    {"typescript/no-dynamic-delete", "delete a[-1]; delete a[1]; delete a['b']; delete a[('b')]; delete a.b; delete a[b].c;", nil},
 
     {"prefer-named-capture-group", "f(/(a)/, /(?i:(a))/, /[(](a)/, /\\((a)/, /[[a]b](a)/v);", []string{"/(a)/", "/(?i:(a))/", "/[(](a)/", "/\\((a)/", "/[[a]b](a)/v"}},
     {"prefer-named-capture-group", "f(/(?i:a)/, /(?-i:a)/, /(?:a)/, /(?<a>b)/, /(?=a)(?!b)(?<=c)(?<!d)/, /[(a)]/, /\\(a\\)/, /[\\](]/);", nil},

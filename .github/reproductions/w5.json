@@ -356,5 +356,14 @@
       "useEffect(() => { g(); }); }\" reports [], want [\"g()\"]",
       "useEffect(() => { setA(r.current.width); }); }\" reports [\"setA(r.current.width)\"], want []"
     ]
+  },
+  {
+    "issue": 3893,
+    "tests": [
+      "packages/lint/linthost/small_core_rules_read_every_spelling_of_a_reference_test.go"
+    ],
+    "failures": [
+      "typescript/no-dynamic-delete on \"delete a[`b`]; delete a[(`b`)]; delete a[`b${c}`];\" reports [\"delete a[`b${c}`]\"]"
+    ]
   }
 ]
