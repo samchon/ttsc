@@ -3,32 +3,30 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { TtscGraphSession as Source } from "../../../../../../packages/graph/src/model/TtscGraphSession";
 import { FixtureFiles } from "../../../internal/FixtureFiles";
 import { installedTargetBoundary } from "../../../internal/graph/internal/installedTargetBoundary";
 
-interface Peer {
-  alive(): boolean;
-}
-interface Internals {
-  state: { child?: Peer; pending: Map<number, unknown> };
-  artifacts?: { file: string | null };
-}
+// The built declarations leave out the types of private members, so the sources
+// name them, and the compiler names a member that is gone.
+type State = Source["state"];
+type Peer = NonNullable<State["child"]>;
 
 /** Poll actual child exit while retaining only the handle this case owns. */
 async function exited(peer: Peer): Promise<void> {
   const deadline = Date.now() + 5_000;
-  while (peer.alive()) {
+  while (peer.exit === undefined) {
     assert.ok(Date.now() < deadline, "owned native graph child did not exit");
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
 
 /** Wait for artifact checks to admit a pending native request. */
-async function active(owner: Internals): Promise<Peer> {
+async function active(state: State): Promise<Peer> {
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
-    if (owner.state.pending.size === 1 && owner.state.child !== undefined)
-      return owner.state.child;
+    if (state["pending"].size === 1 && state["child"] !== undefined)
+      return state["child"];
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
   assert.fail("native request did not acquire pending ownership");
@@ -69,7 +67,7 @@ export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
     tsconfig: "tsconfig.json",
     binary: target.binary,
   });
-  const owner = session as unknown as Internals;
+  const state: State = session["state"];
   const peers = new Set<Peer>();
   const primaryFailures: unknown[] = [];
   try {
@@ -80,13 +78,14 @@ export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
       )["tsconfig.json"]!,
     );
     const first = await session.graph();
-    peers.add(owner.state.child!);
+    peers.add(state["child"]!);
     assert.ok(
       first.nodes.some((node) => node.name === "NativeResidentControl"),
     );
     assert.equal(await session.graph(), first);
+    const artifacts: Source["artifacts"] = session["artifacts"];
     assert.equal(
-      owner.artifacts?.file,
+      artifacts?.file,
       null,
       "no-publisher discovery did not resolve an empty artifact answer",
     );
@@ -94,7 +93,7 @@ export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
     const controller = new AbortController();
     const aborted = session.graph({ signal: controller.signal });
     void aborted.catch(() => undefined);
-    const old = await active(owner);
+    const old = await active(state);
     peers.add(old);
     controller.abort({
       toString(): string {
@@ -107,8 +106,8 @@ export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
     assert.ok(
       recovered.nodes.some((node) => node.name === "NativeResidentControl"),
     );
-    assert.notEqual(owner.state.child, old);
-    peers.add(owner.state.child!);
+    assert.notEqual(state["child"], old);
+    peers.add(state["child"]!);
 
     let activeSettlements = 0;
     let queuedSettlements = 0;
@@ -116,7 +115,7 @@ export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
       activeSettlements++;
     });
     void head.catch(() => undefined);
-    const current = await active(owner);
+    const current = await active(state);
     const queued = session.graph().finally(() => {
       queuedSettlements++;
     });
@@ -126,7 +125,7 @@ export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
     await assert.rejects(queued, /native session is closed/);
     assert.equal(activeSettlements, 1);
     assert.equal(queuedSettlements, 1);
-    assert.equal(owner.state.pending.size, 0);
+    assert.equal(state["pending"].size, 0);
     for (const result of await closure)
       if (result.status === "rejected") throw result.reason;
     await exited(current);
@@ -137,7 +136,7 @@ export async function case_ttscgraph_resident_adapter_owns_real_native_lifetime(
     throw error;
   } finally {
     const cleanupErrors: unknown[] = [];
-    if (owner.state.child !== undefined) peers.add(owner.state.child);
+    if (state["child"] !== undefined) peers.add(state["child"]);
     try {
       await session.close();
     } catch (error) {
