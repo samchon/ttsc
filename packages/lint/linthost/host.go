@@ -52,6 +52,9 @@ type program struct {
   workspaceConfigs      []string
   workspaceOwner        string
   workspaceUnknownRules []string
+  // unlintedPackages has one sentence for each reached sibling that the latest
+  // cycle did not lint because it could not read a file.
+  unlintedPackages []string
   // workspaceInputs maps each path workspace ownership consulted to its
   // observation; see consultedWorkspaceInputs.
   workspaceInputs map[string]string

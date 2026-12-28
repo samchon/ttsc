@@ -14,8 +14,11 @@ import (
 //
 //  1. Write one package per row with a tsconfig and the files it needs.
 //  2. Resolve the entry. Its configFile names the config that declared it.
-//  3. Require an error for a cycle, an unknown key, a broken manifest and a path
-//     that cannot be looked up. A package without an answer would pass unlinted.
+//  3. Require an error for a cycle, an unknown key, a broken own manifest, and an
+//     unread plugin before rules that another plugin entry or the manifest names.
+//  4. Require the name of the unread file, and no error, for a package that is
+//     only left unlinted: a broken manifest of a plugin, and paths that no system
+//     looks up. A package that says nothing about lint names no file.
 //
 // @evidence contracts/testing.md#behavioral-verification The resolver reads real files and returns the entry the sibling's rules load from.
 // @evidence contracts/testing.md#independent-expectations Each declaration carries its own configFile, so the answer names the config that won.
@@ -33,7 +36,9 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     // want is the configFile of the entry, "none" without one, and "off" for a
     // package that does not lint.
     want string
-    fail string
+    // unread is a part of the reason an "off" package names, "" without one.
+    unread string
+    fail   string
   }{
     {name: "its own entry", want: "own", files: map[string]string{"tsconfig.json": declares("own"), "package.json": depends}},
     {name: "its manifest", want: "none", files: map[string]string{"tsconfig.json": `{}`, "package.json": depends}},
@@ -129,12 +134,21 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
       "tool/package.json": `{"name":"other"}`,
       "tool/index.js":     "",
     }},
-    {name: "a file of a package with a broken manifest", fail: "parse ", files: map[string]string{
+    {name: "a file of a package with a broken manifest", want: "off", unread: "parse ", files: map[string]string{
       "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool/index.js"}]}}`,
       "tool/package.json": `{`,
       "tool/index.js":     "",
     }},
-    {name: "a path that no system looks up", fail: "read ", files: map[string]string{
+    {name: "a broken plugin beside a dependency", fail: "parse ", files: map[string]string{
+      "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool"}]}}`,
+      "package.json":      depends,
+      "tool/package.json": `{`,
+    }},
+    {name: "a broken plugin before an entry", fail: "parse ", files: map[string]string{
+      "tsconfig.json":     `{"compilerOptions":{"plugins":[{"transform":"./tool"},{"transform":"@ttsc/lint"}]}}`,
+      "tool/package.json": `{`,
+    }},
+    {name: "a path that no system looks up", want: "off", unread: "read ", files: map[string]string{
       "tsconfig.json": `{"compilerOptions":{"plugins":[{"transform":"./tool\u0000"}]}}`,
     }},
   } {
@@ -142,7 +156,7 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     for name, content := range row.files {
       writeFile(t, filepath.Join(directory, filepath.FromSlash(name)), content)
     }
-    entry, enabled, err := resolveSiblingLintPlugin(
+    entry, unread, err := resolveSiblingLintPlugin(
       filepath.Join(directory, "tsconfig.json"), newConsultedWorkspaceInputs(nil), map[string]tsconfigPluginsResult{},
     )
     if row.fail != "" {
@@ -154,7 +168,7 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     got := "off"
     if err != nil {
       got = err.Error()
-    } else if enabled {
+    } else if entry != nil {
       got = "none"
       if configFile, ok := entry.Config["configFile"].(string); ok {
         got = configFile
@@ -163,10 +177,14 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     if got != row.want {
       t.Errorf("%s: entry = %s, want %s", row.name, got, row.want)
     }
+    if (unread != nil) != (row.unread != "") || unread != nil && !strings.HasPrefix(unread.Error(), row.unread) {
+      t.Errorf("%s: unread = %v, want %q", row.name, unread, row.unread)
+    }
   }
 
   // The package of a sibling is asked for by its folder alone.
-  if declares, err := packageManifestDeclaresLint("no\x00folder", newConsultedWorkspaceInputs(nil)); declares || err == nil {
-    t.Errorf("a folder that no system looks up: declares %t with %v, want an error", declares, err)
+  declared, unread, err := packageManifestDeclaresLint("no\x00folder", newConsultedWorkspaceInputs(nil))
+  if declared || err != nil || unread == nil || !strings.Contains(unread.Error(), "package.json") {
+    t.Errorf("a folder that no system looks up: declares %t, unread %v, error %v, want its package.json unread", declared, unread, err)
   }
 }

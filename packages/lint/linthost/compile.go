@@ -555,6 +555,7 @@ func runProject(opts *subcommandOpts) (code int) {
   }
   printLintDiagnosticsTiming(opts.stdout, opts.diagnostics, diagnosticsTiming)
   warnUnknownRules(opts.stderr, prog.unknownRules(engine))
+  warnUnlintedPackages(opts.stderr, prog.unlintedPackages)
   var errCount int
   opts.diagnosticReport.Report(opts.stderr, func(w io.Writer) {
     errCount = shimdw.FormatMixedDiagnostics(w, astDiags, lintDiags, opts.cwd)
@@ -932,6 +933,14 @@ func warnUnknownRules(w io.Writer, unknown []string) {
   }
 }
 
+// warnUnlintedPackages writes one warning line for each sibling package that a
+// cycle left out because it could not read a file.
+func warnUnlintedPackages(w io.Writer, unlinted []string) {
+  for _, sentence := range unlinted {
+    fmt.Fprintf(w, "@ttsc/lint: %s\n", sentence)
+  }
+}
+
 // collectDiagnostics collects tsgo typecheck diagnostics and lint findings
 // for the shared renderer. FormatMixedDiagnostics establishes one source
 // order across those independent producer slices.
@@ -957,7 +966,7 @@ func collectScopedDiagnostics(prog *program, engine *Engine, delegateWorkspace b
 
 // collectProjectLint lints every source of the Program with the project's rules.
 func collectProjectLint(prog *program, engine *Engine) []*Finding {
-  prog.workspaceUnknownRules = nil
+  prog.workspaceUnknownRules, prog.unlintedPackages = nil, nil
   prog.cycleMemo = &cycleMemo{targets: prog.importTargets, inputs: prog.inputReader}
   defer func() { prog.cycleMemo = nil }()
   return prog.runLintCycle(engine)
@@ -967,7 +976,7 @@ func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, re
   if !delegateWorkspace {
     return collectProjectLint(prog, engine), nil
   }
-  prog.workspaceUnknownRules = nil
+  prog.workspaceUnknownRules, prog.unlintedPackages = nil, nil
   prog.cycleMemo = &cycleMemo{targets: prog.importTargets, inputs: prog.inputReader}
   defer func() { prog.cycleMemo = nil }()
   // Only an implicit implementation import can move lint to another project.

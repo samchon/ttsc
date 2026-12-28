@@ -18,6 +18,8 @@ import (
 // LoadedProgramCheck holds the lint diagnostics and consulted workspace
 // boundaries from a check that borrows its Program. The caller owns the
 // compiler diagnostics and decides when to release the borrowed generation.
+// UnlintedPackages has one sentence for each workspace package whose sources were
+// not linted because a file could not be read. The host shows it as a warning.
 //
 // @evidence contracts/common.md#principled-implementation Findings and workspace selection belong to one lint cycle over the borrowed Program.
 // @evidence contracts/common.md#clear-and-simple-design The result retains findings and workspace selection together for the host that requested both.
@@ -30,6 +32,7 @@ import (
 type LoadedProgramCheck struct {
   Diagnostics      []*shimdw.LintDiagnostic
   UnknownRules     []string
+  UnlintedPackages []string
   WorkspaceOwner   string
   WorkspaceConfigs []string
   WorkspaceInputs  map[string]string
@@ -346,6 +349,7 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
   return LoadedProgramCheck{
     Diagnostics:      findingsToLintDiagnostics(findings),
     UnknownRules:     prog.unknownRules(engine),
+    UnlintedPackages: prog.unlintedPackages,
     WorkspaceOwner:   prog.workspaceOwner,
     WorkspaceConfigs: prog.workspaceConfigs,
     WorkspaceInputs:  prog.workspaceInputs,

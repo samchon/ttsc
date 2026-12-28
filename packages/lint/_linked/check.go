@@ -43,7 +43,7 @@ func (check) CheckDiagnostics(program *driver.Program, context driver.PluginCont
   if err != nil {
     return failed(err)
   }
-  diagnostics := make([]driver.Diagnostic, 0, len(result.Diagnostics)+len(result.UnknownRules))
+  diagnostics := make([]driver.Diagnostic, 0, len(result.Diagnostics)+len(result.UnknownRules)+len(result.UnlintedPackages))
   for _, diagnostic := range result.Diagnostics {
     source, _ := diagnostic.File().(*shimast.SourceFile)
     severity := driver.SeverityWarning
@@ -54,6 +54,9 @@ func (check) CheckDiagnostics(program *driver.Program, context driver.PluginCont
   }
   for _, rule := range result.UnknownRules {
     diagnostics = append(diagnostics, driver.Diagnostic{Severity: driver.SeverityWarning, Message: fmt.Sprintf("@ttsc/lint: ignoring unknown rule %q", rule)})
+  }
+  for _, sentence := range result.UnlintedPackages {
+    diagnostics = append(diagnostics, driver.Diagnostic{Severity: driver.SeverityWarning, Message: "@ttsc/lint: " + sentence})
   }
   return diagnostics
 }

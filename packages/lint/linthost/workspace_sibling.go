@@ -157,8 +157,11 @@ func loadSiblings(
     if len(siblings[config]) == 0 {
       continue
     }
-    entry, enabled, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
-    if err != nil || !enabled {
+    entry, unread, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
+    if unread != nil {
+      prog.unlintedPackages = append(prog.unlintedPackages, fmt.Sprintf("the sources of %s are not linted: %v", config, unread))
+    }
+    if entry == nil {
       // Leave the state for finishLintCycle to release with the other
       // packages that no longer own their cached findings (#3300).
       delete(prog.reachedSiblings, config)
@@ -520,12 +523,16 @@ func recordConfigWorkspaceDependencies(consulted *consultedWorkspaceInputs, depe
 //  2. Otherwise inspect sibling's nearest package.json (dependencies,
 //     devDependencies, optionalDependencies, peerDependencies) for @ttsc/lint.
 //
+// The entry is nil for a sibling that does not lint. Beside such a nil, unread
+// names a file that could have said otherwise. A file that could have named
+// other rules for a sibling that does lint is an error instead.
+//
 // Siblings often extend one base, so completed keeps what every config declared.
 func resolveSiblingLintPlugin(
   siblingConfig string,
   consulted *consultedWorkspaceInputs,
   completed map[string]tsconfigPluginsResult,
-) (*PluginEntry, bool, error) {
+) (entry *PluginEntry, unread error, err error) {
   resolved, err := readTsconfigPlugins(
     siblingConfig,
     consulted,
@@ -533,46 +540,55 @@ func resolveSiblingLintPlugin(
     completed,
   )
   if err != nil {
-    return nil, false, err
+    return nil, nil, err
   }
   for _, item := range resolved.plugins {
     transform, ok := item.config["transform"].(string)
     if !ok || strings.TrimSpace(transform) == "" {
       continue
     }
-    lints, err := isLintPluginTransform(transform, item.baseDir, consulted)
-    if err != nil {
-      return nil, false, err
-    }
+    lints, failed := isLintPluginTransform(transform, item.baseDir, consulted)
     if !lints {
+      if unread == nil {
+        unread = failed
+      }
       continue
     }
     if enabled, ok := item.config["enabled"].(bool); ok && !enabled {
-      return nil, false, nil
+      return nil, unread, nil
+    }
+    if unread != nil {
+      return nil, nil, fmt.Errorf("@ttsc/lint: %w", unread)
     }
     if err := validateSiblingLintPluginEntry(item.config); err != nil {
-      return nil, false, err
+      return nil, nil, err
     }
     return &PluginEntry{
       Name:   "@ttsc/lint",
       Stage:  "check",
       Config: item.config,
-    }, true, nil
+    }, nil, nil
   }
 
   // No explicit @ttsc/lint entry in tsconfig.json; check nearest package.json.
-  hasLintDep, err := packageManifestDeclaresLint(filepath.Dir(siblingConfig), consulted)
+  hasLintDep, failed, err := packageManifestDeclaresLint(filepath.Dir(siblingConfig), consulted)
   if err != nil {
-    return nil, false, err
+    return nil, nil, err
   }
   if !hasLintDep {
-    return nil, false, nil
+    if unread == nil {
+      unread = failed
+    }
+    return nil, unread, nil
+  }
+  if unread != nil {
+    return nil, nil, fmt.Errorf("@ttsc/lint: %w", unread)
   }
   return &PluginEntry{
     Name:   "@ttsc/lint",
     Stage:  "check",
     Config: map[string]any{},
-  }, true, nil
+  }, nil, nil
 }
 
 func validateSiblingLintPluginEntry(entry map[string]any) error {
@@ -591,9 +607,9 @@ func validateSiblingLintPluginEntry(entry map[string]any) error {
 }
 
 // isLintPluginTransform reports whether a transform names @ttsc/lint, by its
-// package or by a path into it. A package that cannot be read is an error, since
-// the sibling would otherwise pass without its rules.
-func isLintPluginTransform(transform, baseDir string, consulted *consultedWorkspaceInputs) (bool, error) {
+// package or by a path into it. Beside a false, unread is the first file that
+// could not be read on the way to the answer.
+func isLintPluginTransform(transform, baseDir string, consulted *consultedWorkspaceInputs) (lints bool, unread error) {
   normalized := strings.ReplaceAll(strings.TrimSpace(transform), "\\", "/")
   if normalized == "@ttsc/lint" || strings.HasPrefix(normalized, "@ttsc/lint/") {
     return true, nil
@@ -608,42 +624,47 @@ func isLintPluginTransform(transform, baseDir string, consulted *consultedWorksp
   }
   resolved = filepath.Clean(resolved)
   start := resolved
-  if info, err := consulted.Stat(resolved); err != nil && !absentInput(err) {
-    return false, fmt.Errorf("@ttsc/lint: read %s: %w", resolved, err)
-  } else if err != nil || !info.IsDir() {
+  info, err := consulted.Stat(resolved)
+  if err != nil || !info.IsDir() {
     start = filepath.Dir(resolved)
+  }
+  if err != nil && !absentInput(err) {
+    unread = fmt.Errorf("read %s: %w", resolved, err)
   }
   for dir := start; ; dir = filepath.Dir(dir) {
     var manifest struct {
       Name string `json:"name"`
     }
     found, err := readSiblingManifest(filepath.Join(dir, "package.json"), packagemanifest.Unmarshal, &manifest, consulted)
-    if err != nil || found {
-      return manifest.Name == "@ttsc/lint", err
+    if found && err == nil && manifest.Name == "@ttsc/lint" {
+      return true, nil
     }
-    if dir == filepath.Dir(dir) {
-      return false, nil
+    if unread == nil {
+      unread = err
+    }
+    if found || dir == filepath.Dir(dir) {
+      return false, unread
     }
   }
 }
 
-// readSiblingManifest decodes the manifest at path into manifest. It reports
-// false when no file stands there, and an error when that cannot be told or the
-// file has no answer.
-func readSiblingManifest(path string, unmarshal func([]byte, any) error, manifest any, consulted *consultedWorkspaceInputs) (bool, error) {
+// readSiblingManifest decodes the manifest at path into manifest and reports
+// whether a file stands there. An error beside a true means that the file has
+// no answer, and beside a false that no one can tell whether it exists.
+func readSiblingManifest(path string, unmarshal func([]byte, any) error, manifest any, consulted *consultedWorkspaceInputs) (found bool, err error) {
   info, err := consulted.Stat(path)
   if err != nil && !absentInput(err) {
-    return false, fmt.Errorf("@ttsc/lint: read %s: %w", path, err)
+    return false, fmt.Errorf("read %s: %w", path, err)
   }
   if err != nil || !info.Mode().IsRegular() {
     return false, nil
   }
   data, err := consulted.ReadFile(path)
   if err != nil {
-    return false, fmt.Errorf("@ttsc/lint: read %s: %w", path, err)
+    return true, fmt.Errorf("read %s: %w", path, err)
   }
   if err := unmarshal(data, manifest); err != nil {
-    return false, fmt.Errorf("@ttsc/lint: parse %s: %w", path, err)
+    return true, fmt.Errorf("parse %s: %w", path, err)
   }
   return true, nil
 }
@@ -669,7 +690,10 @@ func (m siblingPackageManifest) declaresLint() bool {
   return false
 }
 
-func packageManifestDeclaresLint(pkgDir string, consulted *consultedWorkspaceInputs) (bool, error) {
+// packageManifestDeclaresLint reports whether the package in pkgDir depends on
+// @ttsc/lint. Beside a false, unread is the first manifest whose existence could
+// not be told. A manifest that exists and has no answer is an error.
+func packageManifestDeclaresLint(pkgDir string, consulted *consultedWorkspaceInputs) (declares bool, unread error, err error) {
   dir := filepath.Clean(pkgDir)
   for _, candidate := range []struct {
     name      string
@@ -680,11 +704,20 @@ func packageManifestDeclaresLint(pkgDir string, consulted *consultedWorkspaceInp
   } {
     var manifest siblingPackageManifest
     found, err := readSiblingManifest(filepath.Join(dir, candidate.name), candidate.unmarshal, &manifest, consulted)
-    if err != nil || found {
-      return manifest.declaresLint(), err
+    if found && err != nil {
+      return false, nil, fmt.Errorf("@ttsc/lint: %w", err)
+    }
+    if found && manifest.declaresLint() {
+      return true, nil, nil
+    }
+    if unread == nil {
+      unread = err
+    }
+    if found {
+      break
     }
   }
-  return false, nil
+  return false, unread, nil
 }
 
 type tsconfigPluginItem struct {

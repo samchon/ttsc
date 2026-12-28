@@ -606,7 +606,7 @@ func (s *residentCheckState) run(
   // no Program inputs. Only its index can stand, see workspaceOwnership.
   if s.program != nil {
     s.program.workspaceOwner, s.program.workspaceConfigs, s.program.workspaceInputs = "", nil, nil
-    s.program.workspaceUnknownRules = nil
+    s.program.workspaceUnknownRules, s.program.unlintedPackages = nil, nil
   }
 
   engine, _, err := s.acquireEngine(&opts)
@@ -695,6 +695,7 @@ func (s *residentCheckState) run(
     )
   }
   warnUnknownRules(&stderr, unknown)
+  warnUnlintedPackages(&stderr, s.program.unlintedPackages)
   status := 0
   if count := shimdw.FormatMixedDiagnostics(
     &stderr,
