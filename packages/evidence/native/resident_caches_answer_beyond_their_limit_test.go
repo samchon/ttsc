@@ -51,7 +51,7 @@ func TestResidentCachesAnswerBeyondTheirLimit(t *testing.T) {
 
   sources := []*shimast.SourceFile{}
   for index := range 3 {
-    sources = append(sources, parseTestSource("/work/src/"+decimal(index)+".ts", "export interface IUnit {}\n"))
+    sources = append(sources, parseTestSourceFile(t, "src/"+decimal(index)+".ts", "export interface IUnit {}\n"))
   }
   address := populationBase{}.addressOf("src/unit.ts")
 

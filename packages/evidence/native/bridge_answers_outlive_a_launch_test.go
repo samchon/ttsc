@@ -29,7 +29,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run over real files with one supplied process. Each launch compares the documents that were asked for and the units that arrived, and the last step lists the store.
  * @evidence contracts/testing.md#independent-expectations The documents a process is due for are literals of the step. The units are derived from the bytes on disk, so an answer of an earlier state differs.
- * @evidence contracts/testing.md#distinguishing-cases Documents of one project beyond the limit all stay, while answers written one by one release the oldest. An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable, one of the same size, each variable that selects modules and each kind of NODE_OPTIONS move separately. Another loader and another project of the installation find nothing. A refusal, a URL, an incomplete observation, a shim, a damaged file and an outcome with other fields are asked in every launch.
+ * @evidence contracts/testing.md#distinguishing-cases Answers written one by one beyond the limit release the oldest. An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable, one of the same size, each variable that selects modules and each kind of NODE_OPTIONS move separately. Another loader and another project of the installation find nothing. A refusal, a URL, an incomplete observation, a shim, a damaged file and an outcome with other fields are asked in every launch.
  * @evidence contracts/testing.md#execution-ownership TestBridgeAnswersOutliveALaunch owns one temporary installation and starts nothing. The clock is a variable of the case.
  */
 func TestBridgeAnswersOutliveALaunch(t *testing.T) {
@@ -73,7 +73,9 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     return observed
   }
   orders := func() string { return swaggerContentDigest(root, "orders.yaml") }
-  schemaDigest := func() string { return prismaContentDigest(root, []string{"prisma/a.prisma"}, newPrismaCapture(evidenceSession{})) }
+  schemaDigest := func() string {
+    return prismaContentDigest(root, []string{"prisma/a.prisma"}, newPrismaCapture(evidenceSession{}))
+  }
   // operationDigest is what the process says of a document's one operation.
   operationDigest := func(source string) string {
     if source == "b.json" {
@@ -295,21 +297,6 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
   launch("a new answer", "schema")
   if found := names(); len(found) != 5 || !slices.Contains(found, "of-another-project") || slices.Contains(found, ".ttsc-staging-1") || slices.Contains(found, "unused") {
     t.Errorf("the store holds %q", found)
-  }
-  clock = clock.Add(time.Second)
-  outcomes := map[string]any{}
-  for index := range bridgeAnswersLimit + 1 {
-    outcomes["one project "+decimal(index)] = swaggerDocumentOutcome{}
-  }
-  openBridgeAnswers(bridge, swaggerBridge, root).keep(observe(), outcomes)
-  lost := 0
-  for documents := range outcomes {
-    if !openBridgeAnswers(bridge, swaggerBridge, root).find(documents, &swaggerDocumentOutcome{}) {
-      lost++
-    }
-  }
-  if lost != 0 {
-    t.Errorf("%d documents of one project lost their answers", lost)
   }
   for index := range bridgeAnswersLimit + 1 {
     clock = clock.Add(time.Second)

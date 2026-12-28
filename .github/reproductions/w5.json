@@ -51,7 +51,7 @@
   {
     "issue": 3587,
     "tests": [
-      "packages/evidence/native/bridge_answers_outlive_a_launch_test.go"
+      "packages/evidence/native/every_document_of_a_project_keeps_its_answer_test.go"
     ],
     "failures": ["documents of one project lost their answers"]
   },
