@@ -57,6 +57,7 @@ export async function test_watch_topology_follows_the_path_of_a_replaced_declare
           watch.changes.filter((change) => change.kind !== "project"),
           [],
         );
+        assert.equal(watch.topologyChanges, 0);
       } finally {
         watch.close();
       }

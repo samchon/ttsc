@@ -51,6 +51,12 @@ export async function test_watch_topology_promotes_a_declared_root_when_its_ance
     assert.deepEqual(watch.inputRoots, [path.join(outside, "a")]);
     await watch.topology.whenIdle();
     await watch.editInput(lower, "promoted edit\n");
+
+    assert.deepEqual(
+      watch.changes.filter((change) => change.kind !== "project"),
+      [],
+    );
+    assert.equal(watch.topologyChanges, 0);
   } finally {
     watch.close();
   }

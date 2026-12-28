@@ -38,6 +38,12 @@ export async function test_watch_topology_lets_go_of_a_declaration_that_left(): 
     watch.declare([next]);
     assert.deepEqual(await watch.edit(former, "removed\n"), []);
     await watch.editInput(next, "next\n");
+
+    assert.deepEqual(
+      watch.changes.filter((change) => change.kind !== "project"),
+      [],
+    );
+    assert.equal(watch.topologyChanges, 0);
   } finally {
     watch.close();
   }
