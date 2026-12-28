@@ -12,6 +12,8 @@ import (
   "sync"
   "syscall"
   "time"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
 )
 
 const evidenceTraceLimit = 256 * 1024 * 1024
@@ -263,7 +265,7 @@ func (trace *evidenceBridgeTrace) preparationFailure(err error) {
 // Signal is read only when the native Sys value exposes supported signal
 // methods. Unavailable authority is distinct from an observed nonsignal exit;
 // native ProcessState text is retained without parsing it into a guessed signal.
-func (trace *evidenceBridgeTrace) result(command *exec.Cmd, stdout *limitedBuffer, stderr *limitedBuffer,
+func (trace *evidenceBridgeTrace) result(command *exec.Cmd, stdout *childprocess.Buffer, stderr *childprocess.Buffer,
   start time.Time, end time.Time, runErr error, parseOutcome string, parseErr error,
   documents []string, problems []string,
 ) {

@@ -22,6 +22,9 @@ import (
 //go:embed bridge.cjs
 var evidenceBridgeProgram string
 
+// errOutputLimit ends the copy of a stream that outgrew what a bridge keeps.
+var errOutputLimit = errors.New("process output exceeded its limit")
+
 // evidenceBridge is one JavaScript loader of @ttsc/evidence that the graph asks
 // through a Node.js process, because the parser it wraps exists only there.
 type evidenceBridge struct {
@@ -104,8 +107,8 @@ func (bridge evidenceBridge) ask(
   command.Dir = root
   // JSON has no line break outside its strings, and escapes those inside.
   command.Stdin = bytes.NewReader(append(append(input, '\n'), resolutioninputs.Recorder...))
-  stdout := &limitedBuffer{Limit: bridge.outputLimit}
-  stderr := &limitedBuffer{Limit: bridge.errorLimit}
+  stdout := &childprocess.Buffer{Limit: bridge.outputLimit, Refusal: errOutputLimit}
+  stderr := &childprocess.Buffer{Limit: bridge.errorLimit, Refusal: errOutputLimit}
   command.Stdout = stdout
   command.Stderr = stderr
   start := trace.attempt(command)

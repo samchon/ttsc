@@ -1,8 +1,6 @@
 package evidence
 
 import (
-  "bytes"
-  "errors"
   "net/url"
   "os"
   "regexp"
@@ -428,33 +426,3 @@ func redactSwaggerError(source string, message string) string {
   message = strings.ReplaceAll(message, source, displaySwaggerSource(source))
   return swaggerErrorURL.ReplaceAllStringFunc(message, displaySwaggerSource)
 }
-
-// errOutputLimit ends the copy of a stream that outgrew its limitedBuffer.
-var errOutputLimit = errors.New("process output exceeded its limit")
-
-// limitedBuffer keeps the first Limit bytes of a stream and refuses the rest.
-type limitedBuffer struct {
-  // kept is no embedded field: its ReadFrom and WriteString, which io.Copy and
-  // io.WriteString prefer, would let every byte past the limit.
-  kept  bytes.Buffer
-  Limit int
-  // Exceeded observes the existing failure boundary without changing its bytes
-  // or return error. A captured prefix cannot be a complete wire observation.
-  Exceeded bool
-}
-
-func (buffer *limitedBuffer) Write(content []byte) (int, error) {
-  if buffer.kept.Len()+len(content) > buffer.Limit {
-    buffer.Exceeded = true
-    remaining := buffer.Limit - buffer.kept.Len()
-    if remaining > 0 {
-      _, _ = buffer.kept.Write(content[:remaining])
-    }
-    return len(content), errOutputLimit
-  }
-  return buffer.kept.Write(content)
-}
-
-func (buffer *limitedBuffer) Bytes() []byte { return buffer.kept.Bytes() }
-
-func (buffer *limitedBuffer) String() string { return buffer.kept.String() }

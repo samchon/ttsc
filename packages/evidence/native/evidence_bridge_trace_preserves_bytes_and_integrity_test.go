@@ -7,12 +7,14 @@ import (
   "path/filepath"
   "strconv"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/childprocess"
 )
 
 /**
  * Verifies the private observer preserves raw bytes and reports capture limits.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the actual private capture/record writer over an owned scratch stream. Exact whitespace-bearing JSON bytes survive without reconstruction. The maintained limitedBuffer overflow keeps its original prefix/count/error and is captured as too-large; an occupied payload destination reports IO-failed. The authored near-budget boundary refuses even an empty payload and emits an integrity event.
+ * @evidence contracts/testing.md#behavioral-verification Calls the actual private capture/record writer over an owned scratch stream. Exact whitespace-bearing JSON bytes survive without reconstruction. The overflow of a childprocess.Buffer keeps its original prefix/count/error and is captured as too-large; an occupied payload destination reports IO-failed. The authored near-budget boundary refuses even an empty payload and emits an integrity event.
  * @evidence contracts/testing.md#independent-expectations Literal bytes, a two-byte product buffer limit and an authored exhausted accounting state establish expectations independently of the trace output. The stream envelope must retain schema1, actual writer PID, fixture instance and core invocation native-unit:7; payload filenames retain ordinal7. No parser DTO is used as actual bridge proof, and the near-budget state is not a measured 256MiB stress run.
  * @evidence contracts/testing.md#distinguishing-cases Complete capture contrasts with product overflow, payload IO refusal and depleted writer budget. Empty bytes still cost one file identity, so exhausted accounting cannot create unlimited empty files. Actual command execution, lookup pairing, opt-in initialization, native/Node digest agreement and lifecycle joins remain E consumer contributions.
  * @evidence contracts/testing.md#execution-ownership TestEvidenceBridgeTracePreservesBytesAndIntegrity is one selectable native Go entry with four synchronous named cases. Each directly owns a writer fixture and t.TempDir, calls maintained file/buffer operations in-process and parses the actual resulting event stream. It starts no Node child, product host, installation or build and changes no process-global trace/cache state. Runtime and actual E connection remain separate verification.
@@ -33,7 +35,7 @@ func TestEvidenceBridgeTracePreservesBytesAndIntegrity(t *testing.T) {
       expected := "complete"
       switch name {
       case "product-overflow":
-        buffer := &limitedBuffer{Limit: 2}
+        buffer := &childprocess.Buffer{Limit: 2, Refusal: errOutputLimit}
         count, err := buffer.Write([]byte("abcdef"))
         if count != 6 || err == nil || buffer.String() != "ab" || !buffer.Exceeded {
           t.Fatalf("product buffer must keep its original count/prefix/error: %d %v %q", count, err, buffer.String())
