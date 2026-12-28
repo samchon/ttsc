@@ -22,12 +22,16 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentModel } from "./TtscBenchmarkGraphAgentModel.ts";
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
+import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
+import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import type { ITtscBenchmarkAgentSample } from "./structures/ITtscBenchmarkAgentSample.ts";
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
 import { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenchmarkGraphWebsiteAgentCell.ts";
+import type { ITtscBenchmarkPublishedSample } from "./structures/ITtscBenchmarkPublishedSample.ts";
 
 /**
  * Runs the complete graph-agent benchmark while keeping its executable a
@@ -40,6 +44,9 @@ import { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenchmark
  * `TtscBenchmarkConstant` instead and are unaffected either way.
  */
 export namespace TtscBenchmarkGraphRunner {
+  const { isRecord } = TtscBenchmarkObject;
+  const { median } = TtscBenchmarkNumber;
+
   /**
    * Parses the current process arguments and executes one graph benchmark
    * invocation.
@@ -75,15 +82,6 @@ export namespace TtscBenchmarkGraphRunner {
       >;
     }
 
-    type PublishedSampleKey = (typeof PUBLISHED_SAMPLE_KEYS)[number];
-    type PublishedSample = Record<string, unknown> &
-      Partial<Pick<ITtscBenchmarkAgentSample, PublishedSampleKey>>;
-
-    interface IPublishedSamples {
-      baseline: PublishedSample[];
-      graph: PublishedSample[];
-    }
-
     interface IWebsiteCell extends ITtscBenchmarkGraphWebsiteAgentCell {
       daemon: boolean;
       effort?: string;
@@ -93,7 +91,7 @@ export namespace TtscBenchmarkGraphRunner {
       question?: string;
       questionSha256?: string;
       runs: number;
-      samples: IPublishedSamples;
+      samples: ITtscBenchmarkPublishedSample.Arms;
       tool: BenchmarkTool;
       toolSetupMs?: number;
     }
@@ -215,25 +213,6 @@ export namespace TtscBenchmarkGraphRunner {
     /** Every language serena's project interview offers, declined. */
     const SERENA_DECLINE_ALL = "n\n".repeat(80);
     const TOOL_BASELINE = "baseline";
-    const PUBLISHED_SAMPLE_KEYS = [
-      "tokens",
-      "cached",
-      "reasoning",
-      "turns",
-      "tools",
-      "reads",
-      "grep",
-      "shell",
-      "web",
-      "graph",
-      "other",
-      "sourceTouches",
-      "shellSource",
-      "cost",
-      "durMs",
-      "run",
-      "attempts",
-    ] as const satisfies readonly (keyof ITtscBenchmarkAgentSample)[];
 
     // Each fixture is the `graph` branch of its benchmark repo, cloned and installed
     // by this runner alone. The graph benchmark used to measure the `ttsc` branch the
@@ -282,7 +261,7 @@ export namespace TtscBenchmarkGraphRunner {
       "--runs",
     );
     const runs = String(runCount);
-    const maxRunRetries = parseNonNegativeInteger(
+    const maxRunRetries = TtscBenchmarkNumber.parseNonNegative(
       parsed.values["max-run-retries"] ?? "4",
       "--max-run-retries",
     );
@@ -456,39 +435,6 @@ export namespace TtscBenchmarkGraphRunner {
       return auditPath;
     }
 
-    // agentLabel turns a concrete model into a stable, harness-qualified cell label:
-    // the agent that ran it plus the model tier, with the churny version number
-    // dropped so a release does not fork the grid. The tier keeps every non-numeric
-    // token of the id, so family and size survive without a hardcoded size list:
-    // gpt-5.5 -> codex-gpt, gpt-5.4-mini -> codex-gpt-mini, gpt-6-nano ->
-    // codex-gpt-nano. Claude CLI aliases are normalized to the stable Claude Code
-    // tier, while the exact published id stays in modelVersion.
-    function agentLabel(resolvedModel: string): string {
-      if (
-        resolvedModel === "sonnet" ||
-        resolvedModel.startsWith("claude-sonnet-")
-      )
-        return "claude-code-sonnet";
-      if (resolvedModel === "opus" || resolvedModel.startsWith("claude-opus-"))
-        return "claude-code-opus";
-      if (!resolvedModel.startsWith("gpt-"))
-        return `claude-code-${resolvedModel}`;
-      const tier = resolvedModel
-        .split("-")
-        .filter((token) => token && !/^[0-9.]+$/.test(token))
-        .join("-");
-      return `codex-${tier}`;
-    }
-
-    function modelVersionId(resolvedModel: string): string | undefined {
-      if (
-        resolvedModel.startsWith("claude-") ||
-        resolvedModel.startsWith("gpt-")
-      )
-        return resolvedModel;
-      return undefined;
-    }
-
     function runAgentCell({
       project,
       spec,
@@ -515,7 +461,7 @@ export namespace TtscBenchmarkGraphRunner {
       // grid and website stay stable as OpenAI bumps versions (gpt-5.5 -> gpt-5.6
       // overwrites the same cell instead of forking a new one). The precise id is
       // kept in modelVersion below.
-      const label = agentLabel(resolvedModel);
+      const label = TtscBenchmarkGraphAgentModel.label(resolvedModel);
       const logStem = `${project}-${branch}-${promptFamily}-${filenamePart(`${tool}-${label}`)}`;
       const args = [
         `--repo=${project}`,
@@ -571,8 +517,11 @@ export namespace TtscBenchmarkGraphRunner {
       const copyPath = path.join(outDir, `${logStem}.json`);
       writeJson(copyPath, data);
       const harnessName = codex ? "codex" : "claude-code";
-      const version = modelVersionId(
+      const version = TtscBenchmarkGraphAgentModel.versionId(
         data.modelVersion ?? data.model ?? resolvedModel,
+      );
+      const reportVersion = TtscBenchmarkGraphAgentModel.versionId(
+        data.modelVersion ?? resolvedModel,
       );
       const websiteRepo = ITtscBenchmarkGraphWebsiteAgentCell.parseRepo(
         data.repo ?? project,
@@ -597,7 +546,7 @@ export namespace TtscBenchmarkGraphRunner {
         daemon: false,
         runs: data.runs ?? Number(runs),
         question: data.question,
-        samples: sanitizeSamples(data.samples),
+        samples: TtscBenchmarkGraphAgentSample.publish(data.samples),
       };
       return {
         cell: {
@@ -607,13 +556,7 @@ export namespace TtscBenchmarkGraphRunner {
           ...(toolSetupMs != null ? { toolSetupMs } : {}),
           harness: harnessName,
           model: label,
-          ...(modelVersionId(data.modelVersion ?? resolvedModel)
-            ? {
-                modelVersion: modelVersionId(
-                  data.modelVersion ?? resolvedModel,
-                ),
-              }
-            : {}),
+          ...(reportVersion ? { modelVersion: reportVersion } : {}),
           promptFamily,
           repoDir,
           tsconfig: spec.tsconfig,
@@ -681,36 +624,6 @@ export namespace TtscBenchmarkGraphRunner {
       }
       fs.mkdirSync(path.dirname(websiteJson), { recursive: true });
       fs.writeFileSync(websiteJson, `${JSON.stringify(out)}\n`);
-    }
-
-    function sanitizeSamples(
-      samples: Record<
-        ITtscBenchmarkAgentSample.Arm,
-        ITtscBenchmarkAgentSample[]
-      >,
-    ): IPublishedSamples {
-      return {
-        baseline: (samples?.baseline ?? [])
-          .filter(validMeasuredSample)
-          .map(sanitizeSample),
-        graph: (samples?.graph ?? [])
-          .filter(validMeasuredSample)
-          .map(sanitizeSample),
-      };
-    }
-
-    function validMeasuredSample(sample: ITtscBenchmarkAgentSample): boolean {
-      return Number(sample?.tokens ?? 0) > 0 && sample.ok !== false;
-    }
-
-    function sanitizeSample(
-      sample: ITtscBenchmarkAgentSample,
-    ): PublishedSample {
-      const out: PublishedSample = {};
-      for (const key of PUBLISHED_SAMPLE_KEYS) {
-        if (sample[key] !== undefined) out[key] = sample[key];
-      }
-      return out;
     }
 
     function ensureCodegraphIndex(
@@ -1211,19 +1124,15 @@ export namespace TtscBenchmarkGraphRunner {
       );
     }
 
-    function isPublishedSamples(value: unknown): value is IPublishedSamples {
+    function isPublishedSamples(
+      value: unknown,
+    ): value is ITtscBenchmarkPublishedSample.Arms {
       return (
         isRecord(value) &&
         Array.isArray(value.baseline) &&
         value.baseline.every(isRecord) &&
         Array.isArray(value.graph) &&
         value.graph.every(isRecord)
-      );
-    }
-
-    function isRecord(value: unknown): value is Record<string, unknown> {
-      return (
-        typeof value === "object" && value !== null && !Array.isArray(value)
       );
     }
 
@@ -1256,9 +1165,7 @@ export namespace TtscBenchmarkGraphRunner {
       // tokens and zero tools, and lands in the table as a 96% saving the tool never
       // earned. Tokens alone cannot tell that apart from a model that answered in one
       // shot, so the run's own verdict is what counts it.
-      const valid = samples.filter(
-        (sample) => Number(sample?.tokens ?? 0) > 0 && sample?.ok !== false,
-      );
+      const valid = samples.filter(TtscBenchmarkGraphAgentSample.isMeasured);
       return {
         samples: samples.length,
         validSamples: valid.length,
@@ -1503,26 +1410,9 @@ export namespace TtscBenchmarkGraphRunner {
         .filter(Boolean);
     }
 
-    function parseNonNegativeInteger(value: string, label: string): number {
-      const out = Number(value);
-      if (!Number.isInteger(out) || out < 0) {
-        throw new Error(`${label} must be a non-negative integer`);
-      }
-      return out;
-    }
-
     function savedPct(baseline: number, value: number): number {
       if (!baseline) return 0;
       return Math.round((1 - value / baseline) * 100);
-    }
-
-    function median(values: readonly number[]): number {
-      if (values.length === 0) return 0;
-      const sorted = [...values].sort((a, b) => a - b);
-      const mid = Math.floor(sorted.length / 2);
-      return sorted.length % 2
-        ? sorted[mid]!
-        : (sorted[mid - 1]! + sorted[mid]!) / 2;
     }
 
     function timestamp(): string {

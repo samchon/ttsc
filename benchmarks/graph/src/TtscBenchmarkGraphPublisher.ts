@@ -33,8 +33,12 @@ import path from "node:path";
 
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
+import { TtscBenchmarkGraphAgentModel } from "./TtscBenchmarkGraphAgentModel.ts";
+import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
+import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenchmarkGraphWebsiteAgentCell.ts";
+import type { ITtscBenchmarkPublishedSample } from "./structures/ITtscBenchmarkPublishedSample.ts";
 
 /**
  * Publishes graph benchmark reports into the website's accumulated result set.
@@ -43,44 +47,7 @@ import { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenchmark
  * existing agent cell with a thinner sample set.
  */
 export namespace TtscBenchmarkGraphPublisher {
-  interface IPublishedSample {
-    tokens: number;
-    cached?: number;
-    reasoning?: number;
-    turns?: number;
-    tools?: number;
-    reads?: number;
-    grep?: number;
-    shell?: number;
-    web?: number;
-    graph?: number;
-    other?: number;
-    sourceTouches?: number;
-    shellSource?: number;
-    cost?: number;
-    durMs?: number;
-    run?: number;
-    attempts?: number;
-  }
-
-  interface IBenchmarkSamples {
-    baseline: IPublishedSample[];
-    graph: IPublishedSample[];
-  }
-
-  interface IStoredSamples {
-    baseline?: unknown[];
-    graph?: unknown[];
-  }
-
-  interface IStoredWebsiteAgentCell extends ITtscBenchmarkGraphWebsiteAgentCell {
-    [key: string]: unknown;
-    samples?: IStoredSamples;
-  }
-
-  interface IPublishedAgentCell extends IStoredWebsiteAgentCell {
-    samples: IBenchmarkSamples;
-  }
+  const { isRecord } = TtscBenchmarkObject;
 
   interface IWebsiteDocument {
     [key: string]: unknown;
@@ -88,7 +55,7 @@ export namespace TtscBenchmarkGraphPublisher {
     generatedAt: string;
     structural: unknown;
     agent: {
-      cells: IStoredWebsiteAgentCell[];
+      cells: ITtscBenchmarkGraphWebsiteAgentCell.IStored[];
     };
     index?: unknown;
   }
@@ -112,26 +79,6 @@ export namespace TtscBenchmarkGraphPublisher {
   interface ISuiteReport extends Record<string, unknown> {
     cells: ISuiteCell[];
   }
-
-  const PUBLISHED_SAMPLE_KEYS = [
-    "tokens",
-    "cached",
-    "reasoning",
-    "turns",
-    "tools",
-    "reads",
-    "grep",
-    "shell",
-    "web",
-    "graph",
-    "other",
-    "sourceTouches",
-    "shellSource",
-    "cost",
-    "durMs",
-    "run",
-    "attempts",
-  ] as const satisfies readonly (keyof IPublishedSample)[];
 
   /**
    * Publishes the reports selected by the current process arguments.
@@ -344,7 +291,7 @@ export namespace TtscBenchmarkGraphPublisher {
         stringValue(cell.model),
         rawModel,
       );
-      const version = modelVersionId(rawModel);
+      const version = TtscBenchmarkGraphAgentModel.versionId(rawModel);
       const samples = sanitizeSamples(sourceReport.samples, sourceReport.runs);
       if (samples.baseline.length === 0 && samples.graph.length === 0) {
         // Named, not dropped in silence. The count below would otherwise be the
@@ -381,7 +328,7 @@ export namespace TtscBenchmarkGraphPublisher {
         typeof sourceReport.daemon === "boolean"
           ? sourceReport.daemon
           : undefined;
-      upsertAgentCell(context, {
+      TtscBenchmarkGraphWebsiteCell.upsert(context.out.agent.cells, {
         harness,
         tool,
         ...(toolSetupMs !== undefined ? { toolSetupMs } : {}),
@@ -448,7 +395,7 @@ export namespace TtscBenchmarkGraphPublisher {
     const websiteHarness =
       ITtscBenchmarkGraphWebsiteAgentCell.parseHarness(harness);
     const stableModel = stableAgentModel(websiteHarness, undefined, rawModel);
-    const version = modelVersionId(rawModel);
+    const version = TtscBenchmarkGraphAgentModel.versionId(rawModel);
     const tool = ITtscBenchmarkGraphWebsiteAgentCell.parseTool(
       stringValue(report.tool) ?? "ttsc-graph",
     );
@@ -465,7 +412,7 @@ export namespace TtscBenchmarkGraphPublisher {
     const daemon =
       typeof report.daemon === "boolean" ? report.daemon : undefined;
     const toolSetupMs = numberValueOrUndefined(report.toolSetupMs);
-    upsertAgentCell(context, {
+    TtscBenchmarkGraphWebsiteCell.upsert(context.out.agent.cells, {
       harness: websiteHarness,
       tool,
       repo,
@@ -510,82 +457,27 @@ export namespace TtscBenchmarkGraphPublisher {
       return "claude-code-sonnet";
     if (rawModel === "opus" || rawModel?.startsWith("claude-opus-"))
       return "claude-code-opus";
-    if (rawModel?.startsWith("gpt-")) return agentLabel(rawModel);
+    if (rawModel?.startsWith("gpt-"))
+      return TtscBenchmarkGraphAgentModel.label(rawModel);
     if (harness === "claude-code")
       return `claude-code-${rawModel ?? "unknown"}`;
     return rawModel ?? "unknown";
   }
 
-  function modelVersionId(rawModel: string | undefined): string | undefined {
-    if (rawModel?.startsWith("claude-") || rawModel?.startsWith("gpt-"))
-      return rawModel;
-    return undefined;
-  }
-
-  function agentLabel(resolvedModel: string): string {
-    const tier = resolvedModel
-      .split("-")
-      .filter((token) => token && !/^[0-9.]+$/.test(token))
-      .join("-");
-    return `codex-${tier}`;
-  }
-
-  /**
-   * Upserts one agent cell, declining when either arm of the stored cell holds
-   * more samples than the one offered.
-   *
-   * The decline is the rule this namespace's header states, not a failure, so
-   * it warns and returns rather than reporting anything the caller must act
-   * on.
-   */
-  function upsertAgentCell(
-    context: IPublisherContext,
-    cell: IPublishedAgentCell,
-  ): void {
-    // A manifest promptId narrows the cell within a family, so two prompt variants
-    // of the same family upsert separately instead of clobbering. Plain --repo
-    // runs (no promptId) keep keying by family, as before.
-    const at = context.out.agent.cells.findIndex(
-      (c) =>
-        TtscBenchmarkGraphWebsiteCell.key(c) ===
-        TtscBenchmarkGraphWebsiteCell.key(cell),
-    );
-    if (at >= 0) {
-      const existing = context.out.agent.cells[at]!;
-      const existingBaseline = existing.samples?.baseline?.length ?? 0;
-      const existingGraph = existing.samples?.graph?.length ?? 0;
-      const nextBaseline = cell.samples?.baseline?.length ?? 0;
-      const nextGraph = cell.samples?.graph?.length ?? 0;
-      if (nextBaseline < existingBaseline || nextGraph < existingGraph) {
-        console.warn(
-          `skip thinner agent cell: ${cell.tool ?? "ttsc-graph"} / ${
-            cell.repo
-          } / ${cell.modelVersion ?? cell.model} / ${
-            cell.promptFamily ?? "project-specific"
-          } (${nextBaseline}/${nextGraph} < ${existingBaseline}/${existingGraph})`,
-        );
-        return;
-      }
-      context.out.agent.cells[at] = TtscBenchmarkGraphWebsiteCell.replace(
-        existing,
-        cell,
-      );
-    } else context.out.agent.cells.push(cell);
-  }
-
   function sanitizeSamples(
     samples: unknown,
     expectedRuns: unknown,
-  ): IBenchmarkSamples {
+  ): ITtscBenchmarkPublishedSample.Arms {
     const source = isRecord(samples) ? samples : {};
     const baseline = Array.isArray(source.baseline) ? source.baseline : [];
     const graph = Array.isArray(source.graph) ? source.graph : [];
-    if (baseline.some((sample) => !validMeasuredSample(sample))) {
+    const { isPublishable, publish } = TtscBenchmarkGraphAgentSample;
+    if (baseline.some((sample) => !isPublishable(sample))) {
       throw new TypeError(
         "graph agent report contains an invalid baseline sample",
       );
     }
-    if (graph.some((sample) => !validMeasuredSample(sample))) {
+    if (graph.some((sample) => !isPublishable(sample))) {
       throw new TypeError(
         "graph agent report contains an invalid graph sample",
       );
@@ -601,30 +493,7 @@ export namespace TtscBenchmarkGraphPublisher {
           `graph agent report has ${graph.length}/${expected} graph samples`,
         );
     }
-    return {
-      baseline: baseline.filter(validMeasuredSample).map(sanitizeSample),
-      graph: graph.filter(validMeasuredSample).map(sanitizeSample),
-    };
-  }
-
-  function validMeasuredSample(sample: unknown): sample is IPublishedSample {
-    if (
-      !isRecord(sample) ||
-      !(Number(sample.tokens ?? 0) > 0) ||
-      sample.ok === false
-    )
-      return false;
-    return PUBLISHED_SAMPLE_KEYS.every(
-      (key) => sample[key] === undefined || typeof sample[key] === "number",
-    );
-  }
-
-  function sanitizeSample(sample: IPublishedSample): IPublishedSample {
-    const out: Partial<Record<keyof IPublishedSample, number>> = {};
-    for (const key of PUBLISHED_SAMPLE_KEYS) {
-      if (sample[key] !== undefined) out[key] = sample[key];
-    }
-    return { ...out, tokens: sample.tokens };
+    return publish(source);
   }
 
   function readJson(file: string): unknown | null {
@@ -685,7 +554,7 @@ export namespace TtscBenchmarkGraphPublisher {
   function storedWebsiteCells(
     data: unknown,
     websiteJson: string,
-  ): IStoredWebsiteAgentCell[] {
+  ): ITtscBenchmarkGraphWebsiteAgentCell.IStored[] {
     if (
       !isRecord(data) ||
       !isRecord(data.agent) ||
@@ -699,7 +568,7 @@ export namespace TtscBenchmarkGraphPublisher {
 
   function isStoredWebsiteAgentCell(
     cell: unknown,
-  ): cell is IStoredWebsiteAgentCell {
+  ): cell is ITtscBenchmarkGraphWebsiteAgentCell.IStored {
     if (
       !isRecord(cell) ||
       typeof cell.harness !== "string" ||
@@ -827,9 +696,5 @@ export namespace TtscBenchmarkGraphPublisher {
       Array.isArray(value.shellCommands) &&
       value.shellCommands.every((command) => typeof command === "string")
     );
-  }
-
-  function isRecord(value: unknown): value is Record<string, unknown> {
-    return typeof value === "object" && value !== null && !Array.isArray(value);
   }
 }

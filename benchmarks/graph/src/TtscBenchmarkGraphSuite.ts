@@ -5,13 +5,17 @@ import path from "node:path";
 import { TtscBenchmarkCommandLine } from "./TtscBenchmarkCommandLine.ts";
 import { TtscBenchmarkConstant } from "./TtscBenchmarkConstant.ts";
 import { TtscBenchmarkGraph } from "./TtscBenchmarkGraph.ts";
+import { TtscBenchmarkGraphAgentModel } from "./TtscBenchmarkGraphAgentModel.ts";
 import { TtscBenchmarkGraphAgentRoot } from "./TtscBenchmarkGraphAgentRoot.ts";
+import { TtscBenchmarkGraphAgentSample } from "./TtscBenchmarkGraphAgentSample.ts";
 import { TtscBenchmarkGraphChild } from "./TtscBenchmarkGraphChild.ts";
 import { TtscBenchmarkGraphWebsiteCell } from "./TtscBenchmarkGraphWebsiteCell.ts";
 import { TtscBenchmarkNumber } from "./TtscBenchmarkNumber.ts";
+import { TtscBenchmarkObject } from "./TtscBenchmarkObject.ts";
 import type { ITtscBenchmarkGraphProject } from "./structures/ITtscBenchmarkGraphProject.ts";
 import type { ITtscBenchmarkGraphPrompt } from "./structures/ITtscBenchmarkGraphPrompt.ts";
 import { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenchmarkGraphWebsiteAgentCell.ts";
+import type { ITtscBenchmarkPublishedSample } from "./structures/ITtscBenchmarkPublishedSample.ts";
 
 /**
  * Executes the fixed-baseline graph-agent suite and publishes its measurements.
@@ -22,41 +26,14 @@ import { ITtscBenchmarkGraphWebsiteAgentCell } from "./structures/ITtscBenchmark
  * export-free executable so importing this module never starts a benchmark.
  */
 export namespace TtscBenchmarkGraphSuite {
-  interface IPublishedSample {
-    tokens: number;
-    cached?: number;
-    reasoning?: number;
-    turns?: number;
-    tools?: number;
-    reads?: number;
-    grep?: number;
-    shell?: number;
-    web?: number;
-    graph?: number;
-    other?: number;
-    sourceTouches?: number;
-    shellSource?: number;
-    cost?: number;
-    durMs?: number;
-    run?: number;
-    attempts?: number;
-  }
-
-  interface IBenchmarkSamples {
-    baseline: IPublishedSample[];
-    graph: IPublishedSample[];
-  }
+  const { isRecord } = TtscBenchmarkObject;
+  const { median } = TtscBenchmarkNumber;
 
   interface IPromptResult {
     exitCode: number | null;
     prompt: ITtscBenchmarkGraphPrompt;
     report: string;
-    samples: IPublishedSample[];
-  }
-
-  interface IStoredWebsiteAgentCell extends ITtscBenchmarkGraphWebsiteAgentCell {
-    [key: string]: unknown;
-    samples?: IBenchmarkSamples;
+    samples: ITtscBenchmarkPublishedSample[];
   }
 
   interface IWebsiteDocument {
@@ -65,7 +42,7 @@ export namespace TtscBenchmarkGraphSuite {
     generatedAt: string;
     structural: unknown;
     agent: {
-      cells: IStoredWebsiteAgentCell[];
+      cells: ITtscBenchmarkGraphWebsiteAgentCell.IStored[];
     };
     index?: unknown;
   }
@@ -103,25 +80,6 @@ export namespace TtscBenchmarkGraphSuite {
       "graph.json",
     );
     const graphBenchmarkScript = path.resolve(entrypointDirectory, "index.ts");
-    const PUBLISHED_SAMPLE_KEYS = [
-      "tokens",
-      "cached",
-      "reasoning",
-      "turns",
-      "tools",
-      "reads",
-      "grep",
-      "shell",
-      "web",
-      "graph",
-      "other",
-      "sourceTouches",
-      "shellSource",
-      "cost",
-      "durMs",
-      "run",
-      "attempts",
-    ] as const satisfies readonly (keyof IPublishedSample)[];
 
     const parsed = TtscBenchmarkCommandLine.parse(process.argv.slice(2), {
       flags: ["no-setup", "no-website"],
@@ -286,13 +244,6 @@ export namespace TtscBenchmarkGraphSuite {
     );
     fs.mkdirSync(tmpDir, { recursive: true });
 
-    const median = (xs: readonly number[]): number => {
-      if (!xs.length) return 0;
-      const s = [...xs].sort((a, b) => a - b);
-      const m = Math.floor(s.length / 2);
-      return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
-    };
-
     const mean = (xs: readonly number[]): number =>
       xs.length === 0
         ? 0
@@ -350,7 +301,7 @@ export namespace TtscBenchmarkGraphSuite {
             TtscBenchmarkGraphAgentRoot.sweep();
             if (out) fs.writeFileSync(childOut, out);
             if (err) fs.writeFileSync(childErr, err);
-            let samples: IPublishedSample[] = [];
+            let samples: ITtscBenchmarkPublishedSample[] = [];
             try {
               samples = samplesForArm(parseJsonFile(report), arm);
             } catch {
@@ -505,7 +456,7 @@ export namespace TtscBenchmarkGraphSuite {
       const cells = reports
         .filter((report) => fs.existsSync(report))
         .map((report) => websiteCellFromReport(parseJsonFile(report)))
-        .filter((cell): cell is IStoredWebsiteAgentCell => cell !== null);
+        .filter((cell) => cell !== null);
       if (cells.length === 0) return;
       const prior = fs.existsSync(websiteJson)
         ? parseJsonFile(websiteJson)
@@ -517,33 +468,8 @@ export namespace TtscBenchmarkGraphSuite {
         structural: isRecord(prior) ? (prior.structural ?? null) : null,
         agent: { cells: storedWebsiteCells(prior) },
       };
-      for (const cell of cells) {
-        const key = TtscBenchmarkGraphWebsiteCell.key(cell);
-        const at = out.agent.cells.findIndex(
-          (old) => TtscBenchmarkGraphWebsiteCell.key(old) === key,
-        );
-        if (at >= 0) {
-          const existing = out.agent.cells[at]!;
-          const existingBaseline = existing.samples?.baseline.length ?? 0;
-          const existingGraph = existing.samples?.graph.length ?? 0;
-          const nextBaseline = cell.samples?.baseline.length ?? 0;
-          const nextGraph = cell.samples?.graph.length ?? 0;
-          if (nextBaseline < existingBaseline || nextGraph < existingGraph) {
-            console.warn(
-              `skip thinner agent cell: ${cell.tool ?? "ttsc-graph"} / ${
-                cell.repo
-              } / ${cell.modelVersion ?? cell.model} / ${
-                cell.promptFamily ?? "project-specific"
-              } (${nextBaseline}/${nextGraph} < ${existingBaseline}/${existingGraph})`,
-            );
-            continue;
-          }
-          out.agent.cells[at] = TtscBenchmarkGraphWebsiteCell.replace(
-            existing,
-            cell,
-          );
-        } else out.agent.cells.push(cell);
-      }
+      for (const cell of cells)
+        TtscBenchmarkGraphWebsiteCell.upsert(out.agent.cells, cell);
       fs.mkdirSync(path.dirname(websiteJson), { recursive: true });
       fs.writeFileSync(websiteJson, `${JSON.stringify(out)}\n`);
       console.log(
@@ -553,16 +479,18 @@ export namespace TtscBenchmarkGraphSuite {
 
     function websiteCellFromReport(
       data: unknown,
-    ): IStoredWebsiteAgentCell | null {
+    ): ITtscBenchmarkGraphWebsiteAgentCell.IStored | null {
       if (!isRecord(data)) return null;
       const rawModel = stringValue(data.model) ?? "unknown";
       const resolvedModel = stringValue(data.modelVersion) ?? rawModel;
       const tool = reportTool(data);
-      const samples = sanitizeSamples(data.samples);
+      const samples = TtscBenchmarkGraphAgentSample.publish(data.samples);
       if (samples.baseline.length === 0 && samples.graph.length === 0)
         return null;
-      const model = agentLabel(resolvedModel);
-      const version = modelVersionId(resolvedModel) ?? modelVersionId(rawModel);
+      const model = TtscBenchmarkGraphAgentModel.label(resolvedModel);
+      const version =
+        TtscBenchmarkGraphAgentModel.versionId(resolvedModel) ??
+        TtscBenchmarkGraphAgentModel.versionId(rawModel);
       const effort = stringValue(data.effort);
       const promptId = stringValue(data.promptId);
       const promptFamily = stringValue(data.promptFamily);
@@ -607,71 +535,13 @@ export namespace TtscBenchmarkGraphSuite {
         : (stringValue(data.tool) ?? "ttsc-graph");
     }
 
-    function agentLabel(resolvedModel: string): string {
-      if (
-        resolvedModel === "sonnet" ||
-        resolvedModel.startsWith("claude-sonnet-")
-      )
-        return "claude-code-sonnet";
-      if (resolvedModel === "opus" || resolvedModel.startsWith("claude-opus-"))
-        return "claude-code-opus";
-      if (!resolvedModel.startsWith("gpt-"))
-        return `claude-code-${resolvedModel}`;
-      const tier = resolvedModel
-        .split("-")
-        .filter((token) => token && !/^[0-9.]+$/.test(token))
-        .join("-");
-      return `codex-${tier}`;
-    }
-
-    function modelVersionId(resolvedModel: string): string | undefined {
-      if (
-        resolvedModel.startsWith("claude-") ||
-        resolvedModel.startsWith("gpt-")
-      )
-        return resolvedModel;
-      return undefined;
-    }
-
-    function sanitizeSamples(samples: unknown): IBenchmarkSamples {
-      const source = isRecord(samples) ? samples : {};
-      return {
-        baseline: (Array.isArray(source.baseline) ? source.baseline : [])
-          .filter(validMeasuredSample)
-          .map(sanitizeSample),
-        graph: (Array.isArray(source.graph) ? source.graph : [])
-          .filter(validMeasuredSample)
-          .map(sanitizeSample),
-      };
-    }
-
-    function validMeasuredSample(sample: unknown): sample is IPublishedSample {
-      if (
-        !isRecord(sample) ||
-        !(Number(sample.tokens ?? 0) > 0) ||
-        sample.ok === false
-      )
-        return false;
-      return PUBLISHED_SAMPLE_KEYS.every(
-        (key) => sample[key] === undefined || typeof sample[key] === "number",
-      );
-    }
-
-    function sanitizeSample(sample: IPublishedSample): IPublishedSample {
-      const out: Partial<Record<keyof IPublishedSample, number>> = {};
-      for (const key of PUBLISHED_SAMPLE_KEYS) {
-        if (sample[key] !== undefined) out[key] = sample[key];
-      }
-      return { ...out, tokens: sample.tokens };
-    }
-
     function samplesForArm(
       report: unknown,
       selectedArm: "baseline" | "graph",
-    ): IPublishedSample[] {
-      if (!isRecord(report) || !isRecord(report.samples)) return [];
-      const samples = report.samples[selectedArm];
-      return Array.isArray(samples) ? samples.filter(validMeasuredSample) : [];
+    ): ITtscBenchmarkPublishedSample[] {
+      return isRecord(report)
+        ? TtscBenchmarkGraphAgentSample.publish(report.samples)[selectedArm]
+        : [];
     }
 
     function parseJsonFile(file: string): unknown {
@@ -711,7 +581,9 @@ export namespace TtscBenchmarkGraphSuite {
       );
     }
 
-    function storedWebsiteCells(data: unknown): IStoredWebsiteAgentCell[] {
+    function storedWebsiteCells(
+      data: unknown,
+    ): ITtscBenchmarkGraphWebsiteAgentCell.IStored[] {
       if (data === null) return [];
       if (
         !isRecord(data) ||
@@ -725,7 +597,7 @@ export namespace TtscBenchmarkGraphSuite {
 
     function isStoredWebsiteAgentCell(
       cell: unknown,
-    ): cell is IStoredWebsiteAgentCell {
+    ): cell is ITtscBenchmarkGraphWebsiteAgentCell.IStored {
       return (
         isRecord(cell) &&
         typeof cell.harness === "string" &&
@@ -758,12 +630,6 @@ export namespace TtscBenchmarkGraphSuite {
 
     function recordOrEmpty(value: unknown): Record<string, unknown> {
       return isRecord(value) ? value : {};
-    }
-
-    function isRecord(value: unknown): value is Record<string, unknown> {
-      return (
-        typeof value === "object" && value !== null && !Array.isArray(value)
-      );
     }
   }
 }

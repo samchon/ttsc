@@ -47,6 +47,14 @@ export namespace ITtscBenchmarkGraphWebsiteAgentCell {
     | "project-specific"
     | "shared-onboarding";
 
+  /** Published cell with the metadata and the samples it carries. */
+  export interface IStored extends ITtscBenchmarkGraphWebsiteAgentCell {
+    [key: string]: unknown;
+
+    /** Samples by arm. An older cell may lack an arm. */
+    samples?: { baseline?: unknown[]; graph?: unknown[] };
+  }
+
   /** Tests whether a string names a supported agent harness. */
   export function isHarness(input: string): input is Harness {
     return input === "claude-code" || input === "codex";
