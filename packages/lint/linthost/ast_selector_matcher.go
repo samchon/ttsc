@@ -975,7 +975,9 @@ func astSelectorLiteralValue(node *shimast.Node) astSelectorRuntimeValue {
     number, _ := strconv.ParseFloat(node.Text(), 64)
     return astSelectorRuntimeValue{kind: astSelectorRuntimeNumber, number: number}
   case shimast.KindBigIntLiteral:
-    integer, _ := new(big.Int).SetString(strings.TrimSuffix(node.Text(), "n"), 0)
+    // The scanner keeps a hexadecimal prefix and writes everything else in
+    // decimal digits, of which the invalid `0_8n` leaves a zero in front.
+    integer, _ := astSelectorParseBigIntString(strings.TrimSuffix(node.Text(), "n"))
     return astSelectorRuntimeValue{kind: astSelectorRuntimeBigInt, text: integer.String()}
   case shimast.KindTrueKeyword:
     return astSelectorBoolean(true)

@@ -198,6 +198,13 @@ func TestASTSelectorsSelectByTheEsqueryGrammar(t *testing.T) {
       {"StringLiteral[value>=16]", "'Infinity'", "'0x10'"},
       {"Identifier[value<1], Identifier[value>=1]"},
     }},
+    // The parser gives these a tree and an error, as while someone types them.
+    {source: "f(0_8n, 0_10n, 1__2n, 0x_1Fn, 0xn);\n", rows: [][]string{
+      {"BigIntLiteral[value=8]", "0_8n"},
+      {"BigIntLiteral[value=10]", "0_10n"},
+      {"BigIntLiteral[value>10]", "1__2n", "0x_1Fn"},
+      {"BigIntLiteral[value<=0]", "0xn"},
+    }},
     {source: "f(0n, 7n, 0x10n, -1);\n", rows: [][]string{
       {"BigIntLiteral[value=16]", "0x10n"},
       {"BigIntLiteral[value<=\"\"]", "0n"},
