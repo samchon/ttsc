@@ -64,7 +64,6 @@ import {
   captureWatchInputFileBaseline,
   createWatchInputObservation,
   discoverNearestProjectTsconfig,
-  findNearestProjectTsconfig,
   findProjectTsconfigs,
   mergeMembershipPolicyOverlay,
   readProjectMembershipPolicy,
@@ -149,6 +148,9 @@ const SNAPSHOT_COMPACTION_PREFIX = ".snapshot-compaction-";
  * seconds, and one that wakes up later finds its lock lost.
  */
 const SNAPSHOT_LEFTOVER_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** The age no ordinary Metro session, and so no run baseline in use, reaches. */
+const KEY_BASELINE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
 /**
  * How many recorded projects without a config the main snapshot keeps. Below
@@ -395,9 +397,7 @@ export function resolveProjectView(props: {
       ? discoverNearestProjectTsconfig(start, props.projectDiscoveryFilesystem)
       : undefined;
   const nearest =
-    discovery === undefined
-      ? resolveProjectTsconfig(start, explicitProject)
-      : (discovery.file ?? path.resolve(process.cwd(), "tsconfig.json"));
+    discovery?.file ?? fromWorkingDirectory(explicitProject ?? "tsconfig.json");
   // The view takes the policy its project was selected by, not another reading
   // of the same configs (samchon/ttsc#2438).
   const policies = new Map<
@@ -520,26 +520,12 @@ function captureProjectDiscoveryInput(
 }
 
 /**
- * Locate the tsconfig governing the project, mirroring the transform core's
- * discovery: an explicit `project` resolves against the working directory;
- * otherwise ancestor directories starting at `base` are searched for a
- * `tsconfig.json` file, falling back to `<cwd>/tsconfig.json` like the shared
- * transform core.
+ * Name a config that no discovery found, as the shared transform core does: an
+ * explicit `project`, or the fallback `tsconfig.json`. An absolute path keeps
+ * its spelling.
  */
-function resolveProjectTsconfig(
-  base: string,
-  explicitProject: string | undefined,
-): string {
-  if (explicitProject !== undefined) {
-    return path.isAbsolute(explicitProject)
-      ? explicitProject
-      : path.resolve(process.cwd(), explicitProject);
-  }
-  const discovered = findNearestProjectTsconfig(base);
-  if (discovered !== undefined) {
-    return discovered;
-  }
-  return path.resolve(process.cwd(), "tsconfig.json");
+function fromWorkingDirectory(config: string): string {
+  return path.isAbsolute(config) ? config : path.resolve(process.cwd(), config);
 }
 
 /** Empty project strings carry the same implicit meaning as omission. */
@@ -1140,14 +1126,7 @@ export function prepareSnapshot(
       version: SNAPSHOT_VERSION,
     };
     held.publish(path.join(directory, MAIN_SNAPSHOT), pending);
-    for (const file of [
-      ...workers.paths.filter(isClaimedWorkerSnapshot),
-      ...workers.corruptPaths.filter(isClaimedWorkerSnapshot),
-      ...recovery.paths,
-      ...recovery.corruptPaths,
-      ...listSnapshotLeftovers(directory),
-      ...listExpiredKeyBaselines(directory),
-    ]) {
+    const remove = (file: string): void => {
       held.assert();
       try {
         operations.rmSync(file, { force: true, recursive: true });
@@ -1155,7 +1134,15 @@ export function prepareSnapshot(
         // A locked file stays for a later compaction. The main snapshot names
         // claimed workers it merged, so readers do not replay them.
       }
-    }
+    };
+    for (const file of [
+      ...workers.paths.filter(isClaimedWorkerSnapshot),
+      ...workers.corruptPaths.filter(isClaimedWorkerSnapshot),
+      ...recovery.paths,
+      ...recovery.corruptPaths,
+    ])
+      remove(file);
+    for (const file of iterateAbandonedFiles(directory)) remove(file);
     const remainingRecovery = readUnhealthySnapshots(base);
     if (
       remainingRecovery.readable &&
@@ -1305,19 +1292,17 @@ function pendingSnapshotName(token: string): string {
 
 /**
  * Read a complete lock owner; malformed state remains a conservative lock. An
- * earlier version recorded the pid alone, which is a valid owner name too.
+ * earlier version recorded the pid alone, which is a valid owner name too. A
+ * `null` document throws at its first field, and the catch refuses it as it
+ * refuses text that is no JSON.
  */
 function readSnapshotCompactionOwner(
   lock: string,
 ): { owner: string; token: string } | undefined {
   try {
-    const value: unknown = JSON.parse(
+    const record: Record<string, unknown> = JSON.parse(
       fs.readFileSync(path.join(lock, SNAPSHOT_COMPACTION_OWNER), "utf8"),
     );
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      return undefined;
-    }
-    const record = value as Record<string, unknown>;
     const owner =
       typeof record.pid === "number" ? String(record.pid) : record.owner;
     return typeof owner === "string" &&
@@ -1373,65 +1358,49 @@ function reapDeadSnapshotCompactionLock(lock: string): void {
  * directories that were never published, already retired or recovered. Only
  * entries older than a day qualify: a young one may belong to a live process in
  * a concurrently running Metro instance, and deleting its temp file mid-write
- * would silently drop its recordings.
+ * would silently drop its recordings. Run baselines follow by their own age.
  */
-function listSnapshotLeftovers(directory: string): string[] {
-  const horizon = Date.now() - SNAPSHOT_LEFTOVER_AGE_MS;
-  const list = (
-    parent: string,
-    selects: (name: string) => boolean,
-  ): string[] => {
-    let names: string[];
-    try {
-      names = fs.readdirSync(parent);
-    } catch {
-      return [];
-    }
-    return names
-      .filter(selects)
-      .map((name) => path.join(parent, name))
-      .filter((file) => {
-        try {
-          return fs.lstatSync(file).mtimeMs < horizon;
-        } catch {
-          return false;
-        }
-      });
-  };
-  return [
-    ...list(
-      directory,
-      (name) =>
-        name.endsWith(".tmp") || name.startsWith(SNAPSHOT_COMPACTION_PREFIX),
-    ),
-    ...list(
-      path.dirname(directory),
-      (name) =>
-        name.startsWith(UNHEALTHY_SNAPSHOT_PREFIX) && name.endsWith(".tmp"),
-    ),
-  ];
+function* iterateAbandonedFiles(directory: string): Iterable<string> {
+  yield* iterateOlderEntries(
+    directory,
+    SNAPSHOT_LEFTOVER_AGE_MS,
+    (name) =>
+      name.endsWith(".tmp") || name.startsWith(SNAPSHOT_COMPACTION_PREFIX),
+  );
+  yield* iterateOlderEntries(
+    path.dirname(directory),
+    SNAPSHOT_LEFTOVER_AGE_MS,
+    (name) =>
+      name.startsWith(UNHEALTHY_SNAPSHOT_PREFIX) && name.endsWith(".tmp"),
+  );
+  yield* iterateOlderEntries(
+    directory,
+    KEY_BASELINE_AGE_MS,
+    (name) => name.startsWith(KEY_BASELINE_PREFIX) && name.endsWith(".json"),
+  );
 }
 
-/** Old run baselines that cannot belong to an ordinary live Metro session. */
-function listExpiredKeyBaselines(directory: string): string[] {
-  const horizon = Date.now() - 7 * 24 * 60 * 60 * 1000;
-  try {
-    return fs
-      .readdirSync(directory)
-      .filter(
-        (name) =>
-          name.startsWith(KEY_BASELINE_PREFIX) && name.endsWith(".json"),
-      )
-      .map((name) => path.join(directory, name))
-      .filter((file) => {
-        try {
-          return fs.statSync(file).mtimeMs < horizon;
-        } catch {
-          return false;
-        }
-      });
-  } catch {
-    return [];
+/**
+ * The selected entries last written longer ago than `age`, each looked at right
+ * before its removal. The compaction has read both directories by now. A
+ * listing that fails here means that they changed under its lock, and ends it.
+ */
+function* iterateOlderEntries(
+  directory: string,
+  age: number,
+  selects: (name: string) => boolean,
+): Iterable<string> {
+  const horizon = Date.now() - age;
+  for (const name of fs.readdirSync(directory).filter(selects)) {
+    const file = path.join(directory, name);
+    let written: number;
+    try {
+      written = fs.lstatSync(file).mtimeMs;
+    } catch {
+      // Its writer renamed or removed it, or Windows is still deleting it.
+      continue;
+    }
+    if (written < horizon) yield file;
   }
 }
 
@@ -1767,7 +1736,7 @@ function readKeyBaseline(
     return undefined;
   }
   try {
-    const value: unknown = JSON.parse(
+    const document: Record<string, unknown> = JSON.parse(
       fs.readFileSync(
         path.join(
           snapshotDirectory(base),
@@ -1776,12 +1745,8 @@ function readKeyBaseline(
         "utf8",
       ),
     );
-    if (typeof value !== "object" || value === null || Array.isArray(value)) {
-      return undefined;
-    }
-    const document = value as Record<string, unknown>;
-    // A list that is none throws here, and the catch refuses it as it refuses a
-    // file that is no JSON.
+    // A `null` document or a list that is none throws here, and the catch
+    // refuses it as it refuses a file that is no JSON.
     if (
       document.version !== SNAPSHOT_VERSION ||
       document.runId !== runId ||
@@ -1792,7 +1757,7 @@ function readKeyBaseline(
     ) {
       return undefined;
     }
-    return value as KeyBaselineDocument;
+    return document as unknown as KeyBaselineDocument;
   } catch {
     return undefined;
   }
@@ -1855,22 +1820,16 @@ function readUnhealthySnapshots(
  * name, so deleting the claimed copy after the main write can never erase a
  * newer observation. Claimed names still match the reader prefix, keeping the
  * worker-before-main visibility invariant during compaction.
+ *
+ * The caller holds the lock inside `directory`. A directory that is gone took
+ * the lock along, and the failure ends the compaction.
  */
 function claimWorkerFiles(
   directory: string,
   operations: SnapshotWriteOperations,
 ): void {
-  let names: string[];
-  try {
-    names = fs.readdirSync(directory);
-  } catch (error) {
-    if (isMissingFileError(error)) {
-      return;
-    }
-    throw error;
-  }
   const claim = `${process.pid.toString(36)}-${randomBytes(6).toString("hex")}`;
-  for (const name of names) {
+  for (const name of fs.readdirSync(directory)) {
     if (
       !name.startsWith(WORKER_SNAPSHOT_PREFIX) ||
       name.startsWith(CLAIMED_WORKER_SNAPSHOT_PREFIX) ||

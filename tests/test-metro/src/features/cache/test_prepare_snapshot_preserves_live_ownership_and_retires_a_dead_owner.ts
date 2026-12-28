@@ -114,8 +114,8 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       }
 
       // A live pid may be a later process's, and a power loss can empty the
-      // record. Neither can be asked, so their locks end at a day too, and the
-      // election record starts a day of its own.
+      // record or leave it without fields. None can be asked, so their locks
+      // end at a day too, and the election record starts a day of its own.
       const hoursOld = (file: string, hours: number) => {
         const time = new Date(Date.now() - hours * 3_600_000);
         fs.utimesSync(file, time, time);
@@ -123,6 +123,7 @@ export const test_prepare_snapshot_preserves_live_ownership_and_retires_a_dead_o
       for (const record of [
         JSON.stringify({ pid: process.pid, token: "5".repeat(32) }),
         "",
+        "null",
       ])
         for (const [hours, held] of [
           [23, true],
