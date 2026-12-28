@@ -90,7 +90,8 @@ func TestUnicornPreferSpreadAgreesWithUpstream(t *testing.T) {
   }
   for source, want := range map[string]string{
     "a = b.split('');":            "a = [...b];",
-    "a = (b + c).split('');":      "a = [...(b + c)];",    "a = '\U0001f984'.split('');": "a = [...'\U0001f984'];",
+    "a = (b + c).split('');":      "a = [...(b + c)];",
+    "a = '\U0001f984'.split('');": "a = [...'\U0001f984'];",
     "a = '\\ud83d'.split('');":    "a = [...'\\ud83d'];",
     "a = 'b'.split(/* c */ '');":  "a = [...'b'];",
   } {

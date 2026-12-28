@@ -135,42 +135,14 @@ func switchCaseBreakPositionFix(
     return nil, false
   }
 
-  indent := switchCaseBreakPositionIndent(source, lastStart)
-  newline := switchCaseBreakPositionNewline(blockSource)
+  // As upstream, the indentation is what blanks stand right before the last
+  // statement, also when code precedes them on its line.
+  indent := source[len(strings.TrimRight(source[:lastStart], " \t")):lastStart]
   statementText := source[terminatorStart:terminatorEnd]
   return []TextEdit{
-    {Pos: insertPos, End: insertPos, Text: newline + indent + statementText},
+    {Pos: insertPos, End: insertPos, Text: lineBreakOf(source) + indent + statementText},
     {Pos: blockEnd, End: terminatorEnd, Text: ""},
   }, true
-}
-
-// switchCaseBreakPositionIndent mirrors upstream getIndentString: use only the
-// trailing horizontal whitespace before the last body statement, not arbitrary
-// tokens that may precede it on the same physical line.
-func switchCaseBreakPositionIndent(source string, pos int) string {
-  if pos < 0 || pos > len(source) {
-    return ""
-  }
-  lineStart := strings.LastIndex(source[:pos], "\n") + 1
-  indentStart := pos
-  for indentStart > lineStart &&
-    (source[indentStart-1] == ' ' || source[indentStart-1] == '\t') {
-    indentStart--
-  }
-  return source[indentStart:pos]
-}
-
-func switchCaseBreakPositionNewline(blockSource string) string {
-  if index := strings.IndexByte(blockSource, '\n'); index >= 0 {
-    if index > 0 && blockSource[index-1] == '\r' {
-      return "\r\n"
-    }
-    return "\n"
-  }
-  if strings.ContainsRune(blockSource, '\r') {
-    return "\r"
-  }
-  return "\n"
 }
 
 func switchCaseBreakPositionHasTrailingSameLineComment(ctx *Context, end int) bool {

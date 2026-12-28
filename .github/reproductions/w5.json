@@ -482,7 +482,18 @@
     "failures": [
       "unicorn/filename-case accepted {\"multipleFileExtensions\":null}",
       "unicorn/template-indent accepted {\"tags\":[null]}",
+      "unicorn/better-regex accepted null",
+      "unicorn/no-unnecessary-polyfills accepted null",
       "typescript/no-misused-promises with {\"checksVoidReturn\":null} reports 0 times, want 1"
+    ]
+  },
+  {
+    "issue": 4013,
+    "tests": [
+      "packages/lint/linthost/unicorn_prefer_json_parse_buffer_agrees_with_upstream_test.go"
+    ],
+    "failures": [
+      "JSON.parse(a.readFile(b, { ...(d as {}), }));\" reports []"
     ]
   },
   {

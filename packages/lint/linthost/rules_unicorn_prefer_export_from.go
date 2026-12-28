@@ -257,7 +257,7 @@ func unicornReExportEdits(ctx *Context, statements []*shimast.Node, names []unic
   switch {
   case target != nil:
     if isWhole {
-      edits = append(edits, TextEdit{Pos: statementStart, End: unicornStatementCutEnd(source, statementStart, statementEnd)})
+      edits = append(edits, TextEdit{Pos: statementStart, End: unicornStatementCutEnd(ctx.File, statementStart, statementEnd)})
     }
     edits = append(edits, unicornExportInto(source, target, specifier))
   default:
@@ -288,7 +288,7 @@ func unicornReExportEdits(ctx *Context, statements []*shimast.Node, names []unic
     if hasCommentBetween(ctx, start, imported.declaration.AsImportDeclaration().ImportClause.End()) {
       return nil
     }
-    return append(edits, TextEdit{Pos: start, End: unicornStatementCutEnd(source, start, end)})
+    return append(edits, TextEdit{Pos: start, End: unicornStatementCutEnd(ctx.File, start, end)})
   }
   cut := unicornImportedNameCut(ctx, names, imported)
   if hasCommentBetween(ctx, cut.Pos, cut.End) {
@@ -374,19 +374,14 @@ func unicornListCut(ctx *Context, nodes []*shimast.Node, node *shimast.Node) Tex
 
 // unicornStatementCutEnd returns where the range that takes a statement away
 // ends: behind its line break when it has its lines for itself.
-func unicornStatementCutEnd(source string, start, end int) int {
-  behind := end
-  for behind < len(source) && (source[behind] == ' ' || source[behind] == '\t') {
-    behind++
-  }
-  if start != 0 && source[start-1] != '\n' {
+func unicornStatementCutEnd(file *shimast.SourceFile, start, end int) int {
+  if lineStartOffset(file, start) != start {
     return end
   }
-  switch {
-  case strings.HasPrefix(source[behind:], "\r\n"):
-    return behind + 2
-  case strings.HasPrefix(source[behind:], "\n"):
-    return behind + 1
+  source := file.Text()
+  behind := len(source) - len(strings.TrimLeft(source[end:], " \t"))
+  if behind < len(source) {
+    behind += sourceLineBreakSize(source, behind)
   }
   return behind
 }

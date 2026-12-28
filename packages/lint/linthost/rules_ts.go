@@ -363,14 +363,9 @@ func preferAsConstPreservedAnnotationComments(file *shimast.SourceFile, start, e
       preserved.WriteString(scanner.TokenText())
       lineEnded = false
       if kind == shimast.KindSingleLineCommentTrivia {
-        switch tokenEnd := scanner.TokenEnd(); {
-        case tokenEnd+1 < len(src) && src[tokenEnd:tokenEnd+2] == "\r\n":
-          preserved.WriteString("\r\n")
-        case tokenEnd < len(src) && (src[tokenEnd] == '\r' || src[tokenEnd] == '\n'):
-          preserved.WriteByte(src[tokenEnd])
-        default:
-          preserved.WriteByte('\n')
-        }
+        // The type stands behind the comment, so a line break ends it.
+        tokenEnd := scanner.TokenEnd()
+        preserved.WriteString(src[tokenEnd : tokenEnd+sourceLineBreakSize(src, tokenEnd)])
         lineEnded = true
       }
     }
