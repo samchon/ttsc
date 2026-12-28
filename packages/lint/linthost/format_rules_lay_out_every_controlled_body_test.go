@@ -65,6 +65,25 @@ func TestFormatRulesLayOutEveryControlledBody(t *testing.T) {
     },
     {name: "body behind with that fits", options: `{"printWidth":50}`, src: "with (scope) run(alphaValue, bravoValue, charlie);\n"},
     {
+      name:    "long body behind else",
+      options: `{"printWidth":41}`,
+      src:     "if (a) b();\nelse run(alphaValue, bravoValue, charlie);\n",
+      want:    "if (a) b();\nelse\n  run(alphaValue, bravoValue, charlie);\n",
+    },
+    {name: "body behind else that fits", options: `{"printWidth":42}`, src: "if (a) b();\nelse run(alphaValue, bravoValue, charlie);\n"},
+    {
+      name:    "long body behind the brace of a block",
+      options: `{"printWidth":43}`,
+      src:     "function f() {\n  if (a) {\n    b();\n  } else run(alphaValue, bravoValue, charlie);\n}\n",
+      want:    "function f() {\n  if (a) {\n    b();\n  } else\n    run(alphaValue, bravoValue, charlie);\n}\n",
+    },
+    {
+      name:    "body behind else that fits below it",
+      options: `{"printWidth":30}`,
+      src:     "if (a) b();\nelse first(alpha), second(bravo);\n",
+      want:    "if (a) b();\nelse\n  first(alpha), second(bravo);\n",
+    },
+    {
       name:    "long head of with",
       options: `{"printWidth":36}`,
       src:     "with (somewhatLongObject.somewhatLongMember) run();\n",

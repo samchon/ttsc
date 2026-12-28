@@ -132,7 +132,7 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     line.add(layouts.region(node))
   case shimast.KindDoStatement:
     body, _ := controlledBodies(node)
-    line.splitBody(body)
+    line.splitBody(body, start)
     line.add(layouts.region(node))
   case shimast.KindBinaryExpression:
     if node.Parent.Kind == shimast.KindBinaryExpression && assignedValue(node) == nil && assignedValue(node.Parent) != node {
@@ -145,11 +145,14 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     // Charge a condition for its closing parenthesis, never for its body.
     // Measure loop clauses and unbraced statements after their header splits.
     end := node.End()
-    parent := node.Parent
+    parent, head := node.Parent, 0
     if parent != nil && parent.Kind == shimast.KindExpressionStatement {
+      if _, other := controlledBodies(parent.Parent); other == parent {
+        head = other.Pos() // Its line begins with the `else`.
+      }
       parent = parent.Parent
     }
-    if parent != nil && shimscanner.SkipTrivia(src, parent.Pos()) >= lineStartOffset(ctx.File, start) &&
+    if parent != nil && max(head, shimscanner.SkipTrivia(src, parent.Pos())) >= lineStartOffset(ctx.File, start) &&
       (parent.Kind == shimast.KindForStatement || parent.Kind == shimast.KindIfStatement || parent.Kind == shimast.KindWhileStatement) {
       if parent.Kind == shimast.KindForStatement || parent.Expression() != node {
         return
@@ -189,12 +192,12 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     shimast.KindForOfStatement, shimast.KindWithStatement:
     body, other := controlledBodies(node)
     if other != nil && other.Kind != shimast.KindIfStatement {
-      line.splitBody(other)
+      line.splitBody(other, other.Pos())
     }
     if body == nil || body.Pos() <= start || body.Pos() > len(src) || src[body.Pos()-1] != ')' {
       return
     }
-    line.splitBody(body)
+    line.splitBody(body, start)
     if edit := layouts.region(node); edit != nil {
       line.add(edit)
     } else if line.overflows(body.Pos()) {

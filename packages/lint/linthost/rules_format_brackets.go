@@ -217,9 +217,11 @@ func (s *lineSplitter) split(pos int, indent bool) {
 }
 
 // splitBody moves a body without braces below its head when it does not fit
-// behind it. An empty statement stays beside its keyword.
-func (s *lineSplitter) splitBody(body *shimast.Node) {
-  if body.Kind != shimast.KindBlock && body.Kind != shimast.KindEmptyStatement && s.overflows(body.End()) {
+// behind it. An empty statement stays beside its keyword. The head reaches back
+// to from, the place behind an `else` or the start of the statement.
+func (s *lineSplitter) splitBody(body *shimast.Node, from int) {
+  if body.Kind != shimast.KindBlock && body.Kind != shimast.KindEmptyStatement &&
+    !spansLines(s.ctx.File, from, body.End()) && s.columns.at(body.End()) > s.width {
     s.split(body.Pos(), true)
   }
 }
