@@ -325,7 +325,7 @@ func noLoopFuncVariableScope(node *shimast.Node) *shimast.Node {
     }
     if ancestor.Kind == shimast.KindPropertyDeclaration {
       property := ancestor.AsPropertyDeclaration()
-      if property != nil && noLoopFuncNodeContains(property.Initializer, node) {
+      if property != nil && treeHolds(property.Initializer, node) {
         return ancestor
       }
     }
@@ -417,16 +417,7 @@ func noLoopFuncReferenceBelongsToFunction(reference, function *shimast.Node) boo
   }
   parameter := child.AsParameterDeclaration()
   return parameter != nil &&
-    (noLoopFuncNodeContains(parameter.Name(), reference) || noLoopFuncNodeContains(parameter.Initializer, reference))
-}
-
-func noLoopFuncNodeContains(container, node *shimast.Node) bool {
-  for current := node; current != nil; current = current.Parent {
-    if current == container {
-      return true
-    }
-  }
-  return false
+    (treeHolds(parameter.Name(), reference) || treeHolds(parameter.Initializer, reference))
 }
 
 func init() {

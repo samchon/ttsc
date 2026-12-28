@@ -71,25 +71,6 @@ func isIgnoredMagicLiteralText(text string) bool {
   return false
 }
 
-// signedNumber returns the numeric literal together with its sign. TypeScript
-// reads `-5` as an operator over `5`, while a reader sees one number.
-func signedNumber(literal *shimast.Node) *shimast.Node {
-  if parent := literal.Parent; parent != nil && parent.Kind == shimast.KindPrefixUnaryExpression {
-    switch parent.AsPrefixUnaryExpression().Operator {
-    case shimast.KindMinusToken, shimast.KindPlusToken:
-      return parent
-    }
-  }
-  return literal
-}
-
-// isNegativeNumber reports whether a number that signedNumber returned has a
-// minus sign.
-func isNegativeNumber(number *shimast.Node) bool {
-  return number.Kind == shimast.KindPrefixUnaryExpression &&
-    number.AsPrefixUnaryExpression().Operator == shimast.KindMinusToken
-}
-
 // numberHasName reports whether the place of a number says what it means, also
 // behind parentheses and assertions such as `as const`. `let` and `var` are
 // deliberately excluded: such a binding can be reassigned, so the number is

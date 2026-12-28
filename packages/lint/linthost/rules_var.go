@@ -1257,27 +1257,6 @@ func appendPreferConstCandidate(group []*preferConstCandidate, candidate *prefer
   return append(group, candidate)
 }
 
-func bindingIdentifierNodes(node *shimast.Node) []*shimast.Node {
-  if node == nil {
-    return nil
-  }
-  if node.Kind == shimast.KindIdentifier {
-    return []*shimast.Node{node}
-  }
-  pattern := node.AsBindingPattern()
-  if pattern == nil || pattern.Elements == nil {
-    return nil
-  }
-  var identifiers []*shimast.Node
-  for _, elementNode := range pattern.Elements.Nodes {
-    element := elementNode.AsBindingElement()
-    if element != nil {
-      identifiers = append(identifiers, bindingIdentifierNodes(element.Name())...)
-    }
-  }
-  return identifiers
-}
-
 func preferConstIsForStatementInitializer(listNode *shimast.Node) bool {
   return listNode != nil && listNode.Parent != nil && listNode.Parent.Kind == shimast.KindForStatement
 }

@@ -149,21 +149,6 @@ func callsGlobal(ctx *Context, node *shimast.Node, name string) bool {
   return node.Kind == shimast.KindCallExpression && readsGlobal(ctx, node.Expression(), name) != ""
 }
 
-// unsignedOperand returns the operand of a unary expression with one of the
-// operators, and every other node itself.
-func unsignedOperand(node *shimast.Node, operators ...shimast.Kind) *shimast.Node {
-  if node.Kind != shimast.KindPrefixUnaryExpression {
-    return node
-  }
-  prefix := node.AsPrefixUnaryExpression()
-  for _, operator := range operators {
-    if prefix.Operator == operator {
-      return stripParens(prefix.Operand)
-    }
-  }
-  return node
-}
-
 // noNamespace: TypeScript-only `namespace`/`module` declarations. They
 // exist for legacy reasons; modern TS uses ES modules.
 type noNamespace struct{}

@@ -379,11 +379,6 @@ func allCapturedReads(ctx *Context, fn *shimast.Node) []capturedRead {
   return reads
 }
 
-// nodeHolds reports whether inner is node or lies inside it.
-func nodeHolds(node, inner *shimast.Node) bool {
-  return node.Pos() <= inner.Pos() && inner.End() <= node.End()
-}
-
 // isValueReference reports whether node is an identifier that stands for the
 // value of a binding, as opposed to a member, key, label, type or declared name.
 func isValueReference(node *shimast.Node) bool {

@@ -58,3 +58,38 @@ func declaredNamesOf(node *shimast.Node) []*shimast.Node {
 func declaredNameText(name *shimast.Node) string {
   return strings.TrimPrefix(name.Text(), "#")
 }
+
+// bindingIdentifierNodes returns the identifiers that the name of a declaration
+// binds: the name itself, or those of a pattern at any depth.
+func bindingIdentifierNodes(node *shimast.Node) []*shimast.Node {
+  if node == nil {
+    return nil
+  }
+  if node.Kind == shimast.KindIdentifier {
+    return []*shimast.Node{node}
+  }
+  pattern := node.AsBindingPattern()
+  if pattern == nil || pattern.Elements == nil {
+    return nil
+  }
+  var identifiers []*shimast.Node
+  for _, elementNode := range pattern.Elements.Nodes {
+    element := elementNode.AsBindingElement()
+    if element != nil {
+      identifiers = append(identifiers, bindingIdentifierNodes(element.Name())...)
+    }
+  }
+  return identifiers
+}
+
+// moduleExportNameText returns the name that an import or export specifier
+// spells, as `a` or as `"a"`.
+func moduleExportNameText(node *shimast.Node) string {
+  if node == nil {
+    return ""
+  }
+  if text := identifierText(node); text != "" {
+    return text
+  }
+  return stringLiteralText(node)
+}

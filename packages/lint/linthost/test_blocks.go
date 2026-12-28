@@ -79,16 +79,6 @@ func callbackArgument(call *shimast.CallExpression) *shimast.Node {
   return nil
 }
 
-// outsideWrappers climbs the parentheses and type assertions around node. It
-// returns the outermost of them, or node, with its parent.
-func outsideWrappers(node *shimast.Node) (*shimast.Node, *shimast.Node) {
-  child, parent := node, node.Parent
-  for parent != nil && unwrapReferenceExpression(parent) != parent {
-    child, parent = parent, parent.Parent
-  }
-  return child, parent
-}
-
 // enclosingTestBlock returns the block that runs node. The callback of another
 // call belongs to the block around that call, and so does a function called
 // where it is written.

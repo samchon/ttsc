@@ -4,6 +4,8 @@
 package linthost
 
 import (
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -41,6 +43,23 @@ func readsStaticMember(node *shimast.Node, key string) bool {
 // as `a["name"]()`.
 func callsMember(call *shimast.CallExpression, name string) bool {
   return readsStaticMember(stripParens(call.Expression), name)
+}
+
+// iteratesItsReceiver reports whether node calls `forEach` on the collection
+// itself, not on a library that takes the collection as an argument.
+func iteratesItsReceiver(node *shimast.Node) bool {
+  receiver, method, ok := propertyAccessParts(node.Expression())
+  if !ok || method != "forEach" {
+    return false
+  }
+  receiver = stripParens(receiver)
+  if receiver.Kind == shimast.KindIdentifier || receiver.Kind == shimast.KindPropertyAccessExpression {
+    switch strings.Join(callChain(receiver), ".") {
+    case "Children", "Effect", "R", "React.Children", "pIteration":
+      return false
+    }
+  }
+  return true
 }
 
 // isStaticPropertyKey reports whether the text of a key alone names one

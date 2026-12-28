@@ -185,19 +185,6 @@ func isBooleanCallArgument(ctx *Context, node *shimast.Node) bool {
   return len(arguments) > 0 && arguments[0] == outer && readsBareGlobal(ctx, parent.Expression(), "Boolean")
 }
 
-// skipParents walks up through any wrapping ParenthesizedExpression nodes and
-// returns the outermost parenthesized wrapper. This is the inverse of
-// stripParens: where stripParens descends into the canonical inner expression,
-// skipParents climbs up to the outermost paren so that structural parent
-// comparisons (e.g. "is this expression the test of an if?") resolve against
-// the node the parser actually attached as a child, not the inner form.
-func skipParents(node *shimast.Node) *shimast.Node {
-  for node != nil && node.Parent != nil && node.Parent.Kind == shimast.KindParenthesizedExpression {
-    node = node.Parent
-  }
-  return node
-}
-
 // noUnsafeNegation: `!a in b` and `!a instanceof b` — the parser
 // applies the negation to `a`, not to the whole comparison.
 // https://eslint.org/docs/latest/rules/no-unsafe-negation
@@ -429,34 +416,6 @@ func (noCondAssign) Check(ctx *Context, node *shimast.Node) {
   if isAssignmentExpression(test) {
     ctx.Report(test, "Expected a conditional expression and instead saw an assignment.")
   }
-}
-
-func isAssignmentExpression(node *shimast.Node) bool {
-  return node != nil && node.Kind == shimast.KindBinaryExpression &&
-    isAssignmentOperator(node.AsBinaryExpression().OperatorToken.Kind)
-}
-
-func isAssignmentOperator(kind shimast.Kind) bool {
-  switch kind {
-  case shimast.KindEqualsToken,
-    shimast.KindPlusEqualsToken,
-    shimast.KindMinusEqualsToken,
-    shimast.KindAsteriskEqualsToken,
-    shimast.KindAsteriskAsteriskEqualsToken,
-    shimast.KindSlashEqualsToken,
-    shimast.KindPercentEqualsToken,
-    shimast.KindLessThanLessThanEqualsToken,
-    shimast.KindGreaterThanGreaterThanEqualsToken,
-    shimast.KindGreaterThanGreaterThanGreaterThanEqualsToken,
-    shimast.KindAmpersandEqualsToken,
-    shimast.KindBarEqualsToken,
-    shimast.KindCaretEqualsToken,
-    shimast.KindAmpersandAmpersandEqualsToken,
-    shimast.KindBarBarEqualsToken,
-    shimast.KindQuestionQuestionEqualsToken:
-    return true
-  }
-  return false
 }
 
 // noConstantCondition: `if (true)`, `while (1)`, `if (literal)`. Often

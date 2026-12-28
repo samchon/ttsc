@@ -194,7 +194,7 @@ func (analysis *unicornConsistentFunctionScopingAnalysis) inside(
 ) []unicornConsistentFunctionScopingReference {
   rest := analysis.references[analysis.starts[function]:]
   for i, reference := range rest {
-    if !noLoopFuncNodeContains(function, reference.node) {
+    if !treeHolds(function, reference.node) {
       return rest[:i]
     }
   }
@@ -369,11 +369,11 @@ func unicornConsistentFunctionScopingSymbolDeclaredInside(
   if symbol == nil || function == nil {
     return false
   }
-  if shimast.SymbolValueDeclarationOf(symbol) != nil && noLoopFuncNodeContains(function, shimast.SymbolValueDeclarationOf(symbol)) {
+  if shimast.SymbolValueDeclarationOf(symbol) != nil && treeHolds(function, shimast.SymbolValueDeclarationOf(symbol)) {
     return true
   }
   for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    if declaration != nil && noLoopFuncNodeContains(function, declaration) {
+    if declaration != nil && treeHolds(function, declaration) {
       return true
     }
   }

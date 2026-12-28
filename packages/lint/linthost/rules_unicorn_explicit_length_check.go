@@ -138,7 +138,7 @@ func unicornLengthCheckAround(length *shimast.Node) (check *shimast.Node, isZero
   if limit == "" && node.Kind == shimast.KindBinaryExpression {
     comparison := node.AsBinaryExpression()
     if left := stripParens(comparison.Left); left.Kind == shimast.KindNumericLiteral {
-      operator, limit = preferIncludesFlipOperator(comparison.OperatorToken.Kind), numericLiteralText(left)
+      operator, limit = flippedComparison(comparison.OperatorToken.Kind), numericLiteralText(left)
     }
   }
   switch {

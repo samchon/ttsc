@@ -1073,16 +1073,6 @@ func isResultOfStatement(node *shimast.Node) bool {
   return false
 }
 
-func moduleExportNameText(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  if text := identifierText(node); text != "" {
-    return text
-  }
-  return stringLiteralText(node)
-}
-
 func isTestingLibraryQueryName(name string) bool {
   return testingLibraryQueryKindOf([]string{name}) != 0
 }
@@ -1276,23 +1266,6 @@ func promiseCombinatorOf(array *shimast.Node) *shimast.Node {
     return parent
   }
   return nil
-}
-
-func containsNode(node *shimast.Node, match func(*shimast.Node) bool) bool {
-  if node == nil {
-    return false
-  }
-  var search func(*shimast.Node) bool
-  search = func(child *shimast.Node) bool {
-    return child != nil && !isJSDocGraft(child) && (match(child) || child.ForEachChild(search))
-  }
-  return match(node) || node.ForEachChild(search)
-}
-
-func containsCall(node *shimast.Node, match func(*shimast.CallExpression) bool) bool {
-  return containsNode(node, func(child *shimast.Node) bool {
-    return child.Kind == shimast.KindCallExpression && match(child.AsCallExpression())
-  })
 }
 
 func functionBody(node *shimast.Node) *shimast.Node {

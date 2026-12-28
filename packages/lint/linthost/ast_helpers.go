@@ -142,16 +142,6 @@ func identifierText(node *shimast.Node) string {
   return node.AsIdentifier().Text
 }
 
-// stripParens descends through ParenthesizedExpression nodes and returns
-// the first non-parenthesized child. ESLint rules typically operate on
-// the canonical form.
-func stripParens(node *shimast.Node) *shimast.Node {
-  for node != nil && node.Kind == shimast.KindParenthesizedExpression {
-    node = node.AsParenthesizedExpression().Expression
-  }
-  return node
-}
-
 // yieldsPrimitive reports whether the syntax of an expression alone tells that
 // its value is a primitive, so no type is needed to know it is no object.
 func yieldsPrimitive(node *shimast.Node) bool {
@@ -217,25 +207,6 @@ func sameReferenceExpression(left, right *shimast.Node) bool {
     rightValue, rightKind, rightOK := referencePrimitiveValue(right)
     return leftOK && rightOK && leftKind == rightKind && leftValue == rightValue
   }
-}
-
-// unwrapReferenceExpression removes syntax that has no runtime evaluation of
-// its own. Keep this list explicit: optional chains, calls, and instantiation
-// expressions are not harmless wrappers and must remain visible to callers.
-func unwrapReferenceExpression(node *shimast.Node) *shimast.Node {
-  for node != nil {
-    switch node.Kind {
-    case shimast.KindParenthesizedExpression,
-      shimast.KindAsExpression,
-      shimast.KindSatisfiesExpression,
-      shimast.KindNonNullExpression,
-      shimast.KindTypeAssertionExpression:
-      node = node.Expression()
-    default:
-      return node
-    }
-  }
-  return nil
 }
 
 // referenceMember is a member access taken apart.
@@ -595,24 +566,6 @@ func canonicalValueSymbol(ctx *Context, identifier *shimast.Node) *shimast.Symbo
     symbol = shimast.SymbolExportSymbolOf(symbol)
   }
   return ctx.Checker.GetMergedSymbol(symbol)
-}
-
-func isUpdateOperator(kind shimast.Kind) bool {
-  return kind == shimast.KindPlusPlusToken || kind == shimast.KindMinusMinusToken
-}
-
-// updateOperand returns what `x++`, `x--`, `++x` or `--x` writes to, and nil for
-// any other node.
-func updateOperand(node *shimast.Node) *shimast.Node {
-  switch node.Kind {
-  case shimast.KindPrefixUnaryExpression:
-    if expression := node.AsPrefixUnaryExpression(); isUpdateOperator(expression.Operator) {
-      return expression.Operand
-    }
-  case shimast.KindPostfixUnaryExpression:
-    return node.AsPostfixUnaryExpression().Operand
-  }
-  return nil
 }
 
 // writeTargetIdentifiers returns every identifier written by one reference-

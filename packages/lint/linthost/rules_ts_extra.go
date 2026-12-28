@@ -495,40 +495,6 @@ func onlyIndexes(ctx *Context, loop *shimast.ForStatement, counter, array *shima
   return true
 }
 
-// isCounterIncrement reports whether node adds one to the identifier named
-// counter: `i++`, `++i`, `i += 1` or `i = i + 1`.
-func isCounterIncrement(node *shimast.Node, counter string) bool {
-  isCounter := func(operand *shimast.Node) bool { return identifierText(stripParens(operand)) == counter }
-  isOne := func(operand *shimast.Node) bool { return numericLiteralText(stripParens(operand)) == "1" }
-  node = stripParens(node)
-  switch node.Kind {
-  case shimast.KindBinaryExpression:
-    binary := node.AsBinaryExpression()
-    if !isCounter(binary.Left) {
-      return false
-    }
-    switch binary.OperatorToken.Kind {
-    case shimast.KindPlusEqualsToken:
-      return isOne(binary.Right)
-    case shimast.KindEqualsToken:
-      value := stripParens(binary.Right)
-      if value.Kind != shimast.KindBinaryExpression {
-        return false
-      }
-      sum := value.AsBinaryExpression()
-      return sum.OperatorToken.Kind == shimast.KindPlusToken &&
-        (isCounter(sum.Left) && isOne(sum.Right) || isOne(sum.Left) && isCounter(sum.Right))
-    }
-  case shimast.KindPostfixUnaryExpression:
-    post := node.AsPostfixUnaryExpression()
-    return post.Operator == shimast.KindPlusPlusToken && isCounter(post.Operand)
-  case shimast.KindPrefixUnaryExpression:
-    pre := node.AsPrefixUnaryExpression()
-    return pre.Operator == shimast.KindPlusPlusToken && isCounter(pre.Operand)
-  }
-  return false
-}
-
 // preferFunctionType: an interface or an object type literal whose only member
 // is a call or construct signature is more readably written as a function type.
 // A signature without a return type has no such form and passes.

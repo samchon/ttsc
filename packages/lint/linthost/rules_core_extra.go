@@ -81,11 +81,6 @@ func isRepeatedLoopPosition(child, parent *shimast.Node) bool {
   }
 }
 
-func isAwaitUsingDeclarationList(node *shimast.Node) bool {
-  return node != nil && node.Kind == shimast.KindVariableDeclarationList &&
-    shimast.GetCombinedNodeFlags(node)&shimast.NodeFlagsBlockScoped == shimast.NodeFlagsAwaitUsing
-}
-
 // noDupeClassMembers reports two declarations of the same member on a
 // single class. The later declaration silently overwrites the earlier
 // one at runtime; ESLint enforces this because the syntax does not.
@@ -293,12 +288,6 @@ func objectLiteralHasAccessor(node *shimast.Node) bool {
     slices.ContainsFunc(node.Properties(), func(property *shimast.Node) bool {
       return property.Kind == shimast.KindGetAccessor || property.Kind == shimast.KindSetAccessor
     })
-}
-
-// objectLiteralIsEmpty reports whether node is the literal `{}` (no
-// properties, no shorthand assignments, no spreads).
-func objectLiteralIsEmpty(node *shimast.Node) bool {
-  return node != nil && node.Kind == shimast.KindObjectLiteralExpression && len(node.Properties()) == 0
 }
 
 // getterReturn reports a `get` accessor whose body completes without

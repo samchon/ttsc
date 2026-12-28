@@ -106,7 +106,7 @@ func preferIncludesCheckSide(
   }
   effectiveOp := op
   if reversed {
-    effectiveOp = preferIncludesFlipOperator(op)
+    effectiveOp = flippedComparison(op)
   }
   if !preferIncludesIsPresenceComparison(effectiveOp, value) {
     return false
@@ -239,24 +239,6 @@ func preferIncludesSentinelValue(node *shimast.Node) (int, bool) {
     }
   }
   return 0, false
-}
-
-// preferIncludesFlipOperator returns the operator that has the same
-// boolean meaning when the operands are swapped. `a < b` flipped is
-// `b > a`, `a >= b` flipped is `b <= a`, and equality operators are
-// symmetric so they are returned unchanged.
-func preferIncludesFlipOperator(kind shimast.Kind) shimast.Kind {
-  switch kind {
-  case shimast.KindLessThanToken:
-    return shimast.KindGreaterThanToken
-  case shimast.KindLessThanEqualsToken:
-    return shimast.KindGreaterThanEqualsToken
-  case shimast.KindGreaterThanToken:
-    return shimast.KindLessThanToken
-  case shimast.KindGreaterThanEqualsToken:
-    return shimast.KindLessThanEqualsToken
-  }
-  return kind
 }
 
 // preferIncludesIsPresenceComparison reports whether `op` paired with

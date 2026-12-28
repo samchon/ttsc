@@ -175,18 +175,6 @@ func (noEqNull) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-func isNullLiteral(node *shimast.Node) bool {
-  node = stripParens(node)
-  return node != nil && node.Kind == shimast.KindNullKeyword
-}
-
-// isNullOrUndefined reports whether node spells `null`, `undefined` or a `void`
-// expression.
-func isNullOrUndefined(node *shimast.Node) bool {
-  node = stripParens(node)
-  return isNullLiteral(node) || readsUndefined(node) || node != nil && node.Kind == shimast.KindVoidExpression
-}
-
 // noExtraBind reports `.bind(thisArg)` on arrow functions and regular
 // functions whose own lexical/function scope never reads `this`. Calls that
 // also bind ordinary arguments are partial applications and remain untouched.
@@ -2068,30 +2056,6 @@ func (varsOnTop) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, "All 'var' declarations must be at the top of the function scope.")
     return
   }
-}
-
-func parentStatements(parent *shimast.Node) []*shimast.Node {
-  if parent == nil {
-    return nil
-  }
-  switch parent.Kind {
-  case shimast.KindBlock:
-    block := parent.AsBlock()
-    if block != nil && block.Statements != nil {
-      return block.Statements.Nodes
-    }
-  case shimast.KindSourceFile:
-    file := parent.AsSourceFile()
-    if file != nil && file.Statements != nil {
-      return file.Statements.Nodes
-    }
-  case shimast.KindModuleBlock:
-    mb := parent.AsModuleBlock()
-    if mb != nil && mb.Statements != nil {
-      return mb.Statements.Nodes
-    }
-  }
-  return nil
 }
 
 // yoda: `if (1 === x)` — ESLint flags literals on the left of a
