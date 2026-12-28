@@ -2,7 +2,32 @@ import type { ITtscBenchmarkPerformanceArguments } from "./structures/ITtscBench
 
 /** Command-line and environment parsing for the performance benchmark. */
 export namespace TtscBenchmarkPerformanceOption {
-  /** Parses project selectors, cell filters, boolean flags, and positionals. */
+  const FLAGS: ReadonlySet<string> = new Set([
+    "--allow-missing",
+    "--force-install",
+    "--format-only",
+    "--lint-only",
+    "--list",
+    "--no-install",
+    "--no-pack",
+    "--no-setup",
+    "--no-website",
+    "--only-ttsc-build",
+    "--pack-only",
+    "--reset",
+    "--sequential",
+    "--setup-only",
+    "--ttsc-build-only",
+    "--verbose",
+    "--verify-only",
+  ]);
+
+  /**
+   * Parses project selectors, cell filters, boolean flags, and positionals.
+   *
+   * An unknown option is an error. A mistyped `--verify-only` would otherwise
+   * start the whole benchmark (#3670).
+   */
   export function parse(
     arguments_: readonly string[],
   ): ITtscBenchmarkPerformanceArguments {
@@ -33,8 +58,13 @@ export namespace TtscBenchmarkPerformanceOption {
         if (value.length === 0)
           throw new Error("--cell-filter requires a regular expression");
         cellFilters.push(new RegExp(value));
-      } else if (argument.startsWith("--")) flags.add(argument);
-      else positional.push(argument);
+      } else if (FLAGS.has(argument)) flags.add(argument);
+      else if (argument.startsWith("-") === false) positional.push(argument);
+      // pnpm forwards the separator of `pnpm run start -- --list`.
+      else if (argument !== "--")
+        throw new Error(
+          `unknown option ${argument}; choose --project, --cell-filter, ${[...FLAGS].join(", ")}`,
+        );
     }
     return { cellFilters, flags, positional, projectArgs };
   }

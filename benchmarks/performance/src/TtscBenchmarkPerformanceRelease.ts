@@ -64,8 +64,12 @@ export class TtscBenchmarkPerformanceRelease {
 
   /** Run both versions, a single matrix entry, or join completed samples. */
   public static async main(arguments_: readonly string[]): Promise<void> {
-    const { positional } = TtscBenchmarkPerformanceOption.parse(arguments_);
-    const [lane, variant] = positional;
+    const [lane, variant, extra] = arguments_.filter(
+      (argument) => argument !== "--",
+    );
+    if (extra !== undefined) throw new Error(`unexpected argument ${extra}`);
+    if (lane === "compare" && variant !== undefined)
+      throw new Error(`unexpected argument ${variant}`);
     if (lane === "compare")
       return TtscBenchmarkPerformanceReleaseReport.compare();
     if (lane === undefined || !this.isLane(lane))

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { EvidenceBenchmarkArgument } from "../EvidenceBenchmarkArgument";
 import { EvidenceBenchmarkLayout } from "../EvidenceBenchmarkLayout";
 import { EvidenceBenchmarkReconcile } from "../EvidenceBenchmarkReconcile";
 
@@ -12,7 +13,8 @@ import { EvidenceBenchmarkReconcile } from "../EvidenceBenchmarkReconcile";
  * alone. Both sources are read, never assumed.
  */
 const main = async (): Promise<void> => {
-  const [subject, arm, runId, rollout, ...stages] = process.argv.slice(2);
+  const [subject, arm, runId, rollout, ...entries] = process.argv.slice(2);
+  const stages = EvidenceBenchmarkArgument.stages(entries);
   if (
     subject === undefined ||
     (arm !== "evidence" && arm !== "plain") ||
@@ -42,14 +44,7 @@ const main = async (): Promise<void> => {
   const written = await EvidenceBenchmarkReconcile.run({
     runRoot,
     rollout,
-    stages: stages.map((entry, index) => {
-      const [name, log] = entry.split("=");
-      return {
-        index,
-        name: name!,
-        ...(log === undefined ? {} : { console: log }),
-      };
-    }),
+    stages,
   });
   for (const stage of written)
     console.log(
