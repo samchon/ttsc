@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import type { Readable } from "node:stream";
 
 import { waitFor } from "./internal/waitFor";
 
@@ -25,7 +26,7 @@ import { waitFor } from "./internal/waitFor";
  * @evidence contracts/common.md#clear-and-simple-design One concrete transcript owner serves the real WatchSession and direct units. The existing waitFor owns positive polling; listeners own finite quiet assertions.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Original stream chunks and terminal callbacks supply every result, without synthetic markers or replaced process methods. A record repeats a chunk or the counters and decides nothing. Silence only ends a wait as failed; it never stands for a build.
  * @evidence contracts/common.md#meaningful-documentation Explains stream and terminal handoff, what silence counts, when a record is made, finite quiet meaning and the separate native cancellation/join owner; public members describe their observations.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation This class observes strings and callbacks; WatchSession owns native process arguments and stream connections.
+ * @evidence contracts/portability.md#os-neutral-implementation The class reads Node streams as UTF-8 text, whatever the size of their chunks. WatchSession owns native process arguments.
  * @evidence contracts/performance.md#efficient-algorithms Each chunk is scanned with the unfinished line before it, whatever the transcript already holds, and visits the active quiet observers.
  * @evidence contracts/performance.md#reuse-equivalent-work All observations share one original session transcript and current counters; unrelated sessions have independent instances.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Positive observations release waitFor timers on completion or terminal failure. Quiet observers clear their timer and listener on every outcome. Transcript bytes remain unbounded for the session lifetime, and native process retirement remains the containing owner's responsibility.
@@ -48,7 +49,29 @@ export class WatchBuildObservation {
   ) {}
 
   /**
-   * Append bytes decoded from either original output stream, in arrival order.
+   * Observe one output stream of the session until it ends or fails.
+   *
+   * The stream decodes its bytes as one text. A character whose bytes lie in two
+   * chunks therefore arrives whole with the second one, and output of the other
+   * stream may stand between the two.
+   *
+   * @evidence contracts/common.md#principled-implementation Node keeps the bytes of an unfinished character in the decoder of its own stream, so neither a chunk border nor the other stream changes a character. A stream error keeps its identity.
+   * @evidence contracts/common.md#clear-and-simple-design One operation connects text and failure of a stream to the two existing entries.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Uses the decoder of the stream itself, without a decoder or a repair of broken characters of its own.
+   * @evidence contracts/common.md#meaningful-documentation States when a divided character arrives and what may stand between its bytes.
+   * @evidence contracts/portability.md#os-neutral-implementation UTF-8 is what the launcher writes on every system; the size of a chunk, which differs between them, no longer matters.
+   * @evidence contracts/performance.md#efficient-algorithms Every byte is decoded once.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each stream is read once, by this one observation.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The decoder holds at most three bytes, and both listeners go with the stream.
+   */
+  public follow(source: Readable, stream: "stdout" | "stderr"): void {
+    source.setEncoding("utf8");
+    source.on("data", (text: string) => this.append(text, stream));
+    source.on("error", (error) => this.fail(error));
+  }
+
+  /**
+   * Append text decoded from either original output stream, in arrival order.
    *
    * @evidence contracts/common.md#principled-implementation A chunk joins the unfinished line of its own stream before marker matching, so a split marker counts once it is whole and fragments from different streams cannot manufacture a cycle.
    * @evidence contracts/common.md#clear-and-simple-design One append operation updates the arrival transcript and the two marker counts, records the chunk and notifies finite quiet observers.

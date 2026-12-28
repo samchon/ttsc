@@ -126,14 +126,8 @@ export class WatchSession {
       this.startupError = error;
       this.observation.fail(error);
     });
-    stdout.on("data", (chunk: Buffer) =>
-      this.observation.append(chunk.toString("utf8"), "stdout"),
-    );
-    stderr.on("data", (chunk: Buffer) =>
-      this.observation.append(chunk.toString("utf8"), "stderr"),
-    );
-    stdout.on("error", (error) => this.observation.fail(error));
-    stderr.on("error", (error) => this.observation.fail(error));
+    this.observation.follow(stdout, "stdout");
+    this.observation.follow(stderr, "stderr");
   }
 
   /**
