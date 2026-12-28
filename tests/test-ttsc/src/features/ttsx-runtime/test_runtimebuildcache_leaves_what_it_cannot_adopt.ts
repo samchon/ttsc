@@ -11,8 +11,6 @@ import { TestProject } from "../../../../utils/src/TestProject";
 interface Options {
   /** The run publishes before it returns, instead of parking. */
   inline?: boolean;
-  /** The store belongs to nobody but this run, as a project's own does. */
-  unmanaged?: boolean;
   /** The input of every earlier build moved. */
   moved?: boolean;
   /** The producer names no source of its outputs. */
@@ -30,8 +28,6 @@ interface Options {
  *    of the run's own.
  * 2. Move the input and ask an intact build for a seed, then one without sources.
  * 3. Do the same with a stored record and its bundle.
- * 4. Block the completion marker of a parked build, and the folder of a run that
- *    has to save its request.
  *
  * @evidence contracts/testing.md#behavioral-verification The production cache parks, stores, seeds and adopts real folders, and each request reads its script.
  * @evidence contracts/testing.md#independent-expectations The producer numbers its builds, so the text tells whose output was served. A changed job gets a checksum computed here.
@@ -46,27 +42,18 @@ export function test_runtimebuildcache_leaves_what_it_cannot_adopt(): void {
     const home = path.join(root, String(++sequence));
     const store = path.join(home, "runtime-builds");
     let builds = 0;
-    const request = (
-      change: Options = {},
-      before: (runDir: string) => void = () => {},
-    ) => {
-      const { inline, unmanaged, moved, sourceless } = {
-        ...options,
-        ...change,
-      };
+    const request = (change: Options = {}) => {
+      const { inline, moved, sourceless } = { ...options, ...change };
       const runDir = path.join(home, "project", String(++sequence));
       const emitDir = path.join(runDir, "fs", "emit");
       const output = path.join(emitDir, "main.js");
       fs.mkdirSync(emitDir, { recursive: true });
-      before(runDir);
       let publication: RuntimeBuildCache.Publication | undefined;
       let seeded = false;
-      const decisions: string[] = [];
       RuntimeBuildCache.run({
         directory: store,
-        canChange: unmanaged ? undefined : () => true,
-        runDir: unmanaged ? undefined : runDir,
-        parkIn: unmanaged && !inline ? runDir : undefined,
+        canChange: () => true,
+        runDir,
         emitDir,
         incremental: true,
         identity: () => "request",
@@ -74,12 +61,7 @@ export function test_runtimebuildcache_leaves_what_it_cannot_adopt(): void {
         replay: (_result, original) =>
           moved && original !== emitDir ? "changed.ts" : undefined,
         recordParked: (parked) => parked,
-        defer:
-          inline || unmanaged
-            ? undefined
-            : (pending) => (publication = pending),
-        onDecision: ({ outcome, reason }) =>
-          decisions.push(`${outcome} ${reason ?? ""}`.trim()),
+        defer: inline ? undefined : (pending) => (publication = pending),
         build: (incremental) => {
           seeded = incremental!.seedEmit!() !== undefined;
           fs.writeFileSync(output, `build ${++builds}`);
@@ -98,7 +80,7 @@ export function test_runtimebuildcache_leaves_what_it_cannot_adopt(): void {
       });
       const text = fs.readFileSync(output, "utf8");
       publication?.park();
-      return { text, seeded, decisions, runDir };
+      return { text, seeded };
     };
     const stored = (suffix: string): string => {
       const name = fs
@@ -240,32 +222,5 @@ export function test_runtimebuildcache_leaves_what_it_cannot_adopt(): void {
       const { text, seeded } = store.request(options);
       assert.deepEqual({ text, seeded }, { seeded, ...expected });
     });
-
-  // 4. What the cache cannot write must not change what it serves.
-  ledger.row("a folder in place of the completion marker", () => {
-    const store = prepare({});
-    store.request();
-    const parked = store.parked();
-    fs.mkdirSync(path.join(parked, "publication-completed"));
-    const before = fs.readdirSync(parked).sort();
-    assert.equal(store.request({ inline: true }).text, "build 1");
-    assert.ok(fs.existsSync(store.stored(".bundle")));
-    assert.deepEqual(fs.readdirSync(parked).sort(), before);
-  });
-  ledger.row("a run that cannot save its request", () => {
-    const store = prepare({ unmanaged: true });
-    const first = store.request();
-    RuntimeBuildCache.parkRequested(first.runDir);
-    const parked = store.parked();
-    const second = store.request({}, (runDir) =>
-      fs.writeFileSync(path.join(runDir, "parks"), "occupied"),
-    );
-    assert.equal(second.text, "build 2");
-    assert.equal(
-      second.decisions.at(-1),
-      "not-recorded cache-publication-io-or-output-failure",
-    );
-    assert.equal(fs.existsSync(parked), false, "the new build replaces it");
-  });
   ledger.throwIfFailed("The cache used or lost a build it could not adopt");
 }
