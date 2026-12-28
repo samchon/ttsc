@@ -19,7 +19,7 @@ The TypeScript unit step has a 30-minute timeout. Following steps verify and upl
 
 Run `47325771645` completed all candidate jobs. The macOS TypeScript unit step took 424 seconds. Linux x64 passed the installed 7.1 Graph case. This run predates the three added unit receipt requirements.
 
-Boundary case failures leave partial receipts and native traces. `verify boundary receipts` checks every cell against the IDs and skip reasons in `ci-coverage.json`. Each cell must report the same checkout and attempt as the gate. Review ledger changes alongside the assertion transfers they certify. `test_boundary_coverage_ledger_lists_every_named_boundary_id` fails when a migration record cites a boundary ID that no cell plans, so a callback cannot leave together with its ID while a record still names it.
+Boundary case failures leave partial receipts and native traces. `verify boundary receipts` checks every cell against the IDs and skip reasons in `ci-coverage.json`. Each cell must report the same checkout and attempt as the gate. Review ledger changes alongside the assertion transfers they certify. The same job fails when a migration record cites a boundary ID that no cell plans, so a callback cannot leave together with its ID while a record still names it.
 
 A case with `"lane": "companion"` in `ci-coverage.json` runs in a second process beside the first one. Give a long case this lane when it needs no installed SDK; the lent compiler archives are all it gets from the cell. Each process fails when a case of its lane did not run, and both append to the one receipt file.
 

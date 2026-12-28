@@ -106,8 +106,9 @@ const DECLARATIONS = new Set([
 /**
  * Read every published package below `directory`, once.
  *
- * Each answer holds the `name` of the package, its `manifest`, and `faults`.
- * That function names each wrong field of the manifest, or of a changed one.
+ * Each answer holds the `folder` and the `name` of the package, its `manifest`,
+ * and `faults`. That function names each wrong field of the manifest, or of a
+ * changed one.
  *
  * @param {string} directory Folder that holds one folder per package.
  */
@@ -134,6 +135,7 @@ function readPackages(directory) {
   return packages.map((read) => ({
     faults: (manifest = read.manifest) =>
       findFaults(manifest, read, consumed.get(read.manifest.name) ?? []),
+    folder: read.folder,
     manifest: read.manifest,
     name: read.manifest.name,
   }));
@@ -156,6 +158,7 @@ function readPackage(root) {
     listFiles(root).filter((file) => !covers(["lib/", ...writes], file)),
   );
   return {
+    folder: path.basename(root),
     inert,
     kept: [...KEPT, ...kept],
     manifest,
@@ -432,4 +435,74 @@ function mapTypes(typesVersions, request) {
   );
 }
 
-module.exports = { readPackages };
+/**
+ * Tell what a publish script does wrong, as `package: reason`.
+ *
+ * It has to publish each package once, and after every other one that an
+ * installation of it resolves. A package published before its `ttsc` peer
+ * cannot be installed until the script reaches `ttsc`, and stays broken if a
+ * later command fails.
+ *
+ * @param {string} script Commands joined by `&&`, each with pnpm filters that
+ *   name a package or a `./packages/` pattern.
+ * @param {{ folder: string; manifest: object }[]} packages Every published
+ *   package.
+ */
+function findPublishFaults(script, packages) {
+  const selects = (filter, { folder, manifest }) =>
+    filter.startsWith("./")
+      ? path.posix.matchesGlob(`packages/${folder}`, filter.slice(2))
+      : filter === manifest.name;
+  const commands = script.split(" && ").map((command) => {
+    const filters = [...command.matchAll(/--filter[= ](\S+)/g)].map(
+      ([, filter]) => filter,
+    );
+    return {
+      names: packages
+        .filter(
+          (published) =>
+            filters.some((filter) => selects(filter, published)) &&
+            !filters.some(
+              (filter) =>
+                filter.startsWith("!") && selects(filter.slice(1), published),
+            ),
+        )
+        .map(({ manifest }) => manifest.name),
+      recursive: command.includes(" -r publish "),
+    };
+  });
+  const faults = [];
+  for (const { manifest } of packages) {
+    const { name } = manifest;
+    const own = commands.findIndex(({ names }) => names.includes(name));
+    const times = commands.filter(({ names }) => names.includes(name)).length;
+    if (times !== 1) {
+      faults.push(`${name}: published ${times} times`);
+      continue;
+    }
+    // pnpm sorts the packages of one recursive command by these entries.
+    const sorted = {
+      ...manifest.dependencies,
+      ...manifest.devDependencies,
+      ...manifest.optionalDependencies,
+    };
+    for (const dependency of Object.keys({
+      ...manifest.dependencies,
+      ...manifest.optionalDependencies,
+      ...manifest.peerDependencies,
+    })) {
+      const required = commands.findIndex(({ names }) =>
+        names.includes(dependency),
+      );
+      if (
+        required > own ||
+        (required === own &&
+          !(commands[own].recursive && Object.hasOwn(sorted, dependency)))
+      )
+        faults.push(`${name}: not published after ${dependency}`);
+    }
+  }
+  return faults;
+}
+
+module.exports = { findPublishFaults, readPackages };

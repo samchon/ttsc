@@ -7,6 +7,29 @@ function Get-TestCiCoverage {
   return $coverage
 }
 
+# A migration record names boundary cases as assertion owners. Without this check
+# a case could leave together with its ledger entry while a record still cites it.
+function Assert-TestCiCitedBoundaries($Coverage) {
+  $folder = Join-Path $PSScriptRoot '../../../tests/test-e2e/migration'
+  $planned = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+  foreach ($cell in $Coverage.boundary.PSObject.Properties) {
+    foreach ($case in $cell.Value.cases) { [void]$planned.Add($case.id) }
+  }
+  $pattern = '`((?:compiler|evidence|graph|metro|packaging|runtime|source|unplugin)\.[a-z0-9.-]+|utility/[a-z0-9-]+|watch-[a-z0-9.-]+)`'
+  $cited = 0
+  $problems = @()
+  foreach ($record in Get-ChildItem -LiteralPath $folder -Filter '*.md') {
+    $text = Get-Content -LiteralPath $record.FullName -Raw -ErrorAction Stop
+    foreach ($match in [regex]::Matches($text, $pattern)) {
+      ++$cited
+      $id = $match.Groups[1].Value
+      if (-not $planned.Contains($id)) { $problems += "$($record.Name): $id is not in the coverage ledger" }
+    }
+  }
+  if (-not $cited) { throw 'No migration record cites a boundary ID' }
+  if ($problems.Count) { throw (($problems | Sort-Object -Unique) -join "`n") }
+}
+
 function Read-TestCiJson([string]$File, [hashtable]$Identity) {
   $observation = Get-Content -LiteralPath $File -Raw -ErrorAction Stop | ConvertFrom-Json
   foreach ($key in $Identity.Keys) {

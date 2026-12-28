@@ -325,6 +325,7 @@ jobs:
         run: |
           . ./.github/workflows/scripts/test-ci-observations.ps1
           $coverage = Get-TestCiCoverage
+          Assert-TestCiCitedBoundaries $coverage
           $attempts = node .github/workflows/scripts/select-boundary-attempts.mjs boundary-observations $env:GITHUB_RUN_ATTEMPT
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $attempts = $attempts | ConvertFrom-Json
