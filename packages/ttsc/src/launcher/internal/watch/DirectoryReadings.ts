@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { LocalEntryTimes } from "./LocalEntryTimes";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
 
@@ -33,9 +34,14 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
 export class DirectoryReadings {
   private readonly readings = new Map<string, Reading>();
 
-  /** @param readDirectory Lists one directory; the filesystem's own by default. */
+  /**
+   * @param readDirectory Lists one directory; the filesystem's own by default.
+   * @param times Gives the time of a directory by the clock its reading began
+   *   by; the directory's own time by default.
+   */
   public constructor(
     private readonly readDirectory: typeof fs.readdirSync = fs.readdirSync,
+    private readonly times?: LocalEntryTimes,
   ) {}
 
   /** The directories read so far, settled or not. */
@@ -82,9 +88,10 @@ export class DirectoryReadings {
     const last = this.readings.get(directory);
     if (last?.settled === true) return false;
     if (last !== undefined) {
-      const changedAt = WatchFileSnapshot.changedAt(
+      const time = WatchFileSnapshot.changedAt(
         WatchFileSnapshot.stat(directory),
       );
+      const changedAt = this.times?.changedAt(directory, time) ?? time;
       if (changedBeforeRead(changedAt, last.since)) {
         last.settled = true;
         return false;

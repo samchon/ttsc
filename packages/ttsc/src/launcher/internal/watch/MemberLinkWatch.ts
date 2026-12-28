@@ -4,6 +4,7 @@ import path from "node:path";
 import { appendItems } from "../../../internal/appendItems";
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
 import type { DirectoryReadings } from "./DirectoryReadings";
+import type { LocalEntryTimes } from "./LocalEntryTimes";
 import { PlaceWatch } from "./PlaceWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { addPassedLinks } from "./addPassedLinks";
@@ -289,7 +290,8 @@ export class MemberLinkWatch {
         for (const [link, target] of holder.links)
           if (directories.has(target)) this.addLinks(link, links, visited);
         if (since === undefined || holder === previous.get(location)) continue;
-        if (!changedBeforeRead(holder.changedAt, since)) fresh.push(holder);
+        if (!this.stoodBefore(location, holder.changedAt, since))
+          fresh.push(holder);
         // One a source reaches first may have led to a member through others
         // when the build read it.
         if (receivesPackages(directory))
@@ -311,7 +313,7 @@ export class MemberLinkWatch {
     const raced = (location: string): boolean =>
       since !== undefined &&
       !heard.has(location) &&
-      !changedBeforeRead(linkChangedAt(location), since);
+      !this.stoodBefore(location, linkChangedAt(location), since);
     // Links nothing heard that changed after the build began.
     const moved = new Set(
       since === undefined
@@ -501,6 +503,21 @@ export class MemberLinkWatch {
   }
 
   /**
+   * Whether an entry whose own time is `time` stood as it is before a read that
+   * began at `since` by the clock of this computer.
+   */
+  private stoodBefore(
+    location: string,
+    time: number | undefined,
+    since: number,
+  ): boolean {
+    return changedBeforeRead(
+      this.topology.times?.changedAt(location, time) ?? time,
+      since,
+    );
+  }
+
+  /**
    * Have a nearer package heard that stands already and supplies no member, as
    * one that is not built yet. What changed in it since the build began, or
    * before its watches opened, was announced to nothing, so it is then told as
@@ -513,7 +530,9 @@ export class MemberLinkWatch {
       const changedAt = WatchFileSnapshot.changedAt(
         WatchFileSnapshot.stat(place),
       );
-      return changedAt !== undefined && !changedBeforeRead(changedAt, since);
+      return (
+        changedAt !== undefined && !this.stoodBefore(place, changedAt, since)
+      );
     };
     if (
       directories.some(
@@ -750,6 +769,8 @@ type Owner = {
   /** Directories of a package to hear, which stood when the build read. */
   onStanding: (directories: readonly string[]) => void;
   openDirectoryWatch: typeof watchDirectory;
+  /** Gives the time of an entry by this clock; its own time by default. */
+  times?: LocalEntryTimes;
 };
 
 /**

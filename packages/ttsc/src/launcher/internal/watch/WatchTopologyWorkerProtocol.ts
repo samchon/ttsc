@@ -162,7 +162,13 @@ export namespace WatchTopologyWorkerProtocol {
     | { event: "input"; change: WatchInputChange; membershipRevision: number }
     /** Consecutive named compiler edits after the first, in arrival order. */
     | { event: "edits"; paths: string[]; membershipRevision: number }
-    | { event: "rewrite"; change: WatchInputChange; changedAt: number }
+    /** `seenAt` is there when the clock of a server wrote `changedAt`. */
+    | {
+        event: "rewrite";
+        change: WatchInputChange;
+        changedAt: number;
+        seenAt?: number;
+      }
     | { event: "topology"; membershipRevision: number }
     | { event: "candidates"; question: number; paths: readonly string[] }
     | { event: "lookups"; question: number }

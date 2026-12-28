@@ -124,8 +124,13 @@ export function openWatchTopology(
       : undefined,
     onProjectInputWatchUnavailable: (roots) =>
       send({ event: "unavailable", roots }),
-    onRewrite: (change, changedAt) =>
-      send({ event: "rewrite", change, changedAt }),
+    onRewrite: (change, changedAt, seenAt) =>
+      send({
+        event: "rewrite",
+        change,
+        changedAt,
+        ...(seenAt === undefined ? {} : { seenAt }),
+      }),
     onTopologyChange: () =>
       send({ event: "topology", membershipRevision: moveMembershipRevision() }),
   });

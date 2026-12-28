@@ -41,6 +41,7 @@ import type { FilesystemWatch } from "./FilesystemWatch";
 import { FseventsStreams } from "./FseventsStreams";
 import { IncludedDirectories } from "./IncludedDirectories";
 import { InstalledNames } from "./InstalledNames";
+import { LocalEntryTimes } from "./LocalEntryTimes";
 import { MemberLinkWatch } from "./MemberLinkWatch";
 import { PlaceWatch } from "./PlaceWatch";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
@@ -311,6 +312,14 @@ export class WatchTopology {
   private looks = new Map<string, () => void>();
   private laterLooks = new Map<string, () => void>();
   private looksTimer: { cancel: () => void; startedAt: number } | undefined;
+
+  /**
+   * The times of entries by this clock. Whatever is compared with the start of a
+   * read comes from here, since the clock of a network drive can be behind.
+   */
+  private readonly entryTimes = new LocalEntryTimes(
+    (directory) => this.backend.network?.(directory) === true,
+  );
 
   /** Plugin inputs on a network drive that an event named just now, by key. */
   private readonly doubtedPlugins = new Set<string>();
@@ -678,6 +687,7 @@ export class WatchTopology {
       },
       onStanding: (directories) => this.watchBelow(directories),
       openDirectoryWatch: this.openDirectoryWatch,
+      times: this.entryTimes,
     });
     this.pendingRoots = new PlaceWatch({
       hears: () => this.heardBy(this.directoryWatchers),
@@ -740,14 +750,20 @@ export class WatchTopology {
           kind: "file" as const,
           path: file,
         }));
+        const placesIn = (lines: readonly string[]) =>
+          unresolvedImportPlaces(
+            lines,
+            project.root,
+            since,
+            undefined,
+            undefined,
+            this.entryTimes,
+          );
         const held = await this.callbacks.onUnresolvedLookups?.();
         if (held !== undefined)
           return {
             files: held.files.map((file) => path.resolve(file)),
-            places: [
-              ...references,
-              ...unresolvedImportPlaces(held.lines, project.root, since),
-            ],
+            places: [...references, ...placesIn(held.lines)],
           };
         // Read before the listing runs, as near to the build as it can be.
         const reported = reportedLookups(report);
@@ -766,7 +782,7 @@ export class WatchTopology {
           places: [
             ...references,
             ...listed.places,
-            ...unresolvedImportPlaces(reported.lines, project.root, since),
+            ...placesIn(reported.lines),
           ],
         };
       },
@@ -1084,7 +1100,7 @@ export class WatchTopology {
     this.pendingRoots.expect(
       awaited.map((location) => {
         const state = this.pendingState(location);
-        const changedAt = compilerEntryChangedAt(location);
+        const changedAt = this.entryChangedAt(location);
         if (
           since !== undefined &&
           changedAt !== undefined &&
@@ -1145,7 +1161,7 @@ export class WatchTopology {
               mapped,
             )
           ) {
-            const changedAt = compilerEntryChangedAt(location);
+            const changedAt = this.entryChangedAt(location);
             if (
               changedAt !== undefined &&
               !changedBeforeRead(changedAt, since) &&
@@ -1159,6 +1175,22 @@ export class WatchTopology {
     }
     // The directories walked above hear some of these places already.
     this.pendingRoots.settle();
+  }
+
+  /** `compilerEntryChangedAt` by the clock of this computer. */
+  private entryChangedAt(location: string): number | undefined {
+    return this.entryTimes.changedAt(
+      location,
+      (this.snapshots.entryChangedAt ?? compilerEntryChangedAt)(location),
+    );
+  }
+
+  /** The same for what `location` leads to, from the topology's own readings. */
+  private contentChangedAt(location: string): number | undefined {
+    return this.entryTimes.changedAt(
+      location,
+      WatchFileSnapshot.changedAt(this.snapshots.stat(location)),
+    );
   }
 
   /**
@@ -1217,7 +1249,9 @@ export class WatchTopology {
     }
     const projects = topology.members.projects.map(({ project }) => project);
     const ownWrites = this.ownWriteDirectories();
-    const readings = this.readings ?? new DirectoryReadings(this.readDirectory);
+    const readings =
+      this.readings ??
+      new DirectoryReadings(this.readDirectory, this.entryTimes);
     const roots = new IncludedDirectories(
       projects,
       (directory) =>
@@ -1303,7 +1337,7 @@ export class WatchTopology {
       ...roots.named
         .filter((location) => !this.files.has(this.pathKey(location)))
         .map((location) => {
-          const changedAt = compilerEntryChangedAt(location);
+          const changedAt = this.entryChangedAt(location);
           return {
             path: location,
             state:
@@ -1382,9 +1416,7 @@ export class WatchTopology {
     const packages = candidates.filter(({ keys }) =>
       keys.every((key) =>
         changedBeforeRead(
-          WatchFileSnapshot.changedAt(
-            this.snapshots.stat(this.observedDirectories.get(key)!),
-          ),
+          this.contentChangedAt(this.observedDirectories.get(key)!),
           startedAt,
         ),
       ),
@@ -1509,7 +1541,7 @@ export class WatchTopology {
     const reportFollows = report.reportFollows === true;
     const rekeyed = this.rekeyTopology;
     this.beginLexicalTransaction();
-    const readings = new DirectoryReadings(this.readDirectory);
+    const readings = new DirectoryReadings(this.readDirectory, this.entryTimes);
     this.readings = readings;
     const listings = new Map<string, CompilerListing>();
     // The host can report slash paths where --listFilesOnly and native
@@ -1967,7 +1999,10 @@ export class WatchTopology {
           return (
             (!firstListing || next.files.has(key)) &&
             (since === undefined ||
-              !changedBeforeRead(addedChangedAt.get(key), since))
+              !changedBeforeRead(
+                this.entryTimes.changedAt(file, addedChangedAt.get(key)),
+                since,
+              ))
           );
         });
         const projectEdits = new Set(
@@ -2138,10 +2173,7 @@ export class WatchTopology {
           continue;
         if (
           since === undefined ||
-          changedBeforeRead(
-            WatchFileSnapshot.changedAt(this.snapshots.stat(location)),
-            since,
-          )
+          changedBeforeRead(this.contentChangedAt(location), since)
         )
           freed.set(key, location);
         else
@@ -3083,7 +3115,7 @@ export class WatchTopology {
         if (moved !== true && network) lookAgain();
       },
     );
-    network = this.backend.network?.(path.dirname(location)) === true;
+    network = this.isServed(path.dirname(location));
     if (network) lookAgain();
     if (directory !== undefined)
       this.watchedDirectories.set(watcher, { identity, location: directory });
@@ -3282,11 +3314,13 @@ export class WatchTopology {
     location: string,
     changedAt: number | undefined,
   ): void {
-    if (changedAt !== undefined)
-      this.callbacks.onRewrite?.(
-        { kind: this.classifyCompilerInput(location), path: location },
-        changedAt,
-      );
+    if (changedAt === undefined) return;
+    const seenAt = this.entryTimes.changedAt(location, changedAt);
+    this.callbacks.onRewrite?.(
+      { kind: this.classifyCompilerInput(location), path: location },
+      changedAt,
+      ...(seenAt === undefined || seenAt === changedAt ? [] : [seenAt]),
+    );
   }
 
   /** A config's physical replacement can change resolution with equal bytes. */
@@ -3562,8 +3596,18 @@ export class WatchTopology {
   } {
     return {
       lookAgain: (directory, look) => this.lookAgain(lane, directory, look),
-      network: (directory) => this.backend.network?.(directory) === true,
+      network: (directory) => this.isServed(directory),
     };
+  }
+
+  /**
+   * Whether the system may answer for a watched directory from what a server
+   * said earlier. A link can lead there, so each one is asked for itself.
+   */
+  private isServed(directory: string): boolean {
+    const served = this.backend.network?.(directory) === true;
+    if (served) this.entryTimes.serves(directory);
+    return served;
   }
 
   /**
@@ -3732,7 +3776,7 @@ export class WatchTopology {
     );
     this.watchedDirectories.set(watcher, { identity, location, registration });
     // The place answered just now, so this lookup cannot wait for a lost drive.
-    network = this.backend.network?.(location) === true;
+    network = this.isServed(location);
     // Nothing told what came before the watch, and it can look absent.
     this.askAgain({
       changed: undefined,
@@ -4165,7 +4209,7 @@ export class WatchTopology {
       heardBefore === undefined ? undefined : this.heardBy(heardBefore);
     const ownWrites = this.ownWriteDirectories();
     return registeredDirectoriesMayHoldInputs({
-      changedAt: this.snapshots.entryChangedAt ?? compilerEntryChangedAt,
+      changedAt: (location) => this.entryChangedAt(location),
       readEntries: this.snapshots.readEntries,
       directories: directories.values(),
       recursive: this.backend.platform === "win32",
@@ -4344,7 +4388,8 @@ export class WatchTopology {
     let present = false;
     const plan = planCompilerDirectoryWatchEvent({
       changed,
-      contentChangedAt: compilerContentChangedAt,
+      contentChangedAt: (location) =>
+        this.entryTimes.changedAt(location, compilerContentChangedAt(location)),
       event: notification.rename ? "rename" : "change",
       exists: (file) => {
         const stands = fs.existsSync(file);
@@ -4739,7 +4784,13 @@ export class WatchTopology {
       }
       return (
         stats.ctimeNs <= 0n ||
-        !changedBeforeRead(WatchFileSnapshot.changedAt(stats), since)
+        !changedBeforeRead(
+          this.entryTimes.changedAt(
+            location,
+            WatchFileSnapshot.changedAt(stats),
+          ),
+          since,
+        )
       );
     };
     let level = [...locations];
@@ -5838,8 +5889,7 @@ export class WatchTopology {
     );
     // A registration is physical, so one question answers for its whole drive.
     const drive = path.parse(registration).root;
-    network =
-      networks.get(drive) ?? this.backend.network?.(registration) === true;
+    network = networks.get(drive) ?? this.isServed(registration);
     networks.set(drive, network);
     if (network) lookAgain();
     this.watchedDirectories.set(watcher, { identity, location, parent });
@@ -7582,8 +7632,14 @@ type WatchTopologyCallbacks = {
   /**
    * A tracked file was written again with the bytes last observed, at
    * `changedAt` in epoch milliseconds. It concerns only a build that ran then.
+   * On a network drive `seenAt` is the latest moment of the writing by the
+   * clock of this computer (`LocalEntryTimes`).
    */
-  onRewrite?(change: WatchInputChange, changedAt: number): void;
+  onRewrite?(
+    change: WatchInputChange,
+    changedAt: number,
+    seenAt?: number,
+  ): void;
   onTopologyChange(): void;
   /**
    * Ask the host that answered the last build where the compiler looks for what

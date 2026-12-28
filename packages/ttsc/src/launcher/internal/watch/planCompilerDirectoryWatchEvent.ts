@@ -373,8 +373,10 @@ function listedAsItIs(
  * come from FAT's two-second or another filesystem's one-second granularity,
  * and keeps two seconds of slack. A time with a sub-second part proves a finer
  * one; its slack covers only the coarse kernel clock some filesystems stamp
- * with. Both times come from the same clock, which a filesystem served by
- * another machine with a skewed clock does not guarantee.
+ * with.
+ *
+ * Both times come from the same clock. A caller that compares a time of a
+ * network drive takes it from `LocalEntryTimes`.
  *
  * @param fine The slack of a finer time, for a caller that asks so soon after a
  *   change that the default would doubt what it knows was read.

@@ -198,7 +198,7 @@ export class AsyncWatchTopology {
           );
           break;
         case "rewrite":
-          this.decideRewrite(reply.change, reply.changedAt);
+          this.decideRewrite(reply.change, reply.changedAt, reply.seenAt);
           break;
         case "failure":
           this.fail(restoreCompilerError(reply.error));
@@ -485,16 +485,24 @@ export class AsyncWatchTopology {
    * before therefore requests nothing by itself, or the watch would never rest.
    * It does when a host holds another text of it (samchon/ttsc#2881), and later
    * when nobody can tell (samchon/ttsc#2884).
+   *
+   * The clock of a server can be behind or ahead of this one. `seenAt` alone
+   * therefore proves that the writing came before the build, and only both times
+   * together prove that it came after.
    */
-  private decideRewrite(change: WatchInputChange, changedAt: number): void {
+  private decideRewrite(
+    change: WatchInputChange,
+    changedAt: number,
+    seenAt: number = changedAt,
+  ): void {
     if (this.failed || this.closing !== undefined) return;
     const build = this.build;
     if (
       build === undefined ||
       change.path === undefined ||
-      changedBeforeRead(changedAt, build.startedAt) ||
+      changedBeforeRead(seenAt, build.startedAt) ||
       (build.endedAt !== undefined &&
-        changedAt > build.endedAt + UNDELIVERED_EDIT_MS)
+        Math.min(changedAt, seenAt) > build.endedAt + UNDELIVERED_EDIT_MS)
     )
       return;
     const last = this.rewrites.get(change.path);

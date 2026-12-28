@@ -24,14 +24,17 @@ import { passClock } from "../../../../utils/src/internal/passClock";
  *    repeatedly: it is sent once, and again only after a refused message or
  *    another list (samchon/ttsc#2840). Tell of a file restored just after the
  *    build ended, and of one restored long after: only the first asks for one
- *    more build. A build that may only repeat a result keeps the start of the
- *    one that read (samchon/ttsc#2924).
+ *    more build. Tell of files on a server whose clock is behind or ahead: only
+ *    one that was seen before the build, or that both clocks put long after it,
+ *    asks for none (samchon/ttsc#3824). A build that may only repeat a result
+ *    keeps the start of the one that read (samchon/ttsc#2924).
  * 3. End the worker in each way: refuse a message, refuse the close, exit with an
  *    error after the close, and exit under an open request. Answer a question
  *    of a worker that is closing: nothing is sent. End the watch after idle
  *    replies but before a host answers a rewrite question (#3115). Refuse
  *    either kind of worker answer while two idle requests wait (#3129).
- * 4. At the far end, move the revision by a config, an invalidation and a moved
+ * 4. At the far end, tell of a rewritten file with one time and with two: both
+ *    times are sent. Move the revision by a config, an invalidation and a moved
  *    topology but by no plain edit, each time with a new time. Close there
  *    under an open barrier: a later request is refused, and the port stays
  *    until the barrier is answered.
@@ -156,18 +159,27 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
   );
   watch.topology.endBuild();
   const ended = Date.now();
-  for (const [name, changedAt] of [
-    ["late.ts", ended + 60_000],
-    ["soon.ts", ended + 100],
+  for (const [name, changedAt, seenAt] of [
+    ["late.ts", ended + 60_000, undefined],
+    ["soon.ts", ended + 100, undefined],
+    ["behind.ts", startedAt - 10_000, ended + 100],
+    ["ahead.ts", ended + 60_000, ended + 100],
+    ["known.ts", ended + 100, startedAt - 10_000],
+    ["later.ts", ended + 60_000, ended + 70_000],
   ] as const)
     watch.worker.emit("message", {
       change: { kind: "compiler", path: name },
       changedAt,
       event: "rewrite",
+      ...(seenAt === undefined ? {} : { seenAt }),
     } satisfies WatchTopologyWorkerProtocol.Reply);
-  assert.deepEqual(heard.splice(0), [
-    ["input", { kind: "compiler", path: "soon.ts" }],
-  ]);
+  assert.deepEqual(
+    heard.splice(0),
+    ["soon.ts", "behind.ts", "ahead.ts"].map((path) => [
+      "input",
+      { kind: "compiler", path },
+    ]),
+  );
   // A build that may only repeat a result is no read. A file time can lag the
   // clock by 100 ms, so this one can lie after the last read. A time of whole
   // seconds is taken for a coarser one, which this fraction rules out.
@@ -380,7 +392,13 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     },
   );
   tell.onProjectInputWatchRoots!(["/a", "/b"]);
-  assert.deepEqual(port.posted, [{ event: "roots", roots: ["/a", "/b"] }]);
+  tell.onRewrite!(edit, 5);
+  tell.onRewrite!(edit, 5, 9);
+  assert.deepEqual(port.posted, [
+    { event: "roots", roots: ["/a", "/b"] },
+    { change: edit, changedAt: 5, event: "rewrite" },
+    { change: edit, changedAt: 5, event: "rewrite", seenAt: 9 },
+  ]);
   let id = 0;
   const readSince = async (revision: number): Promise<number> => {
     port.emit("message", {
