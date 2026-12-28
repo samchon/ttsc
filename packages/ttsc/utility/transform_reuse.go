@@ -5,13 +5,12 @@ import (
   "encoding/json"
   "os"
   "slices"
-  "sync"
-  "sync/atomic"
   "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/workers"
 )
 
 // transformGeneration is one project's committed state in a resident host: the
@@ -118,8 +117,9 @@ type transformOutput struct {
 // digest is still omitted (samchon/ttsc#2162).
 //
 // The caller gives up sources so the pending and published lists can each
-// reuse its storage. Workers fill the text and map of distinct entries.
-func (run *transformRun) printSources(sources []transformOutput, workers int, print func(*transformOutput)) []transformOutput {
+// reuse its storage. At most limit workers fill the text and map of distinct
+// entries, and a panic of print reaches the caller.
+func (run *transformRun) printSources(sources []transformOutput, limit int, print func(*transformOutput)) []transformOutput {
   pending := sources
   if run != nil && run.base != nil && run.base.sourceOnly == run.next.sourceOnly && run.base.preamble == run.next.preamble {
     pending = sources[:0]
@@ -134,20 +134,13 @@ func (run *transformRun) printSources(sources []transformOutput, workers int, pr
   if len(pending) == 0 {
     return pending
   }
-  var taken atomic.Int64
-  var group sync.WaitGroup
-  for range min(workers, len(pending)) {
-    group.Go(func() {
-      for index := taken.Add(1) - 1; index < int64(len(pending)); index = taken.Add(1) - 1 {
-        output := &pending[index]
-        print(output)
-        if run != nil {
-          output.digest = output.sum()
-        }
-      }
-    })
-  }
-  group.Wait()
+  workers.Each(limit, len(pending), func(index int) {
+    output := &pending[index]
+    print(output)
+    if run != nil {
+      output.digest = output.sum()
+    }
+  })
   if run == nil {
     return pending
   }

@@ -14,6 +14,7 @@ import (
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
+  "github.com/samchon/ttsc/packages/ttsc/driver/workers"
 )
 
 // diskStatus is what one metadata reading found at a path.
@@ -389,18 +390,10 @@ func (d *diskDirectories) realpath(path string) string {
   return answer.realpath
 }
 
-// forEachConcurrently calls visit for each index on a bounded set of workers.
+// forEachConcurrently is workers.Each with the graph server's limit, which bounds
+// the files that are open at the same time.
 func forEachConcurrently(count int, visit func(int)) {
-  workers := min(runtime.GOMAXPROCS(0), 16, count)
-  var group sync.WaitGroup
-  for worker := range workers {
-    group.Go(func() {
-      for index := worker; index < count; index += workers {
-        visit(index)
-      }
-    })
-  }
-  group.Wait()
+  workers.Each(min(runtime.GOMAXPROCS(0), 16), count, visit)
 }
 
 // temporaryClockDirectory is this user's private directory below the qualified
