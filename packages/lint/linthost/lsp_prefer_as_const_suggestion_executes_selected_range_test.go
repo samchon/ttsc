@@ -5,8 +5,16 @@ import (
   "testing"
 )
 
-// TestLSPPreferAsConstSuggestionExecutesSelectedRange verifies the editor path
-// exposes a range-scoped manual quick fix and executes only its stored target.
+// TestLSPPreferAsConstSuggestionExecutesSelectedRange verifies that the
+// editor offers the suggestion of the selected line and changes that line
+// only.
+//
+// The command refers to a finding by its position, and a second finding in
+// the same file shows whether it takes the right one.
+//
+//  1. Request the quick fixes of the second of two declarations.
+//  2. Require one action and execute its command.
+//  3. Apply the edit and compare the whole source with the authored one.
 //
 // @evidence contracts/testing.md#behavioral-verification Quickfix range selects the second literal annotation and the source/edit-fingerprint-checked action rewrites only that declaration to as const.
 // @evidence contracts/testing.md#independent-expectations The authored complete two-declaration text retains the first annotation and both stringify references while specifying the second rewrite.

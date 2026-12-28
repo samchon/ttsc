@@ -5,9 +5,15 @@ import (
   "testing"
 )
 
-// TestCommandFixUnicornPreventAbbreviationsReparsesAndIsIdempotent verifies that in-process public fix dispatch executes twice and compares the final fixture with authored canonical shorthand output.
+// TestCommandFixUnicornPreventAbbreviationsReparsesAndIsIdempotent verifies
+// that a second run of the fix command changes nothing.
 //
-// The authored full literal renames the idx binding to index while retaining the public object key idx and all remaining bytes. Comparing it after each invocation establishes first-call correctness separately from second-call stability.
+// The first run writes `{ idx: index }`. A second run that took the kept key
+// for a binding would change the file on every run.
+//
+//  1. Write a project with `idx` and a shorthand property that reads it.
+//  2. Run the fix command twice.
+//  3. Compare the file with the authored output after each run.
 //
 // @evidence contracts/testing.md#behavioral-verification Each of two in-process fix calls returns zero with empty streams and writes the complete authored index declaration/idx:index shorthand output.
 // @evidence contracts/testing.md#independent-expectations The authored full literal renames the idx binding to index while retaining the public object key idx and all remaining bytes. Comparing it after each invocation establishes first-call correctness separately from second-call stability.

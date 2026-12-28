@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsKeepsMappedAndConditionalTypeScopesIndependent verifies that the fixer checks authored conditional infer and mapped type variable renames.
+// TestUnicornPreventAbbreviationsKeepsMappedAndConditionalTypeScopesIndependent
+// verifies that each `infer` and each mapped type may use the same expanded
+// name.
 //
-// Separate TypeScript infer/mapped scopes independently permit Context reuse without capture.
+// Both declare a type parameter that lives only inside its own type.
+//
+//  1. Fix `Ctx` in two conditional types and in two mapped types of one
+//     tuple.
+//  2. Require a plain `Context` in all four in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer checks authored conditional infer and mapped type variable renames.
 // @evidence contracts/testing.md#independent-expectations Separate TypeScript infer/mapped scopes independently permit Context reuse without capture.

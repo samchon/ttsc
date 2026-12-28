@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsDoesNotCaptureUnresolvedNames verifies that the real fixer checks the authored error_ output beside an unresolved error read.
+// TestUnicornPreventAbbreviationsDoesNotCaptureUnresolvedNames verifies that
+// a rename avoids a name the file reads without declaring it.
 //
-// A rename must not capture an unresolved reference; that lexical preservation independently requires the underscore candidate.
+// The declaration of such a name is somewhere else. A binding that took the
+// name would capture the read.
+//
+//  1. Fix the parameter `err` of a function that also reads an undeclared
+//     `error`.
+//  2. Require `error_` for the parameter and an untouched read in the
+//     authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The real fixer checks the authored error_ output beside an unresolved error read.
 // @evidence contracts/testing.md#independent-expectations A rename must not capture an unresolved reference; that lexical preservation independently requires the underscore candidate.

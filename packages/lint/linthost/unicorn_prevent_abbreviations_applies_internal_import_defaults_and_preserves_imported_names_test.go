@@ -5,9 +5,18 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsAppliesInternalImportDefaultsAndPreservesImportedNames verifies that the actual fixer checks authored internal import renames, and option-enabled/disabled runs retain their finding counts.
+// TestUnicornPreventAbbreviationsAppliesInternalImportDefaultsAndPreservesImportedNames
+// verifies that the default options rename the imports of project modules and
+// keep the names those modules export.
 //
-// The supported internal/external import policy independently chooses which local bindings rename while imported export names remain unchanged.
+// The name inside `{ prop }` belongs to the other module, so only the local
+// side can change. An external package chooses its own names.
+//
+//  1. Fix default, namespace and named imports of project and external
+//     modules.
+//  2. Compare the whole output with the authored one.
+//  3. Turn the two import options on and off, and compare the number of
+//     findings.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual fixer checks authored internal import renames, and option-enabled/disabled runs retain their finding counts.
 // @evidence contracts/testing.md#independent-expectations The supported internal/external import policy independently chooses which local bindings rename while imported export names remain unchanged.

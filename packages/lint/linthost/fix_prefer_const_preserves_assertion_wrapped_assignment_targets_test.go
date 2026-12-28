@@ -2,14 +2,17 @@ package linthost
 
 import "testing"
 
-// TestFixPreferConstPreservesAssertionWrappedAssignmentTargets verifies every
-// TypeScript reference wrapper remains transparent to write tracking.
+// TestFixPreferConstPreservesAssertionWrappedAssignmentTargets verifies that
+// a write through a TypeScript assertion still counts as a write.
 //
-// The mutable bindings cover simple and compound assignments, prefix and
-// postfix updates, for-in/of targets, nested wrappers, and array/object
-// destructuring defaults. The member target is the negative boundary: writing
-// through holder.value does not reassign holder, so holder and the unrelated
-// stable binding must still receive the ordinary let-to-const fix.
+// `(value as number) = 1` assigns `value`. A fixer that misses the write
+// would make the binding `const` and break the program. A write to
+// `holder.value` does not assign `holder`.
+//
+//  1. Fix a file whose bindings are written by assignment, update, loop head
+//     and destructuring, each through an assertion.
+//  2. Compare the whole output with the authored one, where only `holder` and
+//     `stable` become `const`.
 //
 // @evidence contracts/testing.md#behavioral-verification prefer-const retains mutable bindings through assertion-wrapped assignment/update/loop/destructuring targets while fixing holder and stable.
 // @evidence contracts/testing.md#independent-expectations The full literal expected source changes only holder/stable to const; all ten mutable binding declarations and writes remain independently spelled.

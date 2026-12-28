@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsRenamesClassInnerAndOuterReferencesTogether verifies that the real fixer compares class declaration, inner type/new uses and outer read with a literal output.
+// TestUnicornPreventAbbreviationsRenamesClassInnerAndOuterReferencesTogether
+// verifies that a class is renamed inside its body and outside it.
 //
-// The class inner and outer identities jointly name the same declaration, independently requiring consistent error spelling.
+// A class declaration has a binding inside its body beside the outer one.
+// Renaming one of them would leave reads of a name that no longer exists.
+//
+//  1. Fix a class `err` that names itself as a type and in `new`, and is read
+//     after its declaration.
+//  2. Compare the whole output with the authored one.
 //
 // @evidence contracts/testing.md#behavioral-verification The real fixer compares class declaration, inner type/new uses and outer read with a literal output.
 // @evidence contracts/testing.md#independent-expectations The class inner and outer identities jointly name the same declaration, independently requiring consistent error spelling.

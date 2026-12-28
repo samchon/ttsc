@@ -2,19 +2,17 @@ package linthost
 
 import "testing"
 
-// TestNoExtendNativeDefinePropertyAndComputed covers the three prototype-
-// extension shapes beyond the plain `X.prototype.y = …` assignment,
-// mirroring ESLint's no-extend-native.
+// TestNoExtendNativeDefinePropertyAndComputed verifies that a native
+// prototype is protected from `defineProperty`, `defineProperties` and a
+// computed write.
 //
-// Upstream flags any member write to a native `<Builtin>.prototype` plus
-// `Object.defineProperty` / `Object.defineProperties` calls whose first
-// argument is such a prototype. The negatives pin the boundary: a non-native
-// receiver and a define-property target that is not a prototype must stay
-// silent.
+// The three forms extend the prototype as a plain assignment does, and ESLint
+// documents them. An object that is no native prototype is outside the rule.
 //
-//  1. Load each fixture with the rule's required binding checker.
-//  2. Run the engine with only no-extend-native enabled.
-//  3. Assert the finding count and, for the positives, the builtin in the message.
+//  1. Lint each form on a native prototype, and the same forms on other
+//     objects.
+//  2. Require one finding that names the built-in for the first group.
+//  3. Require silence for the second.
 //
 // @evidence contracts/testing.md#behavioral-verification Five named Engine cases require exact finding counts and builtin-specific messages across prototype writes and allowed targets.
 // @evidence contracts/testing.md#independent-expectations Authored Array expectations follow the protected built-in prototype policy; Foo and the ordinary target are independently outside that set.

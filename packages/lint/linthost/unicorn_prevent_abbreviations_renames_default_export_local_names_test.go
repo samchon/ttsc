@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsRenamesDefaultExportLocalNames verifies that the real fixer checks an authored recursive default-function rename.
+// TestUnicornPreventAbbreviationsRenamesDefaultExportLocalNames verifies that
+// a function exported as default is renamed together with its calls of
+// itself.
 //
-// A default export does not expose its local function name as a named export; binding identity independently requires updating the recursive local reference.
+// A default export is imported without its local name, so the name is free to
+// change.
+//
+//  1. Fix a default function `err` that calls itself.
+//  2. Compare the whole output with the authored one.
 //
 // @evidence contracts/testing.md#behavioral-verification The real fixer checks an authored recursive default-function rename.
 // @evidence contracts/testing.md#independent-expectations A default export does not expose its local function name as a named export; binding identity independently requires updating the recursive local reference.

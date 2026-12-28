@@ -2,8 +2,14 @@ package linthost
 
 import "testing"
 
-// TestNoEmptyFunctionCommentsPreserveEveryKind verifies interior comments
-// preserve the fourteen listed function bodies.
+// TestNoEmptyFunctionCommentsPreserveEveryKind verifies that a comment inside
+// the body excuses every kind of function.
+//
+// The comment shows that the body is empty on purpose, and the kinds reach
+// the check through different nodes.
+//
+//  1. Lint one file with a commented empty body of each kind.
+//  2. Require no finding.
 //
 // @evidence contracts/testing.md#behavioral-verification runRuleFindingsSnapshot runs the no-empty-function engine over fourteen empty-bodied functions (declaration, expression, arrow, generator declaration and expression, async declaration and expression, async generator expression, constructor, method, generator method, async method, getter, setter), each holding an interior block comment, and the test requires zero findings.
 // @evidence contracts/testing.md#independent-expectations Intentional comments inside body braces establish the policy exemption independently of Engine output; exterior-comment counterexamples belong to the category-boundary test.

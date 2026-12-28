@@ -6,17 +6,14 @@ import (
   "testing"
 )
 
-// TestUnicornKnownBoundaryObservations checks four rules against
-// literal stack-filter, URL and string boundary expectations.
+// TestUnicornKnownBoundaryObservations verifies where four rules on stack
+// traces, URLs and strings draw their line.
 //
-// These observations collect the candidate verification population;
-// they do not change rule policy or synthesize a native compiler response.
-// Literal diagnostic expectations distinguish supported canonical suggestions
-// from the adjacent authored cases expected to remain unreported.
+// Each pair of rows differs only in the part the rule decides on, so a rule
+// that grows wider or narrower fails on one of the two.
 //
-// 1. Parse each authored source and run its owning rule in the Go engine.
-// 2. Compare exact rule/severity/source-line triples or zero findings.
-// 3. Execute every independent row even when another row fails.
+//  1. Lint each authored source with its own rule.
+//  2. Require one error on line 2, or no finding, as the row says.
 //
 // @evidence contracts/testing.md#behavioral-verification Each subtest calls the real Engine.Run through the shared snapshot finding helper for captureStackTrace, relative URL, string slice and regexp replacement recommendations; no subprocess producer is used.
 // @evidence contracts/testing.md#independent-expectations Authored report booleans and source-line expectations cover stack-filter and URL inputs, UTF16 slice-unit boundaries, and regexp flags. No expected finding or length is computed from the lint implementation; this body does not execute Node or compare rewritten JavaScript results.

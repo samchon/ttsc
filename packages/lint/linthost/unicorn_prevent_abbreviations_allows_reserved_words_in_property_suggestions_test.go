@@ -5,9 +5,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsAllowsReservedWordsInPropertySuggestions verifies that the actual rule checks two literal suggestion titles and each exact property-key edit, without an automatic fix.
+// TestUnicornPreventAbbreviationsAllowsReservedWordsInPropertySuggestions
+// verifies that a property key may be renamed to a reserved word.
 //
-// Property keys may use reserved words even when lexical bindings cannot; the supported property grammar independently permits class/function.
+// `{ class: 1 }` is valid while a binding named `class` is not, so the filter
+// for bindings must not reach property keys.
+//
+//  1. Lint the key `e` with `class` and `function` as its replacements.
+//  2. Compare the two suggestion titles and require no automatic fix.
+//  3. Compare the range and the text of each edit.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual rule checks two literal suggestion titles and each exact property-key edit, without an automatic fix.
 // @evidence contracts/testing.md#independent-expectations Property keys may use reserved words even when lexical bindings cannot; the supported property grammar independently permits class/function.

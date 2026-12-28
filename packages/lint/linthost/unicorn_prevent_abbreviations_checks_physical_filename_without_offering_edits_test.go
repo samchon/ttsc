@@ -5,9 +5,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsChecksPhysicalFilenameWithoutOfferingEdits verifies that the engine checks exact idx.ts reporting and disabled filename silence, while actual filename helpers check dot/virtual-name boundaries.
+// TestUnicornPreventAbbreviationsChecksPhysicalFilenameWithoutOfferingEdits
+// verifies that an abbreviated file name is reported without an edit.
 //
-// The supported idx->index dictionary and diagnostic-only filename policy independently require the literal message without source edits.
+// A rule can edit the text of a file but cannot rename it, so an edit offered
+// here could not do what the message says.
+//
+//  1. Lint `idx.ts` and compare the message, without a fix or a suggestion.
+//  2. Turn `checkFilenames` off and require silence.
+//  3. Require `.err` to have no extension, and only a name like `<input>` to
+//     count as virtual.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine checks exact idx.ts reporting and disabled filename silence, while actual filename helpers check dot/virtual-name boundaries.
 // @evidence contracts/testing.md#independent-expectations The supported idx->index dictionary and diagnostic-only filename policy independently require the literal message without source edits.

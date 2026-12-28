@@ -4,12 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesReportsObjectValuePositions locks the
-// dropped-value-position bug: the initializer of a property (`parseFloat`) and a
-// shorthand (`parseInt`) are both references and must each report.
+// TestUnicornPreferNumberPropertiesReportsObjectValuePositions verifies that
+// a global is reported as the value of a property and as a shorthand.
 //
-// 1. Execute the authored object initializer and shorthand source with default options through the owning Go operation.
-// 2. Assert the concrete diagnostic or authored full-source result described here.
+// Both positions read the global. A rule that takes them for property names
+// loses the references.
+//
+//  1. Lint an object that holds `normalize: parseFloat` and the shorthand
+//     `parseInt`.
+//  2. Require two findings.
+//  3. Look for the authored message of each global.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine must report both parseFloat property-value and parseInt shorthand references with their respective authored messages.
 // @evidence contracts/testing.md#independent-expectations Both object value positions refer to global numeric helpers and independently require Number-qualified alternatives under the supported rule policy.

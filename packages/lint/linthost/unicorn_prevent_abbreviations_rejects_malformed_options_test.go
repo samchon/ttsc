@@ -5,9 +5,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsRejectsMalformedOptions verifies that the actual options validator rejects every retained invalid literal payload.
+// TestUnicornPreventAbbreviationsRejectsMalformedOptions verifies that every
+// malformed option payload is refused.
 //
-// The public option/dictionary/allow-list/regex schema independently rejects malformed shapes and invalid patterns.
+// A key or a value the rule does not know would otherwise be dropped, and the
+// author would believe it in force.
+//
+//  1. Pass each malformed payload to the validator: wrong shapes, unknown or
+//     miscased keys, wrong value types and bad patterns.
+//  2. Require an error for each.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual options validator rejects every retained invalid literal payload.
 // @evidence contracts/testing.md#independent-expectations The public option/dictionary/allow-list/regex schema independently rejects malformed shapes and invalid patterns.

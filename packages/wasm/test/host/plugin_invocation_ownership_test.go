@@ -24,10 +24,18 @@ func (plugin invocationPlugin) Run(invocation *host.PluginInvocation) int {
   return plugin.run(invocation)
 }
 
-// TestPluginInvocationOutputOwnership proves that normal writes, registered
-// child writes, concurrent calls, and late writes all stay inside the request
-// that owns their writers. It prevents the browser host from regressing to
-// process-global stdout/stderr capture.
+// TestPluginInvocationOutputOwnership verifies that what a plugin writes goes
+// to the call that runs it and to no other.
+//
+// Capturing the output of the whole process would mix calls that run at the
+// same time, and would take the output of the host with it.
+//
+//  1. Write to the output of the process during a call, and require the write
+//     outside the result.
+//  2. Write from the plugin and from its registered child, and from two calls
+//     at once, and compare each result.
+//  3. Write after the call has returned, and require the result unchanged.
+//  4. Call without a context, and require one of its own.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls InvokePlugin with plugins that write through the invocation streams and asserts the captured stdout, stderr and exit code, that process-global os.Stdout and os.Stderr are untouched, and that a write after Run is rejected, so global capture or a late write changing a finished result fails.
 // @evidence contracts/testing.md#independent-expectations The expected strings are authored in the plugin bodies, including a sentinel written to os.Stdout while Run is active that must not appear in the result.

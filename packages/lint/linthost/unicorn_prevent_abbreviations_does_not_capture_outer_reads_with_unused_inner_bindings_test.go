@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsDoesNotCaptureOuterReadsWithUnusedInnerBindings verifies that actual fix execution compares nested cur/curr bindings with the authored output.
+// TestUnicornPreventAbbreviationsDoesNotCaptureOuterReadsWithUnusedInnerBindings
+// verifies that an unused inner binding still gives way to an outer one that
+// is read inside its scope.
 //
-// An inner generated candidate can capture an outer read even when the inner binding has no own use; that independent lexical relation requires a suffix.
+// The inner binding has no reads of its own, but under the same name it would
+// capture the read of the outer one.
+//
+//  1. Fix `cur` outside and an unused `curr` inside, with a read of `cur` in
+//     the innermost block.
+//  2. Require `current` outside and `current_` inside in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual fix execution compares nested cur/curr bindings with the authored output.
 // @evidence contracts/testing.md#independent-expectations An inner generated candidate can capture an outer read even when the inner binding has no own use; that independent lexical relation requires a suffix.

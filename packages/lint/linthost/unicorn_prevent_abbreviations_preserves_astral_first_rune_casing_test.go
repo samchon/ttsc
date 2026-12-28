@@ -4,9 +4,18 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsPreservesAstralFirstRuneCasing verifies that actual casing helpers are compared with authored astral strings and the supported upper-first classification.
+// TestUnicornPreventAbbreviationsPreservesAstralFirstRuneCasing verifies that
+// changing the case of the first letter leaves a letter outside the basic
+// plane alone.
 //
-// Upstream JavaScript first-code-unit casing leaves an astral leading surrogate unchanged and uncased; the literal compatibility expectations are independent of Go Unicode helpers.
+// The rule in JavaScript changes the first UTF-16 code unit, which is half of
+// such a letter and has no case. Go would change the whole letter and give
+// another name.
+//
+//  1. Lower and raise the first letter of names that begin with a Deseret
+//     letter, and require them unchanged.
+//  2. Require the name to count as one that begins in upper case, as it does
+//     in JavaScript.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual casing helpers are compared with authored astral strings and the supported upper-first classification.
 // @evidence contracts/testing.md#independent-expectations Upstream JavaScript first-code-unit casing leaves an astral leading surrogate unchanged and uncased; the literal compatibility expectations are independent of Go Unicode helpers.

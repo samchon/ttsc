@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsIgnoresNonLexicalJSXAndTupleNamesForCollisions verifies that the TSX fixer compares btn/err renames with authored full output.
+// TestUnicornPreventAbbreviationsIgnoresNonLexicalJSXAndTupleNamesForCollisions
+// verifies that a JSX tag in lower case and the label of a tuple element
+// occupy no name.
 //
-// Intrinsic JSX tag and labeled tuple element names are not value bindings, independently avoiding false button/error collisions.
+// Neither declares or reads a binding, so a suffix because of them would be
+// noise.
+//
+//  1. Fix `btn` and `err` beside `<button />` and `[error: string]` in a TSX
+//     file.
+//  2. Require plain `button` and `error` in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The TSX fixer compares btn/err renames with authored full output.
 // @evidence contracts/testing.md#independent-expectations Intrinsic JSX tag and labeled tuple element names are not value bindings, independently avoiding false button/error collisions.

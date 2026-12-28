@@ -6,12 +6,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesValidatesOptions locks the public option
-// schema: only the boolean checkInfinity / checkNaN keys are accepted, and the
-// checker requirement survives every valid shape.
+// TestUnicornPreferNumberPropertiesValidatesOptions verifies that only the
+// boolean keys `checkInfinity` and `checkNaN` are accepted.
 //
-// 1. Construct the actual engine for the authored valid and invalid option payloads.
-// 2. Assert configuration errors, checker requirement and invalid-rule dispatch exclusion.
+// A misspelled key or a value of another type would otherwise leave the
+// default in force without a word.
+//
+//  1. Build the engine with each valid payload and require the type checker
+//     to stay requested.
+//  2. Build it with each invalid payload.
+//  3. Compare the configuration error, and require the rule not to run.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual options validator accepts supported booleans and rejects malformed payloads instead of silently disabling the rule.
 // @evidence contracts/testing.md#independent-expectations The public checkInfinity/checkNaN boolean schema independently establishes the literal valid/invalid option forms.

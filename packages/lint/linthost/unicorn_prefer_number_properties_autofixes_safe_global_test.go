@@ -4,11 +4,14 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesAutofixesSafeGlobal proves a pure-alias
-// global carries an automatic fix.
+// TestUnicornPreferNumberPropertiesAutofixesSafeGlobal verifies that a global
+// which is a pure alias of its `Number` property is fixed automatically.
 //
-// 1. Run the authored global parseInt fixture under default options through the owning Go operation.
-// 2. Assert the concrete diagnostic or authored full-source result described here.
+// `parseInt` and `Number.parseInt` are one function, so the replacement
+// cannot change a result and needs no decision by the author.
+//
+//  1. Fix `parseInt(raw, 2)` under the default options.
+//  2. Compare the whole source with the authored `Number.parseInt(raw, 2)`.
 //
 // @evidence contracts/testing.md#behavioral-verification The owning fix pipeline rewrites the global numeric helper and compares the entire authored output, detecting missing edits or edits to unrelated source.
 // @evidence contracts/testing.md#independent-expectations The supported Number-qualified replacement for the safe global helper establishes the literal full-source output independently of the fixer.

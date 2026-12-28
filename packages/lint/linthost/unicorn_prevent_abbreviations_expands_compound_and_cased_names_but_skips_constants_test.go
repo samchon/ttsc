@@ -4,9 +4,18 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsExpandsCompoundAndCasedNamesButSkipsConstants verifies that the fixer compares all retained compound/Unicode/constant spellings with authored full source.
+// TestUnicornPreventAbbreviationsExpandsCompoundAndCasedNamesButSkipsConstants
+// verifies that each word of a compound name is expanded in its own case, and
+// a constant is left.
 //
-// The supported replacement dictionary and word/case policy independently expand Btn/err/cb while exempting all-uppercase constants.
+// A name in capital letters is a constant by convention, and the
+// documentation exempts it. The letters outside ASCII show where the rule
+// ends a word.
+//
+//  1. Fix `BtnFactory`, `errCb`, two names that end in a letter outside
+//     ASCII, and `ENV`.
+//  2. Compare the whole output with the authored one, where only `ENV` is
+//     unchanged.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer compares all retained compound/Unicode/constant spellings with authored full source.
 // @evidence contracts/testing.md#independent-expectations The supported replacement dictionary and word/case policy independently expand Btn/err/cb while exempting all-uppercase constants.

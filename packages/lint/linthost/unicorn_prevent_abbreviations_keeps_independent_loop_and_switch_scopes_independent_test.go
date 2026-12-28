@@ -4,9 +4,15 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsKeepsIndependentLoopAndSwitchScopesIndependent verifies that the real fixer compares the complete authored repeated error bindings in separate loops/switches.
+// TestUnicornPreventAbbreviationsKeepsIndependentLoopAndSwitchScopesIndependent
+// verifies that loops and switches beside each other may use the same
+// expanded name.
 //
-// Independent lexical scopes permit reuse without capture, unlike a shared function var scope.
+// Each of them is a scope of its own, so a suffix in the second would answer
+// a collision that does not exist.
+//
+//  1. Fix `err` in two loops and in two switches of one function.
+//  2. Require a plain `error` in all four in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The real fixer compares the complete authored repeated error bindings in separate loops/switches.
 // @evidence contracts/testing.md#independent-expectations Independent lexical scopes permit reuse without capture, unlike a shared function var scope.

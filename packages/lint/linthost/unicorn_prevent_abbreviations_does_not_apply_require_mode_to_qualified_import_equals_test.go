@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsDoesNotApplyRequireModeToQualifiedImportEquals verifies that actual fix execution compares qualified import-equals with its authored local alias rename.
+// TestUnicornPreventAbbreviationsDoesNotApplyRequireModeToQualifiedImportEquals
+// verifies that `import x = A.b` is checked although the import options are
+// off.
 //
-// A qualified namespace alias is not an external require import, independently avoiding the disabled require-import exemption.
+// This form names a member of a namespace and imports no module, so the
+// import options do not concern it.
+//
+//  1. Fix `import err = Source.err` with `checkDefaultAndNamespaceImports`
+//     off.
+//  2. Compare the output with the authored rename of the alias alone.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual fix execution compares qualified import-equals with its authored local alias rename.
 // @evidence contracts/testing.md#independent-expectations A qualified namespace alias is not an external require import, independently avoiding the disabled require-import exemption.

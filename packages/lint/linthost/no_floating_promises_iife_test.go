@@ -5,12 +5,16 @@ import (
   "testing"
 )
 
-// TestNoFloatingPromisesChecksIIFEByDefault locks the default half of the
-// ignoreIIFE option while TestNoFloatingPromisesOptions covers the opt-out.
+// TestNoFloatingPromisesChecksIIFEByDefault verifies that an async function
+// called on the spot is reported by default.
 //
-//  1. Discard an async IIFE under scalar defaults.
-//  2. Run the real checker-backed rule command.
-//  3. Assert the IIFE is the single reported Promise.
+// The option `ignoreIIFE` is off until the author sets it, and the test of
+// the options covers only the run with it on.
+//
+//  1. Discard the promise of an async function called on the spot, with no
+//     options.
+//  2. Run the check command.
+//  3. Require one finding on line 1.
 //
 // @evidence contracts/testing.md#behavioral-verification Async IIFEs must report by default.
 // @evidence contracts/testing.md#independent-expectations Independently authored source and original assertions require exact error lines 1, code 2 and empty stdout for reporting command runs; all original inputs/options and clean arms are retained.

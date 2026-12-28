@@ -4,9 +4,13 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsSupportsCanonicalEmptyReplacementSpelling verifies that the fixer compares an authored underscore binding/use result for an empty replacement.
+// TestUnicornPreventAbbreviationsSupportsCanonicalEmptyReplacementSpelling
+// verifies that an empty replacement gives the name `_`.
 //
-// The supported empty candidate must still produce a valid binding name, independently requiring the canonical underscore.
+// The options accept an empty word, and a binding cannot have an empty name.
+//
+//  1. Fix `err` with an empty word as its replacement.
+//  2. Require `_` in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer compares an authored underscore binding/use result for an empty replacement.
 // @evidence contracts/testing.md#independent-expectations The supported empty candidate must still produce a valid binding name, independently requiring the canonical underscore.

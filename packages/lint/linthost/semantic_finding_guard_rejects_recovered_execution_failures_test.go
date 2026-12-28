@@ -17,10 +17,19 @@ func (semanticFindingGuardPanickingRule) Check(*Context, *shimast.Node) {
   panic("semantic guard panic")
 }
 
-// TestSemanticFindingGuardRejectsRecoveredExecutionFailures protects semantic
-// corpus and snapshot harnesses from blessing recovered failures as findings.
-// An engine failure retains the configured rule name, severity and source line;
-// normalization of those fields must not establish successful rule execution.
+// TestSemanticFindingGuardRejectsRecoveredExecutionFailures verifies that the
+// guard of the snapshot helpers refuses a finding that reports a crashed
+// rule.
+//
+// The engine turns a panic into a finding with the name, severity and line of
+// the rule. A helper that compares only these would count the crash as a
+// pass.
+//
+//  1. Run a rule that panics, and require the guard to refuse its finding.
+//  2. Pass a real finding and an empty result, and require both to be
+//     accepted.
+//  3. Pass findings with another rule or severity, of a disabled rule and
+//     nil, and require a refusal.
 //
 // @evidence contracts/testing.md#behavioral-verification A real registered panicking rule produces a recovered engine finding that the semantic guard rejects, while an ordinary no-var finding and a directly supplied empty finding set are accepted. Corrupting the ordinary finding's identity or severity and supplying nil are also rejected.
 // @evidence contracts/testing.md#independent-expectations A failed invocation is not a positive semantic diagnostic even when its name and severity match the configured rule. The authored panic and ordinary var source independently distinguish recovery from a successful no-var report; literal rejection classes specify the guard's failure surface.

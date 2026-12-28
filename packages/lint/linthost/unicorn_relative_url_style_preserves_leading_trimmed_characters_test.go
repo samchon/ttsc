@@ -5,13 +5,16 @@ import (
   "testing"
 )
 
-// TestUnicornRelativeURLStylePreservesLeadingTrimmedCharacters checks that
-// removing a relative prefix does not expose URL parser trimming semantics.
+// TestUnicornRelativeURLStylePreservesLeadingTrimmedCharacters verifies that
+// `./` is kept where the rest begins with a character the URL parser trims.
 //
-//  1. Parse each literal with the actual lint engine in this process.
-//  2. Require no recommendation for values whose leading space or C0 byte would
-//     become an authority, query, fragment, or changed path after removal.
-//  3. Keep ordinary relative paths as positive recommendation controls.
+// Without the prefix the parser drops a leading space or control character,
+// and what follows becomes an authority, a query, a fragment or another path.
+//
+//  1. Lint `new URL` with a space, a NUL or another control character behind
+//     the `./`, and require silence.
+//  2. Lint an ordinary path and one with a space inside.
+//  3. Require one finding for each.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs the actual relative-url-style rule through the parser and Engine.Run helper and asserts the exact finding count and rule identity for each authored URL expression.
 // @evidence contracts/testing.md#independent-expectations Literal negative expectations follow WHATWG URL leading C0 and space trimming: the characters inside the original path survive, while prefix removal exposes trimming. The ordinary path controls preserve URL identity and owe one recommendation.

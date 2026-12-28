@@ -6,9 +6,17 @@ import (
   "testing"
 )
 
-// TestNoEmptyFunctionTypeScriptExceptionsAndCategoryBoundaries protects the
-// parameter-property exception and categories that deliberately do not widen
-// to nearby function shapes.
+// TestNoEmptyFunctionTypeScriptExceptionsAndCategoryBoundaries verifies that
+// a constructor with parameter properties is accepted, and that a value of
+// `allow` covers no neighboring kind.
+//
+// A parameter property is assigned by the constructor, so an empty body does
+// work. A value that reached further would accept functions the author did
+// not name.
+//
+//  1. Lint constructors with each kind of parameter property.
+//  2. Lint pairs of neighboring kinds with one of them allowed.
+//  3. Compare the number of findings and the body each one points at.
 //
 // @evidence contracts/testing.md#behavioral-verification Named cases compare exact finding counts for parameter-property work, category exclusions and exterior comments.
 // @evidence contracts/testing.md#independent-expectations Authored allow lists and constructor initialization semantics distinguish actual work and precise category membership; fixed counts are not generated from findings.

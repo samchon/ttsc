@@ -4,11 +4,14 @@ import (
   "testing"
 )
 
-// TestUnicornPreferNumberPropertiesAutofixesIsNaNWithNumberArgument proves the
-// otherwise suggestion-only isNaN autofixes when its sole argument is a number.
+// TestUnicornPreferNumberPropertiesAutofixesIsNaNWithNumberArgument verifies
+// that `isNaN` is fixed automatically when its only argument is a number.
 //
-// 1. Run the authored numeric-argument source under default options through the owning Go operation.
-// 2. Assert the concrete diagnostic or authored full-source result described here.
+// `isNaN` converts its argument and `Number.isNaN` does not, so the two agree
+// only on a number. Everywhere else the rule may only suggest.
+//
+//  1. Fix `isNaN(0)` under the default options.
+//  2. Compare the whole source with the authored `Number.isNaN(0)`.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual checker-backed fixer rewrites isNaN when its argument is provably numeric and compares the full authored source.
 // @evidence contracts/testing.md#independent-expectations Global and Number.isNaN agree for number inputs; that independent semantic premise permits an automatic callee replacement.

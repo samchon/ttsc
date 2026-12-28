@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsPreservesExportedAliasNames verifies that the actual fixer compares three authored export forms with full output.
+// TestUnicornPreventAbbreviationsPreservesExportedAliasNames verifies that a
+// renamed binding is still exported under its old name.
 //
-// Public export keys are module contract names, independently preserved while their local bindings rename.
+// Other files import that name, so only the local side of the export may
+// change.
+//
+//  1. Fix a binding exported as `{ err }`, as `{ err as err }` and as `{ err
+//     as publicError }`.
+//  2. Compare each whole output with the authored one, which keeps the
+//     exported name.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual fixer compares three authored export forms with full output.
 // @evidence contracts/testing.md#independent-expectations Public export keys are module contract names, independently preserved while their local bindings rename.

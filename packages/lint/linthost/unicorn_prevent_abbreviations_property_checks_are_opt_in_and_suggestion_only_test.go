@@ -5,9 +5,18 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsPropertyChecksAreOptInAndSuggestionOnly verifies that the engine checks clean defaults and two enabled property findings with suggestions but no autofix.
+// TestUnicornPreventAbbreviationsPropertyChecksAreOptInAndSuggestionOnly
+// verifies that a property is checked only with `checkProperties`, and never
+// fixed automatically.
 //
-// The supported property opt-in and ambiguous e dictionary independently prevent an automatic public-property rename.
+// Other code may read the property under its old name, and the rule cannot
+// see that code.
+//
+//  1. Lint a class that declares and writes `e` under the defaults and
+//     require silence.
+//  2. Lint it with `checkProperties` on and require a finding for the
+//     declaration and one for the write.
+//  3. Require two suggestions and no fix on each.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine checks clean defaults and two enabled property findings with suggestions but no autofix.
 // @evidence contracts/testing.md#independent-expectations The supported property opt-in and ambiguous e dictionary independently prevent an automatic public-property rename.

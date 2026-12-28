@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsAvoidsCatchParameterBodyRedeclarations verifies that the fixer compares catch parameter and body binding renames with authored output.
+// TestUnicornPreventAbbreviationsAvoidsCatchParameterBodyRedeclarations
+// verifies that a catch parameter and a binding of the catch body get
+// different names.
 //
-// Catch parameter/body lexical constraints independently require different generated index names.
+// A `let` or `const` of the body that repeats the catch parameter is a syntax
+// error.
+//
+//  1. Fix `idx` as the parameter and `i` in the body, which both expand to
+//     `index`.
+//  2. Require `index` and `index_` in the authored output.
 //
 // @evidence contracts/testing.md#behavioral-verification The fixer compares catch parameter and body binding renames with authored output.
 // @evidence contracts/testing.md#independent-expectations Catch parameter/body lexical constraints independently require different generated index names.

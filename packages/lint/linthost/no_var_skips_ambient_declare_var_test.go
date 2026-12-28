@@ -6,14 +6,16 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-// TestNoVarSkipsAmbientDeclareVar verifies explicitly declared and inherited
-// ambient variables in regular TypeScript sources do not trip no-var.
+// TestNoVarSkipsAmbientDeclareVar verifies that `no-var` accepts a `var`
+// inside an ambient declaration.
 //
-// Ambient declarations describe existing bindings instead of creating runtime
-// variables. The native allowance includes declare-global property typing and
-// nested ambient namespace/module members; an ordinary runtime namespace or
-// module still reports. This unit runs parser/Engine behavior, not checker
-// validation or the side-effect module's runtime execution.
+// `declare var` describes a variable that exists elsewhere, and in `declare
+// global` no other keyword gives the global object the property.
+//
+//  1. Lint `declare var` and variables of ambient namespaces, modules and
+//     `declare global`, and require silence.
+//  2. Lint a `var` in an ordinary namespace and in an ordinary module.
+//  3. Require one finding for each.
 //
 // @evidence contracts/testing.md#behavioral-verification Engine emits zero no-var findings for direct declare-var and inherited ambient global/namespace/module members; ordinary runtime declarations report one no-var finding each.
 // @evidence contracts/testing.md#independent-expectations Authored zero expectations follow erased ambient declaration semantics. The declare-global input retains the globalThis typed carrier and assignment; this parser/Engine unit does not certify checker admission or actual side-effect execution.

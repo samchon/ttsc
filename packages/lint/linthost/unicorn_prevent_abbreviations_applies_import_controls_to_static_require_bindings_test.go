@@ -4,9 +4,16 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsAppliesImportControlsToStaticRequireBindings verifies that the real fixer checks authored internal/external require defaults and the disabled-control clean source.
+// TestUnicornPreventAbbreviationsAppliesImportControlsToStaticRequireBindings
+// verifies that a binding of `require("…")` follows the options for default
+// and namespace imports.
 //
-// Direct static require binding imports independently follow module-origin and explicit import policy.
+// Such a binding is an import in CommonJS. The defaults check a module of the
+// project and leave an external one alone.
+//
+//  1. Fix a binding of `./local` and one of `external` under the defaults.
+//  2. Require only the first to be renamed.
+//  3. Turn `checkDefaultAndNamespaceImports` off and require silence.
 //
 // @evidence contracts/testing.md#behavioral-verification The real fixer checks authored internal/external require defaults and the disabled-control clean source.
 // @evidence contracts/testing.md#independent-expectations Direct static require binding imports independently follow module-origin and explicit import policy.

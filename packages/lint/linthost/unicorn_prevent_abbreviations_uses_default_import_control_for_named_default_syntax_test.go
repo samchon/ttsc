@@ -4,9 +4,17 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsUsesDefaultImportControlForNamedDefaultSyntax verifies that the engine/fixer distinguishes default-import policy on a named default specifier.
+// TestUnicornPreventAbbreviationsUsesDefaultImportControlForNamedDefaultSyntax
+// verifies that `import { default as x }` follows the option for default
+// imports.
 //
-// A default-as binding independently belongs to the default-import control rather than ordinary shorthand-import policy.
+// It is another way to write a default import, so the option for shorthand
+// imports does not decide it.
+//
+//  1. Lint such an import of an external module under the defaults and
+//     require silence.
+//  2. Fix it with `checkDefaultAndNamespaceImports` on.
+//  3. Compare the output with the authored rename.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine/fixer distinguishes default-import policy on a named default specifier.
 // @evidence contracts/testing.md#independent-expectations A default-as binding independently belongs to the default-import control rather than ordinary shorthand-import policy.

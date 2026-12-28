@@ -2,13 +2,16 @@ package linthost
 
 import "testing"
 
-// TestUnicornDateNowPreservesConstructorArguments checks that the rule excludes syntactically supplied arguments and reports only the authored zero-argument idioms.
+// TestUnicornDateNowPreservesConstructorArguments verifies that `new Date`
+// with an argument is not replaced by `Date.now()`.
 //
-// Numeric/textual arguments can select a supplied instant; a spread can yield zero or more values, so the rule conservatively excludes it by syntax. The independent expectation reports the authored zero-argument idioms; no Date constructor or clock executes here.
+// An argument selects a moment of its own. A spread may hold one, and its
+// length is not known from the text.
 //
-// 1. Run the owning rule on the authored load-bearing arguments.
-// 2. Require zero findings on those inputs.
-// 3. Preserve report-only diagnostics for the adjacent ordinary idioms.
+//  1. Lint the rule's idioms with a number, a text and a spread as argument,
+//     and require silence.
+//  2. Lint the same idioms without an argument.
+//  3. Require a report without a fix for each.
 //
 // @evidence contracts/testing.md#behavioral-verification Engine runs unicorn/prefer-date-now; zero-finding negatives distinguish the named argument boundary and report-only positives require activation without automatic edits.
 // @evidence contracts/testing.md#independent-expectations Numeric/textual arguments can select a supplied instant; a spread can yield zero or more values, so the rule conservatively excludes it by syntax. The independent expectation reports the authored zero-argument idioms; no Date constructor or clock executes here.

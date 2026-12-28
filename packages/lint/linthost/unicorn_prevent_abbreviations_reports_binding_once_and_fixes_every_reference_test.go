@@ -4,9 +4,17 @@ import (
   "testing"
 )
 
-// TestUnicornPreventAbbreviationsReportsBindingOnceAndFixesEveryReference verifies that actual lint/fix execution requires one binding report, three edits and authored full output.
+// TestUnicornPreventAbbreviationsReportsBindingOnceAndFixesEveryReference
+// verifies that a binding is reported once and its fix covers every read.
 //
-// Binding identity independently requires changing idx declaration/read while preserving shorthand property key.
+// One report for each read would repeat one decision, and a fix that missed a
+// read would break the file.
+//
+//  1. Lint a parameter `idx` that is read once and used once as a shorthand
+//     property.
+//  2. Require one finding with three edits.
+//  3. Compare the fixed source with the authored one, which keeps the
+//     property key.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual lint/fix execution requires one binding report, three edits and authored full output.
 // @evidence contracts/testing.md#independent-expectations Binding identity independently requires changing idx declaration/read while preserving shorthand property key.
