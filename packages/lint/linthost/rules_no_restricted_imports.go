@@ -93,11 +93,8 @@ func (noRestrictedImports) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (noRestrictedImports) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || node == nil {
-    return
-  }
-  options, err := noRestrictedImportsOptionsCache.getForContext(ctx)
-  if err != nil || (len(options.paths) == 0 && len(options.patterns) == 0) {
+  options, _ := noRestrictedImportsOptionsCache.getForContext(ctx)
+  if len(options.paths) == 0 && len(options.patterns) == 0 {
     return
   }
   reference, ok := noRestrictedImportsReferenceOf(ctx.File, node)
@@ -200,30 +197,19 @@ func parseNoRestrictedImportsObjectOptions(object map[string]json.RawMessage) (n
 func parseNoRestrictedImportsPaths(entries []json.RawMessage) ([]noRestrictedImportsPath, error) {
   paths := make([]noRestrictedImportsPath, 0, len(entries))
   for index, raw := range entries {
-    raw = bytes.TrimSpace(raw)
-    if len(raw) == 0 {
-      return nil, fmt.Errorf("paths[%d] must be a string or object", index)
-    }
-    switch raw[0] {
-    case '"':
-      name, err := noRestrictedImportsDecodeString(raw, fmt.Sprintf("paths[%d]", index))
-      if err != nil {
-        return nil, err
-      }
+    if name, err := noRestrictedImportsDecodeString(raw, "name"); err == nil {
       paths = append(paths, noRestrictedImportsPath{name: name})
-    case '{':
-      object, err := noRestrictedImportsDecodeObject(raw, fmt.Sprintf("paths[%d]", index))
-      if err != nil {
-        return nil, err
-      }
-      path, err := parseNoRestrictedImportsPathObject(object)
-      if err != nil {
-        return nil, fmt.Errorf("paths[%d]: %w", index, err)
-      }
-      paths = append(paths, path)
-    default:
+      continue
+    }
+    object, err := noRestrictedImportsDecodeObject(raw, "")
+    if err != nil {
       return nil, fmt.Errorf("paths[%d] must be a string or object", index)
     }
+    path, err := parseNoRestrictedImportsPathObject(object)
+    if err != nil {
+      return nil, fmt.Errorf("paths[%d]: %w", index, err)
+    }
+    paths = append(paths, path)
   }
   return paths, nil
 }
@@ -287,12 +273,7 @@ func parseNoRestrictedImportsPatterns(entries []json.RawMessage) ([]noRestricted
   if len(entries) == 0 {
     return nil, nil
   }
-  first := bytes.TrimSpace(entries[0])
-  if len(first) == 0 {
-    return nil, fmt.Errorf("patterns[0] must be a string or object")
-  }
-
-  if first[0] == '"' {
+  if entries[0][0] == '"' {
     group := make([]string, 0, len(entries))
     for index, raw := range entries {
       text, err := noRestrictedImportsDecodeString(raw, fmt.Sprintf("patterns[%d]", index))
@@ -301,14 +282,7 @@ func parseNoRestrictedImportsPatterns(entries []json.RawMessage) ([]noRestricted
       }
       group = append(group, text)
     }
-    compiled, err := noRestrictedImportsCompileGlobGroup(group, false)
-    if err != nil {
-      return nil, err
-    }
-    return []noRestrictedImportsPattern{{group: compiled}}, nil
-  }
-  if first[0] != '{' {
-    return nil, fmt.Errorf("patterns[0] must be a string or object")
+    return []noRestrictedImportsPattern{{group: noRestrictedImportsCompileGlobGroup(group, false)}}, nil
   }
 
   patterns := make([]noRestrictedImportsPattern, 0, len(entries))
@@ -368,10 +342,7 @@ func parseNoRestrictedImportsPatternObject(object map[string]json.RawMessage) (n
     if err != nil {
       return pattern, err
     }
-    pattern.group, err = noRestrictedImportsCompileGlobGroup(group, caseSensitive)
-    if err != nil {
-      return pattern, err
-    }
+    pattern.group = noRestrictedImportsCompileGlobGroup(group, caseSensitive)
   } else {
     expression, err := noRestrictedImportsDecodeString(rawRegex, "regex")
     if err != nil {
@@ -467,10 +438,9 @@ func noRestrictedImportsDecodeArray(raw json.RawMessage, name string) ([]json.Ra
 }
 
 func noRestrictedImportsDecodeString(raw json.RawMessage, name string) (string, error) {
+  // A null leaves the other types as they are, and no option may be null.
   var decoded any
-  if err := json.Unmarshal(raw, &decoded); err != nil {
-    return "", fmt.Errorf("option %q must be a string", name)
-  }
+  _ = json.Unmarshal(raw, &decoded)
   value, ok := decoded.(string)
   if !ok {
     return "", fmt.Errorf("option %q must be a string", name)
@@ -479,10 +449,9 @@ func noRestrictedImportsDecodeString(raw json.RawMessage, name string) (string, 
 }
 
 func noRestrictedImportsDecodeBool(raw json.RawMessage, name string) (bool, error) {
+  // A null leaves the other types as they are, and no option may be null.
   var decoded any
-  if err := json.Unmarshal(raw, &decoded); err != nil {
-    return false, fmt.Errorf("option %q must be a boolean", name)
-  }
+  _ = json.Unmarshal(raw, &decoded)
   value, ok := decoded.(bool)
   if !ok {
     return false, fmt.Errorf("option %q must be a boolean", name)
@@ -537,14 +506,10 @@ func noRestrictedImportsRejectUnknown(object map[string]json.RawMessage, allowed
 func noRestrictedImportsRequireUnique(entries []json.RawMessage, name string) error {
   seen := make(map[string]struct{}, len(entries))
   for index, raw := range entries {
+    // The order of the keys of an object makes no other entry.
     var value any
-    if err := json.Unmarshal(raw, &value); err != nil {
-      return fmt.Errorf("%s[%d] must be valid JSON: %w", name, index, err)
-    }
-    canonical, err := json.Marshal(value)
-    if err != nil {
-      return fmt.Errorf("%s[%d] cannot be normalized: %w", name, index, err)
-    }
+    _ = json.Unmarshal(raw, &value)
+    canonical, _ := json.Marshal(value)
     key := string(canonical)
     if _, duplicate := seen[key]; duplicate {
       return fmt.Errorf("option %q contains a duplicate entry at index %d", name, index)
@@ -561,59 +526,45 @@ func noRestrictedImportsCompileRegexp(expression string, caseSensitive bool) (*r
   return regexp.Compile(expression)
 }
 
-func noRestrictedImportsCompileGlobGroup(patterns []string, caseSensitive bool) ([]noRestrictedImportsGlob, error) {
+func noRestrictedImportsCompileGlobGroup(patterns []string, caseSensitive bool) []noRestrictedImportsGlob {
   group := make([]noRestrictedImportsGlob, 0, len(patterns))
-  for index, pattern := range patterns {
-    compiled, active, err := noRestrictedImportsCompileGlob(pattern, caseSensitive)
-    if err != nil {
-      return nil, fmt.Errorf("option %q[%d] is not a valid pattern: %w", "group", index, err)
-    }
-    if active {
+  for _, pattern := range patterns {
+    if compiled, active := noRestrictedImportsCompileGlob(pattern, caseSensitive); active {
       group = append(group, compiled)
     }
   }
-  return group, nil
+  return group
 }
 
-func noRestrictedImportsCompileGlob(raw string, caseSensitive bool) (noRestrictedImportsGlob, bool, error) {
+// noRestrictedImportsCompileGlob returns false for a line that names nothing in
+// a gitignore file: an empty one, a comment, a bare `!` or `/`, or one that ends
+// in a backslash with nothing to escape.
+func noRestrictedImportsCompileGlob(raw string, caseSensitive bool) (noRestrictedImportsGlob, bool) {
   var glob noRestrictedImportsGlob
-  pattern := strings.TrimPrefix(raw, "\uFEFF")
-  pattern = noRestrictedImportsTrimPattern(pattern)
-  if pattern == "" || strings.HasPrefix(pattern, "#") {
-    return glob, false, nil
+  pattern := noRestrictedImportsTrimPattern(strings.TrimPrefix(raw, "\uFEFF"))
+  if strings.HasPrefix(pattern, "#") {
+    return glob, false
   }
   if strings.HasPrefix(pattern, `\#`) || strings.HasPrefix(pattern, `\!`) {
     pattern = pattern[1:]
-  } else if strings.HasPrefix(pattern, "!") {
-    glob.negated = true
-    pattern = pattern[1:]
-  }
-  if pattern == "" {
-    return glob, false, nil
-  }
-  glob.directoryOnly = strings.HasSuffix(pattern, "/")
-  pattern = strings.TrimSuffix(pattern, "/")
-  rooted := strings.HasPrefix(pattern, "/")
-  pattern = strings.TrimPrefix(pattern, "/")
-  if pattern == "" {
-    return glob, false, nil
-  }
-
-  body, err := noRestrictedImportsGlobRegexp(pattern, rooted)
-  if err != nil {
-    return glob, false, err
-  }
-  if !rooted && !strings.Contains(pattern, "/") {
-    body = `(^|/)` + body
   } else {
-    body = `^` + body
+    pattern, glob.negated = strings.CutPrefix(pattern, "!")
   }
-  body += `$`
-  glob.expression, err = noRestrictedImportsCompileRegexp(body, caseSensitive)
-  if err != nil {
-    return glob, false, err
+  pattern, glob.directoryOnly = strings.CutSuffix(pattern, "/")
+  pattern, rooted := strings.CutPrefix(pattern, "/")
+  backslashes := len(pattern) - len(strings.TrimRight(pattern, `\`))
+  if pattern == "" || backslashes%2 == 1 {
+    return glob, false
   }
-  return glob, true, nil
+  start := `^`
+  if !rooted && !strings.Contains(pattern, "/") {
+    start = `(^|/)`
+  }
+  if !caseSensitive {
+    start = `(?i)` + start
+  }
+  glob.expression = regexp.MustCompile(start + noRestrictedImportsGlobRegexp(pattern, rooted) + `$`)
+  return glob, true
 }
 
 func noRestrictedImportsTrimPattern(pattern string) string {
@@ -632,19 +583,18 @@ func noRestrictedImportsTrimPattern(pattern string) string {
   return string(runes)
 }
 
-func noRestrictedImportsGlobRegexp(pattern string, rooted bool) (string, error) {
+// noRestrictedImportsNoMatch is an expression that no text matches.
+const noRestrictedImportsNoMatch = `(?:\b\B)`
+
+func noRestrictedImportsGlobRegexp(pattern string, rooted bool) string {
   runes := []rune(pattern)
   var expression strings.Builder
   for index := 0; index < len(runes); index++ {
     current := runes[index]
     switch current {
     case '\\':
-      if index+1 < len(runes) {
-        index++
-        expression.WriteString(regexp.QuoteMeta(string(runes[index])))
-      } else {
-        expression.WriteString(`\\`)
-      }
+      index++
+      expression.WriteString(regexp.QuoteMeta(string(runes[index])))
     case '*':
       start := index
       for index+1 < len(runes) && runes[index+1] == '*' {
@@ -671,8 +621,9 @@ func noRestrictedImportsGlobRegexp(pattern string, rooted bool) (string, error) 
         closeIndex++
       }
       if closeIndex == len(runes) {
-        expression.WriteString(`\[`)
-        continue
+        // A bracket that never closes matches nothing, like the rest behind it.
+        expression.WriteString(noRestrictedImportsNoMatch)
+        return expression.String()
       }
       class := string(runes[index+1 : closeIndex])
       if strings.HasPrefix(class, "!") {
@@ -685,7 +636,7 @@ func noRestrictedImportsGlobRegexp(pattern string, rooted bool) (string, error) 
         // Gitignore accepts malformed or descending ranges as patterns and
         // treats an unusable range as non-matching instead of rejecting the
         // entire configuration.
-        expression.WriteString(`(?:\b\B)`)
+        expression.WriteString(noRestrictedImportsNoMatch)
       } else {
         expression.WriteString(characterClass)
       }
@@ -694,15 +645,12 @@ func noRestrictedImportsGlobRegexp(pattern string, rooted bool) (string, error) 
       expression.WriteString(regexp.QuoteMeta(string(current)))
     }
   }
-  return expression.String(), nil
+  return expression.String()
 }
 
 func (pattern noRestrictedImportsPattern) matches(source string) bool {
   if pattern.expression != nil {
     return pattern.expression.MatchString(source)
-  }
-  if len(pattern.group) == 0 {
-    return false
   }
   for offset := 0; ; {
     slash := strings.IndexByte(source[offset:], '/')
@@ -737,52 +685,36 @@ func (pattern noRestrictedImportsPattern) matches(source string) bool {
 
 func noRestrictedImportsReferenceOf(file *shimast.SourceFile, node *shimast.Node) (noRestrictedImportsReference, bool) {
   var reference noRestrictedImportsReference
-  if node == nil {
-    return reference, false
-  }
   switch node.Kind {
   case shimast.KindImportDeclaration:
     declaration := node.AsImportDeclaration()
-    if declaration == nil || declaration.ModuleSpecifier == nil {
-      return reference, false
-    }
     reference.sourceNode = declaration.ModuleSpecifier
     reference.names, reference.wholeTypeOnly = noRestrictedImportsImportNames(declaration)
   case shimast.KindExportDeclaration:
     declaration := node.AsExportDeclaration()
-    if declaration == nil || declaration.ModuleSpecifier == nil {
+    if declaration.ModuleSpecifier == nil {
       return reference, false
     }
     reference.sourceNode = declaration.ModuleSpecifier
     reference.names, reference.wholeTypeOnly = noRestrictedImportsExportNames(file, node, declaration)
   case shimast.KindImportEqualsDeclaration:
     declaration := node.AsImportEqualsDeclaration()
-    if declaration == nil || declaration.ModuleReference == nil ||
-      declaration.ModuleReference.Kind != shimast.KindExternalModuleReference {
+    if declaration.ModuleReference.Kind != shimast.KindExternalModuleReference {
       return reference, false
     }
-    module := declaration.ModuleReference.AsExternalModuleReference()
-    if module == nil || module.Expression == nil {
-      return reference, false
-    }
-    reference.sourceNode = module.Expression
+    reference.sourceNode = declaration.ModuleReference.Expression()
     reference.wholeTypeOnly = declaration.IsTypeOnly
-  default:
-    return reference, false
   }
   reference.source = stringLiteralText(reference.sourceNode)
   return reference, true
 }
 
 func noRestrictedImportsImportNames(declaration *shimast.ImportDeclaration) ([]noRestrictedImportsImportedName, bool) {
-  if declaration == nil || declaration.ImportClause == nil {
+  if declaration.ImportClause == nil {
     return nil, false
   }
   clauseNode := declaration.ImportClause
   clause := clauseNode.AsImportClause()
-  if clause == nil {
-    return nil, false
-  }
   clauseTypeOnly := clauseNode.IsTypeOnly()
   names := make([]noRestrictedImportsImportedName, 0)
   if name := clause.Name(); name != nil {
@@ -793,23 +725,17 @@ func noRestrictedImportsImportNames(declaration *shimast.ImportDeclaration) ([]n
     case shimast.KindNamespaceImport:
       names = append(names, noRestrictedImportsImportedName{name: "*", node: bindings, typeOnly: clauseTypeOnly})
     case shimast.KindNamedImports:
-      named := bindings.AsNamedImports()
-      if named != nil && named.Elements != nil {
-        for _, element := range named.Elements.Nodes {
-          specifier := element.AsImportSpecifier()
-          if specifier == nil {
-            continue
-          }
-          imported := specifier.PropertyName
-          if imported == nil {
-            imported = specifier.Name()
-          }
-          names = append(names, noRestrictedImportsImportedName{
-            name:     noRestrictedImportsModuleExportName(imported),
-            node:     element,
-            typeOnly: clauseTypeOnly || specifier.IsTypeOnly,
-          })
+      for _, element := range bindings.AsNamedImports().Elements.Nodes {
+        specifier := element.AsImportSpecifier()
+        imported := specifier.PropertyName
+        if imported == nil {
+          imported = specifier.Name()
         }
+        names = append(names, noRestrictedImportsImportedName{
+          name:     noRestrictedImportsModuleExportName(imported),
+          node:     element,
+          typeOnly: clauseTypeOnly || specifier.IsTypeOnly,
+        })
       }
     }
   }
@@ -821,32 +747,17 @@ func noRestrictedImportsExportNames(
   node *shimast.Node,
   declaration *shimast.ExportDeclaration,
 ) ([]noRestrictedImportsImportedName, bool) {
-  if declaration == nil {
-    return nil, false
-  }
   declarationTypeOnly := declaration.IsTypeOnly
   clause := declaration.ExportClause
-  if clause == nil {
+  // `export *` has no clause, and `export * as name` has one of its own.
+  if clause == nil || clause.Kind == shimast.KindNamespaceExport {
     pos, end := noRestrictedImportsExportStarRange(file, node, declaration.ModuleSpecifier)
     return []noRestrictedImportsImportedName{{name: "*", pos: pos, end: end, typeOnly: declarationTypeOnly}}, declarationTypeOnly
-  }
-  if clause.Kind == shimast.KindNamespaceExport {
-    pos, end := noRestrictedImportsExportStarRange(file, node, declaration.ModuleSpecifier)
-    return []noRestrictedImportsImportedName{{name: "*", pos: pos, end: end, typeOnly: declarationTypeOnly}}, declarationTypeOnly
-  }
-  if clause.Kind != shimast.KindNamedExports {
-    return nil, declarationTypeOnly
   }
   named := clause.AsNamedExports()
-  if named == nil || named.Elements == nil {
-    return nil, declarationTypeOnly
-  }
   names := make([]noRestrictedImportsImportedName, 0, len(named.Elements.Nodes))
   for _, element := range named.Elements.Nodes {
     specifier := element.AsExportSpecifier()
-    if specifier == nil {
-      continue
-    }
     imported := specifier.PropertyName
     if imported == nil {
       imported = specifier.Name()
@@ -884,26 +795,19 @@ func noRestrictedImportsExportStarRange(
   declaration *shimast.Node,
   moduleSpecifier *shimast.Node,
 ) (int, int) {
-  if file == nil || declaration == nil {
+  if file == nil {
+    // The boundaries rules ask for the names alone.
     return -1, -1
   }
-  source := file.Text()
   start, _ := tokenRange(file, declaration)
   limit, _ := tokenRange(file, moduleSpecifier)
-  if start < 0 || limit < start || limit > len(source) {
-    return -1, -1
-  }
   scanner := shimscanner.NewScanner()
-  scanner.SetText(source[start:limit])
+  scanner.SetText(file.Text()[start:limit])
   scanner.SetSkipTrivia(true)
-  for {
-    switch scanner.Scan() {
-    case shimast.KindAsteriskToken:
-      return start + scanner.TokenStart(), start + scanner.TokenEnd()
-    case shimast.KindEndOfFile:
-      return -1, -1
-    }
+  for token := scanner.Scan(); token != shimast.KindAsteriskToken && token != shimast.KindEndOfFile; {
+    token = scanner.Scan()
   }
+  return start + scanner.TokenStart(), start + scanner.TokenEnd()
 }
 
 func reportNoRestrictedImportsPath(ctx *Context, reference noRestrictedImportsReference, restricted noRestrictedImportsPath) {
@@ -1024,9 +928,7 @@ func (imported noRestrictedImportsImportedName) report(ctx *Context, message str
     ctx.Report(imported.node, message)
     return
   }
-  if imported.pos >= 0 && imported.end > imported.pos {
-    ctx.ReportRange(imported.pos, imported.end, message)
-  }
+  ctx.ReportRange(imported.pos, imported.end, message)
 }
 
 func noRestrictedImportsContains(values []string, value string) bool {
@@ -1043,16 +945,10 @@ func noRestrictedImportsFormatNames(names []string) string {
   for index, name := range names {
     quoted[index] = "'" + name + "'"
   }
-  switch len(quoted) {
-  case 0:
-    return ""
-  case 1:
-    return quoted[0]
-  case 2:
-    return quoted[0] + " and " + quoted[1]
-  default:
-    return strings.Join(quoted[:len(quoted)-1], ", ") + ", and " + quoted[len(quoted)-1]
+  if len(quoted) < 3 {
+    return strings.Join(quoted, " and ")
   }
+  return strings.Join(quoted[:len(quoted)-1], ", ") + ", and " + quoted[len(quoted)-1]
 }
 
 func noRestrictedImportsIsOrAre(names []string) string {

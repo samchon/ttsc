@@ -21,8 +21,11 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
-// Format 4 pairs findings with private build information that proves the
-// binding of each ambiguous name. Earlier answers may already be stale (#3225).
+// Format 5 names what the Program resolved each specifier to that an observed
+// rule asked for. A finding of an older state may rest on such an answer without
+// naming it, and would pass for one that stands (#3794). Since format 4 the
+// private build information of a state proves the binding of each ambiguous name
+// (#3225).
 const lintIncrementalStateFormat = 5
 
 // persistedLintState holds the findings of one check. The files a later check

@@ -243,5 +243,12 @@
       "element-types {\"elements\":",
       "external {\"allow\":\"react\"} reports"
     ]
+  },
+  {
+    "issue": 3801,
+    "tests": [
+      "packages/lint/linthost/no_restricted_imports_groups_follow_gitignore_syntax_test.go"
+    ],
+    "failures": ["[\"a[b\"] restricts", "[\"c\\\\\"] restricts"]
   }
 ]
