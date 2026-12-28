@@ -16,14 +16,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Capture two projects that select different files of one library, twice.
  * 2. Edit a library file, and require it read again.
- * 3. Capture a library file by its own name and through a link, and one of a
- *    neighbor directory, which is no library.
+ * 3. Capture a library file by its own name and through a link in a session that
+ *    does not end whole, and one of a neighbor directory, which is no library.
  * 4. Edit a library file between its two names in one session, and require both
  *    texts.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session captures real files under independently opened stores, and its codec records each text it is handed.
  * @evidence contracts/testing.md#independent-expectations Every file holds a text of its own, so the recorded texts name the files read. Hashes are Node's SHA-256 of the authored text.
- * @evidence contracts/testing.md#distinguishing-cases A common and an own library file, a first and a later project, a changed file, a link and a neighbor directory differ.
+ * @evidence contracts/testing.md#distinguishing-cases A common and an own library file, a first and a later project, a whole and a partial session, a changed file, a link and a neighbor directory differ.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project and starts no process.
  */
 export function test_a_library_file_is_read_for_one_project_alone(): void {
@@ -39,11 +39,12 @@ export function test_a_library_file_is_read_for_one_project_alone(): void {
     // A row is kept only for a file that is older than the store's clock.
     assert.ok(PluginContentIdentities.settle(file(name), root));
   };
-  /** The texts a whole session of `project` reads for `names`. */
+  /** The texts a session of `project` reads for `names`. */
   const capture = (
     project: string,
     names: readonly string[],
     before: (name: string) => void = () => {},
+    whole = true,
   ): string[] => {
     const store = PluginContentIdentities.open({
       projectRoot: root,
@@ -76,7 +77,8 @@ export function test_a_library_file_is_read_for_one_project_alone(): void {
         ],
       ]);
     }
-    session.close(true);
+    if (whole) session.close(true);
+    else session.close();
     return read;
   };
   for (const name of [
@@ -111,10 +113,15 @@ export function test_a_library_file_is_read_for_one_project_alone(): void {
   // 3.
   fs.symlinkSync(file("lib"), file("linked"), "junction");
   write("lib/one.d.ts");
-  assert.deepEqual(capture("first", ["lib/one.d.ts", "linked/one.d.ts"]), [
-    "// lib/one.d.ts",
-  ]);
-  assert.deepEqual(capture("second", ["linked/one.d.ts"]), []);
+  assert.deepEqual(
+    capture("first", ["lib/one.d.ts", "linked/one.d.ts"], undefined, false),
+    ["// lib/one.d.ts"],
+  );
+  assert.deepEqual(
+    capture("second", ["linked/one.d.ts"]),
+    [],
+    "a partial session records its library rows too",
+  );
   for (const project of ["first", "second"])
     assert.deepEqual(
       capture(project, ["library/other.d.ts"]),
