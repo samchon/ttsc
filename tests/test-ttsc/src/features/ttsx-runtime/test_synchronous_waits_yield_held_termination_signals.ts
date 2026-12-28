@@ -5,10 +5,10 @@ import path from "node:path";
 
 import { RuntimeBuildAdmission } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission";
 import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
+import { createLockPause } from "../../../../../packages/ttsc/src/internal/createLockPause";
 import { DependencyBuildAdmission } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildAdmission";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
 import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
-import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
 import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/system/process/HeldTerminationSignals";
 
 /**
@@ -54,7 +54,8 @@ export async function test_synchronous_waits_yield_held_termination_signals(): P
 
       // 2. Each shared wait sets the held listener aside until the loop turns.
       const waits: [string, () => void][] = [
-        ["plugin build lock sleep", () => PluginBuildLockProtocol.sleepSync(1)],
+        ["pause of a lock wait", () => createLockPause()(1)],
+        ["plain sleep", () => HeldTerminationSignals.sleep(1)],
         [
           "runtime build admission",
           () => assert.equal(RuntimeBuildAdmission.enter(produced), "retry"),

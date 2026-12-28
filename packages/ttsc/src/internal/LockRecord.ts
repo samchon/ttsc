@@ -81,14 +81,13 @@ export namespace LockRecord {
    * @evidence contracts/portability.md#os-neutral-implementation Node reports missing paths and missing ancestors. The shared wait yields held termination signals.
    * @evidence contracts/performance.md#efficient-algorithms A readable id costs one read. The existing inspection policy permits twenty more reads, the first immediate and the rest five milliseconds apart.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each read concerns a replaceable directory.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each read closes its descriptor. Only contention allocates a wait cell and the call retains nothing.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each read closes its descriptor, and the call retains nothing.
    */
   export function current(
     directory: string,
     kind: "plugin" | "dependency",
     look: (directory: string) => string | null = generation,
   ): string | null {
-    let cell: Int32Array | undefined;
     for (let attempt = 0; ; ++attempt) {
       const id = look(directory);
       if (id !== null) return id;
@@ -102,10 +101,7 @@ export namespace LockRecord {
         throw new Error(
           `ttsc ${kind} build lock has no valid generation: ${directory}`,
         );
-      if (attempt !== 0) {
-        cell ??= new Int32Array(new SharedArrayBuffer(4));
-        HeldTerminationSignals.wait(cell, 0, 0, 5);
-      }
+      if (attempt !== 0) HeldTerminationSignals.sleep(5);
     }
   }
 

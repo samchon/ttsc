@@ -37,7 +37,7 @@
  * signal ends the waiting process at once.
  *
  * @evidence contracts/common.md#principled-implementation Only a process blocked on another process gives up its listeners, and only until its event loop can run them again or a child it waits for can be interrupted with it; the default action is the operating system's own way to end a process that cannot run a handler.
- * @evidence contracts/common.md#clear-and-simple-design Four operations: hold a listener, run a blocking callback, wait on a shared cell, the last two without the held listeners, and run a child wait with them.
+ * @evidence contracts/common.md#clear-and-simple-design Hold a listener. Run a blocking callback, wait on a shared cell or sleep without the held listeners. Run a child wait with them.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No signal is emulated or polled; a listener installed by anyone else stays, and every held listener returns on the next turn of the event loop or before a child wait, whichever comes first.
  * @evidence contracts/common.md#meaningful-documentation Native prose states why a blocked listener cannot run, why restoration waits for the event loop, why a child wait restores earlier, what ending at once leaves and who collects it.
  * @evidence contracts/portability.md#os-neutral-implementation process.on and removeListener restore each platform's default action through Node's own signal handling, Windows console control events included.
@@ -125,6 +125,23 @@ export namespace HeldTerminationSignals {
   }
 
   /**
+   * Block this thread for a time, with the held listeners set aside.
+   *
+   * @param milliseconds How long to sleep.
+   * @evidence contracts/common.md#principled-implementation Nobody else has the cell, so only the time ends the wait.
+   * @evidence contracts/common.md#clear-and-simple-design A caller that can be woken earlier uses {@link wait} with a cell of its own.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The thread sleeps in the system and asks no clock in a loop.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what is blocked and what a signal does meanwhile.
+   * @evidence contracts/portability.md#os-neutral-implementation Atomics.wait sleeps on every platform, and a coarser system timer only lengthens the pause.
+   * @evidence contracts/performance.md#efficient-algorithms One wait.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every pause passes its own time.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources All pauses of a thread share one cell of four bytes.
+   */
+  export function sleep(milliseconds: number): void {
+    wait(NEVER_WOKEN, 0, 0, milliseconds);
+  }
+
+  /**
    * Run `child`, a synchronous wait for a child process, with the held
    * listeners installed: any a wait earlier in this synchronous stretch set
    * aside come back before it starts.
@@ -165,6 +182,9 @@ function restore(): void {
 
 /** The listeners currently held. */
 const HELD = new Set<{ signal: NodeJS.Signals; listener: () => void }>();
+
+/** The cell of every plain pause. Nothing writes or notifies it. */
+const NEVER_WOKEN = new Int32Array(new SharedArrayBuffer(4));
 
 /** The pending return of the held listeners while they are set aside. */
 let restoration: NodeJS.Immediate | undefined;

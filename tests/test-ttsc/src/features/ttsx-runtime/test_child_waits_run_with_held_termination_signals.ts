@@ -4,7 +4,6 @@ import path from "node:path";
 
 import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { spawnSyncWithLowDescriptors } from "../../../../../packages/ttsc/src/internal/spawnSyncWithLowDescriptors";
-import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
 import { spawnGoTool } from "../../../../../packages/ttsc/src/plugin/internal/source/spawnGoTool";
 import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/system/process/HeldTerminationSignals";
 import { runSynchronously } from "../../../../../packages/ttsc/src/system/process/runSynchronously";
@@ -18,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * listeners clean up. Without them the interrupt ends the launcher by the
  * default action and leaves its run behind (samchon/ttsc#2077).
  *
- * 1. Hold a SIGINT listener. Before each kind of child wait, sleep through the
- *    plugin build lock's wait and require the listener aside.
+ * 1. Hold a SIGINT listener. Before each kind of child wait, sleep as the wait for
+ *    a lock does and require the listener aside.
  * 2. In the place of the child, require the listener installed exactly once, and
  *    the one command that wait launches.
  * 3. After the event loop turned, require it still installed exactly once.
@@ -106,7 +105,7 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
           },
         },
         () => {
-          PluginBuildLockProtocol.sleepSync(1);
+          HeldTerminationSignals.sleep(1);
           assert.equal(installed(), 0, `${name}: the lock wait before it`);
           wait();
         },

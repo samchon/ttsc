@@ -690,7 +690,6 @@ export namespace PluginContentIdentities {
     limit: number = 1_000,
   ): boolean {
     const deadline = performance.now() + limit;
-    const cell = new Int32Array(new SharedArrayBuffer(4));
     for (;;) {
       let stats: fs.BigIntStats;
       try {
@@ -704,7 +703,7 @@ export namespace PluginContentIdentities {
       if (separable(references, stats)) return true;
       const remaining = deadline - performance.now();
       if (remaining <= 0) return false;
-      HeldTerminationSignals.wait(cell, 0, 0, Math.min(1, remaining));
+      HeldTerminationSignals.sleep(Math.min(1, remaining));
     }
   }
 

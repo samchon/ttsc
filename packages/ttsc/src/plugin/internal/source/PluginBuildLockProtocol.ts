@@ -5,7 +5,6 @@ import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
 import { createLockPause } from "../../../internal/createLockPause";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
-import { HeldTerminationSignals } from "../../../system/process/HeldTerminationSignals";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
 
 /**
@@ -359,33 +358,5 @@ export namespace PluginBuildLockProtocol {
    */
   export function isPluginBuildLockGeneration(value: unknown): value is string {
     return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
-  }
-
-  /**
-   * Block the synchronous thread for ms without polling the clock in a loop.
-   * Protocol callers supply a finite interval. This primitive imposes no
-   * overall retry budget; admission waiters manage one, while ordinary
-   * retirement can retry indefinitely. Scoped cancelled retirement applies its
-   * own between-attempt cleanup grace without interrupting this cleanup yield.
-   *
-   * @evidence contracts/common.md#principled-implementation Atomics.wait suspends the thread on an unchanged shared cell until its supplied timeout, providing the synchronous protocol yield; the shared wait sets held termination listeners aside so a signal ends a blocked process at once.
-   * @evidence contracts/common.md#clear-and-simple-design The primitive waits once; callers own polling and whether an overall deadline exists.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A standard waiting primitive replaces busy-spinning without a host-specific command or invented completion signal.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states blocking behavior, protocol interval inputs and caller-owned admission/cleanup budgets, distinguishing ordinary retirement retries from scoped cancellation grace.
-   *
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation The JavaScript shared-memory wait performs no filesystem or process-launch boundary operation.
-   *
-   * @evidence contracts/performance.md#efficient-algorithms One shared four-byte cell provides a single blocking wait without repeated clock reads or CPU polling.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Independent protocol waits are scheduling effects rather than reusable completed computation.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The call starts no timer task or retained worker; its temporary cell becomes collectible after the synchronous wait.
-   */
-  export function sleepSync(ms: number): void {
-    HeldTerminationSignals.wait(
-      new Int32Array(new SharedArrayBuffer(4)),
-      0,
-      0,
-      ms,
-    );
   }
 }
