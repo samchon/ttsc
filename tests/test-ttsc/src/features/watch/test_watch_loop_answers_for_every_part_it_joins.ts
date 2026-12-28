@@ -44,7 +44,8 @@ type Watch = ReturnType<typeof open>;
  *    pauses is built after 500 ms (#3443).
  * 3. A part that may have missed a change is reported. No later batch claims to be
  *    complete. Load the whole Program after a source loss and reselect the
- *    execution after a plugin loss.
+ *    execution after a plugin loss. Only a batch whose delivery compared every
+ *    input stays an ordinary one (samchon/ttsc#3905).
  * 4. Each failure ends the watch with its message, and keeps the status of a build
  *    that had failed already. Shutdown closes the shared process after
  *    everything that leases it.
@@ -84,6 +85,35 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
           assert.equal(await watch.settle(), 3);
           assert.deepEqual(watch.builds.slice(1), [
             { reload: true },
+            { reload: true },
+          ]);
+        } finally {
+          await watch.stop();
+        }
+      },
+    ] satisfies Rows[number],
+    [
+      "a comparison in place of lost coverage",
+      async () => {
+        const answers = [true, false];
+        const watch: Watch = open(root, {
+          flush: async () => {
+            if (watch.hearing.mayMissChanges!())
+              watch.hearing.onCompared!(answers.shift()!);
+          },
+        });
+        try {
+          await watch.settle();
+          watch.edit();
+          await watch.settle();
+          assert.equal(answers.length, 2, "asked while every watch stands");
+          watch.hearing.onError(root, new Error("lost plugin"), true);
+          for (let builds = 3; builds <= 4; ++builds) {
+            watch.edit();
+            assert.equal(await watch.settle(), builds);
+          }
+          assert.deepEqual(watch.builds.slice(2), [
+            { changed: [watch.main], complete: true },
             { reload: true },
           ]);
         } finally {

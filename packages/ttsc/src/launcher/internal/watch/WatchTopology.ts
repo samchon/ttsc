@@ -148,8 +148,13 @@ import { watchMembershipReadStart } from "./watchMembershipReadStart";
 export class WatchTopology {
   private analysisOnly = false;
   private closed = false;
-  /** Whether anything failed or stayed unwatched since the last refresh began. */
-  private missed = true;
+  /**
+   * What failed or stayed unwatched since the last refresh began. What a
+   * missing watch did not tell can be found by comparing (`compareInputs`). A
+   * decision that failed leaves something only a refresh repairs, and it
+   * outweighs a watch.
+   */
+  private missed: "decision" | "watch" | undefined = "decision";
   private readonly retirementFailures = new Set<() => void>();
   private readonly idle = new WatchIdle();
   /**
@@ -289,6 +294,10 @@ export class WatchTopology {
    */
   private lostNames = new Map<string, string>();
   private lostNamesScan: Promise<void> | undefined;
+  /** Each is called once the scan that takes the present names has ended. */
+  private readonly scanWaiters: (() => void)[] = [];
+  /** The directories the compiler lane wants a watch of, open or not. */
+  private wantedDirectories: ReadonlyMap<string, string> = new Map();
 
   /**
    * The watches the system ended, by lane and location, until an event, a build
@@ -662,9 +671,14 @@ export class WatchTopology {
         ? inspectCreatedDirectory
         : (directory, extensions, mapped) =>
             inspectCreatedDirectory(directory, extensions, mapped, read);
-    const placesFailed = (error: unknown): void => {
+    const placesFailed = (error: unknown, cause?: "watch"): void => {
       this.reopenLater();
-      this.lose(this.options.tsconfig ?? this.options.cwd, error);
+      this.lose(
+        this.options.tsconfig ?? this.options.cwd,
+        error,
+        undefined,
+        cause,
+      );
     };
     this.memberLinks = new MemberLinkWatch({
       hears: () => this.heardBy(this.directoryWatchers),
@@ -973,7 +987,7 @@ export class WatchTopology {
     }
     // Every lane a failure left incomplete is registered again below, and
     // whatever fails again says so.
-    this.missed = false;
+    this.missed = undefined;
     try {
       this.refreshCompilerInputs(notify, false, false, programFiles, {
         listPending: mode !== "reportFollows",
@@ -982,7 +996,7 @@ export class WatchTopology {
         startedAt,
       });
     } catch (error) {
-      this.missed = true;
+      this.missed = "decision";
       throw error;
     } finally {
       // The listing failed too. What was heard while the build ran may be what
@@ -1005,8 +1019,15 @@ export class WatchTopology {
   public get covered(): boolean {
     return (
       !this.closed &&
-      !this.missed &&
+      this.missed === undefined &&
       this.projectInputWatchersReady &&
+      this.placesStand()
+    );
+  }
+
+  /** Whether every place outside the watched directories is known and heard. */
+  private placesStand(): boolean {
+    return (
       !this.memberLinks.incomplete &&
       !this.pendingRoots.incomplete &&
       !this.importsUnread &&
@@ -1014,9 +1035,77 @@ export class WatchTopology {
     );
   }
 
-  /** Tell a failure after which a change may stay unheard. */
-  private lose(location: string, error: unknown, reload?: true): void {
-    this.missed = true;
+  /**
+   * Compare every input with what this watch last read of it, and announce what
+   * moved. The caller asks before a batch that starts while a watch is missing.
+   * The batch then names every change, as if the watch had stood
+   * (samchon/ttsc#3905).
+   *
+   * An edit that is written after the comparison passed its file is found when
+   * the watch is opened again, as is one that a network drive still hides.
+   *
+   * @returns Whether the comparison reached every input. A failed decision, a
+   *   membership nothing listed yet or a place that is not heard leaves
+   *   something open, and the batch has to read everything.
+   * @evidence contracts/common.md#principled-implementation It asks the questions that lost names ask: the metadata and entries of every compiler directory, the fingerprints of the project inputs, the state of each plugin input and every place waited for. What moved is announced before the answer.
+   * @evidence contracts/common.md#clear-and-simple-design Each lane keeps its one comparison. This operation starts them all and waits for them once.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure during the comparison withdraws the answer. A missing watch stays missing for the batches after this one.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when to ask, what an edit during the comparison becomes and what leaves the answer open.
+   * @evidence contracts/portability.md#os-neutral-implementation The wanted directories come from the registration, which knows whether one watch hears what lies deeper on this system.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over the metadata of the members, the entries of the wanted directories and the declared inputs. It reads only files whose metadata moved, where the batch would otherwise load the whole Program or start another host.
+   * @evidence contracts/performance.md#reuse-equivalent-work A scan that waits already serves this question too, and each lane compares with its present baseline.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One waiter is kept until its scan ends, and closing ends the scan.
+   */
+  public async compareInputs(): Promise<boolean> {
+    if (!this.comparable()) return false;
+    const directories = [...this.wantedDirectories.values()];
+    const scanned =
+      directories.length === 0
+        ? undefined
+        : new Promise<void>((resolve) => this.scanWaiters.push(resolve));
+    for (const directory of directories) this.recoverLostNames(directory);
+    this.scheduleProjectInputPostRegistrationReconciliation();
+    this.attempt(() => {
+      for (const input of this.extraInputs) this.notePluginNotification(input);
+      this.silentImports.manifestChanged();
+      for (const places of [
+        this.memberLinks,
+        this.pendingRoots,
+        this.unresolvedImports,
+      ]) {
+        // A place is compared once its watch is open again.
+        places.reopen();
+        places.hear();
+      }
+    });
+    await scanned;
+    // The other lanes decide in the check phase.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    return this.comparable();
+  }
+
+  /** Whether a comparison can stand for everything a watch did not tell. */
+  private comparable(): boolean {
+    return (
+      !this.closed &&
+      this.missed !== "decision" &&
+      !this.rootListingPending() &&
+      this.placesStand()
+    );
+  }
+
+  /**
+   * Tell a failure after which a change may stay unheard.
+   *
+   * @param cause Whether only a watch is missing.
+   */
+  private lose(
+    location: string,
+    error: unknown,
+    reload?: true,
+    cause: "decision" | "watch" = "decision",
+  ): void {
+    if (this.missed !== "decision") this.missed = cause;
     if (this.isNewLoss(`${location}\0${String(error)}`))
       this.callbacks.onError(location, error, reload);
   }
@@ -3136,7 +3225,7 @@ export class WatchTopology {
         this.endedWatches.file.has(location) &&
         !fs.existsSync(location)
       ) {
-        this.missed = true;
+        this.missed ??= "watch";
         return;
       }
     } else {
@@ -3154,10 +3243,10 @@ export class WatchTopology {
     }
     if (missing !== undefined) {
       for (const key of this.reloadFiles.keys())
-        if (missing(key)) return this.lose(location, error, true);
+        if (missing(key)) return this.lose(location, error, true, "watch");
     } else if (this.reloadFiles.has(this.pathKey(location)))
-      return this.lose(location, error, true);
-    this.lose(location, error);
+      return this.lose(location, error, true, "watch");
+    this.lose(location, error, undefined, "watch");
   }
 
   /**
@@ -3398,6 +3487,7 @@ export class WatchTopology {
       }
       desired = next;
     }
+    this.wantedDirectories = desired;
     retainWatchRetries(this.endedWatches.compiler, desired);
     return this.syncInputDirectories(
       this.directoryWatchers,
@@ -3407,8 +3497,9 @@ export class WatchTopology {
       (location, error, lost) => {
         // A lost config or response file can change execution selection.
         for (const file of this.reloadFiles.keys())
-          if (lost(path.dirname(file))) return this.lose(location, error, true);
-        this.lose(location, error);
+          if (lost(path.dirname(file)))
+            return this.lose(location, error, true, "watch");
+        this.lose(location, error, undefined, "watch");
       },
       // Decided as lost names: opened again, then searched for what it missed.
       (location) =>
@@ -3848,7 +3939,7 @@ export class WatchTopology {
         this.endedWatches[lane].has(location) &&
         !WatchPaths.isDirectory(location)
       ) {
-        this.missed = true;
+        this.missed ??= "watch";
         return;
       }
     } else {
@@ -4552,13 +4643,17 @@ export class WatchTopology {
     while (!this.closed && this.lostNames.size !== 0) {
       const locations = [...this.lostNames.values()];
       this.lostNames.clear();
+      const waiting = this.scanWaiters.splice(0);
       try {
         await this.scanLocations(locations);
       } catch (error) {
         if (!this.closed) this.lose(locations[0]!, error);
       }
+      for (const resolve of waiting) resolve();
     }
     this.lostNamesScan = undefined;
+    // Closing left the last names unread.
+    for (const resolve of this.scanWaiters.splice(0)) resolve();
   }
 
   /** Finish in-flight work on close without starting the next item (#3170). */
@@ -5916,7 +6011,7 @@ export class WatchTopology {
       }
       if (gone) return;
     }
-    this.lose(location, error, true);
+    this.lose(location, error, true, "watch");
   }
 
   /** Coalesce refused aliases into one owned reconciliation turn. */
@@ -5954,7 +6049,7 @@ export class WatchTopology {
   ): void {
     const reload =
       this.attempt(() => this.losesReloadInput(lane, lost), location) ?? true;
-    this.lose(location, error, reload || undefined);
+    this.lose(location, error, reload || undefined, "watch");
   }
 
   /** Whether a failed registration hears a declared reload input. */

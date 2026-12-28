@@ -757,8 +757,8 @@ type Owner = {
    * where the topology does not hear it. It may be empty yet.
    */
   onArrived: (location: string) => void;
-  /** A watch failed. */
-  onError: (error: unknown) => void;
+  /** Something failed, as `PlaceWatch` tells it. */
+  onError: (error: unknown, cause?: "watch") => void;
   /** What `PlaceWatch` needs where an answer of the system can be old. */
   lookAgain?: (directory: string, look: () => void) => void;
   network?: (directory: string) => boolean;

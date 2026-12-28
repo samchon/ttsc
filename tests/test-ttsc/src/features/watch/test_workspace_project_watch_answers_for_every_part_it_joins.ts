@@ -29,7 +29,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    later batch, and the project is checked in every later cycle, also in one
  *    without a change of it (samchon/ttsc#2991). Once its watch tells that
  *    every part stands again, one more check loads everything and its result is
- *    repeated as before (samchon/ttsc#3642). If that check fails, the next one
+ *    repeated as before (samchon/ttsc#3642). A watch that compared every input
+ *    keeps the result for one cycle, or names the edit the next check takes
+ *    (samchon/ttsc#3905). If the check of a recovered project fails, the next one
  *    selects the execution again. Closing, waiting, the questions for a
  *    resident session and a terminal failure reach the part or the owner they
  *    are for. A session is asked nothing after a check that ran once in its
@@ -41,7 +43,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
- * @evidence contracts/testing.md#distinguishing-cases Compare resident and one-shot checks, changed and unchanged inputs, plugin and ordinary coverage loss, a recovered project whose whole check succeeds or fails, and late callbacks and idle failures with the same events on a live registration. A direct config keeps one spelling across removal and restoration.
+ * @evidence contracts/testing.md#distinguishing-cases Compare resident and one-shot checks, changed and unchanged inputs, plugin and ordinary coverage loss, a comparison that reaches every input or not, a recovered project whose whole check succeeds or fails, and late callbacks and idle failures with the same events on a live registration. A direct config keeps one spelling across removal and restoration.
  * @evidence contracts/testing.md#execution-ownership The unit supplies the checks, sessions and watches. Real config links live in the unit's temporary folder. No process, thread or watcher starts.
  */
 export async function test_workspace_project_watch_answers_for_every_part_it_joins(): Promise<void> {
@@ -691,6 +693,32 @@ function certainty(root: string): Rows {
         },
       ],
       [
+        "a delegated project whose watch compares its inputs",
+        async () => {
+          const watch = open(root, "resident");
+          const checks = async (): Promise<string[]> => {
+            watch.take();
+            await watch.cycle(["a"]);
+            await watch.watch.settle();
+            return watch.take().filter((line) => line.startsWith("a check"));
+          };
+          await checks();
+          const lost = new Error("lost plugin");
+          watch.hearing("a").onError(watch.config("a"), lost, true);
+          watch.compares.set("a", true);
+          assert.deepEqual(await checks(), [], "nothing moved");
+          watch.edit("a");
+          assert.deepEqual(await checks(), [
+            'a check {"changed":["index.ts"],"complete":true}',
+          ]);
+          assert.deepEqual(await checks(), []);
+          watch.compares.set("a", false);
+          for (let turn = 0; turn < 2; ++turn)
+            assert.deepEqual(await checks(), ['a check {"reload":true}']);
+          await watch.watch.close();
+        },
+      ],
+      [
         "a recovered project whose whole check failed",
         async () => {
           const watch = open(root, "resident", { a: [{}, { throws: true }] });
@@ -1064,6 +1092,8 @@ function open(
   const workspaces: unknown[][] = [];
   const hearings = new Map<string, WatchTopologyWorkerProtocol.Callbacks>();
   const held = new Map<string, Promise<void>>();
+  /** Whether the comparison of a project's watch reaches every input. */
+  const compares = new Map<string, boolean>();
   const createTopology: WorkspaceProjectWatch.Operations["createTopology"] = (
     given,
     callbacks,
@@ -1099,7 +1129,11 @@ function open(
       },
       setProjectInputs: async ({ files }) =>
         void log.push(`${name} inputs ${JSON.stringify(files)}`),
-      flushNotifications: async () => {},
+      flushNotifications: async () => {
+        const reached = compares.get(name);
+        if (reached !== undefined && callbacks.mayMissChanges!())
+          callbacks.onCompared!(reached);
+      },
       whenIdle: async () => {
         await held.get(name);
         refuse(`${name} idle`);
@@ -1157,6 +1191,7 @@ function open(
   );
   return {
     asked,
+    compares,
     config,
     /** Run one cycle that reaches these projects. */
     cycle: async (names: string[]): Promise<TtscBuildResult> =>

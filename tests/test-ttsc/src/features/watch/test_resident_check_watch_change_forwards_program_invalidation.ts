@@ -22,10 +22,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    every batch that asks for no full reload (samchon/ttsc#2991).
  * 6. Once every watch stands again, ask for everything one last time. A failure
  *    before that batch keeps the loss (samchon/ttsc#3642).
+ * 7. While a watch is missing, a comparison that reached every input makes the
+ *    next batch an ordinary one. It covers no later batch, no later loss and no
+ *    change it found itself (samchon/ttsc#3905).
  *
  * @evidence contracts/testing.md#behavioral-verification PendingResidentCheckWatchChanges and residentCheckRequest retain invalidation and changed/external paths, drain state and make full reload dominate.
  * @evidence contracts/testing.md#independent-expectations Authored event kinds and literal expected request objects define changed/external membership and escalation independently. Native root joins specify the absolute destinations of dot/parent aliases without asking the adapter to compute its own expectations.
- * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, a delegated change alone versus joined by a named, unnamed or reloading root event, a batch with and without an unnamed event, named, delegated, empty and reloading batches after a watcher failure, the batches after coverage returned with and without another failure, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
+ * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, a delegated change alone versus joined by a named, unnamed or reloading root event, a batch with and without an unnamed event, named, delegated, empty and reloading batches after a watcher failure, the batches after coverage returned with and without another failure, a complete, an incomplete and an outdated comparison after each kind of loss, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
  * @evidence contracts/testing.md#execution-ownership This matching src/features/watch entry calls the actual accumulator and wire adapter directly. Independent scenario failures aggregate; no topology, CLI scheduler, sidecar, native artifact build or consumer installation executes.
  */
 export const test_resident_check_watch_change_forwards_program_invalidation =
@@ -221,6 +224,50 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
       batch.regain();
       assert.deepEqual(edit(), { reload: true });
       assert.deepEqual(edit(), ordinary);
+    });
+
+    check("a comparison answers for one batch of a lossy watch", () => {
+      const edit = (): void => batch.push({ kind: "compiler", path: json });
+      const ordinary = { changed: [json], complete: true };
+      const batch = new PendingResidentCheckWatchChanges();
+      for (const [reload, lossy] of [
+        [undefined, { changed: [json], invalidate: true }],
+        [true, { reload: true }],
+      ] as const) {
+        // The loss can be told after the edit that the batch keeps.
+        edit();
+        batch.lose(reload);
+        batch.compare(true);
+        assert.equal(batch.mayMissChanges, false);
+        assert.equal(batch.lost, true, "the watch is still missing");
+        assert.deepEqual(batch.take(), ordinary);
+        assert.equal(batch.mayMissChanges, true, "the answer outlived a batch");
+        edit();
+        assert.deepEqual(batch.take(), lossy);
+
+        batch.compare(true);
+        batch.pushDelegated();
+        assert.deepEqual(batch.take(), { delegated: true });
+
+        edit();
+        batch.compare(true);
+        batch.compare(false);
+        assert.deepEqual(batch.take(), lossy, "an incomplete comparison");
+
+        edit();
+        batch.compare(true);
+        batch.lose();
+        assert.deepEqual(batch.take(), lossy, "a loss after the comparison");
+      }
+      batch.push({ kind: "config" });
+      batch.compare(true);
+      assert.deepEqual(batch.take(), { reload: true }, "a change it found");
+
+      batch.regain();
+      batch.compare(true);
+      edit();
+      assert.deepEqual(batch.take(), ordinary);
+      assert.equal(batch.lost, false);
     });
 
     check("wire alias normalization and input preservation", () => {

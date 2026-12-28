@@ -27,12 +27,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Report another build while the lane is still refused: the next batch still
  *    asks for everything. So it does after a build that tells nothing of its
  *    imports.
- * 3. Accept the lane and report again. The batch taken next asks for everything
+ * 3. Deliver what is queued before a batch, as the loop does. The topology
+ *    compares every input, so the batch names only its edit, and an edit that
+ *    the refused lane never told is announced first. The batch after it asks
+ *    for everything again. A lane that cannot be compared keeps its loss
+ *    (samchon/ttsc#3905).
+ * 4. Accept the lane and report again. The batch taken next asks for everything
  *    once more, and the one after it names only its edit.
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology registers its lanes, the real thread protocol carries each error and each answer, and the accumulator returns what the next builds are told.
- * @evidence contracts/testing.md#independent-expectations Which lane selects execution is authored per row. An edit made while a lane was closed was told to nobody, so exactly one whole load has to follow the repair.
- * @evidence contracts/testing.md#distinguishing-cases A source directory, a member's own watch, a plugin source, a project input, the place and the lookup of an unresolved import and a listing fail apart. Only the plugin asks for another execution. The import's places are asked for and opened after the report was answered, so their loss ends one build later and outlasts a build that names no import.
+ * @evidence contracts/testing.md#independent-expectations Which lane selects execution is authored per row. An edit made while a lane was closed was told to nobody, so exactly one whole load has to follow the repair. The row writes the edit of the refused lane itself and knows which input has to be announced.
+ * @evidence contracts/testing.md#distinguishing-cases A source directory, a member's own watch, a plugin source, a project input, the place and the lookup of an unresolved import and a listing fail apart. Only the plugin asks for another execution. The import's places are asked for and opened after the report was answered, so their loss ends one build later and outlasts a build that names no import. The four lanes of files are compared for one batch each; a refused place, lookup or listing leaves nothing to compare with.
  * @evidence contracts/testing.md#execution-ownership An in-process endpoint serves the real protocol with supplied subscriptions, listings and lookups. No native watch, compiler, host or thread runs.
  */
 export async function test_watch_loss_ends_once_every_watch_stands_again(): Promise<void> {
@@ -54,12 +59,15 @@ interface Lane {
   unresolved?: true;
   /** Whether the builds report no Program, so each refresh lists it. */
   lists?: true;
+  /** A file of the lane, and the input that tells its edit; none otherwise. */
+  compares?: (places: Places) => { edited: string; input: string };
 }
 
 interface Places {
   cwd: string;
   main: string;
   plugin: string;
+  schema: string;
   vendor: string;
 }
 
@@ -77,12 +85,14 @@ const LANES: readonly Lane[] = [
       asked.kind === "directory" &&
       !asked.recursive &&
       asked.location === path.dirname(main),
+    compares: ({ main }) => ({ edited: main, input: main }),
   },
   {
     name: "a member's own watch",
     platform: "darwin",
     refuses: ({ main }, asked) =>
       asked.kind === "file" && asked.location === main,
+    compares: ({ main }) => ({ edited: main, input: main }),
   },
   {
     name: "a plugin source",
@@ -90,12 +100,17 @@ const LANES: readonly Lane[] = [
     refuses: ({ plugin }, asked) =>
       asked.kind === "directory" && asked.location === plugin,
     reload: true,
+    compares: ({ plugin }) => ({
+      edited: path.join(plugin, "main.go"),
+      input: plugin,
+    }),
   },
   {
     name: "a project input",
     platform: "linux",
     refuses: ({ cwd }, asked) =>
       asked.kind === "directory" && asked.recursive && asked.location === cwd,
+    compares: ({ schema }) => ({ edited: schema, input: schema }),
   },
   {
     name: "the place of an unresolved import",
@@ -125,12 +140,19 @@ async function verify(lane: Lane): Promise<void> {
     cwd,
     main: path.join(cwd, "src", "main.ts"),
     plugin: path.join(root, "plugin"),
+    schema: path.join(cwd, "rules", "schema.json"),
     vendor: path.join(cwd, "vendor"),
   };
-  const { main, plugin, vendor } = places;
+  const { main, plugin, schema, vendor } = places;
   const tsconfig = path.join(cwd, "tsconfig.json");
-  for (const directory of [path.dirname(main), plugin, vendor])
+  for (const directory of [
+    path.dirname(main),
+    path.dirname(schema),
+    plugin,
+    vendor,
+  ])
     fs.mkdirSync(directory, { recursive: true });
+  fs.writeFileSync(schema, "{}\n");
   fs.writeFileSync(tsconfig, '{"files":["src/main.ts"]}');
   fs.writeFileSync(main, "export {};");
   fs.writeFileSync(path.join(plugin, "main.go"), "package main\n");
@@ -190,16 +212,19 @@ async function verify(lane: Lane): Promise<void> {
     losses.push(reload);
     pending.lose(reload);
   };
+  const heard: (string | undefined)[] = [];
   const watch = new AsyncWatchTopology(
     { cwd, files: [], projectRoot: cwd, tsconfig },
     {
+      mayMissChanges: () => pending.lost,
+      onCompared: (reached) => pending.compare(reached),
       onCovered: () => pending.regain(),
       onError: (_location, _error, reload) => lose(reload),
       onFailure: (error) => {
         throw error;
       },
       // Only the edits this row makes count below.
-      onInputChange: () => undefined,
+      onInputChange: ({ path: input }) => heard.push(input),
       onProjectInputWatchUnavailable: () => lose(),
       onTopologyChange: () => undefined,
     },
@@ -243,6 +268,7 @@ async function verify(lane: Lane): Promise<void> {
   const everything = lane.reload
     ? { reload: true }
     : { changed: [main], invalidate: true };
+  const ordinary = { changed: [main], complete: true };
 
   try {
     // 1. The loop registers first and leaves the members to its first build, so
@@ -250,7 +276,7 @@ async function verify(lane: Lane): Promise<void> {
     await watch.refresh(false, undefined, undefined, "reportFollows");
     await watch.setExtraInputs([plugin]);
     await watch.setProjectInputs({
-      files: [path.join(cwd, "rules", "schema.json")],
+      files: [schema],
       globs: [],
       root: cwd,
     });
@@ -268,6 +294,22 @@ async function verify(lane: Lane): Promise<void> {
     assert.deepEqual(edited(), everything, "a silent build ended the loss");
 
     // 3.
+    const compared = lane.compares?.(places);
+    const answered = compared === undefined ? everything : ordinary;
+    await watch.flushNotifications();
+    assert.deepEqual(edited(), answered);
+    assert.deepEqual(edited(), everything, "one answer covered two batches");
+    if (compared !== undefined) {
+      heard.length = 0;
+      await watch.flushNotifications();
+      assert.deepEqual(heard, [], "a comparison told what did not move");
+      fs.writeFileSync(compared.edited, "written while nothing listened\n");
+      await watch.flushNotifications();
+      assert.deepEqual(heard, [compared.input], "the edit reached nobody");
+      assert.deepEqual(edited(), answered);
+    }
+
+    // 4.
     refusing = false;
     if (lane.unresolved) {
       await report();
@@ -279,7 +321,7 @@ async function verify(lane: Lane): Promise<void> {
     assert.deepEqual(edited(), everything, "an unheard edit was left out");
     assert.deepEqual(
       edited(),
-      { changed: [main], complete: true },
+      ordinary,
       "a watch that stands again kept its loss",
     );
   } finally {

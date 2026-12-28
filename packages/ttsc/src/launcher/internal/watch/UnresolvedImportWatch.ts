@@ -470,8 +470,8 @@ type Owner = {
     arrived: readonly string[],
     alone: boolean,
   ) => void;
-  /** The compiler or a watch failed. */
-  onError: (error: unknown) => void;
+  /** The compiler or a watch failed, told as `PlaceWatch` tells it. */
+  onError: (error: unknown, cause?: "watch") => void;
   /** What `PlaceWatch` needs where an answer of the system can be old. */
   lookAgain?: (directory: string, look: () => void) => void;
   network?: (directory: string) => boolean;

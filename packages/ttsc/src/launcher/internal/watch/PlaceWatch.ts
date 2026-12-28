@@ -272,7 +272,7 @@ export class PlaceWatch<
     if (!stands) return this.schedule();
     const again = this.failed.has(directory);
     this.failed.add(directory);
-    if (opening || again) this.owner.onError(error);
+    if (opening || again) this.owner.onError(error, "watch");
     else this.schedule();
   }
 
@@ -461,8 +461,8 @@ type Owner<Place> = {
   lookAgain?: (directory: string, look: () => void) => void;
   /** Events are decided now, apart from any call of the owner. */
   onDue?: () => void;
-  /** A watch failed. */
-  onError: (error: unknown) => void;
+  /** Something failed. The cause is given where only a watch is missing. */
+  onError: (error: unknown, cause?: "watch") => void;
   /**
    * Renew a moved place at its freshly observed state (#3561). Return any
    * places whose state must still be checked before waiting.
