@@ -25,10 +25,11 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 export function test_joined_workspace_observations_keep_the_side_that_tells_more(): void {
   const ledger = new TestFailureLedger();
   const row = (
+    name: string,
     order: readonly (string | undefined)[],
     expected: string,
   ): void =>
-    ledger.row(order.join(" + "), () => {
+    ledger.row(name, () => {
       const joined: Record<string, string> = {};
       for (const observed of order)
         joinWorkspaceInput(joined, "/workspace/entry", observed);
@@ -38,28 +39,32 @@ export function test_joined_workspace_observations_keep_the_side_that_tells_more
   const text = "sha256:aa";
   const listing = "entries:0";
   const link = "realpath:/workspace";
-  for (const [left, right, expected] of [
-    [text, text, text],
-    [text, "file", text],
-    [text, link, text],
-    [listing, "directory", listing],
-    [listing, link, listing],
-    [link, "directory", link],
-    [link, "file", link],
-    [text, "sha256:bb", "moved"],
-    [text, "missing", "moved"],
-    [text, "directory", "moved"],
-    [listing, "entries:1", "moved"],
-    [listing, "missing", "moved"],
-    [link, "realpath:/workspace/packages", "moved"],
-    ["file", "missing", "moved"],
-    ["moved", text, "moved"],
-    ["moved", link, "moved"],
+  for (const [name, left, right, expected] of [
+    ["a digest and the same digest", text, text, text],
+    ["a digest and a file", text, "file", text],
+    ["a digest and a physical path", text, link, text],
+    ["a listing and a directory", listing, "directory", listing],
+    ["a listing and a physical path", listing, link, listing],
+    ["a physical path and a directory", link, "directory", link],
+    ["a physical path and a file", link, "file", link],
+    ["two digests", text, "sha256:bb", "moved"],
+    ["a digest and nothing", text, "missing", "moved"],
+    ["a digest and a directory", text, "directory", "moved"],
+    ["two listings", listing, "entries:1", "moved"],
+    ["a listing and nothing", listing, "missing", "moved"],
+    ["two physical paths", link, "realpath:/workspace/packages", "moved"],
+    ["a file and nothing", "file", "missing", "moved"],
+    ["the mark and a digest", "moved", text, "moved"],
+    ["the mark and a physical path", "moved", link, "moved"],
   ] as const) {
-    row([left, right], expected);
-    row([right, left], expected);
+    row(name, [left, right], expected);
+    row(`${name}, the other way round`, [right, left], expected);
   }
-  for (const order of [[undefined], [text, undefined], [undefined, text]])
-    row(order, "moved");
+  for (const [name, order] of [
+    ["an unknown observation alone", [undefined]],
+    ["a digest before an unknown observation", [text, undefined]],
+    ["an unknown observation before a digest", [undefined, text]],
+  ] as const)
+    row(name, order, "moved");
   ledger.throwIfFailed("joined observations failed");
 }
