@@ -3,12 +3,8 @@ import { TestValidator } from "@nestia/e2e";
 import factory, {
   SyntaxKind,
   addSyntheticLeadingComment,
-  getSyntheticLeadingComments,
-  getSyntheticTrailingComments,
-  setSyntheticLeadingComments,
-  setSyntheticTrailingComments,
 } from "../../../../../packages/factory/src/index";
-import { print, ref } from "../../internal/helpers";
+import { print } from "../../internal/helpers";
 
 /**
  * Verifies `addSyntheticLeadingComment` returns the same node, enabling call

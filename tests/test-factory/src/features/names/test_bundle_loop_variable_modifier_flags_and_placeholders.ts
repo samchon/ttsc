@@ -1,10 +1,7 @@
 import { TestValidator } from "@nestia/e2e";
 import ts from "ts-legacy";
 
-import factory, {
-  SyntaxKind,
-  TsPrinter,
-} from "../../../../../packages/factory/src/index";
+import factory, { TsPrinter } from "../../../../../packages/factory/src/index";
 import { id, print } from "../../internal/helpers";
 
 /**

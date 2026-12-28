@@ -1,11 +1,11 @@
 import { TestValidator } from "@nestia/e2e";
 
-import factory, {
+import {
   SyntaxKind,
   addSyntheticLeadingComment,
 } from "../../../../../packages/factory/src/index";
 import { alias } from "../../internal/commentFixtures";
-import { kw, print } from "../../internal/helpers";
+import { print } from "../../internal/helpers";
 
 /**
  * Verifies multiple leading comments stack in attachment order.

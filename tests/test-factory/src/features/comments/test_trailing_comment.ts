@@ -1,12 +1,11 @@
 import { TestValidator } from "@nestia/e2e";
 
-import factory, {
+import {
   SyntaxKind,
-  addSyntheticLeadingComment,
   addSyntheticTrailingComment,
 } from "../../../../../packages/factory/src/index";
 import { alias } from "../../internal/commentFixtures";
-import { kw, param, print } from "../../internal/helpers";
+import { print } from "../../internal/helpers";
 
 /**
  * Verifies a trailing multi-line comment renders after the node,
