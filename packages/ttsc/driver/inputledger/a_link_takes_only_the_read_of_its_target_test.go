@@ -41,7 +41,8 @@ func TestALinkTakesOnlyTheReadOfItsTarget(t *testing.T) {
     {"no read", nil, ""},
   } {
     ledger := New(osvfs.FS())
-    ledger.Observe(alias, Observation{FileExists: new(true), Realpath: &Realpath{OK: true, Path: target}})
+    exists := true
+    ledger.Observe(alias, Observation{FileExists: &exists, Realpath: &Realpath{OK: true, Path: target}})
     for _, answer := range row.reads {
       ledger.Observe(target, answer)
     }

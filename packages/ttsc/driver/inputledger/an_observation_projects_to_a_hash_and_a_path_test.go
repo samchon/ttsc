@@ -24,6 +24,8 @@ func TestAnObservationProjectsToAHashAndAPath(t *testing.T) {
   here := filepath.Join(t.TempDir(), "here")
   found, lost := &Realpath{OK: true, Path: here}, &Realpath{}
   text, unreadable := &Read{OK: true, Hash: "a"}, &Read{}
+  yes, no := true, false
+  file, directory, missing := "file", "directory", "missing"
   for _, row := range []struct {
     name        string
     observation Observation
@@ -33,17 +35,17 @@ func TestAnObservationProjectsToAHashAndAPath(t *testing.T) {
     {"text", Observation{ReadFile: text, Realpath: found}, "a", ""},
     {"text without a physical path", Observation{ReadFile: text}, "", FailureRealpathUnavailable},
     {"text with a lost physical path", Observation{ReadFile: text, Realpath: lost}, "", FailureRealpathUnavailable},
-    {"an existing directory", Observation{DirectoryExists: new(true), Realpath: found}, configevaluations.DirectoryDigest, ""},
-    {"a directory that is no file", Observation{FileExists: new(false), DirectoryExists: new(true), Realpath: found}, configevaluations.DirectoryDigest, ""},
-    {"a stat directory", Observation{Stat: new("directory"), Realpath: found}, configevaluations.DirectoryDigest, ""},
-    {"a directory without a physical path", Observation{DirectoryExists: new(true)}, "", FailureRealpathUnavailable},
-    {"a directory with a lost physical path", Observation{Stat: new("directory"), Realpath: lost}, "", FailureRealpathUnavailable},
-    {"an unread file", Observation{FileExists: new(true), Realpath: found}, "", FailureContentUnavailable},
-    {"an unread stat file", Observation{Stat: new("file"), Realpath: found}, "", FailureContentUnavailable},
-    {"an unreadable file", Observation{FileExists: new(true), ReadFile: unreadable}, "", FailureContentUnavailable},
-    {"stat missing", Observation{Stat: new("missing")}, "", ""},
-    {"no file", Observation{FileExists: new(false)}, "", ""},
-    {"no directory", Observation{DirectoryExists: new(false)}, "", ""},
+    {"an existing directory", Observation{DirectoryExists: &yes, Realpath: found}, configevaluations.DirectoryDigest, ""},
+    {"a directory that is no file", Observation{FileExists: &no, DirectoryExists: &yes, Realpath: found}, configevaluations.DirectoryDigest, ""},
+    {"a stat directory", Observation{Stat: &directory, Realpath: found}, configevaluations.DirectoryDigest, ""},
+    {"a directory without a physical path", Observation{DirectoryExists: &yes}, "", FailureRealpathUnavailable},
+    {"a directory with a lost physical path", Observation{Stat: &directory, Realpath: lost}, "", FailureRealpathUnavailable},
+    {"an unread file", Observation{FileExists: &yes, Realpath: found}, "", FailureContentUnavailable},
+    {"an unread stat file", Observation{Stat: &file, Realpath: found}, "", FailureContentUnavailable},
+    {"an unreadable file", Observation{FileExists: &yes, ReadFile: unreadable}, "", FailureContentUnavailable},
+    {"stat missing", Observation{Stat: &missing}, "", ""},
+    {"no file", Observation{FileExists: &no}, "", ""},
+    {"no directory", Observation{DirectoryExists: &no}, "", ""},
     {"no text", Observation{ReadFile: unreadable}, "", ""},
     {"members alone", Observation{AccessibleEntries: &Entries{Directories: []string{}, Files: []string{"a.ts"}}}, "", FailureUnsupportedInputKind},
   } {

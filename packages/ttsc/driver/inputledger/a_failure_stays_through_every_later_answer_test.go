@@ -26,14 +26,16 @@ import (
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over literal answers. It reads no file and starts no process.
 func TestAFailureStaysThroughEveryLaterAnswer(t *testing.T) {
   path := filepath.Join(t.TempDir(), "input")
+  yes, no := true, false
+  file, directory, missing := "file", "directory", "missing"
   for _, row := range []struct {
     name          string
     first, second Observation
     want          Failure
   }{
-    {"another kind", Observation{Stat: new("file")}, Observation{Stat: new("missing")}, FailureStatChanged},
-    {"a directory with a text", Observation{Stat: new("directory")}, Observation{ReadFile: &Read{OK: true, Hash: "a"}}, FailurePredicateConflict},
-    {"a directory that is no file", Observation{DirectoryExists: new(true)}, Observation{FileExists: new(false)}, ""},
+    {"another kind", Observation{Stat: &file}, Observation{Stat: &missing}, FailureStatChanged},
+    {"a directory with a text", Observation{Stat: &directory}, Observation{ReadFile: &Read{OK: true, Hash: "a"}}, FailurePredicateConflict},
+    {"a directory that is no file", Observation{DirectoryExists: &yes}, Observation{FileExists: &no}, ""},
   } {
     both, failure := row.first.Merge(row.second)
     if failure != row.want {

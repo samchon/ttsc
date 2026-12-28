@@ -31,15 +31,17 @@ func TestAnswersCombineAsOneFilesystemState(t *testing.T) {
   }
   entries := func(files ...string) *Entries { return &Entries{Directories: []string{}, Files: files} }
   folder := &Entries{Directories: []string{"a"}, Files: []string{}}
+  yes, no := true, false
+  file, directory, missing, socket := "file", "directory", "missing", "socket"
   answers := []answer{
-    {"a file exists", "file", Observation{FileExists: new(true)}, []string{"file"}},
-    {"no file exists", "file", Observation{FileExists: new(false)}, []string{"directory", "missing"}},
-    {"a directory exists", "directory", Observation{DirectoryExists: new(true)}, []string{"directory"}},
-    {"no directory exists", "directory", Observation{DirectoryExists: new(false)}, []string{"file", "missing"}},
-    {"stat file", "stat", Observation{Stat: new("file")}, []string{"file"}},
-    {"stat directory", "stat", Observation{Stat: new("directory")}, []string{"directory"}},
-    {"stat missing", "stat", Observation{Stat: new("missing")}, []string{"missing"}},
-    {"stat of an unknown kind", "stat", Observation{Stat: new("socket")}, nil},
+    {"a file exists", "file", Observation{FileExists: &yes}, []string{"file"}},
+    {"no file exists", "file", Observation{FileExists: &no}, []string{"directory", "missing"}},
+    {"a directory exists", "directory", Observation{DirectoryExists: &yes}, []string{"directory"}},
+    {"no directory exists", "directory", Observation{DirectoryExists: &no}, []string{"file", "missing"}},
+    {"stat file", "stat", Observation{Stat: &file}, []string{"file"}},
+    {"stat directory", "stat", Observation{Stat: &directory}, []string{"directory"}},
+    {"stat missing", "stat", Observation{Stat: &missing}, []string{"missing"}},
+    {"stat of an unknown kind", "stat", Observation{Stat: &socket}, nil},
     {"text", "read", Observation{ReadFile: &Read{OK: true, Hash: "a"}}, []string{"file"}},
     {"no text", "read", Observation{ReadFile: &Read{}}, []string{"file", "directory", "missing"}},
     {"members", "entries", Observation{AccessibleEntries: entries("a.ts")}, []string{"directory"}},

@@ -22,6 +22,7 @@ func TestARepeatedQuestionNamesWhatChanged(t *testing.T) {
     return Observation{DirectoryLinks: links, AccessibleEntries: &Entries{Directories: directories, Files: []string{}}}
   }
   file := Observation{AccessibleEntries: &Entries{Directories: []string{}, Files: []string{"alpha"}}}
+  yes, no, fileKind, missingKind := true, false, "file", "missing"
   for _, row := range []struct {
     name          string
     first, second Observation
@@ -32,13 +33,13 @@ func TestARepeatedQuestionNamesWhatChanged(t *testing.T) {
     {"a file that became a directory", file, members(nil, "alpha"), FailureAccessibleEntriesChanged},
     {"a member that became a link", members([]string{}, "alpha"), members([]string{"alpha"}, "alpha"), FailureAccessibleEntriesChanged},
     {"unknown links beside none", members(nil, "alpha"), members([]string{}, "alpha"), FailureAccessibleEntriesChanged},
-    {"a new directory", Observation{DirectoryExists: new(false)}, Observation{DirectoryExists: new(true)}, FailureDirectoryExistsChanged},
-    {"a new file", Observation{FileExists: new(false)}, Observation{FileExists: new(true)}, FailureFileExistsChanged},
+    {"a new directory", Observation{DirectoryExists: &no}, Observation{DirectoryExists: &yes}, FailureDirectoryExistsChanged},
+    {"a new file", Observation{FileExists: &no}, Observation{FileExists: &yes}, FailureFileExistsChanged},
     {"a read that succeeds later", Observation{ReadFile: &Read{}}, Observation{ReadFile: &Read{OK: true, Hash: "a"}}, FailureContentChanged},
     {"another text", Observation{ReadFile: &Read{OK: true, Hash: "a"}}, Observation{ReadFile: &Read{OK: true, Hash: "b"}}, FailureContentChanged},
     {"a new target", Observation{Realpath: &Realpath{}}, Observation{Realpath: &Realpath{OK: true, Path: filepath.Join(t.TempDir(), "target")}}, FailureRealpathChanged},
     {"another target", Observation{Realpath: &Realpath{OK: true, Path: "/one"}}, Observation{Realpath: &Realpath{OK: true, Path: "/two"}}, FailureRealpathChanged},
-    {"another kind", Observation{Stat: new("missing")}, Observation{Stat: new("file")}, FailureStatChanged},
+    {"another kind", Observation{Stat: &missingKind}, Observation{Stat: &fileKind}, FailureStatChanged},
   } {
     if _, failure := row.first.Merge(row.second); failure != row.want {
       t.Errorf("%s: failure %q, want %q", row.name, failure, row.want)

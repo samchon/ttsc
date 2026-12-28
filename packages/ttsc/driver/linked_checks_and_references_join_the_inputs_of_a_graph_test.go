@@ -27,7 +27,8 @@ import (
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over values; it opens no file and starts no process.
 func TestLinkedChecksAndReferencesJoinTheInputsOfAGraph(t *testing.T) {
   root := t.TempDir()
-  exists, gone := TransformInputObservation{FileExists: new(true)}, TransformInputObservation{FileExists: new(false)}
+  yes, no := true, false
+  exists, gone := TransformInputObservation{FileExists: &yes}, TransformInputObservation{FileExists: &no}
   text := TransformInputObservation{ReadFile: &TransformInputReadObservation{OK: true, Hash: "a"}}
   checks := &Program{}
   for _, report := range []struct {
