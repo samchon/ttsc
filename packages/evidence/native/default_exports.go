@@ -5,9 +5,6 @@ import shimast "github.com/microsoft/typescript-go/shim/ast"
 // Default aliases retain the named declaration's identity. Anonymous class
 // and function declarations own the module's default identity directly.
 func typeScriptDeclarationName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
   if name := declarationName(node.Name()); name != "" {
     return name
   }
@@ -19,13 +16,7 @@ func typeScriptDeclarationName(node *shimast.Node) string {
 
 func collectDefaultExportBindings(statements *shimast.NodeList) map[string]exportedName {
   bindings := map[string]exportedName{}
-  if statements == nil {
-    return bindings
-  }
   for _, statement := range statements.Nodes {
-    if statement == nil {
-      continue
-    }
     if statement.Kind == shimast.KindExportAssignment {
       assignment := statement.AsExportAssignment()
       expression := assignment.Expression
@@ -46,11 +37,7 @@ func collectDefaultExportBindings(statements *shimast.NodeList) map[string]expor
       if declarationName(specifier.Name()) != "default" {
         continue
       }
-      local := specifier.PropertyName
-      if local == nil {
-        local = specifier.Name()
-      }
-      name := declarationName(local)
+      name := declarationName(element.PropertyNameOrName())
       typeOnly := declaration.IsTypeOnly || specifier.IsTypeOnly
       if previous, exists := bindings[name]; exists {
         typeOnly = typeOnly && previous.TypeOnly

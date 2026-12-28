@@ -55,9 +55,6 @@ type programDiagnosticGate struct {
 }
 
 func (gate *programDiagnosticGate) first(key string) bool {
-  if gate == nil {
-    return true
-  }
   gate.mutex.Lock()
   defer gate.mutex.Unlock()
   if gate.reported == nil {
@@ -86,9 +83,6 @@ func (gate *programDiagnosticGate) first(key string) bool {
 // likely to be writing a citation in. Nothing in this package can widen that; it
 // widens upstream, by letting a project rule publish state it reported against.
 func (graphRule) Hints(ctx *rule.HintContext) []rule.Hint {
-  if ctx == nil {
-    return nil
-  }
   cycle, published := ctx.State.(*graphCycleState)
   if !published || cycle == nil {
     return nil
@@ -225,9 +219,6 @@ func selectedCompletionUnits(
       )
       for _, path := range matchingReferencePaths(inventories, reference) {
         inventory := inventories[path]
-        if inventory == nil {
-          continue
-        }
         for _, unit := range inventory.Units {
           if unit.Hidden != "" ||
             !reference.Symbols.contains(unit.Symbol) ||

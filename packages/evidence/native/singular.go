@@ -35,12 +35,6 @@ func (singularRule) AcceptsTtscLintOptions() bool { return false }
 func (singularRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
 func (singularRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  if node.Kind != shimast.KindSourceFile {
-    return
-  }
   if fileRuleCache.isSingularClean(ctx.File) {
     return
   }
@@ -127,9 +121,6 @@ type publicSurface struct {
 // naming an import binding is the same case one step removed.
 func collectPublicSurface(file *shimast.SourceFile) publicSurface {
   surface := publicSurface{}
-  if file == nil || file.Statements == nil {
-    return surface
-  }
   order := []string{}
   nodes := map[string]*shimast.Node{}
   addresses := map[string]map[string]bool{}
@@ -156,17 +147,11 @@ func collectPublicSurface(file *shimast.SourceFile) publicSurface {
   }
 
   for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
     for _, declared := range topLevelDeclaredNames(statement) {
       declare(declared.Name, declared.Node)
     }
   }
   for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
     switch statement.Kind {
     case shimast.KindExportDeclaration:
       for _, alias := range localExportAliases(statement) {
@@ -174,9 +159,6 @@ func collectPublicSurface(file *shimast.SourceFile) publicSurface {
       }
     case shimast.KindExportAssignment:
       assignment := statement.AsExportAssignment()
-      if assignment == nil {
-        continue
-      }
       local := ""
       if assignment.Expression != nil &&
         assignment.Expression.Kind == shimast.KindIdentifier {
@@ -257,18 +239,9 @@ func topLevelDeclaredNames(statement *shimast.Node) []declaredName {
     return nil
   case shimast.KindVariableStatement:
     variable := statement.AsVariableStatement()
-    if variable == nil || variable.DeclarationList == nil {
-      return nil
-    }
     list := variable.DeclarationList.AsVariableDeclarationList()
-    if list == nil || list.Declarations == nil {
-      return nil
-    }
     names := []declaredName{}
     for _, declaration := range list.Declarations.Nodes {
-      if declaration == nil {
-        continue
-      }
       for _, binding := range bindingIdentifierNodes(declaration.Name()) {
         if name := declarationName(binding); name != "" {
           names = append(names, declaredName{Name: name, Node: binding})
@@ -301,29 +274,15 @@ type exportAlias struct {
 func localExportAliases(statement *shimast.Node) []exportAlias {
   aliases := []exportAlias{}
   declaration := statement.AsExportDeclaration()
-  if declaration == nil ||
-    declaration.ModuleSpecifier != nil ||
+  if declaration.ModuleSpecifier != nil ||
     declaration.ExportClause == nil ||
     declaration.ExportClause.Kind != shimast.KindNamedExports {
     return aliases
   }
   named := declaration.ExportClause.AsNamedExports()
-  if named == nil || named.Elements == nil {
-    return aliases
-  }
   for _, element := range named.Elements.Nodes {
-    if element == nil || element.Kind != shimast.KindExportSpecifier {
-      continue
-    }
     specifier := element.AsExportSpecifier()
-    if specifier == nil {
-      continue
-    }
-    localNode := specifier.PropertyName
-    if localNode == nil {
-      localNode = specifier.Name()
-    }
-    local := declarationName(localNode)
+    local := declarationName(element.PropertyNameOrName())
     public := declarationName(specifier.Name())
     if local == "" || public == "" {
       continue
@@ -371,8 +330,5 @@ func describeIdentities(identities []publicIdentity, content string) string {
 // what keeps a reported line on the declaration rather than on the blank line
 // above it.
 func identityOffset(node *shimast.Node) int {
-  if node == nil || node.End() <= 0 {
-    return 0
-  }
   return node.End() - 1
 }

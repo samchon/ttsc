@@ -39,17 +39,11 @@ func (todoRule) AcceptsTtscLintOptions() bool { return false }
 func (todoRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
 func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  if node.Kind != shimast.KindSourceFile {
-    return
-  }
   if fileRuleCache.isTodoClean(ctx.File) {
     return
   }
   content := ctx.File.Text()
-  if !containsFoldASCII(content, "@todo") {
+  if !containsFold(content, "@todo") {
     fileRuleCache.markTodoClean(ctx.File)
     return
   }
@@ -64,9 +58,6 @@ func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
   reported := false
   walkTypeScriptNode(node, func(current *shimast.Node) {
     for _, doc := range current.JSDoc(ctx.File) {
-      if doc == nil || doc.Pos() < 0 || doc.End() > len(content) {
-        continue
-      }
       if seen[doc.Pos()] {
         continue
       }

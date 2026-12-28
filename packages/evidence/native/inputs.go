@@ -21,9 +21,6 @@ import (
 // reach. Only a local Swagger document is read, because it names the files that
 // hold its path items and no option does.
 func (graphRule) ProjectInputs(ctx *rule.ProjectInputContext) []rule.ProjectInput {
-  if ctx == nil {
-    return nil
-  }
   // Configuration problems belong to Check, which has a reporter and a source
   // position to name. Declaring the inputs of whichever claims did decode is
   // strictly better than declaring none: a graph the author is midway through

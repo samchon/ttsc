@@ -421,9 +421,6 @@ type artifactInventory struct {
 }
 
 func (inventory *artifactInventory) recordUnitNode(id string, node *shimast.Node) {
-  if inventory == nil || inventory.UnitNodes == nil || node == nil {
-    return
-  }
   inventory.UnitNodes[id] = append(inventory.UnitNodes[id], node)
 }
 
@@ -434,9 +431,6 @@ func (inventory *artifactInventory) recordUnitNode(id string, node *shimast.Node
 // subset the field documents holds by construction instead of by two callers
 // agreeing.
 func (inventory *artifactInventory) recordUnitContent(id string, node *shimast.Node) {
-  if inventory == nil || node == nil {
-    return
-  }
   inventory.recordUnitNode(id, node)
   if inventory.UnitNodes == nil || inventory.UnitContent == nil {
     return

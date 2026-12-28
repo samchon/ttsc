@@ -815,9 +815,6 @@ func scanMarkdownInventory(
   for _, match := range commentSpans {
     commentStart := match[0]
     line := commentLines.lineAt(commentStart)
-    if line <= 0 || line > len(lines) {
-      continue
-    }
     // `<!-->` and `<!--->` are complete comments with no body, so their closing
     // marker overlaps their opening one and there is nothing to parse.
     bodyStart, bodyEnd := match[0]+4, match[1]-3
@@ -1270,9 +1267,6 @@ func reportUnreadableMarkdownTags(
   lexical []markdownLexicalLine,
   sections []markdownAnnotationSection,
 ) {
-  if inventory == nil {
-    return
-  }
   openers := make(map[int]bool, len(sections))
   for _, section := range sections {
     openers[section.start] = true

@@ -45,12 +45,12 @@ func extendTypeScriptInventoriesWithPaths(
   paths *typeScriptSourcePaths,
   filterByGlobs bool,
 ) {
-  bases := typeScriptMatchBasesWithPaths(config, root, paths)
+  bases := typeScriptMatchBases(config, root, paths)
   if len(bases) == 0 {
     return
   }
   for _, file := range sources {
-    if file == nil || !isTypeScriptPath(string(file.FileName())) {
+    if !isTypeScriptPath(string(file.FileName())) {
       continue
     }
     for _, entry := range bases {
@@ -190,13 +190,6 @@ func newTypeScriptSourcePaths(root string, inputs evidenceInputReader) *typeScri
 func typeScriptMatchBases(
   config graphConfig,
   root string,
-) []typeScriptMatchBase {
-  return typeScriptMatchBasesWithPaths(config, root, nil)
-}
-
-func typeScriptMatchBasesWithPaths(
-  config graphConfig,
-  root string,
   paths *typeScriptSourcePaths,
 ) []typeScriptMatchBase {
   bases := configuredBases(config, artifactTypeScript)
@@ -225,10 +218,6 @@ func typeScriptMatchBasesWithPaths(
   return entries
 }
 
-func (entry typeScriptMatchBase) relativeOf(name string) (string, bool) {
-  return relativeProjectPath(entry.resolved, entry.paths.resolve(name))
-}
-
 func (entry typeScriptMatchBase) relativeOfFile(file *shimast.SourceFile) (string, bool) {
   return relativeProjectPath(entry.resolved, entry.paths.resolveFile(file))
 }
@@ -246,17 +235,6 @@ type typeScriptSourcePaths struct {
   physical func(fileName string) (string, bool)
 }
 
-func (paths *typeScriptSourcePaths) resolve(name string) string {
-  return paths.resolveWithFile(name, nil)
-}
-
-func (paths *typeScriptSourcePaths) resolveFile(file *shimast.SourceFile) string {
-  if file == nil {
-    return ""
-  }
-  return paths.resolveWithFile(string(file.FileName()), file)
-}
-
 // resolveDirectory memoizes canonicalized directories recursively by parent so
 // deep trees resolve each shared ancestor once instead of re-walking every
 // ancestor component via resolveLinkedPath for every leaf directory.
@@ -264,12 +242,6 @@ func (paths *typeScriptSourcePaths) resolveDirectory(directory string) string {
   cleaned := filepath.Clean(filepath.FromSlash(directory))
   if resolved, ok := paths.directories[cleaned]; ok {
     return resolved
-  }
-  if paths.directories == nil {
-    paths.directories = map[string]string{}
-  }
-  if paths.settledDirs == nil {
-    paths.settledDirs = map[string]bool{}
   }
   parent := filepath.Dir(cleaned)
   if parent != cleaned {
@@ -311,8 +283,9 @@ func (paths *typeScriptSourcePaths) resolveDirectory(directory string) string {
   return resolved
 }
 
-func (paths *typeScriptSourcePaths) resolveWithFile(name string, file *shimast.SourceFile) string {
-  if paths.physical != nil && file != nil {
+func (paths *typeScriptSourcePaths) resolveFile(file *shimast.SourceFile) string {
+  name := string(file.FileName())
+  if paths.physical != nil {
     if resolved, ok := paths.physical(name); ok {
       return filepath.ToSlash(resolved)
     }
@@ -621,9 +594,6 @@ func collectTypeScriptStatements(
   typeOnlyProjection bool,
   hidden string,
 ) {
-  if statements == nil {
-    return
-  }
   exports := collectLocalExportNames(statements)
   hiddenNames := collectHiddenDeclarationNames(file, statements)
   // Built on the first namespace this list holds rather than up front, so a
@@ -632,9 +602,6 @@ func collectTypeScriptStatements(
   // The same, for the class an interface in this list may merge with.
   var classNames map[string]bool
   for _, statement := range statements.Nodes {
-    if statement == nil {
-      continue
-    }
     switch statement.Kind {
     case shimast.KindInterfaceDeclaration:
       name := declarationName(statement.Name())
@@ -951,12 +918,8 @@ func collectFunctionDeclarationNames(
   statements *shimast.NodeList,
 ) map[string]bool {
   names := map[string]bool{}
-  if statements == nil {
-    return names
-  }
   for _, statement := range statements.Nodes {
-    if statement == nil ||
-      statement.Kind != shimast.KindFunctionDeclaration {
+    if statement.Kind != shimast.KindFunctionDeclaration {
       continue
     }
     if name := declarationName(statement.Name()); name != "" {
@@ -985,12 +948,8 @@ func collectClassDeclarationNames(
   statements *shimast.NodeList,
 ) map[string]bool {
   names := map[string]bool{}
-  if statements == nil {
-    return names
-  }
   for _, statement := range statements.Nodes {
-    if statement == nil ||
-      statement.Kind != shimast.KindClassDeclaration {
+    if statement.Kind != shimast.KindClassDeclaration {
       continue
     }
     if name := declarationName(statement.Name()); name != "" {
@@ -1046,18 +1005,9 @@ func collectTypeScriptVariables(
   hidden string,
 ) symbolSet {
   variable := statement.AsVariableStatement()
-  if variable.DeclarationList == nil {
-    return nil
-  }
   list := variable.DeclarationList.AsVariableDeclarationList()
-  if list.Declarations == nil {
-    return nil
-  }
   found := symbolSet{}
   for _, declaration := range list.Declarations.Nodes {
-    if declaration == nil {
-      continue
-    }
     value := declaration.AsVariableDeclaration()
     symbol := "property"
     if !shimast.IsBindingPattern(declaration.Name()) &&
@@ -1139,9 +1089,6 @@ func collectClassMembers(
   hidden string,
 ) {
   class := statement.AsClassDeclaration()
-  if class.Members == nil {
-    return
-  }
   // A member's own tag is read from the node in hand, and that is enough for
   // the unit: `addTypeScriptUnit` keeps the first tag any declaration of an
   // identity carries, so an overload run tagged on one half comes out marked
@@ -1156,9 +1103,6 @@ func collectClassMembers(
   constructorHidden := ""
   constructorResolved := false
   for _, member := range class.Members.Nodes {
-    if member == nil {
-      continue
-    }
     // A constructor is judged before the public check, because its own
     // visibility is not its parameter properties'. A `private constructor`
     // closes construction from outside; `public readonly price` on one of its
@@ -1243,11 +1187,8 @@ func collectParameterProperties(
   unitsByID map[string]*evidenceUnit,
   hidden string,
 ) {
-  if constructor.ParameterList() == nil {
-    return
-  }
   for _, parameter := range constructor.Parameters() {
-    if parameter == nil || !isParameterProperty(parameter) {
+    if !isParameterProperty(parameter) {
       continue
     }
     if !isPublicClassMember(parameter) {
@@ -1288,11 +1229,8 @@ func constructorHidingTag(
   if inherited != "" {
     return inherited
   }
-  if file == nil || members == nil {
-    return ""
-  }
   for _, member := range members.Nodes {
-    if member == nil || member.Kind != shimast.KindConstructor {
+    if member.Kind != shimast.KindConstructor {
       continue
     }
     if tag := typeScriptHidingTag(file, member, ""); tag != "" {
@@ -1425,9 +1363,6 @@ func isFunctionValue(node *shimast.Node) bool {
 func isDirectFunctionType(node *shimast.Node) bool {
   for node != nil && node.Kind == shimast.KindParenthesizedType {
     parenthesized := node.AsParenthesizedTypeNode()
-    if parenthesized == nil {
-      return false
-    }
     node = parenthesized.Type
   }
   return node != nil && node.Kind == shimast.KindFunctionType
@@ -1445,9 +1380,6 @@ func collectTypeScriptModule(
   typeOnlyProjection bool,
   hidden string,
 ) {
-  if node == nil || node.Kind != shimast.KindModuleDeclaration {
-    return
-  }
   module := node.AsModuleDeclaration()
   if module.Body == nil {
     return
@@ -1547,13 +1479,7 @@ func collectPropertyMembers(
   hidden string,
   valueSpace bool,
 ) {
-  if members == nil {
-    return
-  }
   for _, member := range members.Nodes {
-    if member == nil {
-      continue
-    }
     symbol := ""
     switch member.Kind {
     case shimast.KindPropertySignature:
@@ -1598,14 +1524,8 @@ func collectHiddenDeclarationNames(
   file *shimast.SourceFile,
   statements *shimast.NodeList,
 ) map[string]string {
-  if file == nil || statements == nil {
-    return nil
-  }
   var names map[string]string
   for _, statement := range statements.Nodes {
-    if statement == nil {
-      continue
-    }
     name := typeScriptDeclarationName(statement)
     if name == "" {
       continue
@@ -1649,9 +1569,6 @@ func typeScriptHidingTag(
 ) string {
   if inherited != "" {
     return inherited
-  }
-  if file == nil || node == nil {
-    return ""
   }
   content := file.Text()
   for _, doc := range node.JSDoc(file) {
@@ -1725,9 +1642,6 @@ func addTypeScriptHost(
   node *shimast.Node,
   symbol string,
 ) {
-  if node == nil {
-    return
-  }
   if hosts[node] == nil {
     hosts[node] = symbolSet{}
   }
@@ -1751,9 +1665,6 @@ func addTypeScriptHost(
 // form is created either from a declaration that carries a name or from an
 // identifier.
 func lineAtNode(_ string, node *shimast.Node) int {
-  if node == nil {
-    return 0
-  }
   if name := node.Name(); name != nil && name.End() > 0 {
     return name.End() - 1
   }
@@ -1779,9 +1690,6 @@ func collectTypeScriptDeclarations(
   semanticHostsByNode := map[*shimast.Node]map[string]bool{}
   for unitID, nodes := range inventory.UnitNodes {
     for _, node := range nodes {
-      if node == nil {
-        continue
-      }
       if semanticHostsByNode[node] == nil {
         semanticHostsByNode[node] = map[string]bool{}
       }
@@ -1791,9 +1699,6 @@ func collectTypeScriptDeclarations(
   docs := map[sourceSpan]docHost{}
   walkTypeScriptNode(file.AsNode(), func(node *shimast.Node) {
     for _, doc := range node.JSDoc(file) {
-      if doc == nil {
-        continue
-      }
       key := sourceSpan{pos: doc.Pos(), end: doc.End()}
       candidate := docHost{
         node:            doc,
@@ -1805,30 +1710,11 @@ func collectTypeScriptDeclarations(
           address + ":" + decimal(node.Pos()) + ":" + decimal(node.End()): true,
         }
       }
-      current, exists := docs[key]
-      if !exists {
+      // A statement and the arrow function that opens it report the same block.
+      // Neither hosts a citation, so the first of them can stand for both.
+      if _, exists := docs[key]; !exists {
         docs[key] = candidate
-        continue
       }
-      for symbol := range candidate.hosts {
-        if current.hosts == nil {
-          current.hosts = symbolSet{}
-        }
-        current.hosts[symbol] = true
-      }
-      for hostID := range candidate.hostIDs {
-        if current.hostIDs == nil {
-          current.hostIDs = map[string]bool{}
-        }
-        current.hostIDs[hostID] = true
-      }
-      for semanticHostID := range candidate.semanticHostIDs {
-        if current.semanticHostIDs == nil {
-          current.semanticHostIDs = map[string]bool{}
-        }
-        current.semanticHostIDs[semanticHostID] = true
-      }
-      docs[key] = current
     }
   })
   attached := make(attachedCommentEnds, len(docs))
@@ -1910,14 +1796,11 @@ func collectTypeScriptDeclarations(
     // The digest is deferred to the same pass for the same reason: the nodes
     // are recorded while walking, and their text needs the source file that
     // only the caller holds.
-    unit.Digest = typeScriptUnitDigestWithDocs(file, inventory.UnitContent[unit.ID], keys, true)
+    unit.Digest = typeScriptUnitDigest(file, inventory.UnitContent[unit.ID], keys)
   }
 }
 
 func walkTypeScriptNode(node *shimast.Node, visit func(*shimast.Node)) {
-  if node == nil {
-    return
-  }
   var walk func(*shimast.Node) bool
   walk = func(current *shimast.Node) bool {
     if current != nil {
@@ -1944,32 +1827,19 @@ func collectLocalExportNames(
   statements *shimast.NodeList,
 ) map[string][]exportedName {
   exports := map[string][]exportedName{}
-  if statements == nil {
-    return exports
-  }
   for _, statement := range statements.Nodes {
-    if statement == nil || statement.Kind != shimast.KindExportDeclaration {
+    if statement.Kind != shimast.KindExportDeclaration {
       continue
     }
     declaration := statement.AsExportDeclaration()
-    if declaration == nil ||
-      declaration.ModuleSpecifier != nil ||
+    if declaration.ModuleSpecifier != nil ||
       declaration.ExportClause == nil ||
       declaration.ExportClause.Kind != shimast.KindNamedExports {
       continue
     }
     named := declaration.ExportClause.AsNamedExports()
-    if named == nil || named.Elements == nil {
-      continue
-    }
     for _, element := range named.Elements.Nodes {
-      if element == nil || element.Kind != shimast.KindExportSpecifier {
-        continue
-      }
       specifier := element.AsExportSpecifier()
-      if specifier == nil {
-        continue
-      }
       localNode := specifier.PropertyName
       if localNode == nil {
         localNode = specifier.Name()
@@ -2023,7 +1893,7 @@ func listsExports(statements *shimast.NodeList) bool {
 // that exports unmarked declarations still keeps `declare global` and
 // `declare module "m"` out, because they add to another scope.
 func isExportedFrom(statement *shimast.Node, unmarked bool) bool {
-  if !unmarked || statement == nil || statement.Kind != shimast.KindModuleDeclaration {
+  if !unmarked || statement.Kind != shimast.KindModuleDeclaration {
     return unmarked || isSyntacticallyExported(statement)
   }
   module := statement.AsModuleDeclaration()
@@ -2115,18 +1985,9 @@ func bindingIdentifierNodes(node *shimast.Node) []*shimast.Node {
   if declarationName(node) != "" {
     return []*shimast.Node{node}
   }
-  if !shimast.IsBindingPattern(node) {
-    return nil
-  }
   pattern := node.AsBindingPattern()
-  if pattern == nil || pattern.Elements == nil {
-    return nil
-  }
   nodes := []*shimast.Node{}
   for _, element := range pattern.Elements.Nodes {
-    if element == nil || element.Kind != shimast.KindBindingElement {
-      continue
-    }
     nodes = append(nodes, bindingIdentifierNodes(element.Name())...)
   }
   return nodes

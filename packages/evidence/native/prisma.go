@@ -514,9 +514,6 @@ func prismaInventoriesByDisplay(
 ) map[string][]*artifactInventory {
   indexed := map[string][]*artifactInventory{}
   for _, inventory := range inventories {
-    if inventory == nil {
-      continue
-    }
     indexed[inventory.Path] = append(indexed[inventory.Path], inventory)
   }
   return indexed

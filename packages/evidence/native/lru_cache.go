@@ -87,9 +87,6 @@ func (cache *lruCache[K, V]) putLocked(key K, value V) {
   round := cache.roundLocked()
   for cache.order.Len() >= cache.limit {
     oldest := cache.order.Front()
-    if oldest == nil {
-      break
-    }
     entry := oldest.Value.(*lruEntry[K, V])
     if entry.round+1 >= round {
       break

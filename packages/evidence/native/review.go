@@ -53,12 +53,6 @@ func (reviewRule) AcceptsTtscLintOptions() bool { return false }
 func (reviewRule) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
 
 func (reviewRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  if node.Kind != shimast.KindSourceFile {
-    return
-  }
   if fileRuleCache.isReviewClean(ctx.File) {
     return
   }
@@ -278,18 +272,8 @@ func readHostTags(
   // asserted the opposite: its comparator called a nil pair both less than and
   // not less than each other, which is not an ordering, and the guard it existed
   // for could never fire.
-  nodes := host.Nodes
-  if len(nodes) == 0 {
-    nodes = []*shimast.Node{host.Node}
-  }
-  for _, node := range nodes {
-    if node == nil {
-      continue
-    }
+  for _, node := range host.Nodes {
     for _, doc := range node.JSDoc(file) {
-      if doc == nil || doc.Pos() < 0 || doc.End() > len(content) {
-        continue
-      }
       if seen[doc.Pos()] {
         continue
       }

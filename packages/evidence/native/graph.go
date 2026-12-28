@@ -1,6 +1,7 @@
 package evidence
 
 import (
+  "maps"
   "path/filepath"
   "slices"
   "sort"
@@ -38,9 +39,6 @@ func (graphRule) NeedsTypeChecker() bool { return false }
 // Successful publication reuses those inventories for editor hints; diagnostics
 // and Program-cycle coordination remain owned by the host's project-rule API.
 func (graph graphRule) Check(ctx *rule.ProjectContext) {
-  if ctx == nil {
-    return
-  }
   // Without physical paths the matches below depend on links nobody confirms.
   cycle := &graphCycleState{Dependencies: graphDependencies{unknown: ctx.PhysicalSource == nil}}
   // SetState survives a later project finding and belongs only to this
@@ -734,16 +732,6 @@ func evaluateEvidenceGraph(
           target: address.Address,
         }] = address.Unit
       }
-      if len(reference.Published) == 0 {
-        for _, unit := range reference.Hidden {
-          for _, address := range append([]string{unit.Target}, unit.Aliases...) {
-            scopedHidden[scopedTargetKey{
-              path:   unit.Path,
-              target: address,
-            }] = unit
-          }
-        }
-      }
       // A traversed address is valid in the module that publishes it, not in
       // the one that declares the symbol. Identity still belongs to the
       // declaring file; only reachability moves, and a declaration several
@@ -774,18 +762,6 @@ func evaluateEvidenceGraph(
             markdownTargets[unit.Target] = map[string]*evidenceUnit{}
           }
           markdownTargets[unit.Target][unit.ID] = unit
-        }
-        // A population whose addresses came from traversal already indexed
-        // every module that publishes this unit. Only a population addressed
-        // by its declaring files needs this fallback.
-        if unit.Type == artifactTypeScript && len(reference.Published) == 0 {
-          for _, address := range append([]string{unit.Target}, unit.Aliases...) {
-            key := scopedTargetKey{path: unit.Path, target: address}
-            if scopedTargets[key] == nil {
-              scopedTargets[key] = map[string]*evidenceUnit{}
-            }
-            scopedTargets[key][unit.ID] = unit
-          }
         }
       }
     }
@@ -1477,9 +1453,6 @@ func reviewProblems(
   scopes *scopeIndex,
   reviews *reviewLedger,
 ) []string {
-  if declaration == nil || scope == nil {
-    return nil
-  }
   // The complete population is what the digest walks, never Units or Scopes.
   // Both of those are narrowed by this reference's `symbol` selector, so an
   // unselected descendant is absent from each: a Markdown reference selecting
@@ -1554,9 +1527,6 @@ func newReviewLedger(reviews []*evidenceReview) *reviewLedger {
     byHostAndTarget: make(map[string]*evidenceReview, len(reviews)),
   }
   for _, review := range reviews {
-    if review == nil {
-      continue
-    }
     for _, hostID := range review.SemanticHostIDs {
       key := reviewLedgerKey(hostID, review.Reviews, review.Target)
       if ledger.byHostAndTarget[key] == nil {
@@ -1576,9 +1546,6 @@ func newReviewLedger(reviews []*evidenceReview) *reviewLedger {
 func (ledger *reviewLedger) find(
   declaration *evidenceDeclaration,
 ) *evidenceReview {
-  if ledger == nil {
-    return nil
-  }
   hostIDs := declaration.SemanticHostIDs
   if len(hostIDs) == 0 && declaration.HostID != "" {
     hostIDs = []string{declaration.HostID}
@@ -2009,10 +1976,7 @@ func resolveInlineLinkDeclaration(
     }
     return "", "Unreachable evidence target '" + displayTarget(declaration.Target) + "' at " + declaration.location() + " for " + context + ": '" + resolvedPath + "' declares no selected unit named '" + name + "'. Correct the target, or widen the named reference's files and symbol selection so that unit is configured evidence."
   case 1:
-    for _, unit := range candidates {
-      return unit.ID, ""
-    }
-    return "", ""
+    return slices.Collect(maps.Keys(candidates))[0], ""
   default:
     // One module may spell one name in two declaration spaces — a type and a
     // callable, say. Resolution landed in the right file and still cannot say
@@ -2166,9 +2130,6 @@ func declarationObligationContext(owners []claimState) string {
       claimLabel(owner.Spec)+" across "+strings.Join(references, ", "),
     )
   }
-  if len(groups) == 0 {
-    return "no matched claim"
-  }
   return strings.Join(groups, "; ")
 }
 
@@ -2185,7 +2146,7 @@ func reportProblems(ctx *rule.ProjectContext, problems []string) {
   sort.Strings(problems)
   previous := ""
   for _, problem := range problems {
-    if problem == "" || problem == previous {
+    if problem == previous {
       continue
     }
     ctx.Report(problem)

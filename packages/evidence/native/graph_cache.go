@@ -55,9 +55,6 @@ func newGraphEvalCacheWithLimit(limit int) *graphEvalCache {
 }
 
 func (cache *graphEvalCache) lookup(project string, digest [32]byte) (graphDiagnostics, *graphEvaluationProof, bool) {
-  if cache == nil {
-    return nil, nil, false
-  }
   entry, exists := cache.get(project)
   if !exists || entry.digest != digest {
     return nil, nil, false
@@ -66,9 +63,6 @@ func (cache *graphEvalCache) lookup(project string, digest [32]byte) (graphDiagn
 }
 
 func (cache *graphEvalCache) store(project string, digest [32]byte, diagnostics graphDiagnostics, proof *graphEvaluationProof) {
-  if cache == nil {
-    return
-  }
   cache.put(project, &graphEvalCacheEntry{
     digest:      digest,
     diagnostics: append(graphDiagnostics(nil), diagnostics...),
@@ -133,9 +127,6 @@ func inventorySemanticHash(inventory *artifactInventory) [32]byte {
 // Callers compute this once before publishing a cached inventory so cached
 // inventories remain strictly immutable and race-free.
 func computeInventorySemanticHash(inventory *artifactInventory) [32]byte {
-  if inventory == nil {
-    return [32]byte{}
-  }
   hasher := sha256.New()
   writeHashString(hasher, string(inventory.Type))
   writeHashString(hasher, inventory.Address)

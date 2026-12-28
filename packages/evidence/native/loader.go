@@ -93,9 +93,6 @@ func newTypeScriptLoaderWithSources(
 }
 
 func (loader *typeScriptLoader) ensureIdentityRoot() string {
-  if loader == nil {
-    return ""
-  }
   if !loader.identityRootReady {
     root := filepath.Clean(filepath.FromSlash(loader.root))
     // A host that supplies physical paths has already resolved the project
@@ -111,7 +108,7 @@ func (loader *typeScriptLoader) ensureIdentityRoot() string {
 }
 
 func (loader *typeScriptLoader) ensureProgramIndexed() {
-  if loader == nil || loader.programIndexed {
+  if loader.programIndexed {
     return
   }
   loader.programIndexed = true
@@ -124,9 +121,6 @@ func (loader *typeScriptLoader) ensureProgramIndexed() {
   sort.Strings(keys)
   for _, key := range keys {
     inventory := loader.rawProgram[key]
-    if inventory == nil || inventory.Path == "" {
-      continue
-    }
     location := loader.projectPath(inventory.Path)
     identity, _ := loader.moduleIdentity(location)
     if inventory.Address != identity && inventory.Source != nil {
@@ -142,7 +136,7 @@ func (loader *typeScriptLoader) ensureProgramIndexed() {
     }
   }
   for _, file := range loader.rawSources {
-    if file == nil || !isTypeScriptPath(string(file.FileName())) {
+    if !isTypeScriptPath(string(file.FileName())) {
       continue
     }
     name := string(file.FileName())
@@ -184,9 +178,6 @@ func (loader *typeScriptLoader) programModules() []string {
 // The Program's copy wins when it exists so that a file under edit is read as
 // the editor has it, not as the disk last saw it.
 func (loader *typeScriptLoader) inventory(relative string) (result *artifactInventory) {
-  if relative == "" {
-    return nil
-  }
   relative = loader.projectPath(relative)
   if !loader.withinBoundary(relative) {
     loader.failures[relative] = "the re-export leaves the explicitly configured root"
@@ -241,17 +232,10 @@ func (loader *typeScriptLoader) parse(relative string) *artifactInventory {
   }
   identity, _ := loader.moduleIdentity(relative)
   inventory := diskTypeScriptInventories.parseAndScan(fileName, kind, relative, identity, content)
-  if inventory == nil {
-    loader.failures[relative] = "the TypeScript parser returned no source file"
-    return nil
-  }
   return inventory
 }
 
 func (loader *typeScriptLoader) failure(relative string) string {
-  if loader == nil {
-    return ""
-  }
   return loader.failures[relative]
 }
 
@@ -442,7 +426,7 @@ func (loader *typeScriptLoader) moduleIdentity(module string) (string, bool) {
 // noteHosted records the host's physical path under the spellings a later
 // lookup reconstructs from the file name.
 func (loader *typeScriptLoader) noteHosted(fileName string) {
-  if loader == nil || loader.physical == nil || fileName == "" {
+  if loader.physical == nil {
     return
   }
   resolved, ok := loader.physical(fileName)
@@ -551,7 +535,7 @@ func typeScriptModuleAddress(display string, identity string) artifactAddress {
 // sequence of sibling segments; resolving both through the project root keeps
 // Windows and POSIX separators from creating distinct module identities.
 func (loader *typeScriptLoader) projectPath(relative string) string {
-  if loader == nil || relative == "" {
+  if relative == "" {
     return relative
   }
   // A path that is already a clean, forward-slashed, project-relative name is
@@ -831,12 +815,6 @@ func (loader *typeScriptLoader) walkUncached(base string) ([]string, string) {
 // that looked only beside its own root would enumerate nothing while the entry
 // resolved fine.
 func referenceBase(loader *typeScriptLoader, reference referenceSpec) string {
-  if reference.Package == "" {
-    return ""
-  }
-  if loader == nil {
-    return path.Join("node_modules", reference.Package)
-  }
   directory, _ := loader.installedPackage(reference.Package)
   return directory
 }

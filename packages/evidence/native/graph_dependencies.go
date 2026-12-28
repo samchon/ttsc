@@ -180,7 +180,7 @@ type typeScriptPopulation struct {
 
 // include adds the Program populations that config selects.
 func (dependencies *graphDependencies) include(config graphConfig, root string, paths *typeScriptSourcePaths) {
-  for _, entry := range typeScriptMatchBasesWithPaths(config, root, paths) {
+  for _, entry := range typeScriptMatchBases(config, root, paths) {
     dependencies.populations = append(dependencies.populations, typeScriptPopulation{
       globs: entry.globs, resolved: entry.resolved,
     })
@@ -274,9 +274,6 @@ func (modules *loadedModules) answer(question moduleQuestion, target string) {
 }
 
 func (modules *loadedModules) record(inventory *artifactInventory, address artifactAddress) {
-  if modules == nil || inventory == nil || inventory.Source == nil {
-    return
-  }
   if modules.consumed == nil {
     modules.consumed, modules.names = map[*shimast.SourceFile]artifactAddress{}, map[string]struct{}{}
   }
@@ -310,9 +307,6 @@ func programModulesFingerprint(sources []*shimast.SourceFile, physical func(stri
     _, _ = hash.WriteString(text)
   }
   for _, source := range sources {
-    if source == nil {
-      continue
-    }
     name := string(source.FileName())
     write(name)
     if physical != nil {
@@ -351,9 +345,6 @@ func (proof *graphEvaluationProof) stands(root string, ctx *rule.ProjectContext,
     }
     if len(proof.consumed) != 0 {
       for _, source := range ctx.Sources {
-        if source == nil {
-          continue
-        }
         if _, ok := proof.names[string(source.FileName())]; !ok {
           continue
         }

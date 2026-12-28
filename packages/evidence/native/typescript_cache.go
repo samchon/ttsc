@@ -125,9 +125,6 @@ func (cache *typeScriptInventoryCache) beginCycle() {
 // beginProjectCycle retires only the named project's previous generation and
 // starts a new live one, leaving every sibling project's cache intact.
 func (cache *typeScriptInventoryCache) beginProjectCycle(project string) {
-  if cache == nil {
-    return
-  }
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
   bucket := cache.bucketLocked(project)
@@ -153,9 +150,6 @@ func (cache *typeScriptInventoryCache) scanForProject(
   address artifactAddress,
   file *shimast.SourceFile,
 ) *artifactInventory {
-  if cache == nil || file == nil {
-    return scanTypeScriptInventoryAt(address, file)
-  }
   key := typeScriptInventoryKey{address: address.Key, display: address.Display, file: file}
   cache.mutex.Lock()
   bucket := cache.bucketLocked(project)
@@ -232,9 +226,6 @@ func (cache *diskTypeScriptInventoryCache) parseAndScan(
       string(content),
       kind,
     )
-    if file == nil {
-      return nil
-    }
     return scanTypeScriptInventoryAt(typeScriptModuleAddress(display, identity), file)
   }
   key := diskTypeScriptInventoryKey{
@@ -253,8 +244,5 @@ func (cache *diskTypeScriptInventoryCache) parseAndScan(
     string(content),
     kind,
   )
-  if file == nil {
-    return nil
-  }
   return cache.putIfAbsent(key, scanTypeScriptInventoryAt(typeScriptModuleAddress(display, identity), file))
 }

@@ -34,9 +34,6 @@ func diagnoseFileLinkTarget(loader *typeScriptLoader, module string, segments []
       continue
     }
     source := loader.inventory(exported.Path)
-    if source == nil || source.Source == nil {
-      continue
-    }
     local := exported.Local
     // Inventories use public local aliases, while the AST uses bindings.
     for _, entry := range source.Exports {
@@ -64,9 +61,6 @@ func diagnoseFileLinkTarget(loader *typeScriptLoader, module string, segments []
   }
   if inventory.Source != nil && inventory.Source.Statements != nil {
     for _, statement := range inventory.Source.Statements.Nodes {
-      if statement == nil {
-        continue
-      }
       for _, declared := range topLevelDeclaredNames(statement) {
         if declared.Name == segments[0] {
           return "Unexported TypeScript evidence declaration" + where + ": '" + segments[0] + "' is a local binding, not a public export of this module. Use its public alias or default export."
@@ -81,13 +75,7 @@ func diagnoseFileLinkTarget(loader *typeScriptLoader, module string, segments []
 }
 
 func inspectUnavailableDeclaration(statements *shimast.NodeList, segments []string) string {
-  if statements == nil || len(segments) == 0 {
-    return ""
-  }
   for _, statement := range statements.Nodes {
-    if statement == nil {
-      continue
-    }
     if typeScriptDeclarationName(statement) != segments[0] {
       continue
     }
@@ -124,14 +112,14 @@ func inspectUnavailableDeclaration(statements *shimast.NodeList, segments []stri
       continue
     }
     for _, member := range members.Nodes {
-      if member != nil && member.Kind == shimast.KindConstructor && instance {
+      if member.Kind == shimast.KindConstructor && instance {
         for _, parameter := range member.Parameters() {
-          if parameter != nil && isParameterProperty(parameter) && declarationName(parameter.Name()) == tail[0] && !isPublicClassMember(parameter) {
+          if isParameterProperty(parameter) && declarationName(parameter.Name()) == tail[0] && !isPublicClassMember(parameter) {
             return "the member is private or protected"
           }
         }
       }
-      if member == nil || member.Name() == nil {
+      if member.Name() == nil {
         continue
       }
       name := member.Name()

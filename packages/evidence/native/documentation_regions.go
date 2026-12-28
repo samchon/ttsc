@@ -64,14 +64,11 @@ func documentationHeading(text string) (int, string) {
 }
 
 // documentationBlock returns the text of a documentation block and the offset it
-// begins at, or an empty text for a block outside the content.
+// begins at.
 //
 // The parser reports a block from the end of the previous token, so its range
 // also holds each comment above it. Those are not documentation.
 func documentationBlock(content string, block *shimast.Node) (string, int) {
-  if block == nil || block.Pos() < 0 || block.End() > len(content) {
-    return "", 0
-  }
   end := block.End()
   for at := block.Pos(); at < end; {
     rest := content[at:end]

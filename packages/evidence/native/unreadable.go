@@ -50,18 +50,12 @@ func reportUnreadableTypeScriptTags(
   attached attachedCommentEnds,
   inventory *artifactInventory,
 ) {
-  if file == nil || inventory == nil {
-    return
-  }
   content := file.Text()
   if !mayContainEvidenceTag(content) {
     return
   }
   lines := newLineIndex(content)
   forEachComment(file, func(_ shimast.Kind, start int, end int) {
-    if start < 0 || end > len(content) || start >= end {
-      return
-    }
     if attached.holds(start, end) {
       return
     }

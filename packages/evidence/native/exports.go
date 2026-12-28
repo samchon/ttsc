@@ -48,16 +48,10 @@ type moduleExport struct {
 // separately by following the specifier to the file that declares the symbol.
 func collectModuleExports(file *shimast.SourceFile) []moduleExport {
   exports := []moduleExport{}
-  if file == nil || file.Statements == nil {
-    return exports
-  }
   locals := collectLocalExportNames(file.Statements)
   defaults := collectDefaultExportBindings(file.Statements)
   unmarked := exportsUnmarkedDeclarations(file)
   for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
     if statement.Kind == shimast.KindExportDeclaration {
       exports = append(exports, exportDeclarationEntries(statement, locals)...)
       continue
@@ -133,9 +127,6 @@ func exportDeclarationEntries(
   locals map[string][]exportedName,
 ) []moduleExport {
   declaration := statement.AsExportDeclaration()
-  if declaration == nil {
-    return nil
-  }
   specifier := stringLiteralText(declaration.ModuleSpecifier)
   if specifier == "" {
     // A local export list is already covered by the locals table, which the
@@ -164,18 +155,9 @@ func exportDeclarationEntries(
     }}
   case shimast.KindNamedExports:
     named := declaration.ExportClause.AsNamedExports()
-    if named == nil || named.Elements == nil {
-      return nil
-    }
     entries := []moduleExport{}
     for _, element := range named.Elements.Nodes {
-      if element == nil || element.Kind != shimast.KindExportSpecifier {
-        continue
-      }
       exportSpecifier := element.AsExportSpecifier()
-      if exportSpecifier == nil {
-        continue
-      }
       public := declarationName(element.Name())
       imported := public
       if exportSpecifier.PropertyName != nil {
@@ -316,10 +298,8 @@ func traverseEntryUnits(
         continue
       }
       for _, unit := range candidates.of(symbol.Path, symbol.Local) {
-        suffix, owned := identitySuffix(unit.Identity, symbol.Local)
-        if !owned {
-          continue
-        }
+        // Local is one module export, including a quoted name containing a dot.
+        suffix := unit.Identity[1:]
         // A type-only edge exposes no value, so nothing reached only through
         // one comes with it. The name itself still arrives, because a type is
         // exactly what such an export carries.
@@ -448,25 +428,12 @@ func (index *ownedUnitIndex) of(path string, local string) []*evidenceUnit {
     roots = map[string][]*evidenceUnit{}
     if inventory := index.loader.inventory(path); inventory != nil {
       for _, unit := range inventory.Units {
-        if len(unit.Identity) == 0 {
-          continue
-        }
         roots[unit.Identity[0]] = append(roots[unit.Identity[0]], unit)
       }
     }
     index.byPath[path] = roots
   }
   return roots[local]
-}
-
-// identitySuffix reports the segments below a reached declaration, and whether
-// the unit belongs to it at all.
-func identitySuffix(identity []string, local string) ([]string, bool) {
-  // Local is one module export, including a quoted name containing a dot.
-  if len(identity) == 0 || identity[0] != local {
-    return nil, false
-  }
-  return identity[1:], true
 }
 
 func containsString(values []string, wanted string) bool {

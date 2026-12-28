@@ -32,18 +32,12 @@ type importBinding struct {
 // or cycle — so the form the rule recommends must be the form it can resolve.
 func collectImportBindings(file *shimast.SourceFile) map[string]importBinding {
   bindings := map[string]importBinding{}
-  if file == nil || file.Statements == nil {
-    return bindings
-  }
   for _, statement := range file.Statements.Nodes {
-    if statement == nil {
-      continue
-    }
     if statement.Kind == shimast.KindImportEqualsDeclaration {
       // `import x = require("m")` names the module as a whole, as a namespace
       // import does. `import x = A.B` names no module.
       declaration := statement.AsImportEqualsDeclaration()
-      if declaration == nil || declaration.ModuleReference == nil || declaration.ModuleReference.Kind != shimast.KindExternalModuleReference {
+      if declaration.ModuleReference.Kind != shimast.KindExternalModuleReference {
         continue
       }
       name := declarationName(statement.Name())
@@ -57,7 +51,7 @@ func collectImportBindings(file *shimast.SourceFile) map[string]importBinding {
       continue
     }
     declaration := statement.AsImportDeclaration()
-    if declaration == nil || declaration.ImportClause == nil {
+    if declaration.ImportClause == nil {
       continue
     }
     specifier := stringLiteralText(declaration.ModuleSpecifier)
@@ -65,9 +59,6 @@ func collectImportBindings(file *shimast.SourceFile) map[string]importBinding {
       continue
     }
     clause := declaration.ImportClause.AsImportClause()
-    if clause == nil {
-      continue
-    }
     if name := declarationName(declaration.ImportClause.Name()); name != "" {
       bindings[name] = importBinding{
         Local:     name,
@@ -91,17 +82,8 @@ func collectImportBindings(file *shimast.SourceFile) map[string]importBinding {
       }
     case shimast.KindNamedImports:
       named := clause.NamedBindings.AsNamedImports()
-      if named == nil || named.Elements == nil {
-        continue
-      }
       for _, element := range named.Elements.Nodes {
-        if element == nil || element.Kind != shimast.KindImportSpecifier {
-          continue
-        }
         specifierNode := element.AsImportSpecifier()
-        if specifierNode == nil {
-          continue
-        }
         local := declarationName(element.Name())
         imported := local
         if specifierNode.PropertyName != nil {

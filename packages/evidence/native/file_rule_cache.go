@@ -77,9 +77,6 @@ func newFileRuleCleanCache() *fileRuleCleanCache {
 }
 
 func (cache *fileRuleCleanCache) lookup(file *shimast.SourceFile) (fileRuleCleanState, bool) {
-  if cache == nil || file == nil {
-    return fileRuleCleanState{}, false
-  }
   key := weak.Make(file)
   cache.mutex.RLock()
   state, ok := cache.entries[key]
@@ -91,9 +88,6 @@ func (cache *fileRuleCleanCache) update(
   file *shimast.SourceFile,
   mutate func(*fileRuleCleanState),
 ) {
-  if cache == nil || file == nil {
-    return
-  }
   key := weak.Make(file)
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
@@ -228,34 +222,19 @@ func documentedSelectionMask(selected symbolSet) uint8 {
   return mask
 }
 
-// containsFoldASCII reports whether text contains an ASCII needle
-// case-insensitively without allocating a lowercased copy of text.
-func containsFoldASCII(text string, needle string) bool {
-  n := len(needle)
-  if n == 0 {
-    return true
-  }
-  if len(text) < n {
-    return false
-  }
-  firstLower := needle[0]
-  firstUpper := firstLower
-  if firstLower >= 'a' && firstLower <= 'z' {
-    firstUpper = firstLower - ('a' - 'A')
-  } else if firstLower >= 'A' && firstLower <= 'Z' {
-    firstLower = firstLower + ('a' - 'A')
-  }
-  limit := len(text) - n
-  for i := 0; i <= limit; i++ {
-    c := text[i]
-    if c != firstLower && c != firstUpper {
-      continue
+// containsFold reports whether text holds the needle in any case, without a
+// lowercased copy of the text. The needle opens with a byte that has no case.
+func containsFold(text string, needle string) bool {
+  for {
+    at := strings.IndexByte(text, needle[0])
+    if at < 0 || len(text)-at < len(needle) {
+      return false
     }
-    if strings.EqualFold(text[i:i+n], needle) {
+    if strings.EqualFold(text[at:at+len(needle)], needle) {
       return true
     }
+    text = text[at+1:]
   }
-  return false
 }
 
 type cachedDocumentedOptions struct {

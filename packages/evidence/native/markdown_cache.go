@@ -44,10 +44,6 @@ func (cache *markdownInventoryCache) scan(
   address artifactAddress,
   content []byte,
 ) *artifactInventory {
-  if cache == nil {
-    inventory, _ := scanMarkdownInventory(address, string(content))
-    return inventory
-  }
   key := markdownInventoryKey{
     key:      address.Key,
     relative: address.Relative,

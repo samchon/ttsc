@@ -47,12 +47,6 @@ func (documentedRule) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
-    return
-  }
-  if node.Kind != shimast.KindSourceFile {
-    return
-  }
   selected, problems := documentedOptionsMemo.decode(ctx.Options)
   if len(problems) != 0 {
     for _, problem := range problems {
@@ -107,9 +101,6 @@ func (documentedRule) Check(ctx *rule.Context, node *shimast.Node) {
 // coordinate through; reporting in every visited file is deliberately safer
 // than suppressing a configuration failure across an unknown later cycle.
 func firstDocumentedCycleDiagnostic(ctx *rule.Context, message string) bool {
-  if ctx == nil {
-    return false
-  }
   result := ctx.ProjectResult(graphRuleName)
   cycle, ok := result.State.(*graphCycleState)
   if !ok || cycle == nil {
@@ -197,14 +188,8 @@ func (host documentedHost) documentation(
   file *shimast.SourceFile,
 ) documentationBlocks {
   blocks := documentationBlocks{}
-  if host.Node == nil {
-    return blocks
-  }
   content := file.Text()
   for _, doc := range host.Node.JSDoc(file) {
-    if doc == nil || doc.Pos() < 0 || doc.End() > len(content) {
-      continue
-    }
     if comment, _ := documentationBlock(content, doc); jsdocHasContent(comment) {
       blocks.Content = append(blocks.Content, doc)
       continue

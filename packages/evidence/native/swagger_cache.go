@@ -257,9 +257,6 @@ func swaggerUnitsFromOutcome(
   inventory *artifactInventory,
   outcome swaggerDocumentOutcome,
 ) []string {
-  if inventory == nil {
-    return nil
-  }
   if outcome.Rejected {
     message := swaggerNormalizationFailure(source, outcome.Problem)
     inventory.LoadFailed = true
