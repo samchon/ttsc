@@ -1,10 +1,10 @@
 import path from "node:path";
 
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { abortWatch } from "./abortWatch";
 import { directoryIdentity } from "./directoryIdentity";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Tells the owner of a Windows watch when its directory left its place.
@@ -110,7 +110,7 @@ export class ParentWatches {
         return;
       }
       if (this.parents.get(place) !== active) return;
-      visitWatchGroup(
+      attemptEach(
         all(),
         (child) => child.leave(error),
         () => this.retire(place, active),
@@ -126,7 +126,7 @@ export class ParentWatches {
         if (name !== null && event === "change") return;
         const asked =
           name === null ? all() : [...(children.get(name.toLowerCase()) ?? [])];
-        visitWatchGroup(asked, (child) => {
+        attemptEach(asked, (child) => {
           if (directoryIdentity(child.directory) !== child.identity)
             child.leave();
           else if (

@@ -10,12 +10,12 @@ import type { ITtscCompilerDiagnostic } from "../../../structures/ITtscCompilerD
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import { HostProcessStart } from "../../../system/process/HostProcessStart";
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { WatchInputChange } from "./WatchInputChange";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
 import { unresolvedImportsOf } from "./unresolvedImportsOf";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * How long after a build an edit made during it may still be undelivered. A
@@ -170,7 +170,7 @@ export class AsyncWatchTopology {
           break;
         case "edits":
           this.observedMembershipRevision = reply.membershipRevision;
-          visitWatchGroup(reply.paths, (path) =>
+          attemptEach(reply.paths, (path) =>
             this.requestNow({ kind: "compiler", path }),
           );
           break;

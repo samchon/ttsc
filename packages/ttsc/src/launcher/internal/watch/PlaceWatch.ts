@@ -2,13 +2,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { WatchPaths } from "./WatchPaths";
 import { closeWatchers } from "./closeWatchers";
 import { directoryIdentity } from "./directoryIdentity";
 import { physicalPathOf } from "./physicalPathOf";
 import { syncWatchers } from "./syncWatchers";
-import { visitWatchGroup } from "./visitWatchGroup";
 import type { watchDirectory } from "./watchDirectory";
 
 /**
@@ -251,7 +251,7 @@ export class PlaceWatch<
       }
     }
     if (retirements !== undefined)
-      visitWatchGroup(retirements, (error) => this.owner.onError(error));
+      attemptEach(retirements, (error) => this.owner.onError(error));
     return first ?? [];
   }
 

@@ -8,8 +8,8 @@ import {
 
 import { startResidentWorker } from "../../../internal/startResidentWorker";
 import { HostProcessStart } from "../../../system/process/HostProcessStart";
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Let the topologies of many projects share one watch thread (#2309).
@@ -103,7 +103,7 @@ export class SharedWatchTopologyThread {
       if (this.thread === thread) this.thread = undefined;
       const open = [...thread.connections];
       if (event === "exit") thread.connections.clear();
-      visitWatchGroup(open, (connection) => connection.emit(event, value));
+      attemptEach(open, (connection) => connection.emit(event, value));
     };
     thread.worker.on("error", (error) => retire("error", error));
     thread.worker.once("exit", (code) => retire("exit", code));

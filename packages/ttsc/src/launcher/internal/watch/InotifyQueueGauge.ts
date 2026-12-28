@@ -1,10 +1,10 @@
 import fs from "node:fs";
 
+import { attemptEach } from "../../../system/process/attemptEach";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { WatchSetupFailure } from "./WatchSetupFailure";
 import { isWatchLimit } from "./isWatchLimit";
-import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Tells the watches of one inotify queue when that queue may have dropped
@@ -131,13 +131,13 @@ export class InotifyQueueGauge {
   }
 
   private announce(): void {
-    visitWatchGroup([...this.notices], (notice) => notice());
+    attemptEach([...this.notices], (notice) => notice());
   }
 
   private release(): void {
     const retired = this.retired;
     this.retired = [];
-    visitWatchGroup(retired, (watcher) => watcher.close());
+    attemptEach(retired, (watcher) => watcher.close());
   }
 }
 

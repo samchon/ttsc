@@ -2,12 +2,12 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { nativeRealpath } from "../../../internal/pathIdentity/nativeRealpath";
+import { attemptEach } from "../../../system/process/attemptEach";
 import { PlaceWatch } from "./PlaceWatch";
 import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { addPassedLinks } from "./addPassedLinks";
 import type { locateUnresolvedImports } from "./locateUnresolvedImports";
-import { visitWatchGroup } from "./visitWatchGroup";
 import type { watchDirectory } from "./watchDirectory";
 
 /**
@@ -314,7 +314,7 @@ export class UnresolvedImportWatch {
           this.stale = true;
           // Without an answer to reconcile them, retire unused watches even
           // if reporting one failure throws. A recheck can still have places.
-          visitWatchGroup(
+          attemptEach(
             [error],
             (failure) => this.topology.onError(failure),
             () => {
