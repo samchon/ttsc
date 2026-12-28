@@ -104,7 +104,7 @@ func polyfillJSString(value interface{}) string {
   case string:
     return typed
   case float64:
-    return polyfillJSNumberString(typed)
+    return javaScriptNumberString(typed)
   case bool:
     if typed {
       return "true"
@@ -122,15 +122,6 @@ func polyfillJSString(value interface{}) string {
     return strings.Join(parts, ",")
   }
   return "[object Object]"
-}
-
-// polyfillJSNumberString mirrors String(number), which writes an exponent only
-// from 1e21 and below 1e-6.
-func polyfillJSNumberString(value float64) string {
-  if size := math.Abs(value); size == 0 || size >= 1e-6 && size < 1e21 {
-    return strconv.FormatFloat(value, 'f', -1, 64)
-  }
-  return strconv.FormatFloat(value, 'e', -1, 64)
 }
 
 // polyfillParseTargets ports core-js-compat's targets-parser: normalize the

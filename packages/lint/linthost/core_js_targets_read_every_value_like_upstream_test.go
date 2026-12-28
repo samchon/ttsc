@@ -41,6 +41,8 @@ func TestCoreJSTargetsReadEveryValueLikeUpstream(t *testing.T) {
     {`{"chrome":true,"edge":false,"ie":null,"opera":{}}`, []string{"chrome true", "edge false", "ie null", "opera [object Object]"}},
     {`{"chrome":["80"],"edge":[80,[90,null]]}`, []string{"chrome 80", "edge 80,90,"}},
     {`{"chrome":1234567.5,"edge":1e21,"ie":0.5,"opera":0.0625}`, []string{"chrome 1234567.5", "edge 1e+21", "ie 0.5", "opera 0.0625"}},
+    {`{"chrome":1e-7,"edge":-1.5e-10,"ie":0.000001,"opera":-0}`, []string{"chrome 1e-7", "edge -1.5e-10", "ie 0.000001", "opera 0"}},
+    {`{"chrome":1e400,"edge":-1e400}`, []string{"chrome Infinity", "edge -Infinity"}},
     {`{"firefox":"9","fx":"10","unknown":"1"}`, []string{"firefox 9"}},
     {`{"firefox":"10","fx":"9.1"}`, []string{"firefox 9.1"}},
     {`{"browsers":["chrome 80"],"esmodules":false,"node":0}`, []string{"chrome 80"}},

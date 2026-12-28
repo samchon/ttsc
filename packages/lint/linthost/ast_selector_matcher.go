@@ -346,7 +346,7 @@ func astSelectorMatchesAttribute(node *shimast.Node, selector *astSelector) bool
     if selector.operator == "=" || selector.operator == "!=" {
       expected := selector.value.literal
       if selector.value.number != nil {
-        expected = astSelectorNumberString(*selector.value.number)
+        expected = javaScriptNumberString(*selector.value.number)
       }
       matched = astSelectorRuntimeStringValue(value) == expected
     } else {
@@ -495,7 +495,7 @@ func astSelectorRuntimeStringValue(value astSelectorRuntimeValue) string {
   case astSelectorRuntimeString:
     return value.text
   case astSelectorRuntimeNumber:
-    return astSelectorNumberString(value.number)
+    return javaScriptNumberString(value.number)
   case astSelectorRuntimeBigInt:
     return value.text
   case astSelectorRuntimeBoolean:
@@ -534,38 +534,6 @@ func astSelectorRuntimeNumberValue(value astSelectorRuntimeValue) (float64, bool
     return astSelectorParseNumberString(astSelectorRuntimeStringValue(value))
   }
   return 0, false
-}
-
-// astSelectorNumberString writes a number as JavaScript does. A literal and a
-// number of a selector are never negative.
-func astSelectorNumberString(value float64) string {
-  if math.IsInf(value, 1) {
-    return "Infinity"
-  }
-  formatted := strconv.FormatFloat(value, 'g', -1, 64)
-  exponentAt := strings.IndexByte(formatted, 'e')
-  if exponentAt < 0 {
-    return formatted
-  }
-  mantissa := formatted[:exponentAt]
-  exponent, _ := strconv.Atoi(formatted[exponentAt+1:])
-  if exponent >= -6 && exponent < 21 {
-    digits := strings.ReplaceAll(mantissa, ".", "")
-    decimal := exponent + 1
-    switch {
-    case decimal <= 0:
-      return "0." + strings.Repeat("0", -decimal) + digits
-    case decimal >= len(digits):
-      return digits + strings.Repeat("0", decimal-len(digits))
-    default:
-      return digits[:decimal] + "." + digits[decimal:]
-    }
-  }
-  exponentSign := "+"
-  if exponent < 0 {
-    exponentSign = ""
-  }
-  return mantissa + "e" + exponentSign + strconv.Itoa(exponent)
 }
 
 func astSelectorParseNumberString(value string) (float64, bool) {
