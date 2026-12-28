@@ -735,7 +735,13 @@ export namespace EvidenceBenchmarkReviewLedger {
       await props.onChange?.();
     }
     try {
-      writeEdit(absolute, after);
+      writeEdit(
+        absolute,
+        after,
+        phase === "calibration-restore"
+          ? calibration!.breakSnapshot?.mode
+          : undefined,
+      );
       const current = manifest(props.cwd);
       if (
         phase === "calibration-restore" &&
@@ -745,7 +751,7 @@ export namespace EvidenceBenchmarkReviewLedger {
           "Calibration restore did not reproduce the exact sealed manifest.",
         );
     } catch (error) {
-      writeEdit(absolute, before);
+      writeEdit(absolute, before, beforeMode);
       if (phase === "calibration-break") {
         delete calibration!.breakSnapshot;
         await props.onChange?.();
@@ -1440,6 +1446,15 @@ export namespace EvidenceBenchmarkReviewLedger {
     return count;
   };
 
+  /**
+   * Writes or deletes the target of an edit.
+   *
+   * The mode is set after the write, because the umask of the process cuts a mode
+   * that a new file asks for (#3953).
+   *
+   * @param mode Mode of the file that comes back. A file that is still there
+   *   keeps its own, and a new one takes the default of the system.
+   */
   const writeEdit = (
     absolute: string,
     bytes: Buffer | undefined,
@@ -1450,10 +1465,8 @@ export namespace EvidenceBenchmarkReviewLedger {
       return;
     }
     if (!fs.existsSync(absolute)) {
-      fs.writeFileSync(absolute, bytes, {
-        flag: "wx",
-        ...(mode === undefined ? {} : { mode }),
-      });
+      fs.writeFileSync(absolute, bytes, { flag: "wx" });
+      if (mode !== undefined) fs.chmodSync(absolute, mode & 0o7777);
       return;
     }
     const temporary: string = path.join(
@@ -1461,10 +1474,8 @@ export namespace EvidenceBenchmarkReviewLedger {
       `.benchmark-edit-${crypto.randomUUID()}.tmp`,
     );
     try {
-      fs.writeFileSync(temporary, bytes, {
-        flag: "wx",
-        mode: fs.statSync(absolute).mode,
-      });
+      fs.writeFileSync(temporary, bytes, { flag: "wx" });
+      fs.chmodSync(temporary, fs.statSync(absolute).mode & 0o7777);
       fs.renameSync(temporary, absolute);
     } finally {
       fs.rmSync(temporary, { force: true });

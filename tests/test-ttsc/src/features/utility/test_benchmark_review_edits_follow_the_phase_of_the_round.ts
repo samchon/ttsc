@@ -18,6 +18,8 @@ import { AuthoredBackendReview } from "../../internal/AuthoredBackendReview";
  * 3. Break a file in a calibration, and look at the state that the runner saves
  *    before and after the write.
  * 4. Restore it wrongly and exactly, and replace an unfinished calibration.
+ * 5. Change, delete and bring back a file that every user may write and run, and
+ *    compare its mode, which the umask of the process would cut (#3953).
  *
  * @evidence contracts/testing.md#behavioral-verification The case sends the tool calls of the measured agent, and compares the files, the retained edits and what the runner is asked to save.
  * @evidence contracts/testing.md#independent-expectations Answers, file texts and the order of saving are written by hand; a refused request must leave every file as it was.
@@ -29,6 +31,7 @@ export async function test_benchmark_review_edits_follow_the_phase_of_the_round(
   await corrections(failures);
   await phases(failures);
   await calibrations(failures);
+  await modes(failures);
   failures.throwIfFailed("review edits left their phase");
 }
 
@@ -438,5 +441,62 @@ async function calibrations(failures: TestFailureLedger): Promise<void> {
       [calibration!.status, calibration!.breakSnapshot],
       ["sealed", undefined],
     );
+  });
+}
+
+async function modes(failures: TestFailureLedger): Promise<void> {
+  /** Opens `file` to everybody, and returns how to read what is left of it. */
+  const open = (review: AuthoredBackendReview, file: string) => {
+    const location = path.join(review.cwd, file);
+    fs.chmodSync(location, 0o777);
+    const read = (): number => fs.statSync(location).mode;
+    return { read, expected: read() };
+  };
+  const remove = (review: AuthoredBackendReview, changed: object): object => ({
+    operation: "delete",
+    phase: "correction",
+    path: SOURCE,
+    expectedSha256: review.digest(SOURCE),
+    ...changed,
+  });
+
+  await failures.rowAsync("mode: a replaced file", async () => {
+    const review = new AuthoredBackendReview();
+    await review.finishRound("The price has no currency.");
+    const mode = open(review, SOURCE);
+    await review.pass("review_edit_file", replace(review));
+    assert.equal(mode.read(), mode.expected);
+  });
+  await failures.rowAsync("mode: a refused deletion", async () => {
+    const review = new AuthoredBackendReview();
+    await review.finishRound("The price has no currency.");
+    const mode = open(review, "package.json");
+    const { success } = await review.send(
+      "review_edit_file",
+      remove(review, {
+        path: "package.json",
+        expectedSha256: review.digest("package.json"),
+      }),
+    );
+    assert.equal(success, false);
+    assert.equal(mode.read(), mode.expected);
+  });
+  await failures.rowAsync("mode: a deletion that is restored", async () => {
+    const review = new AuthoredBackendReview();
+    await review.finishRound("The price has no currency.");
+    await review.pass("review_start_calibration", {});
+    const mode = open(review, SOURCE);
+    await review.pass(
+      "review_edit_file",
+      remove(review, { phase: "calibration-break" }),
+    );
+    review.ledger.calibrations[0]!.status = "failure-proven";
+    await review.pass("review_edit_file", {
+      operation: "create",
+      phase: "calibration-restore",
+      path: SOURCE,
+      content: TEXT,
+    });
+    assert.equal(mode.read(), mode.expected);
   });
 }

@@ -511,5 +511,14 @@
     ],
     "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
     "failures": ["native: \"ls\\npnpm run test\" ends the run"]
+  },
+  {
+    "issue": 3953,
+    "tests": [
+      "tests/test-ttsc/src/features/utility/test_benchmark_review_edits_follow_the_phase_of_the_round.ts"
+    ],
+    "os": ["linux", "darwin"],
+    "revert": ["benchmarks/evidence/src/EvidenceBenchmarkReviewLedger.ts"],
+    "failures": ["mode: a refused deletion"]
   }
 ]
