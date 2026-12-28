@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
-import type { ITtscProjectInputSnapshot } from "../../../../../packages/ttsc/src/structures/internal/ITtscProjectInputSnapshot";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
@@ -23,7 +23,8 @@ type Evaluation = AuthoredDescriptorEvaluator.IEvaluation;
  * 1. Let Node's evaluation end in each way it can, over a descriptor that imports
  *    one file: a thrown error with and without a list of its own files, a killed
  *    evaluator, a record cut off in the middle, no record at all, and an answer
- *    that is no descriptor or names an absent source.
+ *    that is no descriptor or names an absent source. List files behind a link
+ *    too: the link and what it leads to are named with them.
  * 2. Let `ttsx` evaluate after Node could not, and fail as well.
  * 3. Fail beside a descriptor whose kept answer runs no evaluation, look for an
  *    absent package, and give an entry without a request.
@@ -31,7 +32,7 @@ type Evaluation = AuthoredDescriptorEvaluator.IEvaluation;
  *
  * @evidence contracts/testing.md#behavioral-verification The production loader runs whole, with its real recorder reading real files; the case reads the handoff and the error.
  * @evidence contracts/testing.md#independent-expectations The files each evaluation reads and each error lists are authored here, and every expected set is written out from them.
- * @evidence contracts/testing.md#distinguishing-cases Each ending of an evaluation keeps another part of the records; a second evaluator, a kept answer, a package that is not installed and an entry that reads nothing follow; a refused handoff joins the failure it reports.
+ * @evidence contracts/testing.md#distinguishing-cases Each ending of an evaluation keeps another part of the records; a present and an absent file lie behind a link; a second evaluator, a kept answer, a package that is not installed and an entry that reads nothing follow; a refused handoff joins the failure it reports.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project and cache; the launch owner of the task answers each command, so no process starts.
  */
 export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void {
@@ -46,9 +47,15 @@ export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void 
     "plugin/good.cjs": "// descriptor\n",
     "plugin/schema.json": "{}",
     "plugin/typed.ts": "// descriptor\n",
+    "target/there.json": "{}",
     "tools/node": "authored node",
   });
   const file = (name: string): string => path.join(root, ...name.split("/"));
+  fs.symlinkSync(
+    file("target"),
+    file("plugin/alias"),
+    process.platform === "win32" ? "junction" : "dir",
+  );
   // The files of the case. `name.js` is a place Node searched in vain.
   const authored = [
     "broken.cjs",
@@ -69,7 +76,7 @@ export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void 
   ) => {
     evaluator.evaluations.length = 0;
     evaluator.reply = reply;
-    const published: ITtscProjectInputSnapshot[] = [];
+    const published: (readonly string[])[] = [];
     let error: unknown;
     try {
       evaluator.run(() =>
@@ -87,11 +94,11 @@ export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void 
           }),
           print: evaluator.print,
           tsconfig: file("tsconfig.json"),
-          onProjectInputs:
+          onDescriptorInputs:
             publish === null
               ? undefined
-              : (snapshot) => {
-                  published.push(snapshot);
+              : (files) => {
+                  published.push(files);
                   publish();
                 },
         }),
@@ -108,9 +115,9 @@ export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void 
       published,
     };
   };
-  const names = (snapshot: ITtscProjectInputSnapshot | undefined): string[] =>
+  const names = (files: readonly string[] | undefined): string[] =>
     authored
-      .filter((name) => snapshot?.files.includes(name))
+      .filter((name) => files?.includes(name))
       .map((name) => path.basename(name));
 
   // Every ending of an evaluation, over a report that would have been good.
@@ -224,16 +231,27 @@ export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void 
       const { error, published } = load(transforms, reply);
       assert.match(error.message, message);
       assert.equal(published.length, 1, "one handoff");
-      const [snapshot] = published;
-      assert.deepEqual(names(snapshot), files);
-      assert.deepEqual(snapshot, {
-        files: snapshot!.files,
-        globs: [],
-        reloadFiles: snapshot!.files,
-        root,
-      });
-      assert.ok(snapshot!.files.every((one) => path.isAbsolute(one)));
+      const named = published[0]!;
+      assert.deepEqual(names(named), files);
+      assert.deepEqual([...new Set(named)].sort(), named, "sorted and unique");
+      assert.ok(named.every((one) => path.isAbsolute(one)));
     });
+  // The link can be replaced, and what it leads to can be edited or appear.
+  ledger.row("files listed behind a link", () => {
+    const listed = ["alias/there.json", "alias/later/absent.json"].map((name) =>
+      file(`plugin/${name}`),
+    );
+    const { published } = load(broken, fail(listed));
+    assert.deepEqual(
+      [
+        ...listed,
+        file("plugin/alias"),
+        file("target/there.json"),
+        file("target/later"),
+      ].filter((one) => !published[0]!.includes(one)),
+      [],
+    );
+  });
 
   // 3. The answer of `good.cjs` is kept, so only the broken one is evaluated.
   ledger.row("a kept answer beside a failure", () => {
@@ -253,8 +271,8 @@ export function test_plugin_load_names_what_repairs_a_failed_descriptor(): void 
     assert.deepEqual(evaluated, []);
     assert.equal(published.length, 1);
     assert.ok(
-      published[0]!.files.includes(file("node_modules/absent-plugin")),
-      published[0]!.files.join("\n"),
+      published[0]!.includes(file("node_modules/absent-plugin")),
+      published[0]!.join("\n"),
     );
   });
   ledger.row("an entry without a request", () =>

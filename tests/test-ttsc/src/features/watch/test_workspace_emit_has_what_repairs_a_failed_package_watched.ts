@@ -65,15 +65,9 @@ export async function test_workspace_emit_has_what_repairs_a_failed_package_watc
           [],
           {
             build: () => assert.fail("a failed package emits nothing"),
-            *load(tsconfig, _publish, repair) {
+            *load(tsconfig, _publish, describe) {
               assert.equal(tsconfig, config);
-              if (repairs.length !== 0)
-                yield repair?.({
-                  files: repairs,
-                  globs: [],
-                  reloadFiles: repairs,
-                  root: path.dirname(config),
-                });
+              if (repairs.length !== 0) yield describe?.(repairs);
               throw failure;
             },
             sources: () => [at("src", "index.ts"), engine],

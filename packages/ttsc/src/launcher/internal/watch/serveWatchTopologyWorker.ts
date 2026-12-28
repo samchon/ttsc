@@ -157,6 +157,9 @@ async function execute(
         request.repairedWorkspaceAnchors,
       );
       break;
+    case "setDescriptorInputs":
+      topology.setDescriptorInputs(request.inputs);
+      break;
     case "setProjectInputs":
       topology.setProjectInputs(request.inputs);
       break;

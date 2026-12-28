@@ -22,8 +22,8 @@ import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectP
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type {
+  TtscDescriptorInputsHandler,
   TtscPluginSourceInputsHandler,
-  TtscProjectInputsHandler,
 } from "../../../structures/internal/TtscSingleFileEmitOptions";
 import { runSynchronously } from "../../../system/process/runSynchronously";
 import { pluginDescriptorProcessFailure } from "../pluginDescriptorProcessFailure";
@@ -125,7 +125,7 @@ import { validatePluginSource } from "./validatePluginSource";
  * @param options.tsconfig - Alias for `file`.
  * @param options.watchReplacementLinks - Keep the selecting links registered
  *   with the physical build roots across rebuilds.
- * @evidence contracts/common.md#principled-implementation Discovery and factories use the selected config or explicit pluginConfigDir. The source root owns the working directory, caches and relative Go sources. Validation precedes publication of conservative repair interests. Metadata refusal remains terminal. Valid records narrow watch interests before admission. A load whose descriptors fail hands a watch the names they read before it throws, without a proof. Conflicts within or across descriptors suppress the disputed hash or physical path while retaining the watched name.
+ * @evidence contracts/common.md#principled-implementation Discovery and factories use the selected config or explicit pluginConfigDir. The source root owns the working directory, caches and relative Go sources. Validation precedes publication of conservative repair interests. Metadata refusal remains terminal. Valid records narrow watch interests before admission. A watch gets the names that decided the descriptors, without a proof, before the load reads their sources or throws their failure. Conflicts within or across descriptors suppress the disputed hash or physical path while retaining the watched name.
  * @evidence contracts/common.md#clear-and-simple-design The operation owns one ordered load generation; private helpers separate discovery, evaluation, validation, composition and proof merging, while package resolution and source building remain their own modules.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Descriptor module caches are isolated rather than deleting application singletons. ttsx retry occurs only for explicit supported TypeScript loader incompatibility, with plugins disabled to avoid recursive self-hosting; arbitrary descriptor failures are not retried into false success.
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains result provenance, environment and path options; helper comments explain input races, conservative proof omission, fallback authority and cleanup. Member/tag spacing and separated concepts follow the documentation skill.
@@ -173,13 +173,14 @@ export function loadProjectPlugins(options: {
   onWatchInputs?: TtscPluginSourceInputsHandler;
 
   /**
-   * Receive the files that can repair a load whose descriptors failed, before
-   * the load throws: what their lookups and evaluations read, and what the
-   * error of a factory lists in `hostInputs` (samchon/ttsc#3903). They are
-   * names to watch and prove nothing. A load that got as far as the plugins'
-   * sources calls it no more.
+   * Receive the files that decided the descriptors, before the load reads the
+   * plugins' sources (samchon/ttsc#3937): what their lookups and evaluations
+   * read, and what the descriptors list in `hostInputs`. A load whose
+   * descriptors failed reports what can repair it before it throws, with what
+   * the error of a factory lists in `hostInputs` (samchon/ttsc#3903). They are
+   * names to watch and prove nothing.
    */
-  onProjectInputs?: TtscProjectInputsHandler;
+  onDescriptorInputs?: TtscDescriptorInputsHandler;
 
   /** A continuing watch also needs the links that selected those roots. */
   watchReplacementLinks?: boolean;
@@ -452,6 +453,7 @@ export namespace loadProjectPlugins {
             },
           ).filter((entry) => entry.config.enabled !== false);
     if (configured.length === 0) {
+      yield* reports.described(() => descriptorInputs([]));
       yield* reports.sources([], undefined, {});
       const finalPhase = HostInputObservationPhase.create();
       return {
@@ -711,7 +713,7 @@ export namespace loadProjectPlugins {
         ...candidate,
         ...resolvePluginGoModule(candidate.source, candidate.label),
       }));
-    reports.described();
+    yield* reports.described(() => descriptorInputs(evaluated));
     // One reading of each source directory, shared by package selection and
     // every build below and reported as the state the binaries were keyed on.
     const sourceDigests = cache.sourceDigests;
@@ -1498,6 +1500,44 @@ interface EntryLookup {
 }
 
 /**
+ * What decided the descriptors of a load: the entry of each with its manifest,
+ * what their lookups and evaluations read, and what they list in `hostInputs`.
+ * A `configFile` is none of it unless a descriptor names it, since only the
+ * native plugin reads it.
+ */
+function descriptorInputs(
+  evaluated: readonly {
+    hostInputRealpaths: Readonly<Record<string, string | null>>;
+    hostInputs: readonly string[];
+    plugin: ITtscPlugin;
+    request: string;
+  }[],
+): {
+  hostInputRealpaths: Record<string, string | null>;
+  hostInputs: string[];
+} {
+  const inputs = new Set<string>();
+  for (const { hostInputs, plugin, request } of evaluated) {
+    inputs.add(path.resolve(request));
+    const manifest = PluginPackageResolution.findNearestPackageJson(request);
+    if (manifest !== undefined) inputs.add(path.resolve(manifest));
+    for (const file of hostInputs) inputs.add(path.resolve(file));
+    // Not validated yet: a list that is refused fails the load further on.
+    const listed: unknown = plugin.hostInputs;
+    if (Array.isArray(listed))
+      for (const file of listed)
+        if (typeof file === "string" && path.isAbsolute(file))
+          inputs.add(path.resolve(file));
+  }
+  return {
+    hostInputRealpaths: mergeObservedHostInputRealpaths(
+      ...evaluated.map((entry) => entry.hostInputRealpaths),
+    ),
+    hostInputs: [...inputs],
+  };
+}
+
+/**
  * Collect exact JavaScript-host files that universally influence the loaded
  * transform. Program files belong to the native reference graph; this list is
  * deliberately limited to config ancestry, descriptor entries, the project
@@ -1837,7 +1877,7 @@ interface DescriptorCacheOptions {
   /** Receives what an evaluation printed; standard error by default. */
   print?: (output: Buffer) => void;
 
-  /** Takes what the evaluations read, for a watch that waits for a repair. */
+  /** Takes what the evaluations read, for a watch if one of them fails. */
   reports?: PluginWatchReports;
 
   /** This ttsc build's version. */

@@ -594,6 +594,7 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
                 await refreshGate;
               }
             },
+            async setDescriptorInputs(): Promise<void> {},
             async setExtraInputs(): Promise<void> {},
             async setProjectInputs(): Promise<void> {},
             async flushNotifications(): Promise<void> {},
@@ -781,6 +782,7 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
               await verifyRefreshGate;
             }
           },
+          async setDescriptorInputs(): Promise<void> {},
           async setExtraInputs(): Promise<void> {},
           async setProjectInputs(): Promise<void> {},
           async flushNotifications(): Promise<void> {},
@@ -878,6 +880,8 @@ class MonorepoRecordingTopology implements ReturnType<
       throw new Error("initial topology registration refused");
     }
   }
+
+  public async setDescriptorInputs(): Promise<void> {}
 
   public async setExtraInputs(): Promise<void> {}
 

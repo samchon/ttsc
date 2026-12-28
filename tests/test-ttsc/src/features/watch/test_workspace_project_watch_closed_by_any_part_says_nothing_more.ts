@@ -49,6 +49,7 @@ export async function test_workspace_project_watch_closed_by_any_part_says_nothi
         "begin",
         "check",
         "close",
+        "descriptors",
         "end",
         "follow",
         "inputs",
@@ -123,6 +124,8 @@ async function run(
     const count = ++checks;
     called(`${name} check`);
     for (const publish of [
+      () =>
+        options.onDescriptorInputs?.([path.join(root, `plugin-${count}.cjs`)]),
       () => options.onWatchInputs?.([path.join(root, `plugin-${count}`)]),
       () =>
         options.onProjectInputs?.({
@@ -190,6 +193,7 @@ async function run(
           followUnresolvedImports: async () => called(`${name} follow`),
           membershipRevision: 7,
           refresh: async () => called(`${name} refresh`),
+          setDescriptorInputs: async () => called(`${name} descriptors`),
           setExtraInputs: async () => called(`${name} plugins`),
           setProjectInputs: async () => called(`${name} inputs`),
           whenIdle: async () => {},

@@ -115,6 +115,49 @@ export class PlaceWatch<
   }
 
   /**
+   * Ask the places again if the topology no longer hears a directory it heard
+   * for them, which opens a watch there. A watch that failed is left to
+   * `reopen`.
+   *
+   * @evidence contracts/common.md#principled-implementation The decision compares every place before and after it opens the watch, so what moved in between is found.
+   * @evidence contracts/common.md#clear-and-simple-design It joins the topology's present answer with the one path that every decision takes.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The topology is asked about each directory; nothing is assumed from how it changed.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when to call it and what it leaves out.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The topology answers for its own backend.
+   * @evidence contracts/performance.md#efficient-algorithms One question per distinct directory, and a decision only after a refusal.
+   * @evidence contracts/performance.md#reuse-equivalent-work A decision already scheduled serves this question too.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources At most one decision waits, and close cancels it.
+   */
+  public recheck(): void {
+    if (this.closed || this.expected.size === 0) return;
+    const hears = this.owner.hears();
+    for (const directory of this.expected.keys())
+      if (
+        !this.watchers.has(directory) &&
+        !this.failed.has(directory) &&
+        !hears(directory)
+      )
+        return this.schedule();
+  }
+
+  /**
+   * Whether an entry can be a place or lie on the way to one.
+   *
+   * @evidence contracts/common.md#principled-implementation The answer comes from the index that decides whether an event asks the places.
+   * @evidence contracts/common.md#clear-and-simple-design The topology can ask before it passes an event over.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A match claims no movement.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what a match can be.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths are compared folded, which can only admit one entry more.
+   * @evidence contracts/performance.md#efficient-algorithms Two lookups.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every question shares the index of the present places.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
+  public concerns(location: string): boolean {
+    const step = PlaceWatch.candidateKey(location);
+    return this.steps.has(step) || this.above.has(step);
+  }
+
+  /**
    * Take other places. The next `settle` compares and watches them.
    *
    * @evidence contracts/common.md#principled-implementation The caller settles once its own state stands, so no place is reported against a half-made one.
@@ -303,9 +346,7 @@ export class PlaceWatch<
    */
   public hear(location?: string, network?: boolean): boolean {
     if (this.expected.size === 0) return false;
-    const step =
-      location === undefined ? undefined : PlaceWatch.candidateKey(location);
-    if (step === undefined || this.steps.has(step) || this.above.has(step)) {
+    if (location === undefined || this.concerns(location)) {
       if (network === true && location !== undefined)
         this.doubted.add(path.dirname(location));
       this.schedule();

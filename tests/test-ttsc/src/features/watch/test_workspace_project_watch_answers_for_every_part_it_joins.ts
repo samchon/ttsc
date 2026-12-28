@@ -83,6 +83,8 @@ type Lane = "one-shot" | "resident";
 /** What one check of a project reports. */
 interface Report extends Partial<TtscBuildResult> {
   delegates?: string[];
+  /** What decided its plugin descriptors; none when it ended before that. */
+  descriptors?: string[];
   /** Files its project rules read; none when it failed before it knew them. */
   inputs?: string[];
   plugins?: string[];
@@ -144,7 +146,11 @@ function cycles(root: string): Rows {
       async () => {
         const watch = open(root, "resident", {
           a: [
-            { inputs: ["rules.md"], plugins: ["plugin"] },
+            {
+              descriptors: ["plugin.cjs"],
+              inputs: ["rules.md"],
+              plugins: ["plugin"],
+            },
             { diagnostics: missing, inputs: ["rules.md"], status: 1 },
             { throws: true },
           ],
@@ -155,6 +161,7 @@ function cycles(root: string): Rows {
           'a refresh [false,null,null,"reportFollows"]',
           "a begin",
           "a check {}",
+          'a descriptors ["plugin.cjs"]',
           'a plugins ["plugin"]',
           'a inputs ["rules.md"]',
           "a end",
@@ -378,10 +385,20 @@ function retargeted(root: string): Rows {
 
 /** 3. */
 function publications(root: string): Rows {
-  const known: Report = { inputs: ["rules.md"], plugins: ["plugin"] };
+  const known: Report = {
+    descriptors: ["plugin.cjs"],
+    inputs: ["rules.md"],
+    plugins: ["plugin"],
+  };
   return (
     [
       ["the same inputs", known, []],
+      [
+        "other files of the descriptors",
+        { ...known, descriptors: ["plugin.cjs", "rules.cjs"] },
+        ['a descriptors ["plugin.cjs","rules.cjs"]'],
+      ],
+      ["no plugin", { ...known, descriptors: [] }, ["a descriptors []"]],
       [
         "other project inputs",
         { ...known, inputs: ["other.md"] },
@@ -1046,6 +1063,10 @@ function open(
   };
   const publications = (given: RunBuildOptions, report: Report) => [
     () =>
+      report.descriptors === undefined
+        ? undefined
+        : given.onDescriptorInputs?.(report.descriptors),
+    () =>
       report.plugins === undefined
         ? undefined
         : given.onWatchInputs?.(
@@ -1065,6 +1086,7 @@ function open(
   ];
   const end = ({
     delegates: _delegates,
+    descriptors: _descriptors,
     inputs: _inputs,
     plugins: _plugins,
     laterRoots: _laterRoots,
@@ -1123,6 +1145,8 @@ function open(
         log.push(`${name} refresh ${JSON.stringify(given)}`);
         refuse(`${name} refresh ${args[0]}`);
       },
+      setDescriptorInputs: async (files) =>
+        void log.push(`${name} descriptors ${JSON.stringify(files)}`),
       setExtraInputs: async (inputs, _identities, workspace, repaired) => {
         workspaces.push([workspace, repaired]);
         log.push(`${name} plugins ${JSON.stringify(inputs)}`);

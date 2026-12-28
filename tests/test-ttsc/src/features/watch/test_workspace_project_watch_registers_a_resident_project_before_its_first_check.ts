@@ -509,6 +509,8 @@ class ScriptedTopology implements ReturnType<
     }
   }
 
+  public async setDescriptorInputs(): Promise<void> {}
+
   // Each publication settles a turn later, so an unawaited one would log
   // after the check's read.
   public async setExtraInputs(inputs: readonly string[]): Promise<void> {

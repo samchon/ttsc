@@ -36,6 +36,7 @@ import type { TtscBuildOptions } from "../../../structures/internal/TtscBuildOpt
 import { isMissingPathError } from "../../../system/path/isMissingPathError";
 import { resolveSingleFileOutput } from "../resolveSingleFileOutput";
 import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
+import { DescriptorInputWatch } from "./DescriptorInputWatch";
 import { DirectoryReadings } from "./DirectoryReadings";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { EditedOutsideProgram } from "./EditedOutsideProgram";
@@ -604,6 +605,9 @@ export class WatchTopology {
   /** The links the Program's members were found through. */
   private readonly memberLinks: MemberLinkWatch;
 
+  /** The files that decided the plugin descriptors of the last load. */
+  private readonly descriptorInputs: DescriptorInputWatch;
+
   /**
    * Every owner of places outside the watched directories. What asks for all of
    * them asks this list, so none is left out of one question
@@ -829,10 +833,20 @@ export class WatchTopology {
       ...this.networkLooks("imports"),
       openDirectoryWatch: this.openDirectoryWatch,
     });
+    this.descriptorInputs = new DescriptorInputWatch({
+      hears: () => this.heardBy(this.directoryWatchers),
+      onChange: (location) =>
+        this.callbacks.onInputChange({ kind: "config", path: location }),
+      onDue: () => this.beginLexicalTransaction(),
+      onError: placesFailed,
+      ...this.networkLooks("descriptors"),
+      openDirectoryWatch: this.openDirectoryWatch,
+    });
     this.placeOwners = [
       this.memberLinks,
       this.pendingRoots,
       this.unresolvedImports,
+      this.descriptorInputs,
     ];
   }
 
@@ -2620,6 +2634,28 @@ export class WatchTopology {
   }
 
   /**
+   * Follow the files that decided the plugin descriptors of a load, before that
+   * load reads on. A change of one is reported as one of the config, since it
+   * can select other plugins (samchon/ttsc#3937).
+   *
+   * @param inputs Absolute paths without repetition, absent ones included; none
+   *   when no plugin is loaded.
+   * @evidence contracts/common.md#principled-implementation The load names the files, and their present state is the baseline each later event is compared with.
+   * @evidence contracts/common.md#clear-and-simple-design One owner compares and watches them; the topology passes on the events of the directories it hears itself.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An absent file is followed like a present one, and none is left out for lying in a package.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when to call it, what a change counts as and what an empty list means.
+   * @evidence contracts/portability.md#os-neutral-implementation Whether a directory is heard already follows the measured case policy and the backend of the topology.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata lookup per new name and one watch per directory nothing else hears.
+   * @evidence contracts/performance.md#reuse-equivalent-work An equal set registers nothing and looks at no file.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The names, their states and watches are replaced by the next set and released by close.
+   */
+  public setDescriptorInputs(inputs: readonly string[]): void {
+    if (this.closed) return;
+    this.beginLexicalTransaction();
+    this.descriptorInputs.follow(inputs);
+  }
+
+  /**
    * Reconcile project-rule dependencies, retaining absent files and empty glob
    * populations as live topology. Reuse recursive root choices only while the
    * project's physical root stays the same.
@@ -3497,7 +3533,8 @@ export class WatchTopology {
     }
     this.wantedDirectories = desired;
     retainWatchRetries(this.endedWatches.compiler, desired);
-    return this.syncInputDirectories(
+    const heard = [...this.directoryWatchers.keys()];
+    const { registered } = this.syncInputDirectories(
       this.directoryWatchers,
       desired,
       "compiler",
@@ -3518,7 +3555,11 @@ export class WatchTopology {
           location,
           rename: true,
         }),
-    ).registered;
+    );
+    // One that left can be what heard an input of a descriptor.
+    if (heard.some((key) => !this.directoryWatchers.has(key)))
+      this.descriptorInputs.recheck();
+    return registered;
   }
 
   /**
@@ -4061,7 +4102,8 @@ export class WatchTopology {
    * sources, and Go writes its objects there while ttsc builds a plugin. Each
    * such write listed the program again or rescanned the project inputs, so a
    * rebuild ended with several listings. A plugin input, a tracked compiler
-   * file or a declared project-input file at or below the path is still heard.
+   * file or a declared project-input file at or below the path is still heard,
+   * and so is an input of a descriptor.
    */
   private passesOverOwnWrite(
     changed: string,
@@ -4072,7 +4114,8 @@ export class WatchTopology {
       !ownWrites.some((directory) =>
         WatchPaths.isPathWithin(directory, changed, identities),
       ) ||
-      this.isPluginInput(changed)
+      this.isPluginInput(changed) ||
+      this.descriptorInputs.concerns(changed)
     )
       return false;
     if (
@@ -4440,6 +4483,8 @@ export class WatchTopology {
     const { changed, location } = notification;
     const network =
       notification.network === true && notification.again !== true;
+    // It takes the event from no other owner: an input can be a source too.
+    this.descriptorInputs.hear(changed, network);
     if (notification.own === true) {
       const respelled = this.respelledEntry(notification, batch);
       if (respelled === undefined) this.askAgain(notification);

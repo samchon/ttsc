@@ -638,6 +638,7 @@ export class WorkspaceProjectWatch {
     const topology = watched?.topology;
     const handlers: Pick<
       RunBuildOptions,
+      | "onDescriptorInputs"
       | "onProjectInputs"
       | "onStaleWatchInputs"
       | "onWatchInputs"
@@ -645,6 +646,9 @@ export class WorkspaceProjectWatch {
     > =
       watched === undefined || topology === undefined
         ? {
+            onDescriptorInputs: (files) => {
+              captured.descriptorInputs = files;
+            },
             onProjectInputs: (snapshot) => {
               captured.projectInputs = snapshot;
             },
@@ -704,9 +708,16 @@ export class WorkspaceProjectWatch {
     topology: NonNullable<Unit["topology"]>,
   ): Pick<
     RunBuildOptions,
-    "onProjectInputs" | "onStaleWatchInputs" | "onWatchInputs"
+    | "onDescriptorInputs"
+    | "onProjectInputs"
+    | "onStaleWatchInputs"
+    | "onWatchInputs"
   > {
     return {
+      onDescriptorInputs: async (files) => {
+        await topology.setDescriptorInputs(files);
+        unit.published = { ...unit.published, descriptorInputs: files };
+      },
       onProjectInputs: async (snapshot) => {
         await topology.setProjectInputs(snapshot);
         unit.published = {
@@ -747,6 +758,17 @@ export class WorkspaceProjectWatch {
         };
         moved = true;
       }
+    }
+    const { descriptorInputs } = captured;
+    if (
+      descriptorInputs !== undefined &&
+      // A watch that was told nothing follows none.
+      !sameStringList(descriptorInputs, unit.published?.descriptorInputs ?? [])
+    ) {
+      await topology.setDescriptorInputs(descriptorInputs);
+      if (this.closed) return false;
+      unit.published = { ...unit.published, descriptorInputs };
+      moved = true;
     }
     if (captured.watchInputs !== undefined) {
       const [roots, , workspace, repaired] = captured.watchInputs;
@@ -989,6 +1011,7 @@ export namespace WorkspaceProjectWatch {
       | "followUnresolvedImports"
       | "membershipRevision"
       | "refresh"
+      | "setDescriptorInputs"
       | "setExtraInputs"
       | "setProjectInputs"
       | "whenIdle"
@@ -1053,6 +1076,7 @@ type WorkspaceSession = Pick<ResidentCheckWatchSession, "close" | "run"> &
 
 /** Inputs one delegated check reported, awaiting publication. */
 interface Captured {
+  descriptorInputs?: readonly string[];
   projectInputs?: ITtscProjectInputSnapshot;
   watchInputs?: Parameters<AsyncWatchTopology["setExtraInputs"]>;
   workspaceInputs?: Readonly<Record<string, string>>;
@@ -1079,6 +1103,7 @@ interface Unit {
   pending: PendingResidentCheckWatchChanges;
   programFiles?: readonly string[];
   published?: {
+    descriptorInputs?: readonly string[];
     projectInputs?: ITtscProjectInputSnapshot;
     projectInputsKey?: string;
     pluginRoots?: readonly string[];

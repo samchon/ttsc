@@ -60,6 +60,7 @@ export function runWatch(
       Pick<
         TtscSingleFileEmitOptions,
         | "lastProgramFile"
+        | "onDescriptorInputs"
         | "onProgramFiles"
         | "onProjectInputs"
         | "onWatchInputs"
@@ -86,6 +87,9 @@ export function runWatch(
         workspace,
         repairedWorkspaceAnchors,
       );
+    },
+    onDescriptorInputs: (files: readonly string[]) => {
+      return topology?.setDescriptorInputs(files);
     },
     onProjectInputs: (inputs: ITtscProjectInputSnapshot) => {
       return topology?.setProjectInputs(inputs);

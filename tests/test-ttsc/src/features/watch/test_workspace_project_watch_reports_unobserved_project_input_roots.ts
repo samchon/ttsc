@@ -74,6 +74,7 @@ export async function test_workspace_project_watch_reports_unobserved_project_in
           followUnresolvedImports: async () => {},
           membershipRevision: 0,
           refresh: async () => {},
+          setDescriptorInputs: async () => {},
           setExtraInputs: async () => {},
           setProjectInputs: async () => {},
           flushNotifications: async () => {},

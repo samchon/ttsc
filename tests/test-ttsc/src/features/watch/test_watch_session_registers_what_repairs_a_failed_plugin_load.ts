@@ -26,10 +26,10 @@ export async function test_watch_session_registers_what_repairs_a_failed_plugin_
   const reload = { reload: true };
   const registered = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
-  const publications: (readonly string[] | undefined)[] = [];
+  const publications: (readonly string[])[] = [];
   const publish = {
-    onProjectInputs: ({ reloadFiles }: { reloadFiles?: readonly string[] }) =>
-      void publications.push(reloadFiles),
+    onDescriptorInputs: (files: readonly string[]) =>
+      void publications.push(files),
   };
   try {
     // 1.
@@ -37,8 +37,8 @@ export async function test_watch_session_registers_what_repairs_a_failed_plugin_
     const cycle = watch.cycle(
       {},
       {
-        onProjectInputs: async (snapshot) => {
-          publish.onProjectInputs(snapshot);
+        onDescriptorInputs: async (files) => {
+          publish.onDescriptorInputs(files);
           registered.resolve();
           await release.promise;
         },

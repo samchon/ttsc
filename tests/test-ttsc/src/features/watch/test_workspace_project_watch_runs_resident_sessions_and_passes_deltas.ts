@@ -260,6 +260,8 @@ class RecordingTopology implements ReturnType<
     this.refreshes.push({ notify, programFiles, revision });
   }
 
+  public async setDescriptorInputs(): Promise<void> {}
+
   public async setExtraInputs(): Promise<void> {}
 
   public async setProjectInputs(): Promise<void> {}

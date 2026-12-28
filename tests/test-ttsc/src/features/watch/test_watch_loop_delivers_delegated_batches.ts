@@ -78,6 +78,7 @@ export async function test_watch_loop_delivers_delegated_batches(): Promise<void
         endBuild: () => {},
         followUnresolvedImports: async () => {},
         refresh: async () => {},
+        setDescriptorInputs: async () => {},
         setExtraInputs: async () => {},
         setProjectInputs: async () => {},
         close: async () => {},

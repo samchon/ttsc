@@ -14,7 +14,10 @@ import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITts
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type { TtscCommonOptions } from "../../../structures/internal/TtscCommonOptions";
-import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import type {
+  TtscDescriptorInputsHandler,
+  TtscPluginSourceInputsHandler,
+} from "../../../structures/internal/TtscSingleFileEmitOptions";
 import { CompilationSnapshot } from "../CompilationSnapshot";
 import { outputText } from "../outputText";
 import { packagedLauncherPath } from "../packagedLauncherPath";
@@ -1211,7 +1214,7 @@ export namespace BuildExecution {
       build,
       files,
       sources: () => listProgramFiles(execution, options),
-      load: (tsconfig, onWatchInputs, onProjectInputs) => {
+      load: (tsconfig, onWatchInputs, onDescriptorInputs) => {
         if (!loader) {
           const env = inheritedSidecarEnv(options.env, options.binary);
           loader = {
@@ -1227,7 +1230,7 @@ export namespace BuildExecution {
           loadNativeHostPath().loadProjectPlugins.steps
         )({
           ...loader,
-          onProjectInputs,
+          onDescriptorInputs,
           onWatchInputs,
           watchReplacementLinks: true,
           workspaceOwner: true,
@@ -2723,6 +2726,7 @@ export namespace BuildExecution {
     options: TtscCommonOptions & {
       emit?: boolean;
       onCompilerInput?: (file: string) => void;
+      onDescriptorInputs?: TtscDescriptorInputsHandler;
       onWatchInputs?: TtscPluginSourceInputsHandler;
       resolvedProject?: ITtscParsedProjectConfig;
       tsconfig?: string;
@@ -2855,7 +2859,7 @@ export namespace BuildExecution {
           entries: options.plugins,
           env,
           identities,
-          onProjectInputs: options.onProjectInputs,
+          onDescriptorInputs: options.onDescriptorInputs,
           onWatchInputs: options.onWatchInputs,
           watchReplacementLinks: true,
           pluginConfigDir: options.pluginConfigDir,
@@ -2864,6 +2868,7 @@ export namespace BuildExecution {
         });
         nativePlugins = pluginLoad.nativePlugins;
       } else {
+        yield options.onDescriptorInputs?.([]);
         yield options.onWatchInputs?.([], undefined, {});
       }
     } catch (error) {

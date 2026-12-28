@@ -114,6 +114,8 @@ export namespace WatchTopologyWorkerProtocol {
         workspace?: ITtscCompilerTransformation.ISuccess["workspaceInputs"];
         repairedWorkspaceAnchors?: readonly string[];
       }
+    /** What decided the plugin descriptors of the last load. */
+    | { method: "setDescriptorInputs"; inputs: readonly string[] }
     | { method: "setProjectInputs"; inputs: ITtscProjectInputSnapshot }
     /** What the last build left unresolved, as `unresolvedImportsOf` tells it. */
     | { method: "followUnresolvedImports"; imports: string }

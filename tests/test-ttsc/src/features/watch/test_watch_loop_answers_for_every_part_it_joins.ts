@@ -15,7 +15,10 @@ import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
 type Edges = NonNullable<Parameters<typeof runWatch>[3]>;
 type Hearing = Parameters<Edges["topology"]>[1];
 type Delegation = Parameters<Edges["workspace"]>[1];
-type Request = Pick<RunBuildOptions, "onProjectInputs" | "onWatchInputs">;
+type Request = Pick<
+  RunBuildOptions,
+  "onDescriptorInputs" | "onProjectInputs" | "onWatchInputs"
+>;
 type Build = (
   request: Request,
 ) => Partial<TtscBuildResult> | Promise<Partial<TtscBuildResult>>;
@@ -437,19 +440,24 @@ function requests(root: string): Rows {
       ["anchor"],
     ];
     const snapshot = { files: ["rules.md"], globs: [], root };
+    const descriptors = ["plugin.cjs"];
     const answers: unknown[] = [];
     const watch = open(root, {
       argv,
-      build: ({ onProjectInputs, onWatchInputs }) => {
+      build: ({ onDescriptorInputs, onProjectInputs, onWatchInputs }) => {
         const publish = onWatchInputs as unknown as (
           ...given: unknown[]
         ) => unknown;
-        answers.push(publish(...inputs), onProjectInputs!(snapshot));
+        answers.push(
+          onDescriptorInputs!(descriptors),
+          publish(...inputs),
+          onProjectInputs!(snapshot),
+        );
         return {};
       },
     });
     await watch.settle();
-    assert.deepEqual(watch.published, [inputs, [snapshot]]);
+    assert.deepEqual(watch.published, [[descriptors], inputs, [snapshot]]);
     // The build waits for the baseline through this very promise.
     assert.ok(answers.every((answer) => answer === watch.receipt));
     await watch.stop();
@@ -1039,6 +1047,7 @@ function open(root: string, parts: Parts = {}) {
         `refresh ${String(given[3] ?? "report")}`,
         `refresh ${JSON.stringify(given)}`,
       ),
+    setDescriptorInputs: publish,
     setExtraInputs: publish,
     setProjectInputs: publish,
     whenIdle: () => answer("idle"),

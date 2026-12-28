@@ -5,7 +5,6 @@ import { runBuild } from "../../compiler/internal/build/runBuild";
 import { isOutsideRelativePath } from "../../compiler/internal/isOutsideRelativePath";
 import { CompilerProjectSelection } from "../../compiler/internal/project/CompilerProjectSelection";
 import { resolveProjectConfig } from "../../compiler/internal/project/resolveProjectConfig";
-import { getBoolean } from "../../flags/getBoolean";
 import { getString } from "../../flags/getString";
 import { parseFlags } from "../../flags/parseFlags";
 import { readCompilerOptionOccurrence } from "../../flags/readCompilerOptionOccurrence";
@@ -538,28 +537,16 @@ function printCacheHelp(output: IOutput): void {
  * keep their synchronous return contract and share output planning.
  */
 function runSingleFile(
-  options: ReturnType<typeof parseTtscBuildArgs> &
-    Pick<
-      TtscSingleFileEmitOptions,
-      "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
-    >,
+  options: ReturnType<typeof parseTtscBuildArgs> & SingleFileReports,
   output: IOutput,
 ): number;
 function runSingleFile(
-  options: ReturnType<typeof parseTtscBuildArgs> &
-    Pick<
-      TtscSingleFileEmitOptions,
-      "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
-    >,
+  options: ReturnType<typeof parseTtscBuildArgs> & SingleFileReports,
   output: IOutput,
   watch: true,
 ): Promise<number>;
 function runSingleFile(
-  options: ReturnType<typeof parseTtscBuildArgs> &
-    Pick<
-      TtscSingleFileEmitOptions,
-      "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
-    >,
+  options: ReturnType<typeof parseTtscBuildArgs> & SingleFileReports,
   output: IOutput,
   watch = false,
 ): number | Promise<number> {
@@ -619,6 +606,12 @@ function formatError(error: unknown): string {
   }
   return String(error);
 }
+
+/** What the check of one file tells the watch that runs it. */
+type SingleFileReports = Pick<
+  TtscSingleFileEmitOptions,
+  "onDescriptorInputs" | "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
+>;
 
 /** Where a command writes its reports. */
 interface IOutput {

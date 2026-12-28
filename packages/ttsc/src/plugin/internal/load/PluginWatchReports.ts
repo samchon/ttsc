@@ -2,17 +2,21 @@ import path from "node:path";
 
 import type { WatchInputPublication } from "../../../compiler/internal/build/WatchInputPublication";
 import type {
+  TtscDescriptorInputsHandler,
   TtscPluginSourceInputsHandler,
-  TtscProjectInputsHandler,
 } from "../../../structures/internal/TtscSingleFileEmitOptions";
 import { PluginBuildEnvironmentWitness } from "../source/PluginBuildEnvironmentWitness";
+import { followedHostInputs } from "./followedHostInputs";
+import { realpathHostInputPaths } from "./realpathHostInputPaths";
 
 /**
  * What one plugin load tells the watch that owns it, in its order.
  *
- * A load reports the sources of its plugins before it reads or builds them
- * (`sources`). A load that fails reports what can repair it before it throws
- * (`failed`): the Go workspace it observed, and the files its descriptors read.
+ * A load reports what decided its descriptors once each of them named its
+ * source (`described`), and the sources of its plugins before it reads or
+ * builds them (`sources`). A load that fails reports what can repair it before
+ * it throws (`failed`): the Go workspace it observed, and the files its
+ * descriptors read.
  *
  * A handler that refuses a report ends the load, and the failed load asks that
  * handler no more. Its refusal is the error then.
@@ -22,8 +26,8 @@ import { PluginBuildEnvironmentWitness } from "../source/PluginBuildEnvironmentW
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed report is never swallowed, and the names of files carry no proof.
  * @evidence contracts/common.md#meaningful-documentation The prose states the order of the reports and what a refusal means.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths are resolved by Node and passed on as they are.
- * @evidence contracts/performance.md#efficient-algorithms One set of names and one record of observations, each visited once by a failure.
- * @evidence contracts/performance.md#reuse-equivalent-work A failure reports the last selection and the observations the load already made.
+ * @evidence contracts/performance.md#efficient-algorithms One set of names and one record of observations, each visited once by a failure. No content is read for a name.
+ * @evidence contracts/performance.md#reuse-equivalent-work A failure reports the last selection and the observations the load already made, and a good load hands over the physical paths it recorded.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Everything here belongs to one load and leaves with it.
  */
 export class PluginWatchReports {
@@ -42,7 +46,7 @@ export class PluginWatchReports {
   public constructor(
     private readonly root: string,
     private readonly handlers: {
-      onProjectInputs?: TtscProjectInputsHandler;
+      onDescriptorInputs?: TtscDescriptorInputsHandler;
       onWatchInputs?: TtscPluginSourceInputsHandler;
     },
   ) {}
@@ -67,7 +71,7 @@ export class PluginWatchReports {
 
   /** Whether a failure would report what the descriptors read. */
   public get takesReads(): boolean {
-    return this.handlers.onProjectInputs !== undefined;
+    return this.handlers.onDescriptorInputs !== undefined;
   }
 
   /**
@@ -88,20 +92,38 @@ export class PluginWatchReports {
   }
 
   /**
-   * Note that each descriptor named its source. From here on a failure is
-   * repaired in the sources.
+   * Report what decided the descriptors, once each of them named its source,
+   * and wait until the watch follows it. From here on the names are out, so a
+   * failure repeats none of them.
    *
-   * @evidence contracts/common.md#principled-implementation A descriptor that gave its answer is not what a later failure needs changed.
-   * @evidence contracts/common.md#clear-and-simple-design The load marks the step, and `failed` follows from what is left.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the load, which knows the step, calls it.
-   * @evidence contracts/common.md#meaningful-documentation The prose states what changes for a failure.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms One set is emptied.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Nothing is computed.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The names are released.
+   * @param decided Collects the files with the physical paths the load recorded
+   *   for them. It is asked only if a watch takes them.
+   * @evidence contracts/common.md#principled-implementation The load reads on only after the handler is done, so an edit of a descriptor made since is heard whichever way the load ends.
+   * @evidence contracts/common.md#clear-and-simple-design A good and a failed load choose what is followed in the same function.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The names carry no digest, and a refusal is thrown into the load.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when to call it and what changes for a failure.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation `followedHostInputs` compares the native paths.
+   * @evidence contracts/performance.md#efficient-algorithms One sort of the names, and nothing without a handler.
+   * @evidence contracts/performance.md#reuse-equivalent-work The physical paths the load recorded are not resolved again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The names read so far are released.
    */
-  public described(): void {
+  public *described(
+    decided: () => {
+      hostInputRealpaths: Readonly<Record<string, string | null>>;
+      hostInputs: readonly string[];
+    },
+  ): WatchInputPublication.Sequence<void> {
+    const { onDescriptorInputs } = this.handlers;
+    if (onDescriptorInputs === undefined) return;
+    const { hostInputRealpaths, hostInputs } = decided();
+    const files = followed(hostInputs, hostInputRealpaths);
     this.reads.clear();
+    try {
+      yield onDescriptorInputs(files);
+    } catch (error) {
+      this.refused = true;
+      throw error;
+    }
   }
 
   /**
@@ -149,7 +171,7 @@ export class PluginWatchReports {
    */
   public *failed(error: unknown): WatchInputPublication.Sequence<never> {
     if (this.refused) throw error;
-    const { onProjectInputs, onWatchInputs } = this.handlers;
+    const { onDescriptorInputs, onWatchInputs } = this.handlers;
     if (
       onWatchInputs !== undefined &&
       this.selected !== undefined &&
@@ -183,15 +205,9 @@ export class PluginWatchReports {
         );
       }
     }
-    if (onProjectInputs !== undefined && this.reads.size !== 0) {
-      const files = [...this.reads].sort();
+    if (onDescriptorInputs !== undefined && this.reads.size !== 0) {
       try {
-        yield onProjectInputs({
-          files,
-          globs: [],
-          reloadFiles: files,
-          root: this.root,
-        });
+        yield onDescriptorInputs(followed([...this.reads], {}));
       } catch (publicationError) {
         throw unpublished(
           error,
@@ -202,6 +218,29 @@ export class PluginWatchReports {
     }
     throw error;
   }
+}
+
+/**
+ * Every path a watch follows for these files, sorted and unique. A physical
+ * path the load did not record is resolved here.
+ */
+function followed(
+  hostInputs: readonly string[],
+  recorded: Readonly<Record<string, string | null>>,
+): readonly string[] {
+  const unresolved = hostInputs.filter(
+    (file) => !Object.prototype.hasOwnProperty.call(recorded, file),
+  );
+  return [
+    ...followedHostInputs({
+      deferredHostInputs: [],
+      hostInputRealpaths: {
+        ...recorded,
+        ...realpathHostInputPaths(unresolved),
+      },
+      hostInputs,
+    }).files,
+  ].sort();
 }
 
 /** Join the failure of a load with that of telling a watch what repairs it. */

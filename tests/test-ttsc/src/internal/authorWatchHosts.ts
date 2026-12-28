@@ -85,16 +85,10 @@ export function authorWatchHosts() {
     let repairs: readonly string[] = [];
     const edges: BuildEdges = {
       node: () => process.execPath,
-      plugins: function* ({ onProjectInputs }) {
+      plugins: function* ({ onDescriptorInputs }) {
         log.push("load");
         if (setupFailure !== undefined) {
-          if (repairs.length !== 0)
-            yield onProjectInputs?.({
-              files: repairs,
-              globs: [],
-              reloadFiles: repairs,
-              root,
-            });
+          if (repairs.length !== 0) yield onDescriptorInputs?.(repairs);
           throw setupFailure;
         }
         return { nativePlugins: plugins } as unknown as ReturnType<
