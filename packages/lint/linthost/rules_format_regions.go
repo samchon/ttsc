@@ -123,7 +123,7 @@ func (l *lineLayouts) keepsLine(node *shimast.Node) bool {
 // it out itself.
 func (l *lineLayouts) chainRegion(node *shimast.Node) lineRegion {
   src, parent := l.ctx.File.Text(), syntaxParent(node)
-  if parent == nil || parent.Kind == shimast.KindBinaryExpression && assignedValue(parent) != withParens(node) {
+  if parent == nil || parent.Kind == shimast.KindBinaryExpression && assignedValue(parent) != skipParents(node) {
     return lineRegion{}
   }
   start, place := shimscanner.SkipTrivia(src, node.Pos()), chainPlaceOf(node)

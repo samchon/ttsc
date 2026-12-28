@@ -178,16 +178,9 @@ func isJsx(node *shimast.Node) bool {
   return false
 }
 
-// withParens returns node with the parentheses around it, and syntaxParent what
-// holds both. Prettier's tree has no node for parentheses.
-func withParens(node *shimast.Node) *shimast.Node {
-  for node.Parent != nil && node.Parent.Kind == shimast.KindParenthesizedExpression {
-    node = node.Parent
-  }
-  return node
-}
-
-func syntaxParent(node *shimast.Node) *shimast.Node { return withParens(node).Parent }
+// syntaxParent returns what holds node and the parentheses around it. Prettier's
+// tree has no node for parentheses.
+func syntaxParent(node *shimast.Node) *shimast.Node { return skipParents(node).Parent }
 
 // withoutParens returns the chain or conditional that node holds in parentheses,
 // where Prettier writes none, and node itself in any other case. A comment, a
@@ -266,7 +259,7 @@ const (
 )
 
 func chainPlaceOf(node *shimast.Node) chainPlace {
-  outer := withParens(node)
+  outer := skipParents(node)
   parent := outer.Parent
   if parent == nil {
     return chainIndented
