@@ -36,7 +36,8 @@ const FOLDERS = [
  *
  * The compiler reads `v1.0` as the name of a file. While nothing listed the
  * project, the watch once took a folder of that name for one without folders to
- * hear, although another pattern entered it.
+ * hear, although another pattern entered it. No other pattern enters a hidden
+ * folder or a package, so such a one is still heard alone.
  *
  * 1. Fail the first build and the listing after it, for projects with different
  *    patterns. The whole project is watched, since nothing names its members.
@@ -48,7 +49,7 @@ const FOLDERS = [
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology reads a real config and opens recorded watches over real folders.
  * @evidence contracts/testing.md#independent-expectations Each row names the opened folders by hand, from what its patterns can select.
- * @evidence contracts/testing.md#distinguishing-cases A pattern for one folder stands alone, beside, above and below a recursive one, inside and outside the project. A watch that enters every wildcard opens too many folders, and one that never enters below such a pattern misses those of the recursive one. A folder with a dot in its name stands alone, below a recursive pattern and beside one of its own.
+ * @evidence contracts/testing.md#distinguishing-cases A pattern for one folder stands alone, beside, above and below a recursive one, inside and outside the project. A watch that enters every wildcard opens too many folders, and one that never enters below such a pattern misses those of the recursive one. A folder with a dot in its name stands alone, below a recursive pattern and beside one of its own. A hidden folder and a package are named beside a recursive pattern that enters neither.
  * @evidence contracts/testing.md#execution-ownership In-process topologies over a workspace of the test with recorded subscriptions. No process and no timer starts.
  */
 export async function test_a_watch_opens_only_folders_its_include_patterns_reach(): Promise<void> {
@@ -62,7 +63,9 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
     listed: string[];
     members?: string[];
     name: string;
-    /** The folders outside the project that a failed build waits in. */
+    /** Folders that only the workspace of this row has. */
+    own?: string[];
+    /** The folders beside the project's that a failed build waits in. */
     waiting?: string[];
   }[] = [
     { name: "one folder", include: ["*.ts"], listed: ["app"] },
@@ -100,6 +103,25 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
       listed: project,
     },
     {
+      name: "a hidden folder beside a recursive pattern",
+      include: [".storybook", "**/*.ts"],
+      own: ["app/.storybook", "app/.storybook/inner"],
+      listed: [...project, "app/.storybook"],
+      waiting: ["app/.storybook"],
+    },
+    {
+      // The folder of the packages itself is open for their links.
+      name: "a package beside a recursive pattern",
+      include: ["node_modules/pkg.js", "**/*.ts"],
+      own: [
+        "app/node_modules",
+        "app/node_modules/pkg.js",
+        "app/node_modules/pkg.js/inner",
+      ],
+      listed: [...project, "app/node_modules", "app/node_modules/pkg.js"],
+      waiting: ["app/node_modules/pkg.js"],
+    },
+    {
       name: "a dotted folder outside",
       include: ["../shared/v1.0"],
       listed: ["app", "shared/v1.0"],
@@ -120,12 +142,18 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
   ];
   const ledger = new TestFailureLedger();
   for (const platform of ["linux", "darwin"] as const)
-    for (const { include, listed, members, name, waiting } of rows)
+    for (const { include, listed, members, name, own, waiting } of rows)
       await ledger.rowAsync(`${platform}: ${name}`, async () => {
-        const opened = await open(platform, include, members ?? [main]);
+        const folders = [...FOLDERS, ...(own ?? [])];
+        const opened = await open(
+          platform,
+          folders,
+          include,
+          members ?? [main],
+        );
         assert.deepEqual(opened, {
           arrived: ["compiler"],
-          awaiting: FOLDERS.filter(
+          awaiting: folders.filter(
             (folder) => folder === "app/sub" || listed.includes(folder),
           ),
           failed: [...project, ...(waiting ?? [])],
@@ -142,6 +170,7 @@ export async function test_a_watch_opens_only_folders_its_include_patterns_reach
  */
 async function open(
   platform: "darwin" | "linux",
+  folders: string[],
   include: string[],
   members: string[],
 ): Promise<
@@ -150,7 +179,7 @@ async function open(
   const base = TestProject.physicalPath(TestProject.tmpdir("ttsc-reach-"));
   const at = (location: string): string =>
     path.join(base, ...location.split("/"));
-  for (const folder of FOLDERS) fs.mkdirSync(at(folder), { recursive: true });
+  for (const folder of folders) fs.mkdirSync(at(folder), { recursive: true });
   for (const member of members) fs.writeFileSync(at(member), "export {};\n");
   const tsconfig = at("app/tsconfig.json");
   fs.writeFileSync(tsconfig, JSON.stringify({ include }));
@@ -183,7 +212,7 @@ async function open(
     { platform, streams: () => true },
   );
   const held = (): string[] =>
-    FOLDERS.filter((folder) =>
+    folders.filter((folder) =>
       recorder.watchers.some(
         ({ active, location }) => active && location === at(folder),
       ),

@@ -1280,6 +1280,29 @@ export class WatchTopology {
     let level = this.backend.platform === "win32" ? [] : [project.root];
     const includes = declared?.includes ?? [];
     const ends = (base: string) => declared?.flat.has(base) === true;
+    // Whether the walk below goes from a directory into this one.
+    const passes = (directory: string): boolean => {
+      const name = path.basename(directory);
+      return (
+        !name.startsWith(".") &&
+        name !== "node_modules" &&
+        !this.isCompilerOutputDirectory(directory) &&
+        !ownWrites.some((owned) =>
+          WatchPaths.isPathWithin(owned, directory, this.lexicalIdentities),
+        )
+      );
+    };
+    const reaches = (root: string, base: string): boolean => {
+      if (!WatchPaths.isPathWithin(root, base, this.lexicalIdentities))
+        return false;
+      for (
+        let at = base;
+        !WatchPaths.isPathWithin(at, root, this.lexicalIdentities);
+        at = path.dirname(at)
+      )
+        if (!passes(at)) return false;
+      return true;
+    };
     // What these enter is entered below a flat base too.
     const entered = [
       ...level,
@@ -1292,14 +1315,12 @@ export class WatchTopology {
       if (WatchPaths.isDirectory(base)) {
         level.push(base);
         // A literal entry such as `src/v1.0` can name a folder that another
-        // pattern enters (samchon/ttsc#4052).
+        // pattern enters. None enters `.storybook` (samchon/ttsc#4052).
         if (
           (!recursive || ends(base)) &&
           // Nothing asks for a whole volume (samchon/ttsc#3471).
           (path.dirname(base) === base ||
-            !entered.some((root) =>
-              WatchPaths.isPathWithin(root, base, this.lexicalIdentities),
-            ))
+            !entered.some((root) => reaches(root, base)))
         )
           flat.add(base);
       } else awaited.push(base);
@@ -1346,20 +1367,7 @@ export class WatchTopology {
         for (const entry of entries) {
           const location = path.join(directory, entry.name);
           if (entry.isDirectory()) {
-            if (
-              !flat.has(directory) &&
-              !entry.name.startsWith(".") &&
-              entry.name !== "node_modules" &&
-              !this.isCompilerOutputDirectory(location) &&
-              !ownWrites.some((owned) =>
-                WatchPaths.isPathWithin(
-                  owned,
-                  location,
-                  this.lexicalIdentities,
-                ),
-              )
-            )
-              next.push(location);
+            if (!flat.has(directory) && passes(location)) next.push(location);
           } else if (
             since !== undefined &&
             compilerMayReadName(
