@@ -179,6 +179,13 @@
     ]
   },
   {
+    "issue": 3831,
+    "tests": [
+      "tests/test-unplugin/src/features/adapters/test_an_error_in_a_watch_callback_leaves_the_observer_answering.ts"
+    ],
+    "failures": ["no error leaves the callback"]
+  },
+  {
     "issue": 3832,
     "tests": [
       "tests/test-unplugin/src/features/adapters/test_a_failed_registration_leaves_the_earlier_one_in_force.ts"

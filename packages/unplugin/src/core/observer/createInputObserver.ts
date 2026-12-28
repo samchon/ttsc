@@ -1,4 +1,5 @@
 import path from "node:path";
+import { CallbackScope } from "ttsc/internal/callback-scope";
 import {
   createCaseSensitivityObservations,
   createFilesystemPathIdentityContext,
@@ -37,6 +38,7 @@ import type { InputObserverChange } from "./InputObserverChange";
 import type { InputObserverOperations } from "./InputObserverOperations";
 import type { LinkedPath } from "./LinkedPath";
 import type { WatchScope } from "./WatchScope";
+import { createFoundChanges } from "./createFoundChanges";
 import { createOwnWriteFilter } from "./createOwnWriteFilter";
 import { createPendingInputs } from "./createPendingInputs";
 import { inputAlias } from "./inputAlias";
@@ -88,6 +90,12 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  * Large event waves yield between bounded entry slices so native IPC and host
  * requests can advance. Each slice reads current facts with its own fresh
  * contexts; only callback results retain the registration they belong to.
+ *
+ * A wave and a poll have no caller that could take an error (#3831). An input
+ * whose comparison fails there counts as changed: its owners are told once, and
+ * its conditions end until they register again. A registration that then meets
+ * the same error throws it to its caller. An error outside of a comparison does
+ * this to every input, because nothing says what was still observed.
  *
  * A project's root-file membership is one entry for the project root
  * (samchon/ttsc#1419). Its scope admits every directory the project walk
@@ -212,8 +220,9 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   Named events add no directories to the retained observations.
  *   Dispose clears registrations/timers but retains the opened root and permits
  *   later delivery to reacquire scopes. A registration that fails is withdrawn
- *   and leaves the owner's earlier one in force. Callback/proof/poll-construction
- *   exceptions can escape without a rollback of effects already performed.
+ *   and leaves the owner's earlier one in force. A consumer that throws
+ *   out of a report is told once more, together with every other owner, and its
+ *   second error ends the process.
  */
 export function createInputObserver(
   onChanged: (change: InputObserverChange) => void,
@@ -263,8 +272,17 @@ export function createInputObserver(
   let linkIterator: MapIterator<[string, LinkedPath]> | undefined;
   let pollIterator: SetIterator<InputEntry> | undefined;
   let poller: { close(): void } | undefined;
-  let flushTimer: NodeJS.Timeout | undefined;
-  let wave: InputEntry[] | undefined;
+  // Withdraws the pending turn of a wave, and stands until the wave has ended.
+  let withdrawFlush: (() => void) | undefined;
+  let wave: { entries: InputEntry[]; offset: number } | undefined;
+  const waveFound = createFoundChanges(ownerRegistrations, includeReloadInputs);
+  const callbacks = new CallbackScope(() => {
+    withdrawFlush = undefined;
+    wave = undefined;
+    assumeChanged([...entries.values()], waveFound.add);
+    updatePoller();
+    report(waveFound);
+  });
 
   const open = operations.watch ?? selectRecursiveWatch();
   const openPoller = operations.poll ?? openWatchPoller;
@@ -565,9 +583,33 @@ export function createInputObserver(
     }
   };
 
+  /**
+   * Tell the consumer what was found, if anything was. What it did not take
+   * stays found, for the report that follows an error.
+   */
+  const report = (found: ReturnType<typeof createFoundChanges>): void => {
+    const change = found.take();
+    if (change === undefined) return;
+    try {
+      onChanged(change);
+    } catch (error) {
+      waveFound.add(change);
+      throw error;
+    }
+  };
+
+  /**
+   * Compare entries with the disk, tell the changed ones, and end their
+   * conditions. What was found before an error is told as well, since nothing
+   * finds it again.
+   *
+   * @param renews Whether an entry whose last component became an alias gets new
+   *   coverage first.
+   */
   const check = (
     selected: Iterable<InputEntry>,
-    waveReport?: (change: InputObserverChange) => void,
+    tell: (change: InputObserverChange) => void = onChanged,
+    renews = false,
   ): void => {
     const current = [...selected].filter(
       (entry) => entries.get(entry.file) === entry,
@@ -615,7 +657,7 @@ export function createInputObserver(
     observeMetadata();
     // A file can acquire a hard link on a change event. A leaf can also
     // become a symlink without changing a recorded predicate (#3350).
-    if (waveReport !== undefined) {
+    if (renews) {
       for (const entry of current) {
         if (quiet.has(entry) || retargeted.has(entry)) continue;
         const alias = metadata.get(entry)?.notificationAuthoritative
@@ -637,7 +679,15 @@ export function createInputObserver(
           remove(entry, true);
         }
         resetPathIdentityMemos();
-        for (const entry of moved) reattach(entry);
+        // If one cannot be reattached, the ones behind it stay due.
+        for (const entry of moved) {
+          entries.set(entry.file, entry);
+          retargeted.add(entry);
+        }
+        for (const entry of moved) {
+          reattach(entry);
+          retargeted.delete(entry);
+        }
       }
     }
     // Every other entry is read below, so its stamp needs a newer reference.
@@ -656,105 +706,158 @@ export function createInputObserver(
     const reloadInputs = includeReloadInputs
       ? new Map<string, Set<string>>()
       : undefined;
-    for (const entry of current) {
-      const baseline = baselines.get(entry.file);
-      let removedCondition = false;
-      let contentHeld = true;
-      let recoveryDigest: string | null | undefined;
-      for (const [key, condition] of entry.conditions) {
-        const state = condition.evidence?.state;
-        let changed: boolean;
-        if (state?.codec === "membership") {
-          if (
-            projectMembershipMatches(
-              entry.file,
-              state,
-              DEFAULT_FILESYSTEM_OPERATIONS,
-            )
-          ) {
+    try {
+      for (const entry of current) {
+        const baseline = baselines.get(entry.file);
+        let removedCondition = false;
+        let contentHeld = true;
+        let recoveryDigest: string | null | undefined;
+        for (const [key, condition] of entry.conditions) {
+          const state = condition.evidence?.state;
+          let changed: boolean;
+          if (state?.codec === "membership") {
+            if (
+              projectMembershipMatches(
+                entry.file,
+                state,
+                DEFAULT_FILESYSTEM_OPERATIONS,
+              )
+            ) {
+              continue;
+            }
+            for (const owner of condition.owners) invalidated.add(owner);
+            entry.conditions.delete(key);
+            removedCondition = true;
             continue;
           }
-          for (const owner of condition.owners) invalidated.add(owner);
+          if (condition.workspace !== undefined) {
+            changed = !PluginBuildEnvironmentWitness.holds(
+              condition.workspace.entries,
+            );
+          } else if (state?.codec === "tree") {
+            if (!referenceMinted) {
+              refreshProcessClockReference(projectRoot, contentFilesystem);
+              referenceMinted = true;
+            }
+            changed = !pluginSourceHolds(
+              entry.file,
+              state.digest,
+              contentFilesystem,
+              undefined,
+              projectRoot,
+            );
+          } else if (condition.recoveryTree !== undefined) {
+            if (recoveryDigest === undefined)
+              recoveryDigest = captureRecoveryTreeDigest(entry.file);
+            changed = recoveryDigest !== condition.recoveryTree;
+          } else if (state?.codec === "predicates") {
+            changed =
+              validateGraphInputObservation(entry.file, state.observation)
+                .length !== 0;
+          } else {
+            changed =
+              !quiet.has(entry) &&
+              (baseline === undefined ||
+                (condition.evidence?.state !== undefined
+                  ? !watchInputEvidenceMatchesBaseline(
+                      condition.evidence,
+                      baseline,
+                    )
+                  : JSON.stringify(condition.baseline) !==
+                    JSON.stringify(baseline)));
+            if (changed) contentHeld = false;
+          }
+          if (!changed) continue;
+          for (const owner of condition.owners) {
+            reloaded.add(owner);
+            if (reloadInputs === undefined) continue;
+            const files = reloadInputs.get(owner);
+            if (files === undefined)
+              reloadInputs.set(owner, new Set([entry.file]));
+            else files.add(entry.file);
+          }
           entry.conditions.delete(key);
           removedCondition = true;
-          continue;
         }
-        if (condition.workspace !== undefined) {
-          changed = !PluginBuildEnvironmentWitness.holds(
-            condition.workspace.entries,
-          );
-        } else if (state?.codec === "tree") {
-          if (!referenceMinted) {
-            refreshProcessClockReference(projectRoot, contentFilesystem);
-            referenceMinted = true;
-          }
-          changed = !pluginSourceHolds(
-            entry.file,
-            state.digest,
-            contentFilesystem,
-            undefined,
-            projectRoot,
-          );
-        } else if (condition.recoveryTree !== undefined) {
-          if (recoveryDigest === undefined)
-            recoveryDigest = captureRecoveryTreeDigest(entry.file);
-          changed = recoveryDigest !== condition.recoveryTree;
-        } else if (state?.codec === "predicates") {
-          changed =
-            validateGraphInputObservation(entry.file, state.observation)
-              .length !== 0;
-        } else {
-          changed =
-            !quiet.has(entry) &&
-            (baseline === undefined ||
-              (condition.evidence?.state !== undefined
-                ? !watchInputEvidenceMatchesBaseline(
-                    condition.evidence,
-                    baseline,
-                  )
-                : JSON.stringify(condition.baseline) !==
-                  JSON.stringify(baseline)));
-          if (changed) contentHeld = false;
+        if (contentEntries.has(entry) && !quiet.has(entry)) {
+          // Recorded only when every content condition held around a read
+          // nothing raced: the stamp read before the capture is read again.
+          const before = metadata.get(entry);
+          entry.signature =
+            contentHeld &&
+            before?.separable === true &&
+            inputMetadataEvidence(entry.file, contentFilesystem)?.signature ===
+              before.signature
+              ? before.signature
+              : undefined;
         }
-        if (!changed) continue;
-        for (const owner of condition.owners) {
-          reloaded.add(owner);
-          if (reloadInputs === undefined) continue;
-          const files = reloadInputs.get(owner);
-          if (files === undefined)
-            reloadInputs.set(owner, new Set([entry.file]));
-          else files.add(entry.file);
+        if (entry.conditions.size === 0) {
+          remove(entry);
+        } else if (removedCondition) {
+          refreshConditionCoverage(entry);
         }
-        entry.conditions.delete(key);
-        removedCondition = true;
       }
-      if (contentEntries.has(entry) && !quiet.has(entry)) {
-        // Recorded only when every content condition held around a read
-        // nothing raced: the stamp read before the capture is read again.
-        const before = metadata.get(entry);
-        entry.signature =
-          contentHeld &&
-          before?.separable === true &&
-          inputMetadataEvidence(entry.file, contentFilesystem)?.signature ===
-            before.signature
-            ? before.signature
-            : undefined;
+    } finally {
+      updatePoller();
+      for (const owner of reloaded) invalidated.delete(owner);
+      if (reloaded.size !== 0 || invalidated.size !== 0) {
+        tell({
+          invalidate: invalidated,
+          reload: reloaded,
+          ...(reloadInputs === undefined ? {} : { reloadInputs }),
+        });
       }
-      if (entry.conditions.size === 0) {
-        remove(entry);
-      } else if (removedCondition) {
-        refreshConditionCoverage(entry);
+    }
+  };
+
+  /** Tell the owners of inputs that nothing can compare, and let them go. */
+  const assumeChanged = (
+    lost: Iterable<InputEntry>,
+    tell: (change: InputObserverChange) => void,
+  ): void => {
+    for (const entry of lost) {
+      const reload = new Set<string>();
+      const invalidate = new Set<string>();
+      for (const condition of entry.conditions.values())
+        for (const owner of condition.owners)
+          if (condition.evidence?.state?.codec === "membership")
+            invalidate.add(owner);
+          else reload.add(owner);
+      remove(entry);
+      tell({
+        invalidate,
+        reload,
+        reloadInputs: new Map(
+          [...reload].map((owner) => [owner, new Set([entry.file])]),
+        ),
+      });
+    }
+  };
+
+  /**
+   * Check entries in a callback, which has no caller to take an error.
+   *
+   * After an error each entry is checked by itself, so one that cannot be
+   * compared does not keep the others from being heard.
+   */
+  const compare = (
+    selected: readonly InputEntry[],
+    tell: (change: InputObserverChange) => void,
+    renews = false,
+  ): void => {
+    try {
+      return check(selected, tell, renews);
+    } catch {
+      // Which entry failed is found below.
+    }
+    for (const entry of selected) {
+      try {
+        check([entry], tell, renews);
+      } catch {
+        assumeChanged([entry], tell);
       }
     }
     updatePoller();
-    for (const owner of reloaded) invalidated.delete(owner);
-    if (reloaded.size !== 0 || invalidated.size !== 0) {
-      (waveReport ?? onChanged)({
-        invalidate: invalidated,
-        reload: reloaded,
-        ...(reloadInputs === undefined ? {} : { reloadInputs }),
-      });
-    }
   };
 
   // Whether an event names one of ttsc's own writes (`createOwnWriteFilter`).
@@ -1096,97 +1199,59 @@ export function createInputObserver(
   };
 
   const scheduleFlush = (): void => {
-    if (pending.empty() || flushTimer !== undefined) return;
+    if (pending.empty() || withdrawFlush !== undefined) return;
+    withdrawFlush = callbacks.later("a wave of watch events", flush, 0);
+  };
+
+  /** One turn of a wave. */
+  const flush = (): void => {
     // Freeze this wave, leaving events arriving between turns in pending for
     // the next wave. No path observation or identity context crosses a yield.
-    const reload = new Map<string, object>();
-    const invalidate = new Map<string, object>();
-    const reloadInputs = includeReloadInputs
-      ? new Map<string, Set<string>>()
-      : undefined;
-    let offset = 0;
-    const flush = (): void => {
-      if (wave === undefined) {
-        wave = pending.take();
-        offset = 0;
+    wave ??= { entries: pending.take(), offset: 0 };
+    const chunk = wave.entries.slice(
+      wave.offset,
+      wave.offset + MAX_EVENT_PROBES_PER_TURN,
+    );
+    wave.offset += chunk.length;
+    const linked = new Set<string>();
+    const components = new Map<string, boolean | null>();
+    const siblings = new Map<string, string[] | undefined>();
+    for (const entry of chunk) {
+      if (entries.get(entry.file) !== entry) continue;
+      for (const file of entry.links) linked.add(file);
+      // A Linux subscription replays its opening window as a change,
+      // even if a rename introduced a new link (#3316, #3350).
+      const root = componentRoot(entry);
+      const key = root + "\0" + path.dirname(entry.file);
+      if (!siblings.has(key)) {
+        const files = linkedComponents(entry.file, root, components);
+        siblings.set(key, files);
       }
-      const chunk = wave.slice(offset, offset + MAX_EVENT_PROBES_PER_TURN);
-      offset += chunk.length;
-      const linked = new Set<string>();
-      const components = new Map<string, boolean | null>();
-      const siblings = new Map<string, string[] | undefined>();
-      for (const entry of chunk) {
-        if (entries.get(entry.file) !== entry) continue;
-        for (const file of entry.links) linked.add(file);
-        // A Linux subscription replays its opening window as a change,
-        // even if a rename introduced a new link (#3316, #3350).
-        const root = componentRoot(entry);
-        const key = root + "\0" + path.dirname(entry.file);
-        if (!siblings.has(key)) {
-          const files = linkedComponents(entry.file, root, components);
-          siblings.set(key, files);
-        }
-        const current = siblings.get(key);
-        if (current === undefined) {
-          requirePolling(entry);
-          continue;
-        }
-        const count = entry.links.size - Number(entry.links.has(entry.file));
-        if (
-          current.length !== count ||
-          current.some((file) => !entry.links.has(file))
-        )
-          retargeted.add(entry);
+      const current = siblings.get(key);
+      if (current === undefined) {
+        requirePolling(entry);
+        continue;
       }
-      for (const file of linked) {
-        for (const entry of retargetedInputs(file, links.get(file)!))
-          if (!chunk.includes(entry)) pending.add(entry);
-      }
-      check(chunk, (change) => {
-        for (const owner of change.reload) {
-          const registration = ownerRegistrations.get(owner)!;
-          if (reloadInputs !== undefined) {
-            let files = reloadInputs.get(owner);
-            if (files === undefined || reload.get(owner) !== registration) {
-              files = new Set();
-              reloadInputs.set(owner, files);
-            }
-            for (const file of change.reloadInputs?.get(owner) ?? [])
-              files.add(file);
-          }
-          reload.set(owner, registration);
-        }
-        for (const owner of change.invalidate)
-          invalidate.set(owner, ownerRegistrations.get(owner)!);
-      });
-      if (offset < wave.length) {
-        flushTimer = setTimeout(flush, 0);
-        flushTimer.unref();
-        return;
-      }
-      flushTimer = undefined;
-      wave = undefined;
-      // A replacement can answer the old registration while this wave yields.
-      // Only its own still-current registration may receive a delayed effect.
-      for (const [owner, registration] of reload) {
-        if (ownerRegistrations.get(owner) !== registration) {
-          reload.delete(owner);
-          reloadInputs?.delete(owner);
-        }
-      }
-      for (const [owner, registration] of invalidate)
-        if (ownerRegistrations.get(owner) !== registration || reload.has(owner))
-          invalidate.delete(owner);
-      if (reload.size !== 0 || invalidate.size !== 0)
-        onChanged({
-          invalidate: new Set(invalidate.keys()),
-          reload: new Set(reload.keys()),
-          ...(reloadInputs === undefined ? {} : { reloadInputs }),
-        });
-      scheduleFlush();
-    };
-    flushTimer = setTimeout(flush, 0);
-    flushTimer.unref();
+      const count = entry.links.size - Number(entry.links.has(entry.file));
+      if (
+        current.length !== count ||
+        current.some((file) => !entry.links.has(file))
+      )
+        retargeted.add(entry);
+    }
+    for (const file of linked) {
+      for (const entry of retargetedInputs(file, links.get(file)!))
+        if (!chunk.includes(entry)) pending.add(entry);
+    }
+    compare(chunk, waveFound.add, true);
+    if (wave.offset < wave.entries.length) {
+      withdrawFlush = callbacks.later("a wave of watch events", flush, 0);
+      return;
+    }
+    withdrawFlush = undefined;
+    wave = undefined;
+    report(waveFound);
+    scheduleFlush();
   };
 
   function updatePoller(): void {
@@ -1216,54 +1281,7 @@ export function createInputObserver(
     if (poller !== undefined) return;
     let active = true;
     const ownedPoller = openPoller(() => {
-      if (!active) return;
-      const selected = new Set<InputEntry>();
-      // One metadata call per occupied observer, at most 17 locations: a
-      // root replaced since it opened is watched no longer, so its entries are
-      // checked now and polled from then on.
-      for (const scope of verifiableScopes()) {
-        if (!scopeLocationHolds(scope)) {
-          failScope(scope);
-          for (const entry of scope.entries) selected.add(entry);
-        }
-      }
-      // A cursor may wrap once, but never revisit a member this tick (#3254).
-      const inputs = Math.min(MAX_FALLBACK_PROBES_PER_TICK, polled.size);
-      for (let count = 0; count < inputs; count += 1) {
-        pollIterator ??= polled.values();
-        let next = pollIterator.next();
-        if (next.done) {
-          pollIterator = polled.values();
-          next = pollIterator.next();
-        }
-        selected.add(next.value as InputEntry);
-      }
-      // Files reached through one linked directory share one topology check.
-      // Content edits remain event-driven; retargeting a junction does not
-      // reliably emit an event on its previously watched descendants. Reconcile
-      // a fixed-size slice as a safety net; ordinary retargets arrive at once
-      // through the project-root observer. Probe counts are bounded, but a
-      // retarget can fan out to all dependent entries, and native/query/content
-      // work for selected inputs is not a constant CPU or byte bound.
-      const targets = Math.min(MAX_LINK_PROBES_PER_TICK, links.size);
-      for (let count = 0; count < targets; count += 1) {
-        linkIterator ??= links.entries();
-        let next = linkIterator.next();
-        if (next.done) {
-          linkIterator = links.entries();
-          next = linkIterator.next();
-        }
-        const [file, link] = next.value as [string, LinkedPath];
-        for (const entry of retargetedInputs(file, link)) selected.add(entry);
-      }
-      const probes = [...selected];
-      // Preserve the poll's immediate bounded slice. A replaced scope or one
-      // retargeted link can fan out beyond that slice; only its remainder must
-      // yield through the same current-state event queue.
-      check(probes.slice(0, MAX_FALLBACK_PROBES_PER_TICK));
-      for (const entry of probes.slice(MAX_FALLBACK_PROBES_PER_TICK))
-        pending.add(entry);
-      scheduleFlush();
+      if (active) callbacks.run("a poll of watch inputs", pollInputs);
     });
     poller = {
       close() {
@@ -1271,6 +1289,59 @@ export function createInputObserver(
         ownedPoller.close();
       },
     };
+  }
+
+  /** One tick of the shared poll. */
+  function pollInputs(): void {
+    const selected = new Set<InputEntry>();
+    // One metadata call per occupied observer, at most 17 locations: a
+    // root replaced since it opened is watched no longer, so its entries are
+    // checked now and polled from then on.
+    for (const scope of verifiableScopes()) {
+      if (!scopeLocationHolds(scope)) {
+        failScope(scope);
+        for (const entry of scope.entries) selected.add(entry);
+      }
+    }
+    // A cursor may wrap once, but never revisit a member this tick (#3254).
+    const inputs = Math.min(MAX_FALLBACK_PROBES_PER_TICK, polled.size);
+    for (let count = 0; count < inputs; count += 1) {
+      pollIterator ??= polled.values();
+      let next = pollIterator.next();
+      if (next.done) {
+        pollIterator = polled.values();
+        next = pollIterator.next();
+      }
+      selected.add(next.value as InputEntry);
+    }
+    // Files reached through one linked directory share one topology check.
+    // Content edits remain event-driven; retargeting a junction does not
+    // reliably emit an event on its previously watched descendants. Reconcile
+    // a fixed-size slice as a safety net; ordinary retargets arrive at once
+    // through the project-root observer. Probe counts are bounded, but a
+    // retarget can fan out to all dependent entries, and native/query/content
+    // work for selected inputs is not a constant CPU or byte bound.
+    const targets = Math.min(MAX_LINK_PROBES_PER_TICK, links.size);
+    for (let count = 0; count < targets; count += 1) {
+      linkIterator ??= links.entries();
+      let next = linkIterator.next();
+      if (next.done) {
+        linkIterator = links.entries();
+        next = linkIterator.next();
+      }
+      const [file, link] = next.value as [string, LinkedPath];
+      for (const entry of retargetedInputs(file, link)) selected.add(entry);
+    }
+    const probes = [...selected];
+    // Preserve the poll's immediate bounded slice. A replaced scope or one
+    // retargeted link can fan out beyond that slice; only its remainder must
+    // yield through the same current-state event queue.
+    const found = createFoundChanges(ownerRegistrations, includeReloadInputs);
+    compare(probes.slice(0, MAX_FALLBACK_PROBES_PER_TICK), found.add);
+    report(found);
+    for (const entry of probes.slice(MAX_FALLBACK_PROBES_PER_TICK))
+      pending.add(entry);
+    scheduleFlush();
   }
 
   // The entry under the project root's own name, when the project contains
@@ -1475,7 +1546,7 @@ export function createInputObserver(
       // A reattachment can replace physical coverage without producing a
       // native event. Prove retained conditions after the new watch opens.
       if (retained.length !== 0) {
-        if (lostRoot && flushTimer === undefined) check(retained);
+        if (lostRoot && withdrawFlush === undefined) check(retained);
         else {
           for (const entry of retained) pending.add(entry);
           scheduleFlush();
@@ -1502,10 +1573,11 @@ export function createInputObserver(
       linkIterator = undefined;
       pollIterator = undefined;
       wave = undefined;
-      if (flushTimer !== undefined) clearTimeout(flushTimer);
+      waveFound.take();
+      withdrawFlush?.();
+      withdrawFlush = undefined;
       const ownedPoller = poller;
       poller = undefined;
-      flushTimer = undefined;
       try {
         ownedPoller?.close();
       } catch {
