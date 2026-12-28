@@ -725,24 +725,41 @@ async function assertEndedBuild(): Promise<void> {
 
 /**
  * A module handed a record that could not take its state proves nothing by it,
- * so Rollup's cache must not serve the module.
+ * so Rollup's cache must not serve the module. The state goes to the storage of
+ * this user first, so both places have to refuse it.
  */
 async function assertKeptRecord(): Promise<void> {
   // No permission stops the superuser.
   if (process.getuid?.() === 0) return;
   const session = createSession("rollup");
+  const fallback = fallbackToolDirectoryLocation(session.project.root);
+  assert.ok(fallback);
+  const records = [
+    session.record,
+    projectRecordFile(
+      fallback,
+      path.join(session.project.root, "tsconfig.json"),
+    ),
+  ];
   try {
-    prepareProjectRecordDirectory(path.dirname(session.record));
-    fs.writeFileSync(session.record, "{}");
-    fs.chmodSync(session.record, 0o444);
     const context = session.context({ ...ROLLUP, watchMode: false });
     await run(session.raw.buildStart, context);
+    for (const record of records) {
+      prepareProjectRecordDirectory(
+        path.dirname(record),
+        record !== session.record,
+      );
+      fs.writeFileSync(record, "{}");
+      fs.chmodSync(record, 0o444);
+    }
     const delivered = await session.transform(context, "a.ts");
-    assert.equal(fs.readFileSync(session.record, "utf8"), "{}");
+    for (const record of records)
+      assert.equal(fs.readFileSync(record, "utf8"), "{}");
     assert.deepEqual(delivered, { [session.raw.name]: null });
     assert.deepEqual(session.watched(), [session.signals("a.ts")[0]]);
   } finally {
-    fs.chmodSync(session.record, 0o600);
+    for (const record of records)
+      if (fs.existsSync(record)) fs.chmodSync(record, 0o600);
     session.project.release();
   }
 }

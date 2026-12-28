@@ -257,6 +257,8 @@ async function assertCandidates(): Promise<void> {
   } finally {
     project.release();
   }
+  // A generation is released in the turn after its cache let it go.
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(watches.size, 0, "every watch ends with its generation");
 }
 
