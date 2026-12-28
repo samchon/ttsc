@@ -3,7 +3,7 @@ import { isMainThread } from "node:worker_threads";
 
 /**
  * The removal of directories that belong to the whole process, such as a probe
- * directory named by `ProcessOwner.name`.
+ * directory named by `ProcessIdentity.name`.
  *
  * Every thread of a process uses the same directory, and a worker thread runs
  * the `exit` listeners of its own `process` when the thread ends. Only the main

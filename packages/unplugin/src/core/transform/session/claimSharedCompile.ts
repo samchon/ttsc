@@ -4,10 +4,11 @@ import path from "node:path";
 import { isMainThread, threadId } from "node:worker_threads";
 import { EnvironmentInputDigests } from "ttsc/internal/compiler-input";
 import { DirectoryLock } from "ttsc/internal/lock";
+import { ProcessIdentity } from "ttsc/internal/process";
 
 import { normalizeGraphInputObservation } from "../envelope/normalizeGraphInputObservation";
 import { compilerEnvironment } from "../tsconfig/compilerEnvironment";
-import { ProcessOwner } from "../utils/ProcessOwner";
+import { processIsGone } from "../utils/processIsGone";
 import { SharedCompilePayloads } from "./SharedCompilePayloads";
 import type { TtscSharedCompileClaim } from "./TtscSharedCompileClaim";
 import type { TtscSharedCompilePublication } from "./TtscSharedCompilePublication";
@@ -602,7 +603,7 @@ function descriptorIdentity(fd: number): string {
  */
 function markerOwner(store: string): string {
   if (moduleOwner !== undefined) return moduleOwner;
-  const owner = ProcessOwner.name();
+  const owner = ProcessIdentity.name();
   if (isMainThread) return (moduleOwner = `m${crypto.randomUUID()}_${owner}`);
   const file = path.join(store, `worker.${owner}.${crypto.randomUUID()}.tmp`);
   const fd = fs.openSync(file, "wx+");
@@ -651,14 +652,14 @@ function markerGone(
   file: string,
   departed: Map<string, boolean>,
 ): boolean {
-  if (owner === moduleOwner || owner === ProcessOwner.name()) return false;
+  if (owner === moduleOwner || owner === ProcessIdentity.name()) return false;
   const main = /^m[0-9a-f-]{36}_(.+)$/.exec(owner);
   if (main !== null)
-    return main[1] !== ProcessOwner.name() && ProcessOwner.gone(main[1]!, file);
+    return main[1] !== ProcessIdentity.name() && processIsGone(main[1]!, file);
   const worker = /^w\d+-(\d+)-([0-9a-f]{32})_(.+)$/.exec(owner);
-  if (worker === null) return ProcessOwner.gone(owner, file);
-  if (worker[3] !== ProcessOwner.name())
-    return ProcessOwner.gone(worker[3]!, file);
+  if (worker === null) return processIsGone(owner, file);
+  if (worker[3] !== ProcessIdentity.name())
+    return processIsGone(worker[3]!, file);
   const known = departed.get(owner);
   if (known !== undefined) return known;
   let gone: boolean;
@@ -852,7 +853,7 @@ async function prunePublications(
       // and its name carries the writer's own, before the random part
       // (`<publication>.<owner>.<uuid>.tmp`). A live writer's is left to it,
       // however long it takes to write.
-      ProcessOwner.gone(entry.split(".").at(-3) ?? "", file)
+      processIsGone(entry.split(".").at(-3) ?? "", file)
     ) {
       await fs.promises.rm(file, { force: true }).catch(() => undefined);
     } else if (LEFT_LOCK.test(entry)) {
@@ -891,7 +892,7 @@ async function prunePublications(
         await keepReader(marker, keys);
     return keys;
   };
-  await SharedCompilePayloads.retire(store, kept, named, ProcessOwner.gone, io);
+  await SharedCompilePayloads.retire(store, kept, named, processIsGone, io);
 }
 
 /** Only evict the file inspected before budgeting. Never wait for a compile. */
@@ -1063,7 +1064,7 @@ async function markUsed(
         if (reader === undefined) await fs.promises.writeFile(marker, "");
         else {
           // Only complete lists may be visible during a concurrent prune.
-          temporary = `${file}.${ProcessOwner.name()}.${crypto.randomUUID()}.tmp`;
+          temporary = `${file}.${ProcessIdentity.name()}.${crypto.randomUUID()}.tmp`;
           await fs.promises.writeFile(temporary, reader.keys.join("\n"));
           await fs.promises.rename(temporary, marker);
           temporary = undefined;

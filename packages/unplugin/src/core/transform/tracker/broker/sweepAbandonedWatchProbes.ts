@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { ProcessIdentity } from "ttsc/internal/process";
 
-import { ProcessOwner } from "../../utils/ProcessOwner";
+import { processIsGone } from "../../utils/processIsGone";
 import { WATCH_PROBE_DIRECTORY_PREFIX } from "./WATCH_PROBE_DIRECTORY_PREFIX";
 
 /**
@@ -9,8 +10,8 @@ import { WATCH_PROBE_DIRECTORY_PREFIX } from "./WATCH_PROBE_DIRECTORY_PREFIX";
  * owner is gone.
  *
  * A process removes its own probe directory when it exits, but a killed process
- * may not. Only a namespace entry whose owner `ProcessOwner.gone` declares gone
- * is removed: a live owner, one this process may not signal, one of another
+ * may not. Only a namespace entry whose owner `processIsGone` declares gone is
+ * removed: a live owner, one this process may not signal, one of another
  * process table whose directory was used within a day, and a name without an
  * owner are left alone (samchon/ttsc#2521). Names follow the adapter's probe
  * convention; this scan does not separately stat entry kind or prove filesystem
@@ -53,7 +54,7 @@ export function sweepAbandonedWatchProbes(
   parent: string,
   prefix: string = WATCH_PROBE_DIRECTORY_PREFIX,
   /** Whether the named owner of a directory has ended. */
-  gone: (owner: string, directory: string) => boolean = ProcessOwner.gone,
+  gone: (owner: string, directory: string) => boolean = processIsGone,
 ): void {
   let entries: string[];
   try {
@@ -65,7 +66,7 @@ export function sweepAbandonedWatchProbes(
     if (!entry.startsWith(prefix)) continue;
     const owner = entry.slice(prefix.length);
     const directory = path.join(parent, entry);
-    if (owner === ProcessOwner.name() || !gone(owner, directory)) continue;
+    if (owner === ProcessIdentity.name() || !gone(owner, directory)) continue;
     try {
       fs.rmSync(directory, { force: true, recursive: true });
     } catch {

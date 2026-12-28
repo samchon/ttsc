@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CallbackScope } from "ttsc/internal/callback-scope";
+import { ProcessIdentity } from "ttsc/internal/process";
 
 import type { TtscTransformFilesystemOperations } from "../../filesystem/TtscTransformFilesystemOperations";
 import { ExitRemoval } from "../../utils/ExitRemoval";
-import { ProcessOwner } from "../../utils/ProcessOwner";
 import { stopWatchHelper } from "../stopWatchHelper";
 import { WATCH_BROKER } from "./WATCH_BROKER";
 import { WATCH_PROBE_DIRECTORY_PREFIX } from "./WATCH_PROBE_DIRECTORY_PREFIX";
@@ -286,7 +286,7 @@ function probeDirectory(probeRoot: string): string {
   sweepAbandonedWatchProbes(parent);
   const directory = path.join(
     parent,
-    `${WATCH_PROBE_DIRECTORY_PREFIX}${ProcessOwner.name()}`,
+    `${WATCH_PROBE_DIRECTORY_PREFIX}${ProcessIdentity.name()}`,
   );
   ExitRemoval.register(directory);
   PROBE_DIRECTORIES.set(probeRoot, directory);

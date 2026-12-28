@@ -2,9 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
+import { ProcessIdentity } from "ttsc/internal/process";
 
 import { TtscSharedPayloadError } from "../errors/TtscSharedPayloadError";
-import { ProcessOwner } from "../utils/ProcessOwner";
 
 /**
  * The content-addressed module texts and source maps of a shared compile store
@@ -387,7 +387,7 @@ export namespace SharedCompilePayloads {
 
   /** `<file>.<owner>.<uuid>.tmp`, which names its writer for reclamation. */
   function temporary(file: string): string {
-    return `${file}.${ProcessOwner.name()}.${crypto.randomUUID()}.tmp`;
+    return `${file}.${ProcessIdentity.name()}.${crypto.randomUUID()}.tmp`;
   }
 
   async function put(

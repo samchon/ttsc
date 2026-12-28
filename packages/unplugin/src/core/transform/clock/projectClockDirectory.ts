@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { ProcessIdentity } from "ttsc/internal/process";
 import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 
 import { sweepAbandonedWatchProbes } from "../tracker/broker/sweepAbandonedWatchProbes";
 import { ExitRemoval } from "../utils/ExitRemoval";
-import { ProcessOwner } from "../utils/ProcessOwner";
 import { ClockProbe } from "./ClockProbe";
 
 /**
@@ -17,7 +17,7 @@ import { ClockProbe } from "./ClockProbe";
  * `ClockProbe.isPath` passes over what a recursive watch reports there. A
  * project on the temporary directory's device never needs it.
  *
- * The directory is named for the process (`ProcessOwner.name`), because the
+ * The directory is named for the process (`ProcessIdentity.name`), because the
  * installation can lie on a volume that several process tables share
  * (samchon/ttsc#2521), and `ExitRemoval` removes it with the process. A killed
  * process leaves its own behind, so the first use in an installation removes
@@ -44,7 +44,7 @@ export function projectClockDirectory(
       sweepAbandonedWatchProbes(parent, ClockProbe.DIRECTORY_PREFIX);
       directory = path.join(
         parent,
-        `${ClockProbe.DIRECTORY_PREFIX}${ProcessOwner.name()}`,
+        `${ClockProbe.DIRECTORY_PREFIX}${ProcessIdentity.name()}`,
       );
       DIRECTORIES.set(projectRoot, directory);
       ExitRemoval.register(directory);

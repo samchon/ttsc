@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -35,7 +35,7 @@ export async function test_a_prune_removes_only_what_gone_workers_left(): Promis
   const dead = TestDirectoryLock.ABSENT_PID;
   assert.throws(() => process.kill(dead, 0), { code: "ESRCH" });
   const stranger = { hostname: "elsewhere", pid: dead, scope: "another table" };
-  const foreign = ProcessOwner.format(stranger);
+  const foreign = ProcessIdentity.name(stranger);
   const ago = (hours: number): Date => new Date(Date.now() - hours * 3_600_000);
   const age = (file: string, hours: number): string => {
     fs.utimesSync(file, ago(hours), ago(hours));

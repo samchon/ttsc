@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import type { TtscSharedCompilePublication } from "../../../../../packages/unplugin/src/core/transform/session/TtscSharedCompilePublication";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -105,7 +105,7 @@ export async function test_shared_compile_store_charges_only_unpinned_content():
   const store = TestProject.tmpdir("ttsc-history-markers-");
   const empty = { type: "success" as const, typescript: {} };
   const marker = (index: number) => {
-    const other = ProcessOwner.format({
+    const other = ProcessIdentity.name({
       hostname: "elsewhere",
       pid: 123 + index,
       scope: "another table",

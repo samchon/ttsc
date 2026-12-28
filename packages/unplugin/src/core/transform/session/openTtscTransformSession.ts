@@ -3,7 +3,7 @@ import path from "node:path";
 import { TtscCompiler } from "ttsc";
 
 import { userStateDirectory } from "../filesystem/userStateDirectory";
-import { ProcessOwner } from "../utils/ProcessOwner";
+import { processIsGone } from "../utils/processIsGone";
 import { SHARED_COMPILE_STORE } from "./SHARED_COMPILE_STORE";
 import { TTSC_TRANSFORM_SESSION_ENV } from "./TTSC_TRANSFORM_SESSION_ENV";
 import { readTtscTransformSession } from "./readTtscTransformSession";
@@ -52,7 +52,7 @@ import { readTtscTransformSession } from "./readTtscTransformSession";
  * @evidence contracts/common.md#clear-and-simple-design New directory ownership stays in userStateDirectory, claiming in claimSharedCompile and adoption proof in generation capture; this operation declares the address and reclaims recognized legacy children.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Optional store failure leaves real local compilation in place, rather than reusing unproven output or suppressing compiler failure.
  * @evidence contracts/common.md#meaningful-documentation The prose explains worker inheritance, persistent versus obsolete process storage, and why sharing failures return undefined.
- * @evidence contracts/portability.md#os-neutral-implementation Native joins and user-state capability checks provide new storage; inherited addresses receive only current directory checks. ProcessOwner decides whether a child's owner ended, also where several process tables share the root.
+ * @evidence contracts/portability.md#os-neutral-implementation Native joins and user-state capability checks provide new storage; inherited addresses receive only current directory checks. processIsGone decides whether a child's owner ended, also where several process tables share the root.
  * @evidence contracts/performance.md#efficient-algorithms An inherited path performs native path/stat work and avoids the root scan. Cold opening materializes N child names, matches their text and probes recognized PIDs, with provider realpath/create/stat work and recursive deletion of selected subtrees. Cost depends on name bytes, removed descendants and native operations, not just N; persistent shared-store contents are not scanned here.
  * @evidence contracts/performance.md#reuse-equivalent-work One request yields the store and the checked directory above it. Parent and worker processes retain the inherited store capability, while compile identity, state proof and publication reuse remain with the claim/adoption owners.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Recognized clock and legacy children classified not live are recursively reclaimed. Inherited, live and unrecognized children bypass reclamation; a failed removal leaves its directory to a later opening, so no count or byte bound is enforced here. The environment retains the current address; claimSharedCompile owns best-effort publication pruning. Synchronous operations leave no open handle.
@@ -72,7 +72,7 @@ export function openTtscTransformSession(
   } = {
     environment: process.env,
     openTransformPool: (directory) => TtscCompiler.openTransformPool(directory),
-    ownerGone: ProcessOwner.gone,
+    ownerGone: processIsGone,
     remove: (directory) =>
       fs.rmSync(directory, { force: true, recursive: true }),
     stateDirectory: userStateDirectory,

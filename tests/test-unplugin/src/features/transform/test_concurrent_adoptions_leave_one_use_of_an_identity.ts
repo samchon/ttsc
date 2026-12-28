@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { createSharedCompileStore } from "../../internal/shared-compile/createSharedCompileStore";
 
 /**
@@ -38,7 +38,7 @@ export async function test_concurrent_adoptions_leave_one_use_of_an_identity(): 
       .filter(
         (marker) =>
           marker.startsWith(`${identity}-`) &&
-          marker.split(/[._]/).at(-1) === ProcessOwner.name(),
+          marker.split(/[._]/).at(-1) === ProcessIdentity.name(),
       ).length,
     1,
   );

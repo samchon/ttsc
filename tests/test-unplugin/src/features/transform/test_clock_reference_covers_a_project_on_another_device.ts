@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { ClockProbe } from "../../../../../packages/unplugin/src/core/transform/clock/ClockProbe";
 import { filesystemListingDevices } from "../../../../../packages/unplugin/src/core/transform/clock/filesystemListingDevices";
@@ -12,7 +13,6 @@ import type { TtscTransformFilesystemOperations } from "../../../../../packages/
 import { inputMetadataEvidence } from "../../../../../packages/unplugin/src/core/transform/inputs/inputMetadataEvidence";
 import type { TtscProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscProjectMutationTracker";
 import { brokeredTrackerSink } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/brokeredTrackerSink";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { observerWaves } from "../../internal/observerWaves";
@@ -57,7 +57,7 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   );
   const temporary = TestProject.tmpdir("ttsc-clock-temporary-");
   const clocks = path.join(modules, ".cache", "ttsc", "temp");
-  const owned = `ttsc-clock-${ProcessOwner.name()}`;
+  const owned = `ttsc-clock-${ProcessIdentity.name()}`;
   const directory = path.join(clocks, owned);
 
   let rootReads = 0;

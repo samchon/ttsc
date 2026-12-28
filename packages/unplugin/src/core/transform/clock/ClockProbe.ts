@@ -20,7 +20,7 @@ export namespace ClockProbe {
 
   /**
    * How the probe directory in an installation starts. The name of the process
-   * that owns it follows (`ProcessOwner.name`).
+   * that owns it follows (`ProcessIdentity.name`).
    */
   export const DIRECTORY_PREFIX = "ttsc-clock-";
 

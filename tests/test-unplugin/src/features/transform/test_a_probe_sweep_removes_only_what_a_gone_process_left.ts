@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { sweepAbandonedWatchProbes } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/sweepAbandonedWatchProbes";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -29,14 +29,18 @@ export function test_a_probe_sweep_removes_only_what_a_gone_process_left(): void
     TestProject.tmpdir("ttsc-unplugin-probe-sweep-"),
   );
   const cache = path.join(parent, "cache");
-  const own = `probe-${ProcessOwner.name()}`;
+  const own = `probe-${ProcessIdentity.name()}`;
   const make = (...directories: string[]): void =>
     TestProject.writeFiles(
       cache,
       Object.fromEntries(directories.map((name) => [`${name}/kept`, ""])),
     );
   const gone = (owner: string, directory: string): boolean => {
-    assert.notEqual(owner, ProcessOwner.name(), "it never asks about itself");
+    assert.notEqual(
+      owner,
+      ProcessIdentity.name(),
+      "it never asks about itself",
+    );
     assert.ok(fs.statSync(directory).isDirectory(), "its age can be read");
     return owner === "41" || owner === "41-0123abcd-8812";
   };
@@ -51,7 +55,7 @@ export function test_a_probe_sweep_removes_only_what_a_gone_process_left(): void
   );
 
   // 2. A live owner of another process table keeps what it used within a day.
-  const elsewhere = `probe-${ProcessOwner.format({
+  const elsewhere = `probe-${ProcessIdentity.name({
     hostname: "elsewhere",
     pid: 0x7fffffff,
     scope: "another table",

@@ -3,9 +3,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { SharedCompilePayloads } from "../../../../../packages/unplugin/src/core/transform/session/SharedCompilePayloads";
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestDirectoryLock } from "../../../../utils/src/TestDirectoryLock";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -247,8 +247,8 @@ export async function test_shared_compile_tolerates_a_change_between_two_steps()
         path.join(at.uses, `${at.name(state)}.${owner}`);
       const gone = [
         marked(first, `${worker}${dead}`),
-        marked(first, `${worker}${ProcessOwner.name()}`),
-        marked(second, `${worker}${ProcessOwner.name()}`),
+        marked(first, `${worker}${ProcessIdentity.name()}`),
+        marked(second, `${worker}${ProcessIdentity.name()}`),
         path.join(at.store, `${at.name(first)}.json.${dead}.1.tmp`),
       ];
       const alive = marked(first, `${worker}${process.pid}`);

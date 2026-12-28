@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
+import { ProcessIdentity } from "../../../../../packages/ttsc/src/system/process/ProcessIdentity";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createCompileWorkers } from "../../internal/shared-compile/createCompileWorkers";
 import { createSharedCompileStore } from "../../internal/shared-compile/createSharedCompileStore";
@@ -66,7 +66,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
     const [published, owner, ...extra] = markers[0]!.split(".");
     assert.equal(published, `${identity}-${second}`);
     assert.equal(extra.length, 0);
-    assert.equal(owner?.split("_").at(-1), ProcessOwner.name());
+    assert.equal(owner?.split("_").at(-1), ProcessIdentity.name());
     assert.equal(fs.readFileSync(store.use(markers[0]!), "utf8"), "");
   });
   ledger.throwIfFailed("results that share their content");

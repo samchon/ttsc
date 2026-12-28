@@ -1,10 +1,10 @@
 import path from "node:path";
+import { ProcessIdentity } from "ttsc/internal/process";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { pathIsWithin } from "../filesystem/pathIsWithin";
 import { userStateDirectory } from "../filesystem/userStateDirectory";
 import { ExitRemoval } from "../utils/ExitRemoval";
-import { ProcessOwner } from "../utils/ProcessOwner";
 import { disposeFilesystemClockReference } from "./disposeFilesystemClockReference";
 import { refreshFilesystemClockReference } from "./refreshFilesystemClockReference";
 
@@ -81,7 +81,7 @@ export function refreshProcessClockReference(
  * state root cannot hold it. `ExitRemoval` removes it with the process.
  */
 function processClockDirectory(): string | undefined {
-  const directory = userStateDirectory(`${ProcessOwner.name()}-clock`);
+  const directory = userStateDirectory(`${ProcessIdentity.name()}-clock`);
   if (directory !== undefined)
     ExitRemoval.register(directory, disposeFilesystemClockReference);
   return directory;
