@@ -187,8 +187,9 @@ export interface IWasmExecFS {
   ): void;
 
   /**
-   * Sample the inode retained by a descriptor, or synthetic pipe-end metadata.
-   * Inspect err before using stats, which is absent on error.
+   * Sample the inode retained by a descriptor. The output streams and pipe ends
+   * answer with the synthetic metadata of an empty file. Inspect err before
+   * using stats, which is absent on error.
    *
    * @evidence contracts/common.md#principled-implementation Open-node identity supplies stats even after the path is removed or replaced.
    * @evidence contracts/common.md#clear-and-simple-design Descriptor stats resolve retained identity directly rather than adding a path-to-descriptor translation layer.

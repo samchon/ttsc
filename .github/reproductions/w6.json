@@ -4,85 +4,64 @@
     "tests": [
       "tests/test-playground/src/features/test_collect_external_package_names_tells_names_from_keywords.ts"
     ],
-    "failures": [
-      "packages of "
-    ]
+    "failures": ["packages of "]
   },
   {
     "issue": 3621,
     "tests": [
       "tests/test-playground/src/features/test_package_name_from_specifier_reads_a_trailing_slash.ts"
     ],
-    "failures": [
-      "package of punycode/"
-    ]
+    "failures": ["package of punycode/"]
   },
   {
     "issue": 3621,
     "tests": [
       "tests/test-playground/src/features/test_npm_registry_queues_a_dependency_named_like_an_object_member.ts"
     ],
-    "failures": [
-      "queued dependencies"
-    ]
+    "failures": ["queued dependencies"]
   },
   {
     "issue": 3622,
     "tests": [
       "tests/test-playground/src/features/test_create_sandbox_require_resolves_directories_like_node.ts"
     ],
-    "failures": [
-      "modules that the requests load"
-    ]
+    "failures": ["modules that the requests load"]
   },
   {
     "issue": 3622,
     "tests": [
       "tests/test-playground/src/features/test_create_sandbox_require_reports_errors_and_this_like_node.ts"
     ],
-    "failures": [
-      "outer code"
-    ]
+    "failures": ["outer code"]
   },
   {
     "issue": 3623,
     "tests": [
       "tests/test-playground/src/features/test_pick_emitted_js_reads_module_extensions.ts"
     ],
-    "failures": [
-      "output of src/main.mts"
-    ]
+    "failures": ["output of src/main.mts"]
   },
   {
     "issue": 3623,
     "tests": [
       "tests/test-playground/src/features/test_playground_console_describes_a_message_once.ts"
     ],
-    "revert": [
-      "packages/playground/src/react/ConsoleViewer.tsx"
-    ],
-    "failures": [
-      "getter calls"
-    ]
+    "revert": ["packages/playground/src/react/ConsoleViewer.tsx"],
+    "failures": ["getter calls"]
   },
   {
     "issue": 3616,
     "tests": [
       "packages/lint/linthost/rules_find_every_form_they_document_test.go"
     ],
-    "failures": [
-      "no-extra-bind finds",
-      "unicorn/prefer-array-flat finds"
-    ]
+    "failures": ["no-extra-bind finds", "unicorn/prefer-array-flat finds"]
   },
   {
     "issue": 3616,
     "tests": [
       "packages/lint/linthost/storybook_addons_are_missing_from_an_empty_manifest_test.go"
     ],
-    "failures": [
-      "the empty manifest gives 0 reports"
-    ]
+    "failures": ["the empty manifest gives 0 reports"]
   },
   {
     "issue": 3617,
@@ -109,18 +88,14 @@
     "tests": [
       "packages/lint/linthost/storybook_story_filters_survive_an_unterminated_pattern_test.go"
     ],
-    "failures": [
-      "excludeStories: /one"
-    ]
+    "failures": ["excludeStories: /one"]
   },
   {
     "issue": 3620,
     "tests": [
       "packages/wasm/cmd/ttsc-wasm/parse_project_resolves_a_relative_directory_test.go"
     ],
-    "failures": [
-      "gave no source under its relative key"
-    ]
+    "failures": ["gave no source under its relative key"]
   },
   {
     "issue": 3648,
@@ -138,19 +113,14 @@
     "tests": [
       "packages/lint/linthost/hook_rules_follow_the_scope_and_the_path_of_a_call_test.go"
     ],
-    "failures": [
-      "tanstack-query/exhaustive-deps on",
-      "the key [o.id]"
-    ]
+    "failures": ["tanstack-query/exhaustive-deps on", "the key [o.id]"]
   },
   {
     "issue": 3655,
     "tests": [
       "packages/lint/linthost/storybook_rules_read_the_meta_and_its_stories_test.go"
     ],
-    "failures": [
-      "no-redundant-story-name on"
-    ]
+    "failures": ["no-redundant-story-name on"]
   },
   {
     "issue": 3658,
@@ -170,13 +140,8 @@
     "tests": [
       "tests/test-playground/src/features/test_npm_installer_counts_each_package_of_its_progress_once.ts"
     ],
-    "with": [
-      "tests/test-playground/src/internal/npmFixture.ts"
-    ],
-    "failures": [
-      "progress events",
-      "last progress event"
-    ]
+    "with": ["tests/test-playground/src/internal/npmFixture.ts"],
+    "failures": ["progress events", "last progress event"]
   },
   {
     "issue": 3687,
@@ -209,22 +174,15 @@
     "tests": [
       "packages/lint/linthost/typed_rules_read_the_declaration_behind_a_name_test.go"
     ],
-    "failures": [
-      "no-for-in-array on",
-      "prefer-includes on"
-    ]
+    "failures": ["no-for-in-array on", "prefer-includes on"]
   },
   {
     "issue": 3710,
     "tests": [
       "website/compiler/cmd/playground/typia_transform_names_files_by_the_directory_it_is_given_test.go"
     ],
-    "revert": [
-      "website/compiler/cmd/playground/typia_plugin.go"
-    ],
-    "failures": [
-      "relative: status 0"
-    ]
+    "revert": ["website/compiler/cmd/playground/typia_plugin.go"],
+    "failures": ["relative: status 0"]
   },
   {
     "issue": 3716,
@@ -306,8 +264,13 @@
     "tests": [
       "packages/wasm/test/host/snapshot_paths_are_relative_to_the_given_directory_test.go"
     ],
-    "failures": [
-      "the text of index.ts is \"export const inner"
-    ]
+    "failures": ["the text of index.ts is \"export const inner"]
+  },
+  {
+    "issue": 3754,
+    "tests": [
+      "tests/test-wasm/src/features/memfs/test_memfs_open_descriptors_never_look_absent.ts"
+    ],
+    "failures": ["Bug on answers: found different values"]
   }
 ]
