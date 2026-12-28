@@ -840,7 +840,11 @@ export class WatchTopology {
       },
       hears: () => this.heardBy(this.directoryWatchers),
       onChange: (location) =>
-        this.callbacks.onInputChange({ kind: "config", path: location }),
+        this.reportLoadInput(
+          { kind: "config", path: location },
+          location,
+          this.ownEntryTime(location),
+        ),
       onDue: () => this.beginLexicalTransaction(),
       onError: placesFailed,
       ...this.networkLooks("descriptors"),
@@ -1296,11 +1300,13 @@ export class WatchTopology {
 
   /** `WatchFileSnapshot.entryChangedAt` by the clock of this computer. */
   private entryChangedAt(location: string): number | undefined {
-    return this.entryTimes.changedAt(
+    return this.entryTimes.changedAt(location, this.ownEntryTime(location));
+  }
+
+  /** The same time as the drive of the entry tells it. */
+  private ownEntryTime(location: string): number | undefined {
+    return (this.snapshots.entryChangedAt ?? WatchFileSnapshot.entryChangedAt)(
       location,
-      (this.snapshots.entryChangedAt ?? WatchFileSnapshot.entryChangedAt)(
-        location,
-      ),
     );
   }
 
@@ -3456,12 +3462,47 @@ export class WatchTopology {
     changedAt: number | undefined,
   ): void {
     if (changedAt === undefined) return;
-    const seenAt = this.entryTimes.changedAt(location, changedAt);
     this.callbacks.onRewrite?.(
       { kind: this.classifyCompilerInput(location), path: location },
-      changedAt,
-      ...(seenAt === undefined || seenAt === changedAt ? [] : [seenAt]),
+      ...this.moments(location, changedAt),
     );
+  }
+
+  /**
+   * Report an input that a plugin or a package names, with the moment of its
+   * change. The load of a build can write such a file itself, so the launcher
+   * compares that moment with its builds (samchon/ttsc#3903).
+   *
+   * @param changedAt The time that the input tells. One that is gone tells
+   *   none. The folder that lost it then answers, or at last the present.
+   */
+  private reportLoadInput(
+    change: WatchInputChange,
+    location: string,
+    changedAt: number | undefined,
+  ): void {
+    const place = changedAt === undefined ? path.dirname(location) : location;
+    this.callbacks.onInputChange(
+      change,
+      ...this.moments(
+        place,
+        changedAt ?? this.ownEntryTime(place) ?? Date.now(),
+      ),
+    );
+  }
+
+  /**
+   * A time that a drive tells, and the latest moment of the change by the clock
+   * of this computer where that differs (`LocalEntryTimes`).
+   */
+  private moments(
+    location: string,
+    changedAt: number,
+  ): [changedAt: number, seenAt?: number] {
+    const seenAt = this.entryTimes.changedAt(location, changedAt);
+    return seenAt === undefined || seenAt === changedAt
+      ? [changedAt]
+      : [changedAt, seenAt];
   }
 
   /** A config's physical replacement can change resolution with equal bytes. */
@@ -7289,16 +7330,26 @@ export class WatchTopology {
             "project",
             membershipChanged,
           );
-        else
-          this.callbacks.onInputChange(
-            reload
-              ? { kind: "config", path: reconciledChange }
-              : {
-                  ...(invalidate ? { invalidate: true } : {}),
-                  kind: "project",
-                  path: reconciledChange,
-                },
-          );
+        else if (reload)
+          this.callbacks.onInputChange({
+            kind: "config",
+            path: reconciledChange,
+          });
+        else {
+          const change: WatchInputChange = {
+            ...(invalidate ? { invalidate: true } : {}),
+            kind: "project",
+            path: reconciledChange,
+          };
+          if (reconciledChange === undefined)
+            this.callbacks.onInputChange(change);
+          else
+            this.reportLoadInput(
+              change,
+              reconciledChange,
+              WatchFileSnapshot.changedAt(this.snapshots.stat(reconciledChange)),
+            );
+        }
       }
       // It did not move, or left, by an answer that can be old.
       if (
@@ -7793,7 +7844,16 @@ type WatchTopologyCallbacks = {
   onDebug?(text: string): void;
   /** Lost configuration or plugin coverage requires execution selection (#3218). */
   onError(location: string, error: unknown, reload?: true): void;
-  onInputChange(change: WatchInputChange): void;
+  /**
+   * An input changed. `changedAt` and `seenAt` have the meaning of `onRewrite`.
+   * They stand only at an input that a plugin or a package names, since the
+   * load of a build can have written it.
+   */
+  onInputChange(
+    change: WatchInputChange,
+    changedAt?: number,
+    seenAt?: number,
+  ): void;
   /**
    * Ask the resident host whether paths that appeared, left or changed outside
    * the Program can move its membership. `unknown` when no host can tell. With

@@ -13,6 +13,10 @@ import { authorWorkspaceEmits } from "../../internal/authorWorkspaceEmits";
  * load missed, so the watch asks for another cycle. The load may have written
  * it itself, and then the next cycle finds the same again.
  *
+ * These are the cycles that the session asks for. What the watch itself hears
+ * of a file that it follows is decided in
+ * `test_watch_loop_rests_after_loads_that_write_their_inputs`.
+ *
  * 1. Let each load leave a file under a new name: three cycles in a row ask for
  *    another one, and the next do not.
  * 2. Let each load write the same file again: the count is equal. Every cycle

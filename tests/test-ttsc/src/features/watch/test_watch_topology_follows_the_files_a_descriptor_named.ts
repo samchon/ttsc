@@ -22,8 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    else watches, one beside a source of another folder, and one inside ttsc's
  *    own build cache. Only the folders nobody hears get a watch.
  * 2. Edit each present file, create the absent one and remove it: each is
- *    reported once, as a change of the configuration. A neighbour in each
- *    folder reports nothing.
+ *    reported once, as a change of the configuration, with the moment it was
+ *    made (samchon/ttsc#3903). A neighbour in each folder reports nothing.
  * 3. Follow the same files again: no watch opens.
  * 4. Report a Program without the source of the other folder, whose watch ends.
  *    An edit of the input there is still reported.
@@ -75,6 +75,8 @@ async function watch(platform: "linux" | "win32"): Promise<void> {
   ];
   let members = [at("main.ts"), at("extra/peer.ts")];
   const changes: string[] = [];
+  /** The moments the watch told with the changes. */
+  const times: (number | undefined)[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
     {
@@ -88,10 +90,12 @@ async function watch(platform: "linux" | "win32"): Promise<void> {
       onError: (_location, error) => {
         throw error;
       },
-      onInputChange: ({ kind, path: file }) =>
+      onInputChange: ({ kind, path: file }, changedAt) => {
         changes.push(
           `${kind} ${file && path.relative(root, file).split(path.sep).join("/")}`,
-        ),
+        );
+        times.push(changedAt);
+      },
       onMembershipCandidates: async () => "same",
       onTopologyChange: () => undefined,
     },
@@ -132,6 +136,7 @@ async function watch(platform: "linux" | "win32"): Promise<void> {
     );
 
     // 2.
+    const began = Date.now();
     for (const name of inputs.slice(1)) {
       fs.writeFileSync(at(name), "two and more\n");
       assert.deepEqual(await hear(name, "change"), [`config ${name}`]);
@@ -143,6 +148,13 @@ async function watch(platform: "linux" | "win32"): Promise<void> {
     assert.deepEqual(await hear("absent.yml", "rename"), ["config absent.yml"]);
     fs.rmSync(at("absent.yml"));
     assert.deepEqual(await hear("absent.yml", "rename"), ["config absent.yml"]);
+    assert.equal(times.length, inputs.length + 1);
+    const heard = Date.now();
+    for (const time of times)
+      assert.ok(
+        time !== undefined && time > began - 100 && time < heard + 100,
+        `a change is told with the moment ${time}`,
+      );
 
     // 3.
     const opened = recorder.watchers.length;

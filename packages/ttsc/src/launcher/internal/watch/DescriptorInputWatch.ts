@@ -25,7 +25,9 @@ import type { watchDirectory } from "./watchDirectory";
  * (samchon/ttsc#3903). A file that is gone by then is not, since a tool can
  * write, load and delete one of its own in every load. One it leaves behind
  * under another name each time looks like an edit, so only a few loads in a row
- * are answered that way (`LateLoads`).
+ * are answered that way (`LateLoads`). One it writes again under the same name
+ * is reported whenever its content differs, and `AsyncWatchTopology` leaves
+ * such a change to ever later builds.
  *
  * A POSIX path whose bytes are no UTF-8 has no string to name it by. It is not
  * followed here.

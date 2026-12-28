@@ -75,6 +75,11 @@ export namespace AuthoredWatchLoop {
     /** The disk the topology and the builds see. */
     disk?: AuthoredCaselessDisk;
     /**
+     * Holds the builds that the topology leaves to later. Without it the clock
+     * asks for them.
+     */
+    later?: ConstructorParameters<typeof AsyncWatchTopology>[3];
+    /**
      * When a file was written again with the same bytes. The watch takes one
      * within a second of a build for a part of it. Without this the file's own
      * time decides, and with it how long the test itself took.
@@ -90,7 +95,7 @@ export namespace AuthoredWatchLoop {
     argv: string[] = [],
     checkOnly: boolean = false,
     backend?: ConstructorParameters<typeof WatchTopology>[10],
-    { disk, rewrites, session }: Surroundings = {},
+    { disk, later, rewrites, session }: Surroundings = {},
   ) {
     const source = path.join(root, "src");
     const at = (file: string) => path.join(source, file);
@@ -282,7 +287,12 @@ export namespace AuthoredWatchLoop {
         ...session,
       }),
       topology: (options, callbacks) =>
-        (topology = new AsyncWatchTopology(options, callbacks, shared.connect)),
+        (topology = new AsyncWatchTopology(
+          options,
+          callbacks,
+          shared.connect,
+          later,
+        )),
       waited: () => 0,
       workspace: (options, callbacks) => {
         delegate = callbacks;

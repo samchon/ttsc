@@ -178,7 +178,14 @@ export namespace WatchTopologyWorkerProtocol {
   export type Reply =
     | { id: number; ok: true; compared?: boolean; covered?: true }
     | { id: number; ok: false; error: unknown }
-    | { event: "input"; change: WatchInputChange; membershipRevision: number }
+    /** With a time when the load of a build can have written the input. */
+    | {
+        event: "input";
+        change: WatchInputChange;
+        membershipRevision: number;
+        changedAt?: number;
+        seenAt?: number;
+      }
     /** Consecutive named compiler edits after the first, in arrival order. */
     | { event: "edits"; paths: string[]; membershipRevision: number }
     /** `seenAt` is there when the clock of a server wrote `changedAt`. */

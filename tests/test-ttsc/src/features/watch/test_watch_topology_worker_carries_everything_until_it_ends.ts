@@ -34,10 +34,11 @@ import { passClock } from "../../../../utils/src/internal/passClock";
  *    replies but before a host answers a rewrite question (#3115). Refuse
  *    either kind of worker answer while two idle requests wait (#3129).
  * 4. At the far end, tell of a rewritten file with one time and with two: both
- *    times are sent. Move the revision by a config, an invalidation and a moved
- *    topology but by no plain edit, each time with a new time. Close there
- *    under an open barrier: a later request is refused, and the port stays
- *    until the barrier is answered.
+ *    times are sent. Tell the same of a changed input, and of one without a
+ *    time, which sends none (samchon/ttsc#3903). Move the revision by a config,
+ *    an invalidation and a moved topology but by no plain edit, each time with
+ *    a new time. Close there under an open barrier: a later request is refused,
+ *    and the port stays until the barrier is answered.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client and the actual worker entry run against recorded endpoints; the posted messages, callbacks and settled promises are observed.
  * @evidence contracts/testing.md#independent-expectations Options, events, exit codes and times are authored literals, and each expected message restates them.
@@ -394,10 +395,19 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
   tell.onProjectInputWatchRoots!(["/a", "/b"]);
   tell.onRewrite!(edit, 5);
   tell.onRewrite!(edit, 5, 9);
+  tell.onInputChange(edit);
+  tell.onInputChange(edit, 5);
+  tell.onInputChange(edit, 5, 9);
   assert.deepEqual(port.posted, [
     { event: "roots", roots: ["/a", "/b"] },
     { change: edit, changedAt: 5, event: "rewrite" },
     { change: edit, changedAt: 5, event: "rewrite", seenAt: 9 },
+    ...[{}, { changedAt: 5 }, { changedAt: 5, seenAt: 9 }].map((times) => ({
+      ...times,
+      change: edit,
+      event: "input",
+      membershipRevision: 0,
+    })),
   ]);
   let id = 0;
   const readSince = async (revision: number): Promise<number> => {

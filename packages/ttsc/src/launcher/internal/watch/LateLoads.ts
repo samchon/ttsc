@@ -7,6 +7,9 @@
  * would ask for builds without end. Only a few loads in a row are therefore
  * answered. A load without such a file ends the row.
  *
+ * This concerns only a file that nobody followed before the load named it. The
+ * watch hears a followed one, and `AsyncWatchTopology` decides its changes.
+ *
  * @evidence contracts/common.md#principled-implementation An edit that a load missed needs one further load, and a load that writes changes something in every one. The length of the row tells them apart.
  * @evidence contracts/common.md#clear-and-simple-design The callers find the changed files their own way and share this count.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No path or name is exempt, and the row ends only at a load that changed nothing.
