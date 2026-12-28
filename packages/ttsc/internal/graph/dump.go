@@ -2,8 +2,10 @@ package graph
 
 import (
   "bufio"
+  "cmp"
   "encoding/json"
   "io"
+  "slices"
   "sort"
   "strings"
 )
@@ -440,6 +442,7 @@ func newDumpFacts(g *Graph, paths *dumpPathMapper, ignored map[string]bool, sour
     })
   }
   sort.Slice(nodes, func(i, j int) bool { return nodes[i].ID < nodes[j].ID })
+  nodes = mergeSpellings(nodes)
 
   edges := make([]DumpEdge, 0, len(g.Edges))
   for _, e := range g.Edges {
@@ -452,20 +455,67 @@ func newDumpFacts(g *Graph, paths *dumpPathMapper, ignored map[string]bool, sour
       Evidence: evidence,
     })
   }
-  sort.Slice(edges, func(i, j int) bool {
-    if edges[i].From != edges[j].From {
-      return edges[i].From < edges[j].From
-    }
-    if edges[i].To != edges[j].To {
-      return edges[i].To < edges[j].To
-    }
-    return edges[i].Kind < edges[j].Kind
+  // Two spellings of one endpoint leave one edge, with the first evidence.
+  slices.SortFunc(edges, func(left, right DumpEdge) int {
+    return cmp.Or(
+      cmp.Compare(left.From, right.From),
+      cmp.Compare(left.To, right.To),
+      cmp.Compare(left.Kind, right.Kind),
+      compareEvidence(left.Evidence, right.Evidence),
+    )
+  })
+  edges = slices.CompactFunc(edges, func(left, right DumpEdge) bool {
+    return left.From == right.From && left.To == right.To && left.Kind == right.Kind
   })
 
   if err := ctx.pathError(); err != nil {
     return DumpFacts{}, ctx, err
   }
   return DumpFacts{Nodes: nodes, Edges: edges}, ctx, nil
+}
+
+// mergeSpellings makes one node of the declarations that share an id. A link
+// gives one file two paths, and a Program that reaches it under both holds two
+// equal sources, whose declarations are one on the wire. Only what other files
+// say about a declaration can differ between its spellings. nodes are in id
+// order.
+//
+// An artifact whose address looks like the id of a declaration is another
+// thing, and stays apart for the reader to refuse.
+func mergeSpellings(nodes []DumpNode) []DumpNode {
+  merged := nodes[:0]
+  for _, node := range nodes {
+    if last := len(merged) - 1; last >= 0 && merged[last].ID == node.ID && merged[last].Kind == node.Kind {
+      kept := &merged[last]
+      kept.Exported = kept.Exported || node.Exported
+      kept.Ignored = kept.Ignored && node.Ignored
+      if compareEvidence(node.Implementation, kept.Implementation) < 0 {
+        kept.Implementation = node.Implementation
+      }
+      continue
+    }
+    merged = append(merged, node)
+  }
+  return merged
+}
+
+// compareEvidence orders two places by file and position, a missing one last.
+func compareEvidence(left, right *DumpEvidence) int {
+  if left == nil || right == nil {
+    switch {
+    case left != nil:
+      return -1
+    case right != nil:
+      return 1
+    default:
+      return 0
+    }
+  }
+  return cmp.Or(
+    cmp.Compare(left.File, right.File),
+    cmp.Compare(left.StartLine, right.StartLine),
+    cmp.Compare(left.StartCol, right.StartCol),
+  )
 }
 
 // dumpEnumMembers projects an enum's members onto the wire shape, nil for a

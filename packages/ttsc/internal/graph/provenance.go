@@ -448,6 +448,8 @@ func (c *dumpContext) provenance(value Provenance) Provenance {
     })
   }
   sort.Slice(sources, func(i, j int) bool { return sources[i].File < sources[j].File })
+  // A link can give one file two paths.
+  sources = slices.Compact(sources)
 
   configs := make([]FileDigest, 0, len(value.Universe.Configs))
   for _, config := range value.Universe.Configs {
@@ -465,6 +467,7 @@ func (c *dumpContext) provenance(value Provenance) Provenance {
     }
     return roots[i].File < roots[j].File
   })
+  roots = slices.Compact(roots)
 
   value.Capabilities = append([]string{}, value.Capabilities...)
   value.Sources = sources
@@ -481,7 +484,8 @@ func (c *dumpContext) diagnostics(values []Diagnostic) []Diagnostic {
     out = append(out, diagnostic)
   }
   slices.SortFunc(out, CompareDiagnostics)
-  return out
+  // Two spellings of one file have the same findings.
+  return slices.Compact(out)
 }
 
 // diagnosticCategory names a severity the way tsc labels it. The driver

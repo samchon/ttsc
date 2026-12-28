@@ -68,5 +68,12 @@
       "tests/test-graph/src/features/test_ttscgraph_artifacts_grow_by_sources_on_a_mapped_drive.ts"
     ],
     "failures": ["a source on the drive was not matched"]
+  },
+  {
+    "issue": 3767,
+    "tests": [
+      "packages/ttsc/cmd/ttscgraph/serve_holds_one_source_reached_under_two_paths_test.go"
+    ],
+    "failures": ["is owned by both"]
   }
 ]
