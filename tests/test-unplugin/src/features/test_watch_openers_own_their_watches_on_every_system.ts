@@ -94,6 +94,7 @@ const startBroker = () => {
     platform: "win32",
     resolveBinary: () => BINARY,
     spawn: processes.spawn,
+    warnMissingBinding: () => assert.fail("Windows needs no binding"),
   });
   const child = processes.children[0]!;
   const references: boolean[] = [];
@@ -352,6 +353,7 @@ async function assertBrokeredTracker(): Promise<void> {
           spawn: () => {
             throw Object.assign(new Error("spawn EBADF"), { code: "EBADF" });
           },
+          warnMissingBinding: () => assert.fail("Windows needs no binding"),
         }) as never,
     },
   );

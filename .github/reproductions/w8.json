@@ -108,5 +108,12 @@
       "tests/test-unplugin/src/features/adapters/test_input_observer_names_an_input_by_its_mapped_drive.ts"
     ],
     "failures": ["an input keeps its drive"]
+  },
+  {
+    "issue": 3761,
+    "tests": [
+      "tests/test-unplugin/src/features/test_watch_helpers_start_once_and_report_every_way_they_end.ts"
+    ],
+    "failures": ["a missing binding is named"]
   }
 ]

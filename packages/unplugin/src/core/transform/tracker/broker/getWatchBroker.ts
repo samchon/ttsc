@@ -85,12 +85,14 @@ export function getWatchBroker(
     platform: NodeJS.Platform;
     resolveBinary: () => string | null;
     spawn: typeof traceProcessSpawn;
+    warnMissingBinding: () => void;
   } = {
     execPath: process.execPath,
     fseventsBinding: fseventsBindingPath,
     platform: process.platform,
     resolveBinary,
     spawn: traceProcessSpawn,
+    warnMissingBinding: warnMissingFseventsBinding,
   },
 ): WatchBroker {
   if (WATCH_BROKER.current !== undefined) {
@@ -98,7 +100,7 @@ export function getWatchBroker(
   }
   const fsevents =
     host.platform === "darwin" ? host.fseventsBinding() : undefined;
-  if (fsevents === null) warnMissingFseventsBinding();
+  if (fsevents === null) host.warnMissingBinding();
   const native = host.platform === "win32";
   const binary = native ? host.resolveBinary() : host.execPath;
   if (binary === null)

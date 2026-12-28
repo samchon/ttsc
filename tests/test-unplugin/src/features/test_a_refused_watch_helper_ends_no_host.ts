@@ -56,6 +56,7 @@ export async function test_a_refused_watch_helper_ends_no_host(): Promise<void> 
           platform,
           resolveBinary: () => binary,
           spawn: processes.spawn,
+          warnMissingBinding: () => assert.fail("the binding is supplied"),
         });
       let failed = false;
       ledger.row(platform, () => {
