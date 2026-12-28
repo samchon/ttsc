@@ -35,10 +35,10 @@ func TestUnicornPreferNumberPropertiesValidatesOptions(t *testing.T) {
       Options: RuleOptionsMap{unicornPreferNumberPropertiesRuleName: options},
     })
     if err := engine.ConfigError(); err != nil {
-      t.Fatalf("valid options %s were rejected: %v", options, err)
+      t.Errorf("valid options %s were rejected: %v", options, err)
     }
     if !engine.NeedsTypeChecker() {
-      t.Fatalf("valid options %s lost the checker requirement", options)
+      t.Errorf("valid options %s lost the checker requirement", options)
     }
   }
 
@@ -59,10 +59,10 @@ func TestUnicornPreferNumberPropertiesValidatesOptions(t *testing.T) {
     })
     err := engine.ConfigError()
     if err == nil || !strings.Contains(err.Error(), test.want) {
-      t.Fatalf("invalid options %s mismatch: want %q, got %v", test.options, test.want, err)
+      t.Errorf("invalid options %s mismatch: want %q, got %v", test.options, test.want, err)
     }
     if _, active := engine.enabled[unicornPreferNumberPropertiesRuleName]; active {
-      t.Fatalf("invalid options entered the dispatch table: %v", engine.enabled)
+      t.Errorf("invalid options %s entered the dispatch table: %v", test.options, engine.enabled)
     }
   }
 }

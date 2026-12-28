@@ -30,7 +30,7 @@ func TestUnicornPreferNumberPropertiesChecksInfinityWhenEnabled(t *testing.T) {
   )
   assertUnicornRuleErrorFindingIdentities(t, unicornPreferNumberPropertiesRuleName, findings)
   if len(findings) != 2 {
-    t.Fatalf("checkInfinity should report both, got %+v", findings)
+    t.Errorf("checkInfinity should report both, got %+v", findings)
   }
   messages := map[string]bool{}
   for _, finding := range findings {
@@ -41,7 +41,7 @@ func TestUnicornPreferNumberPropertiesChecksInfinityWhenEnabled(t *testing.T) {
     "Prefer `Number.NEGATIVE_INFINITY` over `-Infinity`.",
   } {
     if !messages[want] {
-      t.Fatalf("missing %q in %+v", want, findings)
+      t.Errorf("missing %q in %+v", want, findings)
     }
   }
 }

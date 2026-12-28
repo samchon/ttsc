@@ -30,7 +30,7 @@ func TestUnicornPreventAbbreviationsUsesStrictBindingGrammarForCustomReplacement
     "true", "try", "typeof", "var", "void", "while", "with", "yield",
   } {
     if unicornPreventAbbreviationsValidIdentifier(name) {
-      t.Fatalf("strict binding reserved word %q must not be used directly", name)
+      t.Errorf("strict binding reserved word %q must not be used directly", name)
     }
   }
   for _, name := range []string{
@@ -38,7 +38,7 @@ func TestUnicornPreventAbbreviationsUsesStrictBindingGrammarForCustomReplacement
     "number", "of", "require", "set", "string", "symbol", "type",
   } {
     if !unicornPreventAbbreviationsValidIdentifier(name) {
-      t.Fatalf("contextual TypeScript keyword %q is a valid binding name", name)
+      t.Errorf("contextual TypeScript keyword %q is a valid binding name", name)
     }
   }
 

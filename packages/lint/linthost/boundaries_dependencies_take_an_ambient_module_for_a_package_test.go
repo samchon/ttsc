@@ -27,14 +27,16 @@ void [sale, price];
     {`"policies":[{"from":"app","disallow":"types"}]`, `"../types/price"`},
     {`"checkAllOrigins":true,"policies":[{"from":"app","disallow":{"to":{"origin":"external","source":"legacy-shop"}}}]`, `"legacy-shop"`},
   } {
-    findings := runBoundaryRuleProgram(t, "boundaries/dependencies", "src/app/main.ts", source, `{
-      "elements":[{"type":"app","pattern":"src/app/**"},{"type":"types","pattern":"src/types/**"}],
-      "default":"allow",
-      `+scenario.policies+`
-    }`, map[string]string{
-      "src/types/shop.d.ts": `declare module "legacy-shop" { export const sale: number; }`,
-      "src/types/price.ts":  "export const price = 1;",
-    }, map[string]any{"module": "ESNext", "moduleResolution": "Bundler"})
-    assertBoundaryFindingTexts(t, source, findings, scenario.want)
+    t.Run(scenario.want, func(t *testing.T) {
+      findings := runBoundaryRuleProgram(t, "boundaries/dependencies", "src/app/main.ts", source, `{
+        "elements":[{"type":"app","pattern":"src/app/**"},{"type":"types","pattern":"src/types/**"}],
+        "default":"allow",
+        `+scenario.policies+`
+      }`, map[string]string{
+        "src/types/shop.d.ts": `declare module "legacy-shop" { export const sale: number; }`,
+        "src/types/price.ts":  "export const price = 1;",
+      }, map[string]any{"module": "ESNext", "moduleResolution": "Bundler"})
+      assertBoundaryFindingTexts(t, source, findings, scenario.want)
+    })
   }
 }

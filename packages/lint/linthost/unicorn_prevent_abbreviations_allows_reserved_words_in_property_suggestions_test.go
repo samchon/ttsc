@@ -38,12 +38,12 @@ func TestUnicornPreventAbbreviationsAllowsReservedWordsInPropertySuggestions(t *
     t.Fatalf("unexpected reserved-word property suggestions: %+v", findings)
   }
   if len(findings[0].Fix) != 0 {
-    t.Fatalf("property replacements must remain opt-in: %+v", findings[0])
+    t.Errorf("property replacements must remain opt-in: %+v", findings[0])
   }
   for index, replacement := range []string{"class", "function"} {
     edits := findings[0].Suggestions[index].Edits
     if len(edits) != 1 || edits[0].Pos != 2 || edits[0].End != 3 || edits[0].Text != replacement {
-      t.Fatalf("suggestion %d must replace only the authored e property key with %q: %+v", index, replacement, edits)
+      t.Errorf("suggestion %d must replace only the authored e property key with %q: %+v", index, replacement, edits)
     }
   }
 }

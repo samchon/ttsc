@@ -49,20 +49,22 @@ func TestRuleDocumentationURLsCoverTheBuiltinCorpus(t *testing.T) {
 
     if family == "format" {
       if got != "" {
-        t.Fatalf("format rule %q linked to %q, but no per-rule format page exists", name, got)
+        t.Errorf("format rule %q linked to %q, but no per-rule format page exists", name, got)
       }
       unmapped++
       continue
     }
     if got == "" {
-      t.Fatalf("built-in rule %q derived no documentation URL; add its family to "+
+      t.Errorf("built-in rule %q derived no documentation URL; add its family to "+
         "websiteDocumentedRuleFamilies once website/src/content/docs/lint/rules/%s.mdx "+
         "documents it, or exclude the family deliberately", name, family)
+      delete(elsewhere, name)
+      continue
     }
     mapped++
     if want, ok := elsewhere[name]; ok {
       if got != want {
-        t.Fatalf("rule %q = %q, want %q", name, got, want)
+        t.Errorf("rule %q = %q, want %q", name, got, want)
       }
       delete(elsewhere, name)
       continue
@@ -71,7 +73,7 @@ func TestRuleDocumentationURLsCoverTheBuiltinCorpus(t *testing.T) {
     switch {
     case !prefixed:
       if want := "https://eslint.org/docs/latest/rules/" + name; got != want {
-        t.Fatalf("core rule %q = %q, want %q", name, got, want)
+        t.Errorf("core rule %q = %q, want %q", name, got, want)
       }
     case upstreamBases[family] != "":
       want := upstreamBases[family] + bare
@@ -79,20 +81,20 @@ func TestRuleDocumentationURLsCoverTheBuiltinCorpus(t *testing.T) {
         want += ".md"
       }
       if got != want {
-        t.Fatalf("%s rule %q = %q, want %q", family, name, got, want)
+        t.Errorf("%s rule %q = %q, want %q", family, name, got, want)
       }
     default:
       // The anchor is a github-slugger id: lowercase, no separator.
       want := "https://ttsc.dev/docs/lint/rules/" + family + "#" +
         strings.ToLower(strings.ReplaceAll(name, "/", ""))
       if got != want {
-        t.Fatalf("website rule %q = %q, want %q", name, got, want)
+        t.Errorf("website rule %q = %q, want %q", name, got, want)
       }
     }
   }
 
   if len(elsewhere) != 0 {
-    t.Fatalf("rules without a registration: %v", elsewhere)
+    t.Errorf("rules without a registration: %v", elsewhere)
   }
   if mapped == 0 || unmapped == 0 {
     t.Fatalf("corpus sweep degenerate: mapped=%d unmapped=%d", mapped, unmapped)

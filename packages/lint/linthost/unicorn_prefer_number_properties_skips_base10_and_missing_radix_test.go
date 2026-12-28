@@ -26,7 +26,7 @@ func TestUnicornPreferNumberPropertiesSkipsBase10AndMissingRadix(t *testing.T) {
     _, _, findings := runRuleFindingsSnapshot(t, unicornPreferNumberPropertiesRuleName, source, nil)
     assertUnicornRuleErrorFindingIdentities(t, unicornPreferNumberPropertiesRuleName, findings)
     if len(findings) != 0 {
-      t.Fatalf("base-10 / no-radix parseInt must be valid, got %+v for %q", findings, source)
+      t.Errorf("base-10 / no-radix parseInt must be valid, got %+v for %q", findings, source)
     }
   }
   source := "export {};\nconst raw = \"10\";\nvoid parseInt(raw, 2);\n"

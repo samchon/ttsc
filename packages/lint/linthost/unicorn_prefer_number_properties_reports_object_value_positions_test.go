@@ -24,7 +24,7 @@ func TestUnicornPreferNumberPropertiesReportsObjectValuePositions(t *testing.T) 
   _, _, findings := runRuleFindingsSnapshot(t, unicornPreferNumberPropertiesRuleName, source, nil)
   assertUnicornRuleErrorFindingIdentities(t, unicornPreferNumberPropertiesRuleName, findings)
   if len(findings) != 2 {
-    t.Fatalf("want findings for parseFloat and parseInt, got %+v", findings)
+    t.Errorf("want findings for parseFloat and parseInt, got %+v", findings)
   }
   messages := map[string]bool{}
   for _, finding := range findings {
@@ -35,7 +35,7 @@ func TestUnicornPreferNumberPropertiesReportsObjectValuePositions(t *testing.T) 
     "Prefer `Number.parseInt` over `parseInt`.",
   } {
     if !messages[want] {
-      t.Fatalf("missing %q in %+v", want, findings)
+      t.Errorf("missing %q in %+v", want, findings)
     }
   }
 }

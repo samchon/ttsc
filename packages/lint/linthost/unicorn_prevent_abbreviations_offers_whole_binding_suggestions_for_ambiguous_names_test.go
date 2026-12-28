@@ -42,7 +42,7 @@ func TestUnicornPreventAbbreviationsOffersWholeBindingSuggestionsForAmbiguousNam
     edits := finding.Suggestions[index].Edits
     if edits[0].Pos != declaration || edits[0].End != declaration+1 || edits[0].Text != replacement ||
       edits[1].Pos != reference || edits[1].End != reference+1 || edits[1].Text != replacement {
-      t.Fatalf("suggestion %d must consistently rename only both e identifiers to %q: %+v", index, replacement, edits)
+      t.Errorf("suggestion %d must consistently rename only both e identifiers to %q: %+v", index, replacement, edits)
     }
   }
 }

@@ -36,7 +36,7 @@ func TestUnicornPreventAbbreviationsRejectsMalformedOptions(t *testing.T) {
   rule := unicornPreventAbbreviations{}
   for _, options := range invalid {
     if err := rule.ValidateOptions(json.RawMessage(options)); err == nil {
-      t.Fatalf("expected options to fail validation: %s", options)
+      t.Errorf("expected options to fail validation: %s", options)
     }
   }
 }

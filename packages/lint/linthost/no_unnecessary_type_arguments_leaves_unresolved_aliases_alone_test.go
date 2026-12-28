@@ -9,6 +9,11 @@ import (
 // missing and cyclic aliases retain compiler diagnostics without guessed defaults
 // or recovered lint panics.
 //
+//  1. Import a generic type from a missing module and from a cycle of
+//     re-exports.
+//  2. Require a compiler diagnostic for each.
+//  3. Require no lint finding.
+//
 // @evidence contracts/testing.md#behavioral-verification Each real Program must have compiler diagnostics while the actual typed lint cycle produces zero findings, including zero recovered rule failures.
 // @evidence contracts/testing.md#independent-expectations The missing module and circular re-export declare no resolvable generic default; their authored invalid import graph independently requires a compiler diagnostic rather than a default-equality judgment.
 // @evidence contracts/testing.md#distinguishing-cases A missing module contrasts a present cyclic re-export graph. Valid default-equal and distinct aliases are covered by the imported-alias matrix, so zero findings cannot be the rule's universal behavior.

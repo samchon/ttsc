@@ -61,7 +61,7 @@ const duplicateFlag = /[]/uu;
   want := []int{1, 5, 7, 9}
   for _, rule := range []string{"no-empty-character-class", "regexp/no-empty-character-class"} {
     if !reflect.DeepEqual(lines[rule], want) {
-      t.Fatalf("%s lines = %v, want %v; all=%v", rule, lines[rule], want, lines)
+      t.Errorf("%s lines = %v, want %v; all=%v", rule, lines[rule], want, lines)
     }
   }
 }
