@@ -39,7 +39,8 @@ func TestNoFloatingPromisesMatchesSpecifiersByNameAndType(t *testing.T) {
       []string{"slow();"},
     },
     {
-      `{"allowForKnownSafeCalls":["First","Second"]}`,
+      // One specifier has to name each part of a union.
+      `{"allowForKnownSafeCalls":["First","Third",{"from":"file","name":["First","Second"]}]}`,
       "interface First { (): Promise<void>; first: 1 } interface Second { (): Promise<void>; second: 1 } interface Third { (): Promise<void>; third: 1 } declare const a: First | Second; declare const b: First | Third; a(); b();",
       []string{"b();"},
     },

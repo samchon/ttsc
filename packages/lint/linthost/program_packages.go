@@ -66,6 +66,12 @@ func (m programModules) isLibrary(file *shimast.SourceFile) bool {
   return isBundledSourceFile(file) || m.program != nil && m.program.IsSourceFileDefaultLibrary(file.PathKey())
 }
 
+// isCaseSensitive reports whether two paths of the Program that differ in case
+// alone name two files.
+func (m programModules) isCaseSensitive() bool {
+  return m.program == nil || m.program.UseCaseSensitiveFileNames()
+}
+
 // packageOf answers for the package of a declaration. The type findings of the
 // file then last as long as that answer.
 func (c *Context) packageOf(declaration *shimast.SourceFile) packageAnswer {

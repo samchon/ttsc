@@ -13,7 +13,6 @@ import (
   "fmt"
   "path/filepath"
   "regexp"
-  "runtime"
   "slices"
   "strconv"
   "strings"
@@ -241,33 +240,33 @@ func symbolMatchesSource(ctx *Context, symbol *shimast.Symbol, specifier typeOrV
 func declaredInFile(ctx *Context, file *shimast.SourceFile, path *string) bool {
   name := string(file.FileName())
   if path != nil {
-    return declarationPathMatches(ctx.CurrentDirectory, name, *path)
+    return declarationPathMatches(ctx.CurrentDirectory, name, *path, ctx.modules.isCaseSensitive())
   }
-  return pathIsWithin(ctx.CurrentDirectory, name) && !ctx.modules.isLibrary(file) && !ctx.packageOf(file).External
+  return pathIsWithin(ctx.CurrentDirectory, name, ctx.modules.isCaseSensitive()) && !ctx.modules.isLibrary(file) && !ctx.packageOf(file).External
 }
 
-func declarationPathMatches(currentDirectory, declarationFile, configuredPath string) bool {
+func declarationPathMatches(currentDirectory, declarationFile, configuredPath string, isCaseSensitive bool) bool {
   configuredPath = filepath.Clean(filepath.FromSlash(configuredPath))
   if !filepath.IsAbs(configuredPath) {
     configuredPath = filepath.Join(currentDirectory, configuredPath)
   }
-  return canonicalSpecifierPath(declarationFile) == canonicalSpecifierPath(configuredPath)
+  return canonicalSpecifierPath(declarationFile, isCaseSensitive) == canonicalSpecifierPath(configuredPath, isCaseSensitive)
 }
 
-func pathIsWithin(currentDirectory, declarationFile string) bool {
-  root := canonicalSpecifierPath(currentDirectory)
-  declaration := canonicalSpecifierPath(declarationFile)
+func pathIsWithin(currentDirectory, declarationFile string, isCaseSensitive bool) bool {
+  root := canonicalSpecifierPath(currentDirectory, isCaseSensitive)
+  declaration := canonicalSpecifierPath(declarationFile, isCaseSensitive)
   relative, err := filepath.Rel(root, declaration)
   // A file of another volume has no relative path.
   return err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
 }
 
-func canonicalSpecifierPath(path string) string {
+func canonicalSpecifierPath(path string, isCaseSensitive bool) string {
   path = filepath.Clean(path)
-  if runtime.GOOS == "windows" {
-    return strings.ToLower(path)
+  if isCaseSensitive {
+    return path
   }
-  return path
+  return strings.ToLower(path)
 }
 
 // declaredInModule reports whether declaration stands in a `declare module` block
