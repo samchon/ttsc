@@ -452,10 +452,14 @@ func heritageClauses(statement *shimast.Node) []*shimast.Node {
 // forEachVariable attributes each binding of a top-level variable statement to
 // its variable node, so a call or type reference inside `const fn = () => …` is
 // an edge from fn.
+//
+// A destructuring pattern declares several names and is no node of its own. The
+// module runs its initializer, as it runs a statement without a declaration.
 func forEachVariable(path string, statement *shimast.Node, fn func(string, *shimast.Node)) {
   for _, binding := range variableBindings(statement) {
     symbol := binding.Symbol()
     if symbol == nil || shimast.SymbolNameOf(symbol) == "" {
+      fn(moduleID(path), binding)
       continue
     }
     fn(nodeID(path, qualifiedName(symbol), NodeVariable), binding)
