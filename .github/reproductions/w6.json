@@ -484,5 +484,24 @@
     ],
     "revert": ["benchmarks/evidence/src/EvidenceBenchmarkChart.ts"],
     "failures": ["Unknown benchmark stage: backend-remind-5"]
+  },
+  {
+    "issue": 3970,
+    "tests": [
+      "website/compiler/cmd/playground/typia_transform_reports_on_the_authored_source_test.go"
+    ],
+    "revert": ["website/compiler/cmd/playground/typia_plugin.go"],
+    "failures": [
+      "admits an undefined member = false, want true",
+      "checks finite numbers = true, want false"
+    ]
+  },
+  {
+    "issue": 3970,
+    "tests": [
+      "tests/test-playground/src/features/test_compiler_client_fences_connection_generations.ts"
+    ],
+    "revert": ["packages/playground/src/react/createCompilerClient.ts"],
+    "failures": ["a Worker that never answers must fail its connection"]
   }
 ]

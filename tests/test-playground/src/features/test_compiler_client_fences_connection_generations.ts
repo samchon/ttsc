@@ -5,7 +5,7 @@ import { createCompilerClient } from "../../../../packages/playground/src/react/
 
 interface IControlledConnector {
   close(): Promise<void>;
-  connect(workerUrl: string): Promise<void>;
+  connect(workerUrl: string, options?: { timeout?: number }): Promise<void>;
   getDriver(): { connectorId: number };
 }
 
@@ -38,6 +38,8 @@ interface IRecord {
  *    shared cached connection until its own reset.
  * 3. Reset twice concurrently on a settled connection, fail a current boot and
  *    retry it, then reset a connector whose close throws and connect again.
+ * 4. Require the time limit of tgrid on every connection, without which a Worker
+ *    that never loads leaves the page waiting (#3970).
  *
  * @evidence contracts/testing.md#behavioral-verification createCompilerClient connect/reset run against a patched tgrid WorkerConnector: replacement promises remain cached after stale settlement/rejection, failed boot and failed close permit retry, and eight allocated connectors each close once with the requested worker URL.
  * @evidence contracts/testing.md#independent-expectations Connector ids 2, 4, 7 and 8, literal eight close counters of one and strict promise identities follow the scripted generation ownership independently of client state. Recorded URLs compare with the authored worker URL.
@@ -58,6 +60,7 @@ export const test_compiler_client_fences_connection_generations = async () => {
   };
   const gates: IGate[] = [];
   const records = new Map<object, IRecord>();
+  const timeouts = new Set<number | undefined>();
   const urls: string[] = [];
   const throwOnClose = new Set<number>();
   let nextId = 0;
@@ -70,8 +73,9 @@ export const test_compiler_client_fences_connection_generations = async () => {
     return record;
   };
 
-  prototype.connect = function (url: string): Promise<void> {
+  prototype.connect = function (url, options): Promise<void> {
     urls.push(url);
+    timeouts.add(options?.timeout);
     recordOf(this);
     return new Promise<void>((resolve, reject) =>
       gates.push({ resolve, reject }),
@@ -164,6 +168,11 @@ export const test_compiler_client_fences_connection_generations = async () => {
     assert.strictEqual(retryClient.connect(), afterCloseFailure);
     await retryClient.reset();
     assert.deepEqual(urls, Array(8).fill("worker.js"));
+    assert.deepEqual(
+      [...timeouts],
+      [60_000],
+      "a Worker that never answers must fail its connection",
+    );
 
     const counts = [...records.values()].map((record) => record.closeCount);
     assert.deepEqual(

@@ -12,7 +12,6 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/wasm/host"
-  typiaadapter "github.com/samchon/typia/packages/typia/native/adapter"
   nativecontext "github.com/samchon/typia/packages/typia/native/core/context"
 )
 
@@ -25,7 +24,7 @@ import (
 //  1. Transform a project by an absolute, a relative and no directory.
 //  2. Break its configuration and require the compiler's finding.
 //  3. Convert reports without a position, name a file that shares no root with
-//     the directory, read a missing configuration, and write to a closed stream.
+//     the directory, and write to a closed stream.
 //
 // @evidence contracts/testing.md#behavioral-verification The command behind the plugin runs on a project on disk with the installed typia, and the conversions receive the source files of its Program.
 // @evidence contracts/testing.md#independent-expectations One project has one answer however its directory is spelled; TS6046 is TypeScript's code for an unknown option value.
@@ -79,12 +78,8 @@ func TestTypiaTransformNamesFilesByTheDirectoryItIsGiven(t *testing.T) {
   if got := typiaSourceFileKey("project", name); got != name {
     t.Errorf("a file without a relative name is called %q, want %q", got, name)
   }
-  if got := readTypiaPluginOptions(root, "missing.json"); got != (typiaadapter.PluginOptions{}) {
-    t.Errorf("a missing configuration sets %#v", got)
-  }
-  rewrite, reported := buildTypiaTransform(prog, root, "tsconfig.json")
   var errs bytes.Buffer
-  if code := runTypiaTransformProject(prog, root, rewrite, reported, closedStream{}, &errs); code != 3 || errs.String() != "typia transform: encode output: the stream is closed\n" {
+  if code := runTypiaTransform(nil, nil, closedStream{}, &errs); code != 3 || errs.String() != "typia transform: encode output: the stream is closed\n" {
     t.Errorf("a closed stream: status %d, stderr %q", code, errs.String())
   }
 

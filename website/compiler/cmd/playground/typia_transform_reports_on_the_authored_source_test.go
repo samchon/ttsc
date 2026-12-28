@@ -15,12 +15,13 @@ import (
 //
 //  1. Transform a clean source, one with a type error, and one that typia
 //     refuses; compare the status, the findings and the rewritten files.
-//  2. Turn a typia option on in tsconfig.json, with and without the transform.
-//  3. Send commands, flags and a project that the plugin cannot serve.
+//  2. Set typia options in tsconfig.json, omit them, and set them for another
+//     plugin (#3970).
+//  3. Send commands, flags and projects that the plugin cannot serve.
 //
 // @evidence contracts/testing.md#behavioral-verification The registered plugin runs through host.API, as the Worker calls it, and rewrites real projects with the installed typia.
 // @evidence contracts/testing.md#independent-expectations Positions are measured in the authored text, code 2322 is TypeScript's for an unassignable type, and the refusal text is typia's own for bigint in JSON.
-// @evidence contracts/testing.md#distinguishing-cases An empty finding list against a missing one, a compiler finding that must not fail the command, a typia finding that must, comments and multibyte text before the reported call, a file outside the project, options with and without their transform, and each refused request.
+// @evidence contracts/testing.md#distinguishing-cases An empty finding list against a missing one, a compiler finding that must not fail the command, a typia finding that must, comments and multibyte text before the reported call, a file outside the project, an omitted option against a true and a false one, options of another plugin alone and beside typia, and each refused request.
 // @evidence contracts/testing.md#execution-ownership A native unit; the compiler and typia are libraries of the test process, and nothing is built or started.
 func TestTypiaTransformReportsOnTheAuthoredSource(t *testing.T) {
   const clean = "import typia from \"typia\";\n" +
@@ -107,15 +108,28 @@ func TestTypiaTransformReportsOnTheAuthoredSource(t *testing.T) {
     }
   }
 
-  for plugins, finite := range map[string]bool{
-    ``:                                    false,
-    `{"transform":"typia/lib/transform"}`: false,
-    `{"transform":"typia/lib/transform","finite":true}`: true,
-    `{"transform":"other/transform","finite":true}`:     false,
+  const exact = "import typia from \"typia\";\n" +
+    "export const is = (input: unknown): boolean => typia.equals<{ id: number }>(input);\n"
+  for _, row := range []struct {
+    plugins   string
+    finite    bool
+    undefined bool
+  }{
+    {``, false, true},
+    {`{"transform":"typia/lib/transform"}`, false, true},
+    {`{"transform":"typia/lib/transform","undefined":true}`, false, true},
+    {`{"transform":"typia/lib/transform","undefined":false}`, false, false},
+    {`{"transform":"typia/lib/transform","finite":true}`, true, true},
+    {`{"transform":"other/transform","finite":true,"undefined":false}`, false, true},
+    {`{"transform":"other/transform","finite":true},{"transform":"typia/lib/transform"}`, false, true},
   } {
-    _, _, files := transform(project(t, clean, plugins))
-    if got := strings.Contains(files["src/index.ts"], "Number.isFinite"); got != finite {
-      t.Errorf("plugins [%s]: checks finite numbers = %v, want %v", plugins, got, finite)
+    _, _, files := transform(project(t, exact, row.plugins))
+    text := files["src/index.ts"]
+    if got := strings.Contains(text, "Number.isFinite"); got != row.finite {
+      t.Errorf("plugins [%s]: checks finite numbers = %v, want %v", row.plugins, got, row.finite)
+    }
+    if got := strings.Contains(text, "undefined === value"); got != row.undefined {
+      t.Errorf("plugins [%s]: admits an undefined member = %v, want %v", row.plugins, got, row.undefined)
     }
   }
 
@@ -130,6 +144,7 @@ func TestTypiaTransformReportsOnTheAuthoredSource(t *testing.T) {
     "an output":  {"transform", root, host.Option{Name: "output", Value: "js"}, `unknown --output value "js"`},
     "a flag":     {"transform", root, host.Option{Name: "unknown", Value: "x"}, "flag provided but not defined: -unknown"},
     "no project": {"transform", t.TempDir(), host.Option{Name: "output", Value: "ts"}, "tsconfig.json"},
+    "no number":  {"transform", project(t, clean, `{"transform":"typia/lib/transform","finite":1e999}`), host.Option{Name: "output", Value: "ts"}, "typia transform: plugin options: "},
   } {
     response := request(t, "typia", refusal.command, refusal.root, refusal.option)
     if response.Code != 2 || response.Stdout != "" || !strings.Contains(response.Stderr, refusal.message) {
