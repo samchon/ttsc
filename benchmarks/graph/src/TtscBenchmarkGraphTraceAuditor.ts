@@ -411,6 +411,29 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       "inspect",
       "query",
     ]);
+    // The numbers that a stored audit must carry to be compared.
+    const auditSuiteNumberKeys = [
+      "cells",
+      "runs",
+      "graphArmRuns",
+      "graphArmRunsWithoutMcp",
+      "medianTokens",
+      "medianReasoningTokens",
+      "medianToolCalls",
+      "medianCommandCalls",
+      "medianMcpCalls",
+      "medianAssistantMessages",
+      "medianEstimatedToolOutputTokens",
+      "medianExactAvoidableOutputTokens",
+      "medianReplacementSurfaceOutputTokens",
+      "medianCandidateOverfetchTokens",
+      "medianVisibleTraceMaterialTokens",
+      "medianInputTokensNotExplainedByVisibleTraceMaterial",
+      "totalMedianTokensSavedVsBaseline",
+      "totalStrictExactTokensSavedVsBaseline",
+      "totalLowerBoundTokensSavedVsBaseline",
+      "totalCandidateCeilingTokensSavedVsBaseline",
+    ] as const;
 
     if (compareInputs.length > 0) {
       const comparison = compareAuditInputs(compareInputs, baselinePath);
@@ -2871,29 +2894,6 @@ export namespace TtscBenchmarkGraphTraceAuditor {
       };
     }
 
-    const auditSuiteNumberKeys = [
-      "cells",
-      "runs",
-      "graphArmRuns",
-      "graphArmRunsWithoutMcp",
-      "medianTokens",
-      "medianReasoningTokens",
-      "medianToolCalls",
-      "medianCommandCalls",
-      "medianMcpCalls",
-      "medianAssistantMessages",
-      "medianEstimatedToolOutputTokens",
-      "medianExactAvoidableOutputTokens",
-      "medianReplacementSurfaceOutputTokens",
-      "medianCandidateOverfetchTokens",
-      "medianVisibleTraceMaterialTokens",
-      "medianInputTokensNotExplainedByVisibleTraceMaterial",
-      "totalMedianTokensSavedVsBaseline",
-      "totalStrictExactTokensSavedVsBaseline",
-      "totalLowerBoundTokensSavedVsBaseline",
-      "totalCandidateCeilingTokensSavedVsBaseline",
-    ] as const;
-
     function isStoredAudit(value: unknown): value is StoredAudit {
       if (
         !isObject(value) ||
@@ -2983,6 +2983,5 @@ export namespace TtscBenchmarkGraphTraceAuditor {
         .map((entry) => entry.trim())
         .filter(Boolean);
     }
-
   }
 }
