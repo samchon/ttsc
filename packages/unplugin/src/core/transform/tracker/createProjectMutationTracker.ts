@@ -2,7 +2,7 @@ import path from "node:path";
 
 import type { ITtscProjectMembershipPolicy } from "../../tsconfig/ITtscProjectMembershipPolicy";
 import { PERMISSIVE_PROJECT_MEMBERSHIP_POLICY } from "../../tsconfig/PERMISSIVE_PROJECT_MEMBERSHIP_POLICY";
-import { isClockProbePath } from "../clock/isClockProbePath";
+import { ClockProbe } from "../clock/ClockProbe";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { createWatchPathIdentityContext } from "../filesystem/createWatchPathIdentityContext";
@@ -346,7 +346,7 @@ export async function createProjectMutationTracker(
             return;
           }
           const changed = paths.join(root, filename);
-          if (isClockProbePath(changed)) return;
+          if (ClockProbe.isPath(changed)) return;
           const membership = reportsMembership(root, filename);
           if (
             membership &&

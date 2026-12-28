@@ -5,6 +5,7 @@ import { systemTempOutsideProject } from "ttsc/internal/system-temp";
 import { sweepAbandonedWatchProbes } from "../tracker/broker/sweepAbandonedWatchProbes";
 import { ExitRemoval } from "../utils/ExitRemoval";
 import { ProcessOwner } from "../utils/ProcessOwner";
+import { ClockProbe } from "./ClockProbe";
 
 /**
  * This process's clock probe directory on the project's own device, or
@@ -13,7 +14,7 @@ import { ProcessOwner } from "../utils/ProcessOwner";
  * It lies in the installation's private directory
  * (`systemTempOutsideProject.installationTemp`), the one place inside a project
  * ttsc may write: walks and watchers skip `node_modules`, and
- * `isClockProbePath` passes over what a recursive watch reports there. A
+ * `ClockProbe.isPath` passes over what a recursive watch reports there. A
  * project on the temporary directory's device never needs it.
  *
  * The directory is named for the process (`ProcessOwner.name`), because the
@@ -40,10 +41,10 @@ export function projectClockDirectory(
     if (directory === undefined) {
       const parent = systemTempOutsideProject.installationTemp(projectRoot);
       if (parent === undefined) return undefined;
-      sweepAbandonedWatchProbes(parent, CLOCK_DIRECTORY_PREFIX);
+      sweepAbandonedWatchProbes(parent, ClockProbe.DIRECTORY_PREFIX);
       directory = path.join(
         parent,
-        `${CLOCK_DIRECTORY_PREFIX}${ProcessOwner.name()}`,
+        `${ClockProbe.DIRECTORY_PREFIX}${ProcessOwner.name()}`,
       );
       DIRECTORIES.set(projectRoot, directory);
       ExitRemoval.register(directory);
@@ -57,5 +58,3 @@ export function projectClockDirectory(
 }
 
 const DIRECTORIES = new Map<string, string>();
-
-const CLOCK_DIRECTORY_PREFIX = "ttsc-clock-";

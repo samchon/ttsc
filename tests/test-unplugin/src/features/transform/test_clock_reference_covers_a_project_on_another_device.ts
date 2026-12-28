@@ -3,8 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
+import { ClockProbe } from "../../../../../packages/unplugin/src/core/transform/clock/ClockProbe";
 import { filesystemListingDevices } from "../../../../../packages/unplugin/src/core/transform/clock/filesystemListingDevices";
-import { isClockProbePath } from "../../../../../packages/unplugin/src/core/transform/clock/isClockProbePath";
 import { projectClockDirectory } from "../../../../../packages/unplugin/src/core/transform/clock/projectClockDirectory";
 import { refreshFilesystemClockReference } from "../../../../../packages/unplugin/src/core/transform/clock/refreshFilesystemClockReference";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
@@ -137,14 +137,14 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   const probe = path.join(directory, "clock-reference-0");
   const earlier = path.join(clocks, "ttsc-clock-41", "clock-reference-0");
   for (const file of [directory, probe, earlier])
-    assert.ok(isClockProbePath(file), file);
+    assert.ok(ClockProbe.isPath(file), file);
   for (const file of [
     clocks,
     path.join(clocks, "ttsc-unplugin-a", "clock-reference"),
     path.join(directory, "other.ts"),
     path.join(root, "ttsc-clock-1", "clock-reference-0"),
   ])
-    assert.equal(isClockProbePath(file), false, file);
+    assert.equal(ClockProbe.isPath(file), false, file);
   let classified = 0;
   const tracker: TtscProjectMutationTracker = {
     changes: new Set(),

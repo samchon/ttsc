@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { ClockProbe } from "./ClockProbe";
+
 /**
  * Attempt removal of the known probe and its now-empty owned directory.
  *
@@ -18,9 +20,7 @@ export function disposeFilesystemClockReference(
   referenceDirectory: string,
 ): void {
   try {
-    fs.rmSync(path.join(referenceDirectory, "clock-reference"), {
-      force: true,
-    });
+    fs.rmSync(path.join(referenceDirectory, ClockProbe.FILE), { force: true });
   } catch {
     // The probe may already have disappeared; the directory removal below is
     // still safe because it is deliberately non-recursive.
