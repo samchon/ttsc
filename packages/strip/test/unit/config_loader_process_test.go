@@ -278,7 +278,9 @@ func TestConfigLoaderProcess(t *testing.T) {
     }
     requireNoDirectory(want)
   }
-  // A relative directory has no way to the config that an import could take.
+  // A relative directory has no way to the config that an import could take. It
+  // lies below the test's own folder, because the loader removes it at the end.
+  t.Chdir(root)
   astray := edgeOf(func(*exec.Cmd) ([]byte, error) {
     t.Error("a process started without an import of the config")
     return nil, nil
