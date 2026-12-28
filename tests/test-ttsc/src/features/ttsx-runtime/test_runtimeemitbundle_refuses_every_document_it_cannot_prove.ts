@@ -16,6 +16,7 @@ import { placeRunBundle } from "../../internal/placeRunBundle";
  * 2. Change the owner text, drop it, and add or cut one byte of the file.
  * 3. Name inline, sibling and external maps. Alter only the ownership flag.
  * 4. Change an opened artifact, and release one that was read.
+ * 5. Extract from a directory, and open a root that no system can resolve.
  *
  * @evidence contracts/testing.md#behavioral-verification The maintained archive, inspection, extraction, openers and release run over real files, and each refusal is read from their answer.
  * @evidence contracts/testing.md#independent-expectations Authored names, one changed byte and the directive text decide each row; no row reads the index through the code under test.
@@ -115,6 +116,22 @@ export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove():
       );
     }
 
+    // A script can end before any line, and a comment that only mentions the
+    // marker names no map.
+    for (const [text, bundleable] of [
+      ["", true],
+      [" \r\n\t\n", true],
+      ["/* sourceMappingURL=other.map */", true],
+      ["/* sourceMappingURL=a.map */ //# sourceMappingURL=other.map", false],
+    ] as const) {
+      store(["main.js", text]);
+      assert.equal(
+        RuntimeEmitBundle.inspect(document).bundleable,
+        bundleable,
+        JSON.stringify(text),
+      );
+    }
+
     store(["main.js", "body;\r//@ sourceMappingURL=other.map\rbody;"]);
     assert.equal(RuntimeEmitBundle.inspect(document).bundleable, true);
     store(["main.js", "body;\r//@ sourceMappingURL=other.map\r"]);
@@ -158,6 +175,18 @@ export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove():
       () => bundle.read(output),
       { code: "ENOENT" },
       "a released artifact is held by no descriptor",
+    );
+
+    assert.throws(
+      () => RuntimeEmitBundle.extract(run, released, []),
+      /invalid runtime output bundle file/,
+      "a directory is no document",
+    );
+    assert.deepEqual(fs.readdirSync(released), []);
+    assert.throws(
+      () => RuntimeEmitBundle.open(path.join(root, "a\0b")),
+      /null bytes/,
+      "only an absent artifact means that the outputs are ordinary files",
     );
   } finally {
     RuntimeEmitBundle.release();

@@ -113,6 +113,20 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
       assert.throws(() => RuntimeEmitBundle.inspect(file), /bundle population/),
     );
   }
+  const rows = [["a.js", 0, 2, digest]];
+  for (const population of [
+    null,
+    {},
+    { rows: {} },
+    { rows },
+    { rows, selfMapped: 1 },
+  ])
+    ledger.row(JSON.stringify(population), () => {
+      writeRows(population);
+      assert.throws(() => RuntimeEmitBundle.inspect(file), /bundle population/);
+    });
+  writeRows({ rows, selfMapped: true });
+  assert.equal(RuntimeEmitBundle.inspect(file).bundleable, true);
   ledger.throwIfFailed("malformed output rows reached inspection");
 
   const legacy = path.join(root, "legacy");

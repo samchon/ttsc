@@ -24,6 +24,7 @@ export function test_compiled_outputs_are_named_as_typescript_names_them(): void
   const base = path.resolve("/project");
   const layout = { outDir: "dist", rootDir: "src" };
   const korean = { outDir: "dist", rootDir: "소스" };
+  const deeper = { outDir: "dist", rootDir: "소스/패키지" };
   const rows: [
     options: Record<string, unknown>,
     source: string,
@@ -64,6 +65,8 @@ export function test_compiled_outputs_are_named_as_typescript_names_them(): void
     [korean, "소스/a.ts", ["dist/a.js"]],
     [korean, "소스/패키지/값.ts", ["dist/패키지/값.js"]],
     [korean, "a.ts", ["a.js"]],
+    [deeper, "a.ts", ["a.js"]],
+    [deeper, "package.json", []],
 
     // 3. What the options write.
     [{}, "src/a.ts", ["src/a.js"]],

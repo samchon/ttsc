@@ -54,6 +54,9 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
     /** The whole command, `-p <config>` by default. */
     args?: (root: string) => string[];
 
+    /** The selected executable, `compiler.mjs` by default. */
+    binary?: string;
+
     /** Options shown beside or instead of the default layout. */
     shown?: Record<string, unknown>;
 
@@ -126,7 +129,25 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
         fs.writeFileSync(path.join(root, "compiler.mjs"), "// another\n");
       },
     },
+    {
+      name: "executable-place",
+      proof:
+        /^Selected executable changed across emission: .*physical path .*src.* to .*other/,
+      asked: true,
+      binary: "linked/main.ts",
+      emit: (root) => {
+        write(root);
+        link(root, "other");
+      },
+    },
     { name: "response", proof: "owned", asked: true, args: response },
+    {
+      name: "response-nothing-listed",
+      proof: /reported no source selection/,
+      asked: true,
+      args: response,
+      sources: [],
+    },
     {
       name: "response-before",
       proof: /^Compiler response file changed during inspection/,
@@ -198,6 +219,14 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
         ),
     },
     {
+      name: "marker-absent",
+      proof: /is not a separate regular output file/,
+      asked: true,
+      sources: ["src/package.json"],
+      output: "dist/package.json",
+      emit: () => {},
+    },
+    {
       name: "nothing-listed",
       proof: /reported no source selection/,
       asked: true,
@@ -239,6 +268,12 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
       proof: /supported selected configuration directory/,
       asked: false,
       args: () => ["--strict", "true"],
+    },
+    {
+      name: "inline-project",
+      proof: /supported selected configuration directory/,
+      asked: false,
+      args: (root) => ["--project=" + path.join(root, "tsconfig.json")],
     },
     {
       name: "reset-project",
@@ -348,7 +383,7 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
       const runs: (readonly string[])[] = [];
       const result = runExternalEmitProvenance({
         args,
-        binary: path.join(root, "compiler.mjs"),
+        binary: path.join(root, row.binary ?? "compiler.mjs"),
         cwd: root,
         env: {},
         writes: row.writes,

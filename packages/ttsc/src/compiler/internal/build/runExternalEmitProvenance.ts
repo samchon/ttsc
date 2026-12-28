@@ -678,9 +678,10 @@ interface EffectiveConfig {
 function resolvePinnedConfig(
   options: Parameters<typeof runExternalEmitProvenance>[0],
 ): EffectiveConfig | undefined {
-  if (options.project === undefined) return undefined;
-  const effective = readEffectiveCompilerOptions(options.project, options.args);
-  if (effective === null) return undefined;
+  const effective =
+    options.project &&
+    readEffectiveCompilerOptions(options.project, options.args);
+  if (!effective) return undefined;
   const compilerOptions: Record<string, unknown> = {};
   for (const name of PROVENANCE_OPTIONS) {
     const value = effective(name);
