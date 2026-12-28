@@ -4,6 +4,8 @@ import (
   "encoding/json"
   "path/filepath"
   "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // projectDiagnosticRecord is one producer's last successful project
@@ -147,8 +149,8 @@ func (s *NativePluginSource) clientProjectURI(uri string) string {
   if client == "" {
     return uri
   }
-  location, ok := filePathFromURI(uri)
-  if !ok {
+  location, err := pathidentity.FromURI(uri)
+  if err != nil {
     return uri
   }
   if projectInputPathKey(realProjectInputPath(location)) != key {

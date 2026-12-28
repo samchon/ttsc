@@ -15,6 +15,7 @@ import (
   "strings"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // LSPProjectInputSnapshot carries contributor-declared dependencies and host
@@ -216,8 +217,8 @@ func (s *NativePluginSource) ProjectInputMatchesURI(uri string) bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Physical identities are freshly observed and cannot be cached without native invalidation proof.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Temporary path/key state grows with declared entries and path lengths, with no independent query budget. Windows read-attribute handles are deferred-closed with errors ignored; no query history is stored and no native-query deadline is added.
 func (s *NativePluginSource) ProjectInputReloadMatchesURI(uri string) bool {
-  location, ok := filePathFromURI(uri)
-  if !ok {
+  location, err := pathidentity.FromURI(uri)
+  if err != nil {
     return false
   }
   snapshot, _ := s.reloadInputs()

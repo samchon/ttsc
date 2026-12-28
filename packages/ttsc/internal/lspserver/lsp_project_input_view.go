@@ -3,6 +3,8 @@ package lspserver
 import (
   "path/filepath"
   "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // projectInputView matches the URIs of one watched-file batch against the
@@ -45,14 +47,14 @@ func (s *NativePluginSource) projectInputView() *projectInputView {
 
 // ProjectInputMatchesURI is NativePluginSource.ProjectInputMatchesURI.
 func (view *projectInputView) ProjectInputMatchesURI(uri string) bool {
-  location, ok := filePathFromURI(uri)
-  return ok && view.probes.snapshotMatches(view.snapshot, location)
+  location, err := pathidentity.FromURI(uri)
+  return err == nil && view.probes.snapshotMatches(view.snapshot, location)
 }
 
 // ProjectInputOwnersForURI is NativePluginSource.ProjectInputOwnersForURI.
 func (view *projectInputView) ProjectInputOwnersForURI(uri string) []string {
-  location, ok := filePathFromURI(uri)
-  if !ok {
+  location, err := pathidentity.FromURI(uri)
+  if err != nil {
     return nil
   }
   owners := []string{}
@@ -67,8 +69,8 @@ func (view *projectInputView) ProjectInputOwnersForURI(uri string) []string {
 // ProjectInputReloadMatchesChange is
 // NativePluginSource.ProjectInputReloadMatchesChange.
 func (view *projectInputView) ProjectInputReloadMatchesChange(uri string, _ *int) bool {
-  location, ok := filePathFromURI(uri)
-  if !ok {
+  location, err := pathidentity.FromURI(uri)
+  if err != nil {
     return false
   }
   snapshot, probes := view.snapshot, view.probes

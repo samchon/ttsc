@@ -17,6 +17,8 @@ import (
   "time"
   "unicode/utf16"
   "unicode/utf8"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/pathidentity"
 )
 
 // ErrCommandNotHandled is returned by PluginSource.ExecuteCommand for commands
@@ -1187,7 +1189,7 @@ func (p *Proxy) completeFormattingRequest(request context.Context, finish func()
   // overloaded as the no-buffer sentinel: a cache hit always yields
   // hasContent=true even when the buffer is "".
   if !hasContent {
-    if file, fileOK := filePathFromURI(uri); fileOK {
+    if file, err := pathidentity.FromURI(uri); err == nil {
       if disk, err := os.ReadFile(file); err == nil {
         // Preserve the existing disk-fallback behavior: pipe the disk bytes
         // via stdin so the sidecar formats exactly what the proxy read.
@@ -1350,7 +1352,7 @@ func (p *Proxy) lockEditReply(observation *editObservation) {
 // for the editor, live buffers and documents outside the file scheme.
 func editKey(uri string) string {
   if len(uri) >= 5 && strings.EqualFold(uri[:5], "file:") {
-    if path, ok := filePathFromURI(uri); ok {
+    if path, err := pathidentity.FromURI(uri); err == nil {
       return projectInputFileURI(path)
     }
   }
@@ -1604,9 +1606,9 @@ func (p *Proxy) shownURILocked(uri string) string {
 // in the case of letters alone do so when the file system says it, because a
 // folder can distinguish case on every platform.
 func namesSameFile(left string, right string) bool {
-  leftPath, leftOK := filePathFromURI(left)
-  rightPath, rightOK := filePathFromURI(right)
-  if !leftOK || !rightOK || !strings.EqualFold(leftPath, rightPath) {
+  leftPath, leftErr := pathidentity.FromURI(left)
+  rightPath, rightErr := pathidentity.FromURI(right)
+  if leftErr != nil || rightErr != nil || !strings.EqualFold(leftPath, rightPath) {
     return false
   }
   if leftPath == rightPath {
@@ -2168,8 +2170,8 @@ func (p *Proxy) describesUnsavedTextLocked(uri string, version *int) bool {
 }
 
 func documentTextMatchesDisk(uri string, text string) bool {
-  file, ok := filePathFromURI(uri)
-  if !ok {
+  file, err := pathidentity.FromURI(uri)
+  if err != nil {
     return false
   }
   disk, err := os.ReadFile(file)
@@ -2181,29 +2183,6 @@ func documentTextMatchesDisk(uri string, text string) bool {
   // then misclassify an unedited file as dirty and suppress plugin diagnostics
   // until the first save, so a single leading BOM is dropped from both sides.
   return strings.TrimPrefix(string(disk), utf8BOM) == strings.TrimPrefix(text, utf8BOM)
-}
-
-func filePathFromURI(raw string) (string, bool) {
-  parsed, err := url.Parse(raw)
-  if err != nil || parsed.Scheme != "file" {
-    return "", false
-  }
-  path := parsed.Path
-  // RFC 8089 gives localhost the same local meaning as an absent authority.
-  if parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost") {
-    path = "//" + parsed.Host + path
-  }
-  if path == "" {
-    return "", false
-  }
-  if os.PathSeparator == '\\' && strings.HasPrefix(path, "/") && len(path) >= 3 && path[2] == ':' {
-    path = path[1:]
-  }
-  abs, err := filepath.Abs(path)
-  if err != nil {
-    return "", false
-  }
-  return abs, true
 }
 
 func (p *Proxy) nextDiagnosticsGenerations(uri string) (uint64, uint64) {
@@ -3164,7 +3143,7 @@ func externalWatchedChangeRetainsProgram(
   if uri == "" || changeType == nil || isProjectConfigURI(uri) {
     return false
   }
-  if _, ok := filePathFromURI(uri); !ok {
+  if _, err := pathidentity.FromURI(uri); err != nil {
     return false
   }
   switch *changeType {
@@ -3183,8 +3162,8 @@ func externalWatchedChangeRetainsProgram(
 }
 
 func watchedURIIsPackageJSON(uri string) bool {
-  location, ok := filePathFromURI(uri)
-  return ok && strings.EqualFold(filepath.Base(location), "package.json")
+  location, err := pathidentity.FromURI(uri)
+  return err == nil && strings.EqualFold(filepath.Base(location), "package.json")
 }
 
 func watchedURIHasProgramInputExtension(uri string) bool {
@@ -3197,8 +3176,8 @@ func watchedURIHasProgramInputExtension(uri string) bool {
       return false
     }
   }
-  location, ok := filePathFromURI(uri)
-  return ok && isProgramInputExtension(filepath.Ext(location))
+  location, err := pathidentity.FromURI(uri)
+  return err == nil && isProgramInputExtension(filepath.Ext(location))
 }
 
 func isProgramInputExtension(ext string) bool {
