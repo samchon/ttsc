@@ -541,7 +541,8 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
     ],
     [
       "one Go name twice",
-      plugins("a-b", "a_b"),
+      // The names are compared once the whole evaluation was accepted.
+      { ...plugins("a-b", "a_b"), environment: { reads: [] } },
       /contributor namespaces collide after Go normalization: "a-b", "a_b" all normalize to "a_b"/,
     ],
     ["a relative base", request([config, "base.ts"], "base.ts"), malformedBase],
