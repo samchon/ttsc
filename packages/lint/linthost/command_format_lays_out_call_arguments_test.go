@@ -1,6 +1,9 @@
 package linthost
 
-import "testing"
+import (
+  "strings"
+  "testing"
+)
 
 // TestCommandFormatLaysOutCallArguments verifies which argument of a call stays
 // on the line of its parenthesis and which calls put every argument on its own
@@ -506,13 +509,20 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
       broken = callee + "(\n  " + description + ",\n  " + callback + " {\n    run();\n  },\n  " + rest + ",\n);\n"
       rest = ", " + rest
     }
+    name := callee + description[:1] + callback + rest
     src := callee + "(" + description + ", " + callback + " {\n  run();\n}" + rest + ");\n"
     want := broken
     if hugs {
       // No edit widens the widest line, so an exploded call would stay.
-      src, want = callee+"("+description+", "+callback+" { run(); }"+rest+");\n", src
+      src = callee + "(" + description + ", " + callback + " { run(); }" + rest + ");\n"
+      // The arguments stay, so the path of the callee breaks: before its last
+      // name, and only behind a name that is a path itself.
+      if last := strings.LastIndex(callee, "."); strings.Count(callee, ".") > 1 {
+        callee = callee[:last] + "\n  " + callee[last:]
+      }
+      want = callee + "(" + description + ", " + callback + " {\n  run();\n}" + rest + ");\n"
     }
-    cases = append(cases, formatCase{name: callee + description[:1] + callback + rest, src: src, want: want})
+    cases = append(cases, formatCase{name: name, src: src, want: want})
   }
   for _, callee := range []string{
     "it", "it.only", "it.skip", "describe", "describe.only", "describe.skip", "test", "test.only", "test.skip",
