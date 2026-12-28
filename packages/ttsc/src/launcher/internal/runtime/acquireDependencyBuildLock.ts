@@ -24,6 +24,12 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * under the lock that may block this thread for minutes and must not lose the
  * lock, as deleting a tree does. A compile may lose it.
  *
+ * The daily collection removes a lock directory nobody used for long. When it
+ * does so right after `prepare`, the answer is `null` as well, and the caller
+ * finds the lock free and asks again (samchon/ttsc#3910).
+ *
+ * @param lockDir The lock's directory.
+ * @param prepare Makes that directory exist.
  * @evidence contracts/common.md#principled-implementation The lock root and retirement directory refuse existing aliases before allocation. A private candidate contains its generation and owner before rename publishes current; a nonempty held directory prevents replacement.
  * @evidence contracts/common.md#clear-and-simple-design Candidate preparation, native rename publication and finally removal attempts define one acquisition operation; layout, signs of life and contention classification use shared owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Acquisition uses a real atomic filesystem boundary rather than an empty-owner window, fixture schedule or ignored unexpected error.
@@ -37,11 +43,17 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  */
 export function acquireDependencyBuildLock(
   lockDir: string,
+  prepare: (lockDir: string) => void = ensureDependencyLockRoot,
 ): DependencyBuildLockLease | null {
-  ensureDependencyLockRoot(lockDir);
+  prepare(lockDir);
   const generation = DependencyBuildGeneration.newDependencyGeneration();
   const candidateDir = path.join(lockDir, `candidate-${generation}`);
-  fs.mkdirSync(candidateDir);
+  try {
+    fs.mkdirSync(candidateDir);
+  } catch (error) {
+    if (RuntimeFilesystem.isMissingPathError(error)) return null;
+    throw error;
+  }
   try {
     fs.writeFileSync(
       path.join(
