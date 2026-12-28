@@ -82,8 +82,8 @@ import { publishHostInputs } from "./publishHostInputs";
  *
  * @evidenceExclude contracts/portability.md#os-neutral-implementation This namespace grouping has no independent native representation; selected operations acknowledge environment, filesystem and process boundaries individually.
  * @evidenceExclude contracts/performance.md#efficient-algorithms Each selected phase/command function owns its processing strategy; grouping those operations introduces no algorithm.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work The namespace owns no cached selection; resolved context reuse belongs to its operations and the watch session.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No persistent resource is acquired by this namespace; synchronous commands and resident sessions have separate owners.
+ * @evidence contracts/performance.md#reuse-equivalent-work The namespace keeps one effective-option answer for each selection and shares it while the question stays equal. The watch session owns the reuse of a resolved context.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The selection is a weak key, so its answer goes with it and a new question replaces it. Synchronous commands and resident sessions have separate owners.
  */
 export namespace BuildExecution {
   function runtimeState(): typeof RuntimeIncrementalState {
@@ -208,7 +208,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Supplied executable selections are preserved without guessing capabilities, launching a substitute producer or mutating the global environment.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the required fresh layered environment, caller ownership, batch marker policy and the separation of runtime discovery from protocol publication.
    * @evidence contracts/portability.md#os-neutral-implementation SidecarEnvironment preserves native Windows name identity and POSIX spelling; executable values are supplied native paths rather than shell commands.
-   * @evidence contracts/performance.md#efficient-algorithms Protocol channel reads/writes include Windows environment-name scans and key-text costs. Transform-stage publication also filters P native plugins and projects/JSON-serializes linked config/name/stage values with ordinary JSON conversion/error semantics. No capability subprocess or extra environment-layer merge is performed by this composer.
+   * @evidence contracts/performance.md#efficient-algorithms The channels index the environment names once on Windows, and each read or write is one lookup there and elsewhere. The call also reads the selected response files again to refuse a changed selection. Transform-stage publication also filters P native plugins and projects/JSON-serializes linked config/name/stage values with ordinary JSON conversion/error semantics. No capability subprocess or extra environment-layer merge is performed by this composer.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Invocation-owned writes apply to current mutable caller state rather than a reusable producer computation.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The supplied environment remains caller-owned and is returned without retaining it or acquiring a child process.
    */
@@ -1481,12 +1481,12 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#clear-and-simple-design One synchronous compiler boundary composes diagnostics/threading and delegates normalization, serving all independent check operations.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Supported compiler options express the check contract without intercepting writes or replacing compiler APIs; spawn errors remain errors.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains the no-emit use and load-bearing argument precedence.
-   * @evidence contracts/portability.md#os-neutral-implementation spawnNative uses the selected executable, separate argv and project cwd; environment composition handles native variable aliases and output text decoding is explicit UTF-8.
-   * @evidence contracts/performance.md#efficient-algorithms One argv composition includes delegated option-presence classification, threading/isolation text and argument copies. Environment composition only layers variables; the compiler reads no Node selection, so no runtime capability probe precedes the launch (#1726). Complete capture/decoding and diagnostic normalization follow. Work/storage depend on argument/env/path/report bytes and native child work, without an asserted measured cost ranking.
+   * @evidence contracts/portability.md#os-neutral-implementation spawnNative uses the selected executable, separate argv and the folder the compiler arguments belong to; environment composition handles native variable aliases and output text decoding is explicit UTF-8.
+   * @evidence contracts/performance.md#efficient-algorithms One argv composition includes delegated option-presence classification, threading/isolation text and argument copies. Environment composition only layers variables; the compiler reads no Node selection, so no runtime capability probe precedes the launch (#1726). Complete capture/decoding and diagnostic normalization follow. Work/storage depend on argument/env/path/report bytes and native child work, without an asserted measured cost ranking. A partial file list that the result cannot prove whole costs one more compiler command.
    *
    * @evidence contracts/performance.md#reuse-equivalent-work A watch check supplies the environment reader it used to report options. Independent commands take their own snapshot.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous compiler call has no timeout or output-byte ceiling supplied here. Output/diagnostic records transfer to the caller; delegated file capture attempts cleanup with suppressed errors, so native release and inherited descendants are not certified by returning.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The synchronous compiler call has no timeout or output-byte ceiling supplied here. Output/diagnostic records transfer to the caller. An installed compiler is captured through pipes; a wrapper is captured through files, whose cleanup suppresses its errors. Returning certifies no release of an inherited descendant.
    */
   export function runTsgo(
     execution: ReturnType<typeof resolveExecutionContext>,
@@ -2571,7 +2571,7 @@ export namespace BuildExecution {
    *
    * @evidence contracts/performance.md#reuse-equivalent-work Commands run independently. A translated report replaces the watch's proof for this Program, so a later failed compiler run can repeat the same list.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Timing lines stay in the build-owned ledger and returned diagnostic/output records transfer to the caller. No timeout or output ceiling is supplied here; delegated capture cleanup is best effort and does not certify native descendant release. This wrapper stores no child handle or historical result.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Timing lines stay in the build-owned ledger and returned diagnostic/output records transfer to the caller. No timeout or output ceiling is supplied here; delegated capture cleanup is best effort and does not certify native descendant release. The private directory of a requested file list is removed before the result returns. This wrapper stores no child handle or historical result.
    */
   export function runNativePluginCommand(
     plugin: ITtscLoadedNativePlugin,
