@@ -72,8 +72,10 @@ func TestPluginInvocationOutputOwnership(t *testing.T) {
 
   t.Run("captures normal and registered child output", func(t *testing.T) {
     childRelease := make(chan struct{})
-    result := make(chan host.APIResult, 1)
     plugin := invocationPlugin{name: "child", run: func(invocation *host.PluginInvocation) int {
+      // The child writes only after the last statement of Run, so its output is
+      // lost unless InvokePlugin waits for it.
+      defer close(childRelease)
       fmt.Fprint(invocation.Stdout, "parent")
       if !invocation.Go(func(context.Context) {
         <-childRelease
@@ -83,11 +85,7 @@ func TestPluginInvocationOutputOwnership(t *testing.T) {
       }
       return 7
     }}
-    go func() {
-      result <- host.InvokePlugin(context.Background(), plugin, "build", []string{"one"})
-    }()
-    close(childRelease)
-    got := <-result
+    got := host.InvokePlugin(context.Background(), plugin, "build", []string{"one"})
     if got.Code != 7 || got.Stdout != "parent" || got.Stderr != "child" {
       t.Fatalf("unexpected result: %#v", got)
     }
