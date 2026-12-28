@@ -21,8 +21,8 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  * 1. Remove a free lock and one of a killed holder: nothing of them is left.
  * 2. Keep a lock that is held, whose history somebody can use, whose key is in
  *    use, or that is not there. A holder that stood still for forty days keeps
- *    its signs of life. An unpublished generation of that age goes, and a recent
- *    one stays.
+ *    its signs of life. An unpublished generation of that age goes, and a
+ *    recent one stays.
  * 3. Let a user come and go between the two checks, and let another process take
  *    the lock over from the removal. Both locks stay, and the second one stays
  *    held.
@@ -34,8 +34,9 @@ import { AuthoredLock } from "../../internal/AuthoredLock";
  *    open file, so it is closed and removed before.
  * 7. Let a holder give its lock back together with the directory. It takes the
  *    lock no second time. The directory stays when a former generation is in
- *    use, when a successor holds the lock, and when the move is refused, and only
- *    the successor keeps the lock then. A lock that remains held is an error.
+ *    use, when a successor holds the lock, and when the move is refused, and
+ *    only the successor keeps the lock then. A lock that remains held is an
+ *    error.
  *
  * @evidence contracts/testing.md#behavioral-verification The production removal runs over real directories. The other process acts in the check or the operation that the case names.
  * @evidence contracts/testing.md#independent-expectations The case holds or frees each lock itself, so it knows who needs the directory.

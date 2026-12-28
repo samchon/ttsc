@@ -29,8 +29,8 @@ import type { LockFiles } from "./LockFiles";
  *
  * A generation is freed by one rename as well, to `retired/<generation>`. Two
  * processes can be late with that rename: a holder that lost its lock, and
- * another one inside {@link reclaim}. As long as the old generation stands in the
- * history, their rename finds its place taken and cannot free the lock of a
+ * another one inside {@link reclaim}. As long as the old generation stands in
+ * the history, their rename finds its place taken and cannot free the lock of a
  * successor. It therefore stays until both are done, and no longer: `release`
  * tells that the holder is, and whoever reclaims is recorded inside the
  * generation for the length of that call. A process that stops there stays
@@ -192,8 +192,8 @@ export class DirectoryLock {
    * A holder without a usable owner record names nobody who could be asked. It
    * is judged like one of another process table, by its signs of life.
    *
-   * @returns `"invalid"` with its reason when the place is no ordinary directory
-   *   or could not be read for another reason than its absence.
+   * @returns `"invalid"` with its reason when the place is no ordinary
+   *   directory or could not be read for another reason than its absence.
    * @evidence contracts/common.md#principled-implementation Every answer about a holder is confirmed by its generation afterwards, so a successor never inherits it.
    * @evidence contracts/common.md#clear-and-simple-design `LockRecord` reads, `LockHolder` judges, and this joins the two into four answers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable record and an inconclusive probe keep the holder.
@@ -262,8 +262,9 @@ export class DirectoryLock {
    * Free the lock of a holder that {@link inspect} found abandoned.
    *
    * @param generation The generation of that observation.
-   * @returns `"retired"` when this call freed it, `"changed"` when the generation
-   *   no longer holds the lock, or `"busy"` when it could not be moved now.
+   * @returns `"retired"` when this call freed it, `"changed"` when the
+   *   generation no longer holds the lock, or `"busy"` when it could not be
+   *   moved now.
    * @throws When the system refuses the move for another reason.
    * @evidence contracts/common.md#principled-implementation This process is recorded inside the generation before it confirms that the generation stands. A generation that another one retires meanwhile takes the record along, and its place in the history then refuses the late rename of this call.
    * @evidence contracts/common.md#clear-and-simple-design Record, move and withdrawal are one call, so no caller has to remember that it may still act.
@@ -297,7 +298,8 @@ export class DirectoryLock {
    *
    * @param lease What {@link acquire} returned.
    * @returns Whether this call freed the lock. False when a waiter took it from
-   *   this holder, or, with `contention: "report"`, when it could not be moved.
+   *   this holder, or, with `contention: "report"`, when it could not be
+   *   moved.
    * @throws When the lock is still held by this generation, or the system
    *   refuses the move.
    * @evidence contracts/common.md#principled-implementation The holder is done, so its generation leaves the history unless another process is inside its own recovery of it. The completion record tells that to later collections.
@@ -331,12 +333,12 @@ export class DirectoryLock {
    * Take from the lock what ended processes left in it: the generation of a
    * killed holder, the history and files that were never published.
    *
-   * Ordinarily the next user recovers a lock. One that is never used again needs
-   * this, before its directory can go. It never throws, since a collection must
-   * not fail what started it.
+   * Ordinarily the next user recovers a lock. One that is never used again
+   * needs this, before its directory can go. It never throws, since a
+   * collection must not fail what started it.
    *
-   * @returns `"empty"` when no former holder and nobody inside `reclaim` is left.
-   *   The lock itself may be held, also by the caller.
+   * @returns `"empty"` when no former holder and nobody inside `reclaim` is
+   *   left. The lock itself may be held, also by the caller.
    * @evidence contracts/common.md#principled-implementation It takes what the next user would take, by the same observation. An age counts only where the use allows it.
    * @evidence contracts/common.md#clear-and-simple-design Recovery, leftovers and history are three calls to their owners.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What cannot be proven to be over is kept and told.
@@ -380,9 +382,9 @@ export class DirectoryLock {
    * The lock is taken as for work and given up by {@link discard}, so a
    * contender meanwhile finds it held.
    *
-   * @param unused Whether what the lock protects is gone. It is asked before the
-   *   lock is taken, and again after it, since a user can have come and gone in
-   *   between.
+   * @param unused Whether what the lock protects is gone. It is asked before
+   *   the lock is taken, and again after it, since a user can have come and
+   *   gone in between.
    * @returns Whether the directory was removed. A refusal of any kind leaves it
    *   to a later pass.
    * @evidence contracts/common.md#principled-implementation The directory goes only while this process holds it and nobody needs its key, so nobody loses a lock.
@@ -425,9 +427,9 @@ export class DirectoryLock {
    * killed after the rename leaves has the name of an unpublished candidate and
    * ends as one (`removeLockLeftovers`).
    *
-   * The directory stays when somebody can still act on a former generation, when
-   * this holder lost the lock, or when the system refuses the move. The lock is
-   * then released as usual.
+   * The directory stays when somebody can still act on a former generation,
+   * when this holder lost the lock, or when the system refuses the move. The
+   * lock is then released as usual.
    *
    * The file that proves this holder alive stays open until the directory is
    * aside (samchon/ttsc#2909). Windows moves no directory with an open file in
@@ -467,7 +469,7 @@ export class DirectoryLock {
       this.release(lease);
       return false;
     }
-    LockHolder.drop(aside, generation, files);
+    if (platform !== "win32") LockHolder.drop(aside, generation, files);
     try {
       files.rmSync(aside, { force: true, recursive: true });
       return true;
@@ -821,9 +823,9 @@ export namespace DirectoryLock {
     label: string;
 
     /**
-     * Create the parent of the directory again when it was removed. It is called
-     * at most three times for one acquisition. Without it that is an error,
-     * unless the lock is `unmarked`.
+     * Create the parent of the directory again when it was removed. It is
+     * called at most three times for one acquisition. Without it that is an
+     * error, unless the lock is `unmarked`.
      *
      * @evidence contracts/common.md#principled-implementation Only the caller knows how the folder around the lock is made.
      * @evidence contracts/common.md#clear-and-simple-design It takes and returns nothing.
@@ -863,8 +865,8 @@ export namespace DirectoryLock {
     contention?: "wait" | "report";
 
     /**
-     * Age of the last sign at which `collect` takes a lock in one look, for work
-     * that may run twice. No age counts by default.
+     * Age of the last sign at which `collect` takes a lock in one look, for
+     * work that may run twice. No age counts by default.
      */
     forgottenMs?: number;
 
