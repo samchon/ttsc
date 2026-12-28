@@ -30,6 +30,7 @@ func TestAnswersCombineAsOneFilesystemState(t *testing.T) {
     states      []string
   }
   entries := func(files ...string) *Entries { return &Entries{Directories: []string{}, Files: files} }
+  folder := &Entries{Directories: []string{"a"}, Files: []string{}}
   answers := []answer{
     {"a file exists", "file", Observation{FileExists: new(true)}, []string{"file"}},
     {"no file exists", "file", Observation{FileExists: new(false)}, []string{"directory", "missing"}},
@@ -42,7 +43,9 @@ func TestAnswersCombineAsOneFilesystemState(t *testing.T) {
     {"text", "read", Observation{ReadFile: &Read{OK: true, Hash: "a"}}, []string{"file"}},
     {"no text", "read", Observation{ReadFile: &Read{}}, []string{"file", "directory", "missing"}},
     {"members", "entries", Observation{AccessibleEntries: entries("a.ts")}, []string{"directory"}},
-    {"no members", "entries", Observation{AccessibleEntries: entries()}, []string{"file", "directory", "missing"}},
+    {"a member directory", "entries", Observation{AccessibleEntries: folder}, []string{"directory"}},
+    {"a linked member", "entries", Observation{AccessibleEntries: folder, DirectoryLinks: []string{"a"}}, []string{"directory"}},
+    {"no members","entries", Observation{AccessibleEntries: entries()}, []string{"file", "directory", "missing"}},
   }
   for _, left := range answers {
     for _, right := range answers {

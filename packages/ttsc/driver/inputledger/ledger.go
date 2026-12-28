@@ -113,7 +113,7 @@ func (l *Ledger) FileExists(file tspath.RootedFilePath) bool {
   if exists {
     observation.Realpath = l.physical(path)
   }
-  l.observe(path, Held{Observation: observation, NoFile: !exists})
+  l.Observe(string(path), observation)
   return exists
 }
 
@@ -148,7 +148,7 @@ func (l *Ledger) ReadFile(file tspath.RootedFilePath) (string, bool) {
   if read.OK {
     observation.Realpath = l.physical(path)
   }
-  l.observe(path, Held{Observation: observation})
+  l.Observe(string(path), observation)
   return contents, read.OK
 }
 
@@ -191,7 +191,7 @@ func (l *Ledger) DirectoryExists(directory tspath.RootedDirectoryPath) bool {
   if exists {
     observation.Realpath = l.physical(path)
   }
-  l.observe(path, Held{Observation: observation, NoDirectory: !exists})
+  l.Observe(string(path), observation)
   return exists
 }
 
@@ -207,7 +207,7 @@ func (l *Ledger) DirectoryExists(directory tspath.RootedDirectoryPath) bool {
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The ledger documents what it retains.
 func (l *Ledger) GetAccessibleEntries(directory tspath.RootedDirectoryPath) vfs.Entries {
   entries := l.FS.GetAccessibleEntries(directory)
-  l.observe(tspath.RootedPath(directory), Held{Observation: ObserveListing(entries)})
+  l.Observe(string(directory), ObserveListing(entries))
   return entries
 }
 
@@ -233,7 +233,7 @@ func (l *Ledger) Stat(path tspath.RootedPath) vfs.FileInfo {
     }
     observation.Realpath = l.physical(path)
   }
-  l.observe(path, Held{Observation: observation})
+  l.Observe(string(path), observation)
   return info
 }
 
@@ -249,7 +249,7 @@ func (l *Ledger) Stat(path tspath.RootedPath) vfs.FileInfo {
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The ledger documents what it retains.
 func (l *Ledger) Realpath(path tspath.RootedPath) tspath.RootedPath {
   realpath := l.FS.Realpath(path)
-  l.observe(path, Held{Observation: Observation{Realpath: observeRealpath(string(realpath))}})
+  l.Observe(string(path), Observation{Realpath: observeRealpath(string(realpath))})
   return realpath
 }
 
@@ -273,13 +273,30 @@ func (l *Ledger) key(path string) string {
   return pathidentity.CompilerKey(path, l.policy)
 }
 
-func (l *Ledger) observe(rooted tspath.RootedPath, next Held) {
-  path := string(rooted)
-  next.Key = l.key(path)
-  if next.Key == "" {
+// Observe keeps an answer about path that the caller got elsewhere, under the
+// rules of the ledger's own answers. A path that is not absolute is left out.
+//
+// @evidence contracts/common.md#principled-implementation An input that was read beside the compiler belongs to the same proof, and a contradiction with a compiler's answer must show.
+// @evidence contracts/common.md#clear-and-simple-design The questions of the file system keep their answers through this method too, so there is one rule for both.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Only the given answers are kept. The others about path stay unasked.
+// @evidence contracts/common.md#meaningful-documentation The comment states whose answer it is, the rules and the path that is left out.
+// @evidence contracts/portability.md#os-neutral-implementation The native rule decides whether a path is absolute, and the spelling stays native.
+// @evidence contracts/performance.md#efficient-algorithms One key and one merge, and a second pair for a text that was read through a link.
+// @evidence contracts/performance.md#reuse-equivalent-work A text joins its physical path, so its other names need no second read.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The ledger documents what it retains.
+func (l *Ledger) Observe(path string, observation Observation) {
+  key := l.key(path)
+  if key == "" {
     return
   }
-  next.Path = filepath.Clean(path)
+  denied := func(answer *bool) bool { return answer != nil && !*answer }
+  next := Held{
+    Key:         key,
+    Path:        filepath.Clean(path),
+    Observation: observation,
+    NoFile:      denied(observation.FileExists),
+    NoDirectory: denied(observation.DirectoryExists),
+  }
   l.mu.Lock()
   defer l.mu.Unlock()
   l.merge(next)

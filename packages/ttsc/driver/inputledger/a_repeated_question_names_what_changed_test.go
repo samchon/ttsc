@@ -21,13 +21,17 @@ func TestARepeatedQuestionNamesWhatChanged(t *testing.T) {
   members := func(links []string, directories ...string) Observation {
     return Observation{DirectoryLinks: links, AccessibleEntries: &Entries{Directories: directories, Files: []string{}}}
   }
+  file := Observation{AccessibleEntries: &Entries{Directories: []string{}, Files: []string{"alpha"}}}
   for _, row := range []struct {
     name          string
     first, second Observation
     want          Failure
   }{
     {"a new member", members(nil, "alpha"), members(nil, "alpha", "beta"), FailureAccessibleEntriesChanged},
+    {"another file", file, Observation{AccessibleEntries: &Entries{Directories: []string{}, Files: []string{"beta"}}}, FailureAccessibleEntriesChanged},
+    {"a file that became a directory", file, members(nil, "alpha"), FailureAccessibleEntriesChanged},
     {"a member that became a link", members([]string{}, "alpha"), members([]string{"alpha"}, "alpha"), FailureAccessibleEntriesChanged},
+    {"unknown links beside none", members(nil, "alpha"), members([]string{}, "alpha"), FailureAccessibleEntriesChanged},
     {"a new directory", Observation{DirectoryExists: new(false)}, Observation{DirectoryExists: new(true)}, FailureDirectoryExistsChanged},
     {"a new file", Observation{FileExists: new(false)}, Observation{FileExists: new(true)}, FailureFileExistsChanged},
     {"a read that succeeds later", Observation{ReadFile: &Read{}}, Observation{ReadFile: &Read{OK: true, Hash: "a"}}, FailureContentChanged},

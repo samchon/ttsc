@@ -104,7 +104,7 @@ func TestInputObservationFollowsLinksAndRenewals(t *testing.T) {
   // A resolver asks whether the kept path is a directory, too.
   observed.DirectoryExists(shimtspath.RootedDirectoryPath(root + "/link.ts"))
   replaced := observed.Renew(configured)
-  if kept, before := observed.Paths(), replaced.Paths();!slices.Equal(kept, []string{native("link.ts")}) || !slices.Equal(before, []string{native("link.ts"), native("b.ts")}) {
+  if kept, before := observed.Paths(), replaced.Paths(); !slices.Equal(kept, []string{native("link.ts")}) || !slices.Equal(before, []string{native("link.ts"), native("b.ts")}) {
     t.Errorf("a renewal kept %q of %q", kept, before)
   }
   expect("a kept link", observed, map[string]string{"link.ts": "a", "a.ts": "a"})
@@ -122,7 +122,7 @@ func TestInputObservationFollowsLinksAndRenewals(t *testing.T) {
   observed = replaced
   replaced = observed.Renew(nil)
   observed.Adopt([]string{native("link.ts")}, replaced)
-  if adopted := observed.Paths();!slices.Equal(adopted, []string{native("link.ts")}) {
+  if adopted := observed.Paths(); !slices.Equal(adopted, []string{native("link.ts")}) {
     t.Errorf("an adoption took %q", adopted)
   }
   expect("an adopted link", observed, map[string]string{"link.ts": "a", "a.ts": "a"})
