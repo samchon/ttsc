@@ -118,6 +118,12 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     // A parameter or a type parameter of the same name is not the import.
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; const c = (A: 1) => f(A);", []string{"import { A } from 'a';"}},
     {"typescript/consistent-type-imports", "import { A } from 'a'; type B<A> = A;", nil},
+    // A nearer declaration hides only the names of its own meaning.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { const A = 1; let c: A.B, d: A; }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; function b() { interface A {} let c: A.B; }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace B { namespace A { type C = 1; } f(A); }", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; namespace B { namespace A { type C = 1; } let c: A.C; }", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; namespace B { class A {} namespace A { export type C = 1; } let c: A.C; }", nil},
     // A decorator and a computed name stand outside what they belong to, and
     // their types are no part of a signature.
     {"typescript/consistent-type-imports", "import { A } from 'a'; @b<A>() class C<A> {}", []string{"import { A } from 'a';"}},

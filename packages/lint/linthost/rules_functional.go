@@ -586,7 +586,7 @@ func (functionalNoTryStatements) Check(ctx *Context, node *shimast.Node) {
 func (functionalPreferImmutableTypes) Check(ctx *Context, node *shimast.Node) {
   opts, _ := functionalPreferImmutableTypesOptionsCache.getForContext(ctx)
   typeNode := declarationTypeNode(node)
-  if typeNode == nil || !functionalMutableType(typeNode) {
+  if typeNode == nil || !functionalMutableType(ctx, typeNode) {
     return
   }
   if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, identifierText(node.Name())) ||
@@ -613,7 +613,7 @@ func (functionalPreferReadonlyType) Check(ctx *Context, node *shimast.Node) {
   if opts.AllowMutableReturnType && isFunctionLikeReturnTypePosition(node) {
     return
   }
-  if opts.IgnoreCollections && isFunctionalCollectionTypeNode(node) {
+  if opts.IgnoreCollections && isFunctionalCollectionTypeNode(ctx, node) {
     return
   }
   switch node.Kind {
@@ -632,7 +632,7 @@ func (functionalPreferReadonlyType) Check(ctx *Context, node *shimast.Node) {
       ctx.Report(node, "Only readonly tuples allowed.")
     }
   case shimast.KindTypeReference:
-    if isMutableTypeReference(node) && !isHeritageType(node) {
+    if isMutableTypeReference(ctx, node) && !isHeritageType(node) {
       if functionalShouldIgnore(ctx, opts.functionalPatternOptions, node, functionalIdentifierTexts(node)...) {
         return
       }
@@ -738,7 +738,7 @@ func (functionalReadonlyType) Check(ctx *Context, node *shimast.Node) {
   }
   switch node.Kind {
   case shimast.KindTypeReference:
-    if prefer == "keyword" && !isHeritageType(node) && readsGlobalType(node, "ReadonlyArray") != "" {
+    if prefer == "keyword" && !isHeritageType(node) && readsGlobalType(ctx, node, "ReadonlyArray") != "" {
       ctx.Report(node, "Use the readonly keyword instead of ReadonlyArray<T>.")
     }
   case shimast.KindTypeOperator:
@@ -760,7 +760,7 @@ func (functionalTypeDeclarationImmutability) Check(ctx *Context, node *shimast.N
   if !functionalDeclarationRuleApplies(ctx, opts, name) {
     return
   }
-  if functionalDeclarationIsMutable(node) {
+  if functionalDeclarationIsMutable(ctx, node) {
     ctx.Report(node, "Type declaration should only expose readonly members and immutable property types.")
   }
 }
@@ -950,7 +950,7 @@ func functionalIdentifierTexts(node *shimast.Node) []string {
 // changed. It reads the types that value may have, and not the parameters and
 // results of a function type or the arguments of a named type: a value of those
 // types does not hold them.
-func functionalMutableType(node *shimast.Node) bool {
+func functionalMutableType(ctx *Context, node *shimast.Node) bool {
   if node == nil || isReadonlyTypeNode(node) {
     return false
   }
@@ -958,16 +958,16 @@ func functionalMutableType(node *shimast.Node) bool {
   case shimast.KindArrayType, shimast.KindTupleType:
     return true
   case shimast.KindTypeReference:
-    return isMutableTypeReference(node)
+    return isMutableTypeReference(ctx, node)
   case shimast.KindTypeLiteral:
-    return functionalMembersAreMutable(node)
+    return functionalMembersAreMutable(ctx, node)
   case shimast.KindMappedType:
-    return functionalMutableType(node.AsMappedTypeNode().Type)
+    return functionalMutableType(ctx, node.AsMappedTypeNode().Type)
   case shimast.KindConditionalType:
     conditional := node.AsConditionalTypeNode()
-    return functionalMutableType(conditional.TrueType) || functionalMutableType(conditional.FalseType)
+    return functionalMutableType(ctx, conditional.TrueType) || functionalMutableType(ctx, conditional.FalseType)
   case shimast.KindUnionType, shimast.KindIntersectionType, shimast.KindParenthesizedType:
-    return node.ForEachChild(functionalMutableType)
+    return node.ForEachChild(func(child *shimast.Node) bool { return functionalMutableType(ctx, child) })
   default:
     return false
   }
@@ -1056,30 +1056,30 @@ func functionalIgnoreClassSkips(option interface{}, node *shimast.Node) bool {
 
 // isFunctionalCollectionTypeNode reports whether `node` is an array, tuple, or
 // mutable built-in collection reference, the set `ignoreCollections` spares.
-func isFunctionalCollectionTypeNode(node *shimast.Node) bool {
+func isFunctionalCollectionTypeNode(ctx *Context, node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindArrayType, shimast.KindTupleType:
     return true
   case shimast.KindTypeReference:
-    return isMutableTypeReference(node)
+    return isMutableTypeReference(ctx, node)
   default:
     return false
   }
 }
 
-func isMutableTypeReference(node *shimast.Node) bool {
-  return readsGlobalType(node, "Array", "Map", "Set", "WeakMap", "WeakSet") != ""
+func isMutableTypeReference(ctx *Context, node *shimast.Node) bool {
+  return readsGlobalType(ctx, node, "Array", "Map", "Set", "WeakMap", "WeakSet") != ""
 }
 
 // functionalMembersAreMutable reports whether an interface or type literal has
 // a property or index signature without `readonly`, or one of a mutable type.
-func functionalMembersAreMutable(node *shimast.Node) bool {
+func functionalMembersAreMutable(ctx *Context, node *shimast.Node) bool {
   for _, member := range containerMembers(node) {
     if (member.Kind == shimast.KindPropertySignature || member.Kind == shimast.KindIndexSignature) &&
       !hasModifier(member, shimast.KindReadonlyKeyword) {
       return true
     }
-    if functionalMutableType(declarationTypeNode(member)) {
+    if functionalMutableType(ctx, declarationTypeNode(member)) {
       return true
     }
   }
@@ -1123,11 +1123,11 @@ func functionalPatternMatches(ctx *Context, pattern, name string) bool {
   return err == nil && re.MatchString(name)
 }
 
-func functionalDeclarationIsMutable(node *shimast.Node) bool {
+func functionalDeclarationIsMutable(ctx *Context, node *shimast.Node) bool {
   if node.Kind == shimast.KindInterfaceDeclaration {
-    return functionalMembersAreMutable(node)
+    return functionalMembersAreMutable(ctx, node)
   }
-  return functionalMutableType(node.Type())
+  return functionalMutableType(ctx, node.Type())
 }
 
 func init() {

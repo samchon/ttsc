@@ -260,7 +260,7 @@ func (noUnsafeFunctionType) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments}
 }
 func (noUnsafeFunctionType) Check(ctx *Context, node *shimast.Node) {
-  if readsGlobalType(node, "Function") == "" {
+  if readsGlobalType(ctx, node, "Function") == "" {
     return
   }
   ctx.Report(node, "The Function type is unsafe. Use a specific function type instead.")
@@ -276,19 +276,11 @@ func (noWrapperObjectTypes) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments}
 }
 func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
-  typeName := referencedTypeName(node)
-  name := identifierText(typeName)
-  primitive, ok := wrapperPrimitive(name)
-  if !ok {
+  name := readsGlobalType(ctx, node, "String", "Number", "Boolean", "Symbol", "BigInt", "Object")
+  if name == "" {
     return
   }
   message := "Use primitive type keywords instead of wrapper object types."
-  // An enclosing scope can introduce its own wrapper name. This AST-local
-  // policy also conservatively suppresses reporting beside same-named value or
-  // import bindings, without resolving their type meaning.
-  if scopeShadowsGlobalType(node, name) {
-    return
-  }
   // `Object` maps to `object` in ESLint's fix, but the semantics shift
   // enough (boxed object vs lower-case object type) that we surface the
   // diagnostic without a fix and leave the rewrite to the author. A heritage
@@ -297,33 +289,12 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, message)
     return
   }
-  pos, end := tokenRange(ctx.File, typeName)
+  pos, end := tokenRange(ctx.File, referencedTypeName(node))
   ctx.ReportFix(
     node,
     message,
-    TextEdit{Pos: pos, End: end, Text: primitive},
+    TextEdit{Pos: pos, End: end, Text: strings.ToLower(name)},
   )
-}
-
-// wrapperPrimitive maps a boxed object type name (e.g. "String") to its
-// primitive keyword equivalent (e.g. "string"). Returns ("", false) for
-// names that are not recognized wrapper types.
-func wrapperPrimitive(name string) (string, bool) {
-  switch name {
-  case "String":
-    return "string", true
-  case "Number":
-    return "number", true
-  case "Boolean":
-    return "boolean", true
-  case "Symbol":
-    return "symbol", true
-  case "BigInt":
-    return "bigint", true
-  case "Object":
-    return "object", true
-  }
-  return "", false
 }
 
 // preferLiteralEnumMember: computed enum members are harder to inspect.

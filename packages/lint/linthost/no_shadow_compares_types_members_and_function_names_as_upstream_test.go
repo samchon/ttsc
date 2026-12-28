@@ -62,6 +62,9 @@ func TestNoShadowComparesTypesMembersAndFunctionNamesAsUpstream(t *testing.T) {
     {rule, "enum A { A }", []string{"A"}},
     {rule, "enum A { B, C = A.B } enum D { B }", nil},
     {rule, "declare module 'm' { type A = 1; } type A = 1; declare global { type A = 2; }", nil},
+    // A namespace adds to the interface of its name and does not stand before it.
+    {rule, "type A = 1; namespace B { interface A {} namespace A { let b; } }", []string{"A"}},
+    {rule, "interface A {} namespace A { let b; } { type A = 1; }", []string{"A"}},
     {reader, "import assert from 'node:assert'; enum E { assert = 1, B = assert(x) }", nil},
     {reader, "import assert from 'node:assert'; enum E { B = assert(x) }", []string{"assert"}},
 

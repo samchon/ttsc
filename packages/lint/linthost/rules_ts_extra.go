@@ -525,7 +525,7 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
   }
   // Every function type extends `Function` anyway.
   if bases := heritageTypes(node); len(bases) > 1 ||
-    len(bases) == 1 && readsGlobalType(bases[0], "Function") == "" {
+    len(bases) == 1 && readsGlobalType(ctx, bases[0], "Function") == "" {
     return
   }
   if mergesWithType(ctx, node) {
@@ -791,29 +791,15 @@ func importedNameUses(ctx *Context) map[string]importedNameUse {
 // nearer to it. Such a declaration hides only the names of its own meaning: the
 // parameter in `(Foo: Foo) => Foo` is no type.
 func readsImport(ctx *Context, node *shimast.Node) bool {
-  name := identifierText(node)
-  switch parent := node.Parent; parent.Kind {
-  case shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments:
-    if namesType(node) {
-      return !typeBoundWithin(parent, ctx.File.AsNode(), name)
-    }
-  }
-  binding := lexicalScopesOf(ctx, node).bindingNamed(node, name)
+  binding := lexicalScopesOf(ctx, node).bindingMeaning(node, identifierText(node), meaningAskedBy(node), shimast.KindUnknown)
   if binding == nil {
     return true
   }
   switch binding.declaration.Kind {
   case shimast.KindImportClause, shimast.KindNamespaceImport, shimast.KindImportSpecifier:
     return true
-  case shimast.KindModuleDeclaration, shimast.KindEnumDeclaration, shimast.KindImportEqualsDeclaration:
-    return false
   }
-  // `Foo.Bar` in a type starts at a namespace, which no variable hides.
-  outer := node.Parent
-  for outer.Kind == shimast.KindQualifiedName {
-    outer = outer.Parent
-  }
-  return outer != node.Parent && outer.Kind != shimast.KindTypeQuery
+  return false
 }
 
 // namesType reports whether an identifier stands where only types are read:
@@ -917,7 +903,7 @@ func (arrayType) Check(ctx *Context, node *shimast.Node) {
   if isHeritageType(node) || len(node.TypeArguments()) != 1 {
     return
   }
-  switch readsGlobalType(node, "Array", "ReadonlyArray", "Readonly") {
+  switch readsGlobalType(ctx, node, "Array", "ReadonlyArray", "Readonly") {
   case "Array":
     ctx.Report(node, "Use 'T[]' instead of 'Array<T>'.")
   case "ReadonlyArray":
@@ -943,7 +929,7 @@ func (consistentIndexedObjectStyle) Visits() []shimast.Kind {
 }
 func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
   if node.Kind == shimast.KindMappedType {
-    if mapsEveryKeyAlike(node.AsMappedTypeNode()) && !refersToOwnAlias(ctx, node) {
+    if mapsEveryKeyAlike(ctx, node.AsMappedTypeNode()) && !refersToOwnAlias(ctx, node) {
       ctx.Report(node, "A mapped type that does not read its key is preferred to be a Record type.")
     }
     return
@@ -963,7 +949,7 @@ func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
 
 // mapsEveryKeyAlike reports whether a mapped type gives every key one type, as
 // `Record` does. One over `keyof T` also keeps the modifiers of T.
-func mapsEveryKeyAlike(mapped *shimast.MappedTypeNode) bool {
+func mapsEveryKeyAlike(ctx *Context, mapped *shimast.MappedTypeNode) bool {
   parameter := mapped.TypeParameter.AsTypeParameterDeclaration()
   if mapped.Type == nil || mapped.NameType != nil || parameter.Constraint == nil {
     return false
@@ -974,10 +960,14 @@ func mapsEveryKeyAlike(mapped *shimast.MappedTypeNode) bool {
   }
   key, read := identifierText(parameter.Name()), false
   walkDescendants(mapped.Type, func(child *shimast.Node) {
+    if read || child.Kind != shimast.KindTypeReference {
+      return
+    }
     // A type of the same name inside the mapped type is not the key.
-    read = read || child.Kind == shimast.KindTypeReference &&
-      identifierText(child.AsTypeReferenceNode().TypeName) == key &&
-      !typeBoundWithin(child, mapped.AsNode(), key)
+    if name := child.AsTypeReferenceNode().TypeName; identifierText(name) == key {
+      binding := lexicalScopesOf(ctx, name).typeOf(name)
+      read = binding != nil && binding.declaration == mapped.TypeParameter
+    }
   })
   return !read
 }

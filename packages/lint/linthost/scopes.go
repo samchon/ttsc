@@ -2,8 +2,8 @@
 // which places write to that declaration, and which functions capture it.
 //
 // One walk collects the scopes with their bindings, and the rules of a file share
-// the collection. It reads syntax only. Ambient bodies and the parameters of a
-// signature without a body bind nothing here.
+// the collection. It reads syntax only. The parameters of a signature without a
+// body bind nothing here.
 package linthost
 
 import (
@@ -28,12 +28,13 @@ type lexicalScope struct {
 }
 
 // declared returns the declaration of name in the scope. A value comes before a
-// type of that name.
+// type of that name, and a type before a namespace, which only adds to it.
 func (scope *lexicalScope) declared(name string) *lexicalBinding {
-  if value := scope.names[name]; value != nil {
-    return value
+  value, kind := scope.names[name], scope.types[name]
+  if value == nil || kind != nil && value.declaration.Kind == shimast.KindModuleDeclaration {
+    return kind
   }
-  return scope.types[name]
+  return value
 }
 
 // lexicalBinding is the first declaration of a name in its scope, as a value or as
@@ -42,13 +43,17 @@ type lexicalBinding struct {
   name        *shimast.Node
   declaration *shimast.Node
   scope       *lexicalScope
+  meaning     nameMeaning
   isType      bool
 }
 
 type lexicalScopes struct {
   scope *lexicalScope
-  // bindings holds the values and the types of the file.
-  bindings   []*lexicalBinding
+  // bindings holds the values and the types of the file, without those of ambient
+  // bodies, which describe code of another place.
+  bindings []*lexicalBinding
+  // ambient tells that the walk is inside an ambient body.
+  ambient    bool
   visitChild func(*shimast.Node) bool
   // opened holds the innermost scope each node opens. A part that does not see
   // the names of the node it belongs to has the scope around that node: a
@@ -104,11 +109,27 @@ func (collector *lexicalScopes) bindingOf(identifier *shimast.Node) *lexicalBind
   return collector.bindingNamed(identifier, identifierText(identifier))
 }
 
-// bindingNamed returns the declaration that name would read where node stands.
+// bindingNamed returns the declaration that name would read as a value where node
+// stands. It passes over a type-only import and a namespace of types alone.
 func (collector *lexicalScopes) bindingNamed(node *shimast.Node, name string) *lexicalBinding {
   for scope := collector.scopeAround(node); scope != nil; scope = scope.parent {
-    if binding := scope.names[name]; binding != nil && binding.reaches(node) {
+    if binding := scope.names[name]; binding != nil && binding.meaning&valueMeaning != 0 && binding.reaches(node) {
       return binding
+    }
+  }
+  return nil
+}
+
+// bindingMeaning returns the declaration that name stands for, in one of the
+// meanings asked, where node stands, or nil when the scopes hold none. It passes
+// over a declaration of the name that lacks the meaning, and over one of the kind
+// passed.
+func (collector *lexicalScopes) bindingMeaning(node *shimast.Node, name string, asked nameMeaning, passed shimast.Kind) *lexicalBinding {
+  for scope := collector.scopeAround(node); scope != nil; scope = scope.parent {
+    for _, binding := range [...]*lexicalBinding{scope.names[name], scope.types[name]} {
+      if binding != nil && binding.declaration.Kind != passed && binding.meaning&asked != 0 && binding.reaches(node) {
+        return binding
+      }
     }
   }
   return nil
@@ -116,20 +137,16 @@ func (collector *lexicalScopes) bindingNamed(node *shimast.Node, name string) *l
 
 // bindingMeantBy returns the declaration that the identifier stands for as a
 // value, a type or a namespace, or nil when the scopes hold none. It passes over
-// a declaration of the name that lacks the meaning. It also passes over
 // `import a = b.c`, whose meaning lies in b: a use of that name is taken for one
 // of the declaration around it.
 func (collector *lexicalScopes) bindingMeantBy(identifier *shimast.Node) *lexicalBinding {
-  name, asked := identifierText(identifier), meaningAskedBy(identifier)
-  for scope := collector.scopeAround(identifier); scope != nil; scope = scope.parent {
-    for _, binding := range [...]*lexicalBinding{scope.names[name], scope.types[name]} {
-      if binding != nil && binding.declaration.Kind != shimast.KindImportEqualsDeclaration &&
-        binding.meaning()&asked != 0 && binding.reaches(identifier) {
-        return binding
-      }
-    }
-  }
-  return nil
+  return collector.bindingMeaning(identifier, identifierText(identifier), meaningAskedBy(identifier), shimast.KindImportEqualsDeclaration)
+}
+
+// typeOf returns the declaration of the type that the identifier names, or nil
+// when the file declares none. A value of that name is not what a type refers to.
+func (collector *lexicalScopes) typeOf(identifier *shimast.Node) *lexicalBinding {
+  return collector.bindingMeaning(identifier, identifierText(identifier), typeMeaning, shimast.KindUnknown)
 }
 
 // reaches reports whether node, which stands in the scope of the binding, can
@@ -150,17 +167,17 @@ const (
   anyMeaning = valueMeaning | typeMeaning | namespaceMeaning
 )
 
-// meaning returns what the name of the binding stands for. An import has every
+// meaningOf returns what the name of a declaration stands for. An import has every
 // meaning, since only its module could tell.
-func (binding *lexicalBinding) meaning() nameMeaning {
-  switch binding.declaration.Kind {
+func meaningOf(declaration *shimast.Node) nameMeaning {
+  switch declaration.Kind {
   case shimast.KindImportClause, shimast.KindNamespaceImport, shimast.KindImportSpecifier,
     shimast.KindImportEqualsDeclaration, shimast.KindEnumDeclaration:
     return anyMeaning
   case shimast.KindClassDeclaration, shimast.KindClassExpression:
     return valueMeaning | typeMeaning
   case shimast.KindModuleDeclaration:
-    if namespaceHoldsCode(binding.declaration) {
+    if namespaceHoldsCode(declaration) {
       return valueMeaning | namespaceMeaning
     }
     return namespaceMeaning
@@ -339,15 +356,31 @@ func (collector *lexicalScopes) declare(scope *lexicalScope, name, declaration *
   if text == "" || text == "this" {
     return
   }
-  if first := scope.names[text]; first != nil && first.declaration.Kind != shimast.KindModuleDeclaration {
-    return
+  binding := &lexicalBinding{name: name, declaration: declaration, scope: scope, meaning: meaningOf(declaration)}
+  if first := scope.names[text]; first != nil {
+    // One of several namespaces of a name may hold the code, and one that merges
+    // into a class or function gives it the meaning of a namespace.
+    if declaration.Kind == shimast.KindModuleDeclaration {
+      first.meaning |= binding.meaning
+      return
+    }
+    if first.declaration.Kind != shimast.KindModuleDeclaration {
+      return
+    }
+    binding.meaning |= first.meaning
   }
-  binding := &lexicalBinding{name: name, declaration: declaration, scope: scope}
   if scope.names == nil {
     scope.names = map[string]*lexicalBinding{}
   }
   scope.names[text] = binding
-  collector.bindings = append(collector.bindings, binding)
+  collector.record(binding)
+}
+
+// record adds a binding to those of the file.
+func (collector *lexicalScopes) record(binding *lexicalBinding) {
+  if !collector.ambient {
+    collector.bindings = append(collector.bindings, binding)
+  }
 }
 
 // declareType records the first declaration in scope of a name that is no value.
@@ -356,12 +389,12 @@ func (collector *lexicalScopes) declareType(scope *lexicalScope, name, declarati
   if text == "" || scope.types[text] != nil {
     return
   }
-  binding := &lexicalBinding{name: name, declaration: declaration, scope: scope, isType: true}
   if scope.types == nil {
     scope.types = map[string]*lexicalBinding{}
   }
+  binding := &lexicalBinding{name: name, declaration: declaration, scope: scope, meaning: meaningOf(declaration), isType: true}
   scope.types[text] = binding
-  collector.bindings = append(collector.bindings, binding)
+  collector.record(binding)
 }
 
 // declareTypes records type parameters in the current scope.
@@ -511,13 +544,15 @@ func (collector *lexicalScopes) walk(node *shimast.Node) {
     collector.declareImport(node.Name(), node, node.AsImportEqualsDeclaration().IsTypeOnly)
     return
   case shimast.KindModuleDeclaration:
-    if node.ModifierFlags()&shimast.ModifierFlagsAmbient != 0 {
-      return
-    }
-    // The B of `namespace A.B {}` is a member of A.
-    if node.Parent.Kind != shimast.KindModuleDeclaration {
+    // The B of `namespace A.B {}` is a member of A, and `global` is no name.
+    if node.Parent.Kind != shimast.KindModuleDeclaration && node.AsModuleDeclaration().Keyword != shimast.KindGlobalKeyword {
       collector.declare(collector.scope, node.Name(), node)
     }
+    outer := collector.ambient
+    collector.ambient = outer || node.ModifierFlags()&shimast.ModifierFlagsAmbient != 0
+    node.ForEachChild(collector.visitChild)
+    collector.ambient = outer
+    return
   case shimast.KindModuleBlock, shimast.KindClassStaticBlockDeclaration:
     collector.inside(node, true)
     return
@@ -614,147 +649,4 @@ func scopeHolder(node *shimast.Node) *shimast.Node {
     }
   }
   return nil
-}
-
-// scopeShadowsGlobalType reports whether a scope around the type reference
-// `node` binds `name` itself: a type parameter, a class expression's own name,
-// or a statement of an enclosing block, namespace or file.
-// It classifies syntax, not the referenced type's resolved symbol, and runs
-// only for a reference that spells one of the few global names.
-func scopeShadowsGlobalType(node *shimast.Node, name string) bool {
-  return typeBoundWithin(node, nil, name)
-}
-
-// typeBoundWithin is scopeShadowsGlobalType for the scopes inside outer alone.
-// Without an outer node the climb ends with the file.
-func typeBoundWithin(node, outer *shimast.Node, name string) bool {
-  child := node
-  for scope := node.Parent; scope != nil && scope != outer; child, scope = scope, scope.Parent {
-    var parameters *shimast.NodeList
-    switch scope.Kind {
-    case shimast.KindDecorator, shimast.KindComputedPropertyName:
-      scope = ownerOfHead(scope)
-    case shimast.KindConditionalType:
-      // Only the true branch sees what the `extends` type infers.
-      conditional := scope.AsConditionalTypeNode()
-      if child == conditional.TrueType && typeInfersName(conditional.ExtendsType, name) {
-        return true
-      }
-    case shimast.KindSourceFile,
-      shimast.KindBlock,
-      shimast.KindModuleBlock:
-      if statementsBindName(scope.Statements(), name) {
-        return true
-      }
-    case shimast.KindCaseBlock:
-      if block := scope.AsCaseBlock(); block.Clauses != nil {
-        for _, clause := range block.Clauses.Nodes {
-          if statementsBindName(clause.Statements(), name) {
-            return true
-          }
-        }
-      }
-    case shimast.KindClassExpression:
-      if identifierText(scope.Name()) == name {
-        return true
-      }
-      parameters = scope.TypeParameterList()
-    case shimast.KindClassDeclaration,
-      shimast.KindInterfaceDeclaration,
-      shimast.KindTypeAliasDeclaration:
-      parameters = scope.TypeParameterList()
-    case shimast.KindMappedType:
-      if parameter := scope.AsMappedTypeNode().TypeParameter; parameter != nil &&
-        identifierText(parameter.Name()) == name {
-        return true
-      }
-    default:
-      if function := scope.FunctionLikeData(); function != nil {
-        parameters = function.TypeParameters
-      }
-    }
-    if parameters != nil {
-      for _, parameter := range parameters.Nodes {
-        if identifierText(parameter.Name()) == name {
-          return true
-        }
-      }
-    }
-  }
-  return false
-}
-
-// typeInfersName reports whether an `extends` type holds `infer name` for its
-// own conditional type. The `extends` type of a nested one keeps its names.
-func typeInfersName(node *shimast.Node, name string) bool {
-  if node.Kind == shimast.KindInferType &&
-    identifierText(node.AsInferTypeNode().TypeParameter.Name()) == name {
-    return true
-  }
-  return node.ForEachChild(func(child *shimast.Node) bool {
-    if node.Kind == shimast.KindConditionalType && child == node.AsConditionalTypeNode().ExtendsType {
-      return false
-    }
-    return typeInfersName(child, name)
-  })
-}
-
-// statementsBindName reports whether one of the statements declares `name` in
-// their shared scope.
-//
-// The guard is intentionally comprehensive: it returns true when the
-// name is bound by ANY declaration, because over-bailing
-// (declining to rewrite a real global type because a same-named binding
-// exists) suppresses the finding of a rule as well as its fix. A same-named
-// value binding need not create a type, and an import's type meaning is not
-// resolved here. The conservative guard recognizes bindings from:
-//   - a `type` / `interface` / `class` / `enum` declaration,
-//   - a `function` declaration,
-//   - a `namespace` / `module` declaration,
-//   - a `let` / `const` / `var` value declaration,
-//   - an import binding (default, namespace, or named — including an
-//     aliased `{ X as String }`, where the LOCAL name is what binds), or
-//   - an `import X = require(...)` / `import X = A.B` binding.
-func statementsBindName(statements []*shimast.Node, name string) bool {
-  bindsName := func(node *shimast.Node) bool { return identifierText(node) == name }
-  return slices.ContainsFunc(statements, func(statement *shimast.Node) bool {
-    switch statement.Kind {
-    case shimast.KindTypeAliasDeclaration, shimast.KindInterfaceDeclaration, shimast.KindClassDeclaration,
-      shimast.KindEnumDeclaration, shimast.KindFunctionDeclaration, shimast.KindModuleDeclaration,
-      shimast.KindImportEqualsDeclaration:
-      return bindsName(statement.Name())
-    case shimast.KindVariableStatement:
-      list := statement.AsVariableStatement().DeclarationList.AsVariableDeclarationList()
-      return slices.ContainsFunc(list.Declarations.Nodes, func(declaration *shimast.Node) bool {
-        return slices.ContainsFunc(bindingIdentifierNodes(declaration.Name()), bindsName)
-      })
-    case shimast.KindImportDeclaration:
-      return importDeclarationBindsName(statement, name)
-    }
-    return false
-  })
-}
-
-// importDeclarationBindsName reports whether a top-level import statement
-// introduces `name` as a local binding: a default import, a namespace
-// import, or a named import (using the LOCAL name, so `{ X as String }`
-// binds `String`).
-func importDeclarationBindsName(stmt *shimast.Node, name string) bool {
-  clauseNode := stmt.AsImportDeclaration().ImportClause
-  if clauseNode == nil {
-    return false
-  }
-  if identifierText(clauseNode.Name()) == name {
-    return true
-  }
-  bindings := clauseNode.AsImportClause().NamedBindings
-  if bindings == nil {
-    return false
-  }
-  if bindings.Kind == shimast.KindNamespaceImport {
-    return identifierText(bindings.Name()) == name
-  }
-  return slices.ContainsFunc(bindings.AsNamedImports().Elements.Nodes, func(specifier *shimast.Node) bool {
-    return identifierText(specifier.Name()) == name
-  })
 }

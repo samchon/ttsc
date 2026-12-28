@@ -94,9 +94,6 @@ type solidState struct {
   // and solidNamespaces the names of its namespace imports.
   solidImport     map[string]string
   solidNamespaces map[string]bool
-  // namespaces holds the names of the namespaces at the top of the file, with
-  // the ambient ones that the scopes leave out.
-  namespaces map[string]bool
 }
 
 type solidStateKey struct{}
@@ -116,15 +113,11 @@ func collectSolidState(ctx *Context) *solidState {
   state := &solidState{
     solidImport:     map[string]string{},
     solidNamespaces: map[string]bool{},
-    namespaces:      map[string]bool{},
   }
   for _, stmt := range ctx.File.Statements.Nodes {
-    switch stmt.Kind {
-    case shimast.KindImportDeclaration:
+    if stmt.Kind == shimast.KindImportDeclaration {
       state.imports = append(state.imports, stmt)
       state.collectImport(stmt.AsImportDeclaration())
-    case shimast.KindModuleDeclaration:
-      state.namespaces[identifierText(stmt.Name())] = true
     }
   }
   nodes := fileNodesOf(ctx)
@@ -541,7 +534,11 @@ func (s *solidState) reportArrayHandlers(ctx *Context) {
 func (s *solidState) reportJSXNoUndef(ctx *Context) {
   defined := func(name *shimast.Node) bool {
     text := identifierText(name)
-    return text == "" || s.namespaces[text] || lexicalScopesOf(ctx, name).bindingOf(name) != nil
+    if text == "" {
+      return true
+    }
+    binding := lexicalScopesOf(ctx, name).bindingMeaning(name, text, valueMeaning|namespaceMeaning, shimast.KindUnknown)
+    return binding != nil && !binding.isType
   }
   for _, opening := range s.jsxOpenings {
     tag := opening.TagName()

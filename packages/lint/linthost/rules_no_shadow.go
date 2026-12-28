@@ -10,9 +10,9 @@
 // interface is, because it is hoisted. A type and a value never hide each other.
 // https://typescript-eslint.io/rules/no-shadow/
 //
-// Ambient bodies and the parameters of a signature without a body bind nothing
-// here. The scopes hold the names of namespaces for other rules, while this rule
-// passes over them.
+// The names of ambient bodies are not compared, and the parameters of a signature
+// without a body bind nothing. The scopes hold the names of namespaces for other
+// rules, while this rule passes over them.
 package linthost
 
 import (

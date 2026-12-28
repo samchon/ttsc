@@ -34,6 +34,8 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/jsx-no-undef", "function f(b) {} const c = f; function F() { const D = c; return <D />; } namespace N {} declare namespace J {} <a use:c />; <a use:b />; <D />; <Show />; <N.E />; <J.K />;", []string{"<D />", "<Show />", "use:b"}},
     // Upstream takes a type for a value, and rendering one throws.
     {"solid/jsx-no-undef", "interface T {} <T />;", []string{"<T />"}},
+    // A namespace is known in its own scope alone.
+    {"solid/jsx-no-undef", "namespace N { declare namespace M {} <M.A />; } <M.B />; <a use:N />;", []string{"<M.B />"}},
 
     {"solid/prefer-for", "<a>{xs.map((x) => <b />)}</a>; <>{xs.map(function () {})}</>; <a>{(xs?.map((x) => x))}</a>; <a>{xs['map']((x) => <b />)}</a>;", []string{"xs.map((x) => <b />)", "xs.map(function () {})", "xs?.map((x) => x)", "xs['map']((x) => <b />)"}},
     {"solid/prefer-for", "<>{c && xs.map((x) => <b />)}</>; <a>{c ? xs.map((x) => <b />) : null}</a>; <a>{xs.map((x) => x) ?? d}</a>; <a b={xs.map((x) => x)} />; <a>{f(xs.map((x) => x))}</a>; <a>{xs.map((x) => x).length}</a>; <a>{xs.map((x) => x) ? 1 : 2}</a>; <a>{xs.map(f)}</a>; <a>{xs.filter((x) => x)}</a>; <a>{xs.map((x) => x, y)}</a>; <a>{xs.map((x) => x) + 1}</a>; xs.map((x) => <b />); <a>{() => { xs.map((x) => x); }}</a>; <a>{...xs.map((x) => <b />)}</a>;", nil},

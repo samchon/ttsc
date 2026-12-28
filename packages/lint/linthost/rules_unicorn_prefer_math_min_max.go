@@ -72,7 +72,7 @@ func unicornIsNoNumber(ctx *Context, operand *shimast.Node) bool {
   }
   switch operand.Kind {
   case shimast.KindAsExpression, shimast.KindTypeAssertionExpression:
-    return !unicornIsNumberType(operand.Type())
+    return !unicornIsNumberType(ctx, operand.Type())
   case shimast.KindIdentifier:
     binding := lexicalScopesOf(ctx, operand).bindingOf(operand)
     if binding == nil || binding.declaration.Name() != binding.name {
@@ -81,7 +81,7 @@ func unicornIsNoNumber(ctx *Context, operand *shimast.Node) bool {
     switch binding.declaration.Kind {
     case shimast.KindVariableDeclaration, shimast.KindParameter:
       if annotation := binding.declaration.Type(); annotation != nil {
-        return !unicornIsNumberType(annotation)
+        return !unicornIsNumberType(ctx, annotation)
       }
       initializer := binding.declaration.Initializer()
       return initializer != nil && unicornMakesNoNumber(ctx, initializer)
@@ -109,8 +109,8 @@ func unicornMakesNoNumber(ctx *Context, expression *shimast.Node) bool {
 }
 
 // unicornIsNumberType reports whether a type node is `number` or `Number`.
-func unicornIsNumberType(node *shimast.Node) bool {
-  return node.Kind == shimast.KindNumberKeyword || readsGlobalType(node, "Number") != ""
+func unicornIsNumberType(ctx *Context, node *shimast.Node) bool {
+  return node.Kind == shimast.KindNumberKeyword || readsGlobalType(ctx, node, "Number") != ""
 }
 
 func init() {

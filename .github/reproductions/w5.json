@@ -365,5 +365,15 @@
     "failures": [
       "typescript/no-dynamic-delete on \"delete a[`b`]; delete a[(`b`)]; delete a[`b${c}`];\" reports [\"delete a[`b${c}`]\"]"
     ]
+  },
+  {
+    "issue": 3914,
+    "tests": [
+      "packages/lint/linthost/fix_no_wrapper_object_types_skips_user_shadowed_name_test.go"
+    ],
+    "failures": [
+      "TestFixNoWrapperObjectTypesSkipsUserShadowedName/reported_beside_variables",
+      "TestFixNoWrapperObjectTypesSkipsUserShadowedName/reported_beside_object_pattern"
+    ]
   }
 ]
