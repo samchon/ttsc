@@ -181,8 +181,7 @@ export function createBunPlugin(
           const source = await fs.readFile(args.path, "utf8");
           // Bun has no dependency subscription API or reusable build result
           // cache. Builds are one-shot; runtime registration owns one immutable
-          // module-load session. Withdraw our owned generation cache when a
-          // fresh delivery cannot qualify reuse, without inventing watch inputs.
+          // module-load session. So no watch input is registered.
           const result = await transformTtsc(
             args.path,
             source,
